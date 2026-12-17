@@ -15,7 +15,8 @@ file as `claude_stub.py`), and changes `$CODEX_HOME/config.toml` (default
     mcp list                          one row per server of the config, with
                                       "Not logged in" or "OAuth" last
     mcp login <name>                  signs in at once
-    mcp logout <name>                 signs out at once
+    mcp logout <name>                 signs out at once (also after
+                                      -c mcp_oauth_credentials_store=file)
 
 Like Codex, it edits the text of `config.toml`: a section is added at the
 end, and removed with its lines, so the rest of the file stays as it was.
@@ -273,6 +274,8 @@ def main():
         mcp_login(args[2], log)
     elif args[:2] == ["mcp", "logout"] and len(args) == 3:
         mcp_logout(args[2], log)
+    elif args[:4] == ["-c", "mcp_oauth_credentials_store=file", "mcp", "logout"] and len(args) == 5:
+        mcp_logout(args[4], log)
     else:
         fail(2, "codex_stub.py does not know: " + " ".join(args))
 

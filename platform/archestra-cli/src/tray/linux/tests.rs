@@ -356,9 +356,8 @@ fn on_a_session_bus_the_item_registers_and_draws_the_menu_of_the_model() {
                 .build()
                 .await
                 .expect("connection");
-            let login = AutostartEntry::new(&tray_home, tray_home.join(".archestra/bin/archestra"));
             let listener = Listener::bind(&tray_home).expect("listener");
-            serve(&tray_home, login, listener, conn, true).await
+            serve(&tray_home, listener, conn, true).await
         })
     });
 
@@ -372,7 +371,6 @@ fn on_a_session_bus_the_item_registers_and_draws_the_menu_of_the_model() {
         runs: &Runs::default(),
         check: Some(&check),
         asked: &[],
-        at_login: false,
         upload: false,
         // The tray icon of the test draws the pictures.
         signs: true,
@@ -522,61 +520,6 @@ fn on_a_session_bus_the_item_registers_and_draws_the_menu_of_the_model() {
             (bytes[at..at + 4] == [0xff, 0xe5, 0x48, 0x4d]).then_some(())
         })
         .await;
-
-        // A click on the start at login writes the entry, and the menu
-        // shows the check mark.
-        let at_login = drawn
-            .children
-            .iter()
-            .find(|item| item.label() == "Start at login")
-            .expect("the start at login")
-            .id;
-        let rule = MatchRule::builder()
-            .msg_type(zbus::message::Type::Signal)
-            .interface("com.canonical.dbusmenu")
-            .member("ItemsPropertiesUpdated")
-            .build()
-            .expect("the rule");
-        let mut updates = MessageStream::for_match_rule(rule, conn, None)
-            .await
-            .expect("the signals of the menu");
-        click(conn, &name, at_login).await;
-        let entry = home.path().join(".config/autostart/archestra-tray.desktop");
-        until("the entry", async || entry.is_file().then_some(())).await;
-        until("the check mark", async || {
-            let drawn = layout(conn, &name).await;
-            let item = drawn.find(&|item| item.id == at_login)?;
-            (item.properties.get("toggle-state").map(String::as_str) == Some("1")).then_some(())
-        })
-        .await;
-        // A desktop that keeps the items it drew (GNOME's AppIndicator
-        // extension) hears of the check mark apart from the layout.
-        type Changes = (
-            Vec<(i32, std::collections::HashMap<String, OwnedVariant>)>,
-            Vec<(i32, Vec<String>)>,
-        );
-        let heard = tokio::time::timeout(Duration::from_secs(10), async {
-            loop {
-                let message = std::future::poll_fn(|cx| Pin::new(&mut updates).poll_next(cx))
-                    .await
-                    .expect("a signal")
-                    .expect("a message");
-                let (changed, _): Changes = message.body().deserialize().expect("the changes");
-                if changed.iter().any(|(id, properties)| {
-                    *id == at_login
-                        && properties
-                            .get("toggle-state")
-                            .is_some_and(|value| text(value) == "1")
-                }) {
-                    break;
-                }
-            }
-        })
-        .await;
-        assert!(
-            heard.is_ok(),
-            "no ItemsPropertiesUpdated with the check mark"
-        );
 
         // A desktop that reads one level (KDE Plasma) hears right after
         // which submenus have items it did not read; once.

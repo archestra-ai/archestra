@@ -5,8 +5,8 @@
 //!    could take their setups out. As `archestra disconnect` does, each app
 //!    is signed out of the MCP gateway first. If an app stays connected,
 //!    nothing else is removed.
-//! 2. Closes the tray icon, and removes it from the start at login with its
-//!    folder (`~/.archestra/tray`). Then stops `archestra` in the
+//! 2. Closes the tray icon, and removes its folder (`~/.archestra/tray`)
+//!    and the start at login of an older version. Then stops `archestra` in the
 //!    background, with the MCP bridge, and removes it from the start at
 //!    login. If one of them fails, nothing else is removed.
 //! 3. Asks each Archestra this computer is linked to (each linked context) to
@@ -335,11 +335,10 @@ fn report(
         (false, false) => {}
     }
     lines.push(
-        match (bridge.stopped, bridge.autostart_removed) {
-            (true, true) => "- Stopped the MCP bridge and turned its auto-start off.",
-            (true, false) => "- Stopped the MCP bridge. Its auto-start was off.",
-            (false, true) => "- Turned the auto-start of the MCP bridge off. It did not run.",
-            (false, false) => "- The MCP bridge did not run, and its auto-start was off.",
+        if bridge.stopped {
+            "- Stopped the MCP bridge."
+        } else {
+            "- The MCP bridge did not run."
         }
         .to_owned(),
     );
@@ -472,10 +471,7 @@ mod tests {
     #[test]
     fn report_says_what_went_and_how_to_remove_the_device_by_hand() {
         let home = Path::new("/h");
-        let stopped = Removal {
-            stopped: true,
-            autostart_removed: true,
-        };
+        let stopped = Removal { stopped: true };
         let report_text = report(
             home,
             TrayRemoval {
@@ -517,7 +513,7 @@ mod tests {
         assert!(report_text.starts_with(
             "Removed Archestra from this device.\n\
              - Closed the tray icon and took it out of the start at login.\n\
-             - Stopped the MCP bridge and turned its auto-start off.\n"
+             - Stopped the MCP bridge.\n"
         ));
         // One line for each Archestra.
         assert!(report_text.contains(
@@ -541,10 +537,7 @@ mod tests {
             layout::bridge_dir(home).display()
         )));
 
-        let nothing = Removal {
-            stopped: false,
-            autostart_removed: false,
-        };
+        let nothing = Removal { stopped: false };
         let report_text = report(
             home,
             NO_TRAY,
@@ -567,7 +560,7 @@ mod tests {
         );
         assert!(!report_text.contains("off your PATH"));
         assert!(!report_text.contains("archestra://"));
-        assert!(report_text.contains("The MCP bridge did not run, and its auto-start was off."));
+        assert!(report_text.contains("The MCP bridge did not run."));
         assert!(report_text.contains(
             "Archestra `archestra.example.com` did not unlink this device (Archestra answered with HTTP status 503).\n  \
              Unlink it by hand: https://archestra.example.com/account/devices"
@@ -630,10 +623,7 @@ mod tests {
         );
 
         let line = |files: BridgeFiles| {
-            let removal = Removal {
-                stopped: false,
-                autostart_removed: false,
-            };
+            let removal = Removal { stopped: false };
             report(
                 home.path(),
                 NO_TRAY,

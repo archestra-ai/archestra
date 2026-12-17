@@ -434,9 +434,10 @@ mod tests {
     /// sign has none.
     #[test]
     fn the_picture_of_a_line_is_its_logo_with_the_sign_of_its_state() {
-        const SIGNS: [Sign; 6] = [
+        const SIGNS: [Sign; 7] = [
             Sign::On,
             Sign::Off,
+            Sign::Reached,
             Sign::Working,
             Sign::Needs,
             Sign::Failed,

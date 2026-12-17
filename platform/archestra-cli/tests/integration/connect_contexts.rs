@@ -786,11 +786,9 @@ fn context_use_moves_the_mcp_bridge() {
     contexts::save(&home, &contexts).expect("save");
     let machine = Machine::default();
     machine.bridge.running.set(true);
-    machine.bridge.at_login.set(true);
 
     // To b: a keeps that its MCP bridge ran; b is linked, so its MCP bridge
-    // starts with the connect. The start at login is not the matter of a
-    // switch: `archestra` in the background stays there.
+    // starts with the connect.
     let mut person = Person::away();
     assert_eq!(
         world.context(use_context("b"), &mut person, &machine),

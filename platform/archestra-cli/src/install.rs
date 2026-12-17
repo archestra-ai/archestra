@@ -4,8 +4,7 @@
 //! 1. Saves the address of Archestra (`--url`), which the updates ask.
 //! 2. Copies the program to `~/.archestra/bin/` and makes the OS run
 //!    `archestra` in the background ([`crate::background`]), which keeps the
-//!    program up to date. The first install also adds it to the start at
-//!    login.
+//!    program up to date until the user logs out. Nothing starts at login.
 //! 3. Puts `~/.archestra/bin` on the `PATH` of the user
 //!    ([`crate::shell_path`]), at each install.
 //! 4. With `--url`: adds that Archestra as a context ([`add_context`]), so
@@ -21,7 +20,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use crate::bridge::autostart::{self, AutostartError, Started};
+use crate::bridge::autostart::{self, AutostartError};
 use crate::bridge::config;
 use crate::contexts::{self, Added, ContextError};
 use crate::{layout, shell_path, update};
@@ -92,10 +91,9 @@ pub fn run(args: InstallArgs) -> Result<ExitCode, InstallError> {
             source,
         })?;
     }
-    let first_install = !layout::program_path(&home).is_file();
-    let started = autostart::start(&layout::bridge_config_path(&home), first_install)?;
+    autostart::start_at(&home, &layout::bridge_config_path(&home))?;
     shell_path::put_the_program_on_the_path(&home);
-    println!("{}", installed_message(started));
+    println!("{}", installed_message());
     if named {
         match add_context(&home, &url) {
             Ok(added) => {
@@ -151,18 +149,10 @@ pub fn not_added_line(url: &str, error: &ContextError) -> String {
 
 /// What the terminal shows after the install. The command is for a new
 /// terminal: this one has the old `PATH`.
-fn installed_message(started: Started) -> String {
-    let at_login = if started.at_login {
-        ""
-    } else {
-        "Auto-start is off. To start it at each login, \
-         run in a new terminal: archestra enable-auto-start\n"
-    };
-    format!(
-        "Installed archestra. It runs in the background and keeps itself up to date.\n\
-         {at_login}\
-         Open a new terminal to use the archestra command."
-    )
+fn installed_message() -> String {
+    "Installed archestra. It runs in the background until you log out and keeps itself up to date.\n\
+     Open a new terminal to use the archestra command."
+        .to_owned()
 }
 
 #[cfg(test)]
@@ -171,16 +161,12 @@ mod tests {
 
     #[test]
     fn the_message_says_that_it_updates_itself_and_names_no_path() {
-        let message = installed_message(Started { at_login: true });
+        let message = installed_message();
         assert_eq!(
             message,
-            "Installed archestra. It runs in the background and keeps itself up to date.\n\
+            "Installed archestra. It runs in the background until you log out and keeps itself up to date.\n\
              Open a new terminal to use the archestra command."
         );
         assert!(!message.contains(".archestra"));
-        assert!(
-            installed_message(Started { at_login: false })
-                .contains("\nAuto-start is off. To start it at each login, ")
-        );
     }
 }

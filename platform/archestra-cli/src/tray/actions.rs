@@ -8,16 +8,17 @@
 //! the person (the code of the approval, the sign-in). The tray icon shows
 //! no notifications: a notice goes to the log ([`log_notice`]).
 //!
-//! The seams are traits ([`Program`], [`Desktop`], [`AtLogin`]), so that
+//! The seams are traits ([`Program`], [`Desktop`]), so that
 //! the tests run every action with recorders on every system.
 
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use super::instance::RunningProgram;
-use super::model::{self, Action, AppStatus, PRODUCT, PROFILE_SOURCE, PartRun, branded};
+use super::model::{self, Action, AppStatus, HostRun, PRODUCT, PROFILE_SOURCE, PartRun, branded};
 use super::snapshot::Check;
 use super::status::{self, Board, End, Found, NO_APP, RunStatus, Tracked};
 use crate::connect::apps::{self, APPS, App};
@@ -28,9 +29,7 @@ use crate::connect::paths::Environment;
 use crate::connect::plan::PROGRAM_VERSION;
 use crate::connect::status::{self as setup, AppStatus as Setup};
 use crate::connect::{receipt, remembered};
-use crate::contexts::{
-    self, BridgeControl, Context, ContextError, context_file, names, same_address,
-};
+use crate::contexts::{self, Context, ContextError, context_file, names, same_address};
 use crate::links::{self, Intent};
 use crate::{layout, program};
 
@@ -171,6 +170,12 @@ pub trait Desktop {
     fn notify(&self, notice: Notice);
     /// Opens an address in the default browser. `false`: it did not open.
     fn open(&self, url: &str) -> bool;
+    /// Opens a terminal window that runs `command` (a name the shell finds,
+    /// or the path of a program) in `folder`: a client that runs in a
+    /// terminal. An error: no terminal started.
+    fn run_in_terminal(&self, command: &OsStr, folder: &Path) -> std::io::Result<()> {
+        super::terminal::open(command, folder)
+    }
     /// The status of `tracked` changed. The menu shows its steps the next
     /// time it opens, with the step that waits for the person (the code to
     /// compare with the browser, the sign-in).
@@ -263,12 +268,6 @@ pub trait Program {
     }
 }
 
-/// The start of the tray icon at login.
-pub trait AtLogin {
-    fn is_on(&self) -> bool;
-    fn set(&self, on: bool) -> Result<(), String>;
-}
-
 /// Stops a run: by a click on Cancel, or when its time is up.
 #[derive(Debug, Clone, Default)]
 pub struct Cancel {
@@ -334,7 +333,7 @@ enum Job {
         part: crate::connect::plan::Part,
         on: bool,
     },
-    /// A stop of the MCP bridge.
+    /// A start or a stop of the MCP bridge.
     Bridge,
     /// A start of the MCP bridge. The first one of a computer waits for
     /// the person, who approves the link in the browser: it has Cancel
@@ -411,11 +410,15 @@ pub struct Runs {
     working: std::sync::atomic::AtomicUsize,
     /// The list of the hosts is open ([`Runs::open_hosts`]).
     hosts_open: AtomicBool,
-    /// The deployments that runs take off this computer, each with the
-    /// number of its guard ([`Runs::leaving`]).
-    leaving: Mutex<Vec<(u64, String)>>,
-    /// The number of the next guard of [`Runs::leaving`].
-    next_leaving: std::sync::atomic::AtomicU64,
+    /// The hosts that runs connect or take off this computer, each with
+    /// the number of its guard ([`Runs::host`], [`Runs::leaving`]).
+    hosts: Mutex<Vec<(u64, String, HostRun)>>,
+    /// The clients that a run over several of them works on now, each with
+    /// the number of its guard: the run has no job of one client
+    /// ([`Runs::app`]).
+    apps: Mutex<Vec<(u64, &'static str, AppStatus)>>,
+    /// The number of the next guard of the two lists.
+    next_mark: std::sync::atomic::AtomicU64,
     /// The program of the last update that the tray icon started by itself
     /// ([`update_due`]): its SHA-256, the tries so far and when the last one
     /// started. The next try waits by [`crate::update::RETRY_WAITS`].
@@ -454,13 +457,24 @@ impl Runs {
     /// What a run in work does to the line of an app. A run that the
     /// person cancelled takes back what it did: its line has no Cancel.
     pub fn app(&self, id: &str) -> Option<AppStatus> {
-        let (status, key) = self.lock().iter().find_map(|(job, _)| match *job {
+        let job = self.lock().iter().find_map(|(job, _)| match *job {
             Job::Connect(None) => Some((AppStatus::Connecting, NO_APP)),
             Job::Connect(Some(app)) if app == id => Some((AppStatus::Connecting, app)),
             Job::Disconnect(app) if app == id => Some((AppStatus::Disconnecting, app)),
             Job::SignIn(app) if app == id => Some((AppStatus::SigningIn, app)),
             _ => None,
-        })?;
+        });
+        let Some((status, key)) = job else {
+            // A run over several clients that has no status of its own: the
+            // tray's own connect, and "Log out".
+            return self
+                .apps
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .iter()
+                .rev()
+                .find_map(|(_, app, status)| (*app == id).then(|| status.clone()));
+        };
         let cancelling = self
             .statuses
             .running(key)
@@ -638,22 +652,57 @@ impl Runs {
     /// removes. The icon shows it as not connected from the click on: the
     /// run marks it disconnected only at its end, once its clients are off.
     pub fn leaving(&self) -> Option<String> {
-        self.leaving
+        self.hosts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .rev()
+            .find_map(|(_, base_url, run)| {
+                (*run == HostRun::Disconnecting).then(|| base_url.clone())
+            })
+    }
+
+    /// The host that a run in work connects, disconnects or removes: its
+    /// address, and what the run does to it. Its line says so until the run
+    /// ends.
+    pub fn host(&self) -> Option<(String, HostRun)> {
+        self.hosts
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .last()
-            .map(|(_, base_url)| base_url.clone())
+            .map(|(_, base_url, run)| (base_url.clone(), *run))
     }
 
     /// The deployment of `base_url` is leaving until the guard is dropped.
     /// Each guard takes back only its own entry.
-    fn leave(&self, base_url: &str) -> Leaving<'_> {
-        let number = self.next_leaving.fetch_add(1, Ordering::SeqCst);
-        self.leaving
+    fn leave(&self, base_url: &str) -> Marked<'_> {
+        self.mark_host(base_url, HostRun::Disconnecting)
+    }
+
+    /// A run connects the deployment of `base_url` until the guard is
+    /// dropped.
+    fn join(&self, base_url: &str) -> Marked<'_> {
+        self.mark_host(base_url, HostRun::Connecting)
+    }
+
+    fn mark_host(&self, base_url: &str, run: HostRun) -> Marked<'_> {
+        let number = self.next_mark.fetch_add(1, Ordering::SeqCst);
+        self.hosts
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .push((number, base_url.to_owned()));
-        Leaving { runs: self, number }
+            .push((number, base_url.to_owned(), run));
+        Marked { runs: self, number }
+    }
+
+    /// A run over several clients works on the client `app` until the guard
+    /// is dropped: its line says `status` meanwhile.
+    fn mark_app(&self, app: &'static str, status: AppStatus) -> Marked<'_> {
+        let number = self.next_mark.fetch_add(1, Ordering::SeqCst);
+        self.apps
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((number, app, status));
+        Marked { runs: self, number }
     }
 
     /// Ready: no run, no work of the menu with a dialog that the person may
@@ -722,19 +771,25 @@ impl Runs {
     }
 }
 
-/// A deployment that a run takes off, in [`Runs`] until it is dropped.
-struct Leaving<'r> {
+/// A host or a client that a run works on, in [`Runs`] until it is
+/// dropped.
+struct Marked<'r> {
     runs: &'r Runs,
     number: u64,
 }
 
-impl Drop for Leaving<'_> {
+impl Drop for Marked<'_> {
     fn drop(&mut self) {
         self.runs
-            .leaving
+            .hosts
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .retain(|(number, _)| *number != self.number);
+            .retain(|(number, ..)| *number != self.number);
+        self.runs
+            .apps
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|(number, ..)| *number != self.number);
     }
 }
 
@@ -769,46 +824,7 @@ pub struct Seams<'a> {
     pub runner: &'a dyn CommandRunner,
     pub program: &'a dyn Program,
     pub desktop: &'a dyn Desktop,
-    pub at_login: &'a dyn AtLogin,
     pub runs: &'a Runs,
-}
-
-/// "Start at login" is one switch for everything: `archestra` in the
-/// background, which runs the MCP bridge, is in the start at login when the
-/// tray icon is (`on`), and out of it when the tray icon is not.
-///
-/// The tray icon calls this at its start and after each run. The first link
-/// of a computer puts `archestra` there by itself. A deployment that this
-/// computer is not linked to has no MCP bridge: nothing to do. Nothing
-/// changes while a run moves the MCP bridge: that run ends with this call.
-pub fn keep_bridge_login(home: &Path, on: bool, bridge: &dyn BridgeControl, runs: &Runs) {
-    if runs.switching() || runs.bridge() {
-        return;
-    }
-    let Ok(contexts) = contexts::load(home).ready() else {
-        return;
-    };
-    let linked = contexts
-        .current()
-        .and_then(|context| context.bridge_config_path(home))
-        .is_some_and(|config| config.is_file());
-    if !linked {
-        return;
-    }
-    let Ok(status) = bridge.status(home) else {
-        return;
-    };
-    if status.auto_start == on {
-        return;
-    }
-    let changed = if on {
-        bridge.enable(home)
-    } else {
-        bridge.disable(home).map(drop)
-    };
-    if let Err(error) = changed {
-        tracing::warn!(%error, on, "the start at login of the MCP bridge did not follow the tray icon");
-    }
 }
 
 /// What the tray icon does after an action.
@@ -889,17 +905,12 @@ pub fn perform(action: &Action, seams: &Seams<'_>) -> After {
             Cancel::after(BRIDGE_START_LIMIT),
             seams,
         ),
-        Action::StopBridge => bridge(
-            Job::Bridge,
-            "The MCP bridge did not stop.",
-            Cancel::default(),
-            seams,
-        ),
         Action::Install { app } => {
             if let Some(page) = crate::connect::apps::install_page(app) {
                 open_page(page, seams);
             }
         }
+        Action::Open { app } => open_client(app, seams),
         Action::OpenConnectPage => {
             if let Some(context) = current(home) {
                 let base_url = context.base_url.trim_end_matches('/');
@@ -907,14 +918,6 @@ pub fn perform(action: &Action, seams: &Seams<'_>) -> After {
             }
         }
         Action::UploadSessions => sessions::upload(seams),
-        Action::AtLogin { on } => {
-            if let Err(error) = seams.at_login.set(*on) {
-                let change = if *on { "on" } else { "off" };
-                seams.desktop.notify(Notice::warning(format!(
-                    "The start at login could not be turned {change}: {error}."
-                )));
-            }
-        }
         Action::SignInAccount => match current(home) {
             // Its window shows the approval and then each client.
             Some(context) => {
@@ -939,6 +942,16 @@ fn sign_out(context: &Context, seams: &Seams<'_>) {
     let Some(_running) = seams.runs.begin(Job::Clients, cancel.clone()) else {
         return busy(seams);
     };
+    // The run takes off the clients of the login: each one's line says so
+    // until the run ends.
+    let _leaving: Vec<Marked<'_>> = crate::connect::commands::apps_of_grant(
+        seams.env.home(),
+        &crate::connect::remote::origin_of(&context.base_url),
+    )
+    .iter()
+    .filter_map(|id| apps::find(id))
+    .map(|app| seams.runs.mark_app(app.id, AppStatus::Disconnecting))
+    .collect();
     let ran = run(seams, &["logout", "--context", &context.name], &cancel);
     if ran.succeeded() {
         seams
@@ -1069,6 +1082,8 @@ pub fn auto_connect(check: &Check, memory: &AutoConnect, seams: &Seams<'_>) -> b
     // that the person disconnected.
     let mut ran = None;
     for id in &waiting {
+        // The line of the client says the connect while it runs.
+        let _connecting = seams.runs.mark_app(id, AppStatus::Connecting);
         let one = run(
             seams,
             &[
@@ -1683,8 +1698,12 @@ fn operate(operation: &Operation<'_>, said: Option<Said>, seams: &Seams<'_>) -> 
         return false;
     };
     // A disconnect shows on the icon at once, not at the end of the run.
-    let _leaving =
-        matches!(operation, Operation::Disconnect(_)).then(|| seams.runs.leave(&context.base_url));
+    // The line of the host says what the run does to it meanwhile.
+    let _host = match operation {
+        Operation::Disconnect(_) => Some(seams.runs.leave(&context.base_url)),
+        Operation::Connect(_) => Some(seams.runs.join(&context.base_url)),
+        Operation::ConnectAll(_) | Operation::SignIn(_) => None,
+    };
     let tracked = seams.runs.statuses().put(
         NO_APP,
         RunStatus::operation(&operation.doing(&name, &product), &product),
@@ -2452,6 +2471,36 @@ fn remove(name: &str, seams: &Seams<'_>) {
     }
 }
 
+/// A click on the line of a client: a terminal window that runs the
+/// client's command, in the home folder of the person. Nothing is asked
+/// first, and a client that is not connected opens as it is.
+fn open_client(id: &str, seams: &Seams<'_>) {
+    let Some(app) = apps::find(id) else {
+        return;
+    };
+    let Some(program) = app.program(seams.env, seams.runner) else {
+        return seams.desktop.notify(Notice::warning(format!(
+            "{} was not found on this computer.",
+            app.label
+        )));
+    };
+    // A command on `PATH` runs by its name, as the person types it: the
+    // shell function of the startup check, which a connect puts in the
+    // profile of the shell, then runs first. A program found elsewhere runs
+    // by its path.
+    let command = match app.program_on_path(seams.env, seams.runner) {
+        Some(_) => OsString::from(app.command.unwrap_or_default()),
+        None => program.into_os_string(),
+    };
+    if let Err(error) = seams.desktop.run_in_terminal(&command, seams.env.home()) {
+        tracing::warn!(app = id, %error, "the terminal of a client did not open");
+        seams.desktop.notify(Notice::warning(format!(
+            "{} did not open: no terminal window started.",
+            app.label
+        )));
+    }
+}
+
 /// Opens `address` in the browser, and says the address when it did not
 /// open.
 fn open_page(address: &str, seams: &Seams<'_>) {
@@ -2536,14 +2585,12 @@ mod tests {
     use std::collections::VecDeque;
 
     use super::*;
-    use crate::bridge::autostart::MemoryRunKey;
     use crate::connect::command::{CommandEnv, CommandOutput};
     use crate::connect::paths::Paths;
     use crate::connect::receipt::{
         PART_DONE, PartStatus, RECEIPT_FORMAT, Receipt, SIGN_IN_NEEDED, SIGNED_IN, SignInStatus,
     };
     use crate::contexts::Contexts;
-    use crate::tray::login::TrayLogin;
     use crate::tray::status::View;
 
     #[test]
@@ -2583,6 +2630,19 @@ mod tests {
 
         fn run(&self, _: &Path, _: &[String], _: &CommandEnv) -> std::io::Result<CommandOutput> {
             unreachable!("no command is found")
+        }
+    }
+
+    /// Finds one command, at a path, and runs none.
+    struct FindsOnly(&'static str, std::path::PathBuf);
+
+    impl CommandRunner for FindsOnly {
+        fn find(&self, name: &str, _: &CommandEnv) -> Option<std::path::PathBuf> {
+            (name == self.0).then(|| self.1.clone())
+        }
+
+        fn run(&self, _: &Path, _: &[String], _: &CommandEnv) -> std::io::Result<CommandOutput> {
+            unreachable!("no command runs")
         }
     }
 
@@ -2670,6 +2730,11 @@ mod tests {
         opened: Mutex<Vec<String>>,
         /// The browser does not open.
         no_browser: bool,
+        /// The terminal windows that opened: the program of each, and the
+        /// folder it started in.
+        terminals: Mutex<Vec<(PathBuf, PathBuf)>>,
+        /// No terminal window opens.
+        no_terminal: bool,
         /// The runs that started: the key of each.
         windows: Mutex<Vec<String>>,
         /// Each status as it changed.
@@ -2795,6 +2860,17 @@ mod tests {
         fn open(&self, url: &str) -> bool {
             self.opened.lock().unwrap().push(url.to_owned());
             !self.no_browser
+        }
+
+        fn run_in_terminal(&self, command: &OsStr, folder: &Path) -> std::io::Result<()> {
+            if self.no_terminal {
+                return Err(std::io::Error::other("no terminal"));
+            }
+            self.terminals
+                .lock()
+                .unwrap()
+                .push((command.into(), folder.to_path_buf()));
+            Ok(())
         }
 
         fn run_started(&self, tracked: &Arc<Tracked>) {
@@ -2947,6 +3023,85 @@ mod tests {
         let program = home.join(".local/bin/claude");
         std::fs::create_dir_all(program.parent().expect("a folder")).expect("folder");
         std::fs::write(&program, "").expect("claude");
+    }
+
+    /// A client on `PATH` opens by its name, as the person types it: the
+    /// shell function of its startup check, which a connect writes in the
+    /// profile of the shell, runs first.
+    #[test]
+    fn a_client_on_the_path_opens_by_its_name() {
+        let home = home();
+        let test = Test::new(home.path());
+        let program = Scripted::new(home.path());
+        let person = Person::default();
+        let runner = FindsOnly("codex", home.path().join("bin/codex"));
+        let seams = Seams {
+            runner: &runner,
+            ..test.seams(&program, &person)
+        };
+        assert_eq!(
+            perform(&Action::Open { app: "codex" }, &seams),
+            After::Nothing
+        );
+        assert_eq!(
+            *person.terminals.lock().unwrap(),
+            [(PathBuf::from("codex"), home.path().to_path_buf())]
+        );
+        assert!(person.notices().is_empty());
+    }
+
+    /// A click on the line of a client opens it: a terminal window that
+    /// runs its program, in the home folder. No run of the program starts,
+    /// and nothing is asked. A client that is not found, or a desktop with
+    /// no terminal, says so.
+    #[test]
+    fn a_click_on_a_client_opens_it_in_a_terminal() {
+        let home = home();
+        with_claude_code(home.path());
+        let test = Test::new(home.path());
+        let program = Scripted::new(home.path());
+        let person = Person::default();
+        assert_eq!(
+            perform(
+                &Action::Open { app: "claude-code" },
+                &test.seams(&program, &person)
+            ),
+            After::Nothing
+        );
+        assert_eq!(
+            *person.terminals.lock().unwrap(),
+            [(
+                home.path().join(".local/bin/claude"),
+                home.path().to_path_buf()
+            )]
+        );
+        assert!(program.runs().is_empty());
+        assert!(person.notices().is_empty());
+        assert!(test.runs.idle());
+
+        // Codex is not on this computer.
+        perform(
+            &Action::Open { app: "codex" },
+            &test.seams(&program, &person),
+        );
+        assert_eq!(person.terminals.lock().unwrap().len(), 1);
+        assert_eq!(
+            person.notices().last().map(|notice| notice.text.as_str()),
+            Some("Codex was not found on this computer.")
+        );
+
+        let person = Person {
+            no_terminal: true,
+            ..Person::default()
+        };
+        perform(
+            &Action::Open { app: "claude-code" },
+            &test.seams(&program, &person),
+        );
+        assert_eq!(
+            person.notices().last().map(|notice| notice.text.as_str()),
+            Some("Claude Code did not open: no terminal window started.")
+        );
     }
 
     /// A signed-in computer connects an app that is new on it with the
@@ -3153,7 +3308,6 @@ mod tests {
     struct Test {
         env: Environment,
         runs: Runs,
-        login: TrayLogin<MemoryRunKey>,
     }
 
     impl Test {
@@ -3161,7 +3315,6 @@ mod tests {
             Self {
                 env: Environment::new(home),
                 runs: Runs::default(),
-                login: TrayLogin::new(MemoryRunKey::default(), home.join("archestra.exe")),
             }
         }
 
@@ -3171,7 +3324,6 @@ mod tests {
                 runner: &NoCommands,
                 program,
                 desktop: person,
-                at_login: &self.login,
                 runs: &self.runs,
             }
         }
@@ -3529,6 +3681,14 @@ mod tests {
                 test.runs.leaving().as_deref(),
                 Some("https://acme.example.com")
             );
+            // The line of the host says the disconnect meanwhile.
+            assert_eq!(
+                test.runs.host(),
+                Some((
+                    "https://acme.example.com".to_owned(),
+                    HostRun::Disconnecting
+                ))
+            );
             go_on.send(()).expect("the run ends");
             assert_eq!(worker.join().expect("the worker"), After::Nothing);
         });
@@ -3537,6 +3697,119 @@ mod tests {
             ["context disconnect acme --events --cancel-on-stdin"]
         );
         assert_eq!(test.runs.leaving(), None);
+        assert_eq!(test.runs.host(), None);
+    }
+
+    /// The line of a host says "connecting" from the start of its connect
+    /// to its end. The icon does not show it as leaving.
+    #[test]
+    fn a_connect_of_the_deployment_is_connecting_while_it_runs() {
+        let home = home();
+        let test = Test::new(home.path());
+        let (started, wait) = std::sync::mpsc::channel();
+        let (go_on, held) = std::sync::mpsc::channel::<()>();
+        let program = Scripted::new(home.path()).then(move |_, _| {
+            started.send(()).expect("started");
+            held.recv().expect("the test goes on");
+            said(0, &[])
+        });
+        let person = Person::default();
+        std::thread::scope(|scope| {
+            let worker = scope.spawn(|| {
+                perform(
+                    &Action::UseContext {
+                        name: "staging".to_owned(),
+                    },
+                    &test.seams(&program, &person),
+                )
+            });
+            wait.recv().expect("the run started");
+            assert_eq!(
+                test.runs.host(),
+                Some((
+                    "https://staging.example.com".to_owned(),
+                    HostRun::Connecting
+                ))
+            );
+            assert_eq!(test.runs.leaving(), None);
+            go_on.send(()).expect("the run ends");
+            assert_eq!(worker.join().expect("the worker"), After::Nothing);
+        });
+        assert_eq!(
+            program.runs(),
+            ["context use staging --events --cancel-on-stdin"]
+        );
+        assert_eq!(test.runs.host(), None);
+    }
+
+    /// "Log out" takes off the clients of the login: the line of each says
+    /// "disconnecting" while the run works. A client with a setup of its
+    /// own stays as it is, and so does its line.
+    #[test]
+    fn log_out_says_that_the_clients_of_the_login_disconnect() {
+        let home = home();
+        write_receipt(home.path(), "codex", "https://acme.example.com", "setup-1");
+        let mut of_login = receipt::load(home.path(), "codex")
+            .expect("a receipt")
+            .expect("a receipt");
+        of_login.revoke_token = crate::grant::marker("setup-1");
+        of_login.save(home.path()).expect("a receipt");
+        write_receipt(
+            home.path(),
+            "claude-code",
+            "https://acme.example.com",
+            "setup-2",
+        );
+        let test = Test::new(home.path());
+        let (started, wait) = std::sync::mpsc::channel();
+        let (go_on, held) = std::sync::mpsc::channel::<()>();
+        let program = Scripted::new(home.path()).then(move |_, _| {
+            started.send(()).expect("started");
+            held.recv().expect("the test goes on");
+            said(0, &[])
+        });
+        let person = Person::default();
+        std::thread::scope(|scope| {
+            let worker =
+                scope.spawn(|| perform(&Action::SignOutAccount, &test.seams(&program, &person)));
+            wait.recv().expect("the run started");
+            assert_eq!(test.runs.app("codex"), Some(AppStatus::Disconnecting));
+            assert_eq!(test.runs.app("claude-code"), None);
+            go_on.send(()).expect("the run ends");
+            worker.join().expect("the worker");
+        });
+        assert_eq!(program.runs(), ["logout --context acme"]);
+        assert_eq!(test.runs.app("codex"), None);
+    }
+
+    /// The tray icon connects the clients that wait one after the other:
+    /// the line of the one in work says "connecting".
+    #[test]
+    fn an_auto_connect_says_which_client_it_connects() {
+        let home = home();
+        with_claude_code(home.path());
+        crate::grant::sign_in_for_tests(home.path(), "https://acme.example.com", "ada@example.com");
+        let test = Test::new(home.path());
+        let (started, wait) = std::sync::mpsc::channel();
+        let (go_on, held) = std::sync::mpsc::channel::<()>();
+        let program = Scripted::new(home.path()).then(move |_, _| {
+            started.send(()).expect("started");
+            held.recv().expect("the test goes on");
+            said(0, &[])
+        });
+        let person = Person::default();
+        let check = signing_in_check();
+        let memory = AutoConnect::default();
+        std::thread::scope(|scope| {
+            let worker =
+                scope.spawn(|| auto_connect(&check, &memory, &test.seams(&program, &person)));
+            wait.recv().expect("the run started");
+            assert_eq!(test.runs.app("claude-code"), Some(AppStatus::Connecting));
+            assert_eq!(test.runs.app("codex"), None);
+            go_on.send(()).expect("the run ends");
+            assert!(worker.join().expect("the worker"));
+        });
+        assert_eq!(test.runs.app("claude-code"), None);
     }
 
     /// Cancel of a disconnect asks the run to put the app back, and waits:
@@ -3908,7 +4181,7 @@ mod tests {
         r#"{"event":"part","app":"codex","part":"tools","state":"done"}"#,
         r#"{"event":"signIn","app":"codex","state":"skipped","detail":"Use Sign in to the MCP gateway in the menu."}"#,
         r#"{"event":"app","app":"codex","state":"connected"}"#,
-        r#"{"event":"app","app":"cursor","state":"unchanged","text":"Cursor needs your approval again: connect it from Clients."}"#,
+        r#"{"event":"app","app":"cursor","state":"unchanged","text":"Cursor needs your approval again: connect it on the Connect page."}"#,
         r#"{"event":"line","level":"say","text":""}"#,
         r#"{"event":"line","level":"say","text":"Connected to `staging` (`https://staging.example.com`). Commands use it from now on."}"#,
         r#"{"event":"end","code":0}"#,
@@ -4020,7 +4293,7 @@ mod tests {
         assert_eq!(
             last.body.as_deref(),
             Some(
-                "Cursor needs your approval again: connect it from Clients. Codex needs a sign-in: use Sign in to the MCP gateway in the menu of the Archestra icon, or sign in when you first use it."
+                "Cursor needs your approval again: connect it on the Connect page. Codex needs a sign-in: use Sign in to the MCP gateway in the menu of the Archestra icon, or sign in when you first use it."
             )
         );
         // No approval was asked for: the window has no row for one.
@@ -4150,6 +4423,18 @@ mod tests {
         assert_eq!(view.title, "acme is still connected");
     }
 
+    /// The MCP bridge of the tests: it does not run.
+    struct StoppedBridge;
+
+    impl crate::contexts::BridgeControl for StoppedBridge {
+        fn status(&self, _: &Path) -> Result<crate::bridge::autostart::Status, String> {
+            Ok(crate::bridge::autostart::Status { running: false })
+        }
+        fn start(&self, _: &Path, _: &Path) -> Result<(), String> {
+            unreachable!("the tests start no MCP bridge")
+        }
+    }
+
     /// "Log in" is one run of `archestra login` in its window; "Log out"
     /// runs `archestra logout`. Neither asks first.
     /// "Log in" waits for the approval in the browser until the deployment
@@ -4185,11 +4470,10 @@ mod tests {
             super::super::snapshot::read(&super::super::snapshot::Sources {
                 env: &test.env,
                 runner: &NoCommands,
-                bridge: &Login::default(),
+                bridge: &StoppedBridge,
                 runs: &test.runs,
                 check: None,
                 asked: &[],
-                at_login: false,
                 upload: false,
                 signs: false,
             })
@@ -4387,11 +4671,10 @@ mod tests {
             super::super::snapshot::read(&super::super::snapshot::Sources {
                 env: &test.env,
                 runner: &NoCommands,
-                bridge: &Login::default(),
+                bridge: &StoppedBridge,
                 runs: &test.runs,
                 check: None,
                 asked: &[],
-                at_login: false,
                 upload: false,
                 signs: false,
             })
@@ -4427,177 +4710,45 @@ mod tests {
         assert!(person.texts().is_empty(), "{:?}", person.texts());
     }
 
-    /// A start that its time limit ended, with no Cancel, is a failure, and
-    /// a stop has no Cancel.
+    /// A start that its time limit ended, with no Cancel, is a failure.
     #[test]
     fn only_a_cancel_of_the_person_ends_a_start_of_the_bridge_quietly() {
         let home = home();
         let test = Test::new(home.path());
-        let (started, wait) = std::sync::mpsc::channel();
-        let (go_on, waits) = std::sync::mpsc::channel::<()>();
-        let program = Scripted::new(home.path())
-            .then(|_, _| Ran {
-                code: None,
-                lines: Vec::new(),
-                cancelled: true,
-            })
-            .then(move |_, cancel: &Cancel| {
-                started.send(()).expect("started");
-                waits.recv().expect("the test goes on");
-                assert!(!cancel.is_cancelled(), "a stop has no Cancel");
-                said(0, &["Stopped the MCP bridge."])
-            });
+        let program = Scripted::new(home.path()).then(|_, _| Ran {
+            code: None,
+            lines: Vec::new(),
+            cancelled: true,
+        });
         let person = Person::default();
         perform(&Action::StartBridge, &test.seams(&program, &person));
         assert_eq!(person.texts(), ["The MCP bridge did not start."]);
-        std::thread::scope(|scope| {
-            let worker =
-                scope.spawn(|| perform(&Action::StopBridge, &test.seams(&program, &person)));
-            wait.recv().expect("the stop runs");
-            assert!(test.runs.bridge() && !test.runs.bridge_starting());
-            perform(
-                &Action::Cancel {
-                    app: model::BRIDGE_KEY,
-                },
-                &test.seams(&program, &person),
-            );
-            go_on.send(()).expect("the stop ends");
-            worker.join().expect("the worker");
-        });
-        assert_eq!(person.texts().len(), 1);
     }
 
     #[test]
-    fn the_bridge_starts_and_stops_with_its_commands() {
+    fn the_bridge_starts_with_its_command() {
         let home = home();
         let test = Test::new(home.path());
         let program = Scripted::new(home.path())
             .then(|_, cancel: &Cancel| {
-                // A start has a time limit; a stop has none.
+                // A start has a time limit.
                 assert!(cancel.deadline.is_some());
                 said(
                     0,
                     &["Your device is connected and the MCP bridge runs in the background."],
                 )
             })
-            .then(|_, cancel: &Cancel| {
-                assert!(cancel.deadline.is_none());
-                said(0, &["Stopped the MCP bridge."])
-            })
             .then(|_, _| said(1, &["!the MCP bridge is not set up on this device"]));
         let person = Person::default();
         let seams = test.seams(&program, &person);
         perform(&Action::StartBridge, &seams);
-        perform(&Action::StopBridge, &seams);
         perform(&Action::StartBridge, &seams);
-        assert_eq!(
-            program.runs(),
-            ["bridge start", "bridge stop", "bridge start"]
-        );
-        // A start and a stop show in the menu: only a failure is a
-        // notification.
+        assert_eq!(program.runs(), ["bridge start", "bridge start"]);
+        // A start shows in the menu: only a failure is a notification.
         assert_eq!(
             person.texts(),
             ["the MCP bridge is not set up on this device"]
         );
-    }
-
-    /// The MCP bridge as the OS has it, and what was asked of it.
-    #[derive(Default)]
-    struct Login {
-        at_login: std::cell::Cell<bool>,
-        asked: std::cell::RefCell<Vec<&'static str>>,
-    }
-
-    impl BridgeControl for Login {
-        fn status(&self, _: &Path) -> Result<crate::bridge::autostart::Status, String> {
-            Ok(crate::bridge::autostart::Status {
-                running: false,
-                auto_start: self.at_login.get(),
-            })
-        }
-        fn disable(&self, _: &Path) -> Result<bool, String> {
-            self.asked.borrow_mut().push("disable");
-            Ok(self.at_login.replace(false))
-        }
-        fn enable(&self, _: &Path) -> Result<(), String> {
-            self.asked.borrow_mut().push("enable");
-            self.at_login.set(true);
-            Ok(())
-        }
-        fn start(&self, _: &Path, _: &Path) -> Result<(), String> {
-            unreachable!("the start at login starts nothing")
-        }
-    }
-
-    /// "Start at login" is one switch: `archestra` in the background, which
-    /// runs the MCP bridge, is in the start at login when the tray icon is,
-    /// and only then. A deployment that this computer is not linked to has
-    /// no MCP bridge, and a run that moves the MCP bridge is left alone.
-    #[test]
-    fn the_mcp_bridge_starts_at_login_when_the_tray_icon_does() {
-        let home = home();
-        let runs = Runs::default();
-        let bridge = Login::default();
-        let asked = |bridge: &Login| std::mem::take(&mut *bridge.asked.borrow_mut());
-
-        // Not linked: nothing to put there.
-        keep_bridge_login(home.path(), true, &bridge, &runs);
-        assert!(asked(&bridge).is_empty());
-
-        // Linked: the MCP bridge follows the tray icon, and is asked only
-        // when it differs.
-        let mut contexts = contexts::load(home.path()).ready().expect("contexts");
-        let id = contexts.current.clone().expect("current");
-        let context = contexts.by_id_mut(&id).expect("acme");
-        context.bridge_config = Some(context.new_bridge_config());
-        let config = context.bridge_config_path(home.path()).expect("config");
-        contexts::save(home.path(), &contexts).expect("contexts");
-        std::fs::create_dir_all(config.parent().expect("folder")).expect("folder");
-        std::fs::write(&config, "linked").expect("config");
-        keep_bridge_login(home.path(), true, &bridge, &runs);
-        assert_eq!(asked(&bridge), ["enable"]);
-        keep_bridge_login(home.path(), true, &bridge, &runs);
-        assert!(asked(&bridge).is_empty());
-        keep_bridge_login(home.path(), false, &bridge, &runs);
-        assert_eq!(asked(&bridge), ["disable"]);
-        keep_bridge_login(home.path(), false, &bridge, &runs);
-        assert!(asked(&bridge).is_empty());
-
-        // A run moves the MCP bridge: it is left alone until the run ends.
-        {
-            let _running = runs.begin(Job::Bridge, Cancel::default()).expect("a run");
-            keep_bridge_login(home.path(), true, &bridge, &runs);
-            assert!(asked(&bridge).is_empty());
-        }
-        {
-            let _running = runs.begin(Job::Switch, Cancel::default()).expect("a run");
-            keep_bridge_login(home.path(), true, &bridge, &runs);
-            assert!(asked(&bridge).is_empty());
-        }
-
-        // Disconnected: `archestra` in the background still updates the
-        // program, so it follows the switch as well.
-        contexts.disconnected = true;
-        contexts::save(home.path(), &contexts).expect("contexts");
-        keep_bridge_login(home.path(), true, &bridge, &runs);
-        assert_eq!(asked(&bridge), ["enable"]);
-    }
-
-    #[test]
-    fn the_login_toggle_writes_and_deletes_the_run_value() {
-        let home = home();
-        let test = Test::new(home.path());
-        let program = Scripted::new(home.path());
-        let person = Person::default();
-        let seams = test.seams(&program, &person);
-
-        perform(&Action::AtLogin { on: true }, &seams);
-        assert!(test.login.is_on());
-        perform(&Action::AtLogin { on: false }, &seams);
-        assert!(!test.login.is_on());
-        assert!(program.runs().is_empty());
-        assert!(person.notices().is_empty());
     }
 
     /// An app that this computer does not have opens the page of its maker;

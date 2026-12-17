@@ -580,7 +580,7 @@ export function connectContextFileName(origin: string): string {
 export const CONNECTION_SETUP_REVISION: Record<InstallerClientId, number> = {
   "claude-code": 2,
   cursor: 0,
-  codex: 2,
+  codex: 3,
   chatgpt: 0,
   "claude-desktop": 0,
   "copilot-cli": 0,

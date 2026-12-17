@@ -20,7 +20,7 @@ use tracing::{info, warn};
 
 use super::super::actions::sessions::{Confirmed, UploadDialog};
 use super::super::actions::{
-    self, AtLogin, Desktop, FileQuestion, ListQuestion, Notice, Runs, Seams, TextQuestion,
+    self, Desktop, FileQuestion, ListQuestion, Notice, Runs, Seams, TextQuestion,
 };
 use super::super::brand;
 use super::super::child::ChildProgram;
@@ -390,19 +390,6 @@ pub(super) fn icon_pixmaps(home: &Path) -> Vec<Pixmap> {
     stored.unwrap_or_else(|| freedesktop::pixmaps(PIXMAPS).unwrap_or_default())
 }
 
-/// No start at login: a run with no tray icon has none to change.
-struct NoLogin;
-
-impl AtLogin for NoLogin {
-    fn is_on(&self) -> bool {
-        false
-    }
-
-    fn set(&self, _on: bool) -> Result<(), String> {
-        Err("there is no tray icon".to_owned())
-    }
-}
-
 /// A link on a desktop with no tray: this run follows it as the tray icon
 /// would, with its choices, the step that waits for the person and its end
 /// in dialogs of the helper. `false`: no helper on this desktop can show the
@@ -428,7 +415,6 @@ pub(in crate::tray) fn follow_here(home: &Path, link: &str) -> bool {
         runner: &SystemRunner,
         program: &program,
         desktop: &screen,
-        at_login: &NoLogin,
         runs: &runs,
     };
     actions::follow_link(link, &seams);

@@ -589,6 +589,28 @@ mod tests {
         );
     }
 
+    /// The move of what an older review left out once wrote `project: ''`.
+    #[test]
+    fn a_skip_list_with_a_line_that_names_nothing_still_uploads() {
+        let home = tempfile::tempdir().unwrap();
+        let config = skip::path(home.path());
+        std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+        std::fs::write(
+            &config,
+            "skip:\n  - session: s1  # left out in an earlier review\n  - project: ''  # left out in an earlier review\n",
+        )
+        .unwrap();
+        let mut dialog = dialog(home.path());
+        assert_eq!(dialog.skip_error, None);
+        assert!(!dialog.shows_skip_list());
+        assert!(dialog.buttons().upload_enabled);
+        assert_eq!(
+            dialog.heading(),
+            "Upload 3 new Claude Code sessions from 3 projects to Archestra. The skip list leaves out 1 more."
+        );
+        dialog.confirm().unwrap();
+    }
+
     #[test]
     fn the_upload_shows_in_the_dialog_and_stop_ends_it() {
         let home = tempfile::tempdir().unwrap();

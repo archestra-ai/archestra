@@ -118,9 +118,7 @@ impl Terminal for Person {
 #[derive(Default)]
 struct BridgeRecorder {
     running: Cell<bool>,
-    at_login: Cell<bool>,
-    /// `stop`, `disable`, `enable <config>`, `start <config>`, with the
-    /// config file relative to the home folder.
+    /// `start <config>`, with the config file relative to the home folder.
     calls: RefCell<Vec<String>>,
 }
 
@@ -144,19 +142,7 @@ impl BridgeControl for BridgeRecorder {
     fn status(&self, _home: &Path) -> Result<Status, String> {
         Ok(Status {
             running: self.running.get(),
-            auto_start: self.at_login.get(),
         })
-    }
-
-    fn disable(&self, home: &Path) -> Result<bool, String> {
-        self.note("disable", None, home);
-        Ok(self.at_login.replace(false))
-    }
-
-    fn enable(&self, home: &Path) -> Result<(), String> {
-        self.note("enable", None, home);
-        self.at_login.set(true);
-        Ok(())
     }
 
     fn start(&self, home: &Path, config: &Path) -> Result<(), String> {

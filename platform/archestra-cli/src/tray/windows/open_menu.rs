@@ -8,20 +8,32 @@
 //! selected. An open menu cannot change its size: a menu of other lines (a
 //! line more, a line less), or with a text wider than the menu has room for,
 //! closes and opens again at the same point.
+//!
+//! A click on a switch ([`Action::keeps_menu_open`]) leaves the menu open. A
+//! menu of Windows ends at a click on any line, so while it is open a filter
+//! of the thread's messages (`WH_MSGFILTER`, which the loop of a menu calls
+//! with `MSGF_MENU`) takes the press and the release of the button on a
+//! switch before the menu sees them, and the press of Enter while a switch
+//! is selected. The switch then turns where it is, and its run starts.
 
 use std::cell::RefCell;
 
-use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT, SIZE, TRUE};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, SIZE, TRUE, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
     CreateFontIndirectW, DeleteObject, GetDC, GetTextExtentPoint32W, HDC, HFONT, InvalidateRect,
     ReleaseDC, SelectObject,
 };
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 use windows_sys::Win32::UI::HiDpi::SystemParametersInfoForDpi;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_RETURN;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    DestroyMenu, EndMenu, EnumThreadWindows, GetClassNameW, GetMenuItemCount, GetMenuItemInfoW,
-    HMENU, MENUITEMINFOW, MFS_HILITE, MFT_SEPARATOR, MIIM_BITMAP, MIIM_FTYPE, MIIM_ID, MIIM_STATE,
-    MIIM_STRING, MIIM_SUBMENU, NONCLIENTMETRICSW, SPI_GETNONCLIENTMETRICS, SetMenuItemInfoW,
+    CallNextHookEx, CheckMenuItem, DestroyMenu, EndMenu, EnumThreadWindows, GetClassNameW,
+    GetMenuItemCount, GetMenuItemID, GetMenuItemInfoW, GetMenuState, HHOOK, HMENU, MENUITEMINFOW,
+    MF_BYPOSITION, MF_CHECKED, MF_DISABLED, MF_GRAYED, MF_POPUP, MF_UNCHECKED, MFS_HILITE,
+    MFT_SEPARATOR, MIIM_BITMAP, MIIM_FTYPE, MIIM_ID, MIIM_STATE, MIIM_STRING, MIIM_SUBMENU, MSG,
+    MSGF_MENU, MenuItemFromPoint, NONCLIENTMETRICSW, SPI_GETNONCLIENTMETRICS, SetMenuItemInfoW,
+    SetWindowsHookExW, UnhookWindowsHookEx, WH_MSGFILTER, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_RBUTTONDOWN, WM_RBUTTONUP,
 };
 
 use super::menu_icons::MenuIcons;
@@ -33,6 +45,8 @@ const MENU_CLASS: &str = "#32768";
 /// The menu that is open.
 struct Open {
     menu: HMENU,
+    /// The window that owns it.
+    owner: HWND,
     point: POINT,
     /// The lines that it shows.
     entries: Vec<Entry>,
@@ -45,6 +59,14 @@ struct Open {
     /// The lines changed in a way that the open menu cannot show: it opens
     /// again at the same point.
     reopen: bool,
+    /// The menu, or the submenu, where the selection is, and the line that
+    /// is selected in it (`WM_MENUSELECT`): an id, or a place for a line
+    /// that opens a submenu.
+    selected: Option<(HMENU, u32, bool)>,
+    /// The switch that the button was pressed on: its menu and its place.
+    pressed: Option<(HMENU, i32)>,
+    /// The filter of the messages of the menu, until it closes.
+    hook: HHOOK,
 }
 
 thread_local! {
@@ -53,29 +75,45 @@ thread_local! {
 
 /// How an open menu ended.
 pub(super) enum Closed {
-    /// The person picked the line of this action.
-    Picked(Action),
+    /// The person picked the line of this action, in the menu that opened
+    /// at this point.
+    Picked(Action, POINT),
     /// Its lines changed: it opens again at this point.
     Reopen(POINT),
     /// The person closed it.
     Nothing,
 }
 
-/// The menu `menu` of `entries` opens at `point`.
+/// The menu `menu` of `entries`, which `owner` owns, opens at `point`.
 pub(super) fn opened(
     menu: HMENU,
+    owner: HWND,
     point: POINT,
     entries: Vec<Entry>,
     actions: Vec<Action>,
     icons: MenuIcons,
 ) {
+    // SAFETY: a filter of this thread's messages, with no module: the
+    // procedure is in this program. `closed` removes it.
+    let hook = unsafe {
+        SetWindowsHookExW(
+            WH_MSGFILTER,
+            Some(filter),
+            std::ptr::null_mut(),
+            GetCurrentThreadId(),
+        )
+    };
     OPEN.set(Some(Open {
         menu,
+        owner,
         point,
         entries,
         actions,
         icons: vec![icons],
         reopen: false,
+        selected: None,
+        pressed: None,
+        hook,
     }));
 }
 
@@ -85,6 +123,10 @@ pub(super) fn closed(picked: i32) -> Closed {
     let Some(open) = OPEN.take() else {
         return Closed::Nothing;
     };
+    if !open.hook.is_null() {
+        // SAFETY: the filter that `opened` set.
+        unsafe { UnhookWindowsHookEx(open.hook) };
+    }
     // SAFETY: the menu is ours, and closed. It destroys its submenus.
     unsafe { DestroyMenu(open.menu) };
     let action = usize::try_from(picked)
@@ -92,10 +134,24 @@ pub(super) fn closed(picked: i32) -> Closed {
         .and_then(|id| id.checked_sub(1))
         .and_then(|index| open.actions.get(index).cloned());
     match action {
-        Some(action) => Closed::Picked(action),
+        Some(action) => Closed::Picked(action, open.point),
         None if open.reopen => Closed::Reopen(open.point),
         None => Closed::Nothing,
     }
+}
+
+/// `WM_MENUSELECT`: the selection of the open menu moved.
+pub(super) fn selected(wparam: WPARAM, lparam: LPARAM) {
+    let item = (wparam & 0xffff) as u32;
+    let flags = ((wparam >> 16) & 0xffff) as u32;
+    let menu = lparam as HMENU;
+    OPEN.with_borrow_mut(|open| {
+        if let Some(open) = open {
+            // All the flags and no menu: the menu closed.
+            open.selected =
+                (!menu.is_null() && flags != 0xffff).then_some((menu, item, flags & MF_POPUP != 0));
+        }
+    });
 }
 
 /// The point where the open menu opened. `None`: no menu is open.
@@ -151,6 +207,120 @@ pub(super) fn change(
         unsafe { EndMenu() };
         None
     }
+}
+
+/// The filter of the messages of the thread: the loop of the open menu
+/// calls it with `MSGF_MENU` before it handles a message. Not 0: the menu
+/// does not see the message.
+unsafe extern "system" fn filter(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if code == MSGF_MENU as i32 && lparam != 0 {
+        // SAFETY: with `MSGF_MENU`, `lparam` is the message, valid for the
+        // call.
+        let message = unsafe { &*(lparam as *const MSG) };
+        if take(message) {
+            return 1;
+        }
+    }
+    // SAFETY: the next filter, with what this one got.
+    unsafe { CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam) }
+}
+
+/// The message turns a switch of the open menu: the press of the button on
+/// it, its release there, or Enter while it is selected. `true`: the menu
+/// does not see it.
+fn take(message: &MSG) -> bool {
+    match message.message {
+        WM_LBUTTONDOWN | WM_RBUTTONDOWN => {
+            let at = switch_at(message.pt);
+            OPEN.with_borrow_mut(|open| {
+                if let Some(open) = open {
+                    open.pressed = at;
+                }
+            });
+            at.is_some()
+        }
+        WM_LBUTTONUP | WM_RBUTTONUP => {
+            let pressed = OPEN.with_borrow_mut(|open| open.as_mut()?.pressed.take());
+            // A press that ends on another line is the menu's, and so is a
+            // release with no press on a switch.
+            match pressed {
+                Some(pressed) if switch_at(message.pt) == Some(pressed) => {
+                    turn(pressed);
+                    true
+                }
+                _ => false,
+            }
+        }
+        WM_KEYDOWN if message.wParam == usize::from(VK_RETURN) => match selected_switch() {
+            Some(at) => {
+                turn(at);
+                true
+            }
+            None => false,
+        },
+        _ => false,
+    }
+}
+
+/// The switch under `point`, in the menu where the selection is: its menu
+/// and its place.
+fn switch_at(point: POINT) -> Option<(HMENU, i32)> {
+    let (menu, _, _) = OPEN.with_borrow(|open| open.as_ref()?.selected)?;
+    // SAFETY: a null window: the menu is a popup menu, open now, and the
+    // point is in the coordinates of the screen.
+    let place = unsafe { MenuItemFromPoint(std::ptr::null_mut(), menu, point) };
+    (place >= 0 && switch(menu, place).is_some()).then_some((menu, place))
+}
+
+/// The switch that the selection rests on.
+fn selected_switch() -> Option<(HMENU, i32)> {
+    let (menu, id, submenu) = OPEN.with_borrow(|open| open.as_ref()?.selected)?;
+    if submenu {
+        return None;
+    }
+    // SAFETY: plain calls on the menu that Windows named, open now.
+    let place = (0..unsafe { GetMenuItemCount(menu) })
+        .find(|place| unsafe { GetMenuItemID(menu, *place) } == id)?;
+    switch(menu, place).map(|_| (menu, place))
+}
+
+/// The action of the line at `place` of `menu`, when it is a switch that a
+/// click turns now: not greyed.
+fn switch(menu: HMENU, place: i32) -> Option<Action> {
+    // SAFETY: plain calls on a menu that is open now.
+    let (id, state) = unsafe {
+        (
+            GetMenuItemID(menu, place),
+            GetMenuState(menu, place as u32, MF_BYPOSITION),
+        )
+    };
+    if state == u32::MAX || state & (MF_GRAYED | MF_DISABLED) != 0 {
+        return None;
+    }
+    let index = (id as usize).checked_sub(1)?;
+    OPEN.with_borrow(|open| open.as_ref()?.actions.get(index).cloned())
+        .filter(Action::keeps_menu_open)
+}
+
+/// Turns the switch at `place` of `menu`: the lines first follow the state
+/// as it is now (a run that ended a moment ago changed the action of this
+/// one), then its check mark turns at once and its run starts.
+fn turn((menu, place): (HMENU, i32)) {
+    let Some(owner) = OPEN.with_borrow(|open| open.as_ref().map(|open| open.owner)) else {
+        return;
+    };
+    super::menu_changed(owner);
+    let Some(action) = switch(menu, place) else {
+        return;
+    };
+    // SAFETY: plain calls on a menu that is open now.
+    unsafe {
+        let on = GetMenuState(menu, place as u32, MF_BYPOSITION) & MF_CHECKED != 0;
+        let mark = if on { MF_UNCHECKED } else { MF_CHECKED };
+        CheckMenuItem(menu, place as u32, MF_BYPOSITION | mark);
+    }
+    redraw();
+    super::turned(action);
 }
 
 /// The kind of each line of a menu: a separator, a submenu, another line.

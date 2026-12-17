@@ -6,8 +6,8 @@
 //! worker), so the menu never waits: a worker asks its questions in alerts
 //! that the main thread shows for it ([`dispatch2::run_on_main`]), and
 //! waits for the answer. The alerts and the menu are AppKit's own, in the
-//! person's appearance, light or dark. A run shows its steps in the submenu
-//! of its app, with the step that waits for the person.
+//! person's appearance, light or dark. A run shows on the line of its app,
+//! with its steps under it, among them the step that waits for the person.
 //!
 //! The tray icon is the app `~/Applications/Archestra.app`
 //! ([`super::launcher`]): macOS gives it the `archestra://` links as Apple
@@ -25,6 +25,7 @@
 //! run, with the step that waits for the person.
 
 mod hosts_window;
+mod switch_line;
 mod upload_window;
 
 use std::cell::RefCell;
@@ -53,12 +54,9 @@ use objc2_foundation::{
 use tracing::{debug, info, warn};
 
 use super::actions::sessions::{Confirmed, UploadDialog};
-use super::actions::{
-    self, After, AtLogin, Desktop, FileQuestion, Notice, Runs, Seams, TextQuestion,
-};
+use super::actions::{self, After, Desktop, FileQuestion, Notice, Runs, Seams, TextQuestion};
 use super::child::ChildProgram;
 use super::handover::{self, Listener, Message};
-use super::login::{self, LaunchAgent};
 use super::model::{self, Action, Entry, Icon, Mark};
 use super::sessions_watch::Watch;
 use super::snapshot::{self, Asked, Check, Face, Sources};
@@ -112,7 +110,6 @@ pub(super) struct Shared {
     /// helper (the installed program) reads it.
     program: PathBuf,
     runs: Runs,
-    login: LaunchAgent,
     /// The last check of the current Archestra.
     check: Mutex<Option<Check>>,
     /// What the apps said of their setups the last time they were asked.
@@ -373,13 +370,12 @@ pub fn run(home: &Path, args: TrayArgs) -> ExitCode {
     };
     let app = application(mtm);
     controller(mtm);
-    let login = login::of_this_user(home);
     let wait = if args.after_update {
         START_WAIT
     } else {
         Duration::ZERO
     };
-    let lock = match super::prepare(home, wait, &login) {
+    let lock = match super::prepare(home, wait, || super::leave_the_start_at_login(home)) {
         Ok(Some(lock)) => lock,
         Ok(None) => {
             info!("a tray icon runs already");
@@ -401,7 +397,8 @@ pub fn run(home: &Path, args: TrayArgs) -> ExitCode {
         }
     };
     super::list_among_the_apps(home);
-    match show(mtm, &app, home, login) {
+    super::start_the_bridge(home);
+    match show(mtm, &app, home) {
         Ok(()) => {
             app.run();
             drop(lock);
@@ -416,12 +413,7 @@ pub fn run(home: &Path, args: TrayArgs) -> ExitCode {
 
 /// Puts the item in the menu bar and starts the threads and the timer. The
 /// event loop of the app runs after it.
-fn show(
-    mtm: MainThreadMarker,
-    _app: &NSApplication,
-    home: &Path,
-    login: LaunchAgent,
-) -> std::io::Result<()> {
+fn show(mtm: MainThreadMarker, _app: &NSApplication, home: &Path) -> std::io::Result<()> {
     let listener = Listener::bind(home)?;
     let controller = controller(mtm);
     let item = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
@@ -436,7 +428,6 @@ fn show(
         home: home.to_owned(),
         program: super::program_to_start(home),
         runs: Runs::default(),
-        login,
         check: Mutex::new(None),
         asked: Mutex::default(),
         wake: Mutex::new(wake),
@@ -471,9 +462,6 @@ fn show(
         );
         NSRunLoop::mainRunLoop().addTimer_forMode(&timer, NSRunLoopCommonModes);
     }
-    // One "Start at login" for everything: a tray icon of before left the
-    // MCP bridge with a switch of its own.
-    actions::keep_bridge_login(home, shared.login.is_on(), &OsBridge, &shared.runs);
     // A link that came with the start.
     take_links();
     info!("the tray icon runs");
@@ -565,6 +553,9 @@ fn check_now_and_then(shared: Arc<Shared>, woken: Receiver<()>) {
                 });
             }
             let running = super::instance::at_start(&shared.home);
+            // What an earlier version left of an old setup, and that keeps
+            // an app from starting, goes.
+            super::sweep_leftovers(&shared.home, shared.runs.quiet());
             // An update installed another program while the tray icon ran:
             // it starts again from it once the tray icon is ready (no run,
             // window or open menu holds it).
@@ -757,7 +748,6 @@ fn build(mtm: MainThreadMarker, menu: &NSMenu, always: bool) {
         runs: &shared.runs,
         check: check.as_ref(),
         asked: &asked,
-        at_login: shared.login.is_on(),
         // "Upload sessions" opens the dialog of the upload.
         upload: true,
         // A line of a menu of macOS has an image before its title.
@@ -832,6 +822,10 @@ fn sync_entries(
         let line = match existing {
             Some(existing) if same_kind(&existing, entry) => {
                 copy_line(&fresh, &existing);
+                // A line with a view of its own draws the item again.
+                if let Some(view) = existing.view() {
+                    view.setNeedsDisplay(true);
+                }
                 existing
             }
             Some(_) => {
@@ -861,13 +855,31 @@ fn sync_entries(
 }
 
 /// The line is of the kind of the entry: a separator, a line that opens a
-/// submenu, or another line.
+/// submenu, a switch that leaves the menu open, or another line.
 fn same_kind(item: &NSMenuItem, entry: &Entry) -> bool {
     match entry {
         Entry::Separator => item.isSeparatorItem(),
         Entry::Submenu { .. } => item.hasSubmenu(),
-        _ => !item.isSeparatorItem() && !item.hasSubmenu(),
+        _ => {
+            !item.isSeparatorItem()
+                && !item.hasSubmenu()
+                && item.view().is_some() == stays_open(entry)
+        }
     }
+}
+
+/// A switch whose click leaves the menu open
+/// ([`Action::keeps_menu_open`]): its line has a view of its own
+/// ([`switch_line`]). It stays one while a run greys it.
+fn stays_open(entry: &Entry) -> bool {
+    matches!(
+        entry,
+        Entry::Item {
+            mark: Mark::Check(_),
+            action,
+            ..
+        } if action.as_ref().is_none_or(Action::keeps_menu_open)
+    )
 }
 
 /// Gives `to` what `from` shows and does. Its submenu stays.
@@ -908,15 +920,19 @@ fn line_of(
             action,
             mark,
             icon,
+            help,
         } => {
             let item = titled(mtm, label);
+            if let Some(help) = help {
+                item.setToolTip(Some(&NSString::from_str(help)));
+            }
             if let Some(picture) = icon.and_then(line_picture) {
                 item.setImage(Some(&picture));
             }
             match action {
                 Some(action) => {
-                    if let Some(help) = model::help(action) {
-                        item.setToolTip(Some(&NSString::from_str(&help)));
+                    if let Some(of_action) = model::help(action).filter(|_| help.is_none()) {
+                        item.setToolTip(Some(&NSString::from_str(&of_action)));
                     }
                     actions.push(action.clone());
                     item.setTag(actions.len() as isize);
@@ -930,10 +946,17 @@ fn line_of(
                     }
                     item.setEnabled(true);
                 }
-                None => item.setEnabled(false),
+                // A line with no action is disabled ("Log out" during a
+                // run), but not one with a sign (a host during a run): a
+                // disabled line has a faint picture, and the sign is its
+                // colour.
+                None => item.setEnabled(!model::draws_disabled(None, *icon)),
             }
             if *mark == Mark::Check(true) {
                 item.setState(objc2_app_kit::NSControlStateValueOn);
+            }
+            if stays_open(entry) {
+                item.setView(Some(&switch_line::SwitchLine::new(mtm, &item)));
             }
             item
         }
@@ -1006,12 +1029,19 @@ fn line_of(
             item.setEnabled(true);
             item
         }
-        Entry::Stated { label, sign } => {
-            // Not disabled, which would make the sign faint: a line
-            // with no action, its text in the secondary colour.
+        Entry::Stated { label, icon, help } => {
+            // Not disabled, which would make the picture faint: a line
+            // with no action. A detail (a server of the MCP bridge) has
+            // its text in the secondary colour; the line of an app is a
+            // line of the menu as the others are.
             let item = titled(mtm, label);
-            item.setAttributedTitle(Some(&coloured(label, &NSColor::secondaryLabelColor())));
-            if let Some(picture) = line_picture(Icon::sign(*sign)) {
+            if let Some(help) = help {
+                item.setToolTip(Some(&NSString::from_str(help)));
+            }
+            if icon.app.is_none() {
+                item.setAttributedTitle(Some(&coloured(label, &NSColor::secondaryLabelColor())));
+            }
+            if let Some(picture) = line_picture(*icon) {
                 item.setImage(Some(&picture));
             }
             item.setEnabled(true);
@@ -1129,7 +1159,6 @@ fn work(shared: &Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'st
             runner: &SystemRunner,
             program: &program,
             desktop: &desktop,
-            at_login: &shared.login,
             runs: &shared.runs,
         };
         let after = job(&seams);
@@ -1137,9 +1166,6 @@ fn work(shared: &Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'st
         // open shows its end.
         refresh_now();
         menu_changed_soon();
-        // One "Start at login" for everything: the MCP bridge follows the
-        // tray icon, after a run that put it there and after the switch.
-        actions::keep_bridge_login(&shared.home, shared.login.is_on(), &OsBridge, &shared.runs);
         // A run may have changed a setup or the context: the menu shows
         // them as they are now, and a new context may open the upload of
         // the sessions.

@@ -30,6 +30,9 @@
 //! - [`legacy`]: the setups that the installer scripts of an earlier
 //!   version wrote, as undo entries for a connect to take over or a
 //!   disconnect to remove.
+//! - [`leftover`]: what an earlier version of this program left of such a
+//!   setup and that keeps the app from starting, taken out by the next run
+//!   on the app, at its launch and by the tray icon.
 //! - [`tool_prefix`]: the permission rules follow the gateway's tool
 //!   prefix, at a launch of the app.
 //!
@@ -53,6 +56,7 @@ pub(crate) mod files;
 pub mod install;
 pub mod journal;
 pub mod json_text;
+pub mod leftover;
 pub mod legacy;
 pub(crate) mod lock;
 pub mod manifest;

@@ -167,16 +167,11 @@ impl Loaded {
 /// stops nothing here: the file of the contexts says which MCP bridge runs.
 pub trait BridgeControl {
     /// `running`: `archestra` runs in the background, with the MCP bridge
-    /// of the connected context. `auto_start`: `archestra` starts at login.
+    /// of the connected context.
     fn status(&self, home: &Path) -> Result<Status, String>;
     /// Turns the MCP bridge of `config` on, and starts `archestra` in the
     /// background when it does not run.
     fn start(&self, home: &Path, config: &Path) -> Result<(), String>;
-    /// Puts `archestra` in the background into the start at login.
-    fn enable(&self, home: &Path) -> Result<(), String>;
-    /// Takes `archestra` in the background out of the start at login.
-    /// `false`: it was not there.
-    fn disable(&self, home: &Path) -> Result<bool, String>;
 }
 
 /// `archestra` in the background on this computer, through [`autostart`].
@@ -188,7 +183,6 @@ impl BridgeControl for OsBridge {
         let on = bridge_config_to_run(home).is_some_and(|config| crate::bridge::is_on(&config));
         Ok(Status {
             running: os.running && on,
-            ..os
         })
     }
 
@@ -201,15 +195,6 @@ impl BridgeControl for OsBridge {
         // With the config file of before contexts, it follows the contexts.
         autostart::start_at(home, &layout::bridge_config_path(home))
             .map_err(|error| error.to_string())
-    }
-
-    fn enable(&self, home: &Path) -> Result<(), String> {
-        autostart::enable_at(home, &layout::bridge_config_path(home))
-            .map_err(|error| error.to_string())
-    }
-
-    fn disable(&self, home: &Path) -> Result<bool, String> {
-        autostart::disable_at(home).map_err(|error| error.to_string())
     }
 }
 

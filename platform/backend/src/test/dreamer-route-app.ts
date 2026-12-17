@@ -15,6 +15,8 @@ import type { User } from "@/types";
 import type {
   DreamerChangeKind,
   DreamerCitation,
+  DreamerInsightKind,
+  DreamerInsightQuote,
   DreamerLessonChangeKind,
   DreamerRecordInput,
   DreamerRunStatus,
@@ -55,6 +57,9 @@ export interface DreamerTestApp {
   makeInsight(params: {
     runId: string;
     what?: string;
+    kind?: DreamerInsightKind | null;
+    description?: string;
+    quotes?: DreamerInsightQuote[];
     entries: EntryRef[];
   }): Promise<string>;
   makeLesson(params: {
@@ -171,6 +176,9 @@ export function useDreamerTestApp(): DreamerTestApp {
         .values({
           organizationId: ctx.organizationId,
           what: params.what ?? "The build is flaky",
+          kind: params.kind ?? null,
+          description: params.description ?? "",
+          quotes: params.quotes ?? [],
           createdRunId: params.runId,
           updatedRunId: params.runId,
         })

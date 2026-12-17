@@ -1,5 +1,5 @@
 -- drizzle-migration-linter: allow-breaking
--- drizzle-migration-linter: reason=The tombstone foreign keys are on dreamer_tombstones, which this migration creates empty; the dreamer_settings foreign keys are on grouper_model_id and github_app_config_id, which it adds as nullable with no default, so every existing row holds null. The dreamer_miner_batches foreign keys are on that table, which this migration creates empty. No constraint has existing rows to validate. ON DELETE CASCADE is intended: deleting an organization or a person removes their tombstones, and deleting an organization or an LLM API key removes the Miner batches only it could delete. The data steps delete dreamer_records a tombstone withdraws (every cut of a session with a privacy-skipped or owner-deleted piece, whose prompts no v1 row knows), whose insight and lesson links cascade by design; every other column is additive and nullable or has a constant default.
+-- drizzle-migration-linter: reason=The tombstone foreign keys are on dreamer_tombstones, which this migration creates empty; the dreamer_settings foreign keys are on grouper_model_id and github_app_config_id, which it adds as nullable with no default, so every existing row holds null. The dreamer_miner_batches foreign keys are on that table, which this migration creates empty. The dreamer_insights kind CHECK is on a column it adds as nullable with no default, so every existing row holds null. No constraint has existing rows to validate. ON DELETE CASCADE is intended: deleting an organization or a person removes their tombstones, and deleting an organization or an LLM API key removes the Miner batches only it could delete. The data steps delete dreamer_records a tombstone withdraws (every cut of a session with a privacy-skipped or owner-deleted piece, whose prompts no v1 row knows), whose insight and lesson links cascade by design; every other column is additive and nullable or has a constant default.
 CREATE TABLE "dreamer_miner_batches" (
 	"id" uuid PRIMARY KEY NOT NULL,
 	"batch_id" text,
@@ -260,4 +260,8 @@ $$;--> statement-breakpoint
 CREATE TRIGGER "dreamer_v2_writes_only" BEFORE INSERT OR UPDATE OR DELETE ON "dreamer_records" FOR EACH ROW EXECUTE FUNCTION "dreamer_v2_writes_only"();--> statement-breakpoint
 CREATE TRIGGER "dreamer_v2_writes_only" BEFORE INSERT OR UPDATE OR DELETE ON "dreamer_insight_entries" FOR EACH ROW EXECUTE FUNCTION "dreamer_v2_writes_only"();--> statement-breakpoint
 CREATE TRIGGER "dreamer_v2_writes_only" BEFORE INSERT OR UPDATE OR DELETE ON "dreamer_lesson_entries" FOR EACH ROW EXECUTE FUNCTION "dreamer_v2_writes_only"();--> statement-breakpoint
-ALTER TABLE "dreamer_lessons" ADD COLUMN "why_none_category" text;
+ALTER TABLE "dreamer_lessons" ADD COLUMN "why_none_category" text;--> statement-breakpoint
+ALTER TABLE "dreamer_insights" ADD COLUMN "kind" text;--> statement-breakpoint
+ALTER TABLE "dreamer_insights" ADD COLUMN "description" text DEFAULT '' NOT NULL;--> statement-breakpoint
+ALTER TABLE "dreamer_insights" ADD COLUMN "quotes" jsonb DEFAULT '[]'::jsonb NOT NULL;--> statement-breakpoint
+ALTER TABLE "dreamer_insights" ADD CONSTRAINT "dreamer_insights_kind_check" CHECK ("dreamer_insights"."kind" in ('problem', 'chore'));

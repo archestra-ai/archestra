@@ -14,6 +14,7 @@ use dreamer_core::sink::{
     RepoPath, SkillName,
 };
 use dreamer_core::{CanonicalRepo, ClaudeCode, Role, Session, SessionSource, canonical_repo};
+use serde::Serialize;
 
 #[derive(Debug, thiserror::Error)]
 pub enum InputError {
@@ -30,6 +31,13 @@ pub enum InputError {
     },
     #[error("--repo {0}: its origin remote is not a canonical host/owner/repo")]
     NotCanonical(PathBuf),
+    #[error(
+        "--repo {dir}: cannot pin origin's default branch ({source}); pass --repo-ref HEAD to pin the local head"
+    )]
+    NoOriginDefault {
+        dir: PathBuf,
+        source: Box<InputError>,
+    },
 }
 
 fn io_error(path: &Path) -> impl FnOnce(std::io::Error) -> InputError + '_ {
@@ -45,6 +53,8 @@ pub fn git(dir: &Path, args: &[&str]) -> Result<String, InputError> {
         .arg(dir)
         .args(args)
         .env("GIT_NO_LAZY_FETCH", "1")
+        // A fetch that needs credentials fails instead of waiting on a prompt nobody sees.
+        .env("GIT_TERMINAL_PROMPT", "0")
         .output()
         .map_err(io_error(dir))?;
     match output.status.success() {
@@ -275,11 +285,78 @@ impl RepoMap {
     }
 }
 
-/// A private clone of a `--repo` at its `HEAD`: the curator reads it, the sink indexes it, and
-/// the source checkout is never touched. Removed with its temp dir.
+/// Which commit of a `--repo` the run reads.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RepoRef {
+    /// The head of origin's default branch, fetched first: what the team shares, not a local
+    /// branch or unpushed work.
+    OriginDefault,
+    /// A revision of the local checkout as given, such as `HEAD`.
+    Local(String),
+}
+
+/// The commit a `--repo` is read at, and the ref it came from.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Pin {
+    /// Such as `origin/main` or `HEAD`.
+    #[serde(rename = "ref")]
+    pub reference: String,
+    pub commit: String,
+}
+
+impl RepoRef {
+    pub fn pin(&self, repo: &Path) -> Result<Pin, InputError> {
+        let reference = match self {
+            Self::Local(reference) => reference.clone(),
+            Self::OriginDefault => {
+                origin_default(repo).map_err(|source| InputError::NoOriginDefault {
+                    dir: repo.to_owned(),
+                    source: Box::new(source),
+                })?
+            }
+        };
+        let commit = git(
+            repo,
+            &["rev-parse", "--verify", &format!("{reference}^{{commit}}")],
+        )?
+        .trim()
+        .to_owned();
+        Ok(Pin { reference, commit })
+    }
+}
+
+/// `origin/<default branch>` after a fetch: the local record of origin's HEAD when there is one,
+/// else origin's answer.
+fn origin_default(repo: &Path) -> Result<String, InputError> {
+    git(repo, &["fetch", "--quiet", "origin"])?;
+    const TRACKING: &str = "refs/remotes/origin/";
+    if let Ok(head) = git(
+        repo,
+        &["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"],
+    ) && let Some(branch) = head.trim().strip_prefix(TRACKING)
+    {
+        return Ok(format!("origin/{branch}"));
+    }
+    // `ref: refs/heads/<branch>\tHEAD`
+    let listed = git(repo, &["ls-remote", "--symref", "origin", "HEAD"])?;
+    listed
+        .lines()
+        .find_map(|l| l.strip_prefix("ref: refs/heads/")?.strip_suffix("\tHEAD"))
+        .map(|branch| format!("origin/{branch}"))
+        .ok_or_else(|| InputError::Git {
+            dir: repo.to_owned(),
+            args: "ls-remote --symref origin HEAD".into(),
+            stderr: "origin names no default branch".into(),
+        })
+}
+
+/// A private clone of a `--repo` at its pinned commit: the curator reads it, the sink indexes
+/// it, and the source checkout's files are never touched (a default pin fetches origin into it).
+/// Removed with its temp dir.
 pub struct Snapshot {
     pub root: PathBuf,
     pub commit: String,
+    pub pin: Pin,
     pub index: sink::Checkout,
     /// Markdown docs: README files, docs folders, skills and rule files.
     doc_paths: Vec<RepoPath>,
@@ -287,8 +364,9 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
-    pub fn take(repo: &LocalRepo) -> Result<Self, InputError> {
-        let commit = git(&repo.path, &["rev-parse", "HEAD"])?.trim().to_owned();
+    pub fn take(repo: &LocalRepo, reference: &RepoRef) -> Result<Self, InputError> {
+        let pin = reference.pin(&repo.path)?;
+        let commit = pin.commit.clone();
         let dir = tempfile::Builder::new()
             .prefix("dreamer-local-repo-")
             .tempdir()
@@ -324,9 +402,14 @@ impl Snapshot {
                 },
                 false => None,
             };
+            let text = match link {
+                None if checkout::wants_text(path) => read_text(&root.join(path)),
+                _ => None,
+            };
             tracked.push(TrackedFile {
                 path: path.to_owned(),
                 link,
+                text,
             });
         }
         let CheckoutIndex { checkout, docs, .. } =
@@ -335,6 +418,7 @@ impl Snapshot {
             index: checkout,
             root,
             commit,
+            pin,
             doc_paths: docs,
             _dir: dir,
         })
@@ -364,6 +448,16 @@ impl Snapshot {
         let in_docs = in_repo && docs.chunks(500).any(found);
         (in_repo, in_docs)
     }
+}
+
+/// A file's text when it is bounded UTF-8 text: a manifest or doc too large or binary is left out
+/// of the index rather than failing the run.
+fn read_text(file: &Path) -> Option<String> {
+    let bytes = usize::try_from(std::fs::metadata(file).ok()?.len()).unwrap_or(usize::MAX);
+    if bytes > checkout::MAX_BASE_BYTES {
+        return None;
+    }
+    checkout::base_text(std::fs::read(file).ok()?).ok()
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -433,6 +527,186 @@ pub const OWNER: &str = "me";
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn run(dir: &Path, args: &[&str]) -> String {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    }
+
+    struct Repos {
+        _tmp: tempfile::TempDir,
+        local: LocalRepo,
+        /// The head of origin's default branch, `trunk`.
+        trunk: String,
+        /// The head of origin's other branch, `release`.
+        release: String,
+    }
+
+    /// An origin whose default branch is `trunk`, and a clone of it whose HEAD is a local commit
+    /// origin has never seen, on a branch of its own.
+    fn repos() -> Repos {
+        let tmp = tempfile::tempdir().unwrap();
+        let seed = tmp.path().join("seed");
+        std::fs::create_dir_all(&seed).unwrap();
+        run(&seed, &["init", "--quiet", "--initial-branch", "trunk"]);
+        std::fs::write(seed.join("AGENTS.md"), "# Agents\n").unwrap();
+        std::fs::write(seed.join("package.json"), r#"{"scripts": {"check": "x"}}"#).unwrap();
+        run(&seed, &["add", "."]);
+        run(&seed, &["commit", "--quiet", "-m", "one"]);
+        run(&seed, &["branch", "release"]);
+        let origin = tmp.path().join("origin.git");
+        run(
+            tmp.path(),
+            &[
+                "clone",
+                "--quiet",
+                "--bare",
+                seed.to_str().unwrap(),
+                origin.to_str().unwrap(),
+            ],
+        );
+        let path = tmp.path().join("local");
+        run(
+            tmp.path(),
+            &[
+                "clone",
+                "--quiet",
+                origin.to_str().unwrap(),
+                path.to_str().unwrap(),
+            ],
+        );
+        // Origin moves on after the clone: only a fetch sees its new head.
+        std::fs::write(seed.join("README.md"), "# Readme\n").unwrap();
+        run(&seed, &["add", "."]);
+        run(&seed, &["commit", "--quiet", "-m", "two"]);
+        run(
+            &seed,
+            &["push", "--quiet", origin.to_str().unwrap(), "trunk"],
+        );
+        let trunk = run(&seed, &["rev-parse", "trunk"]);
+        let release = run(&seed, &["rev-parse", "release"]);
+        run(&path, &["checkout", "--quiet", "-b", "mine"]);
+        std::fs::write(path.join("NOTES.md"), "unpushed\n").unwrap();
+        run(&path, &["add", "."]);
+        run(&path, &["commit", "--quiet", "-m", "unpushed"]);
+        let remote = "https://github.com/acme/demo.git".to_owned();
+        let local = LocalRepo {
+            path: path.canonicalize().unwrap(),
+            canonical: canonical_repo(&remote).unwrap(),
+            remote,
+        };
+        Repos {
+            _tmp: tmp,
+            local,
+            trunk,
+            release,
+        }
+    }
+
+    #[test]
+    fn a_snapshot_reads_origins_default_branch_not_the_local_head() {
+        let r = repos();
+        let snapshot = Snapshot::take(&r.local, &RepoRef::OriginDefault).unwrap();
+        assert_eq!(snapshot.pin.reference, "origin/trunk");
+        assert_eq!(snapshot.commit, r.trunk);
+        assert_eq!(run(&snapshot.root, &["rev-parse", "HEAD"]), r.trunk);
+        assert!(snapshot.root.join("README.md").is_file());
+        assert!(!snapshot.root.join("NOTES.md").exists());
+        // The source checkout stays on its own branch, its files untouched.
+        assert_eq!(
+            run(&r.local.path, &["rev-parse", "--abbrev-ref", "HEAD"]),
+            "mine"
+        );
+        assert_eq!(run(&r.local.path, &["status", "--porcelain"]), "");
+    }
+
+    #[test]
+    fn repo_ref_head_reads_the_local_head() {
+        let r = repos();
+        let head = run(&r.local.path, &["rev-parse", "HEAD"]);
+        let snapshot = Snapshot::take(&r.local, &RepoRef::Local("HEAD".into())).unwrap();
+        assert_eq!(
+            snapshot.pin,
+            Pin {
+                reference: "HEAD".into(),
+                commit: head
+            }
+        );
+        assert!(snapshot.root.join("NOTES.md").is_file());
+    }
+
+    #[test]
+    fn the_local_record_of_origins_head_wins_and_without_it_origin_is_asked() {
+        let r = repos();
+        run(&r.local.path, &["remote", "set-head", "origin", "release"]);
+        let pinned = RepoRef::OriginDefault.pin(&r.local.path).unwrap();
+        assert_eq!(
+            pinned,
+            Pin {
+                reference: "origin/release".into(),
+                commit: r.release.clone()
+            }
+        );
+
+        run(&r.local.path, &["remote", "set-head", "origin", "--delete"]);
+        // A fetch would record origin's HEAD again otherwise.
+        run(
+            &r.local.path,
+            &["config", "remote.origin.followRemoteHEAD", "never"],
+        );
+        let pinned = RepoRef::OriginDefault.pin(&r.local.path).unwrap();
+        assert_eq!(
+            pinned,
+            Pin {
+                reference: "origin/trunk".into(),
+                commit: r.trunk.clone()
+            }
+        );
+        let recorded = Command::new("git")
+            .arg("-C")
+            .arg(&r.local.path)
+            .args(["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"])
+            .status()
+            .unwrap();
+        assert!(!recorded.success(), "the pin came from ls-remote");
+    }
+
+    #[test]
+    fn an_unreachable_origin_fails_with_the_way_out() {
+        let r = repos();
+        run(
+            &r.local.path,
+            &["remote", "set-url", "origin", "/nonexistent/origin.git"],
+        );
+        let err = RepoRef::OriginDefault.pin(&r.local.path).unwrap_err();
+        assert!(matches!(err, InputError::NoOriginDefault { .. }), "{err}");
+    }
+
+    #[test]
+    fn a_snapshot_sends_the_text_of_manifests_and_rule_files() {
+        let r = repos();
+        let snapshot = Snapshot::take(&r.local, &RepoRef::OriginDefault).unwrap();
+        let scripts: Vec<&String> = snapshot
+            .index
+            .packages
+            .values()
+            .flat_map(|p| &p.scripts)
+            .collect();
+        assert_eq!(scripts, ["check"]);
+        let agents = RepoPath::parse("AGENTS.md").unwrap();
+        assert!(snapshot.index.doc_lines.contains_key(&agents));
+    }
 
     #[test]
     fn days_round_trip() {

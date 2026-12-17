@@ -9,6 +9,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use dreamer_core::checkout::TrackedFile;
 use dreamer_core::corpus::{Corpus, CorpusError, Day, PieceFacts, PieceKey, Scope, Window};
 use dreamer_core::eligibility::EligibilityInput;
+use dreamer_core::evidence::EvidenceInput;
 use dreamer_core::grouper::GrouperLaneOutput;
 use dreamer_core::lanes::{InsightFacts, LaneConfig, LaneError, LanePlan, UnseenEntry};
 use dreamer_core::partition::InsightId;
@@ -491,6 +492,17 @@ pub fn grounding_lookups(grounding_json: String) -> napi::Result<String> {
                 })
                 .collect();
         to_json(&lookups)
+    })
+}
+
+/// The Curator's evidence files and index: an `EvidenceInput` JSON (`{ insights, pieces }`) to
+/// `{ files: [{ path, text, lines }], index: InsightIndexFacts[] }`, `path` relative to the
+/// evidence root. Deterministic: the same input renders the same bytes.
+#[napi]
+pub fn evidence_files(input_json: String) -> napi::Result<String> {
+    guarded(|| {
+        let input: EvidenceInput = parse(&input_json, "evidence input")?;
+        to_json(&dreamer_core::evidence::evidence(input))
     })
 }
 

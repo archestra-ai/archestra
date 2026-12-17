@@ -32,6 +32,13 @@ export declare function defaultThresholds(): string
 export declare function eligibility(inputJson: string, configJson?: string | undefined | null): string
 
 /**
+ * The Curator's evidence files and index: an `EvidenceInput` JSON (`{ insights, pieces }`) to
+ * `{ files: [{ path, text, lines }], index: InsightIndexFacts[] }`, `path` relative to the
+ * evidence root. Deterministic: the same input renders the same bytes.
+ */
+export declare function evidenceFiles(inputJson: string): string
+
+/**
  * The grounding values of a draft (`Grounding[]` JSON) the host looks up in the repository,
  * normalized as the sink compares them: `[{ value, pattern }]`, `pattern` for `git grep -E`.
  */

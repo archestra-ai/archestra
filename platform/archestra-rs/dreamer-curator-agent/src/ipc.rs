@@ -15,6 +15,10 @@ use serde_json::{Map, Value};
 
 pub type JsonObject = Map<String, Value>;
 
+/// The virtual root the agent's file tools read [`CuratorInput::evidence_dir`] under: a path
+/// that is exactly this or starts with it and `/` resolves inside the evidence dir.
+pub const EVIDENCE_ROOT: &str = "/evidence";
+
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct InsightId(pub String);
@@ -58,6 +62,10 @@ pub struct CuratorInput {
     pub commit_sha: Option<String>,
     /// The read-only checkout at `commit_sha`. `None` runs the agent without repo tools.
     pub repo_root: Option<PathBuf>,
+    /// An existing host dir of per-insight evidence files, read-only, shown to the agent as
+    /// [`EVIDENCE_ROOT`]. Absent from older hosts.
+    #[serde(default)]
+    pub evidence_dir: Option<PathBuf>,
     // The next fields are context for the model. Their schema is owned by the host (dreamer-core
     // builds them); this binary forwards them verbatim and only needs each insight's id.
     pub corpus_stats: JsonObject,
@@ -383,6 +391,7 @@ mod tests {
         let input: CuratorInput = serde_json::from_value(valid_input()).unwrap();
         assert_eq!(input.max_turns.get(), 200);
         assert_eq!(input.timeout_secs.get(), 2400);
+        assert!(input.evidence_dir.is_none());
         assert_eq!(input.insights[0].insight_id, InsightId("i-1".into()));
         assert_eq!(input.insights[0].detail["title"], "flaky test");
     }

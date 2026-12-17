@@ -26,6 +26,8 @@ import { DreamerLostClaim, type DreamerRunLease } from "@/models/dreamer-write";
 import { enqueueDreamerRun } from "@/services/dreamer";
 import { canonicalRepoOf } from "@/services/dreamer-canonical-repo";
 import {
+  type CoreInsightQuote,
+  type CuratorInsight,
   type CuratorProgress,
   curatorDependencies,
   curatorPublication,
@@ -58,7 +60,12 @@ import {
 import { TaskInterruptedByShutdownError } from "@/task-queue/task-interrupted-error";
 import { TaskReschedule } from "@/task-queue/task-reschedule";
 import type { TaskClaim, TaskHandlerContext } from "@/types";
-import type { DreamerPromptHash, DreamerRunStage } from "@/types/dreamer";
+import type {
+  DreamerInsightKind,
+  DreamerInsightQuote,
+  DreamerPromptHash,
+  DreamerRunStage,
+} from "@/types/dreamer";
 import {
   defaultMaxOutputTokens,
   resolveModelOutputBudget,
@@ -569,6 +576,7 @@ class DreamerJob {
       insights: located.map(({ insight, canonical_repo, newest_day }) => ({
         id: insight.id,
         what: insight.what,
+        description: insight.description,
         canonical_repo,
         newest_day,
       })),
@@ -598,6 +606,16 @@ class DreamerJob {
     for (const insight of active) {
       insights[insight.id] = {
         what: insight.what,
+        kind: insight.kind,
+        description: insight.description,
+        // A quote of an entry the run did not read is left out.
+        quotes: insight.quotes.flatMap((quote) => {
+          const id = byRef.get(linkKey(quote));
+          const entry = id === undefined ? undefined : byId.get(id);
+          return entry
+            ? [{ entry: entry.id, piece: entry.session, text: quote.text }]
+            : [];
+        }),
         entries: insight.entries.flatMap(
           (ref) => byRef.get(linkKey(ref)) ?? [],
         ),
@@ -717,9 +735,9 @@ class DreamerJob {
       insights.set(id, {
         id,
         existing: true,
-        what: insight.what,
-        entries: insight.entries,
+        ...insight,
         added: [],
+        revised: false,
       });
     }
     for (const insight of grouped) {
@@ -730,8 +748,12 @@ class DreamerJob {
         id,
         existing,
         what: insight.what,
+        kind: insight.kind,
+        description: insight.description,
+        quotes: insight.quotes,
         entries: insight.entries,
         added: insight.added,
+        revised: insight.revised,
       });
     }
     const next: CuratorStage = {
@@ -778,6 +800,10 @@ class DreamerJob {
         id: insight.id,
         existing: insight.existing,
         what: insight.what,
+        kind: insight.kind,
+        description: insight.description,
+        quotes: quotesOf(state, insight.quotes),
+        revised: insight.revised,
         entries: refsOf(insight.existing ? insight.added : insight.entries),
       })),
       lessons,
@@ -844,10 +870,12 @@ const dreamerJob = new DreamerJob();
 
 /**
  * 1: the Grouper of one call list (`grouper`, `insightIds`); 2: lanes;
- * 3: evidence versions cover each entry's prompts. A run stopped mid-stage
- * by an earlier version starts over from its records, not from its state.
+ * 3: evidence versions cover each entry's prompts; 4: insights have a kind,
+ * a description and quotes, and the Curator's input is an index of its
+ * evidence files. A run stopped mid-stage by an earlier version starts over
+ * from its records, not from its state.
  */
-const STATE_VERSION = 3;
+const STATE_VERSION = 4;
 /** Starts over after a retraction scrubbed the run, before it gives up. */
 const MAX_RESTARTS = 3;
 /** How often an ended run's task tries again to delete orphaned batches. */
@@ -928,21 +956,24 @@ type CoreGroupedInsight = {
     | { kind: "existing"; id: string }
     | { kind: "new"; lane: string; n: number };
   what: string;
+  kind: DreamerInsightKind | null;
+  description: string;
+  quotes: CoreInsightQuote[];
   entries: string[];
   added: string[];
+  revised: boolean;
 };
 
 /** An active insight of an earlier run, by the run's entry ids. */
-type StoredInsight = { what: string; entries: string[] };
+type StoredInsight = Omit<CuratorInsight, "id">;
 
 /** An insight the Curator reads. */
-type RunInsight = {
-  id: string;
+type RunInsight = CuratorInsight & {
   existing: boolean;
-  what: string;
-  entries: string[];
   /** Entries this run put in it: all an earlier insight gets stored. */
   added: string[];
+  /** This run rewrote its description and quotes. */
+  revised: boolean;
 };
 
 /** One lane of the Grouper: its core state, then its output. */
@@ -984,7 +1015,7 @@ type JobState = GrouperStage | CuratorStage;
  * `recordId:entryId:contentHash`; one of a run of version 1 has no hash.
  */
 type DoneState = {
-  version: 1 | 2 | typeof STATE_VERSION;
+  version: 1 | 2 | 3 | typeof STATE_VERSION;
   stage: "done";
   seen: string[];
 };
@@ -1119,6 +1150,7 @@ async function planLanes(params: {
   insights: Array<{
     id: string;
     what: string;
+    description: string;
     canonical_repo: string | null;
     newest_day: string;
   }>;
@@ -1137,8 +1169,12 @@ async function planLanes(params: {
             id: insight.id,
             canonical_repo: insight.canonical_repo,
             newest_day: insight.newest_day,
+            // The Grouper's listing shows the description under `what`.
             tokens: Math.ceil(
-              (insight.what.length + LISTING_CHARS) / CHARS_PER_TOKEN,
+              (insight.what.length +
+                insight.description.length +
+                LISTING_CHARS) /
+                CHARS_PER_TOKEN,
             ),
             vector: vectors.get(insight.id) ?? null,
           })),
@@ -1275,6 +1311,19 @@ async function inParallel<T>(params: {
   if (first) throw (first as { error: unknown }).error;
 }
 
+/** The quotes as the run stores them: by their record entries. */
+function quotesOf(
+  state: Pick<JobBase, "refs">,
+  quotes: CoreInsightQuote[],
+): DreamerInsightQuote[] {
+  return quotes.flatMap((quote) => {
+    const ref = state.refs[quote.entry];
+    return ref
+      ? [{ recordId: ref.recordId, entryId: ref.entryId, text: quote.text }]
+      : [];
+  });
+}
+
 /** A link's key: a record entry as insights and lessons name it. */
 function linkKey(ref: { recordId: string; entryId: string }): string {
   return `${ref.recordId}:${ref.entryId}`;
@@ -1317,7 +1366,7 @@ function isJobState(state: unknown): state is JobState {
 function isLegacyState(state: unknown): boolean {
   const s = state as { version?: unknown; stage?: unknown } | null;
   return (
-    (s?.version === 1 || s?.version === 2) &&
+    (s?.version === 1 || s?.version === 2 || s?.version === 3) &&
     (s.stage === "grouper" || s.stage === "curator")
   );
 }
@@ -1325,7 +1374,10 @@ function isLegacyState(state: unknown): boolean {
 function isDoneState(state: unknown): state is DoneState {
   const s = state as Partial<DoneState> | null;
   return (
-    (s?.version === 1 || s?.version === 2 || s?.version === STATE_VERSION) &&
+    (s?.version === 1 ||
+      s?.version === 2 ||
+      s?.version === 3 ||
+      s?.version === STATE_VERSION) &&
     s.stage === "done" &&
     Array.isArray(s.seen)
   );

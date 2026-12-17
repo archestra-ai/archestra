@@ -18,7 +18,7 @@ use nitpicker_agent::llm::LLMClient;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::ipc::{CuratorInput, CuratorOutput, InsightBrief, InsightId, JsonObject};
+use crate::ipc::{CuratorInput, CuratorOutput, EVIDENCE_ROOT, InsightBrief, InsightId, JsonObject};
 use crate::relay::{HostLink, RelayClient};
 use crate::tools::{Checkout, CommitSha, FINISH_TOOL, build_tools};
 
@@ -63,6 +63,9 @@ struct Brief<'a> {
     canonical_repo: Option<&'a str>,
     commit_sha: Option<&'a str>,
     repo_checkout: bool,
+    /// Left out when there is none, so a scope without evidence keeps its first message.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    evidence_root: Option<&'a str>,
     corpus_stats: &'a JsonObject,
     insights: &'a [InsightBrief],
     budgets: &'a JsonObject,
@@ -88,7 +91,30 @@ fn checkout(input: &CuratorInput) -> Result<Option<Checkout>, CuratorError> {
     }
 }
 
-fn validate(input: &CuratorInput) -> Result<(Option<Checkout>, BTreeSet<InsightId>), CuratorError> {
+fn evidence_dir(input: &CuratorInput) -> Result<Option<PathBuf>, CuratorError> {
+    let Some(dir) = &input.evidence_dir else {
+        return Ok(None);
+    };
+    let invalid = |message: String| Err(CuratorError::InvalidInput(message));
+    if !dir.is_absolute() {
+        return invalid(format!("evidence_dir {} must be absolute", dir.display()));
+    }
+    let dir = dir.canonicalize().map_err(|err| {
+        CuratorError::InvalidInput(format!("evidence_dir {}: {err}", dir.display()))
+    })?;
+    match dir.is_dir() {
+        true => Ok(Some(dir)),
+        false => invalid(format!("evidence_dir {} is not a directory", dir.display())),
+    }
+}
+
+struct Validated {
+    checkout: Option<Checkout>,
+    evidence_dir: Option<PathBuf>,
+    insight_ids: BTreeSet<InsightId>,
+}
+
+fn validate(input: &CuratorInput) -> Result<Validated, CuratorError> {
     let invalid = |message: &str| Err(CuratorError::InvalidInput(message.to_owned()));
     if !input.socket_path.is_absolute() {
         return invalid("socket_path must be absolute");
@@ -105,11 +131,19 @@ fn validate(input: &CuratorInput) -> Result<(Option<Checkout>, BTreeSet<InsightI
             return invalid("insight ids must be unique");
         }
     }
-    Ok((checkout(input)?, ids))
+    Ok(Validated {
+        checkout: checkout(input)?,
+        evidence_dir: evidence_dir(input)?,
+        insight_ids: ids,
+    })
 }
 
 pub async fn run(input: CuratorInput) -> Result<CuratorOutput, CuratorError> {
-    let (checkout, insight_ids) = validate(&input)?;
+    let Validated {
+        checkout,
+        evidence_dir,
+        insight_ids,
+    } = validate(&input)?;
     let link = Arc::new(HostLink::new(
         input.socket_path.clone(),
         input.token.clone(),
@@ -117,6 +151,7 @@ pub async fn run(input: CuratorInput) -> Result<CuratorOutput, CuratorError> {
     let result = Arc::new(Mutex::new(None));
     let tools = build_tools(
         checkout.as_ref(),
+        evidence_dir.as_deref(),
         &link,
         insight_ids,
         input.max_turns.get(),
@@ -126,6 +161,7 @@ pub async fn run(input: CuratorInput) -> Result<CuratorOutput, CuratorError> {
         canonical_repo: input.canonical_repo.as_deref(),
         commit_sha: input.commit_sha.as_deref(),
         repo_checkout: checkout.is_some(),
+        evidence_root: evidence_dir.as_ref().map(|_| EVIDENCE_ROOT),
         corpus_stats: &input.corpus_stats,
         insights: &input.insights,
         budgets: &input.budgets,
@@ -136,7 +172,8 @@ pub async fn run(input: CuratorInput) -> Result<CuratorOutput, CuratorError> {
         "Curation input:\n```json\n{}\n```",
         serde_json::to_string_pretty(&brief).map_err(|err| CuratorError::Agent(err.into()))?
     );
-    // Without a checkout no tool reads the work dir; nitpicker still wants one.
+    // No tool reads the work dir (file tools resolve against their own roots); nitpicker still
+    // wants one.
     let work_dir: PathBuf = checkout
         .as_ref()
         .map_or_else(|| PathBuf::from("/"), |checkout| checkout.root.clone());

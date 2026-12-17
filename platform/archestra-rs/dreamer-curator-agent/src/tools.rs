@@ -19,8 +19,8 @@ use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 
 use crate::ipc::{
-    CuratorOutput, HostToolName, InsightId, JsonObject, ResolveTargetArgs, ResolveTargetResult,
-    SkipReason, SubmitProposalArgs, SubmitProposalResult,
+    CuratorOutput, EVIDENCE_ROOT, HostToolName, InsightId, JsonObject, ResolveTargetArgs,
+    ResolveTargetResult, SkipReason, SubmitProposalArgs, SubmitProposalResult,
 };
 use crate::relay::HostLink;
 
@@ -68,8 +68,164 @@ pub struct Checkout {
     pub commit: CommitSha,
 }
 
+/// Which tree a file tool reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Area {
+    Repo,
+    /// The host's evidence dir, which the model sees as [`EVIDENCE_ROOT`].
+    Evidence,
+}
+
+/// One tree the file tools read, canonical so path checks compare like with like.
+#[derive(Clone, Debug)]
+struct Root {
+    area: Area,
+    path: PathBuf,
+}
+
+impl Root {
+    fn name(&self) -> &'static str {
+        match self.area {
+            Area::Repo => "the repository",
+            Area::Evidence => EVIDENCE_ROOT,
+        }
+    }
+
+    /// A path inside this root as the model sees it: repo-relative, or under `/evidence`, never
+    /// the host's own location of the evidence dir.
+    fn show(&self, full: &Path) -> String {
+        let relative = full.strip_prefix(&self.path).unwrap_or(full);
+        match self.area {
+            Area::Repo => relative.display().to_string(),
+            Area::Evidence if relative.as_os_str().is_empty() => EVIDENCE_ROOT.to_owned(),
+            Area::Evidence => format!("{EVIDENCE_ROOT}/{}", relative.display()),
+        }
+    }
+
+    /// `relative` resolved (links followed) inside this root, and outside any `.git` of the
+    /// checkout, which holds no text worth reading and pack files of any size. `raw` is what the
+    /// model wrote, for the errors.
+    fn resolve(&self, relative: &str, raw: &str) -> eyre::Result<PathBuf> {
+        let name = self.name();
+        let full = self.path.join(relative).canonicalize().map_err(|err| {
+            eyre::eyre!("cannot resolve path {raw:?}: {err}. Only files in {name} are accessible.")
+        })?;
+        let Ok(inside) = full.strip_prefix(&self.path) else {
+            eyre::bail!("access denied: {raw:?} is outside {name}");
+        };
+        if self.area == Area::Repo && inside.components().any(|c| c.as_os_str() == ".git") {
+            eyre::bail!(
+                "access denied: {raw:?} is inside .git; use git_log or git_show for history"
+            );
+        }
+        Ok(full)
+    }
+}
+
+/// The trees the file tools read: there is at least one.
+#[derive(Clone, Debug)]
+enum FileRoots {
+    Repo(Root),
+    /// A personal scope: no checkout, only the evidence.
+    Evidence(Root),
+    Both {
+        repo: Root,
+        evidence: Root,
+    },
+}
+
+impl FileRoots {
+    fn new(repo: Option<&Path>, evidence: Option<&Path>) -> Option<Self> {
+        let root = |area, path: &Path| Root {
+            area,
+            path: path.to_path_buf(),
+        };
+        match (repo, evidence) {
+            (None, None) => None,
+            (Some(repo), None) => Some(Self::Repo(root(Area::Repo, repo))),
+            (None, Some(evidence)) => Some(Self::Evidence(root(Area::Evidence, evidence))),
+            (Some(repo), Some(evidence)) => Some(Self::Both {
+                repo: root(Area::Repo, repo),
+                evidence: root(Area::Evidence, evidence),
+            }),
+        }
+    }
+
+    /// Where a search with no path looks: the repo when there is one.
+    fn default_root(&self) -> &Root {
+        match self {
+            Self::Repo(repo) | Self::Both { repo, .. } => repo,
+            Self::Evidence(evidence) => evidence,
+        }
+    }
+
+    /// The root a model-written path names, and the path relative to it. `/evidence` and
+    /// `/evidence/...` name the evidence dir; anything else (a relative `evidence/...` too) is
+    /// the repo's.
+    fn route<'a>(&self, raw: &'a str) -> eyre::Result<(&Root, &'a str)> {
+        let in_evidence = match raw.strip_prefix(EVIDENCE_ROOT) {
+            Some("") => Some(""),
+            Some(rest) => rest
+                .strip_prefix('/')
+                .map(|rest| rest.trim_start_matches('/')),
+            None => None,
+        };
+        match (self, in_evidence) {
+            (Self::Evidence(evidence) | Self::Both { evidence, .. }, Some(rest)) => {
+                Ok((evidence, rest))
+            }
+            (Self::Repo(_), Some(_)) => {
+                eyre::bail!("{raw:?}: there is no {EVIDENCE_ROOT} in this scope")
+            }
+            (Self::Repo(repo) | Self::Both { repo, .. }, None) => Ok((repo, raw)),
+            (Self::Evidence(_), None) => eyre::bail!(
+                "access denied: {raw:?}: this scope has no repository checkout; only paths under \
+                 {EVIDENCE_ROOT}/ are readable"
+            ),
+        }
+    }
+
+    /// What the file tools' descriptions add about `/evidence`; nothing without it, so a scope
+    /// without evidence keeps the tool definitions it always had.
+    fn note(&self) -> Option<&'static str> {
+        match self {
+            Self::Repo(_) => None,
+            Self::Both { .. } => Some(
+                " Paths starting with /evidence/ read the insights' evidence files; any other \
+                 path, a relative 'evidence/...' too, is repository-relative.",
+            ),
+            Self::Evidence(_) => Some(
+                " This scope has no repository: only paths under /evidence/ (the insights' \
+                 evidence files) are readable.",
+            ),
+        }
+    }
+
+    /// `definition` with [`Self::note`] added, and its `path` parameter described to match.
+    fn describe(&self, mut definition: ToolDefinition) -> ToolDefinition {
+        let Some(note) = self.note() else {
+            return definition;
+        };
+        definition.description.push_str(note);
+        let path = match self {
+            Self::Evidence(_) => "A path under /evidence/.",
+            Self::Repo(_) | Self::Both { .. } => {
+                "A repository-relative path, or a path under /evidence/."
+            }
+        };
+        if let Some(described) = definition
+            .parameters
+            .pointer_mut("/properties/path/description")
+        {
+            *described = json!(path);
+        }
+        definition
+    }
+}
+
 pub fn build_tools(
     checkout: Option<&Checkout>,
+    evidence_dir: Option<&Path>,
     link: &Arc<HostLink>,
     known_insights: BTreeSet<InsightId>,
     max_turns: usize,
@@ -92,20 +248,23 @@ pub fn build_tools(
             result,
         }),
     ];
-    if let Some(checkout) = checkout {
+    if let Some(roots) = FileRoots::new(checkout.map(|c| c.root.as_path()), evidence_dir) {
+        let roots = Arc::new(roots);
         tools.extend([
             Arc::new(ReadFileTool {
-                root: checkout.root.clone(),
+                roots: Arc::clone(&roots),
             }) as Arc<dyn Tool>,
             Arc::new(GrepTool {
-                root: checkout.root.clone(),
+                roots: Arc::clone(&roots),
             }),
-            Arc::new(GlobTool {
-                root: checkout.root.clone(),
-            }),
+            Arc::new(GlobTool { roots }),
+        ]);
+    }
+    if let Some(checkout) = checkout {
+        tools.extend([
             Arc::new(GitLogTool {
                 checkout: checkout.clone(),
-            }),
+            }) as Arc<dyn Tool>,
             Arc::new(GitShowTool {
                 checkout: checkout.clone(),
             }),
@@ -127,9 +286,9 @@ fn parse_args<T: DeserializeOwned>(args: Value) -> eyre::Result<T> {
     serde_json::from_value(args).map_err(|err| eyre::eyre!("invalid arguments: {err}"))
 }
 
-/// A repo-relative path for git: no absolute path, no `..`, so it cannot leave the checkout even
-/// for paths that exist only in history and cannot be canonicalized.
-fn confined_path(raw: &str) -> eyre::Result<String> {
+/// A path relative to `inside` (a name for the errors): no absolute path, no `..`, so it cannot
+/// leave its root even when it names nothing that exists (git history, a glob pattern).
+fn confined_path(raw: &str, inside: &str) -> eyre::Result<String> {
     let path = Path::new(raw);
     let escapes = raw.is_empty()
         || path.is_absolute()
@@ -138,7 +297,7 @@ fn confined_path(raw: &str) -> eyre::Result<String> {
             .components()
             .any(|component| !matches!(component, Component::Normal(_) | Component::CurDir));
     match escapes {
-        true => eyre::bail!("access denied: {raw:?} must be a path inside the repository"),
+        true => eyre::bail!("access denied: {raw:?} must be a path inside {inside}"),
         false => Ok(raw.to_owned()),
     }
 }
@@ -246,26 +405,6 @@ async fn capped_output(mut command: Command) -> eyre::Result<GitOutput> {
     ))
 }
 
-/// nitpicker's `glob` checks the pattern only as text and follows symlinks, so a committed link
-/// to `..` or `/` would list files outside the checkout. This one walks the checkout without
-/// following links and lists only paths whose real location is inside it.
-/// A path the model names, resolved (links followed) inside the checkout and outside any `.git`,
-/// which holds no text worth reading and pack files of any size.
-fn readable_path(root: &Path, raw: &str) -> eyre::Result<PathBuf> {
-    let full = root.join(raw).canonicalize().map_err(|err| {
-        eyre::eyre!(
-            "cannot resolve path {raw:?}: {err}. Only files in the repository are accessible."
-        )
-    })?;
-    let Ok(relative) = full.strip_prefix(root) else {
-        eyre::bail!("access denied: {raw:?} is outside the repository");
-    };
-    if relative.components().any(|c| c.as_os_str() == ".git") {
-        eyre::bail!("access denied: {raw:?} is inside .git; use git_log or git_show for history");
-    }
-    Ok(full)
-}
-
 /// The text of a file's first bytes: cut back to its last whole line when `cut`, so no line (or
 /// character) is shown in part.
 fn text_of(mut bytes: Vec<u8>, cut: bool) -> eyre::Result<String> {
@@ -295,8 +434,7 @@ struct ReadFileArgs {
 
 /// nitpicker's `read_file`, reading at most `READ_MAX_BYTES` of a file and never one under `.git`.
 struct ReadFileTool {
-    /// Canonical.
-    root: PathBuf,
+    roots: Arc<FileRoots>,
 }
 
 impl Tool for ReadFileTool {
@@ -305,14 +443,16 @@ impl Tool for ReadFileTool {
     }
 
     fn definition(&self) -> ToolDefinition {
-        nitpicker_agent::tools::ReadFileTool.definition()
+        self.roots
+            .describe(nitpicker_agent::tools::ReadFileTool.definition())
     }
 
     fn call(&self, args: Value, _work_dir: PathBuf) -> ToolFuture {
-        let root = self.root.clone();
+        let roots = Arc::clone(&self.roots);
         Box::pin(async move {
             let args: ReadFileArgs = parse_args(args)?;
-            let full = readable_path(&root, &args.path)?;
+            let (root, relative) = roots.route(&args.path)?;
+            let full = root.resolve(relative, &args.path)?;
             let file = tokio::fs::File::open(&full).await?;
             let mut bytes = Vec::new();
             file.take(READ_MAX_BYTES + 1)
@@ -330,12 +470,12 @@ impl Tool for ReadFileTool {
             let total = lines.len();
             let start = first.max(1).min(total.max(1));
             let end = last.unwrap_or(total).max(start).min(total);
-            let relative = full.strip_prefix(&root).unwrap_or(&full).display();
+            let shown = root.show(&full);
             let of = match cut {
                 true => format!("at least {total}"),
                 false => total.to_string(),
             };
-            let mut output = format!("File: {relative}\nLines: {start}-{end} of {of}\n");
+            let mut output = format!("File: {shown}\nLines: {start}-{end} of {of}\n");
             if swapped {
                 output.push_str(
                     "Note: start_line and end_line were given in reverse order and swapped\n",
@@ -363,8 +503,7 @@ struct GrepArgs {
 
 /// nitpicker's `grep`, never under `.git` and never reading a file over `READ_MAX_BYTES`.
 struct GrepTool {
-    /// Canonical.
-    root: PathBuf,
+    roots: Arc<FileRoots>,
 }
 
 impl Tool for GrepTool {
@@ -373,11 +512,19 @@ impl Tool for GrepTool {
     }
 
     fn definition(&self) -> ToolDefinition {
-        nitpicker_agent::tools::GrepTool.definition()
+        let mut definition = self
+            .roots
+            .describe(nitpicker_agent::tools::GrepTool.definition());
+        if let FileRoots::Both { .. } = *self.roots {
+            definition
+                .description
+                .push_str(" Without a path it searches the repository, not /evidence.");
+        }
+        definition
     }
 
     fn call(&self, args: Value, _work_dir: PathBuf) -> ToolFuture {
-        let root = self.root.clone();
+        let roots = Arc::clone(&self.roots);
         Box::pin(async move {
             let args: GrepArgs = parse_args(args)?;
             let regex = regex::Regex::new(&args.pattern)
@@ -388,9 +535,16 @@ impl Tool for GrepTool {
                 .map(glob::Pattern::new)
                 .transpose()
                 .map_err(|err| eyre::eyre!("invalid file_glob: {err}"))?;
-            let base = match &args.path {
-                Some(path) => readable_path(&root, path)?,
-                None => root.clone(),
+            let (root, base) = match &args.path {
+                Some(path) => {
+                    let (root, relative) = roots.route(path)?;
+                    (root.clone(), root.resolve(relative, path)?)
+                }
+                None => {
+                    let root = roots.default_root().clone();
+                    let base = root.path.clone();
+                    (root, base)
+                }
             };
             tokio::task::spawn_blocking(move || {
                 grep_in(&root, &base, &regex, file_glob.as_ref(), &args.pattern)
@@ -401,7 +555,7 @@ impl Tool for GrepTool {
 }
 
 fn grep_in(
-    root: &Path,
+    root: &Root,
     base: &Path,
     regex: &regex::Regex,
     file_glob: Option<&glob::Pattern>,
@@ -450,10 +604,10 @@ fn grep_in(
         if bytes[..bytes.len().min(8192)].contains(&0) {
             continue;
         }
-        let relative = entry.path().strip_prefix(root).unwrap_or(entry.path());
+        let shown = root.show(entry.path());
         for (k, line) in String::from_utf8_lossy(&bytes).lines().enumerate() {
             if regex.is_match(line) {
-                found.push(format!("{}:{}:{line}", relative.display(), k + 1));
+                found.push(format!("{shown}:{}:{line}", k + 1));
                 if found.len() >= GREP_MAX_MATCHES {
                     break;
                 }
@@ -475,9 +629,11 @@ fn grep_in(
     })
 }
 
+/// nitpicker's `glob` checks the pattern only as text and follows symlinks, so a committed link
+/// to `..` or `/` would list files outside the checkout. This one walks its root without
+/// following links and lists only paths whose real location is inside it.
 struct GlobTool {
-    /// Canonical.
-    root: PathBuf,
+    roots: Arc<FileRoots>,
 }
 
 impl Tool for GlobTool {
@@ -486,13 +642,27 @@ impl Tool for GlobTool {
     }
 
     fn definition(&self) -> ToolDefinition {
+        let (description, pattern) = match *self.roots {
+            FileRoots::Repo(_) => (
+                "Find repository-relative file paths by glob pattern, such as 'src/**/*.rs' or '**/*.toml'; returns at most 200 matches.",
+                "Repository-relative glob.",
+            ),
+            FileRoots::Both { .. } => (
+                "Find repository-relative file paths by glob pattern, such as 'src/**/*.rs' or '**/*.toml'; returns at most 200 matches. A pattern starting with /evidence/, such as '/evidence/*.md', lists the insights' evidence files instead.",
+                "Repository-relative glob, or one starting with /evidence/.",
+            ),
+            FileRoots::Evidence(_) => (
+                "Find the insights' evidence files by glob pattern, such as '/evidence/*.md' or '/evidence/**/*.md'; returns at most 200 matches. This scope has no repository: only paths under /evidence/ exist.",
+                "A glob starting with /evidence/.",
+            ),
+        };
         definition(
             "glob",
-            "Find repository-relative file paths by glob pattern, such as 'src/**/*.rs' or '**/*.toml'; returns at most 200 matches.",
+            description,
             json!({
                 "type": "object",
                 "properties": {
-                    "pattern": {"type": "string", "description": "Repository-relative glob."}
+                    "pattern": {"type": "string", "description": pattern}
                 },
                 "required": ["pattern"],
                 "additionalProperties": false
@@ -501,11 +671,14 @@ impl Tool for GlobTool {
     }
 
     fn call(&self, args: Value, _work_dir: PathBuf) -> ToolFuture {
-        let root = self.root.clone();
+        let roots = Arc::clone(&self.roots);
         Box::pin(async move {
             let args: GlobArgs = parse_args(args)?;
-            let pattern = confined_path(&args.pattern).and_then(|p| Ok(glob::Pattern::new(&p)?))?;
-            tokio::task::spawn_blocking(move || glob_in(&root, &pattern)).await?
+            let (root, relative) = roots.route(&args.pattern)?;
+            let root = root.clone();
+            let pattern =
+                confined_path(relative, root.name()).and_then(|p| Ok(glob::Pattern::new(&p)?))?;
+            tokio::task::spawn_blocking(move || glob_in(&root, &pattern, &args.pattern)).await?
         })
     }
 }
@@ -516,39 +689,39 @@ struct GlobArgs {
     pattern: String,
 }
 
-fn glob_in(root: &Path, pattern: &glob::Pattern) -> eyre::Result<String> {
+fn glob_in(root: &Root, pattern: &glob::Pattern, raw: &str) -> eyre::Result<String> {
     let options = glob::MatchOptions {
         case_sensitive: true,
         require_literal_separator: true,
         require_literal_leading_dot: false,
     };
     let mut found = Vec::new();
-    let walk = walkdir::WalkDir::new(root)
+    let walk = walkdir::WalkDir::new(&root.path)
         .follow_links(false)
         .sort_by_file_name()
         .into_iter()
         .filter_entry(|e| e.depth() == 0 || e.file_name() != ".git");
     for entry in walk.filter_map(Result::ok) {
-        let Ok(relative) = entry.path().strip_prefix(root) else {
+        let Ok(relative) = entry.path().strip_prefix(&root.path) else {
             continue;
         };
         if relative.as_os_str().is_empty() || !pattern.matches_path_with(relative, options) {
             continue;
         }
-        // A link is listed only when what it points to is inside the checkout.
+        // A link is listed only when what it points to is inside the root.
         let inside = entry
             .path()
             .canonicalize()
-            .is_ok_and(|real| real.starts_with(root));
+            .is_ok_and(|real| real.starts_with(&root.path));
         if inside {
-            found.push(relative.display().to_string());
+            found.push(root.show(entry.path()));
             if found.len() >= GLOB_MAX_RESULTS {
                 break;
             }
         }
     }
     Ok(match found.is_empty() {
-        true => format!("No files matched pattern: {}", pattern.as_str()),
+        true => format!("No files matched pattern: {raw}"),
         false => found.join("\n"),
     })
 }
@@ -608,7 +781,7 @@ impl Tool for GitLogTool {
             argv.push(checkout.commit.0.clone().into());
             argv.push("--".into());
             if let Some(path) = &args.path {
-                argv.push(confined_path(path)?.into());
+                argv.push(confined_path(path, "the repository")?.into());
             }
             let mut out = run_git(&checkout, argv).await?.into_text();
             if out.trim().is_empty() {
@@ -673,7 +846,7 @@ impl Tool for GitShowTool {
             argv.push(commit.0.into());
             argv.push("--".into());
             if let Some(path) = &args.path {
-                argv.push(confined_path(path)?.into());
+                argv.push(confined_path(path, "the repository")?.into());
             }
             Ok(run_git(&checkout, argv).await?.into_text())
         })
@@ -1022,6 +1195,7 @@ mod tests {
         ));
         let tools = build_tools(
             Some(&checkout),
+            None,
             &link,
             BTreeSet::new(),
             5,
@@ -1254,12 +1428,201 @@ mod tests {
             PathBuf::from("/nonexistent.sock"),
             serde_json::from_value::<BearerToken>(json!("t")).unwrap(),
         ));
-        let tools = build_tools(None, &link, BTreeSet::new(), 5, Arc::new(Mutex::new(None)));
+        let tools = build_tools(
+            None,
+            None,
+            &link,
+            BTreeSet::new(),
+            5,
+            Arc::new(Mutex::new(None)),
+        );
         let names: BTreeSet<&str> = tools.keys().map(String::as_str).collect();
         assert_eq!(
             names,
             BTreeSet::from([FINISH_TOOL, "resolve_target", "submit_proposal"])
         );
         assert!(tools["submit_proposal"].exclusive());
+    }
+
+    /// A temp dir holding `repo/` (a plain dir, git tools are not exercised here), `evidence/`
+    /// with `I001.md` and `pieces/p1.md`, and `secret.txt` beside both; the evidence dir also
+    /// holds a link to the secret. The tools see the repo only when `with_repo`.
+    fn evidence_fixture(with_repo: bool) -> (tempfile::TempDir, ToolMap) {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().canonicalize().unwrap();
+        let repo = base.join("repo");
+        let evidence = base.join("evidence");
+        std::fs::create_dir_all(repo.join("evidence")).unwrap();
+        std::fs::create_dir_all(evidence.join("pieces")).unwrap();
+        std::fs::write(repo.join("README.md"), "hello\n").unwrap();
+        std::fs::write(repo.join("evidence").join("x"), "repo's own evidence dir\n").unwrap();
+        std::fs::write(evidence.join("x"), "the evidence dir's x\n").unwrap();
+        std::fs::write(
+            evidence.join("I001.md"),
+            "# I001\n## 1 piece=p1 kind=problem day=2026-12-01 skill=-\ntext: flaky deploy step\n",
+        )
+        .unwrap();
+        std::fs::write(evidence.join("pieces").join("p1.md"), "did: deploy\n").unwrap();
+        std::fs::write(base.join("secret.txt"), "outside secret\n").unwrap();
+        std::os::unix::fs::symlink(base.join("secret.txt"), evidence.join("leak.md")).unwrap();
+        std::os::unix::fs::symlink("..", evidence.join("up")).unwrap();
+        let checkout = Checkout {
+            root: repo,
+            commit: CommitSha::parse("0123456").unwrap(),
+        };
+        let link = Arc::new(HostLink::new(
+            base.join("none.sock"),
+            serde_json::from_value::<BearerToken>(json!("t")).unwrap(),
+        ));
+        let tools = build_tools(
+            with_repo.then_some(&checkout),
+            Some(&evidence),
+            &link,
+            BTreeSet::new(),
+            5,
+            Arc::new(Mutex::new(None)),
+        );
+        (dir, tools)
+    }
+
+    async fn call_in(tools: &ToolMap, name: &str, args: Value) -> eyre::Result<String> {
+        tools[name].call(args, PathBuf::from("/")).await
+    }
+
+    #[tokio::test]
+    async fn grep_over_evidence_reports_virtual_paths() {
+        let (dir, tools) = evidence_fixture(true);
+        let found = call_in(
+            &tools,
+            "grep",
+            json!({"pattern": "flaky deploy", "path": "/evidence"}),
+        )
+        .await
+        .unwrap();
+        assert!(
+            found.contains("/evidence/I001.md:3:text: flaky deploy step"),
+            "{found}"
+        );
+        let host = dir.path().canonicalize().unwrap();
+        assert!(!found.contains(host.to_str().unwrap()), "{found}");
+        // Without a path the repo is searched, not the evidence.
+        let repo_only = call_in(&tools, "grep", json!({"pattern": "flaky"}))
+            .await
+            .unwrap();
+        assert!(repo_only.starts_with("No matches"), "{repo_only}");
+        let read = call_in(
+            &tools,
+            "read_file",
+            json!({"path": "/evidence/pieces/p1.md"}),
+        )
+        .await
+        .unwrap();
+        assert!(read.starts_with("File: /evidence/pieces/p1.md\n"), "{read}");
+    }
+
+    #[tokio::test]
+    async fn evidence_paths_cannot_leave_the_evidence_dir() {
+        let (_dir, tools) = evidence_fixture(true);
+        for path in [
+            "/evidence/../secret.txt",
+            "/evidence/leak.md",
+            "/evidence/up/secret.txt",
+        ] {
+            let err = call_in(&tools, "read_file", json!({"path": path}))
+                .await
+                .unwrap_err();
+            assert!(err.to_string().contains("access denied"), "{path}: {err}");
+        }
+        let grep = call_in(
+            &tools,
+            "grep",
+            json!({"pattern": "secret", "path": "/evidence"}),
+        )
+        .await
+        .unwrap();
+        assert!(grep.starts_with("No matches"), "{grep}");
+        let all = call_in(&tools, "glob", json!({"pattern": "/evidence/**"}))
+            .await
+            .unwrap();
+        let listed: BTreeSet<&str> = all.lines().collect();
+        assert_eq!(
+            listed,
+            BTreeSet::from([
+                "/evidence/I001.md",
+                "/evidence/pieces",
+                "/evidence/pieces/p1.md",
+                "/evidence/x",
+            ]),
+            "{all}"
+        );
+        assert!(
+            call_in(&tools, "glob", json!({"pattern": "/evidence/../*"}))
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn glob_lists_evidence_files() {
+        let (_dir, tools) = evidence_fixture(true);
+        let md = call_in(&tools, "glob", json!({"pattern": "/evidence/*.md"}))
+            .await
+            .unwrap();
+        assert_eq!(md, "/evidence/I001.md");
+        let repo = call_in(&tools, "glob", json!({"pattern": "*.md"}))
+            .await
+            .unwrap();
+        assert_eq!(repo, "README.md");
+    }
+
+    #[tokio::test]
+    async fn a_relative_evidence_path_is_the_repos() {
+        let (_dir, tools) = evidence_fixture(true);
+        let repo = call_in(&tools, "read_file", json!({"path": "evidence/x"}))
+            .await
+            .unwrap();
+        assert!(repo.contains("repo's own evidence dir"), "{repo}");
+        let evidence = call_in(&tools, "read_file", json!({"path": "/evidence/x"}))
+            .await
+            .unwrap();
+        assert!(evidence.contains("the evidence dir's x"), "{evidence}");
+    }
+
+    #[tokio::test]
+    async fn personal_scope_reads_only_evidence() {
+        let (_dir, tools) = evidence_fixture(false);
+        let names: BTreeSet<&str> = tools.keys().map(String::as_str).collect();
+        assert_eq!(
+            names,
+            BTreeSet::from([
+                FINISH_TOOL,
+                "glob",
+                "grep",
+                "read_file",
+                "resolve_target",
+                "submit_proposal",
+            ])
+        );
+        let read = call_in(&tools, "read_file", json!({"path": "/evidence/I001.md"}))
+            .await
+            .unwrap();
+        assert!(read.contains("flaky deploy step"), "{read}");
+        let err = call_in(&tools, "read_file", json!({"path": "README.md"}))
+            .await
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("only paths under /evidence/"),
+            "{err}"
+        );
+        // Without a path grep searches the evidence: there is nothing else.
+        let found = call_in(&tools, "grep", json!({"pattern": "flaky"}))
+            .await
+            .unwrap();
+        assert!(found.contains("/evidence/I001.md:3:"), "{found}");
+        assert!(
+            call_in(&tools, "glob", json!({"pattern": "*.md"}))
+                .await
+                .is_err()
+        );
     }
 }

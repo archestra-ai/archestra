@@ -9,7 +9,7 @@ clap = { version = "4", features = ["derive"] }
 dreamer_core = { path = "../dreamer-core" }
 dreamer-curator-agent = { path = "../dreamer-curator-agent" }
 getrandom = "0.3"
-nitpicker-agent = "0.7"
+nitpicker-agent = "0.8"
 reqwest = { version = "0.13", features = ["json"] }
 rig-core = "0.47"
 serde = { version = "1", features = ["derive"] }

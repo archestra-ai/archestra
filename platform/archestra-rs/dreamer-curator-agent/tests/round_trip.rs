@@ -471,3 +471,66 @@ fn invalid_input_exits_2_without_contacting_the_relay() {
     assert_eq!(output.status.code(), Some(2));
     assert!(output.stdout.is_empty());
 }
+
+#[test]
+fn a_personal_scope_with_evidence_gets_file_tools_and_a_virtual_root() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("relay.sock");
+    let evidence = dir.path().join("evidence");
+    std::fs::create_dir(&evidence).unwrap();
+    let relay = serve(
+        UnixListener::bind(&socket).unwrap(),
+        vec![json!({"error": "provider unavailable"})],
+    );
+    let mut personal = input(&socket, dir.path(), "abcdef0");
+    let object = personal.as_object_mut().unwrap();
+    object.remove("repo_root");
+    object.insert("evidence_dir".into(), json!(evidence));
+    let output = run_agent(&personal);
+    let requests = relay.join().unwrap();
+
+    assert_eq!(output.status.code(), Some(1));
+    let mut tools = names(requests[0]["tools"].as_array().unwrap(), "name");
+    tools.sort_unstable();
+    assert_eq!(
+        tools,
+        [
+            "finish_curation",
+            "glob",
+            "grep",
+            "read_file",
+            "resolve_target",
+            "submit_proposal"
+        ]
+    );
+    let first = requests[0]["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["role"] == "user")
+        .unwrap()["content"]
+        .as_str()
+        .unwrap();
+    let brief: Value = first
+        .split("```json\n")
+        .nth(1)
+        .and_then(|rest| rest.split("\n```").next())
+        .map(|json| serde_json::from_str(json).unwrap())
+        .unwrap();
+    assert_eq!(brief["evidence_root"], "/evidence");
+    assert_eq!(brief["repo_checkout"], false);
+}
+
+#[test]
+fn a_relative_or_missing_evidence_dir_is_invalid_input() {
+    let dir = tempfile::tempdir().unwrap();
+    for evidence in [json!("evidence"), json!(dir.path().join("missing"))] {
+        let mut value = input(Path::new("/nonexistent.sock"), Path::new("/"), "abcdef0");
+        let object = value.as_object_mut().unwrap();
+        object.remove("repo_root");
+        object.insert("evidence_dir".into(), evidence.clone());
+        let output = run_agent(&value);
+        assert_eq!(output.status.code(), Some(2), "{evidence}");
+        assert!(output.stdout.is_empty());
+    }
+}

@@ -1,7 +1,8 @@
 import { execFileSync } from "node:child_process";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { eq, sql } from "drizzle-orm";
 import { HttpResponse, http } from "msw";
@@ -85,6 +86,11 @@ beforeAll(async () => {
     // does not document `make deploy-login`: facts are whole tokens.
     "docs/[id].mdx":
       "# Checks\n\nRun `make deploy-login-check`, then `make lint-docs`.\n",
+    // The scripts a `pnpm` command may run.
+    "package.json": JSON.stringify({
+      name: "app",
+      scripts: { "deploy-login": "scripts/release.sh" },
+    }),
     // A lockfile's strings are no facts of the repo.
     "web/pnpm-lock.yaml": "packages:\n  make-lock-only-target: 1.0.0\n",
     // Tracked files no proposal may take as its base.
@@ -203,13 +209,22 @@ type ProviderRequest = {
   }>;
 };
 
-/** What the agent was told, from its first user message. */
+/**
+ * What the agent was told, from its first user message, and each insight's
+ * entries as its evidence file lists them.
+ */
 type AgentBrief = {
   canonical_repo: string | null;
+  evidence_root?: string;
   rejected_feedback: Array<{ feedback: string | null }>;
   insights: Array<{
     insight_id: string;
     what: string;
+    kind: string | null;
+    description: string;
+    sessions: number;
+    pieces: number;
+    evidence_file: string;
     evidence: Array<{ piece: string; day: string }>;
   }>;
 };
@@ -218,6 +233,8 @@ type AgentBrief = {
 type AgentTurn = {
   n: number;
   brief: AgentBrief;
+  /** The evidence files of the brief's insights, as they were on disk. */
+  evidence: { dir: string; texts: Record<string, string> } | null;
   /** Each host tool's result, in order: `{ status, ... }`. */
   results: Array<Record<string, unknown> & { status: string }>;
   /** The insights of the agent's accepted submissions so far. */
@@ -233,7 +250,7 @@ function agentTurn(body: ProviderRequest): AgentTurn {
   const fenced = /```json\n([\s\S]*)\n```/.exec(user?.content ?? "");
   const results = body.messages.flatMap((message) => {
     if (message.role !== "tool") return [];
-    const parsed = JSON.parse(message.content) as Record<string, unknown>;
+    const parsed = toolResult(message.content);
     return typeof parsed.status === "string"
       ? [parsed as AgentTurn["results"][number]]
       : [];
@@ -242,7 +259,7 @@ function agentTurn(body: ProviderRequest): AgentTurn {
     body.messages.flatMap((message) =>
       message.role === "tool" &&
       message.tool_call_id &&
-      (JSON.parse(message.content) as { status?: string }).status === "accepted"
+      toolResult(message.content).status === "accepted"
         ? [message.tool_call_id]
         : [],
     ),
@@ -255,12 +272,61 @@ function agentTurn(body: ProviderRequest): AgentTurn {
         : [],
     ),
   );
+  const brief = JSON.parse(fenced?.[1] ?? "{}") as AgentBrief;
+  const files = (brief.insights ?? []).map((insight) =>
+    evidenceFile(insight.evidence_file),
+  );
+  brief.insights = brief.insights?.map((insight, k) => ({
+    ...insight,
+    // `## <entry> piece=<piece> owner=<owner> kind=<kind> day=<day>`
+    evidence: [
+      ...files[k].text.matchAll(
+        /^## \S+ piece=(\S+) owner=\S+ kind=\S+ day=(\S+)/gm,
+      ),
+    ].map(([, piece, day]) => ({ piece, day })),
+  }));
   return {
     n: body.messages.filter(({ role }) => role === "assistant").length,
-    brief: JSON.parse(fenced?.[1] ?? "{}") as AgentBrief,
+    brief,
+    evidence: files[0]
+      ? {
+          dir: files[0].dir,
+          texts: Object.fromEntries(
+            (brief.insights ?? []).map((insight, k) => [
+              insight.insight_id,
+              files[k].text,
+            ]),
+          ),
+        }
+      : null,
     results,
     covered,
   };
+}
+
+/** A tool's result: a JSON object, or a file tool's plain text (no status). */
+function toolResult(content: string): Record<string, unknown> {
+  try {
+    return JSON.parse(content) as Record<string, unknown>;
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * An insight's evidence file (`/evidence/<name>`), read where the job wrote
+ * it: the scope's evidence dir exists while its agent runs.
+ */
+function evidenceFile(file: string): { dir: string; text: string } {
+  const root = realpathSync(tmpdir());
+  for (const name of readdirSync(root)) {
+    if (!name.startsWith("dreamer-evidence-")) continue;
+    const dir = join(root, name);
+    try {
+      return { dir, text: readFileSync(join(dir, basename(file)), "utf8") };
+    } catch {}
+  }
+  throw new Error(`No evidence file ${file} while the agent runs`);
 }
 
 /** Every piece the brief's insights cite. */
@@ -415,7 +481,16 @@ const ENTRIES = [
  */
 const GROUPED = JSON.stringify({
   into: ENTRIES.map((id) => ({ id, insight: "G1" })),
-  new: [{ what: "The deploy login expires", ids: ENTRIES }],
+  new: [
+    {
+      kind: "problem",
+      what: "The deploy login expires",
+      description:
+        "The deploy login expires before a release; renewing it fixes the deploy.",
+      ids: ENTRIES,
+      quotes: ENTRIES.slice(0, 2),
+    },
+  ],
 });
 
 type Fixtures = {
@@ -666,17 +741,26 @@ describe("handleDreamerRun", () => {
     const insights = await db.select().from(schema.dreamerInsightsTable);
     expect(insights).toHaveLength(1);
     const [insight] = insights;
-    expect(insight).toMatchObject({
-      what: "The deploy login expires",
-      createdRunId: first,
-      updatedRunId: first,
-    });
     const recordIds = new Map(
       (await db.select().from(schema.dreamerRecordsTable)).map((row) => [
         row.sessionId,
         row.id,
       ]),
     );
+    // The Grouper names its quotes by entry; the run stores them by record
+    // entry, with the entry's text.
+    expect(insight).toMatchObject({
+      what: "The deploy login expires",
+      kind: "problem",
+      description: expect.stringMatching(/\S/),
+      quotes: ["aaaa1111-0001", "bbbb2222-0002"].map((session) => ({
+        recordId: recordIds.get(session),
+        entryId: "p0",
+        text: expect.stringMatching(/\S/),
+      })),
+      createdRunId: first,
+      updatedRunId: first,
+    });
     const entriesOf = async (insightId: string) =>
       db
         .select()
@@ -761,7 +845,8 @@ describe("handleDreamerRun", () => {
     ).toHaveLength(3);
 
     // A fourth session. The second run replays only it; its first answer
-    // holds no JSON and is asked again.
+    // holds no JSON and is asked again. The Grouper revises the insight
+    // with it.
     await world.record({
       user: world.bob,
       sessionId: "dddd4444-0004",
@@ -770,7 +855,19 @@ describe("handleDreamerRun", () => {
     });
     let noJson = true;
     const model = serveModel((_, model) => {
-      if (model !== GROUPER_MODEL || !noJson) return undefined;
+      if (model !== GROUPER_MODEL) return undefined;
+      if (!noJson) {
+        return JSON.stringify({
+          into: [{ id: "dddd4444:p0", insight: "G1" }],
+          revise: [
+            {
+              insight: "G1",
+              description: "It also expires on Fridays.",
+              quotes: ["dddd4444:p0"],
+            },
+          ],
+        });
+      }
       noJson = false;
       return "Sorry, I can't group these.";
     });
@@ -786,9 +883,22 @@ describe("handleDreamerRun", () => {
     expect(others).toEqual([system]);
     for (const prompt of grouped) expect(prompt).not.toContain(system);
     const after = await db.select().from(schema.dreamerInsightsTable);
+    const [fourth] = await db
+      .select({ id: schema.dreamerRecordsTable.id })
+      .from(schema.dreamerRecordsTable)
+      .where(eq(schema.dreamerRecordsTable.sessionId, "dddd4444-0004"));
     expect(after).toEqual([
       expect.objectContaining({
         id: insight.id,
+        kind: "problem",
+        description: "It also expires on Fridays.",
+        quotes: [
+          {
+            recordId: fourth.id,
+            entryId: "p0",
+            text: expect.stringMatching(/\S/),
+          },
+        ],
         createdRunId: first,
         updatedRunId: second,
       }),
@@ -1030,6 +1140,12 @@ describe("handleDreamerRun", () => {
     expect(model.grouper()).toHaveLength(grouperCalls);
     // Only the cut-off turn is asked again; the first two come from the run.
     expect(model.turns.map(({ n }) => n)).toEqual([0, 1, 2, 2]);
+    // The resumed scope's evidence is rebuilt in a dir of its own, byte for
+    // byte as its first attempt had it.
+    const [before, after] = [model.turns[2].evidence, model.turns[3].evidence];
+    expect(after?.dir).not.toBe(before?.dir);
+    expect(after?.texts).toEqual(before?.texts);
+    expect(existsSync(before?.dir ?? "")).toBe(false);
     expect(row.stageTokens).toMatchObject({
       curator: { input: 30, output: 15 },
     });
@@ -2027,7 +2143,9 @@ describe("the Curator stage", () => {
     serveModel(
       (_, model) =>
         model === GROUPER_MODEL
-          ? JSON.stringify({ new: [{ what: "The deploy login expires", ids }] })
+          ? JSON.stringify({
+              new: [{ kind: "problem", what: "The deploy login expires", ids }],
+            })
           : undefined,
       ({ n, brief }) =>
         n === 0
@@ -2099,6 +2217,149 @@ describe("the Curator stage", () => {
     expect(await db.select().from(schema.dreamerProposalsTable)).toEqual([
       expect.objectContaining({ changeKind: "rule", target: "AGENTS.md" }),
     ]);
+  });
+
+  test("a pnpm script the repository's package does not have is rejected; one it has grounds the rule", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const world = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    await threeSessions(world);
+    const pnpmRule = (brief: AgentBrief, command: string) =>
+      submit(brief, {
+        change: "rule",
+        target: RULE_TARGET,
+        edits: [{ old: "", new: `- Run \`${command}\` before a release.\n` }],
+        grounding: [{ kind: "command", value: command }],
+      });
+    const model = serveModel(
+      undefined,
+      ({ n, brief }) =>
+        [
+          [resolve(brief)],
+          [pnpmRule(brief, "pnpm run deploy-logout")],
+          [pnpmRule(brief, "pnpm run deploy-login")],
+        ][n] ?? [FINISH],
+    );
+
+    await world.run();
+
+    const [rejected, accepted] = model.turns.at(-1)?.results.slice(1) ?? [];
+    expect(rejected).toMatchObject({ status: "rejected" });
+    expect(String(rejected.reason)).toMatch(/^unresolved_command\b/);
+    expect(accepted, String(accepted?.reason)).toMatchObject({
+      status: "accepted",
+    });
+  });
+
+  test("the agent is told an index of its insights; their entries are in files it reads under /evidence, gone after the scope", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const world = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    // Alice's session and its continuation after a compaction, and Bob's.
+    await world.record({
+      user: world.alice,
+      sessionId: "aaaa1111-0001",
+      day: daysAgo(16),
+      what: "The deploy login expired",
+    });
+    await world.record({
+      user: world.alice,
+      sessionId: "aaaa1111-0001-c1",
+      day: daysAgo(16),
+      what: "The deploy login expired after the compaction",
+    });
+    await world.record({
+      user: world.bob,
+      sessionId: "cccc3333-0003",
+      day: daysAgo(14),
+      what: "The deploy login expired in the release",
+    });
+    const ids = ["aaaa1111:p0", "aaaa1111~2:p0", "cccc3333:p0"];
+    const model = serveModel(
+      (_, used) =>
+        used === GROUPER_MODEL
+          ? JSON.stringify({
+              new: [
+                {
+                  kind: "problem",
+                  what: "The deploy login expires",
+                  description: "It expires before releases.",
+                  ids,
+                },
+              ],
+            })
+          : undefined,
+      ({ n, brief }) =>
+        [
+          [
+            {
+              name: "read_file",
+              args: { path: brief.insights[0].evidence_file },
+            },
+          ],
+          [resolve(brief)],
+          [ruleProposal(brief)],
+        ][n] ?? [FINISH],
+    );
+
+    const id = await world.run();
+
+    expect(await runRow(id)).toMatchObject({ status: "done" });
+    const [first] = model.turns;
+    const raw = model.bodies.find((body) => body.model === MODEL);
+    const told = JSON.parse(
+      /```json\n([\s\S]*)\n```/.exec(
+        raw?.messages.find(({ role }) => role === "user")?.content ?? "",
+      )?.[1] ?? "{}",
+    ) as { evidence_root: string; insights: Array<Record<string, unknown>> };
+    expect(told.evidence_root).toBe("/evidence");
+    // An index: no entry of the insight is in the brief.
+    expect(told.insights).toEqual([
+      {
+        insight_id: expect.any(String),
+        kind: "problem",
+        what: "The deploy login expires",
+        description: "It expires before releases.",
+        weight: expect.any(Number),
+        budget_lines: expect.any(Number),
+        // The continuation is a piece of its own, of the same session.
+        sessions: 2,
+        pieces: 3,
+        days: 2,
+        evidence_file: expect.stringMatching(/^\/evidence\/.+\.md$/),
+        evidence_lines: expect.any(Number),
+      },
+    ]);
+    // The file lists the entries, one piece each.
+    const pieces = first.brief.insights[0].evidence.map((e) => e.piece);
+    expect(new Set(pieces).size).toBe(3);
+    // The agent read it as `/evidence/...`; the host's dir is never named.
+    const text = first.evidence?.texts[first.brief.insights[0].insight_id];
+    const read = model.turns[1];
+    expect(read.n).toBe(1);
+    const toolMessage = model.bodies
+      .filter((body) => body.model === MODEL)[1]
+      ?.messages.find(({ role }) => role === "tool");
+    expect(toolMessage?.content).toContain(text?.split("\n")[0]);
+    const dir = first.evidence?.dir ?? "";
+    expect(JSON.stringify(model.bodies)).not.toContain(dir);
+    expect(existsSync(dir)).toBe(false);
   });
 
   test("a fact is a whole token outside lockfiles, and a rule that a doc states is no rule", async ({
@@ -2502,6 +2763,7 @@ describe("the Curator stage", () => {
     const grouped = JSON.stringify({
       into: [],
       new: pairs.map(({ sessions }, k) => ({
+        kind: "problem",
         what: `The deploy login expires ${k}`,
         ids: sessions.map((session) => `${session}:p0`),
       })),
@@ -3256,6 +3518,57 @@ describe("the Curator stage, resumed", () => {
 
     expect(await runRow(id)).toMatchObject({ status: "done" });
     expect(model.grouper().length).toBeGreaterThan(grouperCalls);
+    expect(await db.select().from(schema.dreamerProposalsTable)).toHaveLength(
+      1,
+    );
+  });
+
+  test("a run version 3 stopped while its Curator ran groups again from its records, and its agent is told an index of evidence files", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const world = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    await threeSessions(world);
+    const { id } = await DreamerRunModel.create({
+      organizationId: world.organization.id,
+      startedByUserId: null,
+      pipelineVersion: "test",
+    });
+    const shutdown = new AbortController();
+    const model = serveModel((_, used) => {
+      if (used === MODEL) shutdown.abort();
+      return undefined;
+    });
+    await expect(
+      handleDreamerRun(
+        { runId: id },
+        { taskId: "task", shutdownSignal: shutdown.signal },
+      ),
+    ).rejects.toBeInstanceOf(TaskInterruptedByShutdownError);
+    const { state } = await runRow(id);
+    await db
+      .update(schema.dreamerRunsTable)
+      .set({ state: { ...(state as object), version: 3 } })
+      .where(eq(schema.dreamerRunsTable.id, id));
+    const grouperCalls = model.grouper().length;
+    const turns = model.turns.length;
+
+    await handleDreamerRun({ runId: id }, { taskId: "task" });
+
+    expect(await runRow(id)).toMatchObject({ status: "done" });
+    expect(model.grouper().length).toBeGreaterThan(grouperCalls);
+    for (const { brief } of model.turns.slice(turns)) {
+      for (const insight of brief.insights) {
+        expect(insight.evidence_file).toMatch(/^\/evidence\//);
+      }
+    }
     expect(await db.select().from(schema.dreamerProposalsTable)).toHaveLength(
       1,
     );

@@ -177,8 +177,8 @@ describe("GET /api/dreamer/proposals", () => {
       scope: "team",
       target: "CLAUDE.md",
       body: { rule: "Check the runner image before rerunning CI." },
-      sessionsN: 2,
-      sessionsM: 5,
+      supportPieces: 2,
+      corpusPieces: 5,
       label: null,
     });
     expect(treeOf(proposal)).toEqual({

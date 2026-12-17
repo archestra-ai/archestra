@@ -13,11 +13,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::entry::{Entry, EntryKind, line, words};
+use crate::evidence::{InsightKind, InsightQuote};
 use crate::lanes::{LaneError, LanePlan};
 use crate::partition::{InsightId, LaneId, LaneOutput, ProblemId};
 use crate::prompts::{GROUPER, Prompt};
 use crate::search::Search;
-use crate::text::{json_object, objects, raw_str, str_list};
+use crate::text::{flat, json_object, objects, raw_str, str_list};
 use crate::{Call, DreamerError, Thresholds};
 
 // Threshold of the Grouper: a new insight needs entries from 2 sessions, and at least one of the entries is new.
@@ -29,12 +30,21 @@ pub(crate) const PER_CALL: usize = 60;
 pub(crate) const CLOSEST: usize = 6;
 pub(crate) const EARLIER_MAX: usize = 90;
 pub(crate) const NEEDED_CHARS: usize = 400;
+// Quotes an insight keeps: enough to show its variants, few enough for the Curator's index.
+pub(crate) const QUOTES_MAX: usize = 3;
 
 /// An insight of the host, as one lane sees it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LaneInsight {
     pub id: InsightId,
+    /// `None` for an insight stored before kinds existed.
+    #[serde(default)]
+    pub kind: Option<InsightKind>,
     pub what: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub quotes: Vec<InsightQuote>,
     /// The ids of its entries; those the lane's input does not have are left out.
     pub entries: Vec<String>,
 }
@@ -71,11 +81,26 @@ pub enum InsightKey {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct GroupedInsight {
     pub key: InsightKey,
+    /// `None` only for an existing insight stored before kinds existed: every new one has one.
+    #[serde(default)]
+    pub kind: Option<InsightKind>,
     pub what: String,
+    /// What the insight is, self-standing: the variants seen and, for a problem, its trigger,
+    /// failure and the fix that worked; for a chore, the task, how it is done and what could be
+    /// automated.
+    #[serde(default)]
+    pub description: String,
+    /// At most `QUOTES_MAX` of its entries, verbatim.
+    #[serde(default)]
+    pub quotes: Vec<InsightQuote>,
     /// All its entries.
     pub entries: Vec<String>,
     /// The entries this run put in it: what the host adds to an existing insight.
     pub added: Vec<String>,
+    /// This run rewrote `description` and `quotes`: what the host updates of an existing
+    /// insight besides `added`.
+    #[serde(default)]
+    pub revised: bool,
 }
 
 /// What `merge` needs to know of an entry.
@@ -140,13 +165,17 @@ impl GrouperState {
             .into_iter()
             .map(|i| GroupedInsight {
                 key: InsightKey::Existing { id: i.id },
+                kind: i.kind,
                 what: i.what,
+                description: i.description,
+                quotes: i.quotes,
                 entries: i
                     .entries
                     .into_iter()
                     .filter(|x| entries.contains_key(x) && !queued.contains(x))
                     .collect(),
                 added: Vec::new(),
+                revised: false,
             })
             .collect();
         Self {
@@ -168,13 +197,23 @@ impl GrouperState {
             .iter()
             .enumerate()
             .map(|(k, i)| {
-                format!(
-                    "- G{} ({} entries, {} sessions): {}",
+                let kind = match i.kind {
+                    Some(InsightKind::Problem) => "problem, ",
+                    Some(InsightKind::Chore) => "chore, ",
+                    None => "",
+                };
+                let mut s = format!(
+                    "- G{} ({kind}{} entries, {} sessions): {}",
                     k + 1,
                     i.entries.len(),
                     self.sessions(&i.entries),
                     i.what
-                )
+                );
+                // Shown so that a revise keeps the variants the description already has.
+                if !i.description.trim().is_empty() {
+                    s += &format!("\n  description: {}", flat(&i.description));
+                }
+                s
             })
             .collect::<Vec<_>>()
             .join("\n");
@@ -203,8 +242,10 @@ impl GrouperState {
     }
 
     /// Applies the answer to the call `call_id`. A problem goes into one insight at most; a new
-    /// insight needs entries from `insight_sessions` sessions, one of them from this call. On
-    /// an error the state is unchanged and the call is still waiting.
+    /// insight needs a kind and entries from `insight_sessions` sessions, one of them from this
+    /// call. A revise rewrites the description or the quotes of an insight the call listed.
+    /// Quotes name entries of their insight, `QUOTES_MAX` at most. On an error the state is
+    /// unchanged and the call is still waiting.
     pub fn apply(&mut self, call_id: &str, answer: &str) -> Result<(), DreamerError> {
         let Some(batch) = self
             .calls
@@ -217,6 +258,7 @@ impl GrouperState {
         let d = json_object(answer).ok_or_else(|| DreamerError::no_json(answer))?;
         let new_ids: BTreeSet<&String> = batch.iter().collect();
         let short = self.shortlist(&batch);
+        let listed = self.insights.len();
         let mut grouped: BTreeSet<String> = self
             .insights
             .iter()
@@ -244,6 +286,22 @@ impl GrouperState {
                 grouped.insert(i.to_owned());
             }
         }
+        for x in objects(d.get("revise")) {
+            let Some(k) = label(x.get("insight")).filter(|k| *k < listed) else {
+                continue;
+            };
+            let description = raw_str(x.get("description")).trim().to_owned();
+            let quotes = self.quotes(&self.insights[k].entries, x.get("quotes"));
+            let insight = &mut self.insights[k];
+            if !description.is_empty() && description != insight.description {
+                insight.description = description;
+                insight.revised = true;
+            }
+            if !quotes.is_empty() && quotes != insight.quotes {
+                insight.quotes = quotes;
+                insight.revised = true;
+            }
+        }
         for x in objects(d.get("new")) {
             let mut ids: Vec<String> = Vec::new();
             for i in str_list(x.get("ids")) {
@@ -255,20 +313,28 @@ impl GrouperState {
                     ids.push(i);
                 }
             }
+            let Some(kind) = insight_kind(x.get("kind")) else {
+                continue; // a topic or a work history is neither a problem nor a chore
+            };
             if self.sessions(&ids) < self.thresholds.insight_sessions
                 || !ids.iter().any(|i| new_ids.contains(i))
             {
                 continue; // a new insight needs entries from 2 sessions, one of them new
             }
             grouped.extend(ids.iter().cloned());
+            let quotes = self.quotes(&ids, x.get("quotes"));
             self.insights.push(GroupedInsight {
                 key: InsightKey::New {
                     lane: self.lane.clone(),
                     n: self.next_new,
                 },
+                kind: Some(kind),
                 what: raw_str(x.get("what")),
+                description: raw_str(x.get("description")).trim().to_owned(),
+                quotes,
                 entries: ids.clone(),
                 added: ids,
+                revised: false,
             });
             self.next_new += 1;
         }
@@ -319,6 +385,28 @@ impl GrouperState {
             .len()
     }
 
+    /// The quotes an answer names, each an entry of `members`, verbatim: the entry's quote, else
+    /// its text.
+    fn quotes(&self, members: &[String], named: Option<&Value>) -> Vec<InsightQuote> {
+        str_list(named)
+            .into_iter()
+            .filter(|id| members.contains(id))
+            .filter_map(|id| {
+                let e = self.entries.get(&id)?;
+                let text = match e.quote.trim().is_empty() {
+                    true => e.text.clone(),
+                    false => e.quote.clone(),
+                };
+                Some(InsightQuote {
+                    entry: id,
+                    piece: e.session.clone(),
+                    text,
+                })
+            })
+            .take(QUOTES_MAX)
+            .collect()
+    }
+
     /// The earlier entries in no insight of the lane that are closest to the entries of `batch`.
     fn shortlist(&self, batch: &[String]) -> Vec<String> {
         let pending: BTreeSet<&String> = self.calls[self.done..].iter().flatten().collect();
@@ -344,9 +432,10 @@ impl GrouperState {
 
 /// Reconciles the finished lanes of `plan`. Lanes go in sorted lane-id order: the first lane
 /// that put an unseen problem somewhere keeps it, the others lose it. An existing insight that
-/// two lanes share gets the entries both added. A new insight that no longer has entries from
+/// two lanes share gets the entries both added, and the description and quotes of the first
+/// lane that revised it. A new insight that no longer has entries from
 /// `insight_sessions` sessions, one of them unseen, or that lists the same entries as one kept
-/// before it, is dropped. Insights outside every lane are not in the result: they stay as they
+/// before it, is dropped. Quotes of entries a lane lost are dropped. Insights outside every lane are not in the result: they stay as they
 /// are.
 pub fn merge(
     plan: &LanePlan,
@@ -402,11 +491,16 @@ pub fn merge(
                     let merged = existing
                         .entry(id.clone())
                         .or_insert_with(|| GroupedInsight {
-                            key: insight.key.clone(),
-                            what: insight.what.clone(),
                             entries: Vec::new(),
                             added: Vec::new(),
+                            revised: false,
+                            ..insight.clone()
                         });
+                    if insight.revised && !merged.revised {
+                        merged.description = insight.description.clone();
+                        merged.quotes = quotes_kept(&insight.quotes, &insight.added, &added);
+                        merged.revised = true;
+                    }
                     for x in entries {
                         if !merged.entries.contains(&x) {
                             merged.entries.push(x);
@@ -433,10 +527,10 @@ pub fn merge(
                         .any(|k| k.entries.iter().collect::<BTreeSet<_>>() == set);
                     if sessions.len() >= thresholds.insight_sessions && unseen && !duplicate {
                         fresh.push(GroupedInsight {
-                            key: insight.key.clone(),
-                            what: insight.what.clone(),
+                            quotes: quotes_kept(&insight.quotes, &insight.added, &added),
                             entries: entries.clone(),
                             added: entries,
+                            ..insight.clone()
                         });
                     }
                 }
@@ -444,6 +538,25 @@ pub fn merge(
         }
     }
     Ok(existing.into_values().chain(fresh).collect())
+}
+
+/// The quotes but those of entries the lane added and merge took away: a quote of a member the
+/// lane did not see stays.
+fn quotes_kept(quotes: &[InsightQuote], added: &[String], kept: &[String]) -> Vec<InsightQuote> {
+    quotes
+        .iter()
+        .filter(|q| !added.contains(&q.entry) || kept.contains(&q.entry))
+        .cloned()
+        .collect()
+}
+
+/// The kind a new insight names; anything else is no kind.
+fn insight_kind(value: Option<&Value>) -> Option<InsightKind> {
+    match value?.as_str()?.trim().to_ascii_lowercase().as_str() {
+        "problem" => Some(InsightKind::Problem),
+        "chore" => Some(InsightKind::Chore),
+        _ => None,
+    }
 }
 
 fn is_problem(facts: &BTreeMap<String, EntryFacts>, id: &str) -> bool {
@@ -510,7 +623,10 @@ mod tests {
     fn insight(id: &str, entries: &[&str]) -> LaneInsight {
         LaneInsight {
             id: InsightId(id.into()),
+            kind: None,
             what: format!("insight {id}"),
+            description: String::new(),
+            quotes: Vec::new(),
             entries: entries.iter().map(|x| x.to_string()).collect(),
         }
     }
@@ -587,7 +703,7 @@ mod tests {
                 {"id": "bbbb:p0", "insight": "G1"}, {"id": "bbbb:p0", "insight": "G2"},
                 {"id": "bbbb:t0", "insight": "G1"}, {"id": "bbbb:t0", "insight": 2},
                 {"id": "bbbb:t0", "insight": "G9"}
-            ], "new": [{"what": "releases", "ids": ["bbbb:t0", "cccc:t0", "bbbb:p0", "zzzz:t9"]}]}"#,
+            ], "new": [{"kind": "chore", "what": "releases", "ids": ["bbbb:t0", "cccc:t0", "bbbb:p0", "zzzz:t9"]}]}"#,
         );
 
         let out = state.finish().unwrap();
@@ -646,8 +762,8 @@ mod tests {
         run(
             &mut state,
             r#"{"new": [
-                {"what": "one session", "ids": ["aaaa:t0", "aaaa:t1"]},
-                {"what": "releases", "ids": ["aaaa:t0", "bbbb:t0"]}
+                {"kind": "chore", "what": "one session", "ids": ["aaaa:t0", "aaaa:t1"]},
+                {"kind": "chore", "what": "releases", "ids": ["aaaa:t0", "bbbb:t0"]}
             ]}"#,
         );
         let out = state.finish().unwrap();
@@ -670,7 +786,7 @@ mod tests {
         ));
         run(
             &mut state,
-            r#"{"new": [{"what": "releases", "ids": ["same:t0", "same~2:t0"]}]}"#,
+            r#"{"new": [{"kind": "chore", "what": "releases", "ids": ["same:t0", "same~2:t0"]}]}"#,
         );
         let out = state.finish().unwrap();
         assert_eq!(out.insights.len(), 1);
@@ -700,7 +816,7 @@ mod tests {
         state
             .apply(
                 &call.id,
-                r#"{"new": [{"what": "login", "ids": ["aaaa:p0", "bbbb:p0"]}]}"#,
+                r#"{"new": [{"kind": "problem", "what": "login", "ids": ["aaaa:p0", "bbbb:p0"]}]}"#,
             )
             .unwrap();
         assert_eq!(state.next_call(), None);
@@ -775,9 +891,13 @@ mod tests {
     fn grouped(key: InsightKey, entries: &[&str], added: &[&str]) -> GroupedInsight {
         GroupedInsight {
             key,
+            kind: Some(InsightKind::Chore),
             what: "w".into(),
+            description: String::new(),
+            quotes: Vec::new(),
             entries: entries.iter().map(|x| x.to_string()).collect(),
             added: added.iter().map(|x| x.to_string()).collect(),
+            revised: false,
         }
     }
 
@@ -823,6 +943,254 @@ mod tests {
                     vec!["b:t0", "c:t0"]
                 ),
             ]
+        );
+    }
+
+    #[test]
+    fn a_new_item_without_a_known_kind_is_not_created_and_claims_nothing() {
+        let mut state = GrouperState::new(input(
+            LANE,
+            vec![],
+            vec![],
+            vec![vec![
+                problem("aaaa:p0", "aaaa", "2026-01-01"),
+                problem("bbbb:p0", "bbbb", "2026-01-02"),
+            ]],
+        ));
+        run(
+            &mut state,
+            r#"{"new": [
+                {"what": "no kind", "ids": ["aaaa:p0", "bbbb:p0"]},
+                {"kind": "topic", "what": "a topic", "ids": ["aaaa:p0", "bbbb:p0"]},
+                {"kind": "Problem", "what": "login", "ids": ["aaaa:p0", "bbbb:p0"]}
+            ]}"#,
+        );
+        let out = state.finish().unwrap();
+        assert_eq!(
+            view(&out.insights),
+            [(
+                new_key(LANE, 0),
+                vec!["aaaa:p0", "bbbb:p0"],
+                vec!["aaaa:p0", "bbbb:p0"]
+            )]
+        );
+        assert_eq!(out.insights[0].kind, Some(InsightKind::Problem));
+    }
+
+    #[test]
+    fn quotes_are_entries_of_the_insight_copied_verbatim() {
+        let quoted = Entry {
+            quote: "stop rewriting my text".into(),
+            ..problem("bbbb:p0", "bbbb-c1", "2026-01-02")
+        };
+        let mut state = GrouperState::new(input(
+            LANE,
+            vec![],
+            vec![],
+            vec![vec![
+                task("aaaa:t0", "aaaa", "2026-01-01"),
+                quoted,
+                task("cccc:t0", "cccc", "2026-01-03"),
+                task("dddd:t0", "dddd", "2026-01-03"),
+                task("eeee:t0", "eeee", "2026-01-03"),
+            ]],
+        ));
+        run(
+            &mut state,
+            r#"{"new": [{"kind": "problem", "what": "w", "description": " d ",
+                "ids": ["aaaa:t0", "bbbb:p0", "cccc:t0", "dddd:t0"],
+                "quotes": ["eeee:t0", "bbbb:p0", "bbbb:p0", "aaaa:t0", "cccc:t0", "dddd:t0"]}]}"#,
+        );
+        let out = state.finish().unwrap();
+        let insight = &out.insights[0];
+        assert_eq!(insight.description, "d");
+        let quote = |entry: &str, piece: &str, text: &str| InsightQuote {
+            entry: entry.into(),
+            piece: piece.into(),
+            text: text.into(),
+        };
+        assert_eq!(
+            insight.quotes,
+            [
+                quote("bbbb:p0", "bbbb-c1", "stop rewriting my text"),
+                quote("aaaa:t0", "aaaa", "released the app"),
+                quote("cccc:t0", "cccc", "released the app"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_revise_rewrites_a_listed_insight_and_marks_it() {
+        let mut state = GrouperState::new(input(
+            LANE,
+            vec![
+                LaneInsight {
+                    kind: Some(InsightKind::Chore),
+                    description: "OLD-DESCRIPTION".into(),
+                    ..insight("0190-uuid-a", &["aaaa:t0"])
+                },
+                insight("0190-uuid-b", &["aaaa:t1"]),
+            ],
+            vec![
+                task("aaaa:t0", "aaaa", "2026-01-01"),
+                task("aaaa:t1", "aaaa", "2026-01-01"),
+            ],
+            vec![vec![
+                task("bbbb:t0", "bbbb", "2026-01-02"),
+                task("cccc:t0", "cccc", "2026-01-02"),
+            ]],
+        ));
+        let call = state.next_call().unwrap();
+        // The listing shows the description a revise rewrites.
+        assert!(call.prompt.user.contains("OLD-DESCRIPTION"));
+        state
+            .apply(
+                &call.id,
+                r#"{"into": [{"id": "bbbb:t0", "insight": "G1"}],
+                "revise": [
+                    {"insight": "G1", "description": "new variant", "quotes": ["bbbb:t0", "aaaa:t1"]},
+                    {"insight": "G2", "description": ""},
+                    {"insight": "G3", "description": "not listed"}
+                ],
+                "new": [{"kind": "chore", "what": "n", "ids": ["bbbb:t0", "cccc:t0"]}]}"#,
+            )
+            .unwrap();
+        let out = state.finish().unwrap();
+        let [a, b, fresh] = out.insights.as_slice() else {
+            panic!("three insights: {:?}", out.insights);
+        };
+        assert_eq!(
+            (a.description.as_str(), a.revised, a.kind),
+            ("new variant", true, Some(InsightKind::Chore))
+        );
+        assert_eq!(
+            a.quotes
+                .iter()
+                .map(|q| q.entry.as_str())
+                .collect::<Vec<_>>(),
+            ["bbbb:t0"]
+        );
+        assert!(!b.revised && b.description.is_empty());
+        assert!(!fresh.revised && fresh.description.is_empty());
+    }
+
+    #[test]
+    fn a_stored_insight_without_kind_description_or_quotes_parses() {
+        let stored: LaneInsight =
+            serde_json::from_str(r#"{"id": "0190-uuid-a", "what": "w", "entries": ["a:t0"]}"#)
+                .unwrap();
+        assert_eq!(stored, insight_with_what("0190-uuid-a", "w", &["a:t0"]));
+        let grouped: GroupedInsight = serde_json::from_str(
+            r#"{"key": {"kind": "existing", "id": "x"}, "what": "w", "entries": [], "added": []}"#,
+        )
+        .unwrap();
+        assert_eq!((grouped.kind, grouped.revised), (None, false));
+        let back: LaneInsight =
+            serde_json::from_str(&serde_json::to_string(&stored).unwrap()).unwrap();
+        assert_eq!(back, stored);
+    }
+
+    fn insight_with_what(id: &str, what: &str, entries: &[&str]) -> LaneInsight {
+        LaneInsight {
+            what: what.into(),
+            ..insight(id, entries)
+        }
+    }
+
+    #[test]
+    fn merge_takes_the_first_revise_and_drops_quotes_of_lost_entries() {
+        let plan = two_leaf_plan();
+        let (first, second) = (plan.lanes[0].id.clone(), plan.lanes[1].id.clone());
+        let mut entries = BTreeMap::new();
+        entries.insert("a:p0".to_owned(), facts(EntryKind::Problem, "a", false));
+        entries.insert("b:p0".to_owned(), facts(EntryKind::Problem, "b", true));
+        entries.insert("b:t0".to_owned(), facts(EntryKind::Task, "b", true));
+        entries.insert("c:t0".to_owned(), facts(EntryKind::Task, "c", true));
+        let quote = |entry: &str| InsightQuote {
+            entry: entry.into(),
+            piece: entry[..1].into(),
+            text: entry.into(),
+        };
+        let revised =
+            |key, entries: &[&str], added: &[&str], description: &str, quotes: &[&str]| {
+                GroupedInsight {
+                    description: description.into(),
+                    quotes: quotes.iter().map(|q| quote(q)).collect(),
+                    revised: true,
+                    ..grouped(key, entries, added)
+                }
+            };
+        let output = |lane: &LaneId, insights| GrouperLaneOutput {
+            lane: lane.clone(),
+            insights,
+            entries: entries.clone(),
+        };
+        // Only the second lane revised x; both revised y, and the first lane wins it. The
+        // second lane's new insight loses b:p0 to the first lane's claim on it.
+        // x keeps its quote of z:t9, a member the lane did not see.
+        let lane_a = output(
+            &first,
+            vec![
+                grouped(existing("x"), &["a:p0"], &[]),
+                revised(
+                    existing("y"),
+                    &["b:p0", "b:t0"],
+                    &["b:p0", "b:t0"],
+                    "first",
+                    &["b:p0"],
+                ),
+            ],
+        );
+        let lane_b = output(
+            &second,
+            vec![
+                revised(
+                    existing("x"),
+                    &["a:p0", "c:t0"],
+                    &["c:t0"],
+                    "second",
+                    &["c:t0", "a:p0", "z:t9"],
+                ),
+                revised(existing("y"), &["b:t0"], &[], "late", &["b:t0"]),
+                revised(
+                    new_key(&second.0, 0),
+                    &["b:p0", "c:t0"],
+                    &["b:p0", "c:t0"],
+                    "n",
+                    &["b:p0", "c:t0"],
+                ),
+                revised(
+                    new_key(&second.0, 1),
+                    &["b:p0", "b:t0", "c:t0"],
+                    &["b:p0", "b:t0", "c:t0"],
+                    "m",
+                    &["b:p0", "c:t0"],
+                ),
+            ],
+        );
+        let merged = merge(&plan, vec![lane_b, lane_a], &Thresholds::default()).unwrap();
+        let by_key = |key: InsightKey| merged.iter().find(|i| i.key == key).unwrap();
+        let shown = |i: &GroupedInsight| {
+            (
+                i.description.clone(),
+                i.quotes.iter().map(|q| q.entry.clone()).collect::<Vec<_>>(),
+            )
+        };
+        assert_eq!(
+            shown(by_key(existing("x"))),
+            (
+                "second".into(),
+                vec!["c:t0".into(), "a:p0".into(), "z:t9".into()]
+            )
+        );
+        assert_eq!(
+            shown(by_key(existing("y"))),
+            ("first".into(), vec!["b:p0".into()])
+        );
+        assert!(merged.iter().all(|i| i.key != new_key(&second.0, 0)));
+        assert_eq!(
+            shown(by_key(new_key(&second.0, 1))),
+            ("m".into(), vec!["c:t0".into()])
         );
     }
 

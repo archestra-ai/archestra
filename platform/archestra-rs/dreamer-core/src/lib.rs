@@ -7,10 +7,12 @@
 //! 2. Grouper: `lanes::plan_lanes` splits the run into lanes; a `GrouperState` per lane puts the
 //!    unseen `Entry`s into insights, one call at a time; `grouper::merge` reconciles the lanes.
 //! 3. Curator: an agent per scope (`curator_agent_system_prompt`) whose proposals go through
-//!    `sink`; `checkout` indexes the scope's repository for it.
+//!    `sink`; `checkout` indexes the scope's repository for it, and `evidence` renders the
+//!    insights' evidence files it reads.
 //!
 //! The states serialize to JSON, so the host can keep them between calls.
 
+mod commands;
 mod entry;
 mod hash;
 mod miner;
@@ -24,6 +26,7 @@ mod text;
 pub mod checkout;
 pub mod corpus;
 pub mod eligibility;
+pub mod evidence;
 pub mod fit;
 pub mod grouper;
 pub mod lanes;
@@ -32,6 +35,7 @@ pub mod sink;
 pub mod weight;
 
 pub use entry::{Entry, EntryKind, EntryOrigin, project};
+pub use evidence::{InsightKind, InsightQuote};
 pub use grouper::{GrouperLaneInput, GrouperState};
 pub use hash::sha256_hex;
 pub use miner::{
@@ -106,7 +110,7 @@ impl Default for Thresholds {
 
 /// A short hash of the prompt texts and the numbers of the steps: runs with the same version
 /// ran the same pipeline. A test fails when it is out of date.
-pub const PIPELINE_VERSION: &str = "c493bd3ca513";
+pub const PIPELINE_VERSION: &str = "b3d2696c105e";
 
 /// The Miner's part of `PIPELINE_VERSION`: a record or checkpoint of another `MINER_VERSION`
 /// is reviewed again from scratch, so changing any other step keeps the Miner's cache.
@@ -142,7 +146,9 @@ impl DreamerError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::grouper::{CLOSEST, EARLIER_MAX, INSIGHT_SESSIONS, NEEDED_CHARS, PER_CALL};
+    use crate::grouper::{
+        CLOSEST, EARLIER_MAX, INSIGHT_SESSIONS, NEEDED_CHARS, PER_CALL, QUOTES_MAX,
+    };
     use crate::miner::{CHECKPOINT_FORMAT, MIN_MINUTES, MIN_PROMPTS};
     use crate::prompts::{
         CURATOR_AGENT, CURATOR_AGENT_PERSONAL, CURATOR_AGENT_REPO, GROUPER, MINER, SYSTEM,
@@ -188,6 +194,7 @@ mod tests {
             ("CLOSEST", CLOSEST),
             ("EARLIER_MAX", EARLIER_MAX),
             ("NEEDED_CHARS", NEEDED_CHARS),
+            ("QUOTES_MAX", QUOTES_MAX),
             ("TEAM_PEOPLE", TEAM_PEOPLE),
             ("RENDERER_VERSION", RENDERER_VERSION),
             ("CHECKPOINT_FORMAT", CHECKPOINT_FORMAT),

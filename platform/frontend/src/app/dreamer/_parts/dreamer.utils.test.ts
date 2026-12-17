@@ -42,7 +42,7 @@ describe("proposalDiff", () => {
 });
 
 describe("runStatusLabel", () => {
-  it("counts the sessions the Miner went through, then the calls of the run", () => {
+  it("counts the pieces the Miner went through, then the calls of the run", () => {
     expect(
       runStatusLabel(
         run({ stage: "miner", sessions: 300, sessionsMined: 120 }),
@@ -57,14 +57,14 @@ describe("runStatusLabel", () => {
           callsDone: 17,
         }),
       ),
-    ).toBe("Grouper · 17 calls · 300 sessions");
+    ).toBe("Grouper · 17 calls · 300 pieces");
   });
 
   it("keeps what a done run could not finish beside its counts", () => {
     const done = { status: "done", callsDone: 3, sessions: 2 } as const;
-    expect(runStatusLabel(run(done))).toBe("Done · 3 calls · 2 sessions");
+    expect(runStatusLabel(run(done))).toBe("Done · 3 calls · 2 pieces");
     expect(runStatusLabel(run({ ...done, error: "1 of 2 parts failed" }))).toBe(
-      "Done · 3 calls · 2 sessions · 1 of 2 parts failed",
+      "Done · 3 calls · 2 pieces · 1 of 2 parts failed",
     );
   });
 });
@@ -79,8 +79,8 @@ function proposal(
     runId: "r-1",
     scope: "team",
     repo: null,
-    sessionsN: 1,
-    sessionsM: 10,
+    supportPieces: 1,
+    corpusPieces: 10,
     peopleCount: 1,
     lessonIds: [],
     label: null,

@@ -335,6 +335,44 @@ assert.deepEqual(
   ["AGENTS.md", "pnpm enqueue"],
 );
 
+// --- Curator evidence files
+const evidenceInput = JSON.stringify({
+  insights: [
+    {
+      id: "i-1",
+      kind: "chore",
+      what: "releases",
+      description: "how a release goes",
+      quotes: [{ entry: "aaaa1111:t3", piece: "a1", text: "fixed the build" }],
+      entries: [
+        {
+          id: "aaaa1111:t3",
+          piece: "a1",
+          session: "aaaa1111-2222-c1",
+          owner: "dev",
+          kind: "task",
+          text: "fixed the build",
+          quote: "",
+          needed: "",
+          skill: "",
+          day: "2026-01-02",
+        },
+      ],
+    },
+  ],
+  pieces: [{ piece: "a1", day: "2026-01-02", owner: "dev", record: outcome.record }],
+});
+const evidenceJson = dreamer.evidenceFiles(evidenceInput);
+const rendered = JSON.parse(evidenceJson);
+assert.deepEqual(
+  rendered.files.map(({ path }) => path),
+  ["i-1.md", "pieces/a1.md"],
+);
+assert.equal(rendered.index[0].evidence_file, "/evidence/i-1.md");
+assert.equal(rendered.index[0].evidence_lines, rendered.files[0].lines);
+assert.deepEqual([rendered.index[0].sessions, rendered.index[0].pieces], [1, 1]);
+assert.equal(dreamer.evidenceFiles(evidenceInput), evidenceJson);
+
 // --- Prompts and versions
 const repoPrompt = dreamer.curatorAgentSystemPrompt("repo");
 const personalPrompt = dreamer.curatorAgentSystemPrompt("personal");

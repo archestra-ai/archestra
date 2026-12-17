@@ -11,7 +11,8 @@ use std::time::{Duration, Instant};
 use dreamer_core::Prompt;
 use dreamer_curator_agent::ipc::{WireMessage, WireTool, WireToolCall, WireToolChoice};
 use nitpicker_agent::llm::{
-    Completion, CompletionResponse, LLMClient, LLMClientDyn, LLMProvider, WithRetryExt,
+    CacheBreakpoints, Completion, CompletionResponse, LLMClient, LLMClientDyn, LLMProvider,
+    WithRetryExt,
 };
 use rig_core::completion::message::{
     AssistantContent, AssistantMessage, CallId, ToolCall, ToolChoice, ToolFunction, ToolName,
@@ -19,7 +20,7 @@ use rig_core::completion::message::{
 };
 use rig_core::completion::{Message, ToolDefinition};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 const MODELS_URL: &str = "https://openrouter.ai/api/v1/models";
 /// One call with nitpicker's retries; a hung connection would otherwise hold its stage forever.
@@ -54,15 +55,17 @@ pub struct ChatRequest {
     pub cache: PromptCache,
 }
 
-/// What of a request the provider's prompt cache should keep.
+/// What of a request the provider's prompt cache should keep. Markers go only to the upstream
+/// that caches behind them; the others cache prefixes on their own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PromptCache {
-    /// The whole request, for the next turn of a conversation to read back.
+    /// The system message and the last one: the next turn of the conversation reads it all back.
     Conversation,
-    /// Only the system message. nitpicker's OpenRouter client can mark only the whole request, so
-    /// a one-shot call sends no marker: one at its end would write the call's unique data at
-    /// 1.25x and never be read. Upstreams that cache on their own still reuse the system prefix.
+    /// Only the system message: a one-shot call's data is new each time, and a marker after it
+    /// would write it at the cache-write price and never be read.
     System,
+    /// Nothing: a compaction summary is asked once and its prefix is never sent again.
+    None,
 }
 
 impl ChatRequest {
@@ -255,9 +258,8 @@ fn model_info(listed: &Listed) -> Result<ModelInfo, String> {
     })
 }
 
-/// OpenRouter through nitpicker-agent's client: its retries and its rig wire. nitpicker sets no
-/// cache marker on this route, so an Anthropic model gets OpenRouter's top-level one here; the
-/// other upstreams OpenRouter serves cache on their own.
+/// OpenRouter through nitpicker-agent's client: its retries and its rig wire, and its
+/// per-message cache markers (`completion` picks which).
 pub struct OpenRouter {
     client: Arc<dyn LLMClientDyn>,
     prices: BTreeMap<String, Price>,
@@ -302,9 +304,13 @@ impl Llm for OpenRouter {
 /// The wire conversation as nitpicker's `Completion`: the leading system message is the preamble,
 /// the last message the prompt.
 pub fn completion(request: ChatRequest) -> Result<Completion, LlmError> {
-    let cache_marker = match request.cache {
-        PromptCache::Conversation => request.model.starts_with(CACHE_MARKED_UPSTREAM),
-        PromptCache::System => false,
+    let cache_breakpoints = match request.model.starts_with(CACHE_MARKED_UPSTREAM) {
+        false => CacheBreakpoints::None,
+        true => match request.cache {
+            PromptCache::Conversation => CacheBreakpoints::SystemAndLast,
+            PromptCache::System => CacheBreakpoints::System,
+            PromptCache::None => CacheBreakpoints::None,
+        },
     };
     let mut messages = request.messages.into_iter().peekable();
     let preamble = match messages.next_if(|m| matches!(m, WireMessage::System { .. })) {
@@ -395,8 +401,9 @@ pub fn completion(request: ChatRequest) -> Result<Completion, LlmError> {
             })
             .transpose()?,
         max_tokens: None,
-        additional_params: cache_marker.then(|| json!({"cache_control": {"type": "ephemeral"}})),
+        additional_params: None,
         reasoning: None,
+        cache_breakpoints,
     })
 }
 
@@ -620,6 +627,7 @@ impl<L: Llm> Metered<L> {
 #[cfg(test)]
 mod tests {
     use dreamer_curator_agent::ipc::JsonObject;
+    use serde_json::json;
 
     use super::*;
 
@@ -677,23 +685,30 @@ mod tests {
     }
 
     #[test]
-    fn only_anthropic_upstreams_get_the_cache_marker() {
+    fn anthropic_turns_mark_the_system_and_the_last_message_and_others_nothing() {
         let marked = completion(turn("anthropic/claude-sonnet-4.5")).unwrap();
-        assert_eq!(
-            marked.additional_params,
-            Some(json!({"cache_control": {"type": "ephemeral"}}))
-        );
+        assert_eq!(marked.cache_breakpoints, CacheBreakpoints::SystemAndLast);
+        assert_eq!(marked.additional_params, None);
         let unmarked = completion(turn("openai/gpt-5-mini")).unwrap();
-        assert_eq!(unmarked.additional_params, None);
+        assert_eq!(unmarked.cache_breakpoints, CacheBreakpoints::None);
+        let mut summary = turn("anthropic/claude-sonnet-4.5");
+        summary.cache = PromptCache::None;
+        assert_eq!(
+            completion(summary).unwrap().cache_breakpoints,
+            CacheBreakpoints::None
+        );
     }
 
     #[test]
-    fn a_one_shot_call_sends_its_instructions_as_the_system_prompt_and_no_marker() {
+    fn a_one_shot_call_marks_only_its_instructions_on_anthropic() {
         let c = completion(one_shot("anthropic/claude-sonnet-4.5")).unwrap();
         assert_eq!(c.preamble.as_deref(), Some("instructions"));
         assert!(c.history.is_empty());
         assert_eq!(c.prompt, Message::user("data"));
+        assert_eq!(c.cache_breakpoints, CacheBreakpoints::System);
         assert_eq!(c.additional_params, None);
+        let other = completion(one_shot("openai/gpt-6-luna")).unwrap();
+        assert_eq!(other.cache_breakpoints, CacheBreakpoints::None);
     }
 
     #[test]

@@ -48,6 +48,23 @@ export type DreamerLabelTarget = z.infer<typeof DreamerLabelTargetSchema>;
 export const DreamerLabelValueSchema = z.enum(["good", "bad"]);
 export type DreamerLabelValue = z.infer<typeof DreamerLabelValueSchema>;
 
+/**
+ * What an insight is about: a problem (a trigger, the failure, the fix that
+ * worked) or a chore (a recurring task, how it is done, what could be
+ * automated). `dreamer_core::evidence::InsightKind`.
+ */
+export const DreamerInsightKindSchema = z.enum(["problem", "chore"]);
+export type DreamerInsightKind = z.infer<typeof DreamerInsightKindSchema>;
+
+/** A representative task or problem of an insight, verbatim as it was grouped. */
+export const DreamerInsightQuoteSchema = z.object({
+  recordId: z.string().uuid(),
+  /** `t0`, `p0`, ...: the entry's id in its record. */
+  entryId: z.string(),
+  text: z.string(),
+});
+export type DreamerInsightQuote = z.infer<typeof DreamerInsightQuoteSchema>;
+
 // === Records, as the CLI sends them ===
 
 /** Something the session did. Its id (`t0`, `t1`, ...) is stable in the record. */
@@ -398,6 +415,10 @@ export type DreamerEntry = z.infer<typeof DreamerEntrySchema>;
 export const DreamerInsightSchema = z.object({
   id: z.string().uuid(),
   what: z.string(),
+  /** Null for an insight grouped before kinds existed. */
+  kind: DreamerInsightKindSchema.nullable(),
+  /** What it is, self-standing; empty for an insight grouped before descriptions existed. */
+  description: z.string(),
   /** `team` when every entry comes from records of one repo. */
   scope: DreamerScopeSchema,
   /** That one repo, for a team insight. */
@@ -417,13 +438,18 @@ export type DreamerInsight = z.infer<typeof DreamerInsightSchema>;
 export const DreamerInsightSummarySchema = DreamerInsightSchema.extend({
   taskCount: z.number().int(),
   problemCount: z.number().int(),
-  /** The sessions its entries come from. */
-  sessionsN: z.number().int(),
   /**
-   * The sessions the run that last changed it went through: that run's
-   * proposals' `sessionsM`. Null when that run made no proposal.
+   * The sessions its entries come from: the pieces a session was cut into
+   * at its compactions count once.
    */
-  sessionsM: z.number().int().nullable(),
+  sessions: z.number().int(),
+  /** The pieces its entries come from: one record each. */
+  pieces: z.number().int(),
+  /**
+   * The pieces the run that last changed it looked at: that run's
+   * proposals' `corpusPieces`. Null when that run made no proposal.
+   */
+  corpusPieces: z.number().int().nullable(),
   /** The proposals made from it. */
   proposalCount: z.number().int(),
   /**
@@ -476,8 +502,10 @@ export const DreamerProposalSchema = z.object({
   /** The file or skill the proposal changes. */
   target: z.string(),
   body: DreamerProposalBodySchema,
-  sessionsN: z.number().int(),
-  sessionsM: z.number().int(),
+  /** The pieces (a session's parts between compactions) that back it. */
+  supportPieces: z.number().int(),
+  /** The pieces the run looked at. */
+  corpusPieces: z.number().int(),
   /**
    * The people its entries come from, through its lessons and their
    * insights: all of them, not only those the viewer may see.
@@ -491,6 +519,8 @@ export type DreamerProposal = z.infer<typeof DreamerProposalSchema>;
 /** An insight with its entries and the proposals made from it. */
 export const DreamerInsightDetailSchema = DreamerInsightSummarySchema.extend({
   entries: z.array(DreamerEntrySchema),
+  /** A few of its entries, verbatim: those of `entries`, which the viewer may see. */
+  quotes: z.array(DreamerInsightQuoteSchema),
   proposals: z.array(DreamerProposalSchema),
   /**
    * Why the last run that curated it proposed no change; null when it

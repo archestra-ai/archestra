@@ -6,10 +6,11 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 
+use dreamer_core::{AgentScope, curator_agent_system_prompt};
 use dreamer_curator_agent::ipc::{WireMessage, WireToolCall};
 use dreamer_local::artifacts::{Artifacts, slug};
 use dreamer_local::llm::{ChatReply, ChatRequest, Llm, LlmError, Metered, Stage, Usage};
-use dreamer_local::local::{SessionQuery, today};
+use dreamer_local::local::{RepoRef, SessionQuery, today};
 use dreamer_local::pipeline::{self, Config, Models};
 use dreamer_local::report;
 use serde_json::{Value, json};
@@ -48,6 +49,26 @@ fn fixture_repo(dir: &Path) {
     );
     git(dir, &["add", "."]);
     git(dir, &["commit", "--quiet", "-m", "init"]);
+    // Origin is a bare copy next to it: the run pins origin's default branch without a network.
+    let origin = dir.with_extension("git");
+    git(
+        dir,
+        &[
+            "clone",
+            "--quiet",
+            "--bare",
+            dir.to_str().unwrap(),
+            origin.to_str().unwrap(),
+        ],
+    );
+    git(
+        dir,
+        &[
+            "config",
+            &format!("url.{}.insteadOf", origin.display()),
+            "https://github.com/acme/demo.git",
+        ],
+    );
 }
 
 /// Two prompts five minutes apart, in `cwd`, on `day`.
@@ -110,20 +131,42 @@ fn call(id: &str, name: &str, arguments: Value) -> WireToolCall {
 /// What the Grouper names the insight: markup, so the HTML report has something to escape.
 const INSIGHT: &str = "tests need <b>strict</b> mode & \"flags\"";
 
-/// Answers each stage from a script; the curator's turns go in order. Each call first checks
-/// that what the earlier stages answered is already on disk.
+/// Answers each stage from a script; each curator scope's turns go in order. Each call first
+/// checks that what the earlier stages answered is already on disk.
 struct Scripted {
     out: PathBuf,
-    curator: Vec<WireToolCall>,
-    curator_turns: Mutex<usize>,
+    repo: Vec<WireToolCall>,
+    personal: Vec<WireToolCall>,
+    turns: Mutex<(usize, usize)>,
+}
+
+/// The scope a curator turn is for, told by its system prompt.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Curating {
+    Repo,
+    Personal,
+}
+
+impl Curating {
+    fn dir(self) -> String {
+        match self {
+            Self::Repo => format!("curator/{}", slug("repo:github.com/acme/demo")),
+            Self::Personal => format!("curator/{}", slug("personal")),
+        }
+    }
 }
 
 impl Scripted {
-    fn new(out: &Path, curator: Vec<WireToolCall>) -> Self {
+    fn new(out: &Path, repo: Vec<WireToolCall>) -> Self {
+        Self::scoped(out, repo, Vec::new())
+    }
+
+    fn scoped(out: &Path, repo: Vec<WireToolCall>, personal: Vec<WireToolCall>) -> Self {
         Self {
             out: out.to_path_buf(),
-            curator,
-            curator_turns: Mutex::new(0),
+            repo,
+            personal,
+            turns: Mutex::new((0, 0)),
         }
     }
 
@@ -147,26 +190,64 @@ impl Llm for Scripted {
                     assert_eq!(self.written(piece)["outcome"], json!("record"));
                 }
                 reply(
-                    &json!({"into": [], "new": [{"what": INSIGHT, "ids": ["s0:p0", "s1:p0"]}]})
-                        .to_string(),
+                    &json!({"into": [], "new": [{
+                        "kind": "problem",
+                        "what": INSIGHT,
+                        "description": "The suite passes without strict mode; strict mode finds the flaky mocks.",
+                        "quotes": ["s0:p0"],
+                        "ids": ["s0:p0", "s1:p0"],
+                    }]})
+                    .to_string(),
                     vec![],
                 )
             }
             Stage::Curator => {
-                let mut turn = self.curator_turns.lock().unwrap();
+                let WireMessage::System { content } = &request.messages[0] else {
+                    panic!("a curator turn starts with its system prompt");
+                };
+                let curating = match content == &curator_agent_system_prompt(AgentScope::Personal) {
+                    true => Curating::Personal,
+                    false => Curating::Repo,
+                };
+                let mut turns = self.turns.lock().unwrap();
+                let (turn, script) = match curating {
+                    Curating::Repo => (&mut turns.0, &self.repo),
+                    Curating::Personal => (&mut turns.1, &self.personal),
+                };
                 *turn += 1;
-                assert!(matches!(request.messages[0], WireMessage::System { .. }));
-                let scope = format!("curator/{}", slug("repo:github.com/acme/demo"));
+                let scope = curating.dir();
                 assert_eq!(self.written("insights.json")[0]["what"], json!(INSIGHT));
-                assert!(self.written(&format!("{scope}/input.json"))["insights"].is_array());
+                let brief = &self.written(&format!("{scope}/input.json"))["insights"][0];
+                // The brief indexes the insight; its entries are only in the evidence file.
+                assert_eq!(
+                    brief["evidence_file"],
+                    json!("/evidence/I001.md"),
+                    "{brief}"
+                );
+                assert!(brief.get("evidence").is_none(), "{brief}");
+                assert!(self.out.join(format!("{scope}/evidence/I001.md")).is_file());
                 if *turn > 1 {
                     let earlier = self.written(&format!("{scope}/turn-{:03}.json", *turn - 1));
                     assert!(earlier["reply"]["tool_calls"].is_array());
                     // The sink's answer to the earlier turn's host tool is kept before this turn.
-                    assert!(self.written(&format!("{scope}/sink.json"))["abstained"].is_array());
+                    if curating == Curating::Repo {
+                        assert!(
+                            self.written(&format!("{scope}/sink.json"))["abstained"].is_array()
+                        );
+                    }
                 }
-                let next = self
-                    .curator
+                // Every file tool call of the earlier turn found its file.
+                if let Some(WireMessage::Tool {
+                    name,
+                    is_error,
+                    content,
+                    ..
+                }) = request.messages.last()
+                    && name == "read_file"
+                {
+                    assert!(!is_error, "{content}");
+                }
+                let next = script
                     .get(*turn - 1)
                     .cloned()
                     .unwrap_or_else(|| call("done", "finish_curation", json!({"skipped": []})));
@@ -241,6 +322,7 @@ fn fixture(min_people: Option<NonZeroU32>) -> Fixture {
             window_days: 90,
         },
         repos: vec![repo.clone()],
+        repo_ref: RepoRef::OriginDefault,
         home,
         models: Models {
             miner: "m".into(),
@@ -298,7 +380,30 @@ async fn a_local_run_routes_one_persons_rule_to_their_own_setup_and_abstains_on_
     for (name, n) in expect {
         assert_eq!(counts[name], json!(n), "{name} in {counts}");
     }
+    assert_eq!(counts["insights_problem"], json!(1));
     assert_eq!(report["stages"]["miner"]["calls"], json!(2));
+    let insight = &report["insights"][0];
+    assert_eq!(insight["kind"], json!("problem"));
+    assert_eq!(
+        (&insight["sessions"], &insight["pieces"]),
+        (&json!(2), &json!(2))
+    );
+    // The checkout is read at origin's default branch, here the same commit as the local head.
+    let pinned = &report["repos"][0];
+    let head = Command::new("git")
+        .arg("-C")
+        .arg(&repo)
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        pinned["commit"],
+        json!(String::from_utf8_lossy(&head.stdout).trim())
+    );
+    assert!(
+        pinned["ref"].as_str().unwrap().starts_with("origin/"),
+        "{pinned}"
+    );
     assert_eq!(report["stages"]["curator"]["calls"], json!(5));
 
     let scope = &report["scopes"][0];
@@ -354,4 +459,80 @@ async fn min_people_one_lets_a_solo_replay_route_to_the_repository() {
     let routed = &scope["routed"][0];
     assert_eq!(routed["audience"], json!("team"), "{scope}");
     assert_eq!(routed["destination"]["kind"], json!("repo"));
+}
+
+/// D66: with `--min-people 1` the repository scope runs first, and what it could place nowhere
+/// goes on to the person's own setup, which reads the insight's evidence and routes a rule.
+#[tokio::test(flavor = "multi_thread")]
+async fn min_people_one_sends_what_the_repository_could_not_place_to_the_personal_scope() {
+    let Fixture { tmp, config, .. } = fixture(NonZeroU32::new(1));
+    let out = tmp.path().join("out");
+    let skipped = json!({"skipped": [{
+        "insight_id": "I001",
+        "category": "no_matching_sink",
+        "detail": "no repository file carries it",
+    }]});
+    let llm = Arc::new(Metered::new(Scripted::scoped(
+        &out,
+        vec![call("r1", "finish_curation", skipped)],
+        vec![
+            call("p1", "read_file", json!({"path": "/evidence/I001.md"})),
+            resolve("p2", json!({"kind": "personal_rule"})),
+            submit("p3", "rule", json!({"kind": "personal_rule"})),
+        ],
+    )));
+    let run = pipeline::run(&config, Arc::clone(&llm)).await.unwrap();
+    let report = serde_json::to_value(&run).unwrap();
+    let scopes = report["scopes"].as_array().unwrap();
+    let names: Vec<&Value> = scopes.iter().map(|s| &s["scope"]).collect();
+    assert_eq!(
+        names,
+        [&json!("repo:github.com/acme/demo"), &json!("personal")]
+    );
+    assert_eq!(
+        scopes[0]["skipped"][0]["category"],
+        json!("no_matching_sink")
+    );
+    let personal = &scopes[1];
+    assert_eq!(personal["carried"], json!(["I001"]));
+    assert_eq!(personal["insights"], json!(["I001"]));
+    assert_eq!(personal["failure"], Value::Null, "{personal}");
+    assert_eq!(
+        personal["routed"][0]["audience"],
+        json!("personal"),
+        "{personal}"
+    );
+    assert!(report["leftover_rule"].is_string());
+    // Skipped by the repository and routed by the person's own setup: not a skip.
+    assert_eq!(report["counts"]["insights_skipped_by_curator"], json!(0));
+    let evidence = out.join(format!("curator/{}/evidence", slug("personal")));
+    assert!(evidence.join("I001.md").is_file());
+    for piece in ["sess-a", "sess-b"] {
+        assert!(
+            evidence.join(format!("pieces/{piece}.md")).is_file(),
+            "{piece}"
+        );
+    }
+}
+
+/// What the repository scope found already covered is not curated again for the person.
+#[tokio::test(flavor = "multi_thread")]
+async fn min_people_one_does_not_carry_what_the_repository_already_covers() {
+    let Fixture { tmp, config, .. } = fixture(NonZeroU32::new(1));
+    let out = tmp.path().join("out");
+    let covered = json!({"skipped": [{
+        "insight_id": "I001",
+        "category": "already_covered",
+        "detail": "AGENTS.md states it",
+    }]});
+    let llm = Arc::new(Metered::new(Scripted::new(
+        &out,
+        vec![call("r1", "finish_curation", covered)],
+    )));
+    let run = pipeline::run(&config, Arc::clone(&llm)).await.unwrap();
+    let report = serde_json::to_value(&run).unwrap();
+    let scopes = report["scopes"].as_array().unwrap();
+    assert_eq!(scopes.len(), 1, "{scopes:?}");
+    assert_eq!(scopes[0]["scope"], json!("repo:github.com/acme/demo"));
+    assert_eq!(report["counts"]["insights_skipped_by_curator"], json!(1));
 }

@@ -6,13 +6,14 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
+use dreamer_core::InsightKind;
 use dreamer_core::fit::Edit;
 use dreamer_core::sink::Routed;
 use serde::Serialize;
 
 use crate::artifacts::write_atomic;
 use crate::llm::{Stage, StageStats};
-use crate::pipeline::{Models, RunResult};
+use crate::pipeline::{InsightSummary, Models, RunResult};
 
 pub const REPORT_JSON: &str = "report.json";
 pub const REPORT_HTML: &str = "report.html";
@@ -74,6 +75,8 @@ pub fn write(
 fn markdown(run: &RunResult, top: usize) -> String {
     let mut routed: Vec<&Routed> = run.scopes.iter().flat_map(|s| &s.log.routed).collect();
     routed.sort_by(|a, b| b.weight.value().total_cmp(&a.weight.value()));
+    let insights: BTreeMap<&str, &InsightSummary> =
+        run.insights.iter().map(|i| (i.id.as_str(), i)).collect();
     let mut md = String::from("# Dreamer proposals\n\n");
     if routed.is_empty() {
         md.push_str("No proposal was routed.\n");
@@ -97,6 +100,17 @@ fn markdown(run: &RunResult, top: usize) -> String {
                 .join(", "),
         );
         let _ = writeln!(md, "{}\n", r.rationale.trim());
+        let cited: Vec<&InsightSummary> = r
+            .insight_ids
+            .iter()
+            .filter_map(|id| insights.get(id.0.as_str()).copied())
+            .collect();
+        for i in &cited {
+            push_insight(&mut md, i);
+        }
+        if !cited.is_empty() {
+            md.push('\n');
+        }
         if !r.grounding.is_empty() {
             let facts: Vec<String> = r
                 .grounding
@@ -119,6 +133,23 @@ fn markdown(run: &RunResult, top: usize) -> String {
         md.push_str("```\n\n");
     }
     md
+}
+
+/// `- I001 (problem; 2 sessions, 3 pieces): what`, then its description indented under it.
+fn push_insight(md: &mut String, i: &InsightSummary) {
+    let kind = match i.kind {
+        Some(InsightKind::Problem) => "problem",
+        Some(InsightKind::Chore) => "chore",
+        None => "unkinded",
+    };
+    let _ = writeln!(
+        md,
+        "- {} ({kind}; {} sessions, {} pieces): {}",
+        i.id, i.sessions, i.pieces, i.what
+    );
+    for line in i.description.lines().filter(|l| !l.trim().is_empty()) {
+        let _ = writeln!(md, "  {}", line.trim_end());
+    }
 }
 
 fn push_lines(md: &mut String, sign: char, text: &str) {

@@ -354,6 +354,21 @@ fn host_tool(host: &Mutex<ScopeHost>, frame: Value) -> Result<Value, String> {
     Ok(json!({ "result": result }))
 }
 
+/// The model call of an agent's turn frame.
+fn turn_request(model: &str, request: ChatTurnRequest) -> ChatRequest {
+    ChatRequest {
+        model: model.to_owned(),
+        messages: request.messages,
+        tools: request.tools,
+        tool_choice: request.tool_choice,
+        // A summary is never read back: only an agent turn is the next one's prefix.
+        cache: match request.purpose {
+            TurnPurpose::Agent => PromptCache::Conversation,
+            TurnPurpose::Compaction => PromptCache::None,
+        },
+    }
+}
+
 impl<L: Llm> Relay<L> {
     pub async fn serve(self: Arc<Self>, listener: UnixListener) {
         loop {
@@ -419,20 +434,7 @@ impl<L: Llm> Relay<L> {
         });
         let result = self
             .llm
-            .chat(
-                Stage::Curator,
-                ChatRequest {
-                    model: self.model.clone(),
-                    messages: request.messages,
-                    tools: request.tools,
-                    tool_choice: request.tool_choice,
-                    // A summary is never read back: only an agent turn is the next one's prefix.
-                    cache: match request.purpose {
-                        TurnPurpose::Agent => PromptCache::Conversation,
-                        TurnPurpose::Compaction => PromptCache::System,
-                    },
-                },
-            )
+            .chat(Stage::Curator, turn_request(&self.model, request))
             .await;
         turn["reply"] = match &result {
             Ok(reply) => json!({
@@ -454,5 +456,41 @@ impl<L: Llm> Relay<L> {
             },
         };
         serde_json::to_value(reply).map_err(|e| e.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use nitpicker_agent::llm::CacheBreakpoints;
+    use serde_json::json;
+
+    use super::*;
+    use crate::llm::completion;
+
+    /// A turn frame as the agent sends it over the socket.
+    fn frame(purpose: &str) -> ChatTurnRequest {
+        serde_json::from_value(json!({
+            "token": "t",
+            "purpose": purpose,
+            "messages": [
+                {"role": "system", "content": "curate"},
+                {"role": "user", "content": "brief"},
+            ],
+            "tools": [],
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn an_agent_turn_marks_the_system_and_the_last_message_and_a_compaction_nothing() {
+        let model = "anthropic/claude-sonnet-4.5";
+        let agent = completion(turn_request(model, frame("agent"))).unwrap();
+        assert_eq!(agent.cache_breakpoints, CacheBreakpoints::SystemAndLast);
+        assert_eq!(agent.additional_params, None);
+        let summary = completion(turn_request(model, frame("compaction"))).unwrap();
+        assert_eq!(summary.cache_breakpoints, CacheBreakpoints::None);
+        assert_eq!(summary.additional_params, None);
+        let other = completion(turn_request("openai/gpt-5-mini", frame("agent"))).unwrap();
+        assert_eq!(other.cache_breakpoints, CacheBreakpoints::None);
     }
 }

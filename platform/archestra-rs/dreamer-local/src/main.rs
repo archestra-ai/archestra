@@ -11,7 +11,7 @@ use std::sync::Arc;
 use clap::Parser;
 use dreamer_local::artifacts::Artifacts;
 use dreamer_local::llm::{ApiKey, Metered, OpenRouter, models, total_cost};
-use dreamer_local::local::SessionQuery;
+use dreamer_local::local::{RepoRef, SessionQuery};
 use dreamer_local::pipeline::{self, Config, Models};
 use dreamer_local::report;
 
@@ -31,10 +31,14 @@ struct Cli {
     /// Active window: sessions last written within this many days
     #[arg(long, default_value_t = 90)]
     days: u32,
-    /// A read-only checkout of a repository the sessions ran in (repeatable); proposals for a
-    /// repository need its checkout
+    /// A checkout of a repository the sessions ran in (repeatable); proposals for a repository
+    /// need its checkout. Its files are only read; a default --repo-ref fetches origin into it
     #[arg(long = "repo")]
     repos: Vec<PathBuf>,
+    /// The revision of every --repo to read, such as HEAD for the local head [default: the head
+    /// of origin's default branch, fetched first]
+    #[arg(long, value_name = "REF")]
+    repo_ref: Option<String>,
     /// File holding the OpenRouter key [default: $OPENROUTER_API_KEY]
     #[arg(long)]
     key_file: Option<PathBuf>,
@@ -52,7 +56,8 @@ struct Cli {
     #[arg(long, default_value = "dreamer-local-out")]
     out: PathBuf,
     /// People a repository change needs [default: the production floor, at least 2, so a solo
-    /// run proposes personal changes only]; 1 lets a solo replay curate repository targets
+    /// run proposes personal changes only]; 1 lets a solo replay curate repository targets, then
+    /// curates in the personal scope what the repository scopes could not place
     #[arg(long, value_name = "N")]
     min_people: Option<NonZeroU32>,
     /// Model calls in flight at once
@@ -161,6 +166,10 @@ async fn run(cli: Cli, home: PathBuf, llm: OpenRouter) -> ExitCode {
             window_days: cli.days,
         },
         repos: cli.repos.clone(),
+        repo_ref: cli
+            .repo_ref
+            .clone()
+            .map_or(RepoRef::OriginDefault, RepoRef::Local),
         home,
         models: Models {
             miner: cli.miner_model.clone(),

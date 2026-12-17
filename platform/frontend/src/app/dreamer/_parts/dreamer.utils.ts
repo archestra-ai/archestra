@@ -3,6 +3,7 @@ import { parseISO } from "date-fns/parseISO";
 import type {
   DreamerChangeKind,
   DreamerEntry,
+  DreamerInsightKind,
   DreamerProposal,
   DreamerRun,
   DreamerScope,
@@ -22,6 +23,11 @@ export const SKIP_REASON_LABELS: Record<DreamerSkipReason, string> = {
   not_actionable: "Nothing to act on",
   insufficient_audience: "Too few people",
   dismissed: "Dismissed earlier",
+};
+
+export const INSIGHT_KIND_LABELS: Record<DreamerInsightKind, string> = {
+  problem: "Problem",
+  chore: "Chore",
 };
 
 export const SCOPE_LABELS: Record<DreamerScope, string> = {
@@ -47,8 +53,9 @@ export function runLabel(run: DreamerRun): string {
 }
 
 /**
- * Where the run is: "Queued", "Grouper · 12 calls · 300 sessions",
- * "Done · 41 calls · 300 sessions", "Failed: <error>".
+ * Where the run is: "Queued", "Grouper · 12 calls · 300 pieces",
+ * "Done · 41 calls · 300 pieces", "Failed: <error>". A run counts session
+ * records, the pieces of sessions cut at their compactions.
  */
 export function runStatusLabel(run: DreamerRun): string {
   if (run.status === "failed") return `Failed: ${run.error ?? "unknown error"}`;
@@ -65,13 +72,11 @@ export function runStatusLabel(run: DreamerRun): string {
           ? "Grouper"
           : "Reading sessions";
   const calls = `${run.callsDone} ${run.callsDone === 1 ? "call" : "calls"}`;
-  const sessions =
-    run.sessions === null
-      ? null
-      : `${run.sessions} ${run.sessions === 1 ? "session" : "sessions"}`;
+  const pieces =
+    run.sessions === null ? null : countLabel(run.sessions, "piece", "pieces");
   // A done run keeps a note of what it could not finish.
   const notice = run.status === "done" ? run.error : null;
-  return [step, calls, sessions, notice].filter(Boolean).join(" · ");
+  return [step, calls, pieces, notice].filter(Boolean).join(" · ");
 }
 
 /** A session day (`YYYY-MM-DD`) or a timestamp as "3 Dec". */
@@ -80,7 +85,7 @@ export function formatDay(day: string): string {
 }
 
 /** "4 of 243"; just "4" when the total is not known. */
-export function sessionsLabel(n: number, m: number | null): string {
+export function ofLabel(n: number, m: number | null): string {
   return m === null ? `${n}` : `${n} of ${m}`;
 }
 
@@ -103,13 +108,9 @@ export function countLabel(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`;
 }
 
-/**
- * How many sessions the entries come from, the names of their people and
- * their repos.
- */
+/** The names of the people the entries come from, and their repos. */
 export function entrySources(entries: DreamerEntry[]) {
   return {
-    sessions: new Set(entries.map((entry) => entry.recordId)).size,
     people: [
       ...new Map(
         entries.map((entry) => [entry.userId, entry.userName]),

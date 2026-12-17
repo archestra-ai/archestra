@@ -28,6 +28,7 @@ import type {
   DreamerEntry,
   DreamerInsight,
   DreamerInsightDetail,
+  DreamerInsightQuote,
   DreamerInsightSummary,
   DreamerLabel,
   DreamerLabelTarget,
@@ -431,24 +432,42 @@ class DreamerService {
     }
   }
 
-  /** Insights with their entries. */
+  /**
+   * Insights with their entries, and the quotes of those entries: a quote
+   * of an entry the viewer may not see, or one that left, is not shown.
+   */
   private async insightDetails(params: {
     viewer: DreamerViewer;
     rows: InsightRow[];
-  }): Promise<Array<DreamerInsight & { entries: DreamerEntry[] }>> {
+  }): Promise<
+    Array<
+      DreamerInsight & {
+        entries: DreamerEntry[];
+        quotes: DreamerInsightQuote[];
+      }
+    >
+  > {
     const { viewer, rows } = params;
     const insights = await this.insightsWithLabels(viewer, rows);
     const refs = await DreamerInsightModel.findEntryRefs(
       rows.map((row) => row.id),
     );
     const entries = await this.resolveEntries({ viewer, refs });
-    return insights.map((insight) => ({
-      ...insight,
-      entries: pickEntries(
+    const quotesOf = new Map(rows.map((row) => [row.id, row.quotes]));
+    return insights.map((insight) => {
+      const own = pickEntries(
         entries,
         refs.filter((ref) => ref.insightId === insight.id),
-      ),
-    }));
+      );
+      const shown = new Set(own.map(entryKey));
+      return {
+        ...insight,
+        entries: own,
+        quotes: (quotesOf.get(insight.id) ?? []).filter((quote) =>
+          shown.has(entryKey(quote)),
+        ),
+      };
+    });
   }
 
   /** The insights, each with what the insights list counts of it. */
@@ -474,7 +493,7 @@ class DreamerService {
     return this.withLabels(
       viewer,
       "insight",
-      rows.map(({ team, ...row }) => ({
+      rows.map(({ team, quotes: _quotes, ...row }) => ({
         ...row,
         scope: team ? ("team" as const) : ("personal" as const),
       })),

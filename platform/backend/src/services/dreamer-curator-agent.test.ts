@@ -718,6 +718,7 @@ function scopeInput(): CuratorScopeInput {
     canonical_repo: "github.com/acme/app",
     commit_sha: fixture.commit,
     repo_root: fixture.repo,
+    evidence_dir: null,
     corpus_stats: { n: 4 },
     insights: [{ insight_id: "i-1", summary: "tests need a database" }],
     budgets: { rule_lines: 3 },

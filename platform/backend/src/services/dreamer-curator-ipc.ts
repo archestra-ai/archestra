@@ -15,6 +15,11 @@ export interface CuratorScopeInput {
   commit_sha: string | null;
   /** The read-only checkout at `commit_sha`; `null` runs without repo tools. */
   repo_root: string | null;
+  /**
+   * An existing dir of the scope's evidence files, read-only, which the
+   * agent's file tools read as `/evidence`; `null` for none.
+   */
+  evidence_dir: string | null;
   corpus_stats: Record<string, unknown>;
   insights: Array<{ insight_id: string } & Record<string, unknown>>;
   budgets: Record<string, unknown>;

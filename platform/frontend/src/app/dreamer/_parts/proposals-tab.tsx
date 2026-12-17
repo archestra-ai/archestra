@@ -12,7 +12,7 @@ import {
   CHANGE_KIND_LABELS,
   proposalTitle,
   SCOPE_LABELS,
-  sessionsLabel,
+  ofLabel,
 } from "./dreamer.utils";
 import { listQuery } from "./item-stepper";
 
@@ -108,12 +108,12 @@ const columnsFor = (query: string): ColumnDef<DreamerProposal>[] => [
   proposalColumn(query),
   goesToColumn,
   {
-    id: "sessions",
-    header: "Sessions",
+    id: "pieces",
+    header: "Pieces",
     size: 110,
     cell: ({ row }) => (
       <span>
-        {sessionsLabel(row.original.sessionsN, row.original.sessionsM)}
+        {ofLabel(row.original.supportPieces, row.original.corpusPieces)}
       </span>
     ),
   },

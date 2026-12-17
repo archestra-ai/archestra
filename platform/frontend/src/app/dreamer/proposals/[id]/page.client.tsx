@@ -56,8 +56,9 @@ export function ProposalPage({ id }: { id: string }) {
         run,
         runHint:
           "The Dreamer run that made this proposal: its number, its day and the version of Dreamer it ran.",
-        sessionsN: data.sessionsN,
-        sessionsM: data.sessionsM,
+        sessions: null,
+        pieces: data.supportPieces,
+        corpusPieces: data.corpusPieces,
         ids: list.data?.map((item) => item.id) ?? [],
         currentId: data.id,
         basePath: "/dreamer/proposals",

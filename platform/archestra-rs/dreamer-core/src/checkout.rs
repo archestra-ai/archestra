@@ -9,8 +9,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::repo::CanonicalRepo;
 use crate::sink::{
-    Checkout, Grounding, RepoPath, TargetRef, follow_links, grounding_key, meaningful_fact,
-    physical,
+    Checkout, Grounding, Package, RepoPath, TargetRef, doc_line, follow_links, grounding_key,
+    meaningful_fact, physical,
 };
 
 /// The always-on instruction files coding agents read, wherever they sit in the tree.
@@ -70,6 +70,17 @@ pub struct TrackedFile {
     /// The symlink's target as stored (`readlink`), relative to the link's folder.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<String>,
+    /// The file's text, for a file `wants_text` names; any other file's is not read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+}
+
+/// Whether the host sends a tracked file's text: every `package.json` (the scripts a `pnpm`
+/// command may run), every `SKILL.md` and every rule file by name (the lines a draft must not
+/// repeat). A rule file that is an alias's target under another name is not read.
+pub fn wants_text(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or_default();
+    name == "package.json" || name == "SKILL.md" || RULE_FILES.contains(&name)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -148,6 +159,21 @@ pub fn index(repo: CanonicalRepo, tracked: &[TrackedFile]) -> CheckoutIndex {
         })
         .cloned()
         .collect();
+    let texts: BTreeMap<&RepoPath, &str> = tracked
+        .iter()
+        .filter(|t| t.link.is_none())
+        .filter_map(|t| Some((files.get(&RepoPath::parse(&t.path)?)?, t.text.as_deref()?)))
+        .collect();
+    let packages = texts
+        .iter()
+        .filter(|(p, _)| p.file_name() == "package.json")
+        .filter_map(|(p, text)| Some(((*p).clone(), package(text)?)))
+        .collect();
+    let doc_lines = texts
+        .iter()
+        .filter(|(p, _)| rule_files.contains(**p) || skills.contains(**p))
+        .map(|(p, text)| ((*p).clone(), text.lines().filter_map(doc_line).collect()))
+        .collect();
     CheckoutIndex {
         checkout: Checkout {
             repo,
@@ -158,10 +184,28 @@ pub fn index(repo: CanonicalRepo, tracked: &[TrackedFile]) -> CheckoutIndex {
             skill_roots,
             facts: BTreeSet::new(),
             opaque,
+            packages,
+            doc_lines,
         },
         docs,
         not_facts: NOT_FACTS.map(str::to_owned).to_vec(),
     }
+}
+
+/// A `package.json`'s name and script names; `None` when it is no JSON object, or its `name`
+/// or `scripts` has the wrong type: a manifest pnpm cannot read runs nothing.
+fn package(text: &str) -> Option<Package> {
+    let json: serde_json::Value = serde_json::from_str(text).ok()?;
+    let manifest = json.as_object()?;
+    let name = match manifest.get("name") {
+        None => None,
+        Some(name) => Some(name.as_str()?.to_owned()),
+    };
+    let scripts = match manifest.get("scripts") {
+        None => BTreeSet::new(),
+        Some(scripts) => scripts.as_object()?.keys().cloned().collect(),
+    };
+    Some(Package { name, scripts })
 }
 
 /// The tracked file whose text a repo target's base is: the host freezes it before
@@ -252,6 +296,7 @@ mod tests {
         TrackedFile {
             path: path.into(),
             link: None,
+            text: None,
         }
     }
 
@@ -259,6 +304,7 @@ mod tests {
         TrackedFile {
             path: path.into(),
             link: Some(target.into()),
+            text: None,
         }
     }
 
@@ -440,6 +486,81 @@ mod tests {
             );
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn only_manifests_skills_and_rule_files_are_read() {
+        let cases = [
+            ("package.json", true),
+            ("platform/backend/package.json", true),
+            (".agents/skills/deploy/SKILL.md", true),
+            ("AGENTS.md", true),
+            ("platform/CLAUDE.md", true),
+            ("GEMINI.md", true),
+            ("README.md", false),
+            (".agents/skills/deploy/references/rollback.md", false),
+            ("package.json.bak", false),
+            ("src/main.rs", false),
+        ];
+        for (path, read) in cases {
+            assert_eq!(wants_text(path), read, "{path}");
+        }
+    }
+
+    #[test]
+    fn the_index_reads_manifests_and_doc_lines_from_the_texts() {
+        let text = |path: &str, text: &str| TrackedFile {
+            text: Some(text.into()),
+            ..file(path)
+        };
+        let index = index(
+            repo(),
+            &[
+                text(
+                    "package.json",
+                    r#"{"name":"app","scripts":{"lint":"x","test":"y"}}"#,
+                ),
+                text("web/package.json", r#"{"private":true}"#),
+                text("bad/package.json", r#"{"scripts": ["lint"]}"#),
+                text("cut/package.json", r#"{"scripts": {"#),
+                text("arr/package.json", "[]"),
+                file("unsent/package.json"),
+                text(
+                    "AGENTS.md",
+                    "# Run the whole suite before you push anything\n\n- Run **`pnpm lint`** before every single push.\nKeep it short.\n",
+                ),
+                text(
+                    "notes/package.md",
+                    "Run the whole suite before you push anything.",
+                ),
+            ],
+        );
+        let c = &index.checkout;
+        let packages: Vec<(&str, Option<&str>, Vec<&str>)> = c
+            .packages
+            .iter()
+            .map(|(m, p)| {
+                (
+                    m.as_str(),
+                    p.name.as_deref(),
+                    p.scripts.iter().map(String::as_str).collect(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            packages,
+            [
+                ("package.json", Some("app"), vec!["lint", "test"]),
+                ("web/package.json", None, vec![]),
+            ]
+        );
+        assert_eq!(
+            c.doc_lines.iter().collect::<Vec<_>>(),
+            [(
+                &RepoPath::parse("AGENTS.md").unwrap(),
+                &BTreeSet::from(["run pnpm lint before every single push".to_owned()])
+            )]
+        );
     }
 
     #[test]

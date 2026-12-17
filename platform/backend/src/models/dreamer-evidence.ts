@@ -1179,12 +1179,30 @@ async function deleteRecords(
     );
 }
 
+/**
+ * After entries left the insights: one left with none is deleted, and the
+ * others keep only the quotes of entries they still have (a quote is its
+ * entry's text, which goes with it).
+ */
 async function deleteEmptyInsights(
   executor: Executor,
   insightIds: string[],
 ): Promise<string[]> {
   if (insightIds.length === 0) return [];
   const insights = schema.dreamerInsightsTable;
+  await executor.execute(sql`
+    update dreamer_insights i set quotes = coalesce((
+      select jsonb_agg(q.value order by q.ordinality)
+      from jsonb_array_elements(i.quotes) with ordinality q
+      where exists (
+        select 1 from dreamer_insight_entries e
+        where e.insight_id = i.id
+          and e.record_id::text = q.value->>'recordId'
+          and e.entry_id = q.value->>'entryId'
+      )
+    ), '[]'::jsonb)
+    where i.id = any(${sql.param(insightIds)}::uuid[])
+      and i.quotes <> '[]'::jsonb`);
   const gone = await executor
     .delete(insights)
     .where(

@@ -126,6 +126,7 @@ export async function runCuratorAgent(params: {
             bwrapArgs({
               binaryPath,
               repoRoot: input.repo_root,
+              evidenceDir: input.evidence_dir,
               runDir: relay.dir,
               cwd,
             }),
@@ -197,12 +198,13 @@ export function resolveCuratorAgentBinary(): string {
 }
 
 /**
- * The bwrap command line: no network, read-only system and repo, a fresh
- * /tmp, and only the run's own directory (the socket) writable.
+ * The bwrap command line: no network, read-only system, repo and evidence,
+ * a fresh /tmp, and only the run's own directory (the socket) writable.
  */
 function bwrapArgs(params: {
   binaryPath: string;
   repoRoot: string | null;
+  evidenceDir: string | null;
   runDir: string;
   cwd: string;
 }): string[] {
@@ -228,6 +230,7 @@ function bwrapArgs(params: {
     // After the tmpfs, so paths under /tmp stay visible at the same place.
     ...roBind(params.binaryPath),
     ...(params.repoRoot ? roBind(params.repoRoot) : []),
+    ...(params.evidenceDir ? roBind(params.evidenceDir) : []),
     "--bind",
     params.runDir,
     params.runDir,

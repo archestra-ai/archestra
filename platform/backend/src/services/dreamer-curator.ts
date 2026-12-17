@@ -1,5 +1,15 @@
 import { execFile } from "node:child_process";
-import { readFile, stat } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import {
   checkoutBasePath,
@@ -7,6 +17,7 @@ import {
   corpusEvaluate,
   curatorAgentSystemPrompt,
   eligibility,
+  evidenceFiles,
   groundingLookups,
   sinkLedgerNew,
   sinkResolve,
@@ -38,6 +49,7 @@ import type { TaskClaim } from "@/types";
 import type {
   DreamerChangeKind,
   DreamerCitation,
+  DreamerInsightKind,
   DreamerLessonChangeKind,
   DreamerPromptHash,
   DreamerProposalBody,
@@ -329,8 +341,22 @@ export type CuratorStageState = {
   refs: Record<string, { recordId: string; entryId: string }>;
   entries: CuratorEntry[];
   evidence: Record<string, string>;
-  insights: Array<{ id: string; what: string; entries: string[] }>;
+  insights: CuratorInsight[];
   curator?: CuratorProgress;
+};
+
+/** The core's `InsightQuote`: one of the insight's entries, by its id in the run, verbatim. */
+export type CoreInsightQuote = { entry: string; piece: string; text: string };
+
+/** An insight as the Grouper left it, by the run's entry ids. */
+export type CuratorInsight = {
+  id: string;
+  what: string;
+  /** Null only for an insight grouped before kinds existed. */
+  kind: DreamerInsightKind | null;
+  description: string;
+  quotes: CoreInsightQuote[];
+  entries: string[];
 };
 
 /** The curator's progress in the run's state; scrubbed with it. */
@@ -469,22 +495,34 @@ type RejectedFeedback = {
   };
 };
 
-type InsightBrief = {
-  insight_id: string;
-  what: string;
+/**
+ * An insight as the agent's first message lists it: the core's index item,
+ * with its weight and budget. Its entries are only in its evidence file.
+ */
+type InsightBrief = InsightIndexFacts & {
   weight: number;
   budget_lines: number;
+};
+
+/** The core's `InsightIndexFacts`. */
+type InsightIndexFacts = {
+  insight_id: string;
+  kind: DreamerInsightKind | null;
+  what: string;
+  description: string;
+  /** Distinct sessions: the pieces of one session count once. */
   sessions: number;
+  pieces: number;
   days: number;
-  evidence: Array<{
-    piece: string;
-    kind: CuratorEntry["kind"];
-    text: string;
-    quote: string;
-    needed: string;
-    skill: string;
-    day: string;
-  }>;
+  /** The agent's path of its file, under `/evidence`. */
+  evidence_file: string;
+  evidence_lines: number;
+};
+
+/** The core's `EvidenceOutput`: the files to write under the evidence root, and the index. */
+type ScopeEvidence = {
+  files: Array<{ path: string; text: string; lines: number }>;
+  index: InsightIndexFacts[];
 };
 
 /** The core's `BatchContext`, the checkout left for the host to add. */
@@ -493,7 +531,7 @@ type SinkContext = {
   run_day: string;
   citations: Record<string, LivePiece>;
   /** Each insight's cited pieces: a draft names its insights and cites only these. */
-  insights?: Record<string, string[]>;
+  insights: Record<string, string[]>;
   /** The prompts behind each insight's entries, by cited piece. */
   insight_prompts?: Record<string, Record<string, DreamerIntentPrompt[]>>;
   corpus: { eligible_pieces: number; uploaders: number };
@@ -523,7 +561,7 @@ type LivePiece = {
   content_hash: string;
   friction: { tool_errors: number; user_interruptions: number };
   severities: string[];
-  /** The piece's text the agent was shown; only a person's scope sends it. */
+  /** The piece's text its evidence files show: what a personal edit may rest on. */
   evidence?: string;
 };
 
@@ -652,6 +690,9 @@ type PublishedProposal = {
 type InsightEvidence = {
   id: string;
   what: string;
+  kind: DreamerInsightKind | null;
+  description: string;
+  quotes: CoreInsightQuote[];
   entries: CuratorEntry[];
   pieces: DreamerPieceId[];
   /** The prompts behind its entries, by piece; a piece left out has none known. */
@@ -672,36 +713,11 @@ async function planScopes(params: {
   state: CuratorStageState;
 }): Promise<CuratorProgress> {
   const { run, state } = params;
-  const sinceDate = new Date(`${run.now}T00:00:00Z`);
-  sinceDate.setUTCDate(sinceDate.getUTCDate() - WINDOW_DAYS);
-  const since = sinceDate.toISOString().slice(0, 10);
-  const byId = new Map(state.entries.map((entry) => [entry.id, entry]));
-  // Only evidence of the window counts, as the corpus counts it: an older
-  // entry of an insight adds no person, day, citation or input.
-  const evidence: InsightEvidence[] = state.insights.flatMap((insight) => {
-    const entries = insight.entries
-      .flatMap((id) => byId.get(id) ?? [])
-      .filter((entry) => entry.day >= since);
-    if (entries.length === 0) return [];
-    const repos = new Set(entries.map((e) => e.canonical_repo ?? null));
-    const [repo] = [...repos];
-    return [
-      {
-        id: insight.id,
-        what: insight.what,
-        entries,
-        pieces: unique(entries.map(pieceOf)),
-        prompts: intentPromptsByPiece(entries),
-        owners: unique(entries.map((e) => e.person)),
-        days: unique(entries.map((e) => e.day)).sort(),
-        repo: repos.size === 1 && repo ? repo : null,
-      },
-    ];
-  });
+  const evidence = windowInsights(run, state);
 
   const window = await DreamerRecordModel.findCorpusWindow({
     organizationId: run.organizationId,
-    since,
+    since: windowStart(run),
   });
   // A piece the window lists twice (a skipped piece two uploads share) is
   // one piece.
@@ -928,6 +944,7 @@ async function planScopes(params: {
       0,
       ...kept.map((insight) => plans[insight.id].budget),
     );
+    const { index } = scopeEvidence(state, kept);
     progress.push({
       key,
       repo: scope.repo,
@@ -970,7 +987,11 @@ async function planScopes(params: {
           eligible_pieces: stats.eligible_pieces,
           uploaders: stats.users,
         },
-        insights: kept.map((insight) => briefOf(insight, plans[insight.id])),
+        insights: index.map((item): InsightBrief => ({
+          ...item,
+          weight: plans[item.insight_id].weight,
+          budget_lines: plans[item.insight_id].budget,
+        })),
         budgets: { batch_lines: budget },
         rejected_feedback: fed.rejected.map((item) => item.wire),
         dismissed_insight_keys: fed.dismissedInsights,
@@ -984,24 +1005,166 @@ async function planScopes(params: {
   return { insights: plans, scopes: progress, setups };
 }
 
-function briefOf(insight: InsightEvidence, plan: InsightPlan): InsightBrief {
-  return {
-    insight_id: insight.id,
-    what: insight.what,
-    weight: plan.weight,
-    budget_lines: plan.budget,
-    sessions: insight.pieces.length,
-    days: insight.days.length,
-    evidence: insight.entries.map((entry) => ({
-      piece: pieceOf(entry),
-      kind: entry.kind,
-      text: entry.text,
-      quote: entry.quote,
-      needed: entry.needed,
-      skill: entry.skill,
+/** The first day of the run's window, `YYYY-MM-DD`. */
+function windowStart(run: CuratorRun): string {
+  const since = new Date(`${run.now}T00:00:00Z`);
+  since.setUTCDate(since.getUTCDate() - WINDOW_DAYS);
+  return since.toISOString().slice(0, 10);
+}
+
+/**
+ * The insights with their evidence of the window. Only evidence of the
+ * window counts, as the corpus counts it: an older entry of an insight adds
+ * no person, day, citation or input.
+ */
+function windowInsights(
+  run: CuratorRun,
+  state: CuratorStageState,
+): InsightEvidence[] {
+  const since = windowStart(run);
+  const byId = new Map(state.entries.map((entry) => [entry.id, entry]));
+  return state.insights.flatMap((insight) => {
+    const entries = insight.entries
+      .flatMap((id) => byId.get(id) ?? [])
+      .filter((entry) => entry.day >= since);
+    if (entries.length === 0) return [];
+    const repos = new Set(entries.map((e) => e.canonical_repo ?? null));
+    const [repo] = [...repos];
+    return [
+      {
+        id: insight.id,
+        what: insight.what,
+        kind: insight.kind,
+        description: insight.description,
+        quotes: insight.quotes,
+        entries,
+        pieces: unique(entries.map(pieceOf)),
+        prompts: intentPromptsByPiece(entries),
+        owners: unique(entries.map((e) => e.person)),
+        days: unique(entries.map((e) => e.day)).sort(),
+        repo: repos.size === 1 && repo ? repo : null,
+      },
+    ];
+  });
+}
+
+/**
+ * The scope's evidence files and their index, rendered by the core from the
+ * run's state alone, so a resumed scope gets the same bytes its turns were
+ * asked with. Each cited piece's file holds its whole record: every task
+ * and problem the run read of it. People go by a pseudonym.
+ */
+function scopeEvidence(
+  state: CuratorStageState,
+  insights: InsightEvidence[],
+): ScopeEvidence {
+  const cited = new Set(insights.flatMap((insight) => insight.pieces));
+  const byId = new Map(state.entries.map((entry) => [entry.id, entry]));
+  const records = new Map<
+    DreamerPieceId,
+    {
+      day: string;
+      owner: string;
+      tasks: Array<Record<string, string>>;
+      problems: Array<Record<string, string>>;
+    }
+  >();
+  // The run's entries keep their records' order: tasks, then problems.
+  for (const entry of state.entries) {
+    const piece = pieceOf(entry);
+    if (!cited.has(piece)) continue;
+    const record = records.get(piece) ?? {
       day: entry.day,
-    })),
-  };
+      owner: pseudonymOf(entry.person),
+      tasks: [],
+      problems: [],
+    };
+    records.set(piece, record);
+    const id = state.refs[entry.id]?.entryId ?? entry.id;
+    if (entry.kind === "task") {
+      // The core's entry of a task: `did` as its text, `steps` as needed.
+      record.tasks.push({
+        id,
+        did: entry.text,
+        skill: entry.skill,
+        steps: entry.needed,
+      });
+    } else {
+      record.problems.push({
+        id,
+        what: entry.text,
+        quote: entry.quote,
+        skill: entry.skill,
+        needed: entry.needed,
+      });
+    }
+  }
+  return JSON.parse(
+    evidenceFiles(
+      JSON.stringify({
+        insights: insights.map((insight) => ({
+          id: insight.id,
+          kind: insight.kind,
+          what: insight.what,
+          description: insight.description,
+          quotes: insight.quotes.map((quote) => {
+            const entry = byId.get(quote.entry);
+            return entry ? { ...quote, piece: pieceOf(entry) } : quote;
+          }),
+          entries: insight.entries.map((entry) => ({
+            id: entry.id,
+            piece: pieceOf(entry),
+            session: entry.session,
+            owner: pseudonymOf(entry.person),
+            kind: entry.kind,
+            text: entry.text,
+            quote: entry.quote,
+            needed: entry.needed,
+            skill: entry.skill,
+            day: entry.day,
+          })),
+        })),
+        pieces: [...records].map(
+          ([piece, { day, owner, tasks, problems }]) => ({
+            piece,
+            day,
+            owner,
+            record: { tasks, problems },
+          }),
+        ),
+      }),
+    ),
+  );
+}
+
+/**
+ * The scope's evidence files in a fresh directory, by its real path (the
+ * agent canonicalizes it). The caller removes it.
+ */
+async function writeEvidence(evidence: ScopeEvidence): Promise<string> {
+  const dir = await realpath(
+    await mkdtemp(path.join(os.tmpdir(), "dreamer-evidence-")),
+  );
+  try {
+    for (const file of evidence.files) {
+      const target = path.join(dir, file.path);
+      // The core names files safely; a path that leaves the dir is a bug.
+      if (!target.startsWith(`${dir}${path.sep}`)) {
+        throw new Error(`An evidence file leaves its directory: ${file.path}`);
+      }
+      await mkdir(path.dirname(target), { recursive: true });
+      await writeFile(target, file.text, { flag: "wx" });
+    }
+  } catch (error) {
+    await rm(dir, { recursive: true, force: true });
+    throw error;
+  }
+  return dir;
+}
+
+/** A person as the evidence files name them: never their id or name. */
+function pseudonymOf(userId: string): string {
+  return `person-${createHash("sha256").update(userId).digest("hex").slice(0, 6)}`;
 }
 
 type CorpusAnswer = {
@@ -1239,25 +1402,40 @@ async function runScopeAgent(
     scope.contextWindow = await contextWindowOf(params.chat);
   }
   const host = new ScopeHost({ run, state, scope, repo, save, ledgerWrites });
-  const result = await runCuratorAgent({
-    binaryPath: resolveCuratorAgentBinary(),
-    isolation: config.dreamer.curatorIsolation,
-    input: {
-      ...scope.input,
-      canonical_repo: scope.repo,
-      commit_sha: repo?.commitSha ?? null,
-      repo_root: repo?.root ?? null,
-      system_prompt: curatorAgentSystemPrompt(repo ? "repo" : "personal"),
-      model: params.chat.modelName,
-      max_turns: AGENT_MAX_TURNS,
-      timeout_secs: AGENT_TIMEOUT_SECS,
-      context_window_tokens: scope.contextWindow,
-    },
-    chat: params.chat,
-    hostTools: host,
-    turns: host,
-    abortSignal: params.signal,
-  });
+  // Rebuilt on every attempt from the run's state: the brief names only
+  // `/evidence`, never this directory, so a resumed scope replays its turns.
+  const scoped = new Set(scope.insights);
+  const evidenceDir = await writeEvidence(
+    scopeEvidence(
+      state,
+      windowInsights(run, state).filter((insight) => scoped.has(insight.id)),
+    ),
+  );
+  let result: Awaited<ReturnType<typeof runCuratorAgent>>;
+  try {
+    result = await runCuratorAgent({
+      binaryPath: resolveCuratorAgentBinary(),
+      isolation: config.dreamer.curatorIsolation,
+      input: {
+        ...scope.input,
+        canonical_repo: scope.repo,
+        commit_sha: repo?.commitSha ?? null,
+        repo_root: repo?.root ?? null,
+        evidence_dir: evidenceDir,
+        system_prompt: curatorAgentSystemPrompt(repo ? "repo" : "personal"),
+        model: params.chat.modelName,
+        max_turns: AGENT_MAX_TURNS,
+        timeout_secs: AGENT_TIMEOUT_SECS,
+        context_window_tokens: scope.contextWindow,
+      },
+      chat: params.chat,
+      hostTools: host,
+      turns: host,
+      abortSignal: params.signal,
+    });
+  } finally {
+    await rm(evidenceDir, { recursive: true, force: true });
+  }
   // A write the run lost its claim for ends the attempt, not the scope.
   if (host.lost) throw host.lost;
   if (result.ok) {
@@ -1295,29 +1473,74 @@ type CheckoutIndexJson = {
   not_facts: string[];
 };
 
-/** The tracked files of the checkout, symlinks with their targets, as the core indexes them. */
+/** The tracked files of the checkout, as the core indexes them. */
 async function indexCheckout(
   repo: string,
   root: string,
 ): Promise<CheckoutIndexJson> {
+  const files = await trackedFiles(root);
+  return JSON.parse(checkoutIndex(JSON.stringify({ repo, files })));
+}
+
+/**
+ * The checkout's tracked files: symlinks with their targets, and the text
+ * of the files the core reads (`checkout::wants_text`: package scripts,
+ * skills, rule files) when it is UTF-8 and no larger than a base may be.
+ * @public — exported for testability
+ */
+export async function trackedFiles(root: string): Promise<TrackedFile[]> {
   const listing = await git(root, ["ls-files", "-s", "-z"]);
-  const files: Array<{ path: string; link?: string }> = [];
+  const files: TrackedFile[] = [];
   for (const line of listing.split("\0")) {
     const tab = line.indexOf("\t");
     if (tab === -1) continue;
     const filePath = line.slice(tab + 1);
-    if (!line.startsWith("120000")) {
-      files.push({ path: filePath });
+    if (line.startsWith("120000")) {
+      // A link's target is its blob: the checkout holds it as a symlink.
+      const object = line.slice(7, tab).split(" ")[0];
+      const target = await git(root, ["cat-file", "blob", object]).catch(
+        () => null,
+      );
+      if (target !== null) files.push({ path: filePath, link: target });
       continue;
     }
-    // A link's target is its blob: the checkout holds it as a symlink.
-    const object = line.slice(7, tab).split(" ")[0];
-    const target = await git(root, ["cat-file", "blob", object]).catch(
-      () => null,
+    const text = wantsText(filePath)
+      ? await smallText(path.join(root, filePath))
+      : undefined;
+    files.push(
+      text === undefined ? { path: filePath } : { path: filePath, text },
     );
-    if (target !== null) files.push({ path: filePath, link: target });
   }
-  return JSON.parse(checkoutIndex(JSON.stringify({ repo, files })));
+  return files;
+}
+
+/** The core's `TrackedFile`. */
+type TrackedFile = { path: string; link?: string; text?: string };
+
+/**
+ * Whether the core reads a tracked file's text: mirrors
+ * `dreamer_core::checkout::wants_text` (archestra-rs/dreamer-core/src/checkout.rs).
+ */
+function wantsText(filePath: string): boolean {
+  const name = filePath.slice(filePath.lastIndexOf("/") + 1);
+  return (
+    name === "package.json" ||
+    name === "SKILL.md" ||
+    name === "AGENTS.md" ||
+    name === "CLAUDE.md" ||
+    name === "GEMINI.md"
+  );
+}
+
+/** The file's UTF-8 text, or undefined when it is larger than a base, not text, or unreadable. */
+async function smallText(file: string): Promise<string | undefined> {
+  try {
+    const { size } = await stat(file);
+    if (size > MAX_BASE_BYTES) return undefined;
+    return utf8Text(await readFile(file));
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -1334,6 +1557,7 @@ class ScopeHost implements CuratorHostTools, CuratorTurnStore {
   /** Tracked files that cannot be a base, with why. */
   private readonly unreadable = new Map<string, string>();
   private readonly looked = new Set<string>();
+  private citedWithEvidence: Record<string, LivePiece> | undefined;
 
   constructor(
     private readonly params: {
@@ -1736,9 +1960,7 @@ class ScopeHost implements CuratorHostTools, CuratorTurnStore {
     const { scope, repo } = this.params;
     return {
       ...scope.context,
-      // Older states pinned no insights: every insight of the scope stands.
-      insights: scope.context.insights ?? insightPieces(scope.input),
-      citations: withEvidence(scope.context.citations, scope.input),
+      citations: this.citations(),
       checkout: repo
         ? { ...repo.index.checkout, facts: [...this.facts] }
         : null,
@@ -1746,6 +1968,15 @@ class ScopeHost implements CuratorHostTools, CuratorTurnStore {
       personal: this.pinnedSetups().personal,
       frozen: [...this.pinnedSetups().frozen, ...this.frozen],
     };
+  }
+
+  /** The cited pieces, each with the text its evidence files show. */
+  private citations(): Record<string, LivePiece> {
+    this.citedWithEvidence ??= withEvidence(
+      this.params.scope.context.citations,
+      this.params.state,
+    );
+    return this.citedWithEvidence;
   }
 
   /** The owners' setups the scope was planned with, wherever its state pinned them. */
@@ -2007,28 +2238,21 @@ function failureWords(kind: string): string {
   }
 }
 
-/** Each insight's pieces, from what its agent is told. */
-function insightPieces(input: PinnedInput): Record<string, string[]> {
-  return Object.fromEntries(
-    input.insights.map((insight) => [
-      insight.insight_id,
-      unique(insight.evidence.map((e) => e.piece)),
-    ]),
-  );
-}
-
-/** The cited pieces with the text the agent was shown of them. */
+/**
+ * The cited pieces with the texts their evidence files show: every task and
+ * problem of the piece's record, as `scopeEvidence` renders them.
+ */
 function withEvidence(
   citations: Record<string, LivePiece>,
-  input: PinnedInput,
+  state: CuratorStageState,
 ): Record<string, LivePiece> {
   const texts = new Map<string, string[]>();
-  for (const insight of input.insights) {
-    for (const e of insight.evidence) {
-      const found = texts.get(e.piece) ?? [];
-      found.push(e.text, e.quote, e.needed);
-      texts.set(e.piece, found);
-    }
+  for (const e of state.entries) {
+    const piece = pieceOf(e);
+    if (!(piece in citations)) continue;
+    const found = texts.get(piece) ?? [];
+    found.push(e.text, e.quote, e.needed);
+    texts.set(piece, found);
   }
   return Object.fromEntries(
     Object.entries(citations).map(([key, piece]) => [

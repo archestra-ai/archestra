@@ -24,6 +24,7 @@ use std::num::NonZeroU32;
 use serde::{Deserialize, Serialize};
 
 use crate::Audience;
+use crate::commands::{self, Resolution};
 pub use crate::corpus::{Day, PieceKey};
 use crate::eligibility::{
     Dismissal, Eligibility, EligibilityInput, IneligibleReason, RepoEvidence, Workflow, eligibility,
@@ -351,6 +352,23 @@ pub struct Checkout {
     /// Tracked symlinks whose target leaves the repository: nothing may be created under them.
     #[serde(default)]
     pub opaque: BTreeSet<RepoPath>,
+    /// Each `package.json` that parses, by its own path (`package.json` at the root,
+    /// `platform/backend/package.json`): the scripts a `pnpm` command may run.
+    #[serde(default)]
+    pub packages: BTreeMap<RepoPath, Package>,
+    /// The lines of the skill and rule files as `doc_line` reads them, by physical path: what a
+    /// draft's added line must not repeat.
+    #[serde(default)]
+    pub doc_lines: BTreeMap<RepoPath, BTreeSet<String>>,
+}
+
+/// What a `package.json` says a `pnpm` command may select and run.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Package {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub scripts: BTreeSet<String>,
 }
 
 /// What a person's own setup has, as far as the host knows it.
@@ -639,6 +657,10 @@ pub enum Rejected {
     UnverifiedGrounding { index: usize, value: String },
     #[error("every fact the rule rests on is already in README, docs, skills or the rule file")]
     AlreadyDocumented,
+    #[error("{command:?} does not run in this repository: {reason}")]
+    UnresolvedCommand { command: String, reason: String },
+    #[error("the added line {line:?} already stands in {file}")]
+    DuplicatesExisting { line: String, file: String },
     #[error("this batch already proposed this new skill")]
     SkillAlreadyProposed,
     #[error("the target changed since this batch's earlier edits")]
@@ -1227,6 +1249,7 @@ pub fn submit(
     // destination admits.
     let references = check_references(draft)?;
     verify_grounding(draft, &fresh, ctx)?;
+    check_added_text(draft, &fresh, ctx)?;
 
     let kind = match draft.change {
         ChangeKind::Rule => TargetKind::Rule,
@@ -1467,6 +1490,11 @@ fn verify_grounding(
                     .is_some_and(|p| contains_token(&normalize_fact(&p.evidence), value))
             })
     };
+    // Only a repository destination's commands run in the checkout.
+    let checkout = match fresh.destination {
+        Destination::Repo { .. } => ctx.checkout.as_ref(),
+        Destination::Personal { .. } => None,
+    };
     let mut novel = false;
     for (index, g) in draft.grounding.iter().enumerate() {
         let value = grounding_key(g);
@@ -1485,6 +1513,11 @@ fn verify_grounding(
         let verified = match g.kind {
             GroundingKind::Path => path_known(&value, fresh, ctx) || in_evidence(&value),
             GroundingKind::Skill => skill_known(&value, fresh, ctx),
+            GroundingKind::Command | GroundingKind::Script
+                if command_resolves(g.kind, &value, checkout)? =>
+            {
+                true
+            }
             GroundingKind::Command
             | GroundingKind::Script
             | GroundingKind::Env
@@ -1511,6 +1544,143 @@ fn verify_grounding(
         (true, false) => Err(Rejected::AlreadyDocumented),
         _ => Ok(()),
     }
+}
+
+/// A Command or Script grounding the manifests settle: `Ok(true)` when it runs, an
+/// `UnresolvedCommand` when its script is positively absent, `Ok(false)` for the lexical lookup.
+fn command_resolves(
+    kind: GroundingKind,
+    value: &str,
+    checkout: Option<&Checkout>,
+) -> Result<bool, Rejected> {
+    let Some(checkout) = checkout else {
+        return Ok(false);
+    };
+    match commands::resolve_grounding(value, kind == GroundingKind::Script, checkout) {
+        Resolution::Resolved => Ok(true),
+        Resolution::Unknown => Ok(false),
+        Resolution::Missing { reason } => Err(Rejected::UnresolvedCommand {
+            command: value.to_owned(),
+            reason,
+        }),
+    }
+}
+
+/// What the draft adds, beyond its grounding: every command it states must run in the checkout
+/// (a repository destination), and no line it adds may repeat one the target already has or,
+/// in a repository, one of another skill or rule file. Only docs agents read are held to the
+/// second: a setup line of a script or a config may well repeat.
+fn check_added_text(
+    draft: &ProposalDraft,
+    fresh: &Resolved,
+    ctx: &BatchContext,
+) -> Result<(), Rejected> {
+    let (repo_path, file) = match &fresh.destination {
+        Destination::Repo { path, .. } => (Some(path), path.as_str()),
+        Destination::Personal { path, .. } => (None, path.as_str()),
+    };
+    let checkout = repo_path.and(ctx.checkout.as_ref());
+    // Each edit's new text, less what its anchor already held: a replacement that keeps its
+    // anchor's lines adds only the rest.
+    let added: Vec<(&str, &str)> = draft
+        .edits
+        .iter()
+        .map(|e| match e {
+            Edit::Replace { anchor, with } => (anchor.as_str(), with.as_str()),
+            Edit::Append { text } => ("", text.as_str()),
+        })
+        .chain(draft.references.iter().map(|r| ("", r.text.as_str())))
+        .collect();
+
+    if let Some(checkout) = checkout {
+        for (before, after) in &added {
+            for command in less(commands::commands_in(after), commands::commands_in(before)) {
+                if let Resolution::Missing { reason } = commands::resolve(&command, checkout) {
+                    return Err(Rejected::UnresolvedCommand { command, reason });
+                }
+            }
+        }
+    }
+
+    let doc = matches!(
+        fresh.role,
+        TargetRole::RepoRuleFile
+            | TargetRole::ExistingSkill
+            | TargetRole::NewSkill
+            | TargetRole::PersonalRule
+    );
+    if !doc {
+        return Ok(());
+    }
+    let lines = |text: &str| -> Vec<(String, String)> {
+        text.lines()
+            .filter_map(|l| doc_line(l).map(|n| (n, l.trim().to_owned())))
+            .collect()
+    };
+    let base: BTreeSet<String> = lines(fresh.base.text())
+        .into_iter()
+        .map(|(n, _)| n)
+        .collect();
+    for (before, after) in &added {
+        let mut kept: Vec<String> = lines(before).into_iter().map(|(n, _)| n).collect();
+        for (normal, line) in lines(after) {
+            // A line the anchor already had, however re-spelled, is an edit, not an addition.
+            if let Some(i) = kept.iter().position(|k| k == &normal) {
+                kept.swap_remove(i);
+                continue;
+            }
+            if base.contains(&normal) {
+                return Err(Rejected::DuplicatesExisting {
+                    line,
+                    file: file.to_owned(),
+                });
+            }
+            let elsewhere = checkout.and_then(|c| {
+                c.doc_lines
+                    .iter()
+                    .find(|(path, set)| Some(*path) != repo_path && set.contains(&normal))
+            });
+            if let Some((path, _)) = elsewhere {
+                return Err(Rejected::DuplicatesExisting {
+                    line,
+                    file: path.as_str().to_owned(),
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `items` less one of each of `removed` (a multiset difference), in order.
+fn less(mut items: Vec<String>, removed: Vec<String>) -> Vec<String> {
+    for r in removed {
+        if let Some(i) = items.iter().position(|x| x == &r) {
+            items.remove(i);
+        }
+    }
+    items
+}
+
+/// Fewer words than this make a line too generic to be another doc's duplicate.
+const MIN_DOC_LINE_WORDS: usize = 6;
+
+/// A doc line as duplicates compare: lowercase, without its list marker, emphasis, backticks
+/// or final period, whitespace collapsed. `None` for a header and a line of fewer than
+/// `MIN_DOC_LINE_WORDS` words.
+pub(crate) fn doc_line(raw: &str) -> Option<String> {
+    let line = raw.trim();
+    if line.starts_with('#') {
+        return None;
+    }
+    // Emphasis inside a word (`snake_case`) joins its parts, alike in both texts.
+    let stripped: String = commands::strip_list_marker(line)
+        .to_lowercase()
+        .chars()
+        .filter(|c| !matches!(c, '*' | '_' | '`'))
+        .collect();
+    let normal = stripped.split_whitespace().collect::<Vec<_>>().join(" ");
+    let normal = normal.trim_end_matches('.').trim_end();
+    (normal.split(' ').count() >= MIN_DOC_LINE_WORDS).then(|| normal.to_owned())
 }
 
 /// The lines the edits leave changed in `base`: an append's text, a replacement with the rest
@@ -1849,6 +2019,8 @@ mod tests {
                     "pnpm install".to_owned(),
                 ]),
                 opaque: BTreeSet::new(),
+                packages: BTreeMap::new(),
+                doc_lines: BTreeMap::new(),
             }),
             personal: BTreeMap::from([(
                 owner("alice"),
@@ -3152,9 +3324,271 @@ mod tests {
 
     #[test]
     fn the_context_round_trips_through_json() {
-        let ctx = ctx();
+        let ctx = indexed(
+            ctx(),
+            &[
+                ("package.json", r#"{"name":"root","scripts":{"lint":"x"}}"#),
+                (
+                    SKILL,
+                    "- Always run the merge queue from a clean checkout.\n",
+                ),
+            ],
+        );
         let json = serde_json::to_string(&ctx).unwrap();
         let back: BatchContext = serde_json::from_str(&json).unwrap();
         assert_eq!(back, ctx);
+    }
+
+    /// `ctx()` with these files and texts indexed as a host would send them.
+    fn indexed(mut ctx: BatchContext, tracked: &[(&str, &str)]) -> BatchContext {
+        let tracked: Vec<_> = tracked
+            .iter()
+            .map(|(path, text)| crate::checkout::TrackedFile {
+                path: (*path).into(),
+                link: None,
+                text: Some((*text).into()),
+            })
+            .collect();
+        let index = crate::checkout::index(repo(), &tracked).checkout;
+        let c = ctx.checkout.as_mut().unwrap();
+        c.files.extend(index.files);
+        c.packages = index.packages;
+        c.doc_lines = index.doc_lines;
+        ctx
+    }
+
+    fn manifests() -> BatchContext {
+        indexed(
+            ctx(),
+            &[
+                (
+                    "platform/package.json",
+                    r#"{"name":"@archestra/platform","scripts":{"enqueue":"x","lint":"x"}}"#,
+                ),
+                (
+                    "platform/backend/package.json",
+                    r#"{"name":"@backend","scripts":{"check:layers":"x","test":"x"}}"#,
+                ),
+                ("platform/frontend/package.json", r#"{"scripts": {"build":"#),
+                ("platform/archestra-rs/Cargo.toml", "[workspace]\n"),
+            ],
+        )
+    }
+
+    #[test]
+    fn command_groundings_resolve_against_the_manifests() {
+        enum Want {
+            Ok,
+            Unresolved,
+            Unverified,
+        }
+        use GroundingKind::{Command, Script};
+        let mut ctx = manifests();
+        ctx.checkout
+            .as_mut()
+            .unwrap()
+            .facts
+            .insert("make deploy".to_owned());
+        let at = |kind, value: &str| {
+            let d = ProposalDraft {
+                grounding: ground(kind, value),
+                ..draft(
+                    ChangeKind::Setup,
+                    repo_file(".gitignore"),
+                    append(".worktrees/\n"),
+                )
+            };
+            route(&d, &mut SinkLedger::default(), &ctx).map(|_| ())
+        };
+        let cases = [
+            // The real case: a script of the package the command names.
+            (
+                Command,
+                "pnpm --dir platform/backend check:layers",
+                Want::Ok,
+            ),
+            (Command, "pnpm -C platform/backend check:layers", Want::Ok),
+            (Command, "pnpm --dir=platform/backend run test", Want::Ok),
+            // Said from `platform/`, as its rule file has it.
+            (Command, "pnpm --dir backend check:layers", Want::Ok),
+            (
+                Command,
+                "pnpm --dir platform/backend check:nope",
+                Want::Unresolved,
+            ),
+            (Command, "pnpm --dir backend run lint", Want::Unresolved),
+            // Builtins run whatever the manifests say.
+            (Command, "pnpm install", Want::Ok),
+            (Command, "pnpm why react", Want::Ok),
+            (Command, "cargo clippy --all-targets", Want::Ok),
+            (Command, "cargo nextest run", Want::Unverified),
+            // A filter by name, a recursive run, no selection: any package so named, or any.
+            (Command, "pnpm --filter @backend check:layers", Want::Ok),
+            (Command, "pnpm -F @backend run lint", Want::Unresolved),
+            (
+                Command,
+                "pnpm --filter '@archestra/*' check:x",
+                Want::Unverified,
+            ),
+            (
+                Command,
+                "pnpm --filter ./platform/backend check:x",
+                Want::Unverified,
+            ),
+            (Command, "pnpm -r check:layers", Want::Ok),
+            (Command, "pnpm --recursive run check:nope", Want::Unresolved),
+            (Command, "pnpm lint", Want::Ok),
+            (Command, "pnpm run check:nope", Want::Unresolved),
+            // A name no script has may be a binary; an option it does not know may take a
+            // value; a placeholder is no name: none of them is absent for sure.
+            (Command, "pnpm vitest", Want::Unverified),
+            (
+                Command,
+                "pnpm --reporter silent check:nope",
+                Want::Unverified,
+            ),
+            (Command, "pnpm --dir <pkg> check:nope", Want::Unverified),
+            // The malformed frontend manifest is no package: nothing is known to be absent.
+            (
+                Command,
+                "pnpm --dir platform/frontend run build",
+                Want::Unverified,
+            ),
+            // Another tool falls through to the repo's facts.
+            (Command, "make deploy", Want::Ok),
+            (Command, "make deploy-everything", Want::Unverified),
+            (Script, "check:layers", Want::Ok),
+            (Script, "check:nope", Want::Unverified),
+        ];
+        for (kind, value, want) in cases {
+            let got = at(kind, value);
+            match want {
+                Want::Ok => assert_eq!(got, Ok(()), "{value}"),
+                Want::Unresolved => assert!(
+                    matches!(&got, Err(Rejected::UnresolvedCommand { command, .. }) if command == value),
+                    "{value}: {got:?}"
+                ),
+                Want::Unverified => assert!(
+                    matches!(got, Err(Rejected::UnverifiedGrounding { .. })),
+                    "{value}: {got:?}"
+                ),
+            }
+        }
+    }
+
+    #[test]
+    fn no_manifests_leave_commands_to_the_lexical_check() {
+        let d = ProposalDraft {
+            grounding: ground(GroundingKind::Command, "pnpm run check:nope"),
+            ..draft(
+                ChangeKind::Setup,
+                repo_file(".gitignore"),
+                append("Run `pnpm run check:nope`.\n"),
+            )
+        };
+        assert!(matches!(
+            route(&d, &mut SinkLedger::default(), &ctx()),
+            Err(Rejected::UnverifiedGrounding { .. })
+        ));
+    }
+
+    #[test]
+    fn every_command_the_draft_adds_must_run() {
+        let ctx = manifests();
+        let rule = |text: &str| ProposalDraft {
+            grounding: ground(
+                GroundingKind::Command,
+                "pnpm --dir platform/backend check:layers",
+            ),
+            ..draft(ChangeKind::Rule, repo_file("AGENTS.md"), append(text))
+        };
+        let at = |text: &str| route(&rule(text), &mut SinkLedger::default(), &ctx);
+        assert!(at("Run `pnpm --dir platform/backend check:layers` before a push.\n").is_ok());
+        // pnpm named in prose is no command.
+        assert!(
+            at("pnpm is the package manager; run `pnpm --dir platform/backend check:layers`.\n")
+                .is_ok()
+        );
+        let missing = [
+            (
+                "Run `pnpm --dir platform/backend check:layers`, then `cd platform && pnpm run check:nope`.\n",
+                "pnpm run check:nope",
+            ),
+            (
+                "Run `pnpm --dir platform/backend check:layers`:\n\n```sh\n$ pnpm --dir backend check:nope\n```\n",
+                "pnpm --dir backend check:nope",
+            ),
+            (
+                "Run `pnpm --dir platform/backend check:layers`, then:\n- pnpm --filter @backend check:nope\n",
+                "pnpm --filter @backend check:nope",
+            ),
+        ];
+        for (text, command) in missing {
+            assert!(
+                matches!(&at(text), Err(Rejected::UnresolvedCommand { command: c, .. }) if c == command),
+                "{text}"
+            );
+        }
+        // A command the anchor already had is the base's, not the draft's.
+        let mut stale = ctx.clone();
+        stale.frozen[0] = frozen("AGENTS.md", "# Agents\n\nRun `pnpm run check:old` first.\n");
+        let keep = ProposalDraft {
+            edits: vec![Edit::Replace {
+                anchor: "Run `pnpm run check:old` first.\n".into(),
+                with: "Run `pnpm run check:old` first.\nRun `pnpm --dir platform/backend check:layers` before a push.\n".into(),
+            }],
+            ..rule("")
+        };
+        assert!(route(&keep, &mut SinkLedger::default(), &stale).is_ok());
+    }
+
+    #[test]
+    fn an_added_line_must_not_repeat_a_skill_or_rule_file() {
+        let sibling = "- Always run `pnpm install` from a clean checkout of the PR head.\n";
+        let ctx = indexed(ctx(), &[(SKILL, sibling)]);
+        let at = |edits: Vec<Edit>, ctx: &BatchContext| {
+            let d = ProposalDraft {
+                grounding: ground(GroundingKind::Env, "ARCHESTRA_DREAMER_CURATOR_ISOLATION"),
+                ..draft(ChangeKind::Rule, repo_file("AGENTS.md"), edits)
+            };
+            route(&d, &mut SinkLedger::default(), ctx)
+        };
+        let fact = "Set `ARCHESTRA_DREAMER_CURATOR_ISOLATION` before tests.\n";
+        let with_fact = |line: &str| append(&format!("{fact}{line}\n"));
+        let duplicate = |line: &str, file: &str| {
+            Err(Rejected::DuplicatesExisting {
+                line: line.into(),
+                file: file.into(),
+            })
+        };
+        // The sibling skill's line, re-spelled in case, emphasis and backticks.
+        let respelled = "1. ALWAYS run **pnpm install** from a clean checkout of the PR head";
+        assert_eq!(at(with_fact(respelled), &ctx), duplicate(respelled, SKILL));
+        // Short lines and headers say too little to repeat anything.
+        assert!(at(with_fact("Always run `pnpm install` there."), &ctx).is_ok());
+        assert!(
+            at(
+                with_fact("## Always run pnpm install from a clean checkout of the PR head"),
+                &ctx
+            )
+            .is_ok()
+        );
+        // The target's own lines count as well.
+        let long = "Run `pnpm install` only after the lockfile is merged.";
+        let mut own = ctx.clone();
+        own.frozen[0] = frozen("AGENTS.md", &format!("# Agents\n\n{long}\n"));
+        let again = "run pnpm install only after the lockfile is merged";
+        assert_eq!(at(with_fact(again), &own), duplicate(again, "AGENTS.md"));
+        // A replacement that keeps its anchor line, or re-spells it, adds only the rest.
+        let kept = vec![Edit::Replace {
+            anchor: format!("{long}\n"),
+            with: format!("{long}\n{fact}"),
+        }];
+        assert!(at(kept, &own).is_ok());
+        let respell = vec![Edit::Replace {
+            anchor: format!("{long}\n"),
+            with: format!("Run **pnpm install** only after the lockfile is merged.\n{fact}"),
+        }];
+        assert!(at(respell, &own).is_ok());
     }
 }

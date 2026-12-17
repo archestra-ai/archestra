@@ -15,6 +15,8 @@ import type { TaskClaim } from "@/types";
 import type {
   DreamerChangeKind,
   DreamerCitation,
+  DreamerInsightKind,
+  DreamerInsightQuote,
   DreamerLessonChangeKind,
   DreamerPromptHash,
   DreamerProposalBody,
@@ -433,15 +435,20 @@ class DreamerRunModel {
     organizationId: string;
     evidence: Record<string, DreamerEvidenceVersion> | null;
     /**
-     * `existing`: an insight of an earlier run, which gets `entries` added;
-     * else a new one, stored under `id` (one that went meanwhile is stored
-     * anew under it too).
+     * `existing`: an insight of an earlier run, which gets `entries` added,
+     * and its `description` and `quotes` when `revised`; else a new one,
+     * stored under `id` (one that went meanwhile is stored anew under it
+     * too).
      */
     insights: Array<{
       key: string;
       id: string;
       existing: boolean;
       what: string;
+      kind: DreamerInsightKind | null;
+      description: string;
+      quotes: DreamerInsightQuote[];
+      revised: boolean;
       entries: EntryRef[];
     }>;
     lessons: Array<{
@@ -490,6 +497,9 @@ class DreamerRunModel {
             ...[...params.insights, ...params.lessons].flatMap((item) =>
               item.entries.map((entry) => entry.recordId),
             ),
+            ...params.insights.flatMap((insight) =>
+              insight.quotes.map((quote) => quote.recordId),
+            ),
             ...params.proposals.flatMap((proposal) =>
               proposal.citations.map((citation) => citation.recordId),
             ),
@@ -499,7 +509,7 @@ class DreamerRunModel {
         lock: true,
         promptHashes: true,
       });
-      const stands = (entries: EntryRef[]) =>
+      const stands = <T extends EntryRef>(entries: T[]) =>
         entries.filter((entry) => standing.has(entry.recordId));
       const earlier = await existingInsights(
         tx,
@@ -511,6 +521,8 @@ class DreamerRunModel {
       const insightIds = new Map<string, string>();
       for (const [k, insight] of params.insights.entries()) {
         const entries = stands(insight.entries);
+        // A quote is its entry's text: it stands with its record.
+        const quotes = stands(insight.quotes);
         const { id } = insight;
         const kept = insight.existing && earlier.has(id);
         if (!kept) {
@@ -520,10 +532,23 @@ class DreamerRunModel {
             id,
             organizationId,
             what: insight.what,
+            kind: insight.kind,
+            description: insight.description,
+            quotes,
             createdRunId: runId,
             updatedRunId: runId,
             createdAt: new Date(base + k),
           });
+        } else if (insight.revised) {
+          // Before the entries: a revise may come with no entry added.
+          await tx
+            .update(schema.dreamerInsightsTable)
+            .set({
+              description: insight.description,
+              quotes,
+              updatedRunId: runId,
+            })
+            .where(eq(schema.dreamerInsightsTable.id, id));
         }
         insightIds.set(insight.key, id);
         if (entries.length === 0) continue;

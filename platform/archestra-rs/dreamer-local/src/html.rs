@@ -306,9 +306,9 @@ fn gather(scopes: &[Value]) -> Gathered<'_> {
                 g.routed_by_insight.entry(iid).or_default().push(n);
             }
         }
+        // A later scope that took an insight up again has the last word on it.
         for s in list(sc, "skipped") {
             let category = text(s, "category");
-            *g.skip_counts.entry(category).or_default() += 1;
             g.skipped_by_insight.insert(
                 text(s, "insight_id"),
                 Skip {
@@ -319,6 +319,11 @@ fn gather(scopes: &[Value]) -> Gathered<'_> {
         }
         g.rejected.extend(list(sc, "rejected"));
         g.abstained.extend(list(sc, "abstained"));
+    }
+    g.skipped_by_insight
+        .retain(|iid, _| !g.routed_by_insight.contains_key(iid));
+    for skip in g.skipped_by_insight.values() {
+        *g.skip_counts.entry(skip.category).or_default() += 1;
     }
     g
 }
@@ -341,6 +346,7 @@ fn write_report(out: &mut String, report: &Value) -> fmt::Result {
     )?;
     write_kpis(out, report, &g)?;
     write_models(out, report)?;
+    write_repos(out, report)?;
     write_stages(out, report)?;
     write_counts(out, report)?;
     write_routed(out, &g)?;
@@ -348,7 +354,7 @@ fn write_report(out: &mut String, report: &Value) -> fmt::Result {
     write_outcomes(out, "Abstained", "badge-warn", &g.abstained)?;
     write_skips(out, &g)?;
     write_insights(out, report, &g)?;
-    write_scopes(out, scopes)?;
+    write_scopes(out, report, scopes)?;
     writeln!(out, "</div>\n<script>{JS}</script>\n</body>\n</html>")
 }
 
@@ -386,6 +392,28 @@ fn write_models(out: &mut String, report: &Value) -> fmt::Result {
         )?;
     }
     out.push_str("</div></section>\n");
+    Ok(())
+}
+
+fn write_repos(out: &mut String, report: &Value) -> fmt::Result {
+    let repos = list(report, "repos");
+    if repos.is_empty() {
+        return Ok(());
+    }
+    out.push_str(
+        "<section><h2>Repositories</h2><div class=\"card tight\"><table><thead><tr>\
+         <th>Repository</th><th>Ref</th><th>Commit</th></tr></thead><tbody>",
+    );
+    for r in repos {
+        write!(
+            out,
+            "<tr><td class=\"mono\">{}</td><td class=\"mono\">{}</td><td class=\"mono\">{}</td></tr>",
+            esc(&display(r.get("repo").unwrap_or(&Value::Null))),
+            esc(text(r, "ref")),
+            esc(text(r, "commit")),
+        )?;
+    }
+    out.push_str("</tbody></table></div></section>\n");
     Ok(())
 }
 
@@ -657,9 +685,10 @@ fn write_insights(out: &mut String, report: &Value, g: &Gathered) -> fmt::Result
          <button class=\"pill-btn\" data-filter=\"routed\">routed ({})</button>\
          <button class=\"pill-btn\" data-filter=\"skipped\">skipped ({})</button>\
          <button class=\"pill-btn\" data-filter=\"none\">none ({})</button></div>\
-         <div class=\"card tight\"><table><thead><tr><th>ID</th><th>Weight</th>\
-         <th class=\"num\">Budget</th><th class=\"num\">Pieces</th><th class=\"num\">Days</th>\
-         <th>Status</th><th>Insight and curator decision</th></tr></thead><tbody id=\"ins-body\">",
+         <div class=\"card tight\"><table><thead><tr><th>ID</th><th>Kind</th><th>Weight</th>\
+         <th class=\"num\">Budget</th><th class=\"num\">Sessions</th><th class=\"num\">Pieces</th>\
+         <th class=\"num\">Days</th><th>Status</th><th>Insight and curator decision</th></tr></thead>\
+         <tbody id=\"ins-body\">",
         count("routed"),
         count("skipped"),
         count("none"),
@@ -677,17 +706,27 @@ fn write_insights(out: &mut String, report: &Value, g: &Gathered) -> fmt::Result
         write!(
             out,
             "<tr id=\"ins-{id}\" data-status=\"{status}\"><td class=\"mono\">{id}</td>\
+             <td><span class=\"badge badge-kind\">{}</span></td>\
              <td class=\"nowrap\"><span class=\"w-bar\"><span class=\"w-fill\" style=\"width:{:.1}%\"></span></span>\
              <span class=\"mono\">{weight:.3}</span></td><td class=\"num mono\">{}</td>\
-             <td class=\"num mono\">{}</td><td class=\"num mono\">{}</td>\
+             <td class=\"num mono\">{}</td><td class=\"num mono\">{}</td><td class=\"num mono\">{}</td>\
              <td><span class=\"badge {badge}\">{status}</span></td><td><div>{}</div>",
+            esc(match text(ins, "kind") {
+                "" => "-",
+                kind => kind,
+            }),
             (weight * 100.0).clamp(0.0, 100.0),
             fmt_int(num(ins, "budget_lines")),
+            fmt_int(num(ins, "sessions")),
             fmt_int(num(ins, "pieces")),
             fmt_int(num(ins, "days")),
             esc(text(ins, "what")),
             id = esc(iid),
         )?;
+        let description = text(ins, "description");
+        if !description.is_empty() {
+            write!(out, "<div class=\"note pre\">{}</div>", esc(description))?;
+        }
         let repo = text(ins, "canonical_repo");
         if !repo.is_empty() {
             write!(out, "<div class=\"note mono\">{}</div>", esc(repo))?;
@@ -712,26 +751,30 @@ fn write_insights(out: &mut String, report: &Value, g: &Gathered) -> fmt::Result
     Ok(())
 }
 
-fn write_scopes(out: &mut String, scopes: &[Value]) -> fmt::Result {
+fn write_scopes(out: &mut String, report: &Value, scopes: &[Value]) -> fmt::Result {
     if scopes.is_empty() {
         return Ok(());
     }
+    let rule = text(report, "leftover_rule");
     out.push_str(
         "<section><h2>Scopes</h2><div class=\"card tight\"><table><thead><tr><th>Scope</th>\
          <th class=\"num\">Insights</th><th class=\"num\">Routed</th><th class=\"num\">Skipped</th>\
-         <th class=\"num\">Rejected</th><th class=\"num\">Abstained</th><th>Failures</th></tr></thead><tbody>",
+         <th class=\"num\">Rejected</th><th class=\"num\">Abstained</th><th class=\"num\">Carried</th>\
+         <th>Failures</th></tr></thead><tbody>",
     );
     for sc in scopes {
         write!(
             out,
             "<tr><td class=\"mono\">{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td>\
-             <td class=\"num\">{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td><td>",
+             <td class=\"num\">{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td>\
+             <td class=\"num\">{}</td><td>",
             esc(text(sc, "scope")),
             list(sc, "insights").len(),
             list(sc, "routed").len(),
             list(sc, "skipped").len(),
             list(sc, "rejected").len(),
             list(sc, "abstained").len(),
+            list(sc, "carried").len(),
         )?;
         let failure = sc.get("failure").filter(|f| !f.is_null());
         for f in failure.into_iter().chain(list(sc, "failures")) {
@@ -739,7 +782,11 @@ fn write_scopes(out: &mut String, scopes: &[Value]) -> fmt::Result {
         }
         out.push_str("</td></tr>");
     }
-    out.push_str("</tbody></table></div></section>\n");
+    out.push_str("</tbody></table>");
+    if !rule.is_empty() {
+        write!(out, "<p class=\"muted\">{}</p>", esc(rule))?;
+    }
+    out.push_str("</div></section>\n");
     Ok(())
 }
 
@@ -828,6 +875,7 @@ input[type=search] { background:var(--surface2); border:1px solid var(--border);
   vertical-align:middle; margin-right:6px; }
 .w-fill { display:block; height:100%; background:linear-gradient(90deg,var(--accent),var(--green)); }
 .note { color:var(--muted); font-size:12.5px; margin-top:4px; }
+.note.pre { white-space:pre-wrap; }
 .routed-note { color:var(--green); font-size:12.5px; margin-top:4px; font-weight:500; }
 "##;
 
@@ -864,9 +912,11 @@ mod tests {
     fn report_text_is_escaped_everywhere() {
         let report = json!({
             "insights": [
-                {"id": EVIL, "what": EVIL, "weight": 0.5},
+                {"id": EVIL, "kind": EVIL, "what": EVIL, "description": EVIL, "weight": 0.5},
                 {"id": "i2", "what": "plain", "weight": 0.2}
             ],
+            "repos": [{"repo": EVIL, "ref": EVIL, "commit": EVIL}],
+            "leftover_rule": EVIL,
             "scopes": [{
                 "scope": EVIL,
                 "routed": [{
@@ -890,6 +940,18 @@ mod tests {
         assert!(!html.contains("<script>alert"));
         assert!(!html.contains("\"&'"));
         assert!(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;&quot;&amp;&#x27;"));
+    }
+
+    #[test]
+    fn an_insight_a_later_scope_routed_is_not_counted_as_skipped() {
+        let skip = |id: &str| json!({"insight_id": id, "category": "no_matching_sink"});
+        let scopes = [
+            json!({"scope": "repo:x", "skipped": [skip("I001"), skip("I002")]}),
+            json!({"scope": "personal", "routed": [{"insight_ids": ["I001"]}], "skipped": [skip("I002")]}),
+        ];
+        let g = gather(&scopes);
+        assert!(!g.skipped_by_insight.contains_key("I001"));
+        assert_eq!(g.skip_counts.get("no_matching_sink"), Some(&1));
     }
 
     #[test]

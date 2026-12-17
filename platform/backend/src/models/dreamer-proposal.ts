@@ -187,8 +187,8 @@ function proposalColumns() {
     oneRepo: proposalOneRepo(),
     target: table.target,
     body: table.body,
-    sessionsN: table.sessionsN,
-    sessionsM: table.sessionsM,
+    supportPieces: table.sessionsN,
+    corpusPieces: table.sessionsM,
     peopleCount: proposalPeopleCount(),
     lessonIds: sql<string[]>`coalesce((
       select json_agg(pl.lesson_id order by pl.lesson_id)

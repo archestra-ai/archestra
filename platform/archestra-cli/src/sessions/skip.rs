@@ -416,9 +416,12 @@ const PATH_MARK: &[&str] = &[" #", " — ", " – "];
 /// value in quotes ends at its closing quote, so a mark inside it stays.
 fn split_reason<'a>(rest: &'a str, marks: &[&str]) -> (&'a str, &'a str) {
     let start = rest.len() - rest.trim_start().len();
-    if let Some(why) = rest[start..].strip_prefix('#') {
-        // No value: the reason comes at once, as in `project:  # why`.
-        return (&rest[..start], why.trim_start_matches('#').trim());
+    if let Some(why) = rest[start..].strip_prefix('#')
+        && (why.is_empty() || why.starts_with([' ', '\t']))
+    {
+        // No value: the reason comes at once, as in `project:  # why`. A
+        // `#` with no space after it starts a name, as in `#1`.
+        return (&rest[..start], why.trim());
     }
     let from = match rest[start..].chars().next() {
         Some(quote @ ('\'' | '"')) => {
@@ -823,6 +826,26 @@ mod tests {
             SkipList::parse("- project:  # deals\n").unwrap_err(),
             "Line 1 is not a project, a folder or a session id: - project:  # deals"
         );
+        // A `#` with no space after it starts the name, not the reason; a
+        // folder with only its reason is the home folder, as `folder:` is.
+        let named = SkipList::parse(concat!(
+            "- folder: #/Users/anna/personal/**\n",
+            "- file: #~/.claude/CLAUDE.md\n",
+            "- project: #1 - deals\n",
+            "- folder:  # home\n",
+        ))
+        .unwrap();
+        assert_eq!(
+            named.rules,
+            [
+                Rule::Folder("#/Users/anna/personal/**".into()),
+                Rule::File("#~/.claude/CLAUDE.md".into()),
+                Rule::Project("#1".into()),
+                Rule::Folder("~".into()),
+            ]
+        );
+        assert_eq!(named.whys, ["", "", "deals", "home"]);
+        assert_eq!(SkipList::parse(&named.to_yaml()).unwrap(), named);
         // The program writes no such line itself.
         append(
             home.path(),

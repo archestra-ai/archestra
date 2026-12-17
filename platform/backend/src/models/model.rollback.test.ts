@@ -774,7 +774,6 @@ describe("ModelModel", () => {
         completionPricePerToken: null,
         cacheReadPricePerToken: "0.000002000000",
         cacheWritePricePerToken: null,
-        syncedLongContextPricing: null,
       });
     });
   });

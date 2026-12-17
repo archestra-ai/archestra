@@ -1373,7 +1373,7 @@ function keepLastSyncedPrices() {
   const t = schema.modelsTable;
   // Only a row with no price at all is a sync gap; any price it carries is
   // the provider's current pricing and replaces the stored set.
-  const unpriced = sql`excluded.prompt_price_per_token IS NULL AND excluded.completion_price_per_token IS NULL AND excluded.cache_read_price_per_token IS NULL AND excluded.cache_write_price_per_token IS NULL AND excluded.synced_long_context_pricing IS NULL`;
+  const unpriced = sql`excluded.prompt_price_per_token IS NULL AND excluded.completion_price_per_token IS NULL AND excluded.cache_read_price_per_token IS NULL AND excluded.cache_write_price_per_token IS NULL`;
   const synced = (column: AnyPgColumn, excluded: string) =>
     sql`CASE WHEN ${unpriced} THEN ${column} ELSE ${sql.raw(`excluded.${excluded}`)} END`;
   return {

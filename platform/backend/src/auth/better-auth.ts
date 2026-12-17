@@ -30,7 +30,10 @@ import type {
   GenericEndpointContext,
   HookEndpointContext,
 } from "@better-auth/core";
-import { getCurrentAdapter } from "@better-auth/core/context";
+import {
+  getCurrentAdapter,
+  tryGetCurrentAuthEndpointContext,
+} from "@better-auth/core/context";
 import { oauthProvider } from "@better-auth/oauth-provider";
 import { sso } from "@better-auth/sso";
 import { APIError, betterAuth } from "better-auth";
@@ -228,6 +231,48 @@ export const auth = betterAuth({
       organizationHooks: {
         afterAddMember: recomposeOrganizationOf,
         afterAcceptInvitation: recomposeOrganizationOf,
+        afterCancelInvitation: async ({ invitation, cancelledBy }) => {
+          const deleted = await InvitationModel.deleteCanceled(invitation);
+          if (!deleted) return;
+
+          const request = tryGetCurrentAuthEndpointContext()?.request;
+          try {
+            await AuditLogModel.create({
+              organizationId: deleted.organizationId,
+              actorId: cancelledBy.id,
+              actorType: "user",
+              actorName: cancelledBy.name,
+              actorEmail: cancelledBy.email,
+              action: "invitation.deleted",
+              outcome: "success",
+              resourceType: "invitation",
+              resourceId: deleted.id,
+              before: {
+                email: deleted.email,
+                role: deleted.role,
+                status: deleted.status,
+              },
+              after: null,
+              httpMethod: "POST",
+              httpPath: "/organization/cancel-invitation",
+              httpRoute: null,
+              httpStatus: null,
+              requestId: null,
+              sourceIp: resolveAuthClientIp(request),
+              userAgent: request?.headers.get("user-agent") ?? null,
+              occurredAt: new Date(),
+            });
+          } catch (err) {
+            logger.error(
+              { err },
+              "[auth:audit] failed to write cancel-invitation audit row",
+            );
+            reportAuditWriteFailure({
+              source: "auth",
+              resourceType: "invitation",
+            });
+          }
+        },
         // Once the row is gone, concurrent template saves cannot recreate its settings.
         afterDeleteOrganization: async ({ organization }) => {
           await AgentRuntimeTemplateModel.deleteForOrganization(
@@ -458,6 +503,13 @@ export const auth = betterAuth({
 
   advanced: {
     cookiePrefix,
+    // The session's IP comes from the header the auth routes inject from
+    // Fastify's `request.ip` (see `resolveAuthClientIp`). Better Auth's default,
+    // `x-forwarded-for`, is dropped whenever it lists more than one hop, so
+    // behind a load balancer every session was stored with an empty IP.
+    ipAddress: {
+      ipAddressHeaders: ["x-archestra-client-ip", "x-forwarded-for"],
+    },
     defaultCookieAttributes: {
       ...(cookieDomain ? { domain: cookieDomain } : {}),
       // "lax" is required for OAuth/SSO flows because the callback is a cross-site top-level navigation
@@ -560,6 +612,16 @@ export const auth = betterAuth({
             logger.error(
               { err: error, userId: user.id },
               "[databaseHooks:user] Failed to purge personal MCP credentials",
+            );
+          }
+          // Mirrors UserModel.delete: grants are JSON in the permission
+          // policies, so no foreign key takes them with the user.
+          try {
+            await UserModel.removeGrants({ userId: user.id });
+          } catch (error) {
+            logger.error(
+              { err: error, userId: user.id },
+              "[databaseHooks:user] Failed to remove permission grants",
             );
           }
           organizationsOfDeletedUser.set(
@@ -1617,6 +1679,23 @@ export async function handleBeforeHook(ctx: HookEndpointContext) {
     }
   }
 
+  if (path === "/organization/list-invitations") {
+    const session = await getInvitationSession(ctx);
+    if (!session) throw new APIError("UNAUTHORIZED");
+    const organizationId =
+      ctx.query?.organizationId || session.session.activeOrganizationId;
+    if (!organizationId || typeof organizationId !== "string") {
+      throw new APIError("BAD_REQUEST", {
+        message: "Organization ID is required",
+      });
+    }
+    if (!(await canManageInvitations(session.user.id, organizationId))) {
+      throw new APIError("FORBIDDEN", {
+        message: "You do not have permission to list invitations",
+      });
+    }
+  }
+
   // Block invitation creation when invitations are disabled
   if (path === "/organization/invite-member" && method === "POST") {
     logger.debug(
@@ -1876,7 +1955,7 @@ export async function handleBeforeHook(ctx: HookEndpointContext) {
  * Handles post-processing after better-auth operations.
  *
  * Handles:
- * - Deleting canceled invitations
+ * - Filtering invitations in organization details
  * - Invalidating sessions when users are deleted
  * - Accepting invitations after sign-up
  * - Auto-accepting pending invitations on sign-in
@@ -1903,74 +1982,23 @@ export async function handleAfterHook(ctx: HookEndpointContext) {
       }),
     );
 
-  // Delete invitation from DB when canceled (instead of marking as canceled)
-  if (path === "/organization/cancel-invitation" && method === "POST") {
-    const invitationId = body.invitationId as string | undefined;
-
-    if (invitationId) {
-      logger.debug(
-        { invitationId },
-        "[auth:afterHook] Deleting canceled invitation",
-      );
-      // Capture invitation data before deleting so we can audit it
-      let canceledInvitation:
-        | Awaited<ReturnType<typeof InvitationModel.getById>>
-        | undefined;
-      try {
-        canceledInvitation = await InvitationModel.getById(invitationId);
-      } catch (err) {
-        logger.debug(
-          { err },
-          "[auth:audit] cancel-invitation: failed to fetch invitation for audit",
-        );
-      }
-      try {
-        await InvitationModel.delete(invitationId);
-        logger.info(`✅ Invitation ${invitationId} deleted from database`);
-      } catch (error) {
-        logger.error({ err: error }, "❌ Failed to delete invitation:");
-      }
-      if (canceledInvitation && request) {
-        try {
-          const headers = new Headers(request.headers as HeadersInit);
-          const resolved = await auth.api.getSession({ headers });
-          if (resolved?.user && resolved?.session) {
-            await AuditLogModel.create({
-              organizationId: canceledInvitation.organizationId,
-              actorId: resolved.user.id,
-              actorType: "user",
-              actorName: resolved.user.name ?? null,
-              actorEmail: resolved.user.email,
-              action: "invitation.deleted",
-              outcome: "success",
-              resourceType: "invitation",
-              resourceId: canceledInvitation.id,
-              before: {
-                email: canceledInvitation.email,
-                role: canceledInvitation.role ?? null,
-                status: canceledInvitation.status,
-              },
-              after: null,
-              httpMethod: "POST",
-              httpPath: path,
-              httpRoute: null,
-              httpStatus: null,
-              requestId: null,
-              sourceIp: resolveAuthClientIp(request),
-              userAgent: request.headers.get("user-agent") ?? null,
-              occurredAt: new Date(),
-            });
-          }
-        } catch (err) {
-          logger.error(
-            { err },
-            "[auth:audit] failed to write cancel-invitation audit row",
-          );
-          reportAuditWriteFailure({
-            source: "auth",
-            resourceType: "invitation",
-          });
-        }
+  // The full organization response also embeds the invitation list. Keep the
+  // member roster available independently of invitation management.
+  if (path === "/organization/get-full-organization") {
+    const organization = context.returned;
+    if (
+      organization &&
+      typeof organization === "object" &&
+      "id" in organization &&
+      typeof organization.id === "string" &&
+      "invitations" in organization
+    ) {
+      const session = await getInvitationSession(ctx);
+      if (
+        !session ||
+        !(await canManageInvitations(session.user.id, organization.id))
+      ) {
+        return { ...organization, invitations: [] };
       }
     }
   }
@@ -2910,6 +2938,20 @@ async function writeAuthAuditLog(params: {
     reportAuditWriteFailure({ source: "auth", resourceType: "auth" });
     throw err;
   }
+}
+
+function getInvitationSession(ctx: HookEndpointContext) {
+  return auth.api.getSession({
+    headers: ctx.headers ?? new Headers(ctx.request?.headers),
+  });
+}
+
+async function canManageInvitations(userId: string, organizationId: string) {
+  const permissions = await UserModel.getUserPermissions(
+    userId,
+    organizationId,
+  );
+  return permissions.invitation?.includes("create") ?? false;
 }
 
 /**

@@ -40,8 +40,7 @@ import {
 import { useAvailableAutoRouters } from "@/lib/auto-routing.query";
 import { useLlmProviderApiKeys } from "@/lib/llm-provider-api-keys.query";
 import { useModelPools } from "@/lib/model-pools.query";
-import { useTeamAccess } from "@/lib/teams/team-access";
-import { useMyTeams } from "@/lib/teams/team.query";
+import { useManagedTeams } from "@/lib/teams/team.query";
 import { useUpdateVirtualApiKey } from "@/lib/virtual-api-keys.query";
 
 export type EditableVirtualKey =
@@ -122,17 +121,17 @@ export function EditVirtualKeyDialog({
       { ids: [...grantedRouterIds].sort() },
       { ids: [...autoRouterIds].sort() },
     );
-  const { data: myTeams = [] } = useMyTeams({ includeDescendants: true });
-  const { holds: holdsOnTeam } = useTeamAccess();
+  const { data: managedTeams = [] } = useManagedTeams({
+    includeDescendants: true,
+  });
   const canManageTeamCap =
     !!virtualKey?.billingTeamId &&
-    myTeams.some(
+    managedTeams.some(
       (team) =>
-        holdsOnTeam(team.id, "update") &&
-        (team.id === virtualKey.billingTeamId ||
-          team.descendantTeams?.some(
-            (child) => child.id === virtualKey.billingTeamId,
-          )),
+        team.id === virtualKey.billingTeamId ||
+        team.descendantTeams?.some(
+          (child) => child.id === virtualKey.billingTeamId,
+        ),
     );
   const { data: canManageLimits } = useHasPermissions({
     llmLimit: ["update", "delete"],
@@ -362,6 +361,7 @@ export function EditVirtualKeyDialog({
           <ResourceAccessSection
             resource="llmVirtualKey"
             id={virtualKey.id}
+            labels={virtualKey.labels}
             registerSave={registerPermissionsSave}
             onDirtyChange={setPermissionsDirty}
           />

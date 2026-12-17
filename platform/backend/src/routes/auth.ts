@@ -1,8 +1,11 @@
 // This file contains Enterprise regions licensed under LICENSE_ENTERPRISE.
 import {
+  ARCHESTRA_CLI_OAUTH_CLIENT_ID,
+  CONNECT_OAUTH_SCOPE,
   DEFAULT_ADMIN_EMAIL,
   IDENTITY_PROVIDER_ID,
   OAUTH_GRANT_TYPE,
+  OAUTH_SCOPES,
   OFFLINE_ACCESS_OAUTH_SCOPE,
   RouteId,
 } from "@archestra/shared";
@@ -10,6 +13,10 @@ import type { FastifyRequest } from "fastify";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { RateLimiterRes } from "rate-limiter-flexible";
 import { z } from "zod";
+import {
+  countUnauthenticatedResponse,
+  refuseRepeatedAuthFailures,
+} from "@/auth/auth-failure-rate-limit";
 import { auth as betterAuth } from "@/auth/better-auth";
 import { ensureCimdClientRegistered, isCimdClientId } from "@/auth/cimd";
 import config from "@/config";
@@ -36,6 +43,10 @@ import {
   isConnectorTargetedResource,
   resolveAppConnectorResource,
 } from "@/services/apps/app-connector-resource";
+import {
+  ARCHESTRA_CLI_ACCESS_TOKEN_TTL_SECONDS,
+  exchangeArchestraCliToken,
+} from "@/services/archestra-cli-grant";
 import { defaultAdminPasswordCheck } from "@/services/default-admin-password";
 import {
   buildOAuthIssuer,
@@ -46,6 +57,7 @@ import { issueManagedOauthClientAccessToken } from "@/services/oauth-client-cred
 // SPDX-SnippetEnd
 import { revokeManagedOauthClientAccessToken } from "@/services/oauth-client-revocation";
 import {
+  dropRevokedRefreshToken,
   shieldRefreshTokenGrant,
   shieldRevocationRequest,
 } from "@/services/oauth-refresh-replay";
@@ -100,6 +112,12 @@ function hasTwoFactorChallengeCookie(cookieHeader: string | undefined) {
 }
 
 const authRoutes: FastifyPluginAsyncZod = async (fastify) => {
+  // Sign-in, OAuth and the other better-auth routes check credentials in their
+  // handlers: an address that failed too often is refused first, and each
+  // 401 they answer counts as a failure.
+  fastify.addHook("onRequest", refuseRepeatedAuthFailures);
+  fastify.addHook("onResponse", countUnauthenticatedResponse);
+
   /**
    * Pre-authentication state for the auth pages. Unauthenticated by design:
    * it is read before any session exists.
@@ -384,6 +402,16 @@ const authRoutes: FastifyPluginAsyncZod = async (fastify) => {
       // authorize-time scopes against the client's *stored* scopes, so the two
       // must agree. Two native-client mismatches need reconciling here:
       const currentScopes = url.searchParams.get("scope") ?? "";
+      if (
+        clientId !== ARCHESTRA_CLI_OAUTH_CLIENT_ID &&
+        currentScopes.split(" ").includes(CONNECT_OAUTH_SCOPE)
+      ) {
+        return reply.status(400).send({
+          error: "invalid_scope",
+          error_description:
+            "The connect scope is reserved for the archestra program.",
+        });
+      }
       if (clientId) {
         const client = await OAuthClientModel.findByClientId(clientId);
         const clientHasOfflineAccess = !!client?.scopes?.includes(
@@ -528,6 +556,22 @@ const authRoutes: FastifyPluginAsyncZod = async (fastify) => {
             error: `CIMD registration failed: ${(error as Error).message}`,
           });
         }
+      }
+
+      if (body?.grant_type === OAUTH_GRANT_TYPE.TokenExchange) {
+        const result = await exchangeArchestraCliToken({
+          clientId: optionalString(body.client_id),
+          subjectToken: optionalString(body.subject_token),
+          subjectTokenType: optionalString(body.subject_token_type),
+          scope: optionalString(body.scope),
+          resource: optionalString(body.resource),
+          tokenEndpointOrigin: getPublicRequestOrigin(request),
+        });
+        return reply
+          .status(result.ok ? 200 : result.statusCode)
+          .header("cache-control", "no-store")
+          .header("pragma", "no-cache")
+          .send(result.body);
       }
 
       if (body?.grant_type === OAUTH_GRANT_TYPE.JwtBearer) {
@@ -890,6 +934,11 @@ const authRoutes: FastifyPluginAsyncZod = async (fastify) => {
           body: serializedBody,
         }),
       );
+      if (response.ok) {
+        await dropRevokedRefreshToken({
+          token: typeof body?.token === "string" ? body.token : undefined,
+        });
+      }
       relayBetterAuthResponse({
         reply,
         response,
@@ -1028,6 +1077,23 @@ const authRoutes: FastifyPluginAsyncZod = async (fastify) => {
         "[auth:oauth2/register] Dynamic client registration request received",
       );
 
+      if (
+        typeof body.scope === "string" &&
+        body.scope.split(" ").includes(CONNECT_OAUTH_SCOPE)
+      ) {
+        return reply.status(400).send({
+          error: "invalid_scope",
+          error_description:
+            "The connect scope is reserved for the archestra program.",
+        });
+      }
+
+      if (body.scope === undefined) {
+        body.scope = OAUTH_SCOPES.filter(
+          (scope) => scope !== CONNECT_OAUTH_SCOPE,
+        ).join(" ");
+      }
+
       // Override any client-provided value — see route comment above
       body.token_endpoint_auth_method = "none";
 
@@ -1084,9 +1150,18 @@ const authRoutes: FastifyPluginAsyncZod = async (fastify) => {
       const response = await betterAuth.handler(req);
 
       if (response.ok && response.body) {
-        const responseText = await response.text();
+        let responseText = await response.text();
         try {
           const registrationResponse = JSON.parse(responseText);
+          if (typeof registrationResponse.client_id === "string") {
+            const scopes = await OAuthClientModel.removeConnectScope(
+              registrationResponse.client_id,
+            );
+            if (typeof registrationResponse.scope === "string") {
+              registrationResponse.scope = scopes.join(" ");
+              responseText = JSON.stringify(registrationResponse);
+            }
+          }
           logger.info(
             {
               clientId: registrationResponse.client_id,
@@ -1104,6 +1179,7 @@ const authRoutes: FastifyPluginAsyncZod = async (fastify) => {
         response.headers.forEach((value: string, key: string) => {
           reply.header(key, value);
         });
+        reply.header("content-length", Buffer.byteLength(responseText));
         reply.send(responseText);
         return;
       }
@@ -1636,12 +1712,15 @@ async function applyOrganizationOAuthTokenLifetimeToResponse(params: {
     return responseText;
   }
 
-  const lifetimeSeconds = await getOAuthAccessTokenLifetimeSeconds({
-    resource: params.resource,
-    referenceId: storedToken?.referenceId,
-    tokenEndpointOrigin: params.tokenEndpointOrigin,
-    userId: storedToken.userId,
-  });
+  const lifetimeSeconds =
+    storedToken.clientId === ARCHESTRA_CLI_OAUTH_CLIENT_ID
+      ? ARCHESTRA_CLI_ACCESS_TOKEN_TTL_SECONDS
+      : await getOAuthAccessTokenLifetimeSeconds({
+          resource: params.resource,
+          referenceId: storedToken?.referenceId,
+          tokenEndpointOrigin: params.tokenEndpointOrigin,
+          userId: storedToken.userId,
+        });
   if (!lifetimeSeconds) {
     return responseText;
   }

@@ -11,11 +11,7 @@ import { ToolChecklist } from "@/components/agent-tools-editor";
 import { McpCatalogIcon } from "@/components/mcp-catalog-icon";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  InlineNotice,
-  InlineNoticeBody,
-  InlineNoticeText,
-} from "@/components/ui/inline-notice";
+import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { Label } from "@/components/ui/label";
 import {
   RadioGroup,
@@ -281,10 +277,8 @@ export function ChooseToolsView({
           <div className="shrink-0 px-5 pb-3">
             <InlineNotice variant="error" role="alert">
               <AlertTriangle />
-              <InlineNoticeBody>
-                <span className="font-medium">Couldn't update {name}</span>
-                <InlineNoticeText>{error}</InlineNoticeText>
-              </InlineNoticeBody>
+              <span className="font-medium">Couldn't update {name}</span>
+              <InlineNoticeText>{error}</InlineNoticeText>
             </InlineNotice>
           </div>
         )}

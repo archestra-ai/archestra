@@ -11,9 +11,9 @@ import { isForeignKeyConstraintError } from "@/utils/db";
  *
  * The catalog's full-admin bypass is `update` on every registry entry — a
  * grant at `*` — which is what the retired `mcpServerInstallation:admin` role
- * action became. A `write` team grants modification to its members. Team
- * membership roles govern team administration, not access to the resources
- * shared with it.
+ * action became. A `write` team grants modification to its members. Who
+ * may edit the team itself is a permission grant on the team, and says nothing
+ * about the resources shared with it.
  */
 interface McpCatalogPermissionChecker {
   /** Holds `update` on every registry entry — bypasses scope restrictions. */

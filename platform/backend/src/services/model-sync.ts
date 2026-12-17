@@ -134,6 +134,7 @@ class ModelSyncService {
       const providerModels = await fetcher(apiKeyValue, baseUrl, extraHeaders, {
         providerApiKeyId: apiKeyId,
         azureIdentity: credentialRow?.azureIdentity,
+        vertexAiSettings: credentialRow?.vertexAiSettings,
       });
       if (credentialRow?.requiresReauthentication) {
         await LlmProviderApiKeyModel.setRequiresReauthentication({
@@ -1305,6 +1306,48 @@ function inferAzureCapabilities(
   };
 }
 
+/**
+ * Named Gemini releases whose id says nothing about their limits, with the
+ * limits and modalities from each model page. Function calling and the
+ * thinking level are not supported on Nano Banana, and Robotics ER takes no
+ * documented thinking level, so neither offers a reasoning effort.
+ */
+const NAMED_GEMINI_MODEL_CAPABILITIES: Record<
+  string,
+  Partial<ProviderModelCapabilities>
+> = {
+  // https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/nano-banana-2-1
+  "gemini-nano-banana-2.1": {
+    description: "Nano Banana 2.1",
+    contextLength: 131_072,
+    outputLength: 32_768,
+    inputModalities: ["text", "image", "video", "pdf"],
+    outputModalities: ["text", "image"],
+    supportsToolCalling: false,
+    supportsReasoningEffort: false,
+  },
+  // https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/nano-banana-3
+  "gemini-nano-banana-3": {
+    description: "Nano Banana 3",
+    contextLength: 131_072,
+    outputLength: 65_536,
+    inputModalities: ["text", "image", "video", "pdf"],
+    outputModalities: ["text", "image"],
+    supportsToolCalling: false,
+    supportsReasoningEffort: false,
+  },
+  // https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/robotics-er-2
+  "gemini-robotics-er-2-preview": {
+    description: "Gemini Robotics ER 2",
+    contextLength: 131_072,
+    outputLength: 65_536,
+    inputModalities: ["text", "image", "audio", "video"],
+    outputModalities: ["text"],
+    supportsToolCalling: true,
+    supportsReasoningEffort: false,
+  },
+};
+
 function inferGeminiCapabilities(modelId: string): ProviderModelCapabilities {
   const normalizedModelId = modelId.toLowerCase();
 
@@ -1312,17 +1355,9 @@ function inferGeminiCapabilities(modelId: string): ProviderModelCapabilities {
     return emptyCapabilities();
   }
 
-  if (normalizedModelId === "gemini-nano-banana-2.1") {
-    return {
-      ...emptyCapabilities(),
-      description: "Nano Banana 2.1",
-      contextLength: 131_072,
-      outputLength: 32_768,
-      inputModalities: ["text", "image", "video", "pdf"],
-      outputModalities: ["text", "image"],
-      supportsToolCalling: false,
-      supportsReasoningEffort: false,
-    };
+  const namedModel = NAMED_GEMINI_MODEL_CAPABILITIES[normalizedModelId];
+  if (namedModel) {
+    return { ...emptyCapabilities(), ...namedModel };
   }
 
   if (normalizedModelId.includes("embedding")) {

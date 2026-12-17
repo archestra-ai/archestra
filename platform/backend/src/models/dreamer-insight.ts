@@ -1,10 +1,12 @@
 import { and, asc, eq, inArray, or, sql } from "drizzle-orm";
 import db, { schema } from "@/database";
 import {
+  type DreamerOwnerFilter,
   type DreamerViewer,
   dreamerVisibility,
   insightPeopleCount,
-  insightTeamRepo,
+  insightRepo,
+  insightTeam,
   qualified,
 } from "./dreamer-visibility";
 
@@ -13,7 +15,11 @@ class DreamerInsightModel {
    * The insights the viewer may see. With a run, those the run touched: it
    * made the insight, changed it last, or added an entry to it.
    */
-  static async findAll(params: { viewer: DreamerViewer; runId?: string }) {
+  static async findAll(params: {
+    viewer: DreamerViewer;
+    runId?: string;
+    owner?: DreamerOwnerFilter;
+  }) {
     const table = schema.dreamerInsightsTable;
     return db
       .select(insightColumns())
@@ -21,6 +27,7 @@ class DreamerInsightModel {
       .where(
         and(
           dreamerVisibility.insight(params.viewer),
+          dreamerVisibility.insightOwner(params.viewer, params.owner),
           params.runId === undefined
             ? undefined
             : or(
@@ -82,7 +89,7 @@ class DreamerInsightModel {
    */
   static async findCounts(params: {
     viewer: DreamerViewer;
-    insights: Array<{ id: string; repo: string | null }>;
+    insights: Array<{ id: string; team: boolean }>;
   }): Promise<Map<string, InsightCounts>> {
     const { viewer, insights } = params;
     const counts = new Map<string, InsightCounts>(
@@ -101,7 +108,7 @@ class DreamerInsightModel {
     if (insights.length === 0) return counts;
     const ids = insights.map((insight) => insight.id);
     const teamIds = insights
-      .filter((insight) => insight.repo !== null)
+      .filter((insight) => insight.team)
       .map((insight) => insight.id);
 
     const entries = schema.dreamerInsightEntriesTable;
@@ -293,8 +300,9 @@ function insightColumns() {
   return {
     id: table.id,
     what: table.what,
-    /** Set for a team insight: the one repo its entries come from. */
-    repo: insightTeamRepo(),
+    /** The one repo its entries come from, if they all come from one. */
+    repo: insightRepo(),
+    team: insightTeam(),
     createdRunId: table.createdRunId,
     updatedRunId: table.updatedRunId,
     createdAt: table.createdAt,

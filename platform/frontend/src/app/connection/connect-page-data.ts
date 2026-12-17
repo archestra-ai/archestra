@@ -15,6 +15,11 @@ import {
   TOOL_SEARCH_TOOLS_SHORT_NAME,
 } from "@archestra/shared";
 import {
+  connectPluginPlatform,
+  defaultConnectGatewayId,
+  takesPlugins,
+} from "@archestra/shared/connect-defaults";
+import {
   CONNECT_SETUP_PARTS,
   INSTALLER_CLIENT_IDS,
   isInstallerClientId,
@@ -289,8 +294,10 @@ export function useConnectPageData({
 
   const { data: defaultGateway, isLoading: defaultGatewayLoading } =
     useDefaultMcpGateway();
-  const defaultGatewayId =
-    org?.connectionDefaultMcpGatewayId ?? defaultGateway?.id ?? null;
+  const defaultGatewayId = defaultConnectGatewayId({
+    adminDefaultId: org?.connectionDefaultMcpGatewayId,
+    memberDefaultId: defaultGateway?.id,
+  });
   const gatewayFilters = {
     agentTypes: ["profile", "mcp_gateway"] as ("profile" | "mcp_gateway")[],
     excludeOtherPersonalAgents: true,
@@ -378,7 +385,9 @@ export function useConnectPageData({
         (p) =>
           isDeliverablePlugin(p, client.id) &&
           canUsePlugin(scopedGrants ?? [], p.id) &&
-          p.supportedPlatforms.includes(onWindows ? "windows" : "posix"),
+          p.supportedPlatforms.includes(
+            connectPluginPlatform(onWindows ? "windows" : "macos"),
+          ),
       )
       .map((p) => ({
         id: p.id,
@@ -388,7 +397,7 @@ export function useConnectPageData({
         source: p.sourceRepo,
       }));
   const pluginsFor = (client: ConnectClient) =>
-    client.id === "pi" ? [] : offeredPlugins(client, windows);
+    takesPlugins(client.id) ? offeredPlugins(client, windows) : [];
 
   const keptPlugins = (
     client: ConnectClient,

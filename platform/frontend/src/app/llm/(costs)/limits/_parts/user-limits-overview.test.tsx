@@ -144,6 +144,21 @@ describe("UserLimitsOverview", () => {
     await waitFor(() => expect(requested).toContain("env-1"));
   });
 
+  it("lists only the users on the default user limit when the table asks", async () => {
+    const ref = createRef<UserLimitsOverviewHandle>();
+    renderOverview(ref);
+    await screen.findByRole("button", { name: /1\s*at limit/ });
+
+    act(() => ref.current?.openRoster({ filter: "default" }));
+
+    const drawer = await screen.findByRole("dialog", {
+      name: "Users and their limits",
+    });
+    await within(drawer).findByText("Blocked Bea");
+    expect(within(drawer).getByText("Close Cal")).toBeVisible();
+    expect(within(drawer).queryByText("Custom Cy")).not.toBeInTheDocument();
+  });
+
   it("resets a blocked user's usage from the at-limit list", async () => {
     const user = userEvent.setup();
     renderOverview();
@@ -182,6 +197,44 @@ describe("UserLimitsOverview", () => {
     expect(
       await within(drawer).findByText("Runs the nightly eval suite"),
     ).toBeVisible();
+  });
+
+  it("marks a user's estimated spend next to the amount", async () => {
+    const user = userEvent.setup();
+    rows = [
+      row({
+        userId: "u-1",
+        name: "Estimated Eve",
+        spent: 20,
+        estimatedUsage: true,
+      }),
+      row({ userId: "u-2", name: "Priced Pat", spent: 10 }),
+    ];
+    renderOverview();
+
+    await user.click(
+      await screen.findByRole("button", { name: "Users and their limits" }),
+    );
+    const drawer = await screen.findByRole("dialog", {
+      name: "Users and their limits",
+    });
+    const estimated = (
+      await within(drawer).findByText("Estimated Eve")
+    ).closest("li") as HTMLElement;
+    const priced = within(drawer)
+      .getByText("Priced Pat")
+      .closest("li") as HTMLElement;
+
+    expect(
+      within(estimated).getByRole("button", {
+        name: /includes estimated costs for models without a price/,
+      }),
+    ).toBeInTheDocument();
+    expect(
+      within(priced).queryByRole("button", {
+        name: /includes estimated costs/,
+      }),
+    ).not.toBeInTheDocument();
   });
 
   it("links to the users no limit applies to", async () => {
@@ -304,6 +357,7 @@ function usageResponse(all: UsageRow[], status: string | null): UsageResponse {
   const matches = all.filter((r) => {
     if (status === "at" || status === "near") return r.status === status;
     if (status === "custom" || status === "none") return r.source === status;
+    if (status === "default") return r.source === "organization_default";
     return true;
   });
   return {
@@ -324,6 +378,12 @@ function usageResponse(all: UsageRow[], status: string | null): UsageResponse {
       none: all.filter((r) => r.source === "none").length,
       organizationDefault: all.filter(
         (r) => r.source === "organization_default",
+      ).length,
+      organizationDefaultAt: all.filter(
+        (r) => r.source === "organization_default" && r.status === "at",
+      ).length,
+      organizationDefaultNear: all.filter(
+        (r) => r.source === "organization_default" && r.status === "near",
       ).length,
       environmentDefault: 0,
       flaggedCustom: 0,

@@ -38,6 +38,7 @@ const providerKey = {
   inferenceBaseUrl: null,
   extraHeaders: null,
   azureIdentity: null,
+  vertexAiSettings: null,
   isSystem: false,
   isPrimary: false,
   createdAt: "2026-08-27T12:00:00.000Z",
@@ -107,6 +108,7 @@ const model = {
   isFree: false,
   effectiveContextLength: 200_000,
   embeddingClientImageCapable: null,
+  defaultReasoningEffortLevels: [],
   labels: [],
 } satisfies archestraApiTypes.GetModelsWithApiKeysResponses["200"][number];
 
@@ -574,9 +576,12 @@ describe("ModelsPage", () => {
     );
     const user = userEvent.setup();
     renderPage();
-    expect(await screen.findByText(/Synced tier above/)).toHaveTextContent(
-      "272,000",
-    );
+    // The tier is an icon beside the price; its name carries the threshold.
+    expect(
+      await screen.findByRole("button", {
+        name: /^Synced tier above 272,000 tokens/,
+      }),
+    ).toBeVisible();
     await user.click(
       await screen.findByRole(
         "button",
@@ -886,6 +891,67 @@ describe("ModelsPage", () => {
     });
   });
 
+  it("marks default-priced models and lists the ones that served requests", async () => {
+    keyCreated = true;
+    vi.mocked(useHasPermissions).mockReturnValue({
+      data: true,
+      isPending: false,
+    } as unknown as ReturnType<typeof useHasPermissions>);
+    vi.mocked(useSearchParams).mockReturnValue(
+      new URLSearchParams("pricing=used") as unknown as ReturnType<
+        typeof useSearchParams
+      >,
+    );
+    const unpriced = (id: string) => ({
+      ...model,
+      id,
+      externalId: `anthropic/${id}`,
+      modelId: id,
+      pricePerMillionInput: "50.00",
+      pricePerMillionOutput: "50.00",
+      priceSource: "default" as const,
+    });
+    server.use(
+      http.get(`${API_ORIGIN}/api/llm-models`, () =>
+        HttpResponse.json([model, unpriced("router-used"), unpriced("idle")]),
+      ),
+      http.get(`${API_ORIGIN}/api/statistics/models`, () =>
+        HttpResponse.json(
+          ["router-used", model.modelId].map((name) => ({
+            model: name,
+            requests: 1234,
+            inputTokens: 0,
+            outputTokens: 0,
+            cacheReadTokens: 0,
+            cacheWriteTokens: 0,
+            totalTokens: 0,
+            cost: 0,
+            percentage: 0,
+            timeSeries: [],
+          })),
+        ),
+      ),
+    );
+    const user = userEvent.setup();
+    renderPage();
+
+    expect(await screen.findByText("router-used")).toBeVisible();
+    // Priced models and unpriced ones without traffic are filtered out.
+    expect(screen.queryByText(model.modelId)).not.toBeInTheDocument();
+    expect(screen.queryByText("idle")).not.toBeInTheDocument();
+
+    // The marker sits on the price's line; its details live in the tooltip.
+    const marker = screen.getByRole("button", {
+      name: "Unpriced: charged at the default estimate of $50.00 / $50.00 per 1M tokens. 1,234 requests in 30 days.",
+    });
+    await user.hover(marker);
+    const tooltip = await screen.findByRole("tooltip");
+    expect(tooltip).toHaveTextContent(
+      /default estimate of \$50\.00 \/ \$50\.00 per 1M tokens/,
+    );
+    expect(tooltip).toHaveTextContent("1,234 requests in 30 days.");
+  });
+
   it("hydrates filter state from the URL query params", async () => {
     keyCreated = true;
     // A chat model filtered to embedding-only should drop out entirely.
@@ -906,7 +972,7 @@ describe("ModelsPage", () => {
     ["gemini-2.5-flash-image", "Nano Banana", "nano banana"],
     ["gemini-2.5-flash-image", "Nano Banana", "nanobanana"],
     ["gemini-2.5-flash-image", "Nano Banana", "nano-banana"],
-    ["gemini-nano-banana-2.1", "Nano Banana 2.1", "banana 2.1"],
+    ["gemini-3-pro-image-preview", "Nano Banana Pro", "banana pro"],
     ["gemini-2.5-flash-image", "Nano Banana", "2.5-flash-image"],
   ])(
     "finds %s by its visible name or API id",
@@ -957,7 +1023,7 @@ describe("ModelsPage", () => {
     );
   });
 
-  it("keeps a free-only deep link while the provider keys load", async () => {
+  it("keeps a free-models link, old or new, while the provider keys load", async () => {
     keyCreated = true;
     // An OpenRouter key makes the free-only filter valid — but it resolves
     // after first render, when apiKeys is still empty.
@@ -976,9 +1042,10 @@ describe("ModelsPage", () => {
 
     renderPage();
 
-    // The toggle hydrates from the URL and stays on once keys resolve...
-    const toggle = await screen.findByRole("switch", { name: /free only/i });
-    await waitFor(() => expect(toggle).toBeChecked());
+    // The price filter hydrates `freeOnly=true`, the old switch's link, as
+    // Free and keeps it once keys resolve...
+    const pricing = await screen.findByRole("combobox", { name: "Pricing" });
+    await waitFor(() => expect(pricing).toHaveTextContent("Free"));
     // ...and the deep link is never stripped while keys were loading.
     expect(routerPush).not.toHaveBeenCalled();
   });

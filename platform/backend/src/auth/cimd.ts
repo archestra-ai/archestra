@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
-import { OAUTH_SCOPES } from "@archestra/shared";
+import { CONNECT_OAUTH_SCOPE, OAUTH_SCOPES } from "@archestra/shared";
 import ipaddr from "ipaddr.js";
-import type { Agent as UndiciAgent } from "undici";
+import { type Agent as UndiciAgent, request as undiciRequest } from "undici";
 import { LRUCacheManager } from "@/cache-manager";
 import logger from "@/logging";
 import OAuthClientModel from "@/models/oauth-client";
@@ -79,7 +79,9 @@ export async function fetchAndValidateCimdDocument(
 
   // Limit response size to 1 MB to prevent memory exhaustion
   const body = await fetchCimdBody({
-    clientIdUrl,
+    url,
+    address: pinned.address,
+    family: pinned.family,
     dispatcher: pinned.dispatcher,
   });
   if (body.length > MAX_CIMD_BODY_SIZE) {
@@ -121,11 +123,16 @@ export async function ensureCimdClientRegistered(
   // scopes against the client's *stored* scopes, so leaving this null would let
   // `ensureOfflineAccessScope` later coalesce it into a partial array that omits
   // `mcp` (causing `invalid_scope`). Honor the scope declared in the CIMD
-  // document; when absent, default to the full supported set — matching the
-  // provider's own null-scopes fallback.
+  // document; when absent, default to every scope a third-party client may
+  // hold. The first-party CLI's connect scope is never included.
+  if (metadata.scope?.split(" ").includes(CONNECT_OAUTH_SCOPE)) {
+    throw new CimdError(
+      "The connect scope is reserved for the archestra program.",
+    );
+  }
   const scopes = metadata.scope
     ? metadata.scope.split(" ").filter(Boolean)
-    : [...OAUTH_SCOPES];
+    : OAUTH_SCOPES.filter((scope) => scope !== CONNECT_OAUTH_SCOPE);
 
   await OAuthClientModel.upsertFromCimd({
     id: crypto.randomUUID(),
@@ -251,28 +258,40 @@ function asOptionalStringArray(value: unknown): string[] | undefined {
 }
 
 /**
- * GET the CIMD document. Redirects are refused, and the dispatcher is closed
- * once the body is read so the pinned socket does not outlive the request.
+ * GET the CIMD document from the address that passed the check: the request
+ * names that address, and the document's host goes in the Host header, which
+ * undici also uses for TLS (SNI and the certificate's name). Redirects are not
+ * followed, and the dispatcher is closed once the body is read so the socket
+ * does not outlive the request.
  */
 async function fetchCimdBody(params: {
-  clientIdUrl: string;
+  url: URL;
+  address: string;
+  family: number;
   dispatcher: UndiciAgent;
 }): Promise<string> {
+  const { url } = params;
+  const scheme = url.protocol === "https:" ? "https://" : "http://";
+  const host = params.family === 6 ? `[${params.address}]` : params.address;
+  const port = url.port ? `:${url.port}` : "";
   try {
-    const response = await fetch(params.clientIdUrl, {
-      headers: { Accept: "application/json" },
-      signal: AbortSignal.timeout(10_000),
-      redirect: "error", // Don't follow redirects (prevents redirect-based SSRF)
-      dispatcher: params.dispatcher,
-    } as RequestInit);
+    const response = await undiciRequest(
+      `${scheme}${host}${port}${url.pathname}${url.search}`,
+      {
+        headers: { Accept: "application/json", Host: url.host },
+        signal: AbortSignal.timeout(10_000),
+        dispatcher: params.dispatcher,
+      },
+    );
 
-    if (!response.ok) {
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      await response.body.dump();
       throw new CimdError(
-        `Failed to fetch CIMD document from ${params.clientIdUrl}: HTTP ${response.status}`,
+        `Failed to fetch CIMD document from ${url.href}: HTTP ${response.statusCode}`,
       );
     }
 
-    return await response.text();
+    return await response.body.text();
   } finally {
     await params.dispatcher.close();
   }

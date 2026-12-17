@@ -48,7 +48,8 @@ describe("role composition", () => {
     });
     await TeamModel.addMember(child.id, user.id);
     expect(await UserModel.getUserPermissions(user.id, org.id)).toEqual({
-      log: ["read"],
+      // log:read implies log:read-metadata.
+      log: ["read", "read-metadata"],
       agent: ["create"],
       team: ["read"],
     });
@@ -73,7 +74,8 @@ describe("role composition", () => {
     expect(await isGlobalAdmin(user.id, org.id)).toBe(true);
     await TeamModel.update(parent.id, { roles: [] });
     expect(await UserModel.getUserPermissions(user.id, org.id)).toEqual({
-      log: ["read"],
+      // log:read implies log:read-metadata.
+      log: ["read", "read-metadata"],
       agent: ["create"],
     });
     await TeamModel.update(parent.id, { roles: [teamRole.role] });
@@ -130,7 +132,7 @@ describe("role composition", () => {
       role: `${reader.role},${editor.role}`,
     });
     expect(await ServiceAccountModel.getPermissions(account)).toEqual({
-      log: ["read"],
+      log: ["read", "read-metadata"],
       agent: ["create"],
     });
     expect(

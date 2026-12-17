@@ -15,7 +15,10 @@ use crate::layout;
 /// Runs `archestra bridge stop`. Nothing to stop is a success.
 pub fn run() -> Result<ExitCode, AutostartError> {
     let home = std::env::home_dir().ok_or(AutostartError::NoHome)?;
-    let config_path = layout::bridge_config_path(&home);
+    // The MCP bridge of the current context. With none: the config file of
+    // before contexts.
+    let config_path = crate::contexts::current_bridge_config(&home)
+        .unwrap_or_else(|| layout::bridge_config_path(&home));
     let stopped = config_path.is_file()
         && super::turn_off(&config_path).map_err(AutostartError::StopRunning)?;
     println!("{}", report(stopped));

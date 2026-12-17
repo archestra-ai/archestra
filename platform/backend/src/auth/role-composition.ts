@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 import type { HookEndpointContext } from "@better-auth/core";
+import { getCurrentDBAdapterAsyncLocalStorage } from "@better-auth/core/context";
 import RoleCompositionModel from "@/models/role-composition";
 
 /**
@@ -17,7 +18,7 @@ export async function withInheritedRoleAuthorization(params: {
   const userId = await params.getUserId();
   if (!userId) return;
   const adapter = ctx.context.adapter;
-  return {
+  const composed = {
     ...adapter,
     findOne: async <T>(
       ...args: Parameters<typeof adapter.findOne>
@@ -41,6 +42,19 @@ export async function withInheritedRoleAuthorization(params: {
       };
     },
   };
+
+  // On HTTP requests Better Auth reads members through the request's adapter
+  // before falling back to the endpoint context used by direct API calls.
+  if (
+    ctx.path === "/organization/invite-member" ||
+    ctx.path === "/organization/cancel-invitation"
+  ) {
+    const scope = (await getCurrentDBAdapterAsyncLocalStorage()).getStore();
+    if (scope && !scope.isTransactionActive && scope.adapter === adapter) {
+      scope.adapter = composed;
+    }
+  }
+  return composed;
 }
 
 // Include organization endpoints that authorize the caller through a member
@@ -52,7 +66,6 @@ const AUTHORIZATION_PATHS = new Set([
   "/organization/invite-member",
   "/organization/remove-member",
   "/organization/cancel-invitation",
-  "/organization/list-invitations",
   "/organization/list-members",
   "/organization/has-permission",
   "/organization/create-role",

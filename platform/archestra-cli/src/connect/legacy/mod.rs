@@ -1,0 +1,106 @@
+//! Setups from before receipts: what the installer scripts of Archestra
+//! wrote for an app before this program kept a receipt of its setups.
+//!
+//! The removal list is built into the program, per app and system: what
+//! the installer of the app wrote, as the Disconnect prompt of Archestra
+//! lists it. [`find`] reads which of those pieces are on this computer and
+//! returns them as undo entries, the same entries a receipt keeps. A
+//! connect takes them over as an earlier setup's, and a disconnect undoes
+//! them with no receipt and no deployment.
+//!
+//! What is read here only decides what to remove and what to show: the
+//! addresses found in the app's files never make the program fetch or run a
+//! plan. Only the origin of an address is kept, never a path, a key or a
+//! credential. The entries hold hashes, names and paths, no value.
+
+pub mod claude_code;
+pub mod codex;
+
+use super::paths::Environment;
+use super::profile::Os;
+use super::receipt;
+use super::undo::UndoEntry;
+
+/// An app's setup from before receipts.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LegacySetup {
+    /// The origins of the deployment it points at, in the order found: of
+    /// the gateway, the LLM proxy, the marketplace, then of the startup
+    /// check. Empty: no address of it can be read any more.
+    pub origins: Vec<String>,
+    /// The removal list: what a disconnect takes out, in the order of a
+    /// receipt (undone backwards).
+    pub entries: Vec<UndoEntry>,
+}
+
+/// The setup from before receipts of an app. Only for an app with no
+/// receipt: a receipt says what this program set up, and that is all a
+/// connect or a disconnect then goes by.
+pub fn find(client_id: &str, env: &Environment) -> Option<LegacySetup> {
+    find_on(Os::CURRENT, client_id, env)
+}
+
+pub(crate) fn find_on(os: Os, client_id: &str, env: &Environment) -> Option<LegacySetup> {
+    if receipt::receipt_path(env.home(), client_id).exists() {
+        return None;
+    }
+    match client_id {
+        claude_code::CLIENT_ID => claude_code::find(os, env),
+        codex::CLIENT_ID => codex::find(os, env),
+        _ => None,
+    }
+}
+
+/// The origin of an address (`https://host:port`), without a user, a
+/// password or a path. `None`: no web address.
+pub(crate) fn origin_of(url: &str) -> Option<String> {
+    let url = reqwest::Url::parse(url.trim()).ok()?;
+    (matches!(url.scheme(), "http" | "https") && url.has_host())
+        .then(|| url.origin().ascii_serialization())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_origin_keeps_no_credential_and_no_path() {
+        assert_eq!(
+            origin_of("https://user:arch_test_value@Archestra.Example.com/skills/marketplace.git")
+                .as_deref(),
+            Some("https://archestra.example.com")
+        );
+        assert_eq!(
+            origin_of("http://127.0.0.1:9000/v1/mcp/gateway").as_deref(),
+            Some("http://127.0.0.1:9000")
+        );
+        assert_eq!(
+            origin_of("https://archestra.example.com:443/").as_deref(),
+            Some("https://archestra.example.com")
+        );
+        assert_eq!(origin_of("git@example.com:repo.git"), None);
+        assert_eq!(origin_of(""), None);
+    }
+
+    #[test]
+    fn an_app_with_a_receipt_has_no_setup_from_before() {
+        let home = tempfile::tempdir().expect("home");
+        let env = Environment::new(home.path());
+        let archestra = home.path().join(".archestra");
+        std::fs::create_dir_all(&archestra).expect("folder");
+        std::fs::write(archestra.join("claude-startup-guard.sh"), "#!/bin/bash\n").expect("guard");
+        assert!(find_on(Os::Unix, "claude-code", &env).is_some());
+        let path = receipt::receipt_path(home.path(), "claude-code");
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("folder");
+        std::fs::write(&path, "{}").expect("receipt");
+        assert_eq!(find_on(Os::Unix, "claude-code", &env), None);
+        // The same for Codex, whose startup check is its own.
+        std::fs::write(archestra.join("codex-startup-guard.sh"), "#!/bin/bash\n").expect("guard");
+        assert!(find_on(Os::Unix, "codex", &env).is_some());
+        let path = receipt::receipt_path(home.path(), "codex");
+        std::fs::write(&path, "{}").expect("receipt");
+        assert_eq!(find_on(Os::Unix, "codex", &env), None);
+        // No removal list is built in for the other apps.
+        assert_eq!(find_on(Os::Unix, "cursor", &env), None);
+    }
+}

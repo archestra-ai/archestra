@@ -130,6 +130,15 @@ const organizationsTable = pgTable("organization", {
   keepMediaInLogs: boolean("keep_media_in_logs").notNull().default(false),
 
   /**
+   * Whether the LLM proxy refuses requests to a model with no price, the ones
+   * it would otherwise charge at the default estimate. Off by default, so an
+   * unpriced model is still served and charged at that estimate.
+   */
+  blockUnpricedModels: boolean("block_unpriced_models")
+    .notNull()
+    .default(false),
+
+  /**
    * @deprecated No longer consulted. Dynamic tool access is now gated solely
    * by the per-agent `access_all_tools` setting. The column is retained (not
    * dropped) to avoid a backwards-incompatible migration and to keep the
@@ -442,6 +451,15 @@ const organizationsTable = pgTable("organization", {
     .default(true),
 
   connectionRuntimeHandoffEnabled: boolean("connection_runtime_handoff_enabled")
+    .notNull()
+    .default(true),
+  /**
+   * BETA, read only where ARCHESTRA_CONNECT_APP_ENABLED is "true": the
+   * Connect page offers the `archestra` app (desktop app, tray icon,
+   * `archestra connect`). False keeps the per-agent bash and PowerShell
+   * installers only.
+   */
+  connectionAppEnabled: boolean("connection_app_enabled")
     .notNull()
     .default(true),
   /** Null uses the shipped handoff suggestion instructions. */

@@ -10,7 +10,7 @@ import {
   isFireworksEndpoint,
   resolveFireworksModel,
 } from "@/services/fireworks-model";
-import type { AzureIdentity } from "@/types";
+import type { AzureIdentity, VertexAiSettings } from "@/types";
 import { isConnectionErrno, isTimeoutErrno } from "@/utils/network-errors";
 import {
   KnowledgeBaseError,
@@ -68,6 +68,8 @@ export async function callEmbedding(params: {
   baseUrl?: string | null;
   /** Azure AI Foundry only: the identity a keyless connection signs in as. */
   azureIdentity?: AzureIdentity | null;
+  /** Gemini on Vertex AI only: the connection's own project, location and identity. */
+  vertexAiSettings?: VertexAiSettings | null;
   dimensions?: number;
   provider: SupportedProvider;
   /**

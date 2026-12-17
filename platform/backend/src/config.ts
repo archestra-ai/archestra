@@ -277,6 +277,9 @@ export const getDatabaseUrl = (): string => {
   return databaseUrl;
 };
 
+/** The port the server listens on when ARCHESTRA_PORT is not set. */
+const DEFAULT_LISTEN_PORT = 3000;
+
 /**
  * The ports the server listens on.
  *
@@ -295,7 +298,7 @@ export function parseListenPorts(env: {
   deprecatedApiPort: string | undefined;
   internalApiBaseUrl: string | undefined;
 }): { port: number; deprecatedPorts: number[] } {
-  const port = parsePort("ARCHESTRA_PORT", env.port) ?? 3000;
+  const port = parsePort("ARCHESTRA_PORT", env.port) ?? DEFAULT_LISTEN_PORT;
   const candidates = [
     parsePort("ARCHESTRA_DEPRECATED_API_PORT", env.deprecatedApiPort),
     portOfUrl(env.internalApiBaseUrl),
@@ -309,6 +312,33 @@ export function parseListenPorts(env: {
     ),
   ];
   return { port, deprecatedPorts };
+}
+
+/**
+ * The prefix of the auth cookie names (`<prefix>.session_token` etc.).
+ *
+ * Browsers scope a cookie to its host and ignore the port. Two servers on one
+ * host that use the same cookie names therefore end each other's sessions:
+ * a sign-in to one replaces the cookie of the other.
+ *
+ * ARCHESTRA_AUTH_COOKIE_PREFIX always wins. Without it, a development run
+ * that listens on a port other than the default one gets a prefix with its
+ * port, so that local stacks side by side never share a cookie name. A
+ * production run keeps the default prefix on every port: a new name would
+ * sign every person out once at the upgrade.
+ * @public — exported for testability
+ */
+export function resolveAuthCookiePrefix(params: {
+  configured: string | undefined;
+  port: number;
+  production: boolean;
+}): string {
+  const configured = params.configured?.trim();
+  if (configured) return configured;
+  if (params.production || params.port === DEFAULT_LISTEN_PORT) {
+    return DEFAULT_AUTH_COOKIE_PREFIX;
+  }
+  return `${DEFAULT_AUTH_COOKIE_PREFIX}_${params.port}`;
 }
 
 function parsePort(name: string, rawValue: string | undefined) {
@@ -2692,6 +2722,13 @@ const config = {
      * dev stack) has no such folder and offers no download.
      */
     downloadDir: process.env.ARCHESTRA_CLI_DIR?.trim() || "/app/archestra-cli",
+    /**
+     * BETA gate for the Connect page's `archestra` app experience (desktop
+     * app, tray icon, `archestra connect`). On, it shows the organization's
+     * switch for it in Settings > Connection. Off, the Connect page offers
+     * only the per-agent bash and PowerShell installers. Off unless "true".
+     */
+    connectAppEnabled: process.env.ARCHESTRA_CONNECT_APP_ENABLED === "true",
   },
   mcpServer: {
     /**
@@ -2954,14 +2991,14 @@ const config = {
       process.env.ARCHESTRA_AUTH_SERVICE_ACCOUNT_BOOTSTRAP,
     ),
     /**
-     * Prefix for auth cookie names (`<prefix>.session_token` etc.). Browsers
-     * scope cookies to the host without the port, so parallel local instances
-     * on different localhost ports clobber each other's sessions unless each
-     * uses a distinct prefix.
+     * Prefix for auth cookie names (`<prefix>.session_token` etc.): see
+     * `resolveAuthCookiePrefix`.
      */
-    cookiePrefix:
-      process.env.ARCHESTRA_AUTH_COOKIE_PREFIX?.trim() ||
-      DEFAULT_AUTH_COOKIE_PREFIX,
+    cookiePrefix: resolveAuthCookiePrefix({
+      configured: process.env.ARCHESTRA_AUTH_COOKIE_PREFIX,
+      port: listenPorts.port,
+      production: isProduction,
+    }),
     disableBasicAuth: process.env.ARCHESTRA_AUTH_DISABLE_BASIC_AUTH === "true",
     disableInvitations:
       process.env.ARCHESTRA_AUTH_DISABLE_INVITATIONS === "true",
@@ -3130,6 +3167,16 @@ const config = {
         // If not set, uses default ADC (Workload Identity, attached service account, etc.)
         credentialsFile:
           process.env.ARCHESTRA_GEMINI_VERTEX_AI_CREDENTIALS_FILE || "",
+        /**
+         * The token a connection that names a workload identity provider
+         * exchanges for Google Cloud credentials: an OIDC token in a file the
+         * platform keeps current, such as a Kubernetes projected service
+         * account token. Set by the deployment, never by a connection, so a
+         * connection cannot send any other file to Google.
+         */
+        workloadIdentityTokenFile:
+          process.env.ARCHESTRA_GEMINI_VERTEX_AI_WORKLOAD_IDENTITY_TOKEN_FILE?.trim() ||
+          "",
       },
     },
     cohere: {
@@ -3495,7 +3542,9 @@ const config = {
    * the built files in `distDir`. In development, `devServerUrl` names the
    * frontend's dev server instead: the browser still talks to this server,
    * which fetches the app's files from the dev server, and the page list
-   * comes from the source folder.
+   * comes from the source folder. `devServerStartCommand` is a shell
+   * command that starts that dev server: with it, the dev server is started
+   * by the first request for a page instead of beside this server.
    */
   frontend: {
     /**
@@ -3511,6 +3560,9 @@ const config = {
         /\/+$/,
         "",
       ) || undefined,
+    devServerStartCommand:
+      process.env.ARCHESTRA_FRONTEND_DEV_SERVER_START_COMMAND?.trim() ||
+      undefined,
     sourceDir: path.resolve(process.cwd(), "../frontend"),
   },
   enterpriseFeatures: {
@@ -4404,6 +4456,14 @@ const config = {
    */
   dreamer: {
     enabled: process.env.ARCHESTRA_DREAMER_ENABLED === "true",
+    /**
+     * The emails of the people who see every insight and proposal, with all
+     * their entries, as if each were shared. Comma separated.
+     */
+    admins: (process.env.ARCHESTRA_DREAMER_ADMIN ?? "")
+      .split(",")
+      .map((email) => email.trim().toLowerCase())
+      .filter(Boolean),
   },
   ngrok: {
     // When set, the backend brings up an ngrok tunnel in-process (via the ngrok

@@ -2,20 +2,34 @@
 //!
 //! ```text
 //! ~/.archestra/bin/archestra               the program
-//! ~/.archestra/mcp-bridge/config.yaml      the config file of the MCP bridge
+//! ~/.archestra/contexts.json               the Archestras this computer knows, and the current one
+//! ~/.archestra/contexts/<id>/mcp-bridge.yaml the config file of the MCP bridge for one context
+//! ~/.archestra/contexts/<id>/icon.ico     the icon of the deployment of one context, for the tray icon
+//! ~/.archestra/contexts/<id>/icon-dark.ico its icon for dark surfaces
+//! ~/.archestra/contexts/<id>/sessions/state.json  the upload of sessions: whether the upload opened once
+//! ~/.archestra/contexts/<id>/sessions/items/<id>.json  one Claude Code session: its files and what Archestra has
+//! ~/.archestra/contexts/<id>/sessions/progress.json  how the upload that runs, or ran last, stands
+//! ~/.archestra/contexts/<id>/sessions/upload.lock  held while an upload runs
+//! ~/.archestra/mcp-bridge/config.yaml      the config file of the MCP bridge from before contexts
 //! ~/.archestra/mcp-bridge/mcp-bridge.log   the log file of the MCP bridge
 //! ~/.archestra/mcp-bridge/mcp-bridge.log.1 the log file before it, put aside when it grew large
 //! ~/.archestra/mcp-bridge/mcp-bridge.lock  held by the MCP bridge in the background
 //! ~/.archestra/mcp-bridge/mcp-bridge.pid   its process id
 //! ~/.archestra/mcp-bridge/stopped         there while `archestra bridge stop` keeps the MCP bridge off
-//! ~/.archestra/config.yaml              what is turned on for this device: `rooms: {enabled: true}`
+//! ~/.archestra/config.yaml              what is turned on for this device: `rooms: {enabled: true}`; the skip list of the session upload
 //! ~/.archestra/url                         the address of the Archestra that the program comes from
 //! ~/.archestra/update-tried                the last program that an update tried, and how many times
 //! ~/.archestra/rooms/state.json            the rooms: the connection, and what each session joined
 //! ~/.archestra/rooms/state.lock            held while the file above is read and written
-//! ~/.archestra/dreamer/state.json          the dreamer: the connection
-//! ~/.archestra/dreamer/sessions/<id>.json  what the dreamer has of one Claude Code session
-//! ~/.archestra/dreamer/mine.lock           held while `archestra dreamer mine` runs
+//! ~/.archestra/connections/<app>.json      the receipt of an app's setup: how to undo it
+//! ~/.archestra/connect/journal/<app>.json  an app's run while it applies (or failed to undo)
+//! ~/.archestra/connect/locks/<app>.lock    held by the run that works on the app
+//! ~/.archestra/connect/locks/<app>.lock.owner  the process id of that run
+//! ~/.archestra/tray/tray.lock              held by the tray icon while it runs
+//! ~/.archestra/tray/tray.pid               its process id
+//! ~/.archestra/tray/tray.address           where it takes links (Windows: the name of its pipe)
+//! ~/.archestra/tray/tray.sock              where it takes links (other systems)
+//! ~/.archestra/tray/tray.log               the log file of the tray icon
 //! ```
 //!
 //! On Windows the home folder is `%USERPROFILE%` and the program is
@@ -36,11 +50,26 @@ pub fn bin_dir(home: &Path) -> PathBuf {
     archestra_dir(home).join("bin")
 }
 
-/// The folder of the MCP bridge: its config file and its log file.
+/// The Archestras this computer knows (the contexts), and the one that
+/// commands use.
+pub fn contexts_path(home: &Path) -> PathBuf {
+    archestra_dir(home).join("contexts.json")
+}
+
+/// The folders of the contexts: one for each, named by its id.
+pub fn contexts_dir(home: &Path) -> PathBuf {
+    archestra_dir(home).join("contexts")
+}
+
+/// The folder of the MCP bridge: its config file and its log file. The
+/// log, lock and pid files stay here for every context: one MCP bridge runs
+/// at a time.
 pub fn bridge_dir(home: &Path) -> PathBuf {
     archestra_dir(home).join("mcp-bridge")
 }
 
+/// The config file of the MCP bridge from before contexts. The context that
+/// took it over keeps it here.
 pub fn bridge_config_path(home: &Path) -> PathBuf {
     bridge_dir(home).join("config.yaml")
 }
@@ -79,10 +108,52 @@ pub fn rooms_dir(home: &Path) -> PathBuf {
     archestra_dir(home).join("rooms")
 }
 
-/// The folder of the dreamer: the connection to Archestra, and what it has
-/// of each session.
-pub fn dreamer_dir(home: &Path) -> PathBuf {
-    archestra_dir(home).join("dreamer")
+/// The receipts of the apps that `archestra connect` set up.
+pub fn connections_dir(home: &Path) -> PathBuf {
+    archestra_dir(home).join("connections")
+}
+
+/// The folder of `archestra connect`'s journal and locks.
+pub fn connect_dir(home: &Path) -> PathBuf {
+    archestra_dir(home).join("connect")
+}
+
+/// The folder of the tray icon: its lock, its process id, where it takes
+/// links, and its log file. `archestra uninstall` removes it.
+pub fn tray_dir(home: &Path) -> PathBuf {
+    archestra_dir(home).join("tray")
+}
+
+/// The tray icon holds a lock on this file while it runs: one for each user.
+pub fn tray_lock_path(home: &Path) -> PathBuf {
+    tray_dir(home).join("tray.lock")
+}
+
+/// The process id of the tray icon that holds the lock.
+pub fn tray_pid_path(home: &Path) -> PathBuf {
+    tray_dir(home).join("tray.pid")
+}
+
+/// Windows: the name of the pipe where the tray icon takes links. The name
+/// has a random part, so only the user who can read this file finds it.
+pub fn tray_address_path(home: &Path) -> PathBuf {
+    tray_dir(home).join("tray.address")
+}
+
+/// Other systems: the socket where the tray icon takes links.
+pub fn tray_socket_path(home: &Path) -> PathBuf {
+    tray_dir(home).join("tray.sock")
+}
+
+/// The log file of the tray icon.
+pub fn tray_log_path(home: &Path) -> PathBuf {
+    tray_dir(home).join("tray.log")
+}
+
+/// The SHA-256 of the program that the tray icon that runs started from,
+/// as it was then: a setup that replaced the program starts it again.
+pub fn tray_program_path(home: &Path) -> PathBuf {
+    tray_dir(home).join("tray.program")
 }
 
 /// The folder of all the files above. Other Archestra tools can keep files
@@ -120,6 +191,22 @@ mod tests {
         assert_eq!(
             bridge_pid_path(home),
             PathBuf::from("/Users/someone/.archestra/mcp-bridge/mcp-bridge.pid")
+        );
+        assert_eq!(
+            contexts_path(home),
+            PathBuf::from("/Users/someone/.archestra/contexts.json")
+        );
+        assert_eq!(
+            contexts_dir(home),
+            PathBuf::from("/Users/someone/.archestra/contexts")
+        );
+        assert_eq!(
+            tray_lock_path(home),
+            PathBuf::from("/Users/someone/.archestra/tray/tray.lock")
+        );
+        assert_eq!(
+            tray_address_path(home),
+            PathBuf::from("/Users/someone/.archestra/tray/tray.address")
         );
     }
 }

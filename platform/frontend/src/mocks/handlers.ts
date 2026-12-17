@@ -487,6 +487,8 @@ export const handlers: HttpHandler[] = [
       custom: 0,
       none: 0,
       organizationDefault: 0,
+      organizationDefaultAt: 0,
+      organizationDefaultNear: 0,
       environmentDefault: 0,
       flaggedCustom: 0,
       spent: 0,
@@ -1013,6 +1015,25 @@ export const handlers: HttpHandler[] = [
   // /connection probes the org's default gateway + the single LLM Proxy
   ...getJson("/api/mcp-gateways/default", makeAgent()),
   ...getJson("/api/llm-proxy", makeAgent()),
+  // What /connection reads about the `archestra` program. This deployment
+  // serves none, so the page keeps today's commands; a spec that shows
+  // `archestra connect` answers with a program and an app's plan.
+  ...getJson("/api/archestra-cli/connect-manifest", {
+    format: 1,
+    deploymentId: null,
+    appName: "Archestra",
+    programVersion: null,
+    programSha256: null,
+    appTargets: [],
+    minProgramVersion: "0.2.0",
+    mcpToolPrefix: "archestra__",
+    resultFields: ["parts", "signIn"],
+    startFields: ["exclude"],
+    setupRefresh: true,
+    platformVersion: "1.6.0",
+    icon: null,
+    apps: [],
+  }),
 
   // The connection approval page an installer opens (/connection with a
   // connectRequest): its request, the skill names it lists, and the setup it

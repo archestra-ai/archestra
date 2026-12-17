@@ -1013,6 +1013,7 @@ class OrganizationModel {
       allowUnauthenticatedLlmProxyRequests:
         org.allowUnauthenticatedLlmProxyRequests,
       keepMediaInLogs: org.keepMediaInLogs,
+      blockUnpricedModels: org.blockUnpricedModels,
       iacManagedLabel: org.iacManagedLabel,
       allowToolAutoAssignment: org.allowToolAutoAssignment,
       agentRuntimeTiers: org.agentRuntimeTiers,
@@ -1045,6 +1046,7 @@ class OrganizationModel {
       connectionLlmProxyEnabled: org.connectionLlmProxyEnabled,
       connectionPluginsEnabled: org.connectionPluginsEnabled,
       connectionRuntimeHandoffEnabled: org.connectionRuntimeHandoffEnabled,
+      connectionAppEnabled: org.connectionAppEnabled,
       connectionRuntimeHandoffInstructions:
         org.connectionRuntimeHandoffInstructions ?? null,
       popularAgentOverrides: org.popularAgentOverrides ?? null,

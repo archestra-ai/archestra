@@ -1,7 +1,12 @@
 import { createPaginatedResponseSchema, RouteId } from "@archestra/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
+import config from "@/config";
 import { dreamerService } from "@/services/dreamer";
+import {
+  getDreamerSettings,
+  putDreamerSettings,
+} from "@/services/dreamer-settings";
 import {
   ApiError,
   constructResponseSchema,
@@ -11,6 +16,8 @@ import {
   DreamerAgentSetupSchema,
   DreamerInsightDetailSchema,
   DreamerInsightSummarySchema,
+  DreamerPeopleSchema,
+  StartDreamerRunBodySchema,
   DreamerLabelTargetParamsSchema,
   DreamerLabelWithTargetSchema,
   DreamerProposalDetailSchema,
@@ -18,11 +25,13 @@ import {
   DreamerRecordSchema,
   DreamerRecordSummarySchema,
   DreamerRunSchema,
+  DreamerSettingsSchema,
   ListDreamerRecordsQuerySchema,
   ListDreamerRunItemsQuerySchema,
   PostDreamerRecordsBodySchema,
   PostDreamerRecordsResponseSchema,
   PutDreamerLabelBodySchema,
+  PutDreamerSettingsBodySchema,
   PutDreamerSetupResponseSchema,
 } from "@/types/dreamer";
 
@@ -129,6 +138,45 @@ const dreamerRoutes: FastifyPluginAsyncZod = async (fastify) => {
       ),
   );
 
+  fastify.get(
+    "/api/dreamer/settings",
+    {
+      schema: {
+        operationId: RouteId.GetDreamerSettings,
+        hide: true,
+        description:
+          "Get the organization's dreamer settings: the models of the Miner and of the run, and the thresholds of the steps.",
+        tags: ["Dreamer"],
+        response: constructResponseSchema(DreamerSettingsSchema),
+      },
+    },
+    async (request, reply) =>
+      reply.send(await getDreamerSettings(request.organizationId)),
+  );
+
+  fastify.put(
+    "/api/dreamer/settings",
+    {
+      schema: {
+        operationId: RouteId.PutDreamerSettings,
+        hide: true,
+        description:
+          "Replace the organization's dreamer settings. The next review of a session and the next run use them.",
+        tags: ["Dreamer"],
+        body: PutDreamerSettingsBodySchema,
+        response: constructResponseSchema(DreamerSettingsSchema),
+      },
+    },
+    async (request, reply) =>
+      reply.send(
+        await putDreamerSettings({
+          organizationId: request.organizationId,
+          userId: request.user.id,
+          body: request.body,
+        }),
+      ),
+  );
+
   fastify.post(
     "/api/dreamer/runs",
     {
@@ -136,13 +184,19 @@ const dreamerRoutes: FastifyPluginAsyncZod = async (fastify) => {
         operationId: RouteId.StartDreamerRun,
         hide: true,
         description:
-          "Start a run over every record of the organization. Refused while another run is queued or running.",
+          "Start a run over the records of each person's newest sessions (with `sessions`), or over all of them. Refused while another run is queued or running.",
         tags: ["Dreamer"],
+        body: StartDreamerRunBodySchema,
         response: constructResponseSchema(DreamerRunSchema),
       },
     },
     async (request, reply) =>
-      reply.send(await dreamerService.startRun({ caller: callerOf(request) })),
+      reply.send(
+        await dreamerService.startRun({
+          caller: callerOf(request),
+          sessions: request.body?.sessions,
+        }),
+      ),
   );
 
   fastify.delete(
@@ -200,6 +254,24 @@ const dreamerRoutes: FastifyPluginAsyncZod = async (fastify) => {
           caller: callerOf(request),
           id: request.params.id,
         }),
+      ),
+  );
+
+  fastify.get(
+    "/api/dreamer/people",
+    {
+      schema: {
+        operationId: RouteId.GetDreamerPeople,
+        hide: true,
+        description:
+          "Whether the caller is a dreamer admin, and the people with records, for the owner filter.",
+        tags: ["Dreamer"],
+        response: constructResponseSchema(DreamerPeopleSchema),
+      },
+    },
+    async (request, reply) =>
+      reply.send(
+        await dreamerService.listPeople({ caller: callerOf(request) }),
       ),
   );
 
@@ -341,6 +413,13 @@ export default dreamerRoutes;
 
 const IdParamsSchema = z.object({ id: z.string().uuid() });
 
-function callerOf(request: { user: { id: string }; organizationId: string }) {
-  return { userId: request.user.id, organizationId: request.organizationId };
+function callerOf(request: {
+  user: { id: string; email: string };
+  organizationId: string;
+}) {
+  return {
+    userId: request.user.id,
+    organizationId: request.organizationId,
+    admin: config.dreamer.admins.includes(request.user.email.toLowerCase()),
+  };
 }

@@ -161,6 +161,12 @@ describe("OAuth Server - Well-Known Endpoints", () => {
       expect(body.registration_endpoint).toBe(
         "http://localhost:9000/api/auth/oauth2/register",
       );
+      // A client that signs out revokes its tokens here; a public client
+      // (an MCP client on a person's computer) has no secret to send.
+      expect(body.revocation_endpoint).toBe(
+        "http://localhost:9000/api/auth/oauth2/revoke",
+      );
+      expect(body.revocation_endpoint_auth_methods_supported).toContain("none");
       expect(body.jwks_uri).toBe("http://localhost:9000/api/auth/jwks");
       expect(body.response_types_supported).toEqual(["code"]);
       expect(body.grant_types_supported).toEqual([

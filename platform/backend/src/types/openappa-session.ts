@@ -2,6 +2,11 @@
 export type OpenAppaSession = {
   organization_id: string;
   caller_id?: string;
+  /**
+   * The agent, MCP gateway or LLM proxy the request came through. The runtime
+   * files the consults a dispatch makes under it; no decision reads it.
+   */
+  agent_id?: string;
   session_id: string;
   parent_id?: string;
   /**

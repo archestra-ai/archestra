@@ -9,11 +9,7 @@ import {
 import { KeyRound } from "lucide-react";
 import { useMemo } from "react";
 import { Button } from "@/components/ui/button";
-import {
-  InlineNotice,
-  InlineNoticeBody,
-  InlineNoticeText,
-} from "@/components/ui/inline-notice";
+import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { useBulkAssignTools } from "@/lib/agent-tools.query";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useProfileToolsWithIds } from "@/lib/chat/chat.query";
@@ -85,34 +81,35 @@ function ChannelToolsBanner({
 
   const assignable = canAssign && toolIds.length === missing.length;
   return (
-    <InlineNotice>
+    <InlineNotice
+      action={
+        assignable && (
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            className="bg-background"
+            disabled={assign.isPending}
+            onClick={() =>
+              assign.mutate({
+                assignments: toolIds.map((toolId) => ({ agentId, toolId })),
+              })
+            }
+          >
+            {assign.isPending ? "Assigning…" : "Assign"}
+          </Button>
+        )
+      }
+    >
       <KeyRound />
-      <InlineNoticeBody>
-        <span className="font-medium">
-          {missing.length === 1
-            ? `${missing[0].title} isn't assigned`
-            : "Channel tools aren't assigned"}
-        </span>
-        <InlineNoticeText>
-          {`It only answers when someone mentions it, and can't ${missing.map((tool) => tool.verb).join(" or ")} in its channels on its own.`}
-        </InlineNoticeText>
-      </InlineNoticeBody>
-      {assignable && (
-        <Button
-          type="button"
-          size="xs"
-          variant="outline"
-          className="ml-auto shrink-0 bg-background"
-          disabled={assign.isPending}
-          onClick={() =>
-            assign.mutate({
-              assignments: toolIds.map((toolId) => ({ agentId, toolId })),
-            })
-          }
-        >
-          {assign.isPending ? "Assigning…" : "Assign"}
-        </Button>
-      )}
+      <span className="font-medium">
+        {missing.length === 1
+          ? `${missing[0].title} isn't assigned`
+          : "Channel tools aren't assigned"}
+      </span>
+      <InlineNoticeText>
+        {`It only answers when someone mentions it, and can't ${missing.map((tool) => tool.verb).join(" or ")} in its channels on its own.`}
+      </InlineNoticeText>
     </InlineNotice>
   );
 }

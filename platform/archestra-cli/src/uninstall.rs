@@ -1,13 +1,22 @@
 //! `archestra uninstall`: removes Archestra from this computer.
 //!
-//! 1. Stops `archestra` in the background, with the MCP bridge, and removes
-//!    it from the start at login. If that fails, nothing is removed.
-//! 2. Asks Archestra to remove the device of this computer, so that the
-//!    Device tab does not show it any more. If Archestra does not answer,
-//!    the uninstall goes on and says how to remove the device by hand.
-//! 3. Deletes the folder of the MCP bridge (its config file with the device
-//!    key, and its log files), then the program in `~/.archestra/bin/`.
-//! 4. Takes the program off the `PATH` of the user ([`crate::shell_path`]).
+//! 1. Disconnects the apps that `archestra connect` set up, and those the
+//!    installer of an earlier version set up: with no program left, nothing
+//!    could take their setups out. As `archestra disconnect` does, each app
+//!    is signed out of the MCP gateway first. If an app stays connected,
+//!    nothing else is removed.
+//! 2. Closes the tray icon, and removes it from the start at login with its
+//!    folder (`~/.archestra/tray`). Then stops `archestra` in the
+//!    background, with the MCP bridge, and removes it from the start at
+//!    login. If one of them fails, nothing else is removed.
+//! 3. Asks each Archestra this computer is linked to (each linked context) to
+//!    remove the device of this computer, so that its Device tab does not
+//!    show it any more. If an Archestra does not answer, the uninstall goes
+//!    on and says how to remove the device by hand.
+//! 4. Deletes the folder of the MCP bridge (its config file with the device
+//!    key, and its log files), the contexts and their folders, then the
+//!    program in `~/.archestra/bin/`.
+//! 5. Takes the program off the `PATH` of the user ([`crate::shell_path`]).
 //!
 //! `~/.archestra` itself is removed only when it is empty: other Archestra
 //! tools can keep files there. There is no `archestra uninstall bridge`: the
@@ -18,14 +27,27 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use crate::bridge::autostart::{self, AutostartError, Removal};
-use crate::bridge::remove::{self, DeviceRemoval};
+use crate::bridge::remove::DeviceRemoval;
+use crate::connect::apps::APPS;
+use crate::connect::commands::{self, Host, ThisComputer};
+use crate::connect::legacy;
+use crate::connect::terminal::{StdProgress, StdTerminal};
+use crate::connect::{Environment, Options, SystemRunner};
+use crate::contexts::{self, Unlinked};
+use crate::tray::TrayRemoval;
 use crate::{layout, shell_path};
 
 #[derive(Debug, thiserror::Error)]
 pub enum UninstallError {
     #[error("cannot find the home folder")]
     NoHome,
-    #[error("{0}\nNothing was removed.")]
+    #[error(
+        "An app is still connected to Archestra (see above), and only this program can disconnect it.\nNothing else was removed. Run `archestra uninstall` again after that is solved."
+    )]
+    Apps,
+    #[error("the tray icon could not be closed: {0}\nNothing else was removed.")]
+    Tray(#[source] io::Error),
+    #[error("{0}\nNothing else was removed.")]
     Bridge(#[from] AutostartError),
     #[error("cannot start the runtime: {0}")]
     Runtime(#[source] io::Error),
@@ -40,15 +62,24 @@ pub enum UninstallError {
 /// Runs `archestra uninstall`. Nothing to remove is a success.
 pub fn run() -> Result<ExitCode, UninstallError> {
     let home = std::env::home_dir().ok_or(UninstallError::NoHome)?;
+    if !disconnect_apps(&home) {
+        return Err(UninstallError::Apps);
+    }
+    // Before the MCP bridge: the tray icon would show it stopped, and on
+    // Windows its program file could not be deleted while it runs.
+    let tray = crate::tray::remove(&home).map_err(UninstallError::Tray)?;
     let bridge = autostart::remove()?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(UninstallError::Runtime)?;
-    let device = runtime
-        .block_on(remove::forget_device(&home))
+    // Before the folders go: the report names only what was in them.
+    let bridge_files = bridge_files(&home);
+    let context_files = context_files(&home);
+    let unlinked = runtime
+        .block_on(contexts::unlink_all(&home))
         .map_err(|source| UninstallError::BridgeFiles {
-            path: layout::bridge_dir(&home),
+            path: layout::archestra_dir(&home),
             source,
         })?;
     // The rooms, where a `rooms connect` put them on this device: what it
@@ -68,8 +99,121 @@ pub fn run() -> Result<ExitCode, UninstallError> {
         source,
     })?;
     let off_the_path = shell_path::remove(&home).map_err(UninstallError::ShellPath)?;
-    println!("{}", report(&home, bridge, &device, program, off_the_path));
+    // Links are a convenience: an entry that stays is only a debug line.
+    let link_type = crate::links::register::unregister(&home)
+        .inspect_err(|error| tracing::debug!(%error, "the archestra:// link type stays"))
+        .unwrap_or(false);
+    // The same for the entry among the apps of the system.
+    let launcher = crate::tray::remove_launcher(&home)
+        .inspect_err(|error| tracing::debug!(%error, "the entry among the apps stays"))
+        .unwrap_or(false);
+    println!(
+        "{}",
+        report(
+            &home,
+            tray,
+            bridge,
+            &unlinked,
+            Deleted {
+                bridge: bridge_files,
+                contexts: context_files,
+                link_type,
+                launcher,
+            },
+            program,
+            off_the_path
+        )
+    );
     Ok(ExitCode::SUCCESS)
+}
+
+/// Disconnects every app that `archestra connect` or the installer of an
+/// earlier version set up. `false`: an app is still connected. With no
+/// connected app it says nothing.
+fn disconnect_apps(home: &Path) -> bool {
+    let env = Environment::of_this_process(home);
+    let connected = std::fs::read_dir(layout::connections_dir(home))
+        .map(|entries| entries.flatten().next().is_some())
+        .unwrap_or(false)
+        || APPS.iter().any(|app| legacy::find(app.id, &env).is_some());
+    if !connected {
+        return true;
+    }
+    let mut host = Host {
+        env: &env,
+        runner: &SystemRunner,
+        progress: &StdProgress,
+        terminal: &mut StdTerminal,
+        system: &ThisComputer,
+        options: Options::default(),
+    };
+    let all_out = commands::disconnect_all(&mut host);
+    println!();
+    all_out
+}
+
+/// What the folder of the MCP bridge holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct BridgeFiles {
+    /// The config file with the device key.
+    config: bool,
+    /// The log file, or one put aside.
+    logs: bool,
+}
+
+/// The files in the folder of the MCP bridge. `None`: there is no folder.
+fn bridge_files(home: &Path) -> Option<BridgeFiles> {
+    let folder = layout::bridge_dir(home);
+    if let Err(error) = std::fs::symlink_metadata(&folder)
+        && error.kind() == io::ErrorKind::NotFound
+    {
+        return None;
+    }
+    let log = layout::bridge_log_path(home);
+    let log_name = log
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
+    let logs = std::fs::read_dir(&folder).is_ok_and(|entries| {
+        entries.flatten().any(|entry| {
+            entry.file_name().to_str().is_some_and(|name| {
+                name == log_name
+                    || name
+                        .strip_prefix(log_name)
+                        .is_some_and(|rest| rest.starts_with('.'))
+            })
+        })
+    });
+    Some(BridgeFiles {
+        config: layout::bridge_config_path(home).exists(),
+        logs,
+    })
+}
+
+/// What the contexts left: `contexts.json`, and the folder with the config
+/// files of their MCP bridges.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct ContextFiles {
+    file: bool,
+    folder: bool,
+}
+
+fn context_files(home: &Path) -> ContextFiles {
+    ContextFiles {
+        file: layout::contexts_path(home).exists(),
+        folder: layout::contexts_dir(home).exists(),
+    }
+}
+
+/// The files that the uninstall deleted, for the report.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Deleted {
+    bridge: Option<BridgeFiles>,
+    contexts: ContextFiles,
+    /// The entry that opens `archestra://` links with the program.
+    link_type: bool,
+    /// The entry of Archestra among the apps of the system.
+    launcher: bool,
 }
 
 /// What happened to the program in `~/.archestra/bin/`.
@@ -155,12 +299,25 @@ fn delete_after_exit(home: &Path, program: &Path, folders: &[PathBuf]) -> io::Re
 /// What the terminal shows after the uninstall.
 fn report(
     home: &Path,
+    tray: TrayRemoval,
     bridge: Removal,
-    device: &DeviceRemoval,
+    unlinked: &[Unlinked],
+    deleted: Deleted,
     program: ProgramRemoval,
     off_the_path: bool,
 ) -> String {
     let mut lines = vec!["Removed Archestra from this device.".to_owned()];
+    // No line where there was no tray icon (no tray icon on this system).
+    match (tray.stopped, tray.login_removed) {
+        (true, true) => {
+            lines.push("- Closed the tray icon and took it out of the start at login.".to_owned());
+        }
+        (true, false) => lines.push("- Closed the tray icon.".to_owned()),
+        (false, true) => {
+            lines.push("- Took the tray icon out of the start at login.".to_owned());
+        }
+        (false, false) => {}
+    }
     lines.push(
         match (bridge.stopped, bridge.autostart_removed) {
             (true, true) => "- Stopped the MCP bridge and turned its auto-start off.",
@@ -170,26 +327,50 @@ fn report(
         }
         .to_owned(),
     );
-    lines.push(match device {
-        DeviceRemoval::Removed => "- Archestra unlinked this device.".to_owned(),
-        DeviceRemoval::NotSignedIn => "- This device was not linked to Archestra.".to_owned(),
-        DeviceRemoval::Failed { base_url, reason } => {
-            let devices_page = match base_url {
-                Some(base_url) => format!("{base_url}/account/devices"),
-                None => "the Device tab of Personal Settings in Archestra".to_owned(),
-            };
-            format!(
-                "- Archestra did not unlink this device ({reason}).\n  \
-                 Unlink it by hand: {devices_page}"
-            )
-        }
-    });
+    if unlinked.is_empty() {
+        lines.push("- This device was not linked to Archestra.".to_owned());
+    }
+    for Unlinked { shown, removal } in unlinked {
+        lines.push(match removal {
+            DeviceRemoval::Removed | DeviceRemoval::NotSignedIn => {
+                format!("- Archestra `{shown}` unlinked this device.")
+            }
+            DeviceRemoval::Failed { base_url, reason } => {
+                let devices_page = match base_url {
+                    Some(base_url) => format!("{base_url}/account/devices"),
+                    None => "the Device tab of Personal Settings in Archestra".to_owned(),
+                };
+                format!(
+                    "- Archestra `{shown}` did not unlink this device ({reason}).\n  \
+                     Unlink it by hand: {devices_page}"
+                )
+            }
+        });
+    }
     let bridge_dir = layout::bridge_dir(home);
     let program_path = layout::program_path(home);
-    lines.push(format!(
-        "- Deleted {} (the config file with the device key, and the log files).",
-        bridge_dir.display()
-    ));
+    // A folder that was not there has no line: nothing was deleted.
+    if let Some(files) = deleted.bridge {
+        let held = match (files.config, files.logs) {
+            (true, true) => " (the config file with the device key, and the log files)",
+            (true, false) => " (the config file with the device key)",
+            (false, true) => " (the log files)",
+            (false, false) => "",
+        };
+        lines.push(format!("- Deleted {}{held}.", bridge_dir.display()));
+    }
+    if deleted.contexts.folder {
+        lines.push(format!(
+            "- Deleted {} (the config files with the device keys).",
+            layout::contexts_dir(home).display()
+        ));
+    }
+    if deleted.contexts.file {
+        lines.push(format!(
+            "- Deleted {}.",
+            layout::contexts_path(home).display()
+        ));
+    }
     lines.push(match program {
         ProgramRemoval::Removed => format!("- Deleted the program {}.", program_path.display()),
         ProgramRemoval::NotThere => {
@@ -201,6 +382,15 @@ fn report(
             program_path.display()
         ),
     });
+    if deleted.link_type {
+        lines.push("- Removed the entry that opens archestra:// links.".to_owned());
+    }
+    if deleted.launcher {
+        lines.push(format!(
+            "- Removed Archestra from {}.",
+            crate::tray::APPS_PLACE
+        ));
+    }
     if off_the_path {
         lines.push("- Took the `archestra` command off your PATH.".to_owned());
     }
@@ -212,6 +402,11 @@ mod tests {
     use std::fs;
 
     use super::*;
+
+    const NO_TRAY: TrayRemoval = TrayRemoval {
+        stopped: false,
+        login_removed: false,
+    };
 
     fn write(path: &Path) {
         fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
@@ -262,18 +457,67 @@ mod tests {
         };
         let report_text = report(
             home,
+            TrayRemoval {
+                stopped: true,
+                login_removed: true,
+            },
             stopped,
-            &DeviceRemoval::Removed,
+            &[
+                Unlinked {
+                    shown: "acme.example.com".to_owned(),
+                    removal: DeviceRemoval::Removed,
+                },
+                Unlinked {
+                    shown: "staging".to_owned(),
+                    removal: DeviceRemoval::Removed,
+                },
+            ],
+            Deleted {
+                bridge: Some(BridgeFiles {
+                    config: true,
+                    logs: true,
+                }),
+                contexts: ContextFiles {
+                    file: true,
+                    folder: true,
+                },
+                link_type: true,
+                launcher: true,
+            },
             ProgramRemoval::Removed,
             true,
         );
-        assert!(report_text.ends_with("- Took the `archestra` command off your PATH."));
-        assert!(report_text.starts_with("Removed Archestra from this device.\n"));
-        assert!(report_text.contains("Stopped the MCP bridge and turned its auto-start off."));
-        assert!(report_text.contains("Archestra unlinked this device."));
+        assert!(report_text.ends_with(&format!(
+            "- Removed the entry that opens archestra:// links.\n\
+             - Removed Archestra from {}.\n\
+             - Took the `archestra` command off your PATH.",
+            crate::tray::APPS_PLACE
+        )));
+        assert!(report_text.starts_with(
+            "Removed Archestra from this device.\n\
+             - Closed the tray icon and took it out of the start at login.\n\
+             - Stopped the MCP bridge and turned its auto-start off.\n"
+        ));
+        // One line for each Archestra.
+        assert!(report_text.contains(
+            "- Archestra `acme.example.com` unlinked this device.\n\
+             - Archestra `staging` unlinked this device.\n"
+        ));
+        assert!(report_text.contains(&format!(
+            "- Deleted {} (the config files with the device keys).",
+            layout::contexts_dir(home).display()
+        )));
+        assert!(report_text.contains(&format!(
+            "- Deleted {}.",
+            layout::contexts_path(home).display()
+        )));
         assert!(report_text.contains(&format!(
             "Deleted the program {}.",
             layout::program_path(home).display()
+        )));
+        assert!(report_text.contains(&format!(
+            "- Deleted {} (the config file with the device key, and the log files).",
+            layout::bridge_dir(home).display()
         )));
 
         let nothing = Removal {
@@ -282,19 +526,123 @@ mod tests {
         };
         let report_text = report(
             home,
+            NO_TRAY,
             nothing,
-            &DeviceRemoval::Failed {
-                base_url: Some("https://archestra.example.com".to_owned()),
-                reason: "Archestra answered with HTTP status 503".to_owned(),
+            &[Unlinked {
+                shown: "archestra.example.com".to_owned(),
+                removal: DeviceRemoval::Failed {
+                    base_url: Some("https://archestra.example.com".to_owned()),
+                    reason: "Archestra answered with HTTP status 503".to_owned(),
+                },
+            }],
+            Deleted {
+                bridge: None,
+                contexts: ContextFiles::default(),
+                link_type: false,
+                launcher: false,
             },
             ProgramRemoval::NotThere,
             false,
         );
         assert!(!report_text.contains("off your PATH"));
+        assert!(!report_text.contains("archestra://"));
         assert!(report_text.contains("The MCP bridge did not run, and its auto-start was off."));
         assert!(report_text.contains(
-            "Archestra did not unlink this device (Archestra answered with HTTP status 503).\n  \
+            "Archestra `archestra.example.com` did not unlink this device (Archestra answered with HTTP status 503).\n  \
              Unlink it by hand: https://archestra.example.com/account/devices"
         ));
+        // No folder of the MCP bridge, no context and no tray icon: no line
+        // about them.
+        assert!(!report_text.contains("mcp-bridge"), "{report_text}");
+        assert!(!report_text.contains("tray icon"), "{report_text}");
+        assert!(!report_text.contains("contexts"), "{report_text}");
+
+        // Linked nowhere.
+        let report_text = report(
+            home,
+            NO_TRAY,
+            nothing,
+            &[],
+            Deleted {
+                bridge: None,
+                contexts: ContextFiles::default(),
+                link_type: false,
+                launcher: false,
+            },
+            ProgramRemoval::NotThere,
+            false,
+        );
+        assert!(report_text.contains("- This device was not linked to Archestra."));
+    }
+
+    #[test]
+    fn the_bridge_line_names_only_what_the_folder_held() {
+        let home = tempfile::tempdir().expect("temp home");
+        assert_eq!(bridge_files(home.path()), None);
+
+        // A folder with only the files of a running bridge.
+        let folder = layout::bridge_dir(home.path());
+        write(&layout::bridge_lock_path(home.path()));
+        assert_eq!(
+            bridge_files(home.path()),
+            Some(BridgeFiles {
+                config: false,
+                logs: false
+            })
+        );
+        // A log file put aside counts as a log file.
+        write(&folder.join("mcp-bridge.log.1"));
+        assert_eq!(
+            bridge_files(home.path()),
+            Some(BridgeFiles {
+                config: false,
+                logs: true
+            })
+        );
+        write(&layout::bridge_config_path(home.path()));
+        assert_eq!(
+            bridge_files(home.path()),
+            Some(BridgeFiles {
+                config: true,
+                logs: true
+            })
+        );
+
+        let line = |files: BridgeFiles| {
+            let removal = Removal {
+                stopped: false,
+                autostart_removed: false,
+            };
+            report(
+                home.path(),
+                NO_TRAY,
+                removal,
+                &[],
+                Deleted {
+                    bridge: Some(files),
+                    contexts: ContextFiles::default(),
+                    link_type: false,
+                    launcher: false,
+                },
+                ProgramRemoval::Removed,
+                false,
+            )
+            .lines()
+            .find(|line| line.contains("mcp-bridge"))
+            .expect("the line")
+            .to_owned()
+        };
+        let shown = folder.display();
+        for (config, logs, expected) in [
+            (
+                true,
+                false,
+                format!("- Deleted {shown} (the config file with the device key)."),
+            ),
+            (false, true, format!("- Deleted {shown} (the log files).")),
+            (false, false, format!("- Deleted {shown}.")),
+        ] {
+            assert_eq!(line(BridgeFiles { config, logs }), expected);
+        }
     }
 }

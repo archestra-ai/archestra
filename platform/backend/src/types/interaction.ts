@@ -1228,6 +1228,21 @@ export const SessionSummarySchema = z.object({
     .describe(
       "Name of the knowledge-base connector a knowledge:* session ran for, when exactly one connector owns it.",
     ),
+  toolCalls: z
+    .object({
+      total: z
+        .number()
+        .describe(
+          "Every tool call: the three outcomes below, plus calls logged before outcomes were recorded.",
+        ),
+      succeeded: z.number(),
+      failed: z.number().describe("Calls that ran and returned an error."),
+      blocked: z.number().describe("Calls guardrails stopped before they ran."),
+    })
+    .optional()
+    .describe(
+      "Tool call outcomes of the session, or of the run when runId is set. Present only when the request filters by sessionId, runId or sessionOrRunId. Recorded with Metadata only log content too.",
+    ),
 });
 
 export type SessionSummary = z.infer<typeof SessionSummarySchema>;

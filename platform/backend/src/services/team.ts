@@ -60,31 +60,38 @@ export async function listTeams(
     labels?: Record<string, string[]>;
     /** Only the caller's teams, even for a team manager. */
     mine?: boolean;
+    /** Only the teams the caller has edit access to, member or not. */
+    managed?: boolean;
     includeRelations?: boolean;
     includeMembers?: boolean;
   },
 ) {
-  const { userId, organizationId, mine, ...page } = params;
+  const { userId, organizationId, mine, managed, ...page } = params;
   const { limit, offset } = page;
+  const subjects = async () =>
+    (
+      await ResourcePermissionSubjectModel.resolvePrincipal({
+        userId,
+        organizationId,
+      })
+    ).subjects;
   // Anyone passing ?mine only sees teams they belong to.
   const result = mine
     ? await TeamModel.getUserTeamsPaginated({ userId, ...page })
-    : await TeamModel.findByOrganizationPaginated({
-        organizationId,
-        ...page,
-        // Organization-level team managers see all teams in the organization.
-        readableBy: (await isOrgTeamManager(params))
-          ? undefined
-          : {
-              userId,
-              subjects: (
-                await ResourcePermissionSubjectModel.resolvePrincipal({
-                  userId,
-                  organizationId,
-                })
-              ).subjects,
-            },
-      });
+    : managed
+      ? await TeamModel.findByOrganizationPaginated({
+          organizationId,
+          ...page,
+          managedBy: { subjects: await subjects() },
+        })
+      : await TeamModel.findByOrganizationPaginated({
+          organizationId,
+          ...page,
+          // Organization-level team managers see all teams in the organization.
+          readableBy: (await isOrgTeamManager(params))
+            ? undefined
+            : { userId, subjects: await subjects() },
+        });
   return {
     data: result.data,
     pagination: calculatePaginationMeta(result.total, { limit, offset }),

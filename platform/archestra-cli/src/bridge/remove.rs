@@ -32,7 +32,7 @@ pub enum DeviceRemoval {
 /// A failure of that call does not stop the uninstall: the user can remove
 /// the device on the Device tab.
 pub async fn forget_device(home: &Path) -> io::Result<DeviceRemoval> {
-    let device = remove_device(home).await;
+    let device = unlink(&layout::bridge_config_path(home)).await;
     match std::fs::remove_dir_all(layout::bridge_dir(home)) {
         Ok(()) => {}
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -41,8 +41,10 @@ pub async fn forget_device(home: &Path) -> io::Result<DeviceRemoval> {
     Ok(device)
 }
 
-async fn remove_device(home: &Path) -> DeviceRemoval {
-    let config = match Config::load(&layout::bridge_config_path(home)) {
+/// Asks Archestra to remove the device whose key is in the config file
+/// `config_path`. The file stays: the caller deletes it.
+pub async fn unlink(config_path: &Path) -> DeviceRemoval {
+    let config = match Config::load(config_path) {
         Ok(Some(config)) => config,
         Ok(None) => return DeviceRemoval::NotSignedIn,
         Err(error) => {

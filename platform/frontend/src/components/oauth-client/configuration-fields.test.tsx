@@ -288,4 +288,20 @@ describe("OAuth provider access", () => {
       allowedGatewayIds: ["gateway-1"],
     });
   });
+
+  it("is ready for LLM Proxy access through model pools alone", () => {
+    const values: OAuthClientFormValues = {
+      name: "Pool-only client",
+      grantType: "client_credentials",
+      scopes: ["llm:proxy"],
+      includeFutureProviders: false,
+      providerApiKeys: [],
+      modelPoolIds: [],
+      redirectUrisText: "",
+    };
+
+    expect(oauthClientFormReady(values)).toBe(false);
+    values.modelPoolIds = ["pool-1"];
+    expect(oauthClientFormReady(values)).toBe(true);
+  });
 });

@@ -136,6 +136,7 @@ export function EditFileDialog({
         <ResourceAccessSection
           resource="knowledgeFile"
           id={file.id}
+          labels={file.labels}
           registerSave={registerPermissionsSave}
           onDirtyChange={setPermissionsDirty}
         />

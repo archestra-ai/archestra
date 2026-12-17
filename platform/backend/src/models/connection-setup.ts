@@ -1,7 +1,21 @@
 import { createHash, randomBytes } from "node:crypto";
-import { and, eq, gt, inArray, isNotNull, isNull, sql } from "drizzle-orm";
+import {
+  and,
+  desc,
+  eq,
+  gt,
+  inArray,
+  isNotNull,
+  isNull,
+  sql,
+} from "drizzle-orm";
 import db, { schema, type Transaction, withDbTransaction } from "@/database";
-import type { ConnectionSetup, InsertConnectionSetup } from "@/types";
+import {
+  type ConnectionSetup,
+  type ConnectionSetupResult,
+  ConnectionSetupResultSchema,
+  type InsertConnectionSetup,
+} from "@/types";
 
 /**
  * Setup tokens are connection-setup specific; deliberately distinct from
@@ -119,9 +133,11 @@ class ConnectionSetupModel {
     expiresAt: Date;
     /** Machine the installer reported; null for installers that predate it. */
     deviceName?: string;
+    /** A batch approval binds every app's setup in one transaction. */
+    tx?: Transaction;
   }): Promise<boolean> {
     const table = schema.connectionSetupsTable;
-    const [row] = await db
+    const [row] = await (params.tx ?? db)
       .update(table)
       .set({
         tokenHash: params.tokenHash,
@@ -247,6 +263,343 @@ class ConnectionSetupModel {
       .where(eq(schema.connectionSetupsTable.skillShareLinkId, id))
       .limit(1);
     return row ?? null;
+  }
+
+  /**
+   * The bound setups among these ticket hashes whose ticket has not expired,
+   * for the poll's recovery after a lost cache entry.
+   */
+  static async findBoundByTokenHashes(
+    tokenHashes: string[],
+  ): Promise<Array<Pick<ConnectionSetup, "tokenHash" | "expiresAt">>> {
+    if (tokenHashes.length === 0) return [];
+    const table = schema.connectionSetupsTable;
+    return db
+      .select({ tokenHash: table.tokenHash, expiresAt: table.expiresAt })
+      .from(table)
+      .where(
+        and(
+          inArray(table.tokenHash, tokenHashes),
+          gt(table.expiresAt, sql`now()`),
+        ),
+      );
+  }
+
+  /** The unexpired setup rows bound to any of these ticket hashes. */
+  static async findBoundRowsByTokenHashes(
+    tokenHashes: string[],
+  ): Promise<ConnectionSetup[]> {
+    if (tokenHashes.length === 0) return [];
+    const table = schema.connectionSetupsTable;
+    const rows = await db
+      .select()
+      .from(table)
+      .where(
+        and(
+          inArray(table.tokenHash, tokenHashes),
+          gt(table.expiresAt, sql`now()`),
+        ),
+      );
+    return rows as ConnectionSetup[];
+  }
+
+  /** Link an unredeemed setup to a CLI grant exactly once. */
+  static async attachOAuthGrant(params: {
+    id: string;
+    grantId: string;
+    tx: Transaction;
+  }): Promise<ConnectionSetup | null> {
+    const table = schema.connectionSetupsTable;
+    const [row] = await params.tx
+      .update(table)
+      .set({ oauthGrantId: params.grantId })
+      .where(
+        and(
+          eq(table.id, params.id),
+          isNull(table.oauthGrantId),
+          isNull(table.consumedAt),
+          isNull(table.revokedAt),
+          gt(table.expiresAt, sql`now()`),
+        ),
+      )
+      .returning();
+    return (row as ConnectionSetup | undefined) ?? null;
+  }
+
+  /**
+   * A setup the server built for a CLI grant's own connect: it belongs to
+   * the grant and counts as redeemed on `deviceName` at once, as a setup
+   * whose approval the program redeemed does. Only a fresh setup: never
+   * one with a grant, redeemed, revoked or expired.
+   */
+  static async adoptForGrant(params: {
+    id: string;
+    grantId: string;
+    deviceName: string | null;
+  }): Promise<ConnectionSetup | null> {
+    const table = schema.connectionSetupsTable;
+    const [row] = await db
+      .update(table)
+      .set({
+        oauthGrantId: params.grantId,
+        consumedAt: new Date(),
+        deviceName: params.deviceName,
+      })
+      .where(
+        and(
+          eq(table.id, params.id),
+          isNull(table.oauthGrantId),
+          isNull(table.consumedAt),
+          isNull(table.revokedAt),
+          gt(table.expiresAt, sql`now()`),
+        ),
+      )
+      .returning();
+    return (row as ConnectionSetup | undefined) ?? null;
+  }
+
+  static async findByIdAndGrantId(params: {
+    id: string;
+    grantId: string;
+    tx?: Transaction;
+  }): Promise<ConnectionSetup | null> {
+    const table = schema.connectionSetupsTable;
+    const [row] = await (params.tx ?? db)
+      .select()
+      .from(table)
+      .where(
+        and(eq(table.id, params.id), eq(table.oauthGrantId, params.grantId)),
+      )
+      .limit(1);
+    return (row as ConnectionSetup | undefined) ?? null;
+  }
+
+  static async findByGrantId(
+    grantId: string,
+    tx?: Transaction,
+  ): Promise<ConnectionSetup[]> {
+    const rows = await (tx ?? db)
+      .select()
+      .from(schema.connectionSetupsTable)
+      .where(eq(schema.connectionSetupsTable.oauthGrantId, grantId));
+    return rows as ConnectionSetup[];
+  }
+
+  /** Mark one setup revoked, keeping its original revocation time if present. */
+  static async revokeById(params: {
+    id: string;
+    tx: Transaction;
+  }): Promise<ConnectionSetup | null> {
+    const table = schema.connectionSetupsTable;
+    const [row] = await params.tx
+      .update(table)
+      .set({
+        revokedAt: sql`coalesce(${table.revokedAt}, now())`,
+        revokedByUserId: sql`case when ${table.revokedAt} is null then ${table.userId} else ${table.revokedByUserId} end`,
+      })
+      .where(eq(table.id, params.id))
+      .returning();
+    return (row as ConnectionSetup | undefined) ?? null;
+  }
+
+  /**
+   * Extends an unredeemed, unrevoked ticket to ten minutes from now, but never
+   * past an hour after its setup was created. Returns the new expiry, or null
+   * when no such setup is younger than an hour.
+   */
+  static async extendTicket(tokenHash: string): Promise<Date | null> {
+    const table = schema.connectionSetupsTable;
+    const [row] = await db
+      .update(table)
+      .set({
+        expiresAt: sql`least(now() + interval '10 minutes', ${table.createdAt} + interval '60 minutes')`,
+      })
+      .where(
+        and(
+          eq(table.tokenHash, tokenHash),
+          isNull(table.consumedAt),
+          isNull(table.revokedAt),
+          gt(table.createdAt, sql`now() - interval '60 minutes'`),
+        ),
+      )
+      .returning({ expiresAt: table.expiresAt });
+    return row?.expiresAt ?? null;
+  }
+
+  /** Stores a legacy cst hash for old setup rows and compatibility fixtures. */
+  static async setRevokeTokenHash(params: {
+    id: string;
+    revokeTokenHash: string;
+    tx: Transaction;
+  }): Promise<void> {
+    await params.tx
+      .update(schema.connectionSetupsTable)
+      .set({ revokeTokenHash: params.revokeTokenHash })
+      .where(eq(schema.connectionSetupsTable.id, params.id));
+  }
+
+  /**
+   * Legacy cst refresh: swaps the setup's cst hash from `from` to `to`, when
+   * the setup is not revoked and has no CLI grant. `null`: another call got
+   * the plan first, or the setup changed since it was read.
+   */
+  static async rotateRevokeTokenHash(params: {
+    id: string;
+    from: string;
+    to: string;
+    tx: Transaction;
+  }): Promise<ConnectionSetup | null> {
+    const table = schema.connectionSetupsTable;
+    const [row] = await params.tx
+      .update(table)
+      .set({ revokeTokenHash: params.to })
+      .where(
+        and(
+          eq(table.id, params.id),
+          eq(table.revokeTokenHash, params.from),
+          isNull(table.revokedAt),
+          isNull(table.oauthGrantId),
+        ),
+      )
+      .returning();
+    return (row as ConnectionSetup | undefined) ?? null;
+  }
+
+  /**
+   * Merges a report of the `archestra` program into the setup's stored
+   * result: each field the report carries replaces the stored one, the others
+   * stay. One statement, so two reports at once both land. A report that does
+   * not fit the stored shape is left out, and the stored result stays.
+   */
+  static async mergeConnectResult(params: {
+    id: string;
+    report: ConnectionSetupResult;
+    tx?: Transaction;
+  }): Promise<void> {
+    const parsed = ConnectionSetupResultSchema.safeParse(params.report);
+    if (!parsed.success || Object.keys(parsed.data).length === 0) return;
+    const report = parsed.data;
+    const stored = schema.connectionSetupsTable.connectResult;
+    await (params.tx ?? db)
+      .update(schema.connectionSetupsTable)
+      .set({
+        connectResult: sql`(CASE WHEN jsonb_typeof(${stored}) = 'object' THEN ${stored} ELSE '{}'::jsonb END) || ${JSON.stringify(report)}::jsonb`,
+      })
+      .where(eq(schema.connectionSetupsTable.id, params.id));
+  }
+
+  static async findByRevokeTokenHash(
+    revokeTokenHash: string,
+  ): Promise<ConnectionSetup | null> {
+    const [row] = await db
+      .select()
+      .from(schema.connectionSetupsTable)
+      .where(eq(schema.connectionSetupsTable.revokeTokenHash, revokeTokenHash))
+      .limit(1);
+    return (row as ConnectionSetup | undefined) ?? null;
+  }
+
+  /**
+   * Marks the setup of a revoke token disconnected, by its own user. A setup
+   * that is already revoked keeps its time and who revoked it. Returns the
+   * setup, or null for an unknown token.
+   */
+  static async revokeByRevokeTokenHash(params: {
+    revokeTokenHash: string;
+    tx: Transaction;
+  }): Promise<ConnectionSetup | null> {
+    const table = schema.connectionSetupsTable;
+    const [row] = await params.tx
+      .update(table)
+      .set({
+        revokedAt: sql`coalesce(${table.revokedAt}, now())`,
+        revokedByUserId: sql`case when ${table.revokedAt} is null then ${table.userId} else ${table.revokedByUserId} end`,
+      })
+      .where(eq(table.revokeTokenHash, params.revokeTokenHash))
+      .returning();
+    return (row as ConnectionSetup | undefined) ?? null;
+  }
+
+  /** The user's setups among these ids, in their organization. */
+  static async findOwned(params: {
+    ids: string[];
+    userId: string;
+    organizationId: string;
+  }): Promise<ConnectionSetup[]> {
+    if (params.ids.length === 0) return [];
+    const table = schema.connectionSetupsTable;
+    const rows = await db
+      .select()
+      .from(table)
+      .where(
+        and(
+          inArray(table.id, params.ids),
+          eq(table.userId, params.userId),
+          eq(table.organizationId, params.organizationId),
+        ),
+      );
+    return rows as ConnectionSetup[];
+  }
+
+  /**
+   * The user's latest redeemed, unrevoked setup of each client on one machine
+   * (`deviceName` null: setups that recorded none).
+   */
+  static async findLatestRedeemed(params: {
+    userId: string;
+    organizationId: string;
+    clientIds: ConnectionSetup["clientId"][];
+    deviceName: string | null;
+  }): Promise<ConnectionSetup[]> {
+    if (params.clientIds.length === 0) return [];
+    const table = schema.connectionSetupsTable;
+    const rows = await db
+      .selectDistinctOn([table.clientId])
+      .from(table)
+      .where(
+        and(
+          eq(table.userId, params.userId),
+          eq(table.organizationId, params.organizationId),
+          inArray(table.clientId, params.clientIds),
+          params.deviceName === null
+            ? isNull(table.deviceName)
+            : eq(table.deviceName, params.deviceName),
+          isNotNull(table.consumedAt),
+          isNull(table.revokedAt),
+        ),
+      )
+      .orderBy(table.clientId, desc(table.consumedAt));
+    return rows as ConnectionSetup[];
+  }
+
+  /** Skill ids of several setups at once, by setup id. */
+  static async getSkillIdsBySetup(
+    setupIds: string[],
+  ): Promise<Map<string, string[]>> {
+    const byId = new Map<string, string[]>(setupIds.map((id) => [id, []]));
+    if (setupIds.length === 0) return byId;
+    const table = schema.connectionSetupSkillsTable;
+    const rows = await db
+      .select({ setupId: table.connectionSetupId, id: table.skillId })
+      .from(table)
+      .where(inArray(table.connectionSetupId, setupIds));
+    for (const row of rows) byId.get(row.setupId)?.push(row.id);
+    return byId;
+  }
+
+  /** Plugin ids of several setups at once, by setup id. */
+  static async getPluginIdsBySetup(
+    setupIds: string[],
+  ): Promise<Map<string, string[]>> {
+    const byId = new Map<string, string[]>(setupIds.map((id) => [id, []]));
+    if (setupIds.length === 0) return byId;
+    const table = schema.connectionSetupPluginsTable;
+    const rows = await db
+      .select({ setupId: table.connectionSetupId, id: table.pluginId })
+      .from(table)
+      .where(inArray(table.connectionSetupId, setupIds));
+    for (const row of rows) byId.get(row.setupId)?.push(row.id);
+    return byId;
   }
 
   /** Records the lazily-created share link on the setup row (audit/revocation). */

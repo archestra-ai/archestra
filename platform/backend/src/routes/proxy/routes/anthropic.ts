@@ -10,7 +10,11 @@ import { fetchAnthropicModels } from "@/routes/chat/model-fetchers/anthropic";
 import { claudeCodeToolTokenCountObserver } from "@/services/claude-code-tool-token-count";
 import { Anthropic, constructResponseSchema, UuidIdSchema } from "@/types";
 import { anthropicAdapterFactory } from "../adapters";
-import { PROXY_API_PREFIX, PROXY_BODY_LIMIT } from "../common";
+import {
+  ANTHROPIC_SUBSCRIPTION_UPSTREAM,
+  PROXY_API_PREFIX,
+  PROXY_BODY_LIMIT,
+} from "../common";
 import {
   createPassthroughAuthenticator,
   getPassthroughUpstream,
@@ -23,6 +27,7 @@ import {
   AnthropicModelsListResponseSchema,
   appendClaudeContextVariants,
   extractAnthropicToken,
+  listUsableModelPools,
   resolveProxyModelsApiKey,
   toAnthropicModelsList,
 } from "./proxy-model-listing";
@@ -58,7 +63,12 @@ const anthropicProxyRoutes: FastifyPluginAsyncZod = async (fastify) => {
       upstream,
       resolveUpstream,
       providerName: "Anthropic",
-      authenticate: createPassthroughAuthenticator("anthropic"),
+      // A virtual key whose Anthropic key has its own base URL (an
+      // Anthropic-compatible endpoint) sends pass-through calls such as
+      // count_tokens there, as the messages route does.
+      authenticate: createPassthroughAuthenticator("anthropic", {
+        upstreamFollowsKey: true,
+      }),
       logProvider: "anthropic",
       rewritePrefix: "",
       beforeCleanBody: async (request, body) => {
@@ -66,7 +76,12 @@ const anthropicProxyRoutes: FastifyPluginAsyncZod = async (fastify) => {
           request.method === "POST" &&
           getExternalAgentId(request.headers) === CLAUDE_CODE_CLIENT_ID &&
           request.url.split("?")[0] ===
-            `${ANTHROPIC_PREFIX}/v1/messages/count_tokens`
+            `${ANTHROPIC_PREFIX}/v1/messages/count_tokens` &&
+          // Counts are kept for Anthropic's own tokenizer: a key's own
+          // Anthropic-compatible endpoint counts for another model.
+          [upstream, ANTHROPIC_SUBSCRIPTION_UPSTREAM].includes(
+            resolveUpstream(request),
+          )
         ) {
           await claudeCodeToolTokenCountObserver.prepare(
             request,
@@ -181,13 +196,21 @@ const anthropicProxyRoutes: FastifyPluginAsyncZod = async (fastify) => {
     request: FastifyRequest,
     agentId: string | undefined,
   ) {
-    const { apiKey, baseUrl, extraHeaders } = await resolveProxyModelsApiKey({
-      request,
-      agentId,
-      provider: "anthropic",
-      token: extractAnthropicToken(request.headers),
-      allowKeyless: isAnthropicKeylessAuthEnabled(),
-    });
+    const { apiKey, baseUrl, extraHeaders, modelPoolCaller } =
+      await resolveProxyModelsApiKey({
+        request,
+        agentId,
+        provider: "anthropic",
+        token: extractAnthropicToken(request.headers),
+        allowKeyless: isAnthropicKeylessAuthEnabled(),
+        allowModelPool: true,
+      });
+    // A caller without an Anthropic key reaches Claude through its pools.
+    if (modelPoolCaller) {
+      return toAnthropicModelsList(
+        await listUsableModelPools({ ...modelPoolCaller, wire: "anthropic" }),
+      );
+    }
     logger.debug({ agentId }, "[UnifiedProxy] Listing Anthropic models");
     return toAnthropicModelsList(
       await appendClaudeContextVariants(

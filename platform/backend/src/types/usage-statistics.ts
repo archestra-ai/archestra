@@ -21,6 +21,13 @@ export const MCP_TOOL_CALL_USAGE_DIMENSIONS = [
 export type McpToolCallUsageDimension =
   (typeof MCP_TOOL_CALL_USAGE_DIMENSIONS)[number];
 
+/**
+ * Largest page of grouped MCP tool-call usage. Every page aggregates all calls
+ * of the timeframe, so callers that need every group (such as the Cost
+ * Explorer) should take them in as few pages as possible.
+ */
+export const MCP_TOOL_CALL_USAGE_MAX_LIMIT = 10_000;
+
 export const APP_USAGE_DIMENSIONS = ["day", "appId", "userId"] as const;
 export type AppUsageDimension = (typeof APP_USAGE_DIMENSIONS)[number];
 

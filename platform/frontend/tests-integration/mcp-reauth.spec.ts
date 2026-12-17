@@ -9,7 +9,7 @@ for (const scope of ["personal", "team", "org"] as const) {
     baseURL,
   }) => {
     const catalog = makeCatalogItem({
-      id: "test-oauth-catalog",
+      id: "12345678-1234-4234-8234-123456789050",
       name: "Review Tools",
       serverType: "remote",
       serverUrl: "https://example.test/mcp",

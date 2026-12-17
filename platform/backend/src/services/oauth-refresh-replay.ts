@@ -1,4 +1,5 @@
 import { randomInt } from "node:crypto";
+import { ARCHESTRA_CLI_OAUTH_CLIENT_ID } from "@archestra/shared";
 import config from "@/config";
 import logger from "@/logging";
 import {
@@ -6,6 +7,10 @@ import {
   OAuthClientModel,
   OAuthRefreshTokenModel,
 } from "@/models";
+import {
+  refreshArchestraCliGrant,
+  revokeArchestraCliGrant,
+} from "@/services/archestra-cli-grant";
 
 /**
  * Shield in front of better-auth's refresh-token reuse detection.
@@ -41,6 +46,9 @@ import {
  *   revoking an already-revoked or unknown token is a 200 no-op, where
  *   better-auth would 400 and family-invalidate. Valid tokens forward to
  *   better-auth (which authenticates the client and revokes the single token).
+ * - {@link dropRevokedRefreshToken}: after that, removes the refresh token
+ *   its client revoked, so the grace window for rotated tokens does not
+ *   bring it back.
  */
 
 /**
@@ -75,14 +83,33 @@ export async function shieldRefreshTokenGrant(params: {
     return { action: "forward" };
   }
 
-  const row = await OAuthRefreshTokenModel.getByTokenHash(
-    OAuthRefreshTokenModel.hashTokenForLookup(refreshToken),
-  );
+  const tokenHash = OAuthRefreshTokenModel.hashTokenForLookup(refreshToken);
+  let row = await OAuthRefreshTokenModel.getByTokenHash(tokenHash);
   // Every early return below matches a better-auth check that runs BEFORE its
   // revoked-token branch (not found → invalid_grant, client mismatch →
   // invalid_client, expired → invalid_grant), so forwarding is nuke-safe.
   if (!row || row.clientId !== clientId || row.expiresAt < new Date()) {
     return { action: "forward" };
+  }
+  const cliGrantId =
+    row.clientId === ARCHESTRA_CLI_OAUTH_CLIENT_ID
+      ? row.authorizationCodeId
+      : null;
+  if (!row.revoked && cliGrantId) {
+    // A CLI grant rotates here, under the lock its revocation takes:
+    // better-auth writes the new pair after the old token is revoked, with
+    // nothing to stop a logout in between.
+    const body = await refreshArchestraCliGrant({
+      refreshTokenId: row.id,
+      grantId: cliGrantId,
+      userId: row.userId,
+      scopes: row.scopes ?? [],
+      rotate: true,
+    });
+    if (body) return { action: "respond", statusCode: 200, body };
+    // Revoked by a logout (gone) or by another refresh meanwhile.
+    row = await OAuthRefreshTokenModel.getByTokenHash(tokenHash);
+    if (!row?.revoked) return { action: "forward" };
   }
   if (!row.revoked) {
     // Active token — normal rotation, better-auth's job.
@@ -104,7 +131,20 @@ export async function shieldRefreshTokenGrant(params: {
 
   const revokedAgoMs = Date.now() - row.revoked.getTime();
   if (revokedAgoMs <= refreshTokenReuseGraceMs()) {
-    const body = await reissueTokenPair(row);
+    const body = cliGrantId
+      ? await refreshArchestraCliGrant({
+          refreshTokenId: row.id,
+          grantId: cliGrantId,
+          userId: row.userId,
+          scopes: row.scopes ?? [],
+          rotate: false,
+        })
+      : await reissueTokenPair(row);
+    if (!body) {
+      // The grant was revoked meanwhile: better-auth finds no token and
+      // answers invalid_grant.
+      return { action: "forward" };
+    }
     logger.warn(
       { clientId, userId: row.userId, revokedAgoMs },
       "[oauth-refresh-replay] refresh token replayed within the reuse grace window — re-issuing a fresh pair for the same grant instead of invalidating the token family",
@@ -184,6 +224,42 @@ export async function shieldRevocationRequest(params: {
   return { action: "forward" };
 }
 
+/**
+ * Finish an RFC 7009 revocation that better-auth accepted. better-auth marks
+ * a revoked refresh token the way it marks a rotated one, and
+ * {@link shieldRefreshTokenGrant} gives a rotated token a fresh pair inside
+ * the grace window. A token that its client revoked must get nothing: its row
+ * goes, with the access tokens minted from it (RFC 7009 §2.1), so a later
+ * refresh with it is an unknown token.
+ *
+ * Ordinary public clients lose only this token, not its lineage: one client_id
+ * can span a person's computers, and signing one out must leave the others
+ * signed in. The first-party CLI grant is the exception: its stable lineage id
+ * identifies one login, so revocation removes every parent and derived token.
+ *
+ * A no-op for an access token, an unknown token, and a refresh token that
+ * better-auth did not revoke (a client that failed to authenticate).
+ */
+export async function dropRevokedRefreshToken(params: {
+  token: string | undefined;
+}): Promise<void> {
+  if (!params.token) return;
+  const row = await OAuthRefreshTokenModel.getByTokenHash(
+    OAuthRefreshTokenModel.hashTokenForLookup(params.token),
+  );
+  if (!row?.revoked) return;
+  if (
+    row.clientId === ARCHESTRA_CLI_OAUTH_CLIENT_ID &&
+    row.authorizationCodeId
+  ) {
+    await revokeArchestraCliGrant(row.authorizationCodeId);
+    return;
+  }
+  // Access rows first: their refresh_id FK is ON DELETE SET NULL.
+  await OAuthAccessTokenModel.deleteByRefreshIds([row.id]);
+  await OAuthRefreshTokenModel.deleteByIds([row.id]);
+}
+
 // === Internal helpers ===
 
 type RefreshTokenRow = NonNullable<
@@ -219,6 +295,7 @@ async function reissueTokenPair(
     authTime: row.authTime,
     scopes,
     expiresAt: new Date(now + REFRESH_TOKEN_TTL_SECONDS * 1000),
+    grantId: row.authorizationCodeId,
   });
   await OAuthAccessTokenModel.create({
     tokenHash: OAuthAccessTokenModel.hashTokenForLookup(accessToken),
@@ -229,6 +306,7 @@ async function reissueTokenPair(
     refreshId: refreshRow.id,
     scopes,
     expiresAt: new Date(expiresAtSeconds * 1000),
+    grantId: row.authorizationCodeId,
   });
 
   return {
@@ -251,8 +329,15 @@ async function reissueTokenPair(
 async function invalidateGrantLineage(row: RefreshTokenRow): Promise<{
   accessTokensDeleted: number;
   refreshTokensDeleted: number;
-  scope: "referenceId" | "sessionId" | "client+user";
+  scope: "grantId" | "referenceId" | "sessionId" | "client+user";
 }> {
+  if (
+    row.clientId === ARCHESTRA_CLI_OAUTH_CLIENT_ID &&
+    row.authorizationCodeId
+  ) {
+    const revoked = await revokeArchestraCliGrant(row.authorizationCodeId);
+    return { ...revoked, scope: "grantId" };
+  }
   const lineageKey = row.referenceId
     ? { scope: "referenceId" as const, referenceId: row.referenceId }
     : row.sessionId

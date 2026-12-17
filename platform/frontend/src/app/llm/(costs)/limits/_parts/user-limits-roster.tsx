@@ -9,7 +9,7 @@ import {
   Undo2,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { EstimatedSpendBadge } from "@/components/estimated-spend-badge";
+import { EstimatedAmount } from "@/components/estimated-amount";
 import {
   FilterBar,
   FilterSelect,
@@ -175,6 +175,7 @@ export function RosterSheet({
     at: summary?.at ?? 0,
     near: summary?.near ?? 0,
     custom: summary?.custom ?? 0,
+    default: summary?.organizationDefault ?? 0,
     none: summary?.none ?? 0,
   };
   // Empty buckets stay out of the way unless they are the active one.
@@ -409,6 +410,7 @@ const FILTERS: { value: RosterFilter; label: string; dot?: string }[] = [
   { value: "at", label: "At limit", dot: STATUS_META.at.dot },
   { value: "near", label: "Near limit", dot: STATUS_META.near.dot },
   { value: "custom", label: "Custom limit" },
+  { value: "default", label: "Default user limit" },
   { value: "none", label: "No limit", dot: UNLIMITED_DOT },
 ];
 
@@ -510,7 +512,10 @@ function RosterRow({
             </span>
           </div>
           <span className="shrink-0 text-sm tabular-nums">
-            <span>{formatUsd(row.spent)}</span>
+            <EstimatedAmount
+              amount={formatUsd(row.spent)}
+              estimated={row.estimatedUsage}
+            />
             {unlimited ? null : (
               <span className="text-muted-foreground">
                 {` / ${formatLimit(limitValue)}`}
@@ -574,9 +579,6 @@ function RosterRow({
                       </span>
                     ),
                   }
-                : null,
-              row.estimatedUsage
-                ? { key: "estimated", node: <EstimatedSpendBadge /> }
                 : null,
               row.lastResetAt
                 ? {

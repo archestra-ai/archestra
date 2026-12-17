@@ -188,6 +188,9 @@ export const RouteId = {
   PutDreamerLabel: "putDreamerLabel",
   DeleteDreamerLabel: "deleteDreamerLabel",
   DeleteDreamerRecord: "deleteDreamerRecord",
+  GetDreamerSettings: "getDreamerSettings",
+  GetDreamerPeople: "getDreamerPeople",
+  PutDreamerSettings: "putDreamerSettings",
 
   // Config Routes
   GetConfig: "getConfig",
@@ -1242,6 +1245,23 @@ export const RouteId = {
   PollClientConnection: "pollClientConnection",
   GetClientConnection: "getClientConnection",
   DecideClientConnection: "decideClientConnection",
+  RedeemClientConnectionGrant: "redeemClientConnectionGrant",
+  GetClientConnectionAccount: "getClientConnectionAccount",
+  GetClientConnectionPlan: "getClientConnectionPlan",
+  RefreshClientConnectionPlan: "refreshClientConnectionPlan",
+  PrepareClientConnectionSetups: "prepareClientConnectionSetups",
+  ReissueClientConnectionTicket: "reissueClientConnectionTicket",
+  ReportClientConnectionResult: "reportClientConnectionResult",
+  RevokeClientConnectionSetup: "revokeClientConnectionSetup",
+
+  // Session uploads of the `archestra` program
+  GetSessionUploadState: "getSessionUploadState",
+  PutCodingSession: "putCodingSession",
+  PutCodingSessionFile: "putCodingSessionFile",
+  PutAgentSetup: "putAgentSetup",
+  StartClientConnectionRun: "startClientConnectionRun",
+  TakeClientConnectionRun: "takeClientConnectionRun",
+  GetClientConnectionRun: "getClientConnectionRun",
   // Desktop devices: computers that run the tunnel client for desktop MCP servers
   GetDesktopDevices: "getDesktopDevices",
   DeleteDesktopDevice: "deleteDesktopDevice",
@@ -1251,6 +1271,8 @@ export const RouteId = {
   GetDesktopDeviceServerLog: "getDesktopDeviceServerLog",
   // white-label-ok: wire identifier of the `archestra` program's download, not copy
   DownloadArchestraCli: "downloadArchestraCli",
+  // white-label-ok: wire identifier of the `archestra` program's macOS app download, not copy
+  DownloadArchestraCliApp: "downloadArchestraCliApp",
   // white-label-ok: wire identifier of the `archestra` program's update check, not copy
   GetArchestraCliInfo: "getArchestraCliInfo",
   // white-label-ok: wire identifier of the `archestra` program's install script, not copy
@@ -1258,7 +1280,16 @@ export const RouteId = {
   // white-label-ok: wire identifier of the `archestra` program's install script, not copy
   GetArchestraCliPowershellInstallScript:
     "getArchestraCliPowershellInstallScript",
+  // white-label-ok: wire identifier of the `archestra` program's connect manifest, not copy
+  GetArchestraCliConnectManifest: "getArchestraCliConnectManifest",
+  // white-label-ok: wire identifier of the `archestra` program's origin check, not copy
+  CheckArchestraCliKnownOrigins: "checkArchestraCliKnownOrigins",
+  // white-label-ok: wire identifier of the `archestra` program's context file, not copy
+  GetArchestraCliContext: "getArchestraCliContext",
+  // white-label-ok: wire identifier of the `archestra` program's brand icon, not copy
+  GetArchestraCliIcon: "getArchestraCliIcon",
   StartDesktopDeviceSignIn: "startDesktopDeviceSignIn",
+  RegisterDesktopDeviceWithGrant: "registerDesktopDeviceWithGrant",
   PollDesktopDeviceSignIn: "pollDesktopDeviceSignIn",
   GetDesktopDeviceSignIn: "getDesktopDeviceSignIn",
   DecideDesktopDeviceSignIn: "decideDesktopDeviceSignIn",

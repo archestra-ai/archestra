@@ -11,6 +11,10 @@ import {
   type SupportedProvider,
 } from "@archestra/shared";
 import {
+  connectPluginPlatform,
+  takesPlugins,
+} from "@archestra/shared/connect-defaults";
+import {
   CONNECTION_SETUP_MAX_SKILLS,
   CONNECTION_SETUP_TOKEN_TTL_MS,
   type ConnectSetupPart,
@@ -242,8 +246,11 @@ interface ConnectCommandPanelProps {
   /**
    * "download": only the Claude Desktop installer download, for the Connect
    * page's band. The full review flow is what the approval page shows.
+   * "row": the setup of one app of a request, for the batch approval page.
+   * It shows Setup options and what keeps the setup from being made, and
+   * reports the setup through `onSetupState`; the page around it approves.
    */
-  variant?: "full" | "download";
+  variant?: "full" | "download" | "row";
   /** The download band's installer started downloading, or its command was copied. */
   onStarted?: () => void;
   /**
@@ -258,6 +265,48 @@ interface ConnectCommandPanelProps {
   platform?: ConnectPlatformOption;
   /** The download band's setups, kept by the page across remounts. */
   setupCache?: DesktopSetupCache;
+  /** A row's computer: the operating system its request names. */
+  requestPlatform?: "macos" | "linux" | "windows";
+  /** A row's starting choices: the defaults, or the app's earlier setup. */
+  preset?: ConnectRowPreset;
+  /** A row's setup and what keeps it from being made, whenever they change. */
+  onSetupState?: (state: ConnectRowSetupState) => void;
+  /** A new value makes the row's setup again, after a refused approval. */
+  refreshToken?: number;
+}
+
+/**
+ * Where a row's choices start, besides the parts it leaves out (`exclude`),
+ * its gateway and its provider, which the row's parent passes as for any
+ * panel.
+ */
+export interface ConnectRowPreset {
+  /** The model of an earlier setup, kept while its provider stays chosen. */
+  model: { provider: SupportedProvider; id: string } | null;
+  /** Skills of an earlier setup; null keeps every skill offered. */
+  skillIds: readonly string[] | null;
+  /** Plugins of an earlier setup; null keeps every plugin offered. */
+  pluginIds: readonly string[] | null;
+}
+
+/** What a row reports to the page that approves it. */
+export interface ConnectRowSetupState {
+  /** The prepared setup; null while it is on its way or cannot be made. */
+  setupId: string | null;
+  /** Why the setup cannot be made, and how to fix it; null while it can. */
+  problem: string | null;
+  /** What the setup gives the app, for the page shown once it is approved. */
+  gives: ConnectRowGives;
+}
+
+/** What a row's setup gives its app. */
+export interface ConnectRowGives {
+  /** The gateway whose tools the app gets; null when there is none. */
+  gateway: { id: string; name: string } | null;
+  /** The name the app lists the gateway under. */
+  mcpServerName: string;
+  proxySelected: boolean;
+  skillsSelected: boolean;
 }
 
 /** Setups the download band made, to reuse each until it expires. */
@@ -323,9 +372,18 @@ export function ConnectCommandPanel({
   terminal = false,
   platform: platformChoice,
   setupCache,
+  requestPlatform,
+  preset,
+  onSetupState,
+  refreshToken = 0,
 }: ConnectCommandPanelProps) {
   const searchParams = useSearchParams();
-  const connectRequest = searchParams.get("connectRequest");
+  const row = variant === "row";
+  // The single-app request this page approves. A row belongs to a request
+  // its page approves; the URL's request is not the row's own.
+  const urlConnectRequest = row ? null : searchParams.get("connectRequest");
+  // Whether this panel approves a request: the URL's, or a row's.
+  const connectRequest: string | null = row ? "row" : urlConnectRequest;
   const [customizing, setCustomizing] = useState(false);
   // Once the terminal's request is approved or denied, its setup is fixed, so
   // the options to change it go away.
@@ -344,7 +402,7 @@ export function ConnectCommandPanel({
   const activeLlmProxyId = includeProxy ? llmProxyId : null;
   const showSetupSummary = !connectRequest && client.id !== "claude-desktop";
   const setupStep = showSetupSummary ? 3 : 2;
-  const requestedPlatform = searchParams.get("platform");
+  const requestedPlatform = requestPlatform ?? searchParams.get("platform");
   const {
     eligible: skillsEligible,
     skills: allSkills,
@@ -362,13 +420,19 @@ export function ConnectCommandPanel({
   // always intersected with the current list, so deleted skills drop out
   // cleanly.
   const [selectedSkillIds, setSelectedSkillIds] =
-    useState<ReadonlySet<string> | null>(null);
+    useState<ReadonlySet<string> | null>(() =>
+      preset?.skillIds ? new Set(preset.skillIds) : null,
+    );
   // Plugin selection mirrors Skills: null means every compatible plugin;
   // touching a checkbox freezes an explicit id set so later refetches cannot
   // silently add a plugin the user did not review.
   const [pluginSelections, setPluginSelections] = useState<
     ReadonlyMap<string, ReadonlySet<string>>
-  >(new Map());
+  >(() =>
+    preset?.pluginIds
+      ? new Map([[client.id, new Set(preset.pluginIds)]])
+      : new Map(),
+  );
   const selectedSkills = useMemo(
     () =>
       selectedSkillIds === null
@@ -382,8 +446,7 @@ export function ConnectCommandPanel({
   const { data: scopedGrants, isPending: pluginsPermissionPending } =
     useScopedCapabilities();
   const pluginsQueryEnabled =
-    client.id !== "pi" &&
-    client.id !== "grok-build" &&
+    takesPlugins(client.id) &&
     pluginsEnabled &&
     canUseAnyPlugin(scopedGrants ?? []);
   // The plugins the Plugins list shows, as on the Connect page itself.
@@ -395,7 +458,7 @@ export function ConnectCommandPanel({
   // names are asked for by name, so they are looked up among every plugin the
   // viewer may use: one an admin reaches only through admin access is left
   // out of what is bundled unasked, not out of what was asked for.
-  const { data: connection } = useClientConnection(connectRequest ?? "");
+  const { data: connection } = useClientConnection(urlConnectRequest ?? "");
   const requestedPluginSlugs = connection?.plugins ?? pluginSlugs ?? null;
   const namesPlugins = pluginsQueryEnabled && !!requestedPluginSlugs?.length;
   const { data: everyUsablePlugin, isPending: requestedPluginsPending } =
@@ -511,8 +574,10 @@ export function ConnectCommandPanel({
         new Map(current).set(client.id, new Set()),
       );
     }
-    if (excluded.size > 0) setCustomizing(true);
-  }, [excluded, client.id]);
+    // A row's parts start from its defaults or its earlier setup, which
+    // leave things out without asking for a look.
+    if (excluded.size > 0 && !row) setCustomizing(true);
+  }, [excluded, client.id, row]);
   // A gateway and plugins picked on the Connect page start selected, once
   // each list has loaded; after that the selection is the user's.
   const presetGateway = connection?.gateway ?? null;
@@ -744,8 +809,16 @@ export function ConnectCommandPanel({
     client.id === "grok-build";
   const [modelChoice, setModelChoice] = useState<string | null>(null);
   const [grokCustomModel, setGrokCustomModel] = useState(false);
+  // A row keeps its earlier model once its provider is the chosen one.
+  const modelPresetRef = useRef(preset?.model ?? null);
   useEffect(() => {
-    setModelChoice(null);
+    const kept = modelPresetRef.current;
+    if (kept && provider === kept.provider) {
+      modelPresetRef.current = null;
+      setModelChoice(kept.id);
+    } else {
+      setModelChoice(null);
+    }
     setGrokCustomModel(false);
   }, [provider]);
   const piModelKeyId =
@@ -943,7 +1016,7 @@ export function ConnectCommandPanel({
     !provider &&
     client.id !== "cursor" &&
     (proxyAuth === "virtual-key" || allPrimaryProviders);
-  const requiredPluginPlatform = platform === "windows" ? "windows" : "posix";
+  const requiredPluginPlatform = connectPluginPlatform(platform);
   // The selection follows the client across OS changes. Compatibility is a
   // filter, not permission to re-add something the user explicitly removed.
   const pluginSelectionContext = client.id;
@@ -1162,6 +1235,49 @@ export function ConnectCommandPanel({
     connectRequest && requestedPlatform === "linux" && platform === "macos"
       ? "linux"
       : platform;
+  // A row tells its page the setup to approve, or why there is none yet.
+  const rowProblem = !row
+    ? null
+    : (approvalProblem ??
+      failureMessage ??
+      (!hasRunnableAnything &&
+      !mcpGatewaysLoading &&
+      !skillsLoading &&
+      !pluginsLoading &&
+      !availableKeysPending
+        ? NOTHING_TO_CONNECT_PROBLEM
+        : null));
+  const rowSetupId = rowProblem ? null : (result?.id ?? null);
+  const onSetupStateRef = useRef(onSetupState);
+  onSetupStateRef.current = onSetupState;
+  const rowGatewayId = gateway?.id ?? null;
+  const rowGatewayName = gateway?.name ?? "";
+  const rowSkillsSelected = skillsEligible && includeSkills;
+  useEffect(() => {
+    if (row) {
+      onSetupStateRef.current?.({
+        setupId: rowSetupId,
+        problem: rowProblem,
+        gives: {
+          gateway: rowGatewayId
+            ? { id: rowGatewayId, name: rowGatewayName }
+            : null,
+          mcpServerName: oauthServerName,
+          proxySelected: proxyActive,
+          skillsSelected: rowSkillsSelected,
+        },
+      });
+    }
+  }, [
+    row,
+    rowSetupId,
+    rowProblem,
+    rowGatewayId,
+    rowGatewayName,
+    oauthServerName,
+    proxyActive,
+    rowSkillsSelected,
+  ]);
 
   // One key per distinct setup payload. The effect below regenerates when it
   // changes; the ref guards against an older in-flight response overwriting a
@@ -1187,6 +1303,18 @@ export function ConnectCommandPanel({
     pluginIds: pluginsEnabled
       ? selectedPlugins.map((plugin) => plugin.id).sort()
       : null,
+    // A row's setup records which lists were left on everything offered, so
+    // a later update of the app offers what is new by then (design §7.5).
+    // The other variants leave the key as it was.
+    ...(row
+      ? {
+          skillsDefault: includeSkills && selectedSkillIds === null,
+          pluginsDefault:
+            pluginsEnabled &&
+            selectedPluginIds === null &&
+            selectedPlugins.length > 0,
+        }
+      : {}),
   });
   // A setup the server prepared for this document's first payload (see
   // `firstConnectionSetupInputs`): Approve is ready at first paint, and the
@@ -1196,9 +1324,9 @@ export function ConnectCommandPanel({
   // A later mount of this URL prepares a fresh setup: the seeded one may have
   // expired or been used.
   const [seededSetup] = useState(() => {
-    if (!connectRequest) return null;
+    if (!urlConnectRequest) return null;
     const query = queryClient.getQueryCache().find<ConnectionSetupSeed>({
-      queryKey: connectionSetupSeedQueryKey(connectRequest),
+      queryKey: connectionSetupSeedQueryKey(urlConnectRequest),
       exact: true,
     });
     return isDocumentSeedFresh(queryClient, query)
@@ -1206,18 +1334,18 @@ export function ConnectCommandPanel({
       : null;
   });
   useEffect(() => {
-    if (!connectRequest || !seededSetup) return;
+    if (!urlConnectRequest || !seededSetup) return;
     queryClient.removeQueries({
-      queryKey: connectionSetupSeedQueryKey(connectRequest),
+      queryKey: connectionSetupSeedQueryKey(urlConnectRequest),
       exact: true,
     });
-  }, [connectRequest, seededSetup, queryClient]);
+  }, [urlConnectRequest, seededSetup, queryClient]);
   // The approval reads came with the document, so every input of the first
   // payload is here on the first render and the first preparation can start
   // at once. Without the seed the lists land one by one; the first
   // preparation then waits for them to settle, like any later change.
   const seededApproval = useDocumentSeedFresh(
-    clientConnectionQueryKey(connectRequest ?? ""),
+    clientConnectionQueryKey(urlConnectRequest ?? ""),
   );
   const seededSetupId =
     seededSetup && seededSetup.keyDigest === connectionSetupKeyDigest(inputsKey)
@@ -1280,7 +1408,13 @@ export function ConnectCommandPanel({
     [createSetup],
   );
 
+  // The refresh a row's page asked for last; a new one makes the setup again.
+  const handledRefreshRef = useRef(refreshToken);
   useEffect(() => {
+    if (handledRefreshRef.current !== refreshToken) {
+      handledRefreshRef.current = refreshToken;
+      preparedKeyRef.current = null;
+    }
     // Don't try to generate a command until the setup can actually be produced:
     // not before a per-user account is connected, not for a virtual key that
     // has no provider key to mint from, and not for a selection over a delivery
@@ -1357,6 +1491,7 @@ export function ConnectCommandPanel({
     canAttribute,
     runGeneration,
     seededSetupId,
+    refreshToken,
   ]);
 
   // A setup works for a fixed time, so the band marks it expired on time
@@ -2025,6 +2160,217 @@ export function ConnectCommandPanel({
       </Select>
     ) : null;
 
+  const consentOptions = (
+    <ConnectionConsentOptions
+      // A row's parts are spaced by the row around them.
+      className={row ? "mb-0" : undefined}
+      open={customizing || optionsRequired}
+      onOpenChange={(next) => setCustomizing(next || optionsRequired)}
+      required={optionsRequired}
+      clientLabel={client.label}
+      tools={
+        mcpGatewayId && mcpGateways !== null
+          ? {
+              gateways: mcpGateways,
+              gatewayFilters: {
+                agentTypes: ["profile", "mcp_gateway"],
+                excludeOtherPersonalAgents: true,
+              },
+              selectedGatewayId: mcpGatewayId,
+              onGatewaySelect: onMcpGatewaySelect,
+            }
+          : null
+      }
+      proxy={
+        llmProxyId
+          ? {
+              include: includeProxy,
+              setInclude: setIncludeProxy,
+              mode: consentProxyMode,
+              ownKeyLabel:
+                client.id === "grok-build"
+                  ? proxyAuth === "native-session"
+                    ? `Your ${providerCatalog.personalSubscriptionLabel("xai")} subscription (native login)`
+                    : "Your own API key (passthrough)"
+                  : undefined,
+              providerLabels:
+                (effectiveProxyAuth === "provider-key" || providerIsPerUser) &&
+                provider
+                  ? [providerCatalog.label(provider)]
+                  : providers.map((p) => providerCatalog.label(p)),
+              accountLabel:
+                providerIsPerUser && boundPerUserKey
+                  ? routedAccountLabel(boundPerUserKey)
+                  : accountChoiceNeeded
+                    ? "Choose an account"
+                    : null,
+              providerPicker: grokCredentialPicker ? (
+                <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+                  {grokCredentialPicker}
+                  <EditorField label="Provider">
+                    {consentProviderPicker ?? (
+                      <Input
+                        aria-label="Provider"
+                        value={provider ? providerCatalog.label(provider) : ""}
+                        readOnly
+                      />
+                    )}
+                  </EditorField>
+                </div>
+              ) : (
+                consentProviderPicker
+              ),
+              accountPicker,
+              accountCards,
+              modelPicker: proxyActive ? modelEditor : null,
+              stackedModelFields: client.id === "grok-build",
+            }
+          : null
+      }
+      skills={
+        skillsEligible
+          ? {
+              include: selectedSkills.length > 0,
+              setInclude: (value) =>
+                setSelectedSkillIds(value ? null : new Set()),
+              names: allSkills.map((skill) => skill.name),
+              total: skillsTotal,
+            }
+          : null
+      }
+      plugins={
+        pluginsEnabled && compatiblePlugins.length > 0
+          ? {
+              all: compatiblePlugins,
+              selectedIds: new Set(selectedPlugins.map((p) => p.id)),
+              setSelectedIds: (ids) =>
+                setPluginSelections((current) =>
+                  new Map(current).set(pluginSelectionContext, ids),
+                ),
+            }
+          : null
+      }
+      // A row sets up the computer that asked; its OS is not a choice.
+      platform={
+        row ? undefined : (
+          <ConnectionPlatformToggle
+            value={platform}
+            onValueChange={setPlatform}
+            ariaLabel="Select a platform"
+            dataTestId="connect-platform-select"
+          />
+        )
+      }
+    />
+  );
+  // Until the lists that decide it have loaded, "nothing to connect" is not
+  // known yet: the normal layout shows, preparing, instead of a panel that a
+  // moment later turns into it.
+  const choicesLoading =
+    mcpGatewaysLoading ||
+    skillsLoading ||
+    pluginsLoading ||
+    availableKeysPending;
+  // What keeps the setup from being made, and the notices about it.
+  const setupNotices = (
+    <>
+      <CreditWarningNotice
+        warning={
+          result?.creditWarning ??
+          (adoptedSetupId ? seededSetup?.creditWarning : undefined)
+        }
+      />
+      {/* Notices about model routing wait for the lists they describe. */}
+      {hasRunnableAnything &&
+        !choicesLoading &&
+        (primaryRoutingBlocked && canAttribute === false ? (
+          <InlineNotice variant="info">
+            <InlineNoticeText>
+              {`Routing ${client.label}'s models needs permission to create virtual keys, so it connects without model routing.`}
+            </InlineNoticeText>
+          </InlineNotice>
+        ) : claudeDesktopSubscriptionHidden && hasProxy && includeProxy ? (
+          <InlineNotice variant="info">
+            <InlineNoticeText>{noVirtualKeyMessage}</InlineNoticeText>
+          </InlineNotice>
+        ) : virtualKeyUnbacked && allPrimaryProviders ? (
+          <InlineNotice variant="info">
+            <InlineNoticeText>{noVirtualKeyMessage}</InlineNoticeText>
+          </InlineNotice>
+        ) : virtualKeyUnbacked ? (
+          <div className="rounded-xl border bg-card">
+            <ProviderKeyGate
+              reason={noVirtualKeyReason}
+              provider={soleProvider}
+              addKeyPhrase={addKeyPhrase}
+              canAddKey={canCreateProviderKey === true}
+              onAddKey={() => setShowAddProviderKey(true)}
+            />
+          </div>
+        ) : null)}
+      {approvalProblem &&
+      !(client.id === "grok-build" && approvalProblem === modelProblem) ? (
+        <InlineNotice variant="error" role="alert">
+          <TriangleAlert aria-hidden />
+          <InlineNoticeText>{approvalProblem}</InlineNoticeText>
+        </InlineNotice>
+      ) : connectRequest && failureMessage ? (
+        <InlineNotice
+          variant="error"
+          role="alert"
+          action={
+            <Button
+              variant="outline"
+              size="xs"
+              onClick={() => runGeneration(inputsKey)}
+            >
+              <span>Retry setup</span>
+            </Button>
+          }
+        >
+          <TriangleAlert aria-hidden />
+          <InlineNoticeText>{failureMessage}</InlineNoticeText>
+        </InlineNotice>
+      ) : null}
+    </>
+  );
+
+  if (row) {
+    // Without a box of its own: the page around it places the notices, and
+    // a row with nothing to say takes no room.
+    return (
+      <>
+        {consentOptions}
+        <output className="sr-only" aria-live="polite">
+          {commandStatus}
+        </output>
+        {rowProblem === NOTHING_TO_CONNECT_PROBLEM ? (
+          <InlineNotice variant="error" role="alert">
+            <TriangleAlert aria-hidden />
+            <InlineNoticeText>{NOTHING_TO_CONNECT_PROBLEM}</InlineNoticeText>
+          </InlineNotice>
+        ) : (
+          setupNotices
+        )}
+        <CreateLlmProviderApiKeyDialog
+          open={showAddProviderKey}
+          onOpenChange={setShowAddProviderKey}
+          title={`Add ${addKeyPhrase}`}
+          description={providerKeyDialogDescription}
+          defaultValues={
+            provider && !providerIsPerUser
+              ? { provider }
+              : supportedProviders[0]
+                ? { provider: supportedProviders[0] }
+                : undefined
+          }
+          allowedProviders={supportedProviders}
+          onSuccess={() => setShowAddProviderKey(false)}
+        />
+      </>
+    );
+  }
+
   if (variant === "download") {
     return (
       <DesktopDownload
@@ -2053,14 +2399,6 @@ export function ConnectCommandPanel({
     );
   }
 
-  // Until the lists that decide it have loaded, "nothing to connect" is not
-  // known yet: the normal layout shows, preparing, instead of a panel that a
-  // moment later turns into it.
-  const choicesLoading =
-    mcpGatewaysLoading ||
-    skillsLoading ||
-    pluginsLoading ||
-    availableKeysPending;
   if (!hasAnything && !choicesLoading) {
     // Nothing to put in a setup command — but skills install from their own
     // marketplace URL, so a caller who can read them still has something to do.
@@ -2294,107 +2632,10 @@ export function ConnectCommandPanel({
         }
         last={!showOAuthStep && !showDesktopGatewayStep}
       >
-        {!showSetupSummary && connectRequest && !connectRequestDecided && (
-          <ConnectionConsentOptions
-            open={customizing || optionsRequired}
-            onOpenChange={(next) => setCustomizing(next || optionsRequired)}
-            required={optionsRequired}
-            clientLabel={client.label}
-            tools={
-              mcpGatewayId && mcpGateways !== null
-                ? {
-                    gateways: mcpGateways,
-                    gatewayFilters: {
-                      agentTypes: ["profile", "mcp_gateway"],
-                      excludeOtherPersonalAgents: true,
-                    },
-                    selectedGatewayId: mcpGatewayId,
-                    onGatewaySelect: onMcpGatewaySelect,
-                  }
-                : null
-            }
-            proxy={
-              llmProxyId
-                ? {
-                    include: includeProxy,
-                    setInclude: setIncludeProxy,
-                    mode: consentProxyMode,
-                    ownKeyLabel:
-                      client.id === "grok-build"
-                        ? proxyAuth === "native-session"
-                          ? `Your ${providerCatalog.personalSubscriptionLabel("xai")} subscription (native login)`
-                          : "Your own API key (passthrough)"
-                        : undefined,
-                    providerLabels:
-                      (effectiveProxyAuth === "provider-key" ||
-                        providerIsPerUser) &&
-                      provider
-                        ? [providerCatalog.label(provider)]
-                        : providers.map((p) => providerCatalog.label(p)),
-                    accountLabel:
-                      providerIsPerUser && boundPerUserKey
-                        ? routedAccountLabel(boundPerUserKey)
-                        : accountChoiceNeeded
-                          ? "Choose an account"
-                          : null,
-                    providerPicker: grokCredentialPicker ? (
-                      <div className="grid min-w-0 gap-3 sm:grid-cols-2">
-                        {grokCredentialPicker}
-                        <EditorField label="Provider">
-                          {consentProviderPicker ?? (
-                            <Input
-                              aria-label="Provider"
-                              value={
-                                provider ? providerCatalog.label(provider) : ""
-                              }
-                              readOnly
-                            />
-                          )}
-                        </EditorField>
-                      </div>
-                    ) : (
-                      consentProviderPicker
-                    ),
-                    accountPicker,
-                    accountCards,
-                    modelPicker: proxyActive ? modelEditor : null,
-                    stackedModelFields: client.id === "grok-build",
-                  }
-                : null
-            }
-            skills={
-              skillsEligible
-                ? {
-                    include: selectedSkills.length > 0,
-                    setInclude: (value) =>
-                      setSelectedSkillIds(value ? null : new Set()),
-                    names: allSkills.map((skill) => skill.name),
-                    total: skillsTotal,
-                  }
-                : null
-            }
-            plugins={
-              pluginsEnabled && compatiblePlugins.length > 0
-                ? {
-                    all: compatiblePlugins,
-                    selectedIds: new Set(selectedPlugins.map((p) => p.id)),
-                    setSelectedIds: (ids) =>
-                      setPluginSelections((current) =>
-                        new Map(current).set(pluginSelectionContext, ids),
-                      ),
-                  }
-                : null
-            }
-            platform={
-              <ConnectionPlatformToggle
-                value={platform}
-                onValueChange={setPlatform}
-                ariaLabel="Select a platform"
-                dataTestId="connect-platform-select"
-              />
-            }
-          />
-        )}
+        {!showSetupSummary &&
+          connectRequest &&
+          !connectRequestDecided &&
+          consentOptions}
         {!showSetupSummary && !connectRequest && (
           <Collapsible
             open={customizing}
@@ -2489,60 +2730,7 @@ export function ConnectCommandPanel({
           >
             {commandStatus}
           </output>
-          <CreditWarningNotice
-            warning={
-              result?.creditWarning ??
-              (adoptedSetupId ? seededSetup?.creditWarning : undefined)
-            }
-          />
-          {/* Notices about model routing wait for the lists they describe. */}
-          {hasRunnableAnything &&
-            !choicesLoading &&
-            (primaryRoutingBlocked && canAttribute === false ? (
-              <InlineNotice variant="info">
-                <InlineNoticeText>
-                  {`Routing ${client.label}'s models needs permission to create virtual keys, so it connects without model routing.`}
-                </InlineNoticeText>
-              </InlineNotice>
-            ) : claudeDesktopSubscriptionHidden && hasProxy && includeProxy ? (
-              <InlineNotice variant="info">
-                <InlineNoticeText>{noVirtualKeyMessage}</InlineNoticeText>
-              </InlineNotice>
-            ) : virtualKeyUnbacked && allPrimaryProviders ? (
-              <InlineNotice variant="info">
-                <InlineNoticeText>{noVirtualKeyMessage}</InlineNoticeText>
-              </InlineNotice>
-            ) : virtualKeyUnbacked ? (
-              <div className="rounded-xl border bg-card">
-                <ProviderKeyGate
-                  reason={noVirtualKeyReason}
-                  provider={soleProvider}
-                  addKeyPhrase={addKeyPhrase}
-                  canAddKey={canCreateProviderKey === true}
-                  onAddKey={() => setShowAddProviderKey(true)}
-                />
-              </div>
-            ) : null)}
-          {approvalProblem &&
-          !(client.id === "grok-build" && approvalProblem === modelProblem) ? (
-            <InlineNotice variant="error" role="alert">
-              <TriangleAlert aria-hidden />
-              <InlineNoticeText>{approvalProblem}</InlineNoticeText>
-            </InlineNotice>
-          ) : connectRequest && failureMessage ? (
-            <InlineNotice variant="error" role="alert">
-              <TriangleAlert aria-hidden />
-              <InlineNoticeText>{failureMessage}</InlineNoticeText>
-              <Button
-                variant="outline"
-                size="xs"
-                className="ml-auto"
-                onClick={() => runGeneration(inputsKey)}
-              >
-                <span>Retry setup</span>
-              </Button>
-            </InlineNotice>
-          ) : null}
+          {setupNotices}
           <div
             className={cn(
               "overflow-hidden rounded-xl border",
@@ -3177,3 +3365,6 @@ const CURSOR_NO_KEYS_MESSAGE =
 // One toast at a time for a selection over a delivery limit; a newer problem
 // replaces the older one instead of stacking.
 const SETUP_LIMIT_TOAST_ID = "connect-setup-limit";
+
+const NOTHING_TO_CONNECT_PROBLEM =
+  "Everything is left out. Choose at least one thing to include.";

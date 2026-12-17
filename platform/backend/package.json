@@ -1,6 +1,6 @@
 {
   "name": "@backend",
-  "version": "1.6.0-rc.1",
+  "version": "1.6.0-rc.2",
   "description": "",
   "author": "",
   "private": true,
@@ -43,6 +43,7 @@
     "update:openappa-template": "node scripts/update-openappa-template.mjs",
     "generate:grok-toml": "node scripts/generate-grok-toml.mjs",
     "check:migrations": "TSX_TSCONFIG_PATH=standalone-scripts.tsconfig.json node --import tsx src/standalone-scripts/check-drizzle-migration-journal.ts && TSX_TSCONFIG_PATH=standalone-scripts.tsconfig.json node --import tsx src/standalone-scripts/lint-drizzle-migrations.ts",
+    "check:gemini-catalog": "TSX_TSCONFIG_PATH=standalone-scripts.tsconfig.json node --import tsx src/standalone-scripts/check-gemini-catalog.ts",
     "check:layers": "node scripts/check-layers.mjs",
     "check:layers:update": "node scripts/check-layers.mjs --update",
     "check:projects": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/check-projects.mjs",

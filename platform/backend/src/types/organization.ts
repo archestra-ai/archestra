@@ -517,6 +517,12 @@ export const UpdateSecuritySettingsSchema = z.object({
   allowChatFileUploads: z.boolean().optional(),
   allowUnauthenticatedLlmProxyRequests: z.boolean().optional(),
   keepMediaInLogs: z.boolean().optional(),
+  blockUnpricedModels: z
+    .boolean()
+    .optional()
+    .describe(
+      "Refuse LLM proxy requests to models with no price (the ones charged at the default estimate) with a 403, until an administrator sets the model's price.",
+    ),
   newAppsDisabledByDefault: z.boolean().optional(),
   newAppsLockedByDefault: z.boolean().optional(),
   /** `null` turns the IaC lock off. */
@@ -683,6 +689,12 @@ export const UpdateConnectionSettingsSchema = z.object({
   connectionLlmProxyEnabled: z.boolean().optional(),
   connectionPluginsEnabled: z.boolean().optional(),
   connectionRuntimeHandoffEnabled: z.boolean().optional(),
+  connectionAppEnabled: z
+    .boolean()
+    .optional()
+    .describe(
+      "Beta: the Connect page offers the desktop app and CLI. False offers only the bash and PowerShell installers. Has effect only where ARCHESTRA_CONNECT_APP_ENABLED is true.",
+    ),
   connectionRuntimeHandoffInstructions: z
     .string()
     .trim()

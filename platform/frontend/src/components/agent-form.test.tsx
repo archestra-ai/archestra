@@ -8513,8 +8513,8 @@ describe("AgentForm save payload and failure handling", () => {
           const notice = noticeText.closest('[data-slot="inline-notice"]');
           expect(notice).toHaveAttribute("role", "status");
           expect(notice).toHaveClass(
-            "[&>svg]:text-[#A25E07]",
-            "dark:[&>svg]:text-amber-400",
+            "**:data-[slot=inline-notice-icon]:text-[#A25E07]",
+            "dark:**:data-[slot=inline-notice-icon]:text-amber-400",
             "text-muted-foreground",
           );
           expect(notice).not.toHaveClass("border");

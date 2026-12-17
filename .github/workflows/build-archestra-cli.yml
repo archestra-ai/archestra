@@ -8,6 +8,15 @@ name: Build Archestra CLI
 #   archestra-linux-arm64        archestra-linux-x86_64
 #   archestra-windows-arm64.exe  archestra-windows-x86_64.exe
 #
+# and, for each macOS CPU, the same program as a macOS app, Archestra.app,
+# on a disk image (a single file is what a browser downloads; an app is a
+# folder):
+#
+#   Archestra-darwin-arm64.dmg   Archestra-darwin-x86_64.dmg
+#
+# The Connect page offers the app to a Mac; the terminal setup, the install
+# scripts and the program's own updates keep using the bare binaries.
+#
 # The backend serves these files from the platform image. The image does not
 # compile them (macOS and Windows binaries cannot be built in a Linux image):
 # the archestra-cli-release stage of platform/Dockerfile downloads the release
@@ -37,10 +46,12 @@ name: Build Archestra CLI
 # publish and the lock pull request; both are idempotent. Dispatching on
 # another branch only builds.
 #
-# The two Windows binaries are code-signed and the two macOS binaries are
-# code-signed and notarized by Apple before the release is published, so SHA256SUMS and the lock cover the signed files; see
-# the `sign-windows` and `sign-macos` jobs. Linux has no code signing; the
-# checksums and the attestation cover those files.
+# The two Windows binaries are code-signed, and the two macOS binaries and
+# the two disk images with their apps are code-signed and notarized by Apple
+# (the disk images with the ticket stapled) before the release is published, so SHA256SUMS and the lock
+# cover the signed files; see the `sign-windows` and `sign-macos` jobs. A run
+# that does not publish (a branch) packages the disk images unsigned. Linux has no
+# code signing; the checksums and the attestation cover those files.
 
 # The two path lists are duplicated on purpose: GitHub Actions does not
 # support YAML anchors, so they must be kept in sync by hand.
@@ -114,10 +125,12 @@ jobs:
             runner: macos-latest
             file: archestra-darwin-arm64
             runs-here: true
+            app: Archestra-darwin-arm64.dmg
           - target: x86_64-apple-darwin
             runner: macos-latest
             file: archestra-darwin-x86_64
             runs-here: false
+            app: Archestra-darwin-x86_64.dmg
           # Linux: static musl binaries, so one file runs on any distribution.
           # Each CPU builds on a runner of that CPU: musl-tools provides
           # musl-gcc for the runner's own CPU only.
@@ -221,6 +234,47 @@ jobs:
           if-no-files-found: error
           retention-days: "14"
           # A re-run of this job replaces its file from the earlier attempt.
+          overwrite: "true"
+
+      # The macOS app around the same binary, on a disk image, unsigned:
+      # `sign-macos` signs the app as a bundle and the disk image, notarizes
+      # them and staples the ticket for a release. The executable in the app
+      # and its served copy (Contents/Helpers) are the binary above byte for
+      # byte, which `sign-macos` checks.
+      # dmgbuild lays out the disk image's window (the app, an arrow,
+      # Applications), pinned with hashes. It needs Python 3.11 or newer.
+      - name: Install dmgbuild
+        if: matrix.app
+        run: |
+          set -euo pipefail
+          python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' \
+            || { echo "::error::dmgbuild needs Python 3.11 or newer, the runner has $(python3 --version)"; exit 1; }
+          python3 -m venv "${RUNNER_TEMP}/dmgbuild"
+          "${RUNNER_TEMP}/dmgbuild/bin/pip" install --quiet --require-hashes -r scripts/dmgbuild-requirements.txt
+
+      - name: Package the macOS app
+        if: matrix.app
+        env:
+          APP: ${{ matrix.app }}
+          DMGBUILD: ${{ runner.temp }}/dmgbuild/bin/dmgbuild
+        run: |
+          set -euo pipefail
+          version="$(python3 ../../.github/scripts/archestra-cli-version-check.py version)"
+          out="target/app/${FILE}"
+          rm -rf "$out"
+          mkdir -p "$out"
+          bash scripts/make-macos-app.sh "target/served/${FILE}" "$out" "$version"
+          sh scripts/make-macos-dmg.sh "$out/Archestra.app" "target/served/${APP}"
+          ls -l "target/served/${APP}"
+
+      - name: Upload macOS app
+        if: matrix.app
+        uses: $/.github/actions/github-upload-artifact
+        with:
+          name: ${{ matrix.app }}
+          path: platform/archestra-cli/target/served/${{ matrix.app }}
+          if-no-files-found: error
+          retention-days: "14"
           overwrite: "true"
 
   # Runs next to `build`, so the signing jobs know before they sign whether this
@@ -405,9 +459,10 @@ jobs:
           retention-days: "14"
           overwrite: "true"
 
-  # Signs the two macOS binaries with the Developer ID Application certificate,
-  # has Apple notarize them, and replaces their
-  # artifacts, so `publish` downloads the signed files under the same names.
+  # Signs the two macOS binaries and the two macOS apps with the Developer ID
+  # Application certificate, has Apple notarize them, staples the ticket to
+  # the apps, and replaces their artifacts, so `publish` downloads the signed
+  # files under the same names.
   # Only a run that will publish signs. Like `sign-windows`, this job builds
   # nothing and runs no build output, and it is the only job that sees the
   # Apple secrets: they are secrets of the `archestra-cli-release` environment,
@@ -433,6 +488,8 @@ jobs:
           sparse-checkout: |
             .github/actions
             .github/scripts
+            platform/archestra-cli/scripts
+            platform/archestra-cli/assets
 
       - name: Download the two macOS binaries
         uses: $/.github/actions/github-download-artifact
@@ -441,8 +498,26 @@ jobs:
           path: dist
           merge-multiple: "true"
 
+      # Artifact patterns are case-sensitive: the apps need their own.
+      - name: Download the two macOS apps
+        uses: $/.github/actions/github-download-artifact
+        with:
+          pattern: Archestra-darwin-*
+          path: dist
+          merge-multiple: "true"
+
+      # The signed app goes on a new disk image, laid out as the build job's.
+      - name: Install dmgbuild
+        run: |
+          set -euo pipefail
+          python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' \
+            || { echo "::error::dmgbuild needs Python 3.11 or newer, the runner has $(python3 --version)"; exit 1; }
+          python3 -m venv "${RUNNER_TEMP}/dmgbuild"
+          "${RUNNER_TEMP}/dmgbuild/bin/pip" install --quiet --require-hashes -r platform/archestra-cli/scripts/dmgbuild-requirements.txt
+
       - name: Sign, notarize and verify
         env:
+          DMGBUILD: ${{ runner.temp }}/dmgbuild/bin/dmgbuild
           SIGNING_CERTIFICATE_BASE64: ${{ secrets.APPLE_SIGNING_CERTIFICATE_BASE64 }}
           SIGNING_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_SIGNING_CERTIFICATE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
@@ -465,6 +540,24 @@ jobs:
         with:
           name: archestra-darwin-x86_64
           path: dist/archestra-darwin-x86_64
+          if-no-files-found: error
+          retention-days: "14"
+          overwrite: "true"
+
+      - name: Replace the arm64 app artifact with the signed app
+        uses: $/.github/actions/github-upload-artifact
+        with:
+          name: Archestra-darwin-arm64.dmg
+          path: dist/Archestra-darwin-arm64.dmg
+          if-no-files-found: error
+          retention-days: "14"
+          overwrite: "true"
+
+      - name: Replace the x86_64 app artifact with the signed app
+        uses: $/.github/actions/github-upload-artifact
+        with:
+          name: Archestra-darwin-x86_64.dmg
+          path: dist/Archestra-darwin-x86_64.dmg
           if-no-files-found: error
           retention-days: "14"
           overwrite: "true"
@@ -507,13 +600,23 @@ jobs:
           path: dist
           merge-multiple: "true"
 
-      # Lets users check a binary was built here, from this commit:
+      - name: Download the two macOS apps
+        if: env.PUBLISHED == 'false'
+        uses: $/.github/actions/github-download-artifact
+        with:
+          pattern: Archestra-*
+          path: dist
+          merge-multiple: "true"
+
+      # Lets users check a file was built here, from this commit:
       # gh attestation verify archestra-<os>-<arch> --repo archestra-ai/archestra
       - name: Attest the binaries
         if: env.PUBLISHED == 'false'
         uses: actions/attest-build-provenance@v4.2.2
         with:
-          subject-path: dist/archestra-*
+          subject-path: |
+            dist/archestra-*
+            dist/Archestra-*
 
       - name: Create and publish release
         if: env.PUBLISHED == 'false'
@@ -532,11 +635,12 @@ jobs:
               gh release delete "${draft}" --repo "${GITHUB_REPOSITORY}" --yes
             done
 
-          (cd dist && sha256sum archestra-* > SHA256SUMS)
+          (cd dist && sha256sum archestra-* Archestra-* > SHA256SUMS)
           # Refuses a missing or an unexpected file, so a release always has
-          # exactly the six files. The lock it writes here is not used.
+          # exactly the six binaries and the two macOS apps. The lock it
+          # writes here is not used.
           python3 .github/scripts/archestra-cli-release-lock.py \
-            --version "${VERSION}" --dir dist --repository "${GITHUB_REPOSITORY}" \
+            --version "${VERSION}" --dir dist --repository "${GITHUB_REPOSITORY}" --with-app \
             --output "${RUNNER_TEMP}/release.lock.json"
 
           {
@@ -556,7 +660,7 @@ jobs:
             --title "Archestra CLI v${VERSION}" \
             --notes-file "${RUNNER_TEMP}/notes.md" \
             --draft
-          gh release upload "${TAG}" dist/archestra-* dist/SHA256SUMS --repo "${GITHUB_REPOSITORY}"
+          gh release upload "${TAG}" dist/archestra-* dist/Archestra-* dist/SHA256SUMS --repo "${GITHUB_REPOSITORY}"
           gh release edit "${TAG}" --repo "${GITHUB_REPOSITORY}" --draft=false --latest=false
 
       # The `lock` job opens this pull request. These are the same steps by
@@ -640,7 +744,7 @@ jobs:
       - name: Generate releaser token
         id: token
         if: steps.current.outputs.proceed == 'true'
-        uses: archestra-ai/.github/actions/github-app-token@v1.47.2
+        uses: archestra-ai/.github/actions/github-app-token@v1.48.0
         with:
           app-id: ${{ secrets.ARCHESTRA_RELEASER_GITHUB_APP_ID }}
           private-key: ${{ secrets.ARCHESTRA_RELEASER_GITHUB_APP_PRIVATE_KEY }}
@@ -722,7 +826,7 @@ jobs:
           fi
 
           pr_title="chore: update Archestra CLI release lock to v$VERSION"
-          pr_body="Pin [\`$TAG\`](https://github.com/$GH_REPO/releases/tag/$TAG) in \`$LOCK_FILE\`: the version, the URL of the release and the SHA-256 of each of its six files, computed from the published files.
+          pr_body="Pin [\`$TAG\`](https://github.com/$GH_REPO/releases/tag/$TAG) in \`$LOCK_FILE\`: the version, the URL of the release and the SHA-256 of each of its files (the six binaries and the two macOS apps), computed from the published files.
 
           Platform images built after this merges download these files, verify them and serve them to users' computers as \`archestra\` v$VERSION. The merge queue builds the platform image from this pull request, so a file that is missing or does not match its checksum fails there."
           owner="${GH_REPO%%/*}"

@@ -1544,6 +1544,55 @@ describe("ConnectCommandPanel", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("prepares a row's setup for the computer that asked, keeping the default lists open", async () => {
+    const onSetupState = vi.fn();
+    const view = renderPanel({
+      variant: "row",
+      requestPlatform: "linux",
+      onSetupState,
+    });
+
+    await waitFor(() =>
+      expect(onSetupState).toHaveBeenLastCalledWith({
+        setupId: "setup-1",
+        problem: null,
+        // What the approved page then lists for the app.
+        gives: {
+          gateway: { id: "g1", name: "My Gateway" },
+          mcpServerName: "my_gateway",
+          proxySelected: true,
+          skillsSelected: true,
+        },
+      }),
+    );
+    expect(createSetupMock).toHaveBeenCalledTimes(1);
+    expect(createSetupMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        clientId: "claude-code",
+        platform: "linux",
+        // Skills and plugins added later reach this app on its next update.
+        skillsDefault: true,
+        pluginsDefault: true,
+      }),
+    );
+    // The approval around the row shows the decision; the row has no
+    // command of its own.
+    expect(screen.queryByText(COMMAND)).toBeNull();
+
+    // A refused approval asks for the setup again.
+    view.rerender(
+      <ConnectCommandPanel
+        {...renderPanelProps({
+          variant: "row",
+          requestPlatform: "linux",
+          onSetupState,
+          refreshToken: 1,
+        })}
+      />,
+    );
+    await waitFor(() => expect(createSetupMock).toHaveBeenCalledTimes(2));
+  });
+
   it("omits skills from the setup when connecting skills is disabled", async () => {
     renderPanel({ skillsEnabled: false });
 

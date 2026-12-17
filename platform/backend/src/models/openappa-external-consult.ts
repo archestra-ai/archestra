@@ -209,6 +209,7 @@ class OpenappaExternalConsultModel {
     if (filters.sessionId)
       conditions.push(eq(table.sessionId, filters.sessionId));
     if (filters.callerId) conditions.push(eq(table.callerId, filters.callerId));
+    if (filters.agentId) conditions.push(eq(table.agentId, filters.agentId));
     if (filters.llmSessionId) {
       // The LLM session id is the client's own session id, the part after
       // the caller scope in OpenAPPA's session id. Matching it to session
@@ -269,6 +270,8 @@ export interface ExternalConsultFilters {
   root?: string;
   sessionId?: string;
   callerId?: string;
+  /** The agent the consult's request came through. */
+  agentId?: string;
   /** The LLM session (client session id) the consults were raised in. */
   llmSessionId?: string;
   /** Case-insensitive substring of the external's name or the session ID. */

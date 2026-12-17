@@ -197,19 +197,24 @@ class InvitationModel {
     return result;
   }
 
-  /**
-   * Delete an invitation by its ID
-   */
-  static async delete(invitationId: string) {
-    logger.debug(
-      { invitationId },
-      "InvitationModel.delete: deleting invitation",
-    );
-    const result = await db
+  static async deleteCanceled({
+    id,
+    organizationId,
+  }: {
+    id: string;
+    organizationId: string;
+  }) {
+    const [deleted] = await db
       .delete(schema.invitationsTable)
-      .where(eq(schema.invitationsTable.id, invitationId));
-    logger.debug({ invitationId }, "InvitationModel.delete: completed");
-    return result;
+      .where(
+        and(
+          eq(schema.invitationsTable.id, id),
+          eq(schema.invitationsTable.organizationId, organizationId),
+          eq(schema.invitationsTable.status, "canceled"),
+        ),
+      )
+      .returning();
+    return deleted;
   }
 
   static async deleteAutoProvisionedByEmailInOrganization(params: {

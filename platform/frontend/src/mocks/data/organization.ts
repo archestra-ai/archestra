@@ -36,6 +36,7 @@ export function makeOrganization(
     allowChatFileUploads: true,
     allowUnauthenticatedLlmProxyRequests: false,
     keepMediaInLogs: false,
+    blockUnpricedModels: false,
     allowToolAutoAssignment: true,
     // Configured, so the knowledge section renders its pages rather than the
     // "Configuration is needed" placeholder every route below /knowledge is
@@ -95,6 +96,7 @@ export function makeOrganization(
     connectionSkillsEnabled: true,
     connectionLlmProxyEnabled: true,
     connectionPluginsEnabled: true,
+    connectionAppEnabled: true,
     connectionRuntimeHandoffEnabled: false,
     connectionRuntimeHandoffInstructions: null,
     modelProviderOverrides: null,

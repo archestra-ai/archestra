@@ -117,6 +117,39 @@ if ! as_user 'command -v rustup' >/dev/null 2>&1; then
   sudo -iu "$user" /tmp/rustup-init -y --no-modify-path --profile minimal --default-toolchain none
   rm -f /tmp/rustup-init
 fi
+step "PostgreSQL 18 with pgvector"
+# One server for every worktree's stack (dev-vm/postgres.sh), and the binaries
+# scripts/dev-lite.sh needs. PostgreSQL 18 comes from the PGDG repository.
+# The package's own cluster would hold port 5432, which postgres.sh uses.
+pg_packages="postgresql-18 postgresql-18-pgvector"
+# shellcheck disable=SC2086
+if ! dpkg -s $pg_packages >/dev/null 2>&1; then
+  export DEBIAN_FRONTEND=noninteractive
+  if ! dpkg -s postgresql-common >/dev/null 2>&1; then
+    apt-get update -q
+    apt-get install -y -q --no-install-recommends postgresql-common
+  fi
+  sed -i 's/^#\? *create_main_cluster *=.*/create_main_cluster = false/' /etc/postgresql-common/createcluster.conf
+  [ -f /etc/apt/sources.list.d/pgdg.sources ] || [ -f /etc/apt/sources.list.d/pgdg.list ] \
+    || /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y >/dev/null
+  # shellcheck disable=SC2086
+  apt-get install -y -q --no-install-recommends $pg_packages
+fi
+
+step "swap file"
+# The VM is one machine for every worktree's stack. Without swap, out of
+# memory means a VM that no longer answers, for all of them; with it, a slow
+# one. The VM's kernel has no zram, so the swap is a file on its disk, as large
+# as its memory. start.sh turns it on again after a VM restart.
+if [ ! -f /swapfile ]; then
+  fallocate -l "$(awk '$1 == "MemTotal:" { print $2 }' /proc/meminfo)K" /swapfile
+  chmod 600 /swapfile
+  mkswap /swapfile >/dev/null
+fi
+if ! grep -q '^/swapfile ' /proc/swaps && ! swapon /swapfile; then
+  echo "provision.sh: the kernel refused /swapfile as swap (swapon). The VM runs without swap: out of memory it stops answering." >&2
+fi
+
 # For login shells, which is how dev-vm runs every command: cargo, and in a
 # worktree that start.sh gave a stack, that stack's Tilt port, so `tilt up`,
 # `tilt logs` and `tilt trigger` reach the worktree's own Tilt. cargo is
@@ -125,6 +158,7 @@ fi
 # Archestra's own.
 cat > /etc/profile.d/archestra-dev-vm.sh <<'EOF'
 case ":$PATH:" in *":$HOME/.cargo/bin:"*) ;; *) [ -d "$HOME/.cargo/bin" ] && PATH="$PATH:$HOME/.cargo/bin" ;; esac
+case ":$PATH:" in *":/usr/lib/postgresql/18/bin:"*) ;; *) [ -d /usr/lib/postgresql/18/bin ] && PATH="$PATH:/usr/lib/postgresql/18/bin" ;; esac
 export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 if [ -r "$HOME/.archestra-dev-vm/stacks" ]; then
   _stack="$(awk -v pwd="$PWD/" 'index(pwd, $2 "/") == 1 { print $1; exit }' "$HOME/.archestra-dev-vm/stacks")"

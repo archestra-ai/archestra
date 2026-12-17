@@ -89,27 +89,29 @@ export function SubscriptionReconnectNotice({
           )}
         </div>
       ) : (
-        <InlineNotice className={className}>
-          <KeyRound />
-          <span className="font-medium">
-            {credential.name} needs reconnecting
-          </span>
-          {turnedOffMessage ? (
-            <InlineNoticeText>{turnedOffMessage}</InlineNoticeText>
-          ) : (
-            <>
-              <InlineNoticeText>Sign in again to continue.</InlineNoticeText>
+        <InlineNotice
+          className={className}
+          action={
+            turnedOffMessage ? null : (
               <Button
                 type="button"
                 variant="outline"
                 size="xs"
-                className="ml-auto shrink-0 bg-background"
+                className="bg-background"
                 onClick={() => setOpen(true)}
               >
                 Reconnect
               </Button>
-            </>
-          )}
+            )
+          }
+        >
+          <KeyRound />
+          <span className="font-medium">
+            {credential.name} needs reconnecting
+          </span>
+          <InlineNoticeText>
+            {turnedOffMessage ?? "Sign in again to continue."}
+          </InlineNoticeText>
         </InlineNotice>
       )}
       {open && (

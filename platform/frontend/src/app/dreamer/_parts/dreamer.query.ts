@@ -21,6 +21,16 @@ export type DreamerRun = {
   startedByName: string | null;
   startedAt: string;
   finishedAt: string | null;
+  /** The run reads only each person's this many newest sessions; null for all. */
+  sessionsLimit: number | null;
+  /** How many uploaded sessions the run took; null until it chose them. */
+  sessions: number | null;
+  /** How many of those sessions the Miner went through so far. */
+  sessionsMined: number;
+  /** The step the run is at; null before the Miner starts. */
+  stage: "miner" | "grouper" | "curator" | null;
+  /** How many model calls the run made so far. */
+  callsDone: number;
 };
 
 export type DreamerChangeKind = "rule" | "skill_edit" | "new_skill" | "setup";
@@ -119,6 +129,10 @@ export type DreamerProposal = {
 
 export type DreamerProposalDetail = DreamerProposal & {
   insights: (DreamerInsight & { lessons: DreamerLesson[] })[];
+  /** The people the entries the reader may see come from. */
+  people: { userId: string; name: string }[];
+  /** The repos of those entries. */
+  repos: string[];
 };
 
 export type DreamerRecordSummary = {
@@ -187,10 +201,11 @@ export function useDreamerRuns() {
 export function useStartDreamerRun() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async () => {
+    /** A run over each person's newest `sessions` sessions. */
+    mutationFn: async (sessions: number) => {
       const { data, error } = await archestraApiClient.post<{
         200: DreamerRun;
-      }>({ url: "/api/dreamer/runs" });
+      }>({ url: "/api/dreamer/runs", body: { sessions } });
       if (error) {
         // A run already in progress (409) is told in the same toast.
         handleApiError(error);
@@ -207,10 +222,11 @@ export function useStartDreamerRun() {
 
 export function useDreamerProposals(params: {
   runId: string | undefined;
+  owner: string | undefined;
   enabled: boolean;
 }) {
   return useQuery({
-    queryKey: [...dreamerKeys.proposals, params.runId],
+    queryKey: [...dreamerKeys.proposals, params.runId, params.owner],
     queryFn: async () => {
       const { data, error } = await archestraApiClient.get<{
         200: DreamerProposal[];
@@ -237,10 +253,11 @@ export function useDreamerProposal(id: string) {
 
 export function useDreamerInsights(params: {
   runId: string | undefined;
+  owner: string | undefined;
   enabled: boolean;
 }) {
   return useQuery({
-    queryKey: [...dreamerKeys.insights, params.runId],
+    queryKey: [...dreamerKeys.insights, params.runId, params.owner],
     queryFn: async () => {
       const { data, error } = await archestraApiClient.get<{
         200: DreamerInsightSummary[];
@@ -265,16 +282,29 @@ export function useDreamerInsight(id: string) {
   });
 }
 
-/** The caller's own records, the newest session day first. */
-export function useDreamerRecords(params: { limit: number; offset: number }) {
+/** The records the caller may read, the newest session day first. */
+export function useDreamerRecords(params: {
+  limit: number;
+  offset: number;
+  owner: string | undefined;
+}) {
   return useQuery({
-    queryKey: [...dreamerKeys.records, params.limit, params.offset],
+    queryKey: [
+      ...dreamerKeys.records,
+      params.limit,
+      params.offset,
+      params.owner,
+    ],
     queryFn: async () => {
       const { data, error } = await archestraApiClient.get<{
         200: Paginated<DreamerRecordSummary>;
       }>({
         url: "/api/dreamer/records",
-        query: { limit: params.limit, offset: params.offset },
+        query: {
+          limit: params.limit,
+          offset: params.offset,
+          ...(params.owner && { owner: params.owner }),
+        },
       });
       throwOnApiError(error, { toastOnError: false });
       return data ?? { data: [], pagination: { total: 0 } };
@@ -351,6 +381,97 @@ export function isRunActive(run: DreamerRun): boolean {
   return run.status === "queued" || run.status === "running";
 }
 
+/** The thresholds of the steps; see `backend/src/types/dreamer.ts`. */
+export type DreamerThresholds = {
+  minPrompts: number;
+  minMinutes: number;
+  insightSessions: number;
+  ruleSessions: number;
+  editSessions: number;
+  setupSessions: number;
+  skillSessions: number;
+  skillDays: number;
+  teamPeople: number;
+};
+
+/**
+ * An LLM key and one of its models for each step. A null key is the
+ * organization's default key and model; then the model is null too.
+ */
+export type DreamerPeople = {
+  /** The caller's user id. */
+  userId: string;
+  admin: boolean;
+  people: { userId: string; name: string }[];
+};
+
+export type DreamerSettingsInput = {
+  minerLlmApiKeyId: string | null;
+  minerModelId: string | null;
+  runLlmApiKeyId: string | null;
+  runModelId: string | null;
+  thresholds: DreamerThresholds;
+};
+
+export type DreamerSettings = DreamerSettingsInput & {
+  defaultThresholds: DreamerThresholds;
+  updatedAt: string | null;
+};
+
+/**
+ * Whether the caller is a dreamer admin, and the people the owner filter
+ * offers them (names anonymized but their own).
+ */
+export function useDreamerPeople() {
+  return useQuery({
+    queryKey: dreamerKeys.people,
+    queryFn: async () => {
+      const { data, error } = await archestraApiClient.get<{
+        200: DreamerPeople;
+      }>({ url: "/api/dreamer/people" });
+      throwOnApiError(error, { toastOnError: false });
+      return data ?? { userId: "", admin: false, people: [] };
+    },
+  });
+}
+
+export function useDreamerSettings() {
+  return useQuery({
+    queryKey: dreamerKeys.settings,
+    queryFn: async () => {
+      const { data, error } = await archestraApiClient.get<{
+        200: DreamerSettings;
+      }>({ url: "/api/dreamer/settings" });
+      throwOnApiError(error, { toastOnError: false });
+      return data ?? null;
+    },
+  });
+}
+
+export function useSaveDreamerSettings() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: DreamerSettingsInput) => {
+      const { data, error } = await archestraApiClient.put<{
+        200: DreamerSettings;
+      }>({
+        url: "/api/dreamer/settings",
+        body,
+        headers: { "Content-Type": "application/json" },
+      });
+      if (error) {
+        handleApiError(error);
+        throw toApiError(error);
+      }
+      return data;
+    },
+    onSuccess: (data) => {
+      toast.success("Settings saved");
+      queryClient.setQueryData(dreamerKeys.settings, data);
+    },
+  });
+}
+
 // === internal ===
 
 /** How often the runs are read again while one is queued or running. */
@@ -362,10 +483,16 @@ const dreamerKeys = {
   proposals: ["dreamer", "proposals"] as const,
   insights: ["dreamer", "insights"] as const,
   records: ["dreamer", "records"] as const,
+  settings: ["dreamer", "settings"] as const,
+  people: ["dreamer", "people"] as const,
 };
 
-function runItemsQuery(params: { runId: string | undefined }) {
+function runItemsQuery(params: {
+  runId: string | undefined;
+  owner: string | undefined;
+}) {
   return {
     ...(params.runId && { runId: params.runId }),
+    ...(params.owner && { owner: params.owner }),
   };
 }

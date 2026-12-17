@@ -51,6 +51,14 @@ export type ConnectionSetupInputs = {
   model: string | null;
   skillIds: string[] | null;
   pluginIds: string[] | null;
+  /**
+   * The skill list was left on everything offered, so a later update
+   * rebuilds it from what is offered then. Only the approval rows set it;
+   * absent, the key reads as before.
+   */
+  skillsDefault?: boolean;
+  /** The same for the plugin list. */
+  pluginsDefault?: boolean;
 };
 
 /**
@@ -71,6 +79,9 @@ export function connectionSetupInputsKey(inputs: ConnectionSetupInputs) {
     model: inputs.model,
     skillIds: inputs.skillIds,
     pluginIds: inputs.pluginIds,
+    // Left out of the string while unset.
+    skillsDefault: inputs.skillsDefault,
+    pluginsDefault: inputs.pluginsDefault,
   });
 }
 
@@ -192,6 +203,10 @@ export function connectionSetupBody(
     model: inputs.model ?? undefined,
     skills,
     ...(inputs.pluginIds ? { pluginIds: inputs.pluginIds } : {}),
+    ...(inputs.skillsDefault && skills ? { skillsDefault: true } : {}),
+    ...(inputs.pluginsDefault && inputs.pluginIds?.length
+      ? { pluginsDefault: true }
+      : {}),
   };
 }
 

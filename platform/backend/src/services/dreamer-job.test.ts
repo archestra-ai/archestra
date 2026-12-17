@@ -1,3 +1,4 @@
+import { gzipSync } from "node:zlib";
 import { eq } from "drizzle-orm";
 import { HttpResponse, http } from "msw";
 import db, { schema } from "@/database";
@@ -6,9 +7,14 @@ import {
   ModelModel,
   OrganizationModel,
 } from "@/models";
+import CodingSessionModel from "@/models/coding-session";
 import DreamerRecordModel from "@/models/dreamer-record";
 import DreamerRunModel from "@/models/dreamer-run";
 import DreamerSetupModel from "@/models/dreamer-setup";
+import {
+  sha256,
+  signedInDevice,
+} from "@/routes/session-upload/session-upload.test-helpers";
 import { TaskInterruptedByShutdownError } from "@/task-queue/task-interrupted-error";
 import { describe, expect, test } from "@/test";
 import { useMswServer } from "@/test/msw";
@@ -182,14 +188,77 @@ async function setup(fixtures: Fixtures, options?: { model?: boolean }) {
     },
   });
 
-  /** A session of the person with one problem. */
-  const record = (params: {
+  const devices = new Map<string, string>();
+  /**
+   * A session the person uploaded, that day, with this many prompts five
+   * minutes apart. With one prompt it is too short for the Miner to call.
+   */
+  const upload = async (params: {
+    user: { id: string };
+    sessionId: string;
+    day: string;
+    prompts?: number;
+  }) => {
+    let deviceId = devices.get(params.user.id);
+    if (!deviceId) {
+      deviceId = (
+        await signedInDevice({
+          organizationId: organization.id,
+          userId: params.user.id,
+        })
+      ).deviceId;
+      devices.set(params.user.id, deviceId);
+    }
+    const text = `${Array.from({ length: params.prompts ?? 1 }, (_, n) =>
+      JSON.stringify({
+        type: "user",
+        timestamp: `${params.day}T10:${String(5 * n).padStart(2, "0")}:00Z`,
+        message: { role: "user", content: `prompt ${n}` },
+      }),
+    ).join("\n")}\n`;
+    const entry = {
+      path: `${params.sessionId}.jsonl`,
+      size: Buffer.byteLength(text),
+      sha256: sha256(text),
+    };
+    const owner = { organizationId: organization.id, userId: params.user.id };
+    await CodingSessionModel.upsert({
+      owner,
+      desktopDeviceId: deviceId,
+      clientId: "claude-code",
+      sessionId: params.sessionId,
+      body: {
+        repo: REPO,
+        project: "demo",
+        title: "",
+        startedAt: null,
+        endedAt: new Date(`${params.day}T12:00:00Z`),
+        checkout: "",
+        files: [entry],
+      },
+    });
+    const session = await CodingSessionModel.find({
+      owner,
+      clientId: "claude-code",
+      sessionId: params.sessionId,
+    });
+    if (!session) throw new Error("the session was not stored");
+    await CodingSessionModel.putFile({
+      codingSessionId: session.id,
+      ...entry,
+      gzip: gzipSync(text),
+    });
+  };
+
+  /** A session the person uploaded, with its record of one problem. */
+  const record = async (params: {
     user: { id: string };
     sessionId: string;
     day: string;
     what: string;
-  }) =>
-    DreamerRecordModel.upsertMany({
+  }) => {
+    await upload(params);
+    await DreamerRecordModel.upsertMany({
       organizationId: organization.id,
       userId: params.user.id,
       records: [
@@ -214,18 +283,23 @@ async function setup(fixtures: Fixtures, options?: { model?: boolean }) {
         },
       ],
     });
+  };
 
-  const run = async (context: { shutdownSignal?: AbortSignal } = {}) => {
+  const run = async (
+    context: { shutdownSignal?: AbortSignal } = {},
+    sessionsLimit?: number,
+  ) => {
     const { id } = await DreamerRunModel.create({
       organizationId: organization.id,
       startedByUserId: alice.id,
       pipelineVersion: "test",
+      sessionsLimit,
     });
     await handleDreamerRun({ runId: id }, { taskId: "task", ...context });
     return id;
   };
 
-  return { organization, alice, bob, record, run };
+  return { organization, alice, bob, upload, record, run };
 }
 
 async function runRow(id: string) {
@@ -403,6 +477,59 @@ describe("handleDreamerRun", () => {
       .from(schema.dreamerProposalsTable)
       .where(eq(schema.dreamerProposalsTable.runId, second));
     expect(secondProposal).toMatchObject({ sessionsN: 4, sessionsM: 4 });
+  });
+
+  test("a run takes each person's newest sessions, mines them first, and reads only their records", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const world = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    await threeSessions(world);
+    // Alice's newest session: long enough to review, and not reviewed yet.
+    await world.upload({
+      user: world.alice,
+      sessionId: "dddd5555-0005",
+      day: "2026-12-04",
+      prompts: 3,
+    });
+    const model = serveModel((prompt) =>
+      prompt.startsWith("You review one coding agent session")
+        ? JSON.stringify({
+            problems: [
+              {
+                id: "",
+                what: "The deploy login expired once more",
+                quote: "the login again",
+                skill: "",
+                needed: "Renew the login first",
+              },
+            ],
+          })
+        : undefined,
+    );
+
+    const id = await world.run({}, 1);
+
+    expect(await runRow(id)).toMatchObject({
+      status: "done",
+      sessions: 2,
+      sessionsMined: 2,
+    });
+    const reviews = model.prompts.filter((prompt) =>
+      prompt.startsWith("You review one coding agent session"),
+    );
+    expect(reviews).toHaveLength(1);
+    const grouped = model.grouper().join("\n");
+    expect(grouped).toContain("The deploy login expired once more");
+    expect(grouped).toContain("The deploy login expired in the release");
+    expect(grouped).not.toContain("The deploy login expired again");
   });
 
   test("an answer with no JSON twice fails the run, and stores nothing", async ({

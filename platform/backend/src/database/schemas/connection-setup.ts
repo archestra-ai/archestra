@@ -3,6 +3,7 @@ import {
   boolean,
   index,
   integer,
+  jsonb,
   pgTable,
   primaryKey,
   text,
@@ -79,6 +80,13 @@ const connectionSetupsTable = pgTable(
       { onDelete: "set null" },
     ),
     includeSkills: boolean("include_skills").notNull().default(false),
+    /**
+     * The skill list was left on "everything offered". An update of the setup
+     * rebuilds it from what is offered then, instead of keeping these ids.
+     */
+    skillsDefault: boolean("skills_default").notNull().default(false),
+    /** As `skillsDefault`, for the plugin list. */
+    pluginsDefault: boolean("plugins_default").notNull().default(false),
     /** TTL in days for the lazily-created skill share link; null = never expires. */
     skillLinkTtlDays: integer("skill_link_ttl_days"),
     /** Set after the script fetch lazily creates the share link (audit/revocation). */
@@ -102,14 +110,34 @@ const connectionSetupsTable = pgTable(
         onDelete: "set null",
       },
     ),
+    /**
+     * sha256 hex of a legacy setup token. New CLI grants use oauthGrantId
+     * instead; null for scripts and grant-owned setups.
+     */
+    revokeTokenHash: text("revoke_token_hash"),
+    /** Stable lineage id of the CLI grant that owns this setup. */
+    oauthGrantId: text("oauth_grant_id"),
+    /**
+     * What the `archestra` program reported about the setup on the computer:
+     * the parts with their states and the gateway sign-in, merged report by
+     * report, and how to sign in by hand, from the plan it redeemed. Null
+     * until then, and for setups redeemed as a script. Read it through
+     * `readConnectionSetupResult`: a later version may write parts or states
+     * this one does not know.
+     */
+    connectResult: jsonb("connect_result"),
     createdAt: timestamp("created_at", { mode: "date" }).notNull().defaultNow(),
   },
   (table) => [
     uniqueIndex("connection_setups_token_hash_idx").on(table.tokenHash),
+    uniqueIndex("connection_setups_revoke_token_hash_idx").on(
+      table.revokeTokenHash,
+    ),
     index("connection_setups_org_id_idx").on(table.organizationId),
     // The Connect page lists one user's setups.
     index("connection_setups_user_id_idx").on(table.userId),
     index("connection_setups_token_start_idx").on(table.tokenStart),
+    index("connection_setups_oauth_grant_id_idx").on(table.oauthGrantId),
   ],
 );
 

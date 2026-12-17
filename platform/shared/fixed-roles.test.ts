@@ -50,12 +50,15 @@ describe("fixed role catalog", () => {
   test("a role that grants any action on a resource also lets the holder open it", () => {
     // Every other action on a resource assumes its page can be opened; a
     // writer without read would be a role that cannot reach what it writes.
+    // `log:read-metadata` is itself the narrower way in: the session list
+    // without content.
     const withoutRead = fixedRoles.flatMap((entry) =>
       Object.entries(entry.permission)
         .filter(
           ([resource, actions]) =>
             allAvailableActions[resource as Resource].includes("read") &&
-            !actions?.includes("read"),
+            !actions?.includes("read") &&
+            !actions?.includes("read-metadata"),
         )
         .map(([resource]) => `${entry.role} → ${resource}`),
     );

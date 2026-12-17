@@ -16,6 +16,7 @@
 
 import { DocsPage, resolveMcpClientServerName } from "@archestra/shared";
 import { requiredPagePermissionsMap } from "@archestra/shared/access-control";
+import { enforceConnectChoices } from "@archestra/shared/connect-defaults";
 import { NATIVE_SESSION_CLIENT_LABELS } from "@archestra/shared/connection-setup";
 import {
   BookOpen,
@@ -43,6 +44,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { CopyButton } from "@/components/copy-button";
 import Link from "@/components/link";
 import { McpCatalogIcon } from "@/components/mcp-catalog-icon";
 import { Button } from "@/components/ui/button";
@@ -54,6 +56,10 @@ import {
 } from "@/components/ui/tooltip";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
 import { useHasPermissions } from "@/lib/auth/auth.query";
+import {
+  type ConnectManifest,
+  useConnectManifest,
+} from "@/lib/connect-program.query";
 import { useConnectedSignal } from "@/lib/connect-signal";
 import { getFrontendDocsUrl } from "@/lib/docs/docs";
 import dynamic from "@/lib/dynamic";
@@ -92,6 +98,7 @@ import {
 import {
   AgentSearch,
   approxTokens,
+  COMPACT_SCRIPT_BLOCK,
   fmt,
   nameOf,
   OneOf,
@@ -104,6 +111,27 @@ import {
   useCopy,
 } from "./connect-page-parts";
 import {
+  ProfileDownloadLink,
+  ProgramDownloadTile,
+  useProgramTarget,
+} from "./connect-program-setup";
+import {
+  connectProgramCommand,
+  connectsWithProgram,
+  installAddsContext,
+  offersProgramLinks,
+  type ProgramTarget,
+  programLink,
+  programTargetOs,
+} from "./connect-program.utils";
+import {
+  ConnectProgramButton,
+  RunParts,
+  RunStatusCard,
+  useConnectClick,
+} from "./connect-run";
+import { type RunPart, runOutcome } from "./connect-run.utils";
+import {
   Band,
   ChipIcon,
   Connector,
@@ -115,6 +143,7 @@ import {
   type ConnectedAgent,
   DisconnectLine,
   LastConnectedMark,
+  NewSetupReport,
   useConnectedAgents,
 } from "./connected-agents";
 import { DesktopHistoryNotice } from "./desktop-history-notice";
@@ -192,15 +221,15 @@ export function ConnectPage() {
     // Tools are always included; skills, plugins and model routing can be
     // left out (Choose what to include).
     if (!clientId) return;
-    setChoices({
-      ...readConnectChoices(clientId),
-      tools: true,
-      ...(clientId === "pi" ? { proxy: true, plugins: false } : {}),
-    });
+    setChoices(enforceConnectChoices(clientId, readConnectChoices(clientId)));
     setPicks(readConnectPicks(clientId));
   }, [clientId]);
+  // Which apps the `archestra` program sets up here. Read with the rest, so
+  // an app's command does not change under the reader; a failed read keeps
+  // today's commands.
+  const manifest = useConnectManifest({ platform: detectPlatform() });
 
-  if (data.loading || !client) return <LoadingState />;
+  if (data.loading || !client || manifest.isPending) return <LoadingState />;
 
   const parts = data.partsFor(client);
   const routed = parts.proxy && choices.proxy;
@@ -326,6 +355,7 @@ export function ConnectPage() {
             choices={choices}
             picks={picks}
             prompt={prompt}
+            manifest={manifest.data ?? null}
             onChooseWhatToInclude={() => setDialog("include")}
           />
         </div>
@@ -637,6 +667,7 @@ function ConnectArea({
   choices,
   picks,
   prompt,
+  manifest,
   onChooseWhatToInclude,
 }: {
   data: ConnectPageData;
@@ -647,6 +678,8 @@ function ConnectArea({
   picks: ConnectPicks;
   /** The generic prompt; null when every part is left out. */
   prompt: string | null;
+  /** What the deployment tells the `archestra` program; null without it. */
+  manifest: ConnectManifest | null;
   /** Opens Choose what to include, for a note that names it. */
   onChooseWhatToInclude: () => void;
 }) {
@@ -660,9 +693,70 @@ function ConnectArea({
   const manual = setup === "manual" || webPlugin;
   const script = setup === "script" && !webPlugin;
   const download = setup === "download";
-  const command = script
-    ? data.installerCommand(client, choices, windows, picks)
+  // An app the `archestra` program sets up gets its command instead of the
+  // installer's (design §9.6), when the program accepts the page's address.
+  // The command names this deployment by the host of the page's address:
+  // the program finds a deployment it has by that. The page runs only in a
+  // browser, so its address is known from the first render, and the command
+  // does not change under the reader.
+  const program =
+    script &&
+    connectsWithProgram({
+      manifest,
+      clientId: client.id,
+      origin: window.location.origin,
+    });
+  const launchCommand = program
+    ? (manifest?.apps.find((app) => app.id === client.id)?.command ?? null)
     : null;
+  // The download is for this browser's system until the person picks another.
+  const [programTarget, setProgramTarget, processorKnown] = useProgramTarget();
+  // A Mac gets the app where the deployment serves it, else the program file.
+  const appTargets = manifest?.appTargets ?? [];
+  const programOs = programTargetOs(programTarget);
+  // Where the program's `archestra://` links work (on macOS, only where the
+  // deployment serves the app), one button connects: the program on this
+  // computer takes the click, or the page downloads it, and its first run
+  // connects. The command is the card's
+  // other way, as the terminal setup is Claude Desktop's.
+  const browserSystem = detectPlatform();
+  const oneButton =
+    program && offersProgramLinks({ manifest, platform: browserSystem });
+  // The click's download is for this browser's own system: its link opens
+  // only here. A pick of this system in the download card is the click's too.
+  const [clickTarget, setClickTarget] = useProgramTarget();
+  const pickProgramTarget = (target: ProgramTarget) => {
+    setProgramTarget(target);
+    if (programTargetOs(target) === browserSystem) setClickTarget(target);
+  };
+  // What this page downloaded last, by the download card or by the click.
+  const [downloaded, setDownloaded] = useState<ProgramTarget | null>(null);
+  // The person prefers a terminal to the one button: the card is the
+  // command's.
+  const [programTerminal, setProgramTerminal] = useState(false);
+  const commandShown = !oneButton || programTerminal;
+  // The person installs the CLI with a command in the download card. The
+  // setup card follows that choice: its command is the CLI's next step. Its
+  // own switch leaves the download card as it is. Back to the app, the setup
+  // card is again as the person last picked it.
+  const [programCli, setProgramCli] = useState(false);
+  const pickedTerminal = useRef(false);
+  const pickProgramTerminal = (terminal: boolean) => {
+    pickedTerminal.current = terminal;
+    setProgramTerminal(terminal);
+  };
+  const pickProgramCli = (cli: boolean) => {
+    setProgramCli(cli);
+    setProgramTerminal(cli || pickedTerminal.current);
+  };
+  useEffect(() => {
+    if (program) setWindows(programOs === "windows");
+  }, [program, programOs, setWindows]);
+  const command = program
+    ? connectProgramCommand(client.id, window.location.host)
+    : script
+      ? data.installerCommand(client, choices, windows, picks)
+      : null;
   // Both modes keep the terminal's footprint, just like Claude Desktop.
   const chatgptCommand =
     client.id === "chatgpt"
@@ -695,6 +789,7 @@ function ConnectArea({
   const setupKey = [
     client.id,
     script,
+    program,
     manual,
     download,
     ...leftOutParts,
@@ -707,6 +802,7 @@ function ConnectArea({
     key: setupKey,
     client,
     script,
+    program,
     serverName,
   });
   const phase =
@@ -718,15 +814,76 @@ function ConnectArea({
   // that agent is connected here, and from its link at any time, apart from
   // the prompt card.
   const [offerFor, setOfferFor] = useState<string | null>(null);
-  const setPhase = (next: AfterConnectPhase) => {
-    setRun({ phase: next, key: setupKey, client, script, serverName });
+  /** `fromRun`: the one button's connect, with the parts it reported. */
+  const setPhase = (
+    next: AfterConnectPhase,
+    fromRun?: { parts?: RunPart[]; signedIn?: boolean },
+  ) => {
+    setRun({
+      phase: next,
+      key: setupKey,
+      client,
+      script,
+      program,
+      serverName,
+      ...(fromRun
+        ? { fromRun: true, parts: fromRun.parts, signedIn: fromRun.signedIn }
+        : {}),
+    });
     if (next === "connected" || next === "finish") setOfferFor(client.id);
   };
+  // The one button: the setup's choices go with the click's run.
+  const signInExpected = choices.tools && data.partsFor(client).tools;
+  const connectClick = useConnectClick({
+    key: setupKey,
+    clientId: client.id,
+    platform: browserSystem,
+    choices: {
+      gateway: choices.tools ? data.gateway?.id : undefined,
+      plugins:
+        picks.pluginIds === null ? undefined : keptPlugins.map((p) => p.slug),
+      // A part the deployment does not offer this app is left out too: the
+      // server compares these with a setup the program kept, which lacks it.
+      exclude: [
+        ...leftOutParts,
+        ...(["tools", "proxy", "skills", "plugins"] as const).filter(
+          (part) =>
+            !data.partsFor(client)[part] && !leftOutParts.includes(part),
+        ),
+      ],
+    },
+    target: clickTarget,
+    appTargets,
+    downloadedByCard: downloaded !== null,
+    onTaken: () => setPhase("run", {}),
+    onDownloaded: () => setDownloaded(clickTarget),
+  });
+  const clickRun = connectClick.run;
+  const clickOutcome = clickRun
+    ? runOutcome(clickRun, connectClick.checkedAt || Date.now())
+    : null;
+  // The download card's link names the click's run while nothing took it.
+  const waitingRun =
+    clickRun?.state === "waiting" ? connectClick.click?.runId : undefined;
+  // Once the program took the click's run, its status says what happens.
+  const clickTaken =
+    !!clickRun && clickRun.state !== "waiting" && clickRun.state !== "expired";
+  // A connect that ended set up and signed in shows the connected card.
+  useEffect(() => {
+    if (phase === "run" && clickOutcome === "connected")
+      setPhase("connected", {
+        parts: clickRun?.result?.parts,
+        signedIn: clickRun?.result?.signIn?.state === "done",
+      });
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- once, when the outcome turns connected
+  }, [phase, clickOutcome]);
   // Only a copied prompt or command starts it: Manual setup and Claude
   // Desktop's download have nothing to copy.
   const startWaiting = () => {
-    if (!manual && !download && text) setPhase("waiting");
+    if (manual || download || !text) return;
+    setPhase("waiting");
   };
+  const textCopied = startWaiting;
   // Claude Desktop's setup has no approval page to wait for. Its download, or
   // its copied terminal command, goes straight to the starter prompt.
   const startFinishing = () => setPhase("finish");
@@ -756,10 +913,17 @@ function ConnectArea({
           isPersonalGateway: data.gateway.isPersonalGateway,
         })
       : null;
+  const connectorUrl =
+    connector && data.gateway
+      ? `${data.baseUrl}/mcp/${data.gateway.slug}`
+      : null;
+  // Desktop leaves Claude.ai only when the LLM proxy routes its models.
+  const desktopProxied =
+    choices.proxy && !!data.partsFor(client).proxy && desktopRouted !== false;
   useConnectedSignal(phase === "waiting", () => setPhase("connected"));
 
   const copy = async () => {
-    if (text && (await copyText(text))) startWaiting();
+    if (text && (await copyText(text))) textCopied();
   };
 
   const band = (
@@ -775,15 +939,45 @@ function ConnectArea({
             <StepHeading step={step} />
             <StepHeading step="Download the plugin for ChatGPT" />
           </OneOf>
+        ) : oneButton ? (
+          <OneOf shown={programTerminal ? 1 : 0}>
+            <StepHeading step={`Set up ${nameOf(client)} on this computer`} />
+            <StepHeading step="Run the command in your terminal" />
+          </OneOf>
         ) : (
+          // Without the one button, the program's download is in its own
+          // card above: this card is the command's.
           <StepHeading step={step} />
+        )}
+        {oneButton && (
+          // Like Desktop's other way to set up: it belongs to the step it
+          // replaces, so it shares the heading's line. The two texts share a
+          // box of the longer one's width: the shorter one ends at the card's
+          // edge too, where the heading line ends.
+          <TextButton
+            onClick={() => pickProgramTerminal(!programTerminal)}
+            className="text-xs text-muted-foreground"
+          >
+            <OneOf
+              inline
+              className="justify-items-end"
+              shown={programTerminal ? 1 : 0}
+            >
+              <span>Or connect with the CLI</span>
+              <span>Or use the desktop app</span>
+            </OneOf>
+          </TextButton>
         )}
         {client.id === "chatgpt" && (
           <TextButton
             onClick={() => setChatgptWeb(!chatgptWeb)}
             className="text-xs text-muted-foreground"
           >
-            <OneOf inline shown={webPlugin ? 1 : 0}>
+            <OneOf
+              inline
+              className="justify-items-end"
+              shown={webPlugin ? 1 : 0}
+            >
               <span>Using ChatGPT on the web? Download the plugin</span>
               <span>Using the desktop app? Use terminal setup</span>
             </OneOf>
@@ -796,7 +990,11 @@ function ConnectArea({
             onClick={() => setDesktopTerminal(!desktopTerminal)}
             className="text-xs text-muted-foreground"
           >
-            <OneOf inline shown={desktopTerminal ? 1 : 0}>
+            <OneOf
+              inline
+              className="justify-items-end"
+              shown={desktopTerminal ? 1 : 0}
+            >
               <span>Desktop in third-party mode? Use terminal setup</span>
               <span>Desktop in standard mode? Download the installer</span>
             </OneOf>
@@ -884,7 +1082,11 @@ function ConnectArea({
                   key={`${variant.terminal}-${variant.windows}`}
                   className="mt-1 list-decimal space-y-0.5 pl-4"
                 >
-                  {desktopNextSteps({ ...variant, connector }).map((line) => (
+                  {desktopNextSteps({
+                    ...variant,
+                    connector,
+                    connectorUrl: desktopProxied ? null : connectorUrl,
+                  }).map((line) => (
                     <li key={line.key}>{line.content}</li>
                   ))}
                 </ol>
@@ -948,7 +1150,7 @@ function ConnectArea({
                 copied={copied}
                 disabled={!origin || data.revalidating || !chatgptCommand}
                 onCopy={copy}
-                onSelectionCopy={startWaiting}
+                onSelectionCopy={textCopied}
                 className="mt-0 pb-1.5 [&_pre]:pr-5 [&_pre]:[scrollbar-width:thin]"
               />
             }
@@ -1011,67 +1213,125 @@ function ConnectArea({
           {/* What happens next, right above the prompt it's about. */}
           <div className="mt-2 space-y-1 px-1 text-xs text-muted-foreground">
             {/* One line: what happens, then that it comes off again. */}
-            <p>
-              {script ? (
-                <>
+            {oneButton && (
+              // Both ways say it in one line, so the switch moves nothing.
+              <OneOf shown={programTerminal ? 1 : 0}>
+                <p>
+                  Do this on the computer where you use {nameOf(client)}.
+                  Connecting opens a browser page, and changes nothing until you
+                  approve.
+                </p>
+                <p>
                   Run it in a terminal on the computer where you use{" "}
-                  {nameOf(client)}. It needs Node.js{" "}
-                  <span>{client.id === "pi" ? "22.19" : "18"}</span> or newer,
-                  opens a browser page, and changes nothing until you approve.
-                  {client.id === "kimi-code" && (
+                  {nameOf(client)}. It opens a browser page, and changes nothing
+                  until you approve.
+                </p>
+              </OneOf>
+            )}
+            {!oneButton && (
+              <p>
+                {program ? (
+                  <>
+                    Run it in a terminal on the computer where you use{" "}
+                    {nameOf(client)}.{" "}
                     <span>
-                      {" "}
-                      Install Kimi Code 2.3.3 or later first, so kimi --version
-                      works in a new terminal.
+                      It opens a browser page, and changes nothing until you
+                      approve.
                     </span>
-                  )}
-                  {client.id === "pi" && (
-                    <span>
-                      {" "}
-                      Install @earendil-works/pi-coding-agent 1.4 or later
-                      first: pnpm add -g @earendil-works/pi-coding-agent. Keep
-                      the MCP gateway and OpenAI model routing enabled.
-                    </span>
-                  )}
-                </>
-              ) : (
-                <>
-                  {sentenceNameOf(client)} checks what it supports and asks
-                  before changing anything.
-                </>
-              )}
-            </p>
+                  </>
+                ) : script ? (
+                  <>
+                    Run it in a terminal on the computer where you use{" "}
+                    {nameOf(client)}. It needs Node.js{" "}
+                    <span>{client.id === "pi" ? "22.19" : "18"}</span> or newer,
+                    opens a browser page, and changes nothing until you approve.
+                    {client.id === "kimi-code" && (
+                      <span>
+                        {" "}
+                        Install Kimi Code 2.3.3 or later first, so kimi
+                        --version works in a new terminal.
+                      </span>
+                    )}
+                    {client.id === "pi" && (
+                      <span>
+                        {" "}
+                        Install @earendil-works/pi-coding-agent 1.4 or later
+                        first: pnpm add -g @earendil-works/pi-coding-agent. Keep
+                        the MCP gateway and OpenAI model routing enabled.
+                      </span>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    {sentenceNameOf(client)} checks what it supports and asks
+                    before changing anything.
+                  </>
+                )}
+              </p>
+            )}
           </div>
 
-          {script && command ? (
-            <ScriptBlock
-              command={command}
-              copied={copied}
+          {oneButton && !programTerminal && (
+            <ConnectProgramButton
+              appLabel={nameOf(client)}
               disabled={!origin || data.revalidating}
-              onCopy={copy}
-              onSelectionCopy={startWaiting}
-            />
-          ) : (
-            <PromptRow
-              className="mt-2"
-              text={text}
-              placeholder="Everything is left out. Choose at least one thing to include."
-              copied={copied}
-              disabled={!origin || data.revalidating}
-              onCopy={copy}
-              // Copying the selected text counts like the button.
-              onSelectionCopy={startWaiting}
+              connectClick={connectClick}
             />
           )}
 
-          {script && (
+          {commandShown &&
+            (script && command ? (
+              <ScriptBlock
+                command={command}
+                copied={copied}
+                disabled={!origin || data.revalidating}
+                onCopy={copy}
+                onSelectionCopy={textCopied}
+                // The box of the button it replaces: the switch moves
+                // nothing.
+                className={oneButton ? COMPACT_SCRIPT_BLOCK : ""}
+              />
+            ) : (
+              <PromptRow
+                className="mt-2"
+                text={text}
+                placeholder="Everything is left out. Choose at least one thing to include."
+                copied={copied}
+                disabled={!origin || data.revalidating}
+                onCopy={copy}
+                // Copying the selected text counts like the button.
+                onSelectionCopy={textCopied}
+              />
+            ))}
+
+          {/* The CLI's install command in the download card adds this
+              deployment itself. */}
+          {program && commandShown && !programCli && (
+            <p className="mt-2 px-1 text-xs text-muted-foreground">
+              First time with this deployment on this computer?{" "}
+              <ProfileDownloadLink>Download its profile</ProfileDownloadLink>,
+              then run{" "}
+              <code className="rounded bg-muted px-1 py-0.5 text-[11px]">
+                archestra context add
+              </code>{" "}
+              with the file.
+            </p>
+          )}
+
+          {/* The terminal's next steps: the one button's show in its status. */}
+          {script && commandShown && (
             <div className="mt-4 grid gap-x-8 gap-y-2 px-1 text-xs text-muted-foreground md:grid-cols-[minmax(0,1fr)_auto]">
               <div>
                 <p className="font-semibold text-foreground">
                   When it finishes
                 </p>
-                <ol className="mt-1 list-decimal space-y-0.5 pl-4">
-                  {scriptNextSteps(client, data.appName).map((line) => (
+                {/* Its own count, from 1: a browser numbered it from 2 once,
+                    for a cause not found. */}
+                <ol className="mt-1 list-decimal space-y-0.5 pl-4 [counter-reset:list-item]">
+                  {(program
+                    ? programNextSteps(client, launchCommand)
+                    : scriptNextSteps(client, data.appName)
+                  ).map((line) => (
                     <li key={line}>{line}</li>
                   ))}
                   <li>
@@ -1079,14 +1339,18 @@ function ConnectArea({
                   </li>
                 </ol>
               </div>
-              <TextButton
-                onClick={() => setWindows(!windows)}
-                className="self-start"
-              >
-                {windows
-                  ? "Use the macOS / Linux command"
-                  : "Use the Windows command"}
-              </TextButton>
+              {/* The program's command is the same on every system; its
+                  download has a system of its own. */}
+              {!program && (
+                <TextButton
+                  onClick={() => setWindows(!windows)}
+                  className="self-start"
+                >
+                  {windows
+                    ? "Use the macOS / Linux command"
+                    : "Use the Windows command"}
+                </TextButton>
+              )}
             </div>
           )}
         </>
@@ -1096,6 +1360,35 @@ function ConnectArea({
 
   return (
     <>
+      {program && (
+        // The program's one download on the page, in a card of its own
+        // above the setup it serves.
+        <>
+          <ProgramDownloadTile
+            appName={data.appName}
+            addLink={
+              oneButton
+                ? programLink({
+                    action: "context",
+                    origin: window.location.origin,
+                  })
+                : undefined
+            }
+            target={programTarget}
+            onTargetChange={pickProgramTarget}
+            processorKnown={processorKnown}
+            appTargets={appTargets}
+            clickRun={waitingRun}
+            downloaded={clickTaken ? null : downloaded}
+            onDownload={setDownloaded}
+            cli={programCli}
+            onCliChange={pickProgramCli}
+            installAddsContext={installAddsContext(manifest)}
+            dim={phase === "connected"}
+          />
+          <Connector />
+        </>
+      )}
       {band}
       <AfterConnect
         phase={phase}
@@ -1120,9 +1413,84 @@ function ConnectArea({
         onPhase={setPhase}
         offer={{ client, open: offerFor === client.id }}
         onOffer={(open) => setOfferFor(open ? client.id : null)}
+        connectedText={
+          run.fromRun
+            ? clickConnectedText(run.client, launchCommand)
+            : run.program
+              ? programConnectedText(run.client, launchCommand)
+              : undefined
+        }
+        connectedParts={
+          run.fromRun ? (
+            run.parts?.length || run.signedIn ? (
+              <RunParts
+                parts={run.parts ?? []}
+                signedIn={run.signedIn}
+                className="px-1"
+              />
+            ) : undefined
+          ) : run.program ? (
+            <NewSetupReport
+              clientId={run.client.id}
+              app={nameOf(run.client)}
+              className="px-1"
+            />
+          ) : undefined
+        }
+        runCard={(onClose) => (
+          <RunStatusCard
+            run={connectClick.run ?? null}
+            checkedAt={connectClick.checkedAt}
+            appLabel={nameOf(run.client)}
+            signInExpected={signInExpected}
+            onClose={onClose}
+          />
+        )}
       />
     </>
   );
+}
+
+/**
+ * The "When it finishes" list for an app the `archestra` program sets up. The
+ * program offers the gateway's sign-in, and prints the command that starts
+ * the app instead of starting it (design §9.4).
+ */
+function programNextSteps(
+  client: ConnectClient,
+  launchCommand: string | null,
+): string[] {
+  return [
+    "Say yes when the terminal offers to sign you in to the gateway.",
+    launchCommand
+      ? `Open a new terminal and run ${launchCommand} to start ${nameOf(client)}.`
+      : `Start ${nameOf(client)} again.`,
+  ];
+}
+
+/**
+ * What the connected card says after the one button's connect: set up and
+ * signed in, as its status showed.
+ */
+function clickConnectedText(
+  client: ConnectClient,
+  launchCommand: string | null,
+): string {
+  const name = nameOf(client);
+  return launchCommand
+    ? `Start ${name} with ${launchCommand}, then paste this into the new session.`
+    : `Start ${name} again, then paste this into a new session.`;
+}
+
+/** What the connected card says after the program's run is approved. */
+function programConnectedText(
+  client: ConnectClient,
+  launchCommand: string | null,
+): string {
+  const name = nameOf(client);
+  return launchCommand
+    ? `Once the terminal says setup is done, open a new terminal and run ${launchCommand}. Then paste this into the new ${name} session.`
+    : `Once the terminal says setup is done, start ${name} again and paste this into a new session.`;
 }
 
 /**
@@ -1134,10 +1502,17 @@ function desktopNextSteps({
   terminal,
   windows,
   connector,
+  connectorUrl,
 }: {
   terminal: boolean;
   windows: boolean;
   connector: string | null;
+  /**
+   * Set when Desktop stays signed in to Claude.ai (no LLM proxy). That mode
+   * ignores connectors an installer registers, so the user adds the gateway
+   * as a custom connector.
+   */
+  connectorUrl: string | null;
 }): { key: string; content: ReactNode }[] {
   const steps: { key: string; content: ReactNode }[] = [];
   if (!terminal) {
@@ -1154,7 +1529,35 @@ function desktopNextSteps({
         "When the terminal asks, choose Exit from the Claude icon in the system tray. Setup then reopens Desktop.",
     });
   }
-  if (connector) {
+  if (connector && connectorUrl) {
+    steps.push(
+      {
+        key: "add",
+        content: (
+          <>
+            Without the LLM proxy, Desktop ignores connectors the installer
+            adds, so add it yourself: Settings → Connectors → Add custom
+            connector, named <strong>{connector}</strong>, with this URL:
+            <span className="mt-0.5 flex items-center gap-1">
+              <code className="truncate rounded bg-muted px-1">
+                {connectorUrl}
+              </code>
+              <CopyButton text={connectorUrl} size={12} />
+            </span>
+          </>
+        ),
+      },
+      {
+        key: "enable",
+        content: (
+          <>
+            Click Connect and approve in your browser. In a chat, turn it on
+            under + → Connectors.
+          </>
+        ),
+      },
+    );
+  } else if (connector) {
     steps.push(
       {
         key: "connect",

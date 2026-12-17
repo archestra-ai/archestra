@@ -2,14 +2,18 @@
 import {
   MAX_CONFIGURABLE_NUM_CTX,
   MAX_CUSTOM_MODEL_TOKEN_LIMIT,
+  SUPPORTED_EMBEDDING_DIMENSIONS,
 } from "@archestra/shared";
 import { describe, expect, it } from "vitest";
 import {
   buildConfiguredParameters,
   canFilterFreeModelsForApiKey,
+  displayNameAddsToModelId,
   EMPTY_CONFIGURED_PARAMETERS,
   filterModelsForPage,
   getConfiguredParameterDefaults,
+  getEmbeddingDimensionsString,
+  getEmbeddingDimensionsValue,
   isKnowledgeBaseEmbeddingModel,
   type ModelsPageAvailableApiKey,
   type ModelsPageFilterableModel,
@@ -90,7 +94,7 @@ describe("filterModelsForPage", () => {
       search: "",
       apiKeyFilter: "openai-key",
       modelTypeFilter: "all",
-      freeOnly: true,
+      pricingFilter: "free",
       canFilterFreeModels,
     });
 
@@ -108,11 +112,89 @@ describe("filterModelsForPage", () => {
       search: "",
       apiKeyFilter: "openrouter-key",
       modelTypeFilter: "all",
-      freeOnly: true,
+      pricingFilter: "free",
       canFilterFreeModels,
     });
 
     expect(result.map((model) => model.modelId)).toEqual(["openrouter/free"]);
+  });
+});
+
+describe("unpriced models", () => {
+  const row = (
+    modelId: string,
+    pricing: Partial<ModelsPageFilterableModel>,
+  ): ModelsPageFilterableModel => ({
+    modelId,
+    provider: "openai",
+    apiKeys: [],
+    embeddingDimensions: null,
+    isFree: false,
+    priceSource: "default",
+    pricePerMillionInput: "50.00",
+    pricePerMillionOutput: "50.00",
+    mediaPricing: null,
+    ...pricing,
+  });
+  const catalog = [
+    row("estimated", {}),
+    row("estimated-unused", {}),
+    // A vLLM model with no rates has no estimate either.
+    row("unknown-rates", {
+      pricePerMillionInput: null,
+      pricePerMillionOutput: null,
+    }),
+    // Self-hosted models default to free, which is their real price.
+    row("self-hosted", {
+      pricePerMillionInput: "0.00",
+      pricePerMillionOutput: "0.00",
+    }),
+    row("synced", { priceSource: "models_dev" }),
+    row("custom-zero", {
+      priceSource: "custom",
+      pricePerMillionInput: "0",
+      pricePerMillionOutput: "0",
+    }),
+    // Media models are charged by their media rates, not token prices.
+    row("image", { mediaPricing: { kind: "image" } }),
+  ];
+  const filter = (
+    pricingFilter: "all" | "unpriced" | "used",
+    recentRequests?: Map<string, number>,
+  ) =>
+    filterModelsForPage({
+      models: catalog,
+      search: "",
+      apiKeyFilter: "all",
+      modelTypeFilter: "all",
+      canFilterFreeModels: false,
+      pricingFilter,
+      recentRequests,
+    }).map((model) => model.modelId);
+
+  it("finds the models priced at the default estimate or at no rate", () => {
+    expect(filter("unpriced")).toEqual([
+      "estimated",
+      "estimated-unused",
+      "unknown-rates",
+    ]);
+  });
+
+  it("narrows to unpriced models that served requests", () => {
+    expect(
+      filter(
+        "used",
+        new Map([
+          ["estimated", 12],
+          ["estimated-unused", 0],
+          ["synced", 40],
+        ]),
+      ),
+    ).toEqual(["estimated"]);
+  });
+
+  it("keeps every model without a pricing filter", () => {
+    expect(filter("all")).toHaveLength(catalog.length);
   });
 });
 
@@ -498,5 +580,43 @@ describe("isKnowledgeBaseEmbeddingModel", () => {
         availableApiKeys: embeddingApiKeys,
       }),
     ).toBe(false);
+  });
+});
+
+describe("embedding dimensions select value", () => {
+  it.each(SUPPORTED_EMBEDDING_DIMENSIONS)(
+    "round-trips %i through the select",
+    (dimension) => {
+      const value = getEmbeddingDimensionsString(dimension);
+      expect(value).toBe(`${dimension}`);
+      expect(getEmbeddingDimensionsValue(value)).toBe(dimension);
+    },
+  );
+
+  it("reads an empty select as not an embedding model", () => {
+    expect(getEmbeddingDimensionsValue("")).toBeNull();
+  });
+});
+
+describe("displayNameAddsToModelId", () => {
+  it.each([
+    ["claude-sonnet-5-5", "Claude Sonnet 5.5"],
+    ["claude-3-haiku-20240307", "Claude Haiku 3"],
+    ["anthropic/claude-sonnet-4.5", "Anthropic: Claude Sonnet 4.5"],
+    [
+      "us.meta.llama4-maverick-17b-instruct-v1:0",
+      "Llama 4 Maverick 17B Instruct",
+    ],
+    ["gpt-4o", "GPT-4o"],
+  ])("leaves out %s's name %s", (modelId, name) => {
+    expect(displayNameAddsToModelId(modelId, name)).toBe(false);
+  });
+
+  it.each([
+    ["openrouter/auto", "Auto Router"],
+    ["mistral-large-2512", "Mistral Large 3"],
+    ["amazon.titan-embed-text-v2:0", "Titan Text Embeddings V2"],
+  ])("shows %s's name %s", (modelId, name) => {
+    expect(displayNameAddsToModelId(modelId, name)).toBe(true);
   });
 });

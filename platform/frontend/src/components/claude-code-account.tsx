@@ -374,24 +374,30 @@ export function ClaudeCodeAccount({
         <InlineNotice
           variant={connected ? "success" : "warning"}
           role={connected ? "status" : "alert"}
+          action={
+            <>
+              {connected && (
+                <CheckCircle2 aria-label="Connected" className="size-3.5" />
+              )}
+              {signInOffered && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  className="bg-background"
+                  onClick={openAccount}
+                  disabled={account.isPending}
+                >
+                  <span>{connected ? "Manage" : "Sign in"}</span>
+                  <ExternalLink className="size-3" />
+                </Button>
+              )}
+            </>
+          }
         >
-          <RuntimeCredentialIcon icon="logo:anthropic" className="size-3.5" />
+          <RuntimeCredentialIcon icon="logo:anthropic" />
           <span className="font-medium">{name}</span>
           <InlineNoticeText>{statusText}</InlineNoticeText>
-          {connected && <CheckCircle2 aria-label="Connected" />}
-          {signInOffered && (
-            <Button
-              type="button"
-              variant="outline"
-              size="xs"
-              className="ml-auto shrink-0 bg-background"
-              onClick={openAccount}
-              disabled={account.isPending}
-            >
-              <span>{connected ? "Manage" : "Sign in"}</span>
-              <ExternalLink className="size-3" />
-            </Button>
-          )}
         </InlineNotice>
       ) : (
         <div className="flex flex-wrap items-center gap-3 p-3">

@@ -452,8 +452,10 @@ assert.equal(allowed('pull_request', {label:'not-backport release/1.3'}), false)
             "openappa-native-tests",
             "ai-labs-rust-checks",
             "archestra-cli-checks",
+            "archestra-cli-clean-image",
             "changed-inputs",
             "backend-unit-tests",
+            "backend-connect-setup-tests",
             "backend-unit-tests-gate",
             "frontend-integration-tests",
             "frontend-integration-tests-gate",
@@ -507,7 +509,7 @@ for (const [job, condition] of Object.entries(conditions)) {
     assert.equal(evaluate(unchanged), false, `${job} skips without its inputs`);
     for (const result of ['failure', 'cancelled', 'skipped']) {
       // Shards skip on a failed classification; their gate turns it red.
-      const expected = !['backend-test-dependencies', 'backend-unit-tests'].includes(job);
+      const expected = !['backend-test-dependencies', 'backend-unit-tests', 'backend-connect-setup-tests'].includes(job);
       assert.equal(evaluate({result, outputs: {}}), expected, `${job} with ${result} classification`);
     }
   }

@@ -241,6 +241,11 @@ export function CreateConnectorDialog({
               ...(values.adminApiKey && { adminApiKey: values.adminApiKey }),
             },
           }),
+      // Web Crawler basic auth is optional: send it only when a username is set.
+      ...(values.connectorType === "web_crawler" &&
+        values.email && {
+          credentials: { email: values.email, apiToken: values.apiToken },
+        }),
       schedule: values.schedule,
       ftsLanguage: values.ftsLanguage,
       ...(syncPermissionsFromSource && {
@@ -305,9 +310,9 @@ export function CreateConnectorDialog({
   ) : undefined;
   // Sources whose credential is minted inside the customer's own workspace
   // link to that workspace, taken from the URL field above.
-  const connectorInstanceUrl = form.watch("config.outlineUrl") as
-    | string
-    | undefined;
+  const connectorInstanceUrl = form.watch(
+    connectorType === "zendesk" ? "config.zendeskUrl" : "config.outlineUrl",
+  ) as string | undefined;
   const requirementSlot = autoSyncRequirementSlot({
     type: connectorType,
     authMethod,

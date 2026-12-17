@@ -1,5 +1,7 @@
+import type { InstallerClientId } from "@archestra/shared/connection-setup";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { getPublicRequestOrigin } from "@/routes/request-origin";
+import { programConnectApps } from "@/services/archestra-cli/connect-manifest";
 import { connectDocument } from "./connect";
 import { disconnectDocument } from "./disconnect";
 import { welcomeDocument } from "./welcome";
@@ -10,12 +12,18 @@ import { welcomeDocument } from "./welcome";
  * connected (`/welcome.md`), and how to undo the setup (`/disconnect.md`).
  * Public: an agent reads them before it has any credential. Every URL they
  * print uses the origin the deployment is published at, never the request's
- * raw headers (see `getPublicRequestOrigin`).
+ * raw headers (see `getPublicRequestOrigin`). For an app the deployment sets
+ * up with the `archestra` program (`programConnectApps`), they give the
+ * program's commands.
  */
 export function registerSetupDocuments(fastify: FastifyInstance): void {
   const documents: Record<
     string,
-    (origin: string, params: URLSearchParams) => string
+    (
+      origin: string,
+      params: URLSearchParams,
+      programApps: ReadonlySet<InstallerClientId>,
+    ) => string
   > = {
     "/llms.txt": llmsDocument,
     "/connect.md": connectDocument,
@@ -26,13 +34,19 @@ export function registerSetupDocuments(fastify: FastifyInstance): void {
     fastify.get(
       url,
       { config: { publicFrontendRoute: true }, schema: { hide: true } },
-      async (request, reply) =>
-        reply
+      async (request, reply) => {
+        const origin = getPublicRequestOrigin(request);
+        return reply
           .header("Cache-Control", "no-store")
           .type("text/plain; charset=utf-8")
           .send(
-            render(getPublicRequestOrigin(request), searchParamsOf(request)),
-          ),
+            render(
+              origin,
+              searchParamsOf(request),
+              await programConnectApps(origin),
+            ),
+          );
+      },
     );
   }
 }

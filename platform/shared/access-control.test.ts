@@ -263,6 +263,24 @@ describe("access-control", () => {
     });
   });
 
+  describe("log metadata follows log:read", () => {
+    test("a role that reads logs keeps the session list without an edit", () => {
+      expect(withDerivedPermissions({ log: ["read"] }).log).toEqual([
+        "read",
+        "read-metadata",
+      ]);
+    });
+
+    test("metadata alone opens the session list and no log content", () => {
+      expect(
+        requiredEndpointPermissionsMap[RouteId.GetLlmProxyLogSessions],
+      ).toEqual({ log: ["read-metadata"] });
+      expect(withDerivedPermissions({ log: ["read-metadata"] })).toEqual({
+        log: ["read-metadata"],
+      });
+    });
+  });
+
   describe("sandbox artifact route", () => {
     // the download_file tool (agent:read) hands out this artifact URL, so
     // the fetch route must require the same permission — otherwise a role that
@@ -426,15 +444,16 @@ describe("buildForbiddenErrorMessage", () => {
 
 describe("own-vs-all log split (Read and Admin role actions)", () => {
   // Read covers own rows; Admin expands organization-wide visibility.
-  test("Read and Admin are the only role actions on both resources", () => {
-    expect(allAvailableActions.log).toEqual(["read", "admin"]);
+  // Read Metadata is the session list of own rows without content.
+  test("Read and Admin are the role actions on both resources, plus log metadata", () => {
+    expect(allAvailableActions.log).toEqual(["read", "read-metadata", "admin"]);
     expect(allAvailableActions.auditLog).toEqual(["read", "admin"]);
     expect(permissionDescriptions["log:admin"]).toBeDefined();
     expect(permissionDescriptions["auditLog:admin"]).toBeDefined();
   });
 
   test("editor sees only own logs; member has neither log resource", () => {
-    expect(editorPermissions.log).toEqual(["read"]);
+    expect(editorPermissions.log).toEqual(["read", "read-metadata"]);
     expect(editorPermissions.auditLog).toEqual([]);
     expect(memberPermissions.log).toEqual([]);
     expect(memberPermissions.auditLog).toEqual([]);
@@ -453,7 +472,7 @@ describe("own-vs-all log split (Read and Admin role actions)", () => {
 describe("platform_admin predefined role", () => {
   test("withholds impersonation, sign-in setup and organization-wide diagnostics", () => {
     const p = predefinedPermissionsMap.platform_admin;
-    expect(p.log).toEqual(["read"]);
+    expect(p.log).toEqual(["read", "read-metadata"]);
     expect(p.auditLog).toEqual(["read"]);
     expect(p.guardrailsLog).toEqual(["read"]);
     expect(p.member).not.toContain("impersonate");

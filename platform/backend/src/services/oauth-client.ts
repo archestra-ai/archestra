@@ -39,6 +39,7 @@ import {
   LlmOauthClientGrantTypeSchema,
   ModelPoolIdsInputSchema,
 } from "@/types";
+import { A2aTraceModeSchema } from "@/types/managed-oauth-client";
 import { assertValidProviderKeyMappings } from "@/utils/provider-key-mappings";
 
 /**
@@ -57,8 +58,8 @@ const LlmOauthClientProviderKeyBodySchema = z.object({
  * Both grant types share one body shape. `grantType` defaults to
  * `client_credentials` so existing callers keep working unchanged.
  * - client_credentials: a shared application credential scoped to the
- *   organization; requires selected `providerApiKeys` or current-and-future
- *   provider access when LLM Proxy is enabled. `redirectUris` is ignored.
+ *   organization; requires selected `providerApiKeys`, model pools, auto
+ *   routers or current-and-future provider access when LLM Proxy is enabled. `redirectUris` is ignored.
  * - authorization_code: requires `redirectUris`; its tokens are user-bound, so
  *   the proxy resolves the acting user's own provider keys, cost limits, and
  *   policies. `providerApiKeys` never apply — the acting user's own keys
@@ -115,6 +116,13 @@ const OauthClientFields = z
           "Only valid for client_credentials with LLM Proxy access.",
       ),
     redirectUris: z.array(z.string().url()).optional(),
+    a2aTraceMode: A2aTraceModeSchema.optional().describe(
+      "Which trace the spans of an A2A run started by this client belong to. " +
+        "`caller` continues the trace named by the request's W3C `traceparent` " +
+        "header; `session` groups them by session, as for every other caller. " +
+        "Defaults to `session` on creation; omit on update to keep it. " +
+        "`caller` needs the a2a scope.",
+    ),
     labels: z
       .array(LabelWithDetailsSchema)
       .optional()
@@ -154,6 +162,15 @@ const validateOauthClientBody = (
       path: ["includeFutureProviders"],
       message:
         "Current and future providers require a client_credentials client with LLM Proxy access.",
+    });
+  if (
+    value.a2aTraceMode === "caller" &&
+    !value.scopes.includes(A2A_OAUTH_SCOPE)
+  )
+    ctx.addIssue({
+      code: "custom",
+      path: ["a2aTraceMode"],
+      message: "Continuing the caller's trace requires the a2a scope.",
     });
   if (value.grantType === "authorization_code") {
     if (value.serviceAccountId)
@@ -195,13 +212,15 @@ const validateOauthClientBody = (
   if (
     value.scopes.includes(LLM_PROXY_OAUTH_SCOPE) &&
     !value.includeFutureProviders &&
-    (!value.providerApiKeys || value.providerApiKeys.length === 0)
+    !value.providerApiKeys?.length &&
+    !value.modelPoolIds?.length &&
+    !value.autoRouterIds?.length
   ) {
     ctx.addIssue({
       code: "custom",
       path: ["providerApiKeys"],
       message:
-        "At least one provider API key is required for client_credentials clients",
+        "At least one provider API key, model pool or auto router is required for client_credentials clients",
     });
   }
 };
@@ -416,6 +435,8 @@ export async function updateOauthClient(params: {
         provider,
         providerApiKeyId,
       })),
+    modelPoolIds: body.modelPoolIds ?? existing.modelPoolIds,
+    autoRouterIds: body.autoRouterIds ?? existing.autoRouterIds,
     allowedGatewayIds: body.allowedGatewayIds ?? existing.allowedGatewayIds,
     redirectUris: body.redirectUris ?? existing.redirectUris,
   });
@@ -491,6 +512,7 @@ export async function updateOauthClient(params: {
     autoRouterIds: body.autoRouterIds,
     redirectUris: body.redirectUris,
     billingTeamId: body.billingTeamId,
+    a2aTraceMode: body.a2aTraceMode,
   });
   if (!updated) {
     throw new ApiError(404, "OAuth client not found");

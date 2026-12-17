@@ -82,6 +82,14 @@ export default defineConfig({
         __dirname,
         "../shared/consts.ts",
       ),
+      "@archestra/shared/connect": path.resolve(
+        __dirname,
+        "../shared/connect.ts",
+      ),
+      "@archestra/shared/connect-defaults": path.resolve(
+        __dirname,
+        "../shared/connect-defaults.ts",
+      ),
       "@archestra/shared/connection-setup": path.resolve(
         __dirname,
         "../shared/connection-setup.ts",

@@ -459,14 +459,48 @@ export function SetupActionArea({
   );
 }
 
-/** The download box: the command box's surface, filling the action area. */
-export function SetupActionRow({ children }: { children: React.ReactNode }) {
+/**
+ * The download box: the command box's surface, filling the action area.
+ * `wide` is for a long text beside two controls: the controls go under the
+ * text until the box has room for all three in one line. `compact`: the box
+ * is as tall as its text and its standard-size button, with the same inset
+ * above, below and right of the button, for a box that no command box keeps
+ * the size of.
+ */
+export function SetupActionRow({
+  wide,
+  compact,
+  children,
+}: {
+  wide?: boolean;
+  compact?: boolean;
+  children: React.ReactNode;
+}) {
   return (
-    <div className="flex min-h-20 flex-wrap items-center gap-3 rounded-2xl border bg-background py-3 pr-2 pl-5 shadow-sm @sm:flex-nowrap @sm:py-0 [&>button]:w-full @sm:[&>button]:w-auto">
+    <div
+      className={cn(
+        "flex flex-wrap items-center gap-3 rounded-2xl border bg-background py-3 pr-2 pl-5 shadow-sm [&>button]:w-full",
+        !compact && "min-h-20",
+        wide
+          ? "pr-5 @3xl:flex-nowrap @3xl:pr-2 [&>a]:w-full @3xl:[&>a]:w-auto @3xl:[&>button]:w-auto"
+          : "@sm:flex-nowrap @sm:[&>button]:w-auto",
+        wide && (compact ? "@3xl:py-2" : "@3xl:py-0"),
+        !wide && (compact ? "@sm:py-2" : "@sm:py-0"),
+      )}
+    >
       {children}
     </div>
   );
 }
+
+/**
+ * The size of a command box that stands in for a compact
+ * {@link SetupActionRow}: one line of command, as tall as the row, with its
+ * Copy button in the middle of its height. The switch between the two moves
+ * nothing.
+ */
+export const COMPACT_SCRIPT_BLOCK =
+  "flex min-h-13.5 items-center [&_pre]:flex-1 [&_pre]:py-3.5 [&>button]:top-1/2 [&>button]:-translate-y-1/2";
 
 /** Keep the instructions and platform control aligned across setup modes. */
 export function SetupNextSteps({

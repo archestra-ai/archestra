@@ -5,12 +5,15 @@ URL of its files and the SHA-256 of each. The archestra-cli-release stage of
 platform/Dockerfile downloads exactly these files and fails on a mismatch.
 
 Usage:
-  archestra-cli-release-lock.py --version 0.2.0 --dir DIR
-  archestra-cli-release-lock.py --version 0.2.0 --sums SHA256SUMS
+  archestra-cli-release-lock.py --version 0.2.0 --dir DIR [--with-app]
+  archestra-cli-release-lock.py --version 0.2.0 --sums SHA256SUMS [--with-app]
 
-DIR holds the six built files and nothing else, except a SHA256SUMS file,
-which must then agree with them. Either way all six files must be present and
-no other name is accepted. The output is the same for the same input: sorted
+DIR holds the six built binaries, the two macOS apps when the release has
+them, and nothing else, except a SHA256SUMS file, which must then agree with
+them. Either way all six binaries must be present, the two apps both or
+neither (both with --with-app), and no other name is accepted. Releases from
+before the apps have none; releases up to 0.2.3 have them zipped
+(LEGACY_APP_FILES), which a lock of such a release keeps. The output is the same for the same input: sorted
 keys, two-space indentation, one newline at the end.
 """
 
@@ -30,6 +33,11 @@ FILES = tuple(sorted(
     for system in ("darwin", "linux", "windows")
     for cpu in ("arm64", "x86_64")
 ))
+# The macOS app, Archestra.app on a disk image, for each macOS CPU.
+APP_FILES = tuple(f"Archestra-darwin-{cpu}.dmg" for cpu in ("arm64", "x86_64"))
+# The same apps zipped, as releases up to 0.2.3 have them. --with-app wants
+# APP_FILES: a new release has its apps on disk images.
+LEGACY_APP_FILES = tuple(f"Archestra-darwin-{cpu}.zip" for cpu in ("arm64", "x86_64"))
 VERSION = re.compile(r"\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?")
 SHA256 = re.compile(r"[0-9a-f]{64}")
 REPOSITORY = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
@@ -69,21 +77,30 @@ def hash_directory(directory):
     return checksums
 
 
-def build(version, checksums, repository="archestra-ai/archestra"):
-    """The lock for a version and the checksums of exactly the six files."""
+def build(version, checksums, repository="archestra-ai/archestra", with_app=False):
+    """The lock for a version and the checksums of exactly the six binaries,
+    with the two macOS apps or without them (with them when `with_app`)."""
     if not isinstance(version, str) or not VERSION.fullmatch(version):
         raise ValueError(f"Version must look like 1.2.3, got {version!r}")
     if not REPOSITORY.fullmatch(repository):
         raise ValueError(f"Repository must look like owner/name, got {repository!r}")
-    missing = sorted(set(FILES) - set(checksums))
-    unexpected = sorted(set(checksums) - set(FILES))
+    # The apps come as a pair: one of them alone is a broken release.
+    legacy = not with_app and any(name in checksums for name in LEGACY_APP_FILES)
+    apps = LEGACY_APP_FILES if legacy else APP_FILES
+    with_apps = with_app or any(name in checksums for name in apps)
+    expected = FILES + (apps if with_apps else ())
+    missing = sorted(set(expected) - set(checksums))
+    unexpected = sorted(set(checksums) - set(expected))
     if missing or unexpected:
         problems = []
         if missing:
             problems.append(f"missing: {', '.join(missing)}")
         if unexpected:
             problems.append(f"unexpected: {', '.join(unexpected)}")
-        raise ValueError(f"A release has exactly these files: {', '.join(FILES)}. " + "; ".join(problems))
+        raise ValueError(
+            f"A release has exactly these files: {', '.join(FILES)}, and both or neither of "
+            f"{', '.join(apps)}{' (both here)' if with_app else ''}. " + "; ".join(problems)
+        )
     bad = sorted(name for name, checksum in checksums.items() if not SHA256.fullmatch(str(checksum)))
     if bad:
         raise ValueError(f"Not a SHA-256 in lowercase hex: {', '.join(bad)}")
@@ -102,14 +119,15 @@ def main(argv):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--version", required=True, help="the released version, without the tag prefix")
     source = parser.add_mutually_exclusive_group(required=True)
-    source.add_argument("--dir", help="directory with the six built files")
+    source.add_argument("--dir", help="directory with the built files")
     source.add_argument("--sums", help="SHA256SUMS file of the release")
+    parser.add_argument("--with-app", action="store_true", help="require the two macOS apps")
     parser.add_argument("--repository", default="archestra-ai/archestra", help="owner/name that holds the release")
     parser.add_argument("--output", default=str(LOCK), help="lock file to write (default: %(default)s)")
     args = parser.parse_args(argv)
     try:
         checksums = hash_directory(args.dir) if args.dir else parse_sums(Path(args.sums).read_text())
-        lock = build(args.version, checksums, args.repository)
+        lock = build(args.version, checksums, args.repository, with_app=args.with_app)
     except (OSError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1

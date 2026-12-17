@@ -1,6 +1,7 @@
 import { lookup } from "node:dns/promises";
 import { OAUTH_SCOPES } from "@archestra/shared";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { request } from "undici";
+import { beforeEach, describe, expect, test, vi } from "vitest";
 import { OAuthClientModel } from "@/models";
 import {
   CimdError,
@@ -13,6 +14,19 @@ import {
 // DNS is a network boundary. Every test host resolves to a public address
 // unless a test says otherwise.
 vi.mock("node:dns/promises", () => ({ lookup: vi.fn() }));
+// The document's server is a network boundary too.
+vi.mock("undici", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("undici")>()),
+  request: vi.fn(),
+}));
+
+/** What the document's server answers. */
+function answer(statusCode: number, text: string) {
+  vi.mocked(request).mockResolvedValue({
+    statusCode,
+    body: { text: async () => text, dump: async () => {} },
+  } as never);
+}
 
 const PUBLIC_ANSWER = [{ address: "93.184.216.34", family: 4 }];
 
@@ -116,16 +130,8 @@ describe("CIMD", () => {
     });
 
     describe("hostnames that resolve to private addresses", () => {
-      const originalFetch = globalThis.fetch;
-      let fetchSpy: ReturnType<typeof vi.fn>;
-
       beforeEach(() => {
-        fetchSpy = vi.fn();
-        globalThis.fetch = fetchSpy as typeof fetch;
-      });
-
-      afterEach(() => {
-        globalThis.fetch = originalFetch;
+        vi.mocked(request).mockReset();
       });
 
       test("rejects a public-looking name that resolves to an RFC1918 address", async () => {
@@ -138,7 +144,7 @@ describe("CIMD", () => {
             "https://metadata.example.com/client.json",
           ),
         ).rejects.toThrow(/must not resolve to a private or loopback address/);
-        expect(fetchSpy).not.toHaveBeenCalled();
+        expect(request).not.toHaveBeenCalled();
       });
 
       test("rejects a name when any one of its answers is loopback", async () => {
@@ -150,7 +156,7 @@ describe("CIMD", () => {
         await expect(
           fetchAndValidateCimdDocument("https://split.example.com/client.json"),
         ).rejects.toThrow(/must not resolve to a private or loopback address/);
-        expect(fetchSpy).not.toHaveBeenCalled();
+        expect(request).not.toHaveBeenCalled();
       });
 
       test("rejects a name that does not resolve", async () => {
@@ -161,7 +167,7 @@ describe("CIMD", () => {
             "https://missing.example.com/client.json",
           ),
         ).rejects.toThrow(/did not resolve/);
-        expect(fetchSpy).not.toHaveBeenCalled();
+        expect(request).not.toHaveBeenCalled();
       });
     });
   });
@@ -387,19 +393,12 @@ describe("CIMD", () => {
   });
 
   describe("ensureCimdClientRegistered", () => {
-    const originalFetch = globalThis.fetch;
-
-    afterEach(() => {
-      globalThis.fetch = originalFetch;
+    beforeEach(() => {
+      vi.mocked(request).mockReset();
     });
 
     function mockFetchWithDocument(doc: Record<string, unknown>) {
-      globalThis.fetch = vi.fn().mockResolvedValue(
-        new Response(JSON.stringify(doc), {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        }),
-      );
+      answer(200, JSON.stringify(doc));
     }
 
     test("registers a CIMD client in the database", async () => {
@@ -419,6 +418,16 @@ describe("CIMD", () => {
 
       const name = await OAuthClientModel.getNameByClientId(clientIdUrl);
       expect(name).toBe("Auto-Registered Client");
+
+      // The request goes to the address that passed the check; the name is
+      // the Host, which TLS checks the certificate against.
+      const [target, options] = vi.mocked(request).mock.calls[0];
+      expect(target).toBe(
+        `https://93.184.216.34${new URL(clientIdUrl).pathname}`,
+      );
+      expect(options?.headers).toMatchObject({
+        Host: "cimd-test.example.com",
+      });
     });
 
     test("persists the scope declared in the CIMD document", async () => {
@@ -438,7 +447,7 @@ describe("CIMD", () => {
       expect(found?.scopes).toEqual(["mcp", "offline_access"]);
     });
 
-    test("defaults to the full supported scope set when the document omits scope", async () => {
+    test("defaults to every public scope when the document omits scope", async () => {
       // Regression: a null scopes column lets the provider fall back to its full
       // scope list, but `ensureOfflineAccessScope` later coalesces null into a
       // partial array that omits `mcp` — producing `invalid_scope: mcp`. The
@@ -455,8 +464,25 @@ describe("CIMD", () => {
       await ensureCimdClientRegistered(clientIdUrl);
 
       const found = await OAuthClientModel.findByClientId(clientIdUrl);
-      expect(found?.scopes).toEqual([...OAUTH_SCOPES]);
+      expect(found?.scopes).toEqual(
+        OAUTH_SCOPES.filter((scope) => scope !== "connect"),
+      );
       expect(found?.scopes).toContain("mcp");
+    });
+
+    test("refuses the CLI-only connect scope", async () => {
+      const clientIdUrl = `https://cimd-test.example.com/${crypto.randomUUID()}/client.json`;
+      mockFetchWithDocument({
+        client_id: clientIdUrl,
+        client_name: "Third-party Client",
+        redirect_uris: ["http://localhost:8005/callback"],
+        scope: "mcp connect",
+      });
+
+      await expect(ensureCimdClientRegistered(clientIdUrl)).rejects.toThrow(
+        "The connect scope is reserved for the archestra program.",
+      );
+      expect(await OAuthClientModel.existsByClientId(clientIdUrl)).toBe(false);
     });
 
     test("keeps the `mcp` scope after the offline_access self-heal (Claude Code)", async () => {
@@ -506,15 +532,13 @@ describe("CIMD", () => {
       await ensureCimdClientRegistered(clientIdUrl);
 
       // fetch should only be called once due to caching
-      expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+      expect(request).toHaveBeenCalledTimes(1);
     });
 
     test("throws when fetch returns non-OK status", async () => {
       const clientIdUrl = `https://cimd-test.example.com/${crypto.randomUUID()}/not-found.json`;
 
-      globalThis.fetch = vi
-        .fn()
-        .mockResolvedValue(new Response("Not Found", { status: 404 }));
+      answer(404, "Not Found");
 
       await expect(ensureCimdClientRegistered(clientIdUrl)).rejects.toThrow(
         /Failed to fetch CIMD document/,
@@ -524,12 +548,7 @@ describe("CIMD", () => {
     test("throws when response is not valid JSON", async () => {
       const clientIdUrl = `https://cimd-test.example.com/${crypto.randomUUID()}/invalid.json`;
 
-      globalThis.fetch = vi.fn().mockResolvedValue(
-        new Response("not json {{{", {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        }),
-      );
+      answer(200, "not json {{{");
 
       await expect(ensureCimdClientRegistered(clientIdUrl)).rejects.toThrow(
         /is not valid JSON/,

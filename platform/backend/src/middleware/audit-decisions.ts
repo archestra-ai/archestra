@@ -243,6 +243,11 @@ export const AUDIT_DECISIONS = {
     reason:
       "internal dreamer, off unless the deployment turns it on; the models and thresholds of its pipeline, open to every member like the rest of the dreamer; its repository-access columns are audited through the repo-access route",
   },
+  dreamerSetupsTable: {
+    audited: false,
+    reason:
+      "internal dreamer, no longer written; kept until a later release drops it",
+  },
   runtimeCredentialDefinitionsTable: {
     audited: true,
     model: RuntimeCredentialDefinitionModel,

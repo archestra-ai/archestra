@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import db, { schema } from "@/database";
-import { DreamerRunModel, TaskModel } from "@/models";
+import { TaskModel } from "@/models";
+import DreamerRunModel from "@/models/dreamer-run";
 import { DreamerLostClaim } from "@/models/dreamer-write";
 import { describe, expect, test } from "@/test";
 import { useDreamerTestApp } from "@/test/dreamer-route-app";

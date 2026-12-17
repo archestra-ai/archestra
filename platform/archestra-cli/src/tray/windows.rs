@@ -90,20 +90,18 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use super::actions::sessions::{Confirmed, UploadDialog};
 use super::actions::{
-    self, After, AtLogin, Desktop, FileQuestion, Notice, Prompts, Runs, Seams, TextQuestion,
+    self, After, Desktop, FileQuestion, Notice, Prompts, Runs, Seams, TextQuestion,
 };
 use super::badge;
 use super::brand;
 use super::child::ChildProgram;
 use super::handover::{Listener, Message};
-use super::login::{self, TrayLogin};
 use super::look::{self, Look, Paint};
 use super::model::{self, Action, Entry, Health, Icon, Mark, PRODUCT};
 use super::sessions_watch::Watch;
 use super::snapshot::{self, Asked, Check, Face, Sources};
 use super::status::Tracked;
 use super::{START_WAIT, TrayArgs};
-use crate::bridge::autostart::SystemRunKey;
 use crate::bridge::win32::wide;
 use crate::connect::SystemRunner;
 use crate::connect::paths::Environment;
@@ -170,7 +168,6 @@ struct Shared {
     window: Window,
     icons: Mutex<TrayIcons>,
     runs: Runs,
-    login: TrayLogin<SystemRunKey>,
     /// The last check of the current Archestra.
     check: Mutex<Option<Check>>,
     /// The program that the runs start: this one.
@@ -320,17 +317,17 @@ thread_local! {
 /// Runs `archestra tray --foreground`: the tray icon in this process, until
 /// Quit.
 pub fn run(home: &Path, args: TrayArgs) -> ExitCode {
-    // Started by the Run key, the program got a console window of its own:
-    // close it. A console that it shares (a terminal) stays.
+    // Started with no terminal (a link, a double-click, the Run key of an
+    // older program), the program got a console window of its own: close
+    // it. A console that it shares (a terminal) stays.
     crate::bridge::win32::close_own_console();
 
-    let login = login::of_this_user(home);
     let wait = if args.after_update {
         START_WAIT
     } else {
         Duration::ZERO
     };
-    let lock = match super::prepare(home, wait, &login) {
+    let lock = match super::prepare(home, wait, || super::leave_the_start_at_login(home)) {
         Ok(Some(lock)) => lock,
         Ok(None) => {
             info!("a tray icon runs already");
@@ -343,7 +340,8 @@ pub fn run(home: &Path, args: TrayArgs) -> ExitCode {
         }
     };
     super::list_among_the_apps(home);
-    match show(home, args, login) {
+    super::start_the_bridge(home);
+    match show(home, args) {
         Ok(()) => {
             drop(lock);
             ExitCode::SUCCESS
@@ -356,7 +354,7 @@ pub fn run(home: &Path, args: TrayArgs) -> ExitCode {
 }
 
 /// Shows the icon and runs the message loop until Quit.
-fn show(home: &Path, args: TrayArgs, login: TrayLogin<SystemRunKey>) -> io::Result<()> {
+fn show(home: &Path, args: TrayArgs) -> io::Result<()> {
     let listener = Listener::bind(home)?;
     let window = make_window(CLASS_NAME, Some(window_procedure))?;
     // Before the first menu: menus take the theme when they are made.
@@ -374,7 +372,6 @@ fn show(home: &Path, args: TrayArgs, login: TrayLogin<SystemRunKey>) -> io::Resu
             theme::taskbar_is_dark(),
         )),
         runs: Runs::default(),
-        login,
         check: Mutex::new(None),
         program: std::env::current_exe()?,
         prompts: Prompts::default(),
@@ -390,7 +387,7 @@ fn show(home: &Path, args: TrayArgs, login: TrayLogin<SystemRunKey>) -> io::Resu
     });
     let (inbox_sender, inbox) = mpsc::channel();
     let face = face_now(&shared);
-    // At login the taskbar may not be there yet: the timer tries again.
+    // The taskbar may not be there yet: the timer tries again.
     let shown = notify_icon(&shared, NIM_ADD, &face)
         .inspect_err(|error| warn!(%error, "the tray icon is not in the taskbar yet"))
         .is_ok();
@@ -411,9 +408,6 @@ fn show(home: &Path, args: TrayArgs, login: TrayLogin<SystemRunKey>) -> io::Resu
     }
     // SAFETY: the window is ours; no timer procedure: WM_TIMER comes to it.
     unsafe { SetTimer(window, TIMER_ID, REFRESH_INTERVAL.as_millis() as u32, None) };
-    // One "Start at login" for everything: a tray icon of before left the
-    // MCP bridge with a switch of its own.
-    actions::keep_bridge_login(home, shared.login.is_on(), &OsBridge, &shared.runs);
     info!("the tray icon runs");
 
     let mut message = MSG::default();
@@ -782,7 +776,6 @@ fn menu_entries(shared: &Shared) -> Vec<Entry> {
         runs: &shared.runs,
         check: check.as_ref(),
         asked: &asked,
-        at_login: shared.login.is_on(),
         upload: true,
         // A menu of Windows draws a bitmap before any line.
         signs: true,
@@ -805,7 +798,6 @@ fn work(shared: Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'sta
             runner: &SystemRunner,
             program: &program,
             desktop: &desktop,
-            at_login: &shared.login,
             runs: &shared.runs,
         };
         let after = job(&seams);
@@ -813,9 +805,6 @@ fn work(shared: Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'sta
         // open shows its end.
         shared.window.post(REFRESH_MESSAGE);
         shared.window.post(MENU_CHANGED_MESSAGE);
-        // One "Start at login" for everything: the MCP bridge follows the
-        // tray icon, after a run that put it there and after the switch.
-        actions::keep_bridge_login(&shared.home, shared.login.is_on(), &OsBridge, &shared.runs);
         // A run may have changed a setup or the context: the menu shows
         // them as they are now, and a new context may offer the upload of
         // the sessions.

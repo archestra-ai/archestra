@@ -138,7 +138,9 @@ env_value() {
 # backend reads: what this script and heavy-lane.ts share stays env_value.
 dotenv_value() {
   local line
-  line="$(grep -E "^[[:space:]]*(export[[:space:]]+)?$1[[:space:]]*[=:]" "$ENV_FILE" 2>/dev/null | tail -n 1 || true)"
+  # A byte order mark before the first line is no part of it, as for dotenv.
+  line="$(sed $'1s/^\xef\xbb\xbf//' "$ENV_FILE" 2>/dev/null \
+    | grep -E "^[[:space:]]*(export[[:space:]]+)?$1[[:space:]]*[=:]" | tail -n 1 || true)"
   line="${line#*[=:]}"
   line="${line#"${line%%[![:space:]]*}"}"
   case "$line" in
@@ -326,8 +328,9 @@ internal_api_url() {
 # The kubeconfig of this lite stack, as an absolute path: the backend runs
 # in backend/, not in platform/. One given now (ARCHESTRA_DEV_LITE_KUBECONFIG,
 # or an exported ARCHESTRA_ORCHESTRATOR_KUBECONFIG) is kept with the stack's
-# state, so a reload and a resume use it too; `down` and an empty
-# ARCHESTRA_DEV_LITE_KUBECONFIG forget it. Empty: none.
+# state once Kubernetes runs with it (start_backend), so a reload and a
+# resume use it too; `down`, an empty ARCHESTRA_DEV_LITE_KUBECONFIG and a
+# start that turns Kubernetes off forget it. Empty: none.
 lite_kubeconfig() {
   # Set and empty: none, and the one kept is forgotten.
   if [ -n "${ARCHESTRA_DEV_LITE_KUBECONFIG+set}" ] && [ -z "$ARCHESTRA_DEV_LITE_KUBECONFIG" ]; then
@@ -340,9 +343,6 @@ lite_kubeconfig() {
       /*) ;;
       *) given="$PWD/$given" ;;
     esac
-    # The path only, in a file of its own name: a kubeconfig the developer
-    # keeps in the state folder is never written over.
-    printf '%s\n' "$given" > "$STATE_DIR/kubeconfig-path"
     printf '%s' "$given"
   elif [ -f "$STATE_DIR/kubeconfig-path" ]; then
     cat "$STATE_DIR/kubeconfig-path"
@@ -726,9 +726,16 @@ start_backend() {
   if ! on_shared_machine && [ -n "$kubeconfig" ] && [ -f "$kubeconfig" ] \
     && [ "$(effective_value ARCHESTRA_ORCHESTRATOR_ENABLED)" != false ]; then
     frontend_env="$frontend_env ARCHESTRA_ORCHESTRATOR_ENABLED=true ARCHESTRA_ORCHESTRATOR_KUBECONFIG=$(printf '%q' "$kubeconfig") ARCHESTRA_ORCHESTRATOR_LOAD_KUBECONFIG_FROM_CURRENT_CLUSTER=false"
-    echo on > "$BACKEND_KUBERNETES_FILE"
+    # The path only, in a file of its own name: a kubeconfig the developer
+    # keeps in the state folder is never written over.
+    printf '%s\n' "$kubeconfig" > "$STATE_DIR/kubeconfig-path"
+    # Where the backend log stands now: e2e looks at what this start wrote
+    # after it, as a kubeconfig it cannot use turns its runtime off.
+    echo "on $(wc -l < "$LOG_DIR/backend.log" 2>/dev/null | tr -d ' ' || echo 0)" > "$BACKEND_KUBERNETES_FILE"
   else
     frontend_env="$frontend_env ARCHESTRA_ORCHESTRATOR_ENABLED=false"
+    # Off, also by hand: a later resume stays off.
+    rm -f "$STATE_DIR/kubeconfig-path"
     echo off > "$BACKEND_KUBERNETES_FILE"
   fi
   if [ "$(frontend_mode)" = lazy ]; then
@@ -1508,11 +1515,16 @@ cmd_e2e() {
   # @needs-keycloak skip with that reason instead of failing (see
   # e2e-tests/dependencies.ts). A value set by hand wins, even an empty one.
   # Kubernetes counts as available when the running backend started with it
-  # (start_backend records that): a kubeconfig that appears later does not
-  # turn it on in that backend.
+  # (start_backend records that), and its runtime did not fail to load the
+  # kubeconfig since: a kubeconfig that appears later does not turn it on in
+  # that backend, and one it cannot use turns it off.
   if [ -z "${E2E_UNAVAILABLE+set}" ]; then
-    local unavailable=()
-    [ "$(cat "$BACKEND_KUBERNETES_FILE" 2>/dev/null)" = on ] || unavailable+=(kubernetes)
+    local unavailable=() kubernetes since
+    read -r kubernetes since < "$BACKEND_KUBERNETES_FILE" 2>/dev/null || true
+    if [ "$kubernetes" != on ] || tail -n "+$((${since:-0} + 1))" "$LOG_DIR/backend.log" 2>/dev/null \
+      | grep -qE "Failed to load Kubernetes config|Failed to initialize MCP Server Runtime"; then
+      unavailable+=(kubernetes)
+    fi
     keycloak_requested || unavailable+=(keycloak)
     E2E_UNAVAILABLE="$(IFS=,; printf '%s' "${unavailable[*]}")"
   fi

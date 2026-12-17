@@ -26,7 +26,6 @@ pub const DEFAULT_LIST: &str = "\
 # does not get them. Delete this file to get the default list back.
 
 - data of customers or partners: who they are with deal terms or contracts, or their own data;
-- secrets: API keys, tokens, passwords, private keys, connection strings with credentials;
 - personal life: health, money, family, relationships;
 - HR and hiring: reviews, salaries, candidates;
 - other people's private messages: emails, chats or DMs pasted in;

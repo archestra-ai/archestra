@@ -3,7 +3,6 @@
 // What the organization's workspace does once agents are in it: three
 // examples, each with a few lines of what it looks like in use.
 
-import { typeRole } from "@/lib/design/type-scale";
 import { cn } from "@/lib/utils/tailwind";
 import type { ConnectOverview } from "./use-connect-overview";
 
@@ -28,30 +27,30 @@ export function FeatureCards({
     <ul
       aria-label="What your agents get"
       className={cn(
-        "grid gap-3 md:grid-cols-2",
+        "grid gap-4 md:grid-cols-2",
         features.length > 2 && "xl:grid-cols-3",
       )}
     >
       {features.map((feature) => (
-        <li key={feature.title} className="rounded-xl border bg-card p-4">
-          <h2 className={typeRole({ role: "section-title" })}>
+        <li
+          key={feature.title}
+          className="rounded-2xl border bg-card p-6 shadow-xs"
+        >
+          <h2 className="text-lg font-semibold tracking-tight">
             {feature.title}
           </h2>
-          <p className={cn(typeRole({ role: "body" }), "mt-1")}>
+          <p className="mt-3 text-sm leading-relaxed text-foreground/80">
             {feature.text}
           </p>
-          <ul className="mt-3 space-y-2 border-t pt-3">
+          <ul className="mt-5 space-y-3 border-t pt-5">
             {feature.examples.map((example) => (
               <li
                 key={example}
-                className={cn(
-                  typeRole({ role: "body" }),
-                  "flex items-baseline gap-2",
-                )}
+                className="flex items-baseline gap-3 text-sm text-foreground/80"
               >
                 <span
                   aria-hidden
-                  className="size-1.5 shrink-0 -translate-y-0.5 rounded-full bg-muted-foreground/40"
+                  className="size-1.5 shrink-0 -translate-y-0.5 rounded-full bg-primary/40"
                 />
                 <span className="min-w-0">{example}</span>
               </li>

@@ -4,7 +4,6 @@
 // brings to every agent it connects. A part the organization turned off, or
 // the reader cannot see, has no tile.
 
-import { typeRole } from "@/lib/design/type-scale";
 import type { ConnectOverview, GuardrailsMode } from "./use-connect-overview";
 
 interface Tile {
@@ -19,17 +18,17 @@ export function ReadyTiles({ overview }: { overview: ConnectOverview }) {
   return (
     <section aria-labelledby="connect-ready-title">
       <SectionTitle id="connect-ready-title">Ready for you now</SectionTitle>
-      <ul className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+      <ul className="mt-3 grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-5">
         {tiles.map((tile) => (
           <li
             key={tile.label}
-            className="flex min-w-0 flex-col gap-1 rounded-xl border bg-card p-3 sm:p-4"
+            className="rounded-2xl border bg-card p-5 shadow-xs"
           >
-            <p className={typeRole({ role: "label" })}>{tile.label}</p>
-            <p className="text-2xl font-semibold tracking-tight tabular-nums">
+            <p className="text-sm text-muted-foreground">{tile.label}</p>
+            <p className="mt-1 text-2xl font-semibold tracking-tight tabular-nums">
               {tile.value}
             </p>
-            <p className={typeRole({ role: "meta" })}>{tile.detail}</p>
+            <p className="mt-2 text-sm text-muted-foreground">{tile.detail}</p>
           </li>
         ))}
       </ul>

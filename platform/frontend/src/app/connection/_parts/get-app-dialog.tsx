@@ -4,26 +4,16 @@
 // reader's computer: put the app there, then let it sign in. The app then
 // connects the agents it finds, by itself.
 
-import { ChevronDown, Download, Loader2, PlugZap } from "lucide-react";
+import { Download, Loader2, PlugZap, SquareTerminal } from "lucide-react";
 import { useRef, useState } from "react";
 import { StandardDialog } from "@/components/standard-dialog";
 import { Button } from "@/components/ui/button";
-import {
-  ButtonGroup,
-  ButtonGroupSeparator,
-} from "@/components/ui/button-group";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { ConnectManifest } from "@/lib/connect-program.query";
 import { typeRole } from "@/lib/design/type-scale";
 import { installCliCommand } from "@/lib/mcp/mcp-bridge-command";
 import { cn } from "@/lib/utils/tailwind";
-import { OneOf, ScriptBlock, TextButton, useCopy } from "../connect-page-parts";
+import { ScriptBlock, useCopy } from "../connect-page-parts";
 import {
   CONTEXT_FILE_DOWNLOAD_PATH,
   connectComputerLink,
@@ -33,13 +23,12 @@ import {
   offersProgramLinks,
   PROGRAM_FIRST_START_COMMAND,
   PROGRAM_NAME,
-  PROGRAM_TARGETS,
   type ProgramTarget,
   programDownload,
   programTargetOs,
 } from "../connect-program.utils";
-import { OsLogo } from "../os-logos";
 import { detectPlatform } from "../platform.utils";
+import { PlatformSelect } from "./platform-select";
 
 export function GetAppDialog({
   open,
@@ -76,7 +65,7 @@ export function GetAppDialog({
     <StandardDialog
       open={open}
       onOpenChange={onOpenChange}
-      size="large"
+      size="medium"
       title={`Get the ${PROGRAM_NAME} app`}
       description={`It runs on your computer, signs in once and connects your agents to ${appName}.`}
       footer={
@@ -93,25 +82,27 @@ export function GetAppDialog({
         </div>
       }
     >
+      {/* The two ways to put the app on the computer. */}
+      <Tabs
+        value={terminal ? "cli" : "app"}
+        onValueChange={(value) => onTerminalChange(value === "cli")}
+        className="mb-5"
+      >
+        <TabsList>
+          <TabsTrigger value="app">
+            <Download />
+            Desktop app
+          </TabsTrigger>
+          <TabsTrigger value="cli">
+            <SquareTerminal />
+            CLI
+          </TabsTrigger>
+        </TabsList>
+      </Tabs>
       <ol className="space-y-6">
         <Step
           number={1}
           title={terminal ? "Install with the CLI" : "Download and open it"}
-          action={
-            <TextButton
-              onClick={() => onTerminalChange(!terminal)}
-              className="text-sm text-muted-foreground"
-            >
-              <OneOf
-                inline
-                className="justify-items-end"
-                shown={terminal ? 1 : 0}
-              >
-                <span>Install with the CLI instead</span>
-                <span>Download the app instead</span>
-              </OneOf>
-            </TextButton>
-          }
         >
           {terminal ? (
             <TerminalInstall
@@ -182,19 +173,15 @@ function AppDownload({
   const intelFile = appDownloadOf(manifest, intel);
   return (
     <div className="space-y-3">
-      {/* One button in two parts: its body downloads for the system that it
-          names, and the arrow after the line picks another. */}
-      <ButtonGroup>
+      <div className="flex flex-wrap items-center gap-2">
+        <PlatformSelect target={target} onTargetChange={onTargetChange} />
         <Button asChild>
           <a href={file.href} download={file.fileName} onClick={onDownload}>
             <Download />
-            {/* The space is for the name that a screen reader says. */}
-            <span>Download for</span> <TargetName target={target} />
+            <span>Download</span>
           </a>
         </Button>
-        <ButtonGroupSeparator className="bg-[color-mix(in_oklab,var(--primary-foreground)_30%,var(--primary))]" />
-        <TargetSelect target={target} onTargetChange={onTargetChange} />
-      </ButtonGroup>
+      </div>
       {offerIntel && (
         <p className="text-sm text-muted-foreground">
           On an Intel Mac?{" "}
@@ -293,7 +280,16 @@ function TerminalInstall({
     addsContext,
   );
   return (
-    <div>
+    <div className="space-y-3">
+      <Tabs
+        value={windows ? "windows" : "posix"}
+        onValueChange={(value) => setWindows(value === "windows")}
+      >
+        <TabsList>
+          <TabsTrigger value="posix">macOS and Linux</TabsTrigger>
+          <TabsTrigger value="windows">Windows</TabsTrigger>
+        </TabsList>
+      </Tabs>
       <ScriptBlock
         command={command}
         copied={copied}
@@ -304,15 +300,6 @@ function TerminalInstall({
         }}
         onSelectionCopy={onCopy}
       />
-      <TextButton
-        onClick={() => setWindows(!windows)}
-        className="mt-2 text-sm text-muted-foreground"
-      >
-        <OneOf inline shown={windows ? 0 : 1}>
-          <span>Show the macOS and Linux command</span>
-          <span>Show the Windows command</span>
-        </OneOf>
-      </TextButton>
     </div>
   );
 }
@@ -384,13 +371,10 @@ function ConnectComputer({
 function Step({
   number,
   title,
-  action,
   children,
 }: {
   number: number;
   title: string;
-  /** At the right end of the title's line. */
-  action?: React.ReactNode;
   children: React.ReactNode;
 }) {
   return (
@@ -402,10 +386,11 @@ function Step({
         {number}
       </span>
       <div className="min-w-0 flex-1">
-        <div className="mb-3 flex min-h-6 flex-wrap items-center justify-between gap-x-4 gap-y-1">
-          <h3 className={typeRole({ role: "section-title" })}>{title}</h3>
-          {action}
-        </div>
+        <h3
+          className={cn(typeRole({ role: "section-title" }), "mb-3 leading-6")}
+        >
+          {title}
+        </h3>
         {children}
       </div>
     </li>
@@ -427,71 +412,6 @@ const WRAPPED_COMMAND =
 /** A link in a line of muted text. */
 const TEXT_LINK =
   "rounded-sm underline decoration-muted-foreground/40 underline-offset-4 hover:text-foreground hover:decoration-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
-
-/**
- * A system the app is downloaded for. The logo of the system stands in place
- * of its name, which stays in the text for a screen reader, and the processor
- * is in words.
- */
-export function TargetName({
-  target,
-  full,
-}: {
-  target: ProgramTarget;
-  /** The system in words too, where no button around it names the action. */
-  full?: boolean;
-}) {
-  const option =
-    PROGRAM_TARGETS.find((entry) => entry.id === target) ?? PROGRAM_TARGETS[0];
-  return (
-    <span className="flex items-center gap-2">
-      <OsLogo os={option.os} className={full ? "size-3.5" : "size-4"} />
-      <span>
-        <span className={full ? undefined : "sr-only"}>{option.system},</span>{" "}
-        {option.processor}
-      </span>
-    </span>
-  );
-}
-
-/**
- * The arrow part of the download button: it opens the systems that the app
- * is downloaded for. The system that is picked shows in the body of the
- * button, so here it is in the text for a screen reader only.
- */
-export function TargetSelect({
-  target,
-  onTargetChange,
-  size = "default",
-}: {
-  target: ProgramTarget;
-  onTargetChange: (target: ProgramTarget) => void;
-  /** The size of the button it completes. */
-  size?: "default" | "sm";
-}) {
-  return (
-    <Select
-      value={target}
-      onValueChange={(value) => onTargetChange(value as ProgramTarget)}
-    >
-      <SelectTrigger asChild aria-label="Download for">
-        <Button size={size === "sm" ? "icon-sm" : "icon"}>
-          <span className="sr-only">
-            <SelectValue />
-          </span>
-          <ChevronDown />
-        </Button>
-      </SelectTrigger>
-      <SelectContent position="popper" align="end">
-        {PROGRAM_TARGETS.map((option) => (
-          <SelectItem key={option.id} value={option.id}>
-            <TargetName target={option.id} />
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
-  );
-}
 
 /**
  * Opens an `archestra://` link from a hidden frame, so that the page stays

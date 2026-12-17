@@ -609,11 +609,7 @@ describe("ConnectPage (no connect request)", () => {
     );
 
     // A person who prefers a terminal gets the install command and the login.
-    await userEvent.click(
-      within(dialog).getByRole("button", {
-        name: "Install with the CLI instead",
-      }),
-    );
+    await userEvent.click(within(dialog).getByRole("tab", { name: "CLI" }));
     expect(within(dialog).getByText(/install\.sh/)).toBeVisible();
     expect(within(dialog).getByText("archestra login")).toBeVisible();
   });
@@ -622,9 +618,7 @@ describe("ConnectPage (no connect request)", () => {
     mockApp({ manifest: appManifest() });
     openConnectPage();
 
-    await userEvent.click(
-      screen.getByRole("combobox", { name: "Download for" }),
-    );
+    await userEvent.click(screen.getByRole("combobox", { name: "Platform" }));
     await userEvent.click(
       await screen.findByRole("option", { name: "Linux, x86-64" }),
     );
@@ -641,7 +635,7 @@ describe("ConnectPage (no connect request)", () => {
     openConnectPage();
 
     await userEvent.click(
-      screen.getByRole("button", { name: "Or install with the CLI" }),
+      screen.getByRole("button", { name: "Install with the CLI" }),
     );
 
     const dialog = await screen.findByRole("dialog", {
@@ -652,7 +646,7 @@ describe("ConnectPage (no connect request)", () => {
     ).toBeVisible();
     expect(within(dialog).getByText(/install\.sh/)).toBeVisible();
     expect(
-      within(dialog).queryByRole("link", { name: /^Download for / }),
+      within(dialog).queryByRole("link", { name: "Download" }),
     ).not.toBeInTheDocument();
   });
 

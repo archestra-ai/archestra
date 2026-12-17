@@ -126,9 +126,9 @@ test("the one action downloads the app for this system and opens the steps", asy
   ).toHaveAttribute("href", CONNECT_LINK);
 
   // Another system is a pick away: a Mac gets the app on its disk image.
-  await dialog.getByRole("combobox", { name: "Download for" }).click();
+  await dialog.getByRole("combobox", { name: "Platform" }).click();
   await page.getByRole("option", { name: "macOS, Apple silicon" }).click();
-  const forMac = dialog.getByRole("link", { name: /^Download for / });
+  const forMac = dialog.getByRole("link", { name: "Download" });
   await expect(forMac).toHaveAttribute(
     "href",
     "/api/archestra-cli/darwin-arm64/app",
@@ -141,16 +141,17 @@ test("the one action downloads the app for this system and opens the steps", asy
   });
 
   // A person who prefers a terminal gets one command, then the login.
-  await dialog
-    .getByRole("button", { name: "Install with the CLI instead" })
-    .click();
+  await dialog.getByRole("tab", { name: "CLI" }).click();
   await expect(dialog.locator("pre")).toContainText(
     "/api/archestra-cli/install.sh",
   );
   await expect(dialog).toContainText("archestra login");
-  await expect(
-    dialog.getByRole("link", { name: /^Download for / }),
-  ).toHaveCount(0);
+  await expect(dialog.getByRole("link", { name: "Download" })).toHaveCount(0);
+  // The Windows command is a tab away.
+  await dialog.getByRole("tab", { name: "Windows" }).click();
+  await expect(dialog.locator("pre")).toContainText(
+    "/api/archestra-cli/install.ps1",
+  );
 });
 
 test("the page itself picks the system and offers the CLI install", async ({
@@ -166,13 +167,13 @@ test("the page itself picks the system and offers the CLI install", async ({
 
   // The system is a pick away on the page, before any download.
   const get = page.getByRole("link", { name: GET_THE_APP });
-  await page.getByRole("combobox", { name: "Download for" }).click();
+  await page.getByRole("combobox", { name: "Platform" }).click();
   await page.getByRole("option", { name: "Linux, ARM64" }).click();
   await expect(get).toHaveAttribute("href", "/api/archestra-cli/linux-arm64");
   await expect(get).toHaveAttribute("download", "archestra");
 
   // The CLI install opens its steps and downloads nothing.
-  await page.getByRole("button", { name: "Or install with the CLI" }).click();
+  await page.getByRole("button", { name: "Install with the CLI" }).click();
   const dialog = page.getByRole("dialog", { name: GET_THE_APP });
   await expect(
     dialog.getByRole("heading", { name: "Install with the CLI" }),

@@ -26,6 +26,7 @@ requests. Rulesets belong to Terraform in the infra repository; `plan` and
 Release Finalize runs two more commands after a release publishes:
 
   stable-line.py stable-notes    --tag platform-vX.Y.0   # before publishing X.Y.0
+  stable-line.py rc-notes        --tag platform-vX.Y.0-rc.N  # before publishing an RC
   stable-line.py clear-release-as --branch B --version V  # after publishing V
 
 The repository comes from GH_REPO (default archestra-ai/archestra).
@@ -49,6 +50,7 @@ TARGETS_PATH = ".github/backport-targets.json"
 RELEASE_LINE_PATH = "platform/release-line.json"
 INFRA_LINES = "archestra-ai/infra github/org/archestra-release-lines.json"
 NOTES_MARKER = "<!-- stable-line-notes -->"
+RC_NOTES_MARKER = "<!-- rc-notes -->"
 # GitHub refuses a longer release body.
 RELEASE_BODY_LIMIT = 125_000
 RC_TAG = re.compile(r"platform-v(\d+)\.(\d+)\.0-rc\.(\d+)")
@@ -753,6 +755,34 @@ def stable_notes(gh, tag):
     print(f"Added upgrade notes to {tag}")
 
 
+def rc_notes(gh, tag):
+    """Put an unstable warning on top of a release candidate's draft release."""
+    if not RC_TAG.fullmatch(tag):
+        raise CutError(f"{tag} is not a release candidate tag")
+    draft = next((r for r in gh.pages("releases") if r["tag_name"] == tag), None)
+    if not draft:
+        raise CutError(f"no release for {tag}")
+    if RC_NOTES_MARKER in (draft["body"] or ""):
+        print(f"{tag} already has its release candidate warning")
+        return
+    header = "\n".join([
+        RC_NOTES_MARKER,
+        "> [!WARNING]",
+        "> **This is a release candidate. It's unstable.** Features may change or break between "
+        "release candidates, without upgrade paths. Run a stable release in production: "
+        f"https://github.com/{gh.repo}/releases",
+        "",
+        "",
+    ])
+    body = header + (draft["body"] or "")
+    if len(body) > RELEASE_BODY_LIMIT:
+        print(f"::warning::{tag}'s changelog leaves no room for its release candidate warning; publishing it without one")
+        return
+    # Keep tag_name: an edit without it detaches the draft from its tag.
+    gh.api(f"releases/{draft['id']}", {"body": body, "tag_name": tag}, method="PATCH")
+    print(f"Added the release candidate warning to {tag}")
+
+
 def clear_release_as(gh, branch, version):
     """Once `version` publishes, drop the release-as that forced it, so Release Please continues."""
     config = gh.file(CONFIG_PATH, branch)
@@ -777,6 +807,7 @@ def main(argv=None):
         commands.add_parser(name).add_argument("--rc-tag", required=True)
     commands.add_parser("handoff").add_argument("--line", required=True, help="the new line, such as 1.5")
     commands.add_parser("stable-notes").add_argument("--tag", required=True)
+    commands.add_parser("rc-notes").add_argument("--tag", required=True)
     clear = commands.add_parser("clear-release-as")
     clear.add_argument("--branch", required=True)
     clear.add_argument("--version", required=True)
@@ -794,6 +825,8 @@ def main(argv=None):
             handoff(gh, parse_line(args.line))
         elif args.command == "stable-notes":
             stable_notes(gh, args.tag)
+        elif args.command == "rc-notes":
+            rc_notes(gh, args.tag)
         else:
             clear_release_as(gh, args.branch, args.version)
     except (CutError, GitHubError, KeyError, ValueError) as error:

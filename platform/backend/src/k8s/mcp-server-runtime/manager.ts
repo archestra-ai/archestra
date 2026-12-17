@@ -447,6 +447,9 @@ export class McpServerRuntimeManager {
       await fetchPlatformPodTolerations(this.k8sApi, this.platformNamespace);
 
       this.status = "running";
+      // The lite dev stack reads this line to know that e2e specs that need
+      // Kubernetes can run (scripts/dev-lite.sh kubernetes_state).
+      logger.info("MCP Server Runtime is running");
 
       // Get all installed local MCP servers from database
       const installedServers = await McpServerModel.findAll();

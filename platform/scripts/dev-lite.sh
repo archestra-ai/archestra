@@ -332,6 +332,13 @@ internal_api_url() {
 # resume use it too; `down`, an empty ARCHESTRA_DEV_LITE_KUBECONFIG and a
 # start that turns Kubernetes off forget it. Empty: none.
 lite_kubeconfig() {
+  # A resume starts the stack as it was: the kubeconfig kept, never one
+  # given in the environment of whoever resumes it (a relative path there
+  # names a file of another folder).
+  if [ "${KUBECONFIG_KEPT_ONLY:-0}" = 1 ]; then
+    if [ -f "$STATE_DIR/kubeconfig-path" ]; then cat "$STATE_DIR/kubeconfig-path"; fi
+    return
+  fi
   # Set and empty: none, and the one kept is forgotten.
   if [ -n "${ARCHESTRA_DEV_LITE_KUBECONFIG+set}" ] && [ -z "$ARCHESTRA_DEV_LITE_KUBECONFIG" ]; then
     rm -f "$STATE_DIR/kubeconfig-path"
@@ -1305,7 +1312,7 @@ cmd_resume() {
   if [ "$backend" = 1 ] && ! backend_watch && [ ! -f "$PLATFORM_DIR/backend/dist/server.mjs" ]; then
     build_backend
   fi
-  if [ "$backend" = 1 ]; then start_backend || die "the backend did not start; the stack stays paused"; fi
+  if [ "$backend" = 1 ]; then KUBECONFIG_KEPT_ONLY=1 start_backend || die "the backend did not start; the stack stays paused"; fi
   if [ "$frontend" != none ]; then start_frontend "$frontend" keep || die "the frontend did not start; the stack stays paused"; fi
   # Wait for what was resumed, not for a server pause never stopped; the pause
   # ends once they answer.
@@ -1492,15 +1499,32 @@ available_cpus() {
   nproc
 }
 
-# The runtime of the running backend did not fail: no failure in its log
-# since the start of its process. The log is this start's (start_session
-# begins a new one); a backend that the loop of start_backend started again
-# after a crash begins after its "backend exited" line. awk reads the whole
-# log, so no pipe ends early.
+# The last word of the Kubernetes runtime of the running backend in its
+# log: "running", "failed", or empty while it has said nothing since its
+# start. The log is this start's (start_session begins a new one). The
+# latest word wins: a backend that the watcher or the loop of start_backend
+# started again says its own. awk reads the whole log, so no pipe ends early.
+kubernetes_state() {
+  [ -f "$LOG_DIR/backend.log" ] || return 0
+  awk '/backend exited \(/ { state = "" }
+    /MCP Server Runtime is running/ { state = "running" }
+    /Failed to load Kubernetes config|Failed to initialize MCP Server Runtime/ { state = "failed" }
+    END { print state }' "$LOG_DIR/backend.log"
+}
+
+# The runtime runs: it says so within DEV_LITE_KUBERNETES_WAIT seconds
+# (default 60). It connects to the cluster after /ready answers, so e2e
+# right after `up` waits for its word.
 kubernetes_runs() {
-  [ ! -f "$LOG_DIR/backend.log" ] || awk '/backend exited \(/ { failed = 0 }
-    /Failed to load Kubernetes config|Failed to initialize MCP Server Runtime/ { failed = 1 }
-    END { exit failed }' "$LOG_DIR/backend.log"
+  local waited=0 state
+  while :; do
+    state="$(kubernetes_state)"
+    [ -n "$state" ] && break
+    [ "$waited" -ge "${DEV_LITE_KUBERNETES_WAIT:-60}" ] && break
+    sleep 1
+    waited=$((waited + 1))
+  done
+  [ "$state" = running ]
 }
 
 cmd_e2e() {
@@ -1527,8 +1551,8 @@ cmd_e2e() {
   # @needs-keycloak skip with that reason instead of failing (see
   # e2e-tests/dependencies.ts). A value set by hand wins, even an empty one.
   # Kubernetes counts as available when the running backend started with it
-  # (start_backend records that), and its runtime did not fail since:
-  # a kubeconfig that appears later does not turn it on in that backend, and
+  # (start_backend records that), and its runtime says that it runs: a
+  # kubeconfig that appears later does not turn it on in that backend, and
   # one it cannot use turns it off.
   if [ -z "${E2E_UNAVAILABLE+set}" ]; then
     local unavailable=() kubernetes=off

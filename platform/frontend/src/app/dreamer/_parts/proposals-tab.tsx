@@ -125,16 +125,19 @@ const columnsFor = (query: string): ColumnDef<DreamerProposal>[] => [
     cell: ({ row }) => <span>{row.original.peopleCount}</span>,
   },
   {
-    id: "pullRequest",
-    header: "Pull request",
+    id: "applied",
+    header: "Applied",
     size: 200,
-    cell: ({ row }) => <PullRequestCell proposal={row.original} />,
+    cell: ({ row }) => <AppliedCell proposal={row.original} />,
   },
   ratingColumn,
 ];
 
-/** The proposal's pull request: its link, or where opening it is. */
-function PullRequestCell({ proposal }: { proposal: DreamerProposal }) {
+/**
+ * Where the proposal was applied: its pull request's link, or the person's
+ * computer for a personal one.
+ */
+function AppliedCell({ proposal }: { proposal: DreamerProposal }) {
   const { apply } = proposal;
   if (!apply) return <span className="text-muted-foreground">—</span>;
   if (apply.state === "running") {
@@ -142,7 +145,7 @@ function PullRequestCell({ proposal }: { proposal: DreamerProposal }) {
   }
   if (apply.sink === "archestra_cli") {
     return apply.state === "done" ? (
-      <span>Applied on computer</span>
+      <span>On your computer</span>
     ) : (
       <span className="text-destructive">Failed</span>
     );

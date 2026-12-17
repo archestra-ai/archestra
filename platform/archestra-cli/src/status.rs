@@ -35,8 +35,6 @@ pub fn run(json: bool) -> Result<ExitCode, String> {
         check: check.as_ref(),
         asked: &asked,
         signs: true,
-        // The terminal has no window of the upload of the sessions.
-        upload: false,
     });
     let overview = model::overview(&state);
     if json {

@@ -14,7 +14,6 @@
 
 mod desktop;
 mod menu;
-mod upload_dialogs;
 
 use std::collections::HashSet;
 use std::future::Future;
@@ -205,8 +204,8 @@ enum Event {
     Changed,
     /// A new program is installed: the tray icon starts again from it.
     Restart,
-    /// The upload of the Claude Code sessions is offered now.
-    OfferSessions,
+    /// The periodic upload of the Claude Code sessions is due.
+    PeriodicUpload,
     Quit,
 }
 
@@ -238,9 +237,9 @@ struct Shared {
     /// The menu of this desktop shows the logos of the apps
     /// ([`freedesktop::shows_logos`]).
     logos: bool,
-    /// Offers the upload of the Claude Code sessions, once for each
-    /// context. `None` with no helper for dialogs: the upload needs one.
-    sessions: Option<Arc<Watch>>,
+    /// Counts the Claude Code sessions to upload, and starts the periodic
+    /// upload.
+    sessions: Arc<Watch>,
     /// What the tray icon connected on its own lately.
     auto: actions::AutoConnect,
 }
@@ -284,9 +283,6 @@ impl Shared {
             runs: &self.runs,
             check: check.as_ref(),
             asked: &asked,
-            // "Upload sessions": its dialog is the dialogs of the helper.
-            // With none, `archestra sessions upload` in a terminal does it.
-            upload: self.screen.has_helper(),
             // The signs are pictures as the logos are.
             signs: self.logos,
         });
@@ -399,12 +395,12 @@ async fn serve(home: &Path, listener: Listener, conn: Connection, logos: bool) -
         Box::new(move || changed(&changing, &events))
     };
     let screen = Arc::new(Screen::of_tray(home, on_change));
-    let sessions = screen.has_helper().then(|| {
+    let sessions = {
         let events = events.clone();
         Watch::start(home, move || {
-            let _ = events.send(Event::OfferSessions);
+            let _ = events.send(Event::PeriodicUpload);
         })
-    });
+    };
     let (wake, woken) = mpsc::channel();
     let mut ids = Ids::default();
     let tree = freedesktop::layout(&[], &mut ids);
@@ -470,6 +466,11 @@ async fn serve(home: &Path, listener: Listener, conn: Connection, logos: bool) -
     register(&conn, &name).await;
     listen(listener, events.clone());
     check_now_and_then(Arc::clone(&shared), woken);
+    // A click on Apply on a proposal's page: applied at once, then shown.
+    let proposals = Arc::clone(&shared);
+    super::dreamer_watch::start(home, move || {
+        let _ = lock(&proposals.wake).send(());
+    });
     info!("the tray icon runs");
 
     let mut timer = tokio::time::interval(REFRESH_INTERVAL);
@@ -540,8 +541,8 @@ async fn handle(shared: &Arc<Shared>, conn: &Connection, event: Event) -> bool {
             refresh(shared, conn).await;
         }
         Event::Restart => return !restart(shared),
-        Event::OfferSessions => work(shared, |seams| {
-            actions::sessions::offer(seams);
+        Event::PeriodicUpload => work(shared, |seams| {
+            actions::sessions::periodic(seams);
             After::Nothing
         }),
     }
@@ -739,12 +740,10 @@ fn work(shared: &Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'st
         // and again once the apps said how their setups are.
         shared.changed();
         // A run may have changed a setup: the menu shows it as it is now,
-        // and a new context may offer the upload of the sessions.
+        // and the sessions as an upload left them.
         shared.ask_apps();
         shared.changed();
-        if let Some(sessions) = &shared.sessions {
-            sessions.wake();
-        }
+        shared.sessions.wake();
         match after {
             After::Nothing => {}
             After::Quit => {

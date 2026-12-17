@@ -24,6 +24,7 @@ use archestra_cli::connect::commands::{
 };
 use archestra_cli::connect::plan::Part;
 use archestra_cli::contexts::commands::ContextCommand;
+use archestra_cli::dreamer::DreamerCommand;
 use archestra_cli::install::InstallArgs;
 use archestra_cli::rooms::{Harness, RoomsArgs, RoomsCommand};
 use archestra_cli::sessions::SessionsCommand;
@@ -618,6 +619,45 @@ const MAIN_HELP_SESSIONS: &str =
     "  sessions <action> Upload your new Claude Code sessions to Archestra.
                     Run `archestra sessions --help`.";
 
+/// The line of the main help for `archestra dreamer`.
+const MAIN_HELP_DREAMER: &str =
+    "  dreamer <action>  Your personal Dreamer proposals: list them, show one,
+                    or apply one to your files here.
+                    Run `archestra dreamer --help`.";
+
+const DREAMER_HELP: &str = "\
+Usage: archestra dreamer <action>
+
+Dreamer in Archestra reads your Claude Code sessions and proposes changes
+to your setup. A personal proposal changes your own files in the home
+folder: ~/.claude/CLAUDE.md, or a skill in ~/.claude/skills. These actions
+read your personal proposals that are not applied yet. A shared proposal
+goes to its repo as a pull request, from its page in Archestra.
+
+Actions:
+  list              Show each proposal: its id, the file it changes, why,
+                    and its page.
+  show <id>         Show one change in full: the lines it takes out and
+                    puts in.
+  apply <id>        Write the change to your files here, and mark the
+                    proposal applied in Archestra. It stops, and changes
+                    nothing, when your file no longer has the text the
+                    change replaces.
+
+An id may be its first characters, as `list` shows them: 3f2a9c1e.
+
+The Apply button on a proposal's page has the tray icon apply it at once,
+while the tray icon runs. Its Undo button has the tray icon undo it, on the
+computer that applied it, unless you changed the same lines since.
+
+Each applied proposal is a commit in the git repository
+~/.archestra/dreamer/history, with a copy of the files it changed. Your
+own edits to those files are a commit before it. See what each proposal
+changed with `git -C ~/.archestra/dreamer/history log -p`.
+
+Options:
+  -h, --help        Show this text.";
+
 const SESSIONS_HELP: &str = "\
 Usage: archestra sessions <action>
 
@@ -632,15 +672,35 @@ sessions out, for this upload and the later ones:
     - folder: ~/personal/**   # a folder; /** adds its subfolders
     - session: 7c1e9a52-4b0d-4f8e-9a61-2d3b5c8e0f17
 
+A session left out with `leave-out` stays out too, even when it changes.
+
 Actions:
-  upload            Show how many sessions go and a prompt for your agent
-                    that writes the skip list, then upload when you press
+  upload            Show how many sessions go, then upload when you press
                     Enter. An upload that stops goes on at the next one.
-  upload --now      Upload at once, with the skip list as it is.
+  upload --now      Upload at once. --reviewed sends only the sessions
+                    that the periodic upload had Claude read.
+  filter            Start Claude Code with the privacy prompt: it reads the
+                    sessions, leaves the private ones out, and uploads the
+                    rest when you say yes.
+  prompt            Show the privacy prompt as Claude gets it. What counts
+                    as private is the list in ~/.archestra/privacy.md.
   status            Show how many sessions are uploaded, new and left out,
                     and how the last upload went.
   list              Show each session: its id, state, last activity,
-                    project, folder, size and title.
+                    project, folder, size and title, and when it was
+                    uploaded or why it was left out.
+  list --new        Show what the next upload sends, with the path of each
+                    transcript.
+  leave-out <id>... --why \"<reason>\"
+                    Leave sessions out of every upload. --undo takes them
+                    back.
+  checked <id>...   Mark sessions as checked by Claude as they are now: the
+                    periodic upload sends only checked sessions.
+  periodic on [--no-ask]
+                    Every 12 hours Claude leaves the private sessions out
+                    and marks the rest checked. The tray icon then asks you
+                    before they go; with --no-ask they go at once.
+  periodic off      Stop the periodic upload. It is off at first.
 
 Options:
   -h, --help        Show this text.";
@@ -705,6 +765,7 @@ pub enum Command {
     },
     Rooms(RoomsArgs),
     Sessions(SessionsCommand),
+    Dreamer(DreamerCommand),
     /// `archestra dev apply-plan <plan.json>`.
     #[cfg(feature = "dev-commands")]
     DevApplyPlan(PathBuf),
@@ -741,6 +802,7 @@ pub enum Help {
     Setup,
     Rooms,
     Sessions,
+    Dreamer,
     #[cfg(feature = "dev-commands")]
     Dev,
 }
@@ -768,6 +830,7 @@ impl Help {
             Self::Setup => SETUP_HELP,
             Self::Rooms => ROOMS_HELP,
             Self::Sessions => SESSIONS_HELP,
+            Self::Dreamer => DREAMER_HELP,
             #[cfg(feature = "dev-commands")]
             Self::Dev => DEV_HELP,
         }
@@ -792,6 +855,7 @@ impl Help {
             lines += &format!("{MAIN_HELP_ROOMS}\n");
         }
         lines += &format!("{MAIN_HELP_SESSIONS}\n");
+        lines += &format!("{MAIN_HELP_DREAMER}\n");
         let mut text = MAIN_HELP.to_owned();
         if archestra_cli::tray::offered() {
             text = text.replacen("  setup ", &format!("{}\n  setup ", main_help_tray()), 1);
@@ -821,6 +885,8 @@ pub enum CliError {
     Apps { command: Help, text: String },
     #[error("{0}")]
     Sessions(String),
+    #[error("{0}")]
+    Dreamer(String),
     #[error("unknown argument of `archestra {command}`: {argument}")]
     UnknownArgument { command: Help, argument: String },
 }
@@ -836,6 +902,7 @@ impl CliError {
             Self::MissingValueOf { command, .. } => *command,
             Self::Rooms(_) => Help::Rooms,
             Self::Sessions(_) => Help::Sessions,
+            Self::Dreamer(_) => Help::Dreamer,
             Self::Apps { command, .. } | Self::UnknownArgument { command, .. } => *command,
         }
     }
@@ -865,6 +932,7 @@ impl std::fmt::Display for Help {
             Self::Setup => SETUP,
             Self::Rooms => ROOMS,
             Self::Sessions => SESSIONS,
+            Self::Dreamer => DREAMER,
             #[cfg(feature = "dev-commands")]
             Self::Dev => DEV,
         })
@@ -890,6 +958,7 @@ const SETUP: &str = "setup";
 const LINK: &str = "link";
 const ROOMS: &str = "rooms";
 const SESSIONS: &str = "sessions";
+const DREAMER: &str = "dreamer";
 #[cfg(feature = "dev-commands")]
 const DEV: &str = "dev";
 
@@ -929,10 +998,46 @@ pub fn parse(
         LINK => parse_link(arguments),
         ROOMS if enabled.rooms => parse_rooms(arguments),
         SESSIONS => parse_sessions(arguments),
+        DREAMER => parse_dreamer(arguments),
         #[cfg(feature = "dev-commands")]
         DEV => parse_dev(arguments),
         _ => Err(CliError::UnknownCommand(command)),
     }
+}
+
+/// `archestra sessions leave-out <id>... (--why <reason> | --undo)`.
+fn parse_leave_out(rest: &[String]) -> Result<Invocation, CliError> {
+    let error = |text: &str| Err(CliError::Sessions(text.to_owned()));
+    let mut ids = Vec::new();
+    let mut why = None;
+    let mut undo = false;
+    let mut words = rest.iter();
+    while let Some(word) = words.next() {
+        match word.as_str() {
+            "--why" => match words.next() {
+                Some(reason) => why = Some(reason.clone()),
+                None => return error("`--why` needs the reason"),
+            },
+            "--undo" => undo = true,
+            flag if flag.starts_with('-') => {
+                return Err(CliError::Sessions(format!(
+                    "`archestra sessions leave-out` does not take {flag}"
+                )));
+            }
+            id => ids.push(id.to_owned()),
+        }
+    }
+    if ids.is_empty() {
+        return error("`archestra sessions leave-out` needs the id of a session");
+    }
+    if undo == why.is_some() {
+        return error(
+            "`archestra sessions leave-out` takes either `--why \"<reason>\"` or `--undo`",
+        );
+    }
+    Ok(Invocation::Run(Command::Sessions(
+        SessionsCommand::LeaveOut { ids, why, undo },
+    )))
 }
 
 /// `archestra sessions <action> [--now]`.
@@ -952,12 +1057,60 @@ fn parse_sessions(mut arguments: impl Iterator<Item = String>) -> Result<Invocat
     {
         return Ok(Invocation::Help(Help::Sessions));
     }
-    let command = match (action.as_str(), rest.as_slice()) {
-        ("upload", []) => SessionsCommand::Upload { now: false },
-        ("upload", [now]) if now == "--now" => SessionsCommand::Upload { now: true },
+    let words: Vec<&str> = rest.iter().map(String::as_str).collect();
+    let command = match (action.as_str(), words.as_slice()) {
+        ("upload", []) => SessionsCommand::Upload {
+            now: false,
+            reviewed: false,
+        },
+        ("upload", ["--now"]) => SessionsCommand::Upload {
+            now: true,
+            reviewed: false,
+        },
+        ("upload", ["--now", "--reviewed"]) => SessionsCommand::Upload {
+            now: true,
+            reviewed: true,
+        },
         ("status", []) => SessionsCommand::Status,
-        ("list", []) => SessionsCommand::List,
-        ("upload" | "status" | "list", [argument, ..]) => {
+        ("filter", []) => SessionsCommand::Filter,
+        ("prompt", []) => SessionsCommand::Prompt,
+        ("checked", []) => {
+            return error("Say which sessions: `archestra sessions checked <id>...`".to_owned());
+        }
+        ("checked", ids) if ids.iter().all(|id| !id.starts_with('-')) => {
+            SessionsCommand::Checked { ids: rest.clone() }
+        }
+        ("list", []) => SessionsCommand::List {
+            new: false,
+            unreviewed: false,
+        },
+        ("list", ["--new"]) => SessionsCommand::List {
+            new: true,
+            unreviewed: false,
+        },
+        ("list", ["--new", "--unreviewed"] | ["--unreviewed", "--new"]) => SessionsCommand::List {
+            new: true,
+            unreviewed: true,
+        },
+        ("periodic", ["on"] | ["on", "--ask"]) => SessionsCommand::Periodic {
+            on: true,
+            ask: true,
+        },
+        ("periodic", ["on", "--no-ask"]) => SessionsCommand::Periodic {
+            on: true,
+            ask: false,
+        },
+        ("periodic", ["off"]) => SessionsCommand::Periodic {
+            on: false,
+            ask: false,
+        },
+        ("periodic", _) => {
+            return error(
+                "`archestra sessions periodic` takes `on`, `on --no-ask` or `off`".to_owned(),
+            );
+        }
+        ("leave-out", _) => return parse_leave_out(&rest),
+        ("upload" | "status" | "list" | "filter" | "prompt" | "checked", [argument, ..]) => {
             return error(format!(
                 "`archestra sessions {action}` does not take {argument}"
             ));
@@ -965,6 +1118,41 @@ fn parse_sessions(mut arguments: impl Iterator<Item = String>) -> Result<Invocat
         _ => return error(format!("unknown action of `archestra sessions`: {action}")),
     };
     Ok(Invocation::Run(Command::Sessions(command)))
+}
+
+/// `archestra dreamer list|show <id>|apply <id>`.
+fn parse_dreamer(mut arguments: impl Iterator<Item = String>) -> Result<Invocation, CliError> {
+    let error = |text: String| Err(CliError::Dreamer(text));
+    let Some(action) = arguments.next() else {
+        return error(
+            "`archestra dreamer` needs an action, for example `archestra dreamer list`".to_owned(),
+        );
+    };
+    let rest: Vec<String> = arguments.collect();
+    if matches!(action.as_str(), "-h" | "--help")
+        || rest
+            .iter()
+            .any(|argument| argument == "-h" || argument == "--help")
+    {
+        return Ok(Invocation::Help(Help::Dreamer));
+    }
+    let command = match (action.as_str(), rest.as_slice()) {
+        ("list", []) => DreamerCommand::List,
+        ("show", [id]) => DreamerCommand::Show { id: id.clone() },
+        ("apply", [id]) => DreamerCommand::Apply { id: id.clone() },
+        ("show" | "apply", []) => {
+            return error(format!(
+                "`archestra dreamer {action}` needs the id of a proposal, as `archestra dreamer list` shows it"
+            ));
+        }
+        ("list" | "show" | "apply", [.., argument]) => {
+            return error(format!(
+                "`archestra dreamer {action}` does not take {argument}"
+            ));
+        }
+        _ => return error(format!("unknown action of `archestra dreamer`: {action}")),
+    };
+    Ok(Invocation::Run(Command::Dreamer(command)))
 }
 
 fn parse_bridge(mut arguments: impl Iterator<Item = String>) -> Result<Invocation, CliError> {
@@ -3499,14 +3687,85 @@ mod tests {
         for (words, command) in [
             (
                 &["sessions", "upload"][..],
-                SessionsCommand::Upload { now: false },
+                SessionsCommand::Upload {
+                    now: false,
+                    reviewed: false,
+                },
             ),
             (
                 &["sessions", "upload", "--now"],
-                SessionsCommand::Upload { now: true },
+                SessionsCommand::Upload {
+                    now: true,
+                    reviewed: false,
+                },
             ),
             (&["sessions", "status"], SessionsCommand::Status),
-            (&["sessions", "list"], SessionsCommand::List),
+            (&["sessions", "filter"], SessionsCommand::Filter),
+            (
+                &["sessions", "list"],
+                SessionsCommand::List {
+                    new: false,
+                    unreviewed: false,
+                },
+            ),
+            (
+                &["sessions", "list", "--new"],
+                SessionsCommand::List {
+                    new: true,
+                    unreviewed: false,
+                },
+            ),
+            (
+                &[
+                    "sessions",
+                    "leave-out",
+                    "s1",
+                    "s2",
+                    "--why",
+                    "customer data",
+                ],
+                SessionsCommand::LeaveOut {
+                    ids: vec!["s1".to_owned(), "s2".to_owned()],
+                    why: Some("customer data".to_owned()),
+                    undo: false,
+                },
+            ),
+            (
+                &["sessions", "leave-out", "--undo", "s1"],
+                SessionsCommand::LeaveOut {
+                    ids: vec!["s1".to_owned()],
+                    why: None,
+                    undo: true,
+                },
+            ),
+            (
+                &["sessions", "periodic", "on"],
+                SessionsCommand::Periodic {
+                    on: true,
+                    ask: true,
+                },
+            ),
+            (
+                &["sessions", "periodic", "on", "--no-ask"],
+                SessionsCommand::Periodic {
+                    on: true,
+                    ask: false,
+                },
+            ),
+            (
+                &["sessions", "checked", "s1", "s2"],
+                SessionsCommand::Checked {
+                    ids: vec!["s1".to_owned(), "s2".to_owned()],
+                },
+            ),
+            (&["sessions", "prompt"], SessionsCommand::Prompt),
+            (
+                &["sessions", "periodic", "off"],
+                SessionsCommand::Periodic {
+                    on: false,
+                    ask: false,
+                },
+            ),
         ] {
             assert_eq!(parse_strs(words), sessions(command), "{words:?}");
         }
@@ -3535,10 +3794,59 @@ mod tests {
             &["sessions", "upload", "--all"],
             &["sessions", "status", "--json"],
             &["sessions", "list", "s1"],
+            &["sessions", "filter", "--all"],
+            &["sessions", "periodic"],
+            &["sessions", "periodic", "on", "--every"],
+            &["sessions", "checked"],
+            &["sessions", "checked", "--all"],
+            &["sessions", "prompt", "--edit"],
+            &["sessions", "leave-out", "s1"],
+            &["sessions", "leave-out", "--why", "x"],
+            &["sessions", "leave-out", "s1", "--why", "x", "--undo"],
         ] {
             let error = parse_strs(wrong).expect_err("not a command");
             assert!(matches!(error, CliError::Sessions(_)), "{wrong:?}");
             assert_eq!(error.help(), Help::Sessions);
+        }
+    }
+
+    #[test]
+    fn dreamer_actions_parse_and_take_only_their_own_arguments() {
+        let dreamer = |command| Ok(Invocation::Run(Command::Dreamer(command)));
+        assert_eq!(
+            parse_strs(&["dreamer", "list"]),
+            dreamer(DreamerCommand::List)
+        );
+        assert_eq!(
+            parse_strs(&["dreamer", "show", "3f2a9c1e"]),
+            dreamer(DreamerCommand::Show {
+                id: "3f2a9c1e".into()
+            })
+        );
+        assert_eq!(
+            parse_strs(&["dreamer", "apply", "3f2a9c1e"]),
+            dreamer(DreamerCommand::Apply {
+                id: "3f2a9c1e".into()
+            })
+        );
+        for help in [&["dreamer", "--help"][..], &["dreamer", "apply", "-h"]] {
+            assert_eq!(parse_strs(help), Ok(Invocation::Help(Help::Dreamer)));
+        }
+        assert!(
+            Help::Main
+                .shown(Enabled::default())
+                .contains("dreamer <action>")
+        );
+        for wrong in [
+            &["dreamer"][..],
+            &["dreamer", "run"],
+            &["dreamer", "apply"],
+            &["dreamer", "list", "--all"],
+            &["dreamer", "show", "a", "b"],
+        ] {
+            let error = parse_strs(wrong).expect_err("not a command");
+            assert!(matches!(error, CliError::Dreamer(_)), "{wrong:?}");
+            assert_eq!(error.help(), Help::Dreamer);
         }
     }
 }

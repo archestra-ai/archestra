@@ -52,9 +52,9 @@ pub struct State {
     /// bridge, an update, a change of the contexts): the contexts are not
     /// renamed or removed meanwhile.
     pub busy: bool,
-    /// This desktop has the window of the upload of the Claude Code
-    /// sessions: the menu has the line that opens it.
-    pub upload: bool,
+    /// The Claude Code sessions of the current context. `None`: no
+    /// context.
+    pub sessions: Option<SessionsLine>,
     /// A run of all clients waits before it works on any client (the
     /// approval in the browser), and a Cancel of it stops it with no harm.
     pub shared_cancel: bool,
@@ -67,6 +67,8 @@ pub struct State {
     pub account: Account,
     /// The parts chosen off for every app ("Choose what to connect").
     pub chosen_off: Vec<crate::connect::plan::Part>,
+    /// The person's personal Dreamer proposals not applied yet.
+    pub proposals: Vec<ProposalLine>,
     /// The host that a run in work connects, disconnects or removes: its
     /// address, and what the run does to it.
     pub host_run: Option<(String, HostRun)>,
@@ -78,6 +80,36 @@ pub enum HostRun {
     Connecting,
     /// A disconnect, or the removal of the host.
     Disconnecting,
+}
+
+/// The Claude Code sessions in the menu.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SessionsLine {
+    /// The sessions the next upload sends.
+    pub waiting: usize,
+    /// No session went yet and the periodic upload is off: the first line
+    /// of the menu asks for the first upload.
+    pub first: bool,
+    /// The periodic upload: `Some(ask)` when it is on.
+    pub periodic: Option<bool>,
+    /// An upload runs: how far it is, "Uploading 2 of 5".
+    pub uploading: Option<String>,
+    /// Of the waiting sessions, the ones Claude checked.
+    pub checked: usize,
+    pub uploaded: usize,
+    /// Left out one by one.
+    pub left_out: usize,
+    /// The last periodic check did not finish.
+    pub failed: bool,
+}
+
+/// A personal Dreamer proposal in the menu: a click opens its page, which
+/// says the command that applies it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProposalLine {
+    /// `rule to ~/.claude/CLAUDE.md`.
+    pub label: String,
+    pub url: String,
 }
 
 /// The sign-in of this computer to the current deployment.
@@ -393,9 +425,29 @@ pub enum Action {
     },
     /// The Connect page of the current context.
     OpenConnectPage,
-    /// "Upload sessions": the dialog that uploads the new Claude Code
-    /// sessions, with the skip list, and shows how the upload goes.
+    /// "Upload all": uploads every Claude Code session that waits.
     UploadSessions,
+    /// "Stop" of the upload that runs.
+    StopUpload,
+    /// "Upload N checked sessions": the sessions the periodic check kept,
+    /// after "Ask before each upload".
+    UploadChecked,
+    /// "Filter out…": Claude Code in a terminal, with the privacy prompt.
+    FilterSessions,
+    /// "Edit privacy prompt…": the list of what is private, in the text
+    /// editor.
+    EditPrivacyPrompt,
+    /// "Last check failed · Open log": what Claude said.
+    OpenPeriodicLog,
+    /// "Periodic upload" and "Ask before each upload".
+    PeriodicUpload {
+        on: bool,
+        ask: bool,
+    },
+    /// A personal Dreamer proposal: its page in the browser.
+    OpenProposal {
+        url: String,
+    },
     /// "Log in": `archestra login`, one approval in the browser that
     /// signs this computer in and connects every client.
     SignInAccount,
@@ -409,7 +461,7 @@ impl Action {
     /// page and no approval, and the menu shows what it did. The menu
     /// stays open then, on a system whose menu can.
     pub fn keeps_menu_open(&self) -> bool {
-        matches!(self, Self::ChooseParts { .. })
+        matches!(self, Self::ChooseParts { .. } | Self::PeriodicUpload { .. })
     }
 }
 
@@ -548,12 +600,14 @@ pub fn menu(state: &State) -> Vec<Entry> {
         }
     };
     let current = contexts.iter().find(|context| context.current);
-    // The hosts first, each with its state: a click connects or
-    // disconnects it. Then the line of the window that manages them.
-    let mut entries: Vec<Entry> = contexts
-        .iter()
-        .map(|context| host_entry(context, state))
+    // The first upload of the sessions, over everything else. Then the
+    // hosts, each with its state: a click connects or disconnects it, and
+    // the line of the window that manages them.
+    let mut entries: Vec<Entry> = first_upload(state)
+        .into_iter()
+        .chain(first_upload(state).map(|_| Entry::Separator))
         .collect();
+    entries.extend(contexts.iter().map(|context| host_entry(context, state)));
     entries.push(item(
         MANAGE_HOSTS.to_owned(),
         Action::ManageHosts,
@@ -592,15 +646,44 @@ pub fn menu(state: &State) -> Vec<Entry> {
             icon: None,
             entries: bridge_entries(&state.bridge, current, state.signs),
         });
-        // One line for the upload, in a part of its own: its dialog does
-        // the rest.
-        if state.upload && current.connected {
+        // The upload and the proposals, in a part of their own.
+        let sessions = state.sessions.as_ref().filter(|_| current.connected);
+        if sessions.is_some() || !state.proposals.is_empty() {
             entries.push(Entry::Separator);
-            entries.push(item(
-                UPLOAD_SESSIONS.to_owned(),
-                Action::UploadSessions,
-                Mark::None,
-            ));
+        }
+        if let Some(sessions) = sessions {
+            entries.push(Entry::Submenu {
+                label: UPLOAD_SESSIONS.to_owned(),
+                detail: match (&sessions.uploading, sessions.waiting) {
+                    (Some(_), _) => Some("Uploading".to_owned()),
+                    (None, 0) => None,
+                    (None, waiting) => Some(format!("{waiting} new")),
+                },
+                icon: None,
+                entries: sessions_entries(sessions),
+            });
+        }
+        // The personal Dreamer proposals, behind one line: each opens its
+        // page, which says how to apply it.
+        if !state.proposals.is_empty() {
+            entries.push(Entry::Submenu {
+                label: DREAMER_PROPOSALS.to_owned(),
+                detail: Some(state.proposals.len().to_string()),
+                icon: None,
+                entries: state
+                    .proposals
+                    .iter()
+                    .map(|proposal| {
+                        item(
+                            proposal.label.clone(),
+                            Action::OpenProposal {
+                                url: proposal.url.clone(),
+                            },
+                            Mark::None,
+                        )
+                    })
+                    .collect(),
+            });
         }
         entries.push(Entry::Separator);
     }
@@ -1521,6 +1604,108 @@ fn quit() -> Entry {
 /// The line that opens the dialog of the upload of the sessions, which
 /// the Dreamer of the deployment reads.
 pub const UPLOAD_SESSIONS: &str = "Upload sessions";
+pub const UPLOAD_ALL: &str = "Upload all";
+pub const STOP_UPLOAD: &str = "Stop upload";
+pub const FILTER_SESSIONS: &str = "Filter out…";
+pub const PERIODIC_UPLOAD: &str = "Periodic upload";
+pub const ASK_BEFORE_UPLOAD: &str = "Ask before each upload";
+pub const EDIT_PRIVACY_PROMPT: &str = "Edit privacy prompt…";
+pub const CHECK_FAILED: &str = "Last check failed · Open log";
+/// The line of the personal Dreamer proposals not applied yet.
+pub const DREAMER_PROPOSALS: &str = "Dreamer proposals";
+
+/// "Upload sessions": the upload, the filter and the periodic upload.
+fn sessions_entries(sessions: &SessionsLine) -> Vec<Entry> {
+    let mut entries = vec![Entry::Note(format!(
+        "{} new · {} uploaded · {} left out",
+        sessions.waiting, sessions.uploaded, sessions.left_out
+    ))];
+    match &sessions.uploading {
+        Some(how_far) => {
+            entries.push(Entry::Note(how_far.clone()));
+            entries.push(item(STOP_UPLOAD.to_owned(), Action::StopUpload, Mark::None));
+        }
+        None => entries.push(item(
+            UPLOAD_ALL.to_owned(),
+            Action::UploadSessions,
+            Mark::None,
+        )),
+    }
+    entries.push(item(
+        FILTER_SESSIONS.to_owned(),
+        Action::FilterSessions,
+        Mark::None,
+    ));
+    entries.push(Entry::Separator);
+    let on = sessions.periodic.is_some();
+    // Off, the periodic upload asks first when it is turned on.
+    let ask = sessions.periodic.unwrap_or(true);
+    entries.push(item(
+        PERIODIC_UPLOAD.to_owned(),
+        Action::PeriodicUpload { on: !on, ask },
+        Mark::Check(on),
+    ));
+    // Always there, so that the lines do not move under the pointer of an
+    // open menu; it turns only while the periodic upload is on.
+    entries.push(Entry::Item {
+        label: ASK_BEFORE_UPLOAD.to_owned(),
+        action: on.then_some(Action::PeriodicUpload { on, ask: !ask }),
+        mark: Mark::Check(ask),
+        icon: None,
+        help: None,
+    });
+    entries.push(item(
+        EDIT_PRIVACY_PROMPT.to_owned(),
+        Action::EditPrivacyPrompt,
+        Mark::None,
+    ));
+    if on && sessions.failed {
+        entries.push(Entry::Separator);
+        entries.push(item(
+            CHECK_FAILED.to_owned(),
+            Action::OpenPeriodicLog,
+            Mark::None,
+        ));
+    }
+    entries
+}
+
+/// The first line of the menu: before the first upload, a click uploads
+/// every session; after a periodic check that asks first, it sends the
+/// sessions Claude checked.
+fn first_upload(state: &State) -> Option<Entry> {
+    let sessions = state.sessions.as_ref()?;
+    if sessions.uploading.is_some() {
+        return None;
+    }
+    current(state).filter(|current| current.connected)?;
+    let (label, action) = if sessions.first {
+        (
+            format!(
+                "Upload your Claude Code sessions ({} new)",
+                sessions.waiting
+            ),
+            Action::UploadSessions,
+        )
+    } else if sessions.periodic == Some(true) && sessions.checked > 0 {
+        (
+            match sessions.checked {
+                1 => "Upload 1 checked session".to_owned(),
+                n => format!("Upload {n} checked sessions"),
+            },
+            Action::UploadChecked,
+        )
+    } else {
+        return None;
+    };
+    Some(Entry::Item {
+        label,
+        action: Some(action),
+        mark: Mark::None,
+        icon: state.signs.then_some(Icon::sign(Sign::Needs)),
+        help: None,
+    })
+}
 
 /// The line of the MCP bridge of the connected deployment: the MCP servers
 /// that run on this computer.
@@ -1578,9 +1763,10 @@ mod tests {
             updating: false,
             switching: false,
             busy: false,
-            upload: false,
+            sessions: None,
             account: Account::NotOffered,
             chosen_off: Vec::new(),
+            proposals: Vec::new(),
             host_run: None,
             signs: false,
             shared_cancel: false,
@@ -1694,35 +1880,142 @@ mod tests {
     }
 
     #[test]
-    fn the_top_of_the_menu_has_the_upload_of_sessions_and_no_client_has_it() {
+    fn upload_sessions_has_upload_all_filter_out_and_the_periodic_upload() {
         let mut state = state();
-        assert!(
-            !top(&state)
-                .iter()
-                .any(|line| line.contains("UploadSessions"))
-        );
-        state.upload = true;
-        let lines = top(&state);
+        assert!(!top(&state).iter().any(|line| line.contains("Upload")));
+        state.sessions = Some(SessionsLine {
+            waiting: 3,
+            uploaded: 31,
+            left_out: 2,
+            ..SessionsLine::default()
+        });
+        let lines = drawn(&menu(&state));
         let bridge = lines
             .iter()
             .position(|line| line.starts_with("Local MCPs"))
             .expect("the line of the bridge");
-        // In a part of its own, after the line of the bridge.
+        let after: Vec<&str> = lines[bridge..]
+            .iter()
+            .skip_while(|line| !line.starts_with("Upload sessions"))
+            .take(8)
+            .map(String::as_str)
+            .collect();
         assert_eq!(
-            lines[bridge + 1..bridge + 4],
-            ["---", "Upload sessions -> UploadSessions", "---"]
+            after,
+            [
+                "Upload sessions | 3 new >",
+                "    3 new · 31 uploaded · 2 left out",
+                "    Upload all -> UploadSessions",
+                "    Filter out… -> FilterSessions",
+                "    ---",
+                "    Periodic upload [ ] -> PeriodicUpload { on: true, ask: true }",
+                "    Ask before each upload [x]",
+                "    Edit privacy prompt… -> EditPrivacyPrompt",
+            ]
         );
-        // The upload needs no client connected.
-        state.apps[0].status = AppStatus::NotConnected;
-        assert!(top(&state).contains(&"Upload sessions -> UploadSessions".to_owned()));
+
+        // On, Ask turns; while an upload runs, Stop; a failed check opens
+        // its log.
+        state.sessions = Some(SessionsLine {
+            waiting: 3,
+            periodic: Some(false),
+            uploading: Some("Uploading 1 of 3".to_owned()),
+            failed: true,
+            ..SessionsLine::default()
+        });
+        let lines = drawn(&menu(&state));
+        for line in [
+            "Upload sessions | Uploading >",
+            "    Uploading 1 of 3",
+            "    Stop upload -> StopUpload",
+            "    Periodic upload [x] -> PeriodicUpload { on: false, ask: false }",
+            "    Ask before each upload [ ] -> PeriodicUpload { on: true, ask: true }",
+            "    Last check failed · Open log -> OpenPeriodicLog",
+        ] {
+            assert!(lines.contains(&line.to_owned()), "{line}: {lines:#?}");
+        }
+        assert!(!lines.iter().any(|line| line.contains("Upload all")));
         let clients = clients(&state);
-        assert!(!clients.iter().any(|line| line.contains("UploadSessions")));
+        assert!(!clients.iter().any(|line| line.contains("Upload")));
+    }
+
+    #[test]
+    fn after_a_check_that_asks_the_menu_offers_the_checked_sessions_at_its_top() {
+        let mut state = state();
+        state.sessions = Some(SessionsLine {
+            waiting: 575,
+            checked: 540,
+            periodic: Some(true),
+            ..SessionsLine::default()
+        });
+        assert_eq!(
+            top(&state)[..2],
+            [
+                "Upload 540 checked sessions -> UploadChecked".to_owned(),
+                "---".to_owned()
+            ]
+        );
+        // With no asking, the check sends them itself.
+        state.sessions.as_mut().unwrap().periodic = Some(false);
+        assert!(!top(&state)[0].starts_with("Upload"));
+    }
+
+    #[test]
+    fn before_the_first_upload_the_menu_asks_for_it_at_its_top() {
+        let mut state = state();
+        state.sessions = Some(SessionsLine {
+            waiting: 12,
+            first: true,
+            ..SessionsLine::default()
+        });
+        let lines = top(&state);
+        assert_eq!(
+            lines[..2],
+            [
+                "Upload your Claude Code sessions (12 new) -> UploadSessions".to_owned(),
+                "---".to_owned()
+            ]
+        );
+        state.sessions.as_mut().unwrap().first = false;
+        assert!(!top(&state)[0].starts_with("Upload your"));
+    }
+
+    #[test]
+    fn the_personal_dreamer_proposals_are_behind_one_line_and_each_opens_its_page() {
+        let mut state = state();
+        assert!(!top(&state).iter().any(|line| line.contains("Dreamer")));
+        state.proposals = vec![
+            ProposalLine {
+                label: "rule to ~/.claude/CLAUDE.md".into(),
+                url: "https://acme.example.com/dreamer/proposals/p1".into(),
+            },
+            ProposalLine {
+                label: "new skill to ~/.claude/skills/push/SKILL.md".into(),
+                url: "https://acme.example.com/dreamer/proposals/p2".into(),
+            },
+        ];
+        let lines = drawn(&menu(&state));
+        let at = lines
+            .iter()
+            .position(|line| line == "Dreamer proposals | 2 >")
+            .expect("the line of the proposals");
+        assert_eq!(
+            lines[at + 1..at + 3],
+            [
+                "    rule to ~/.claude/CLAUDE.md -> OpenProposal { url: \"https://acme.example.com/dreamer/proposals/p1\" }",
+                "    new skill to ~/.claude/skills/push/SKILL.md -> OpenProposal { url: \"https://acme.example.com/dreamer/proposals/p2\" }",
+            ]
+        );
     }
 
     #[test]
     fn a_disconnected_deployment_has_no_upload_line() {
         let mut state = state();
-        state.upload = true;
+        state.sessions = Some(SessionsLine {
+            waiting: 2,
+            first: true,
+            ..SessionsLine::default()
+        });
         state.contexts = Contexts::Ready(vec![ContextLine {
             connected: false,
             ..context("acme.example.com", true)
@@ -1822,6 +2115,7 @@ mod tests {
             contexts: Contexts::Ready(Vec::new()),
             account: Account::SignedOut,
             chosen_off: Vec::new(),
+            proposals: Vec::new(),
             ..state()
         }));
         assert!(
@@ -2203,8 +2497,23 @@ mod tests {
         assert_eq!(kept, ["LLM proxy", "MCP gateway", "Skills", "Plugins"]);
         assert_eq!(checked, kept);
         for action in [
+            Action::PeriodicUpload {
+                on: true,
+                ask: true,
+            },
+            Action::PeriodicUpload {
+                on: false,
+                ask: false,
+            },
+        ] {
+            assert!(action.keeps_menu_open(), "{action:?}");
+        }
+        for action in [
             Action::ManageHosts,
             Action::UploadSessions,
+            Action::UploadChecked,
+            Action::EditPrivacyPrompt,
+            Action::OpenPeriodicLog,
             Action::SignInAccount,
             Action::OpenConnectPage,
             Action::Quit,
@@ -2278,6 +2587,7 @@ mod tests {
         // A part chosen off: its switch is off, and a click turns it on.
         let off = State {
             chosen_off: vec![crate::connect::plan::Part::Proxy],
+            proposals: Vec::new(),
             ..with(Account::SignedOut, vec![connected()])
         };
         assert_eq!(

@@ -185,6 +185,8 @@ export const RouteId = {
   GetDreamerInsight: "getDreamerInsight",
   GetDreamerProposals: "getDreamerProposals",
   GetDreamerProposal: "getDreamerProposal",
+  ApplyDreamerProposal: "applyDreamerProposal",
+  UndoDreamerProposal: "undoDreamerProposal",
   PutDreamerLabel: "putDreamerLabel",
   DeleteDreamerLabel: "deleteDreamerLabel",
   DeleteDreamerRecord: "deleteDreamerRecord",
@@ -1260,6 +1262,11 @@ export const RouteId = {
   PutCodingSession: "putCodingSession",
   PutCodingSessionFile: "putCodingSessionFile",
   PutAgentSetup: "putAgentSetup",
+  // Personal Dreamer proposals the `archestra` program applies
+  GetDreamerDeviceProposals: "getDreamerDeviceProposals",
+  GetDreamerDeviceWaitingProposals: "getDreamerDeviceWaitingProposals",
+  PutDreamerDeviceApply: "putDreamerDeviceApply",
+  PutDreamerDeviceUndo: "putDreamerDeviceUndo",
   // Desktop devices: computers that run the tunnel client for desktop MCP servers
   GetDesktopDevices: "getDesktopDevices",
   UpdateDesktopDeviceServer: "updateDesktopDeviceServer",

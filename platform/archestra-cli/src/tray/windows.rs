@@ -30,7 +30,6 @@ mod menu_icons;
 mod menu_tip;
 mod open_menu;
 mod theme;
-mod upload_window;
 
 use std::cell::RefCell;
 use std::io;
@@ -87,7 +86,6 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WS_TABSTOP, WS_VISIBLE,
 };
 
-use super::actions::sessions::{Confirmed, UploadDialog};
 use super::actions::{self, After, Desktop, FileQuestion, Notice, Runs, Seams, TextQuestion};
 use super::badge;
 use super::brand;
@@ -114,8 +112,8 @@ const INBOX_MESSAGE: u32 = WM_APP + 2;
 const RESTART_MESSAGE: u32 = WM_APP + 3;
 /// A worker asks the tray icon to end.
 const QUIT_MESSAGE: u32 = WM_APP + 4;
-/// The watch of the sessions asks to offer their upload.
-const OFFER_SESSIONS_MESSAGE: u32 = WM_APP + 5;
+/// The watch of the sessions asks for the periodic upload.
+const PERIODIC_UPLOAD_MESSAGE: u32 = WM_APP + 5;
 /// A run changed or ended: the menu that is open shows it.
 const MENU_CHANGED_MESSAGE: u32 = WM_APP + 6;
 /// A run started or ended: the icon is brought up to date now, not at the
@@ -176,8 +174,8 @@ struct Shared {
     asked: Mutex<Vec<Asked>>,
     /// Wakes the check of the current Archestra.
     wake: Mutex<Sender<()>>,
-    /// Offers the upload of the Claude Code sessions, once for each
-    /// context.
+    /// Counts the Claude Code sessions to upload, and starts the periodic
+    /// upload.
     sessions: Arc<Watch>,
     /// What the tray icon connected on its own lately.
     auto: actions::AutoConnect,
@@ -361,7 +359,7 @@ fn show(home: &Path) -> io::Result<()> {
         wake: Mutex::new(wake),
         sessions: Watch::start(home, {
             let window = Window::of(window);
-            move || window.post(OFFER_SESSIONS_MESSAGE)
+            move || window.post(PERIODIC_UPLOAD_MESSAGE)
         }),
 
         auto: actions::AutoConnect::default(),
@@ -384,6 +382,9 @@ fn show(home: &Path) -> io::Result<()> {
     });
     listen(listener, inbox_sender, shared.window);
     check_now_and_then(Arc::clone(&shared), woken);
+    // A click on Apply on a proposal's page: applied at once, then shown.
+    let proposals = Arc::clone(&shared);
+    super::dreamer_watch::start(home, move || proposals.ask_again());
     // SAFETY: the window is ours; no timer procedure: WM_TIMER comes to it.
     unsafe { SetTimer(window, TIMER_ID, REFRESH_INTERVAL.as_millis() as u32, None) };
     info!("the tray icon runs");
@@ -572,10 +573,10 @@ unsafe extern "system" fn window_procedure(
         }
         INBOX_MESSAGE => take_messages(),
         MENU_CHANGED_MESSAGE => menu_changed(window),
-        OFFER_SESSIONS_MESSAGE => {
+        PERIODIC_UPLOAD_MESSAGE => {
             if let Some(shared) = with_shared(Arc::clone) {
                 work(shared, |seams| {
-                    actions::sessions::offer(seams);
+                    actions::sessions::periodic(seams);
                     After::Nothing
                 });
             }
@@ -794,7 +795,6 @@ fn menu_entries(shared: &Shared) -> Vec<Entry> {
         runs: &shared.runs,
         check: check.as_ref(),
         asked: &asked,
-        upload: true,
         // A menu of Windows draws a bitmap before any line.
         signs: true,
     });
@@ -824,8 +824,7 @@ fn work(shared: Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'sta
         shared.window.post(REFRESH_MESSAGE);
         shared.window.post(MENU_CHANGED_MESSAGE);
         // A run may have changed a setup or the context: the menu shows
-        // them as they are now, and a new context may offer the upload of
-        // the sessions.
+        // them as they are now, and the sessions as an upload left them.
         shared.ask_apps();
         shared.window.post(MENU_CHANGED_MESSAGE);
         shared.sessions.wake();
@@ -1180,12 +1179,6 @@ impl Desktop for WinDesktop {
         self.status_changed(tracked);
         self.shared.window.post(REFRESH_MESSAGE);
     }
-
-    /// The dialog of the upload, on a thread of its own; this worker waits
-    /// for the person to press Upload.
-    fn upload_sessions(&self, dialog: UploadDialog) -> Option<Confirmed> {
-        upload_window::open(dialog)
-    }
 }
 
 /// A dialog of a run that has no tray icon: its end, with OK.
@@ -1256,10 +1249,6 @@ struct Colours {
     /// The second text of a dialog: the notes, and the texts that need
     /// nothing of the person.
     secondary: COLORREF,
-    /// The grey panel of the upload window: the prompt, and the track of
-    /// its bar.
-    panel: Fill,
-    panel_text: COLORREF,
     footer: Fill,
     /// The field of a dialog that asks for a text, and the same while the
     /// person types in it.
@@ -1270,8 +1259,6 @@ struct Colours {
     field_border: COLORREF,
     field_line: COLORREF,
     accent: COLORREF,
-    /// A text that says what is wrong.
-    error: COLORREF,
 }
 
 /// A background: its colour, and the brush that paints it.
@@ -1289,26 +1276,17 @@ impl Colours {
             content: Fill::of(palette.content),
             text: colour(palette.text),
             secondary: colour(palette.secondary),
-            panel: Fill::of(palette.panel),
-            panel_text: colour(palette.panel_text),
             footer: Fill::of(palette.footer),
             field: Fill::of(palette.field),
             field_active: Fill::of(palette.field_active),
             field_border: colour(palette.field_border),
             field_line: colour(palette.field_line),
             accent: colour(theme::accent(look)),
-            error: colour(palette.error),
         }
     }
 
     fn release(&self) {
-        for fill in [
-            &self.content,
-            &self.panel,
-            &self.footer,
-            &self.field,
-            &self.field_active,
-        ] {
+        for fill in [&self.content, &self.footer, &self.field, &self.field_active] {
             if fill.own {
                 // SAFETY: a brush that `Fill::of` made; nothing uses it now.
                 unsafe { DeleteObject(fill.brush as _) };

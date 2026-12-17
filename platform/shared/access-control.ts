@@ -671,6 +671,12 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.PutCodingSession]: {},
   [RouteId.PutCodingSessionFile]: {},
   [RouteId.PutAgentSetup]: {},
+  // The personal Dreamer proposals the `archestra` program applies,
+  // authenticated by its device key in the route.
+  [RouteId.GetDreamerDeviceProposals]: {},
+  [RouteId.GetDreamerDeviceWaitingProposals]: {},
+  [RouteId.PutDreamerDeviceApply]: {},
+  [RouteId.PutDreamerDeviceUndo]: {},
   // Desktop devices. The tunnel client's own calls are public: sign-in start and
   // poll carry a polling proof, the program download and its install scripts
   // are not secret, and the tunnel endpoints authenticate with the device key.
@@ -2229,6 +2235,8 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.GetDreamerInsight]: {},
   [RouteId.GetDreamerProposals]: {},
   [RouteId.GetDreamerProposal]: {},
+  [RouteId.ApplyDreamerProposal]: {},
+  [RouteId.UndoDreamerProposal]: {},
   [RouteId.PutDreamerLabel]: {},
   [RouteId.DeleteDreamerLabel]: {},
   // Only the record's person may delete it; the service checks.

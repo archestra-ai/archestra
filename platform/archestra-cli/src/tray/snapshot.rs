@@ -262,8 +262,6 @@ pub struct Sources<'a> {
     pub check: Option<&'a Check>,
     /// What the apps said of their setups the last time they were asked.
     pub asked: &'a [Asked],
-    /// The tray icon starts at login.
-    pub at_login: bool,
     /// This desktop has the window of the upload of the Claude Code
     /// sessions ([`State::upload`]).
     pub upload: bool,
@@ -290,7 +288,6 @@ pub fn read(sources: &Sources<'_>) -> State {
                 checking: runs.checking(),
                 switching: runs.switching(),
                 busy: runs.busy(),
-                at_login: sources.at_login,
                 upload: false,
                 account: Account::NotOffered,
                 chosen_off: Vec::new(),
@@ -333,7 +330,6 @@ pub fn read(sources: &Sources<'_>) -> State {
         checking: runs.checking(),
         switching: runs.switching(),
         busy: runs.busy(),
-        at_login: sources.at_login,
         upload: sources.upload,
         account: account(
             home,
@@ -483,7 +479,6 @@ fn blank(product: String, reach: Reach, contexts: Vec<ContextLine>) -> State {
         checking: false,
         switching: false,
         busy: false,
-        at_login: false,
         upload: false,
         account: Account::NotOffered,
         chosen_off: Vec::new(),
@@ -614,10 +609,7 @@ fn bridge(home: &Path, current: Option<&Listed>, sources: &Sources<'_>) -> Bridg
     }
     let status = sources.bridge.status(home).unwrap_or_else(|error| {
         tracing::debug!(%error, "the MCP bridge could not be asked how it runs");
-        crate::bridge::autostart::Status {
-            running: false,
-            auto_start: false,
-        }
+        crate::bridge::autostart::Status { running: false }
     });
     if !status.running {
         return Bridge::Stopped;
@@ -677,12 +669,6 @@ mod tests {
     impl BridgeControl for BridgeAnswer {
         fn status(&self, _home: &Path) -> Result<Status, String> {
             Ok(self.0.get())
-        }
-        fn disable(&self, _: &Path) -> Result<bool, String> {
-            unreachable!()
-        }
-        fn enable(&self, _: &Path) -> Result<(), String> {
-            unreachable!()
         }
         fn start(&self, _: &Path, _: &Path) -> Result<(), String> {
             unreachable!()
@@ -751,16 +737,12 @@ mod tests {
             runs,
             check,
             asked,
-            at_login: true,
             upload: false,
             signs: false,
         })
     }
 
-    const RUNNING: Status = Status {
-        running: true,
-        auto_start: true,
-    };
+    const RUNNING: Status = Status { running: true };
 
     #[test]
     fn the_state_comes_from_the_contexts_the_receipts_and_the_bridge() {
@@ -816,7 +798,6 @@ mod tests {
         assert_eq!(state.update, Some(Some("0.3.1".to_owned())));
         // No check ended yet.
         assert_eq!(state.reach, Reach::Unknown);
-        assert!(state.at_login);
     }
 
     /// The steps of a setup come from `connect::status`: what the app said
@@ -894,10 +875,7 @@ mod tests {
             sign_in: false,
             outdated: Vec::new(),
         };
-        let stopped = Status {
-            running: false,
-            auto_start: false,
-        };
+        let stopped = Status { running: false };
         let state = read_with(home.path(), stopped, Some(&check), &Runs::default());
         assert_eq!(state.reach, Reach::Unreachable);
         assert_eq!(state.update, Some(None));
@@ -946,10 +924,7 @@ mod tests {
     #[test]
     fn the_sign_in_of_the_current_deployment() {
         let home = home();
-        let stopped = Status {
-            running: false,
-            auto_start: false,
-        };
+        let stopped = Status { running: false };
         let check = |sign_in: bool| Check {
             base_url: "https://acme.example.com".to_owned(),
             reachable: true,

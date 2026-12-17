@@ -39,6 +39,27 @@ export function EnvSiteNotificationBar() {
   );
 }
 
+/**
+ * Warns that the running build is a release candidate, which is unstable.
+ * Dismissed per version, so the next release candidate shows it again.
+ */
+export function ReleaseCandidateNotificationBar({
+  version,
+}: {
+  version?: string;
+}) {
+  if (!version || !RC_VERSION.test(version)) {
+    return null;
+  }
+
+  return (
+    <SiteNotificationBar
+      content={`This is a release candidate (${version}). It's unstable: features may change or break between releases.`}
+      notificationId={`release-candidate-${version}`}
+    />
+  );
+}
+
 interface SiteNotificationBarProps {
   content: string;
   notificationId: string;
@@ -95,6 +116,9 @@ export function SiteNotificationBar({
     </div>
   );
 }
+
+// Release candidates are tagged X.Y.Z-rc.N (with or without a leading v).
+const RC_VERSION = /^v?\d+\.\d+\.\d+-rc\.\d+$/;
 
 function contentHash(content: string) {
   let hash = 5381;

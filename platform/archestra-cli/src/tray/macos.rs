@@ -6,8 +6,8 @@
 //! worker), so the menu never waits: a worker asks its questions in alerts
 //! that the main thread shows for it ([`dispatch2::run_on_main`]), and
 //! waits for the answer. The alerts and the menu are AppKit's own, in the
-//! person's appearance, light or dark. A run shows its steps in the submenu
-//! of its app, and the step that waits for the person is a notification.
+//! person's appearance, light or dark. A run shows on the line of its app,
+//! and the step that waits for the person is a notification.
 //!
 //! The tray icon is the app `~/Applications/Archestra.app`
 //! ([`super::launcher`]): macOS gives it the `archestra://` links as Apple
@@ -57,11 +57,10 @@ use tracing::{debug, info, warn};
 
 use super::actions::sessions::{Confirmed, UploadDialog};
 use super::actions::{
-    self, After, AtLogin, Desktop, FileQuestion, Notice, Prompts, Runs, Seams, TextQuestion,
+    self, After, Desktop, FileQuestion, Notice, Prompts, Runs, Seams, TextQuestion,
 };
 use super::child::ChildProgram;
 use super::handover::{self, Listener, Message};
-use super::login::{self, LaunchAgent};
 use super::model::{self, Action, Entry, Icon, Mark};
 use super::sessions_watch::Watch;
 use super::snapshot::{self, Asked, Check, Face, Sources};
@@ -115,7 +114,6 @@ pub(super) struct Shared {
     /// helper (the installed program) reads it.
     program: PathBuf,
     runs: Runs,
-    login: LaunchAgent,
     /// The last check of the current Archestra.
     check: Mutex<Option<Check>>,
     /// What the apps said of their setups the last time they were asked.
@@ -380,13 +378,12 @@ pub fn run(home: &Path, args: TrayArgs) -> ExitCode {
     };
     let app = application(mtm);
     controller(mtm);
-    let login = login::of_this_user(home);
     let wait = if args.after_update {
         START_WAIT
     } else {
         Duration::ZERO
     };
-    let lock = match super::prepare(home, wait, &login) {
+    let lock = match super::prepare(home, wait, || super::leave_the_start_at_login(home)) {
         Ok(Some(lock)) => lock,
         Ok(None) => {
             info!("a tray icon runs already");
@@ -408,7 +405,8 @@ pub fn run(home: &Path, args: TrayArgs) -> ExitCode {
         }
     };
     super::list_among_the_apps(home);
-    match show(mtm, &app, home, args, login) {
+    super::start_the_bridge(home);
+    match show(mtm, &app, home, args) {
         Ok(()) => {
             app.run();
             drop(lock);
@@ -428,7 +426,6 @@ fn show(
     _app: &NSApplication,
     home: &Path,
     args: TrayArgs,
-    login: LaunchAgent,
 ) -> std::io::Result<()> {
     let listener = Listener::bind(home)?;
     let controller = controller(mtm);
@@ -444,7 +441,6 @@ fn show(
         home: home.to_owned(),
         program: super::program_to_start(home),
         runs: Runs::default(),
-        login,
         check: Mutex::new(None),
         asked: Mutex::default(),
         prompts: Prompts::default(),
@@ -483,9 +479,6 @@ fn show(
         );
         NSRunLoop::mainRunLoop().addTimer_forMode(&timer, NSRunLoopCommonModes);
     }
-    // One "Start at login" for everything: a tray icon of before left the
-    // MCP bridge with a switch of its own.
-    actions::keep_bridge_login(home, shared.login.is_on(), &OsBridge, &shared.runs);
     // A link that came with the start.
     take_links();
     info!("the tray icon runs");
@@ -761,7 +754,6 @@ fn build(mtm: MainThreadMarker, menu: &NSMenu, always: bool) {
         runs: &shared.runs,
         check: check.as_ref(),
         asked: &asked,
-        at_login: shared.login.is_on(),
         // "Upload sessions" opens the dialog of the upload.
         upload: true,
         // A line of a menu of macOS has an image before its title.
@@ -1146,7 +1138,6 @@ fn work(shared: &Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'st
             runner: &SystemRunner,
             program: &program,
             desktop: &desktop,
-            at_login: &shared.login,
             runs: &shared.runs,
         };
         let after = job(&seams);
@@ -1154,9 +1145,6 @@ fn work(shared: &Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'st
         // open shows its end.
         refresh_now();
         menu_changed_soon();
-        // One "Start at login" for everything: the MCP bridge follows the
-        // tray icon, after a run that put it there and after the switch.
-        actions::keep_bridge_login(&shared.home, shared.login.is_on(), &OsBridge, &shared.runs);
         // A run may have changed a setup or the context: the menu shows
         // them as they are now, and a new context may open the upload of
         // the sessions.

@@ -1,26 +1,26 @@
-//! `archestra` in the background, and its start at login.
+//! `archestra` in the background.
 //!
 //! The program copies itself to `~/.archestra/bin/`, and the OS runs that copy
 //! with `archestra background --config <path>` ([`crate::background`]). It
 //! updates the program, and runs the MCP bridge while that is on. The OS
 //! entries keep the names of the MCP bridge.
 //!
-//! | OS | Runs in the background | Starts at login when |
+//! Nothing starts at login: `archestra` runs in the background from a start
+//! until the user logs out or stops it. Older programs put it in the start at
+//! login; each start takes it out ([`remove_login`]).
+//!
+//! | OS | Runs in the background | Start at login of an older program |
 //! | --- | --- | --- |
-//! | macOS | the launchd job `ai.archestra.mcp-bridge` ([`launchd`]) | its LaunchAgent file is in `~/Library/LaunchAgents` |
-//! | Windows | a process of its own ([`crate::bridge::instance`]) | the `Run` key of the user has the value `Archestra MCP bridge` ([`windows`]) |
-//! | Linux | the systemd user unit `archestra-mcp-bridge.service`, or a process of its own with no systemd user session ([`linux`]) | the unit is enabled, or the XDG autostart entry is there |
+//! | macOS | the launchd job `ai.archestra.mcp-bridge` ([`launchd`]), from `~/.archestra/mcp-bridge/` | its LaunchAgent file in `~/Library/LaunchAgents` |
+//! | Windows | a process of its own ([`crate::bridge::instance`]) | the value `Archestra MCP bridge` in the `Run` key of the user ([`windows`]) |
+//! | Linux | the systemd user unit `archestra-mcp-bridge.service`, or a process of its own with no systemd user session ([`linux`]) | the unit enabled, or the XDG autostart entry |
 //!
 //! Each command does one thing:
 //!
-//! - [`start`] (`archestra install`, `archestra bridge start`) starts
-//!   `archestra` in the background now, or again. The first start on a
-//!   computer also adds the start at login; a later start keeps what the
-//!   user chose.
-//! - [`stop`] stops it now. The start at login stays. `archestra bridge
-//!   stop` does not use it: it turns only the MCP bridge off.
-//! - [`enable`] and [`disable`] (`archestra enable-auto-start`, `archestra
-//!   disable-auto-start`) add and remove the start at login. They do not start or stop.
+//! - [`start`] (`archestra install`, `archestra bridge start`, the tray
+//!   icon) starts `archestra` in the background now, or again.
+//! - [`stop`] stops it now. `archestra bridge stop` does not use it: it
+//!   turns only the MCP bridge off.
 //! - [`remove`] (`archestra uninstall`) stops it and removes all that the OS
 //!   keeps for it.
 //!
@@ -44,12 +44,14 @@ use windows as os;
 
 #[cfg(test)]
 pub(crate) use windows::MemoryRunKey;
+#[cfg(any(windows, test))]
+pub(crate) use windows::RunKey;
 #[cfg(windows)]
 pub(crate) use windows::SystemRunKey;
-#[cfg(any(windows, test))]
-pub(crate) use windows::{RunKey, run_value};
 
-use std::ffi::{OsStr, OsString};
+#[cfg(unix)]
+use std::ffi::OsStr;
+use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -92,8 +94,6 @@ pub enum AutostartError {
 pub struct Status {
     /// The MCP bridge runs in the background.
     pub running: bool,
-    /// It is in the start at login.
-    pub auto_start: bool,
 }
 
 /// What [`remove`] did.
@@ -101,18 +101,9 @@ pub struct Status {
 pub struct Removal {
     /// The MCP bridge ran in the background and stopped.
     pub stopped: bool,
-    /// The start at login was there and is gone.
-    pub autostart_removed: bool,
 }
 
-/// `archestra` in the background after [`start`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Started {
-    /// It is in the start at login.
-    pub at_login: bool,
-}
-
-/// What a start and the start at login need. The home folder is a parameter,
+/// What a start needs. The home folder is a parameter,
 /// so that a test never writes to the real one.
 #[derive(Debug)]
 struct Options<'a> {
@@ -120,34 +111,29 @@ struct Options<'a> {
     /// The program that runs now.
     current_program: &'a Path,
     config_path: &'a Path,
-    /// The `PATH` for the program at login. launchd, systemd and the desktop
-    /// give only a short `PATH`, so commands such as `npx` need the `PATH` of
-    /// the shell. The `Run` key of Windows starts the program with the
-    /// `PATH` of the user.
+    /// The `PATH` for the program in the background. launchd and systemd give
+    /// only a short `PATH`, so commands such as `npx` need the `PATH` of the
+    /// shell. On Windows the process of its own has the `PATH` of the user.
     #[cfg(unix)]
     search_path: Option<OsString>,
 }
 
 /// `archestra install` and `archestra bridge start`: copies the program to
 /// `~/.archestra/bin/` and starts `archestra` in the background now, or
-/// again with the new copy. `add_to_login` (the first start on a computer)
-/// also adds the start at login; without it the start at login stays as it
-/// is.
-pub fn start(config_path: &Path, add_to_login: bool) -> Result<Started, AutostartError> {
-    let home = home()?;
-    let current_program = std::env::current_exe().map_err(AutostartError::NoProgram)?;
-    os::start(&options(&home, &current_program, config_path), add_to_login)
+/// again with the new copy. It does not start at login, and the start at
+/// login of an older program goes.
+pub fn start(config_path: &Path) -> Result<(), AutostartError> {
+    start_at(&home()?, config_path)
 }
 
-/// [`start`] for the home folder `home`: with no message, and the start at
-/// login as it is.
+/// [`start`] for the home folder `home`.
 pub fn start_at(home: &Path, config_path: &Path) -> Result<(), AutostartError> {
     let current_program = std::env::current_exe().map_err(AutostartError::NoProgram)?;
-    os::start(&options(home, &current_program, config_path), false).map(drop)
+    os::start(&options(home, &current_program, config_path))
 }
 
-/// Stops `archestra` in the background, with the MCP bridge. The start at
-/// login, the config file and the device key stay. `false`: none ran.
+/// Stops `archestra` in the background, with the MCP bridge. The config file
+/// and the device key stay. `false`: none ran.
 pub fn stop() -> Result<bool, AutostartError> {
     stop_at(&home()?)
 }
@@ -157,28 +143,12 @@ pub fn stop_at(home: &Path) -> Result<bool, AutostartError> {
     os::stop(home)
 }
 
-/// `archestra enable-auto-start`: adds `archestra` in the background
-/// to the start at login. It does not start it now. It needs no sign-in: the
-/// MCP bridge runs at login only when the device is signed in.
-pub fn enable(config_path: &Path) -> Result<(), AutostartError> {
-    enable_at(&home()?, config_path)
-}
-
-/// [`enable`] for the home folder `home`.
-pub fn enable_at(home: &Path, config_path: &Path) -> Result<(), AutostartError> {
-    let current_program = std::env::current_exe().map_err(AutostartError::NoProgram)?;
-    os::enable(&options(home, &current_program, config_path))
-}
-
-/// `archestra disable-auto-start`: removes the MCP bridge from the start at
-/// login. An MCP bridge that runs keeps running. `false`: it was not there.
-pub fn disable() -> Result<bool, AutostartError> {
-    disable_at(&home()?)
-}
-
-/// [`disable`] for the home folder `home`.
-pub fn disable_at(home: &Path) -> Result<bool, AutostartError> {
-    os::disable(home)
+/// Takes `archestra` in the background out of the start at login where an
+/// older program put it. An `archestra` that runs keeps running. `false`: it
+/// was not there. The tray icon calls it at its start; [`start`] does the
+/// same in its own steps.
+pub fn remove_login(home: &Path) -> Result<bool, AutostartError> {
+    os::remove_login(home)
 }
 
 /// For `archestra uninstall`: stops the MCP bridge in the background and
@@ -188,8 +158,8 @@ pub fn remove() -> Result<Removal, AutostartError> {
     os::remove(&home()?)
 }
 
-/// `archestra bridge status`: whether `archestra` runs in the background, and
-/// whether it is in the start at login. It changes nothing.
+/// `archestra bridge status`: whether `archestra` runs in the background. It
+/// changes nothing.
 pub fn status() -> Result<Status, AutostartError> {
     status_at(&home()?)
 }
@@ -243,9 +213,9 @@ fn run_tool<S: AsRef<OsStr>>(
     })
 }
 
-/// The arguments after the program in the start at login. Each entry of the
-/// start at login is written from them, and `archestra` in the background
-/// that this program starts itself gets them.
+/// The arguments after the program in the background. The LaunchAgent and
+/// the unit are written from them, and `archestra` in the background that
+/// this program starts itself gets them.
 fn background_arguments(config_path: &Path) -> Vec<OsString> {
     [BACKGROUND_COMMAND, CONFIG_FLAG]
         .into_iter()
@@ -254,8 +224,9 @@ fn background_arguments(config_path: &Path) -> Vec<OsString> {
         .collect()
 }
 
-/// The program and its arguments as text, for an entry of the start at
-/// login. `entry` says what the entry is, for the error.
+/// The program and its arguments as text, for the LaunchAgent or the unit.
+/// `entry` says what holds them, for the error.
+#[cfg(unix)]
 fn start_command<'a>(
     program: &'a Path,
     arguments: &'a [OsString],
@@ -267,7 +238,8 @@ fn start_command<'a>(
         .collect()
 }
 
-/// A path as text, for an entry of the start at login.
+/// A path as text, for the LaunchAgent or the unit.
+#[cfg(unix)]
 fn utf8<'a>(path: &'a OsStr, entry: &'static str) -> Result<&'a str, AutostartError> {
     path.to_str().ok_or_else(|| AutostartError::NotUtf8 {
         path: path.into(),
@@ -466,17 +438,6 @@ fn install_program(home: &Path, current_program: &Path) -> Result<PathBuf, Autos
     }
 }
 
-/// The program for an entry of the start at login: the copy in
-/// `~/.archestra/bin/` when it is there, else a new copy. The copy that is
-/// there is not replaced: it may be the program of an MCP bridge that runs.
-fn installed_program(home: &Path, current_program: &Path) -> Result<PathBuf, AutostartError> {
-    let program = layout::program_path(home);
-    if program.is_file() {
-        return Ok(program);
-    }
-    install_program(home, current_program)
-}
-
 pub(crate) fn copy_program(from: &Path, to: &Path) -> io::Result<()> {
     if let (Ok(from), Ok(to)) = (fs::canonicalize(from), fs::canonicalize(to))
         && from == to
@@ -494,7 +455,7 @@ pub(crate) fn copy_program(from: &Path, to: &Path) -> io::Result<()> {
     })
 }
 
-/// Writes a file of the start at login, and makes its folder when it is
+/// Writes a file for the OS (a LaunchAgent, a unit), and makes its folder when it is
 /// missing.
 #[cfg(unix)]
 fn write_entry(path: &Path, text: &str) -> io::Result<()> {
@@ -504,7 +465,7 @@ fn write_entry(path: &Path, text: &str) -> io::Result<()> {
     fs::write(path, text)
 }
 
-/// Removes a file of the start at login. `false`: it was not there.
+/// Removes a file for the OS. `false`: it was not there.
 #[cfg(unix)]
 fn remove_if_present(path: &Path) -> io::Result<bool> {
     match fs::remove_file(path) {
@@ -518,20 +479,12 @@ fn remove_if_present(path: &Path) -> io::Result<bool> {
 /// short line for each fact, in plain words, with no paths. The commands
 /// are for a new terminal: this one has the old `PATH`, so `archestra` works
 /// only in a new one.
-pub(crate) fn started_message(started: Started) -> String {
-    let at_login = if started.at_login {
-        ""
-    } else {
-        "Auto-start is off. To start it at each login, \
-         run in a new terminal: archestra enable-auto-start\n"
-    };
-    format!(
-        "Your device is connected and the MCP bridge runs in the background.\n\
-         {at_login}\
-         The Device tab in Archestra shows its status,\n\
-         or you can check it in a new terminal on your machine with: archestra bridge status\n\
-         You can close this terminal and go back to Archestra."
-    )
+pub(crate) fn started_message() -> String {
+    "Your device is connected and the MCP bridge runs in the background until you log out.\n\
+     The Device tab in Archestra shows its status,\n\
+     or you can check it in a new terminal on your machine with: archestra bridge status\n\
+     You can close this terminal and go back to Archestra."
+        .to_owned()
 }
 
 #[cfg(test)]
@@ -539,7 +492,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_start_at_login_runs_archestra_in_the_background() {
+    fn the_os_runs_archestra_in_the_background() {
         assert_eq!(
             background_arguments(Path::new("/h/config.yaml")),
             ["background", "--config", "/h/config.yaml"].map(OsString::from)
@@ -575,40 +528,15 @@ mod tests {
     }
 
     #[test]
-    fn installed_program_keeps_the_copy_that_is_there() {
-        let home = tempfile::tempdir().expect("temp home");
-        let downloaded = home.path().join("download");
-        fs::write(&downloaded, b"new").expect("write");
-        let target = layout::program_path(home.path());
-
-        // No copy yet: it makes one.
-        assert_eq!(
-            installed_program(home.path(), &downloaded).expect("install"),
-            target
-        );
-        assert_eq!(fs::read(&target).expect("read"), b"new");
-        // A copy is there: it stays as it is.
-        fs::write(&downloaded, b"newer").expect("write");
-        installed_program(home.path(), &downloaded).expect("keep");
-        assert_eq!(fs::read(&target).expect("read"), b"new");
-    }
-
-    #[test]
     fn the_message_is_short_names_no_path_and_names_the_status_command() {
-        let message = started_message(Started { at_login: true });
+        let message = started_message();
         assert_eq!(
             message,
-            "Your device is connected and the MCP bridge runs in the background.\n\
+            "Your device is connected and the MCP bridge runs in the background until you log out.\n\
              The Device tab in Archestra shows its status,\n\
              or you can check it in a new terminal on your machine with: archestra bridge status\n\
              You can close this terminal and go back to Archestra."
         );
         assert!(!message.contains(".archestra"));
-
-        let message = started_message(Started { at_login: false });
-        assert!(message.contains(
-            "\nAuto-start is off. To start it at each login, \
-             run in a new terminal: archestra enable-auto-start\n"
-        ));
     }
 }

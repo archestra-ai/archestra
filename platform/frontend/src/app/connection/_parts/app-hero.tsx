@@ -104,18 +104,12 @@ export function AppHero({
           what the actions under them show does not move it. */}
       <div className="grid items-center gap-8 lg:grid-cols-[minmax(0,1fr)_auto]">
         <div className="min-w-0">
-          <p className="text-sm font-medium text-primary">
-            One app, every agent
-          </p>
           <h2
             id="connect-hero-title"
-            className="mt-4 text-2xl font-semibold tracking-tight text-balance md:text-3xl"
+            className="text-2xl font-semibold tracking-tight text-balance md:text-3xl"
           >
             {`Bring the agents on your computer into ${appName}`}
           </h2>
-          <p className="mt-4 max-w-2xl text-base leading-relaxed text-foreground/80">
-            {`Install the ${PROGRAM_NAME} app. It connects your agents and keeps them up to date with your organization's MCP servers, skills and guardrails.`}
-          </p>
         </div>
         {apps.length > 0 && <AppMarks apps={apps} />}
       </div>

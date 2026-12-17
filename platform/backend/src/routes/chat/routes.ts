@@ -2121,7 +2121,7 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
                 }
 
                 // Send the per-model generation parameters
-                // (num_ctx, num_predict, top_k, think, …) on native Ollama turns.
+                // (num_ctx, num_predict, top_k, …) on native Ollama turns.
                 // These are the values `/v1` cannot carry; the native adapter
                 // forwards them into the `/api/chat` `options` bag. Must run
                 // AFTER the budget above: Ollama reads the output cap from
@@ -2144,14 +2144,6 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
                       ...streamTextConfig.providerOptions,
                       ...ollamaTurn.providerOptions,
                     };
-                    // Carries the explicit-thinking marker to the fetch wrapper,
-                    // which strips it before the request leaves this process.
-                    if (ollamaTurn.headers) {
-                      streamTextConfig.headers = {
-                        ...streamTextConfig.headers,
-                        ...ollamaTurn.headers,
-                      };
-                    }
                   }
                 }
 

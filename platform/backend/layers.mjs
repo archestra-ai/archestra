@@ -870,6 +870,7 @@ const layerTable = [
         files: [
           "src/routes/proxy/utils/grok-deferred-tools.ts",
           "src/routes/proxy/utils/reasoning-effort.ts",
+          "src/routes/proxy/utils/default-reasoning-effort.ts",
           "src/routes/proxy/image-edit-handler.ts",
           "src/routes/proxy/llm-proxy-auth.ts",
           "src/routes/proxy/llm-proxy-handler.ts",

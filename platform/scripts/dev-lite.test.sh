@@ -316,6 +316,7 @@ dotenv_text() { kube_start "dotenv-text-$1" eval 'ENV_FILE=$STATE_DIR/text.env; 
 check "also with its value on the next line, as dotenv reads it" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=false" <<<"$(DOTENV_TEXT=$'ARCHESTRA_ORCHESTRATOR_ENABLED=\n"false"' dotenv_text next-line)"
 check "an assignment inside a value in quotes is no setting" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=true" <<<"$(DOTENV_TEXT=$'NOTE="a\nARCHESTRA_ORCHESTRATOR_ENABLED=false\nb"' dotenv_text quoted)"
 check "a no-break space before a comment is white space, as for dotenv" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=false" <<<"$(DOTENV_TEXT=$'ARCHESTRA_ORCHESTRATOR_ENABLED=false\xc2\xa0# off here' dotenv_text no-break)"
+check "a line separator ends a line, as for dotenv" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=false" <<<"$(DOTENV_TEXT=$'# note\xe2\x80\xa8ARCHESTRA_ORCHESTRATOR_ENABLED=false' dotenv_text line-separator)"
 resume_internal() { (STATE_DIR="$ARCHESTRA_DEV_LITE_STATE_DIR/kube-internal"; mkdir -p "$STATE_DIR"; BACKEND_KUBERNETES_FILE="$STATE_DIR/kubernetes"; (ARCHESTRA_INTERNAL_API_BASE_URL=http://host.docker.internal:9000 backend_start lazy >/dev/null); unset ARCHESTRA_INTERNAL_API_BASE_URL; STACK_AS_KEPT=1 backend_start lazy | grep -o "ARCHESTRA_INTERNAL_API_BASE_URL=[^ ]*"); }
 check "a resume keeps the internal API address of the stack" grep -q "ARCHESTRA_INTERNAL_API_BASE_URL=http://host.docker.internal:$BACKEND_PORT" <<<"$(resume_internal)"
 resume_moved() { (STATE_DIR="$ARCHESTRA_DEV_LITE_STATE_DIR/kube-moved"; mkdir -p "$STATE_DIR"; BACKEND_KUBERNETES_FILE="$STATE_DIR/kubernetes"; (ARCHESTRA_INTERNAL_API_BASE_URL=http://host.docker.internal:9000 backend_start lazy >/dev/null); unset ARCHESTRA_INTERNAL_API_BASE_URL; BACKEND_PORT=45678 STACK_AS_KEPT=1 backend_start lazy | grep -o "ARCHESTRA_INTERNAL_API_BASE_URL=[^ ]*"); }
@@ -535,6 +536,8 @@ out="$(reload_beside_backend)"
 check "a production frontend reload stops the backend before it builds" test "$(order_of "$out" "^stop_session backend")" -lt "$(order_of "$out" "^build_frontend")"
 check "and starts it again to serve the new build" test "$(order_of "$out" "^build_frontend")" -lt "$(order_of "$out" "^server backend")"
 check "with no server for the frontend" fails grep -q "^server frontend" <<<"$out"
+reload_kept() { (frontend_mode() { echo build; }; start_backend() { echo "start_backend kept=${STACK_AS_KEPT:-0}"; }; LIFE_ALIVE=" backend" lifecycle cmd_reload frontend); }
+check "and the backend comes back with the settings of the stack" grep -q "^start_backend kept=1" <<<"$(reload_kept)"
 reload_backend_beside_frontend() { (frontend_mode() { echo dev; }; LIFE_ALIVE=" frontend" lifecycle cmd_reload backend); }
 out="$(reload_backend_beside_frontend)"
 check "a backend reload stops the dev server before it builds" test "$(order_of "$out" "^stop_session frontend")" -lt "$(order_of "$out" "^build_backend")"

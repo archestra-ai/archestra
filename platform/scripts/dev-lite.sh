@@ -152,7 +152,11 @@ dotenv_value() {
     my $ws = "[\\t\\n\\x{0B}\\f\\r \\x{A0}\\x{1680}\\x{2000}-\\x{200A}\\x{2028}\\x{2029}\\x{202F}\\x{205F}\\x{3000}\\x{FEFF}]";
     $src =~ s/\r\n?/\n/g;
     my $out;
-    while ($src =~ /^$ws*(?:export$ws+)?([A-Za-z0-9_.-]+)(?:$ws*=$ws*?|:$ws+?)($ws*\x27(?:\\\x27|[^\x27])*\x27|$ws*"(?:\\"|[^"])*"|$ws*`(?:\\`|[^`])*`|[^#\r\n]+)?$ws*(?:#[^\n\r\x{2028}\x{2029}]*)?$/mg) {
+    # A line begins and ends at a line or paragraph separator too, as in
+    # JavaScript.
+    my $bol = "(?:\\A|(?<=[\\n\\x{2028}\\x{2029}]))";
+    my $eol = "(?=[\\n\\x{2028}\\x{2029}]|\\z)";
+    while ($src =~ /$bol$ws*(?:export$ws+)?([A-Za-z0-9_.-]+)(?:$ws*=$ws*?|:$ws+?)($ws*\x27(?:\\\x27|[^\x27])*\x27|$ws*"(?:\\"|[^"])*"|$ws*`(?:\\`|[^`])*`|[^#\r\n]+)?$ws*(?:#[^\n\r\x{2028}\x{2029}]*)?$eol/g) {
       my ($name, $value) = ($1, defined $2 ? $2 : "");
       next unless $name eq $key;
       $value =~ s/^$ws+|$ws+$//g;
@@ -1130,7 +1134,8 @@ restore_servers() {
       && { backend_watch || [ -f "$PLATFORM_DIR/backend/dist/server.mjs" ]; }; then
       log "up failed: starting the backend again"
       [ -z "$UP_RESTORE_FRONTEND" ] || echo "$UP_RESTORE_FRONTEND" > "$FRONTEND_MODE_FILE"
-      start_backend || true
+      # As it ran: the settings of the stack, not of this caller.
+      STACK_AS_KEPT=1 start_backend || true
     fi
     if [ -n "$UP_RESTORE_FRONTEND" ] && ! frontend_alive \
       && { dev_server_mode "$UP_RESTORE_FRONTEND" || [ -f "$FRONTEND_DIST_DIR/index.html" ]; }; then
@@ -1685,11 +1690,13 @@ cmd_reload() {
         stop_session backend
         restart_backend=1
       fi
+      # The backend comes back as it ran: the settings of the stack (its
+      # kubeconfig, its internal API address), not of this caller.
       if ! dev_server_mode "$mode" && ! (build_frontend); then
-        if [ "$restart_backend" = 1 ]; then start_backend; fi
+        if [ "$restart_backend" = 1 ]; then STACK_AS_KEPT=1 start_backend; fi
         die "frontend build failed; see $LOG_DIR/frontend-build.log"
       fi
-      if [ "$restart_backend" = 1 ] && ! start_backend; then
+      if [ "$restart_backend" = 1 ] && ! STACK_AS_KEPT=1 start_backend; then
         die "the backend did not start again; see $LOG_DIR/backend.log"
       fi
       start_frontend "$mode" keep

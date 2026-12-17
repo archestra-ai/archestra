@@ -16,7 +16,6 @@ import DreamerProposalModel, {
 } from "@/models/dreamer-proposal";
 import DreamerRecordModel from "@/models/dreamer-record";
 import DreamerRunModel from "@/models/dreamer-run";
-import DreamerSetupModel from "@/models/dreamer-setup";
 import type {
   DreamerOwnerFilter,
   DreamerViewer,
@@ -24,7 +23,6 @@ import type {
 import { taskQueueService } from "@/task-queue";
 import { ApiError } from "@/types";
 import type {
-  DreamerAgentSetup,
   DreamerEntry,
   DreamerInsight,
   DreamerInsightDetail,
@@ -128,16 +126,10 @@ class DreamerService {
     };
   }
 
-  /** Replace the caller's agent setup with the one their CLI sent. */
-  async saveSetup(params: { caller: DreamerCaller; setup: DreamerAgentSetup }) {
-    return DreamerSetupModel.replace({ ...params.caller, setup: params.setup });
-  }
-
   /**
-   * Queue a run over every record of the organization. One run at a time:
-   * refused while another is queued or running.
+   * Queue a run over each person's newest `sessions` sessions, or over all
+   * of them. One run at a time: refused while another is queued or running.
    */
-  /** A run over each person's newest `sessions` sessions, or over all of them. */
   async startRun(params: {
     caller: DreamerCaller;
     sessions?: number;
@@ -168,6 +160,24 @@ class DreamerService {
       throw error;
     }
     return this.getRun({ caller, id: run.id });
+  }
+
+  /**
+   * Stop a queued or running run: it fails, and its worker, whose claim goes
+   * with it, stops at its next write or model call. Records the Miner wrote
+   * stay, so the next run reuses them.
+   */
+  async stopRun(params: {
+    caller: DreamerCaller;
+    id: string;
+  }): Promise<DreamerRun> {
+    const run = await this.getRun(params);
+    const stopped = await DreamerRunModel.markFailed({
+      id: run.id,
+      error: "Stopped",
+    });
+    if (!stopped) throw new ApiError(409, "The run has already ended");
+    return this.getRun(params);
   }
 
   /**

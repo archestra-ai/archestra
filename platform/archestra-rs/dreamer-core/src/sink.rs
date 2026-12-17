@@ -422,8 +422,6 @@ pub struct BatchContext {
     pub batch_budget: LineBudget,
     #[serde(default)]
     pub dismissals: Vec<DismissedIntent>,
-    #[serde(default)]
-    pub dismissed_fingerprints: BTreeSet<Fingerprint>,
     /// `None` for a personal scope, or a repo the host could not check out.
     pub checkout: Option<Checkout>,
     #[serde(default)]
@@ -674,8 +672,6 @@ pub enum Rejected {
         file: String,
         rejection: FitRejection,
     },
-    #[error("the same edit was dismissed before")]
-    DismissedFingerprint,
     #[error("a proposal names the insights it acts on")]
     NoInsights,
     #[error("insight {insight:?} is not one of this scope's")]
@@ -1314,9 +1310,6 @@ pub fn submit(
         kind_name(draft.change),
         &normalized_delta,
     ])));
-    if ctx.dismissed_fingerprints.contains(&fingerprint) {
-        return Err(Rejected::DismissedFingerprint);
-    }
 
     let accepted = AcceptedFit {
         kind,
@@ -2005,7 +1998,6 @@ mod tests {
             local_team_floor: None,
             batch_budget: LineBudget(60),
             dismissals: vec![],
-            dismissed_fingerprints: BTreeSet::new(),
             checkout: Some(Checkout {
                 repo: repo(),
                 files: files.iter().map(|f| rp(f)).collect(),
@@ -2600,7 +2592,7 @@ mod tests {
     }
 
     #[test]
-    fn dismissed_evidence_and_fingerprints_are_suppressed() {
+    fn dismissed_evidence_is_suppressed_and_whitespace_keeps_the_fingerprint() {
         let d = ProposalDraft {
             grounding: ground(GroundingKind::Path, ".gitignore"),
             ..draft(
@@ -2637,14 +2629,6 @@ mod tests {
         };
         assert!(route(&d, &mut SinkLedger::default(), &other_kind).is_ok());
 
-        let by_fingerprint = BatchContext {
-            dismissed_fingerprints: BTreeSet::from([routed.fingerprint.clone()]),
-            ..ctx()
-        };
-        assert_eq!(
-            route(&d, &mut SinkLedger::default(), &by_fingerprint),
-            Err(Rejected::DismissedFingerprint)
-        );
         // Whitespace-only differences keep the fingerprint.
         let spaced = ProposalDraft {
             edits: append(".worktrees/   \r\n"),

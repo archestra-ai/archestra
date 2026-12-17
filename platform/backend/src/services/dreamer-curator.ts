@@ -539,7 +539,6 @@ type SinkContext = {
   team_people: number;
   batch_budget: number;
   dismissals: DismissedIntent[];
-  dismissed_fingerprints: string[];
   checkout: null;
   personal: Record<string, PersonalInventory>;
   documented: string[];
@@ -977,7 +976,6 @@ async function planScopes(params: {
         team_people: teamPeople,
         batch_budget: budget,
         dismissals: fed.dismissals,
-        dismissed_fingerprints: [],
         checkout: null,
         documented: [],
       },

@@ -242,6 +242,26 @@ export function useStartDreamerRun() {
   });
 }
 
+export function useStopDreamerRun() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const { data, error } = await archestraApiClient.post<{
+        200: DreamerRun;
+      }>({ url: `/api/dreamer/runs/${id}/stop` });
+      if (error) {
+        handleApiError(error);
+        throw toApiError(error);
+      }
+      return data;
+    },
+    onSuccess: () => {
+      toast.success("Run stopped");
+      queryClient.invalidateQueries({ queryKey: dreamerKeys.runs });
+    },
+  });
+}
+
 export function useDreamerProposals(params: {
   runId: string | undefined;
   owner: string | undefined;
@@ -408,11 +428,6 @@ export type DreamerThresholds = {
   minPrompts: number;
   minMinutes: number;
   insightSessions: number;
-  ruleSessions: number;
-  editSessions: number;
-  setupSessions: number;
-  skillSessions: number;
-  skillDays: number;
   teamPeople: number;
 };
 

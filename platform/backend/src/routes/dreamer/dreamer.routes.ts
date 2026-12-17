@@ -15,7 +15,6 @@ import {
   DeleteObjectResponseSchema,
 } from "@/types";
 import {
-  DreamerAgentSetupSchema,
   DreamerInsightDetailSchema,
   DreamerInsightSummarySchema,
   DreamerPeopleSchema,
@@ -35,7 +34,6 @@ import {
   PostDreamerRecordsResponseSchema,
   PutDreamerLabelBodySchema,
   PutDreamerSettingsBodySchema,
-  PutDreamerSetupResponseSchema,
 } from "@/types/dreamer";
 
 const dreamerRoutes: FastifyPluginAsyncZod = async (fastify) => {
@@ -115,28 +113,6 @@ const dreamerRoutes: FastifyPluginAsyncZod = async (fastify) => {
         await dreamerService.getRecord({
           caller: callerOf(request),
           id: request.params.id,
-        }),
-      ),
-  );
-
-  fastify.put(
-    "/api/dreamer/setup",
-    {
-      schema: {
-        operationId: RouteId.PutDreamerSetup,
-        hide: true,
-        description:
-          "Replace the caller's agent setup (rule files, skills, repo folders), as their CLI sends it. Runs propose changes to it.",
-        tags: ["Dreamer"],
-        body: DreamerAgentSetupSchema,
-        response: constructResponseSchema(PutDreamerSetupResponseSchema),
-      },
-    },
-    async (request, reply) =>
-      reply.send(
-        await dreamerService.saveSetup({
-          caller: callerOf(request),
-          setup: request.body,
         }),
       ),
   );
@@ -261,6 +237,28 @@ const dreamerRoutes: FastifyPluginAsyncZod = async (fastify) => {
       });
       return reply.send({ success: true });
     },
+  );
+
+  fastify.post(
+    "/api/dreamer/runs/:id/stop",
+    {
+      schema: {
+        operationId: RouteId.StopDreamerRun,
+        hide: true,
+        description:
+          "Stop a queued or running run: it is marked failed and its worker stops. Refused once the run has ended.",
+        tags: ["Dreamer"],
+        params: IdParamsSchema,
+        response: constructResponseSchema(DreamerRunSchema),
+      },
+    },
+    async (request, reply) =>
+      reply.send(
+        await dreamerService.stopRun({
+          caller: callerOf(request),
+          id: request.params.id,
+        }),
+      ),
   );
 
   fastify.get(

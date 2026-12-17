@@ -76,16 +76,16 @@ const STEPS: {
   },
 ];
 
-const THRESHOLDS: { key: keyof DreamerThresholds; label: string }[] = [
-  { key: "minPrompts", label: "Prompts a session needs for a record" },
-  { key: "minMinutes", label: "Minutes a session needs for a record" },
-  { key: "insightSessions", label: "Sessions a new insight needs" },
-  { key: "ruleSessions", label: "Sessions a rule needs" },
-  { key: "editSessions", label: "Sessions a skill edit needs" },
-  { key: "setupSessions", label: "Sessions a fix by a coding agent needs" },
-  { key: "skillSessions", label: "Sessions a new skill needs" },
-  { key: "skillDays", label: "Days a new skill needs" },
-  { key: "teamPeople", label: "People a team change needs" },
+const THRESHOLDS: {
+  key: keyof DreamerThresholds;
+  label: string;
+  min: number;
+}[] = [
+  { key: "minPrompts", label: "Prompts a session needs for a record", min: 0 },
+  { key: "minMinutes", label: "Minutes a session needs for a record", min: 0 },
+  { key: "insightSessions", label: "Sessions a new insight needs", min: 0 },
+  // One person is never a team.
+  { key: "teamPeople", label: "People a team change needs", min: 2 },
 ];
 
 function SettingsForm({ settings }: { settings: DreamerSettings }) {
@@ -96,7 +96,10 @@ function SettingsForm({ settings }: { settings: DreamerSettings }) {
   useEffect(() => setForm(inputOf(settings)), [settings]);
 
   const valid =
-    THRESHOLDS.every(({ key }) => Number.isInteger(form.thresholds[key])) &&
+    THRESHOLDS.every(
+      ({ key, min }) =>
+        Number.isInteger(form.thresholds[key]) && form.thresholds[key] >= min,
+    ) &&
     !!form.minerLlmApiKeyId === !!form.minerModelId &&
     !!form.runLlmApiKeyId === !!form.runModelId;
 
@@ -160,13 +163,13 @@ function SettingsForm({ settings }: { settings: DreamerSettings }) {
           Miner already wrote stay as they are.
         </p>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          {THRESHOLDS.map(({ key, label }) => (
+          {THRESHOLDS.map(({ key, label, min }) => (
             <div key={key} className="flex flex-col gap-1.5">
               <Label htmlFor={`dreamer-${key}`}>{label}</Label>
               <Input
                 id={`dreamer-${key}`}
                 type="number"
-                min={0}
+                min={min}
                 step={1}
                 value={
                   Number.isNaN(form.thresholds[key]) ? "" : form.thresholds[key]

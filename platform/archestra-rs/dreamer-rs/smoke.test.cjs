@@ -147,7 +147,7 @@ assert.throws(() => dreamer.lanesReconcile(lanePlan, "[]"), {
 // A Grouper state persisted by the v1 pipeline is refused with a coded error,
 // so the host starts the stage again instead of resuming a mixed state.
 const legacyGrouper =
-  '{"entries":{"aaaa1111:t0":{"id":"aaaa1111:t0","kind":"task","session":"aaaa1111-2222","day":"2026-01-01","repo":"","project":"no repo","person":"dev","text":"released","quote":"","needed":"","skill":""}},"insights":[{"id":"I001","what":"releases","entries":["aaaa1111:t0"]}],"batches":[["bbbb1111:t0"]],"done":0,"total_sessions":2,"last_id":1,"thresholds":{"min_prompts":2,"min_minutes":1,"insight_sessions":2,"rule_sessions":3,"edit_sessions":2,"setup_sessions":2,"skill_sessions":3,"skill_days":3,"team_people":2}}';
+  '{"entries":{"aaaa1111:t0":{"id":"aaaa1111:t0","kind":"task","session":"aaaa1111-2222","day":"2026-01-01","repo":"","project":"no repo","person":"dev","text":"released","quote":"","needed":"","skill":""}},"insights":[{"id":"I001","what":"releases","entries":["aaaa1111:t0"]}],"batches":[["bbbb1111:t0"]],"done":0,"total_sessions":2,"last_id":1,"thresholds":{"min_prompts":2,"min_minutes":1,"insight_sessions":2,"team_people":2}}';
 assert.throws(() => dreamer.grouperNextCall(legacyGrouper), {
   code: "ARCHESTRA_DREAMER_INVALID_INPUT",
 });

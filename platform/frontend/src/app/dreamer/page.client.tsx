@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronDown, Loader2, Play } from "lucide-react";
+import { ChevronDown, Loader2, Play, Square } from "lucide-react";
 import {
   CollectionFilters,
   FilterBar,
@@ -21,6 +21,7 @@ import {
   useDreamerPeople,
   useDreamerRuns,
   useStartDreamerRun,
+  useStopDreamerRun,
 } from "./_parts/dreamer.query";
 import {
   OWNER_ALL,
@@ -38,6 +39,7 @@ export default function DreamerPage() {
   const { searchParams, setFilters } = useDataTableQueryParams();
   const runs = useDreamerRuns();
   const startRun = useStartDreamerRun();
+  const stopRun = useStopDreamerRun();
   const people = useDreamerPeople();
   const admin = people.data?.admin ?? false;
 
@@ -53,7 +55,7 @@ export default function DreamerPage() {
   const runId =
     tab === "proposals" ? pickedRunId : (pickedRunId ?? latestRunId);
   const runFilterDefault = tab === "proposals" ? RUN_FOR_REVIEW : latestRunId;
-  const runActive = runs.data?.some(isRunActive) ?? false;
+  const activeRun = runs.data?.find(isRunActive);
   const lastRun = runs.data?.[0];
   const runTab = tab === "proposals" || tab === "insights";
   const hasActiveFilters =
@@ -118,11 +120,22 @@ export default function DreamerPage() {
               </span>
             </span>
           )}
+          {activeRun ? (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={stopRun.isPending}
+              onClick={() => stopRun.mutate(activeRun.id)}
+            >
+              <Square className="size-4" />
+              <span>Stop</span>
+            </Button>
+          ) : (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button
                 size="sm"
-                disabled={runActive || startRun.isPending || runs.isPending}
+                disabled={startRun.isPending || runs.isPending}
               >
                 <Play className="size-4" />
                 <span>Run</span>
@@ -140,6 +153,7 @@ export default function DreamerPage() {
               ))}
             </DropdownMenuContent>
           </DropdownMenu>
+          )}
         </div>
       }
     >

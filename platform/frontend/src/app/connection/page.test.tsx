@@ -134,6 +134,8 @@ function mockOrganization(overrides: Record<string, unknown>) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // The reader's browser is on a Mac, whatever system runs the tests.
+  vi.spyOn(Navigator.prototype, "platform", "get").mockReturnValue("MacIntel");
   Element.prototype.scrollIntoView = vi.fn();
   vi.mocked(useAppName).mockReturnValue("Example Platform");
   vi.mocked(useRouter).mockReturnValue({

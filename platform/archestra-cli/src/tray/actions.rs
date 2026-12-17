@@ -2422,8 +2422,7 @@ fn rename(name: &str, seams: &Seams<'_>) {
     let Some(context) = known(home, name) else {
         return;
     };
-    let was = shown(&context);
-    let mut text = was.clone();
+    let mut text = shown(&context);
     loop {
         let question = TextQuestion {
             title: "Rename deployment".to_owned(),
@@ -2440,31 +2439,66 @@ fn rename(name: &str, seams: &Seams<'_>) {
         let Some(answer) = seams.desktop.ask_text(&question) else {
             return;
         };
-        let new_name = answer.trim();
-        if new_name.is_empty() || new_name == was || new_name == context.name {
-            return;
+        match renamed(&context, &answer, seams) {
+            Renamed::Done => return,
+            Renamed::Refused => text = answer.trim().to_owned(),
         }
-        let renamed = {
-            let Some(_running) = seams.runs.begin(Job::Contexts, Cancel::default()) else {
-                return busy(seams);
-            };
-            contexts::rename(home, &context.name, new_name)
+    }
+}
+
+/// Renames the deployment `name` to `typed`, as a window that edits the
+/// name in place hands it over: no question, and a message when the name
+/// is refused, after which the window shows the name of before.
+pub fn rename_to(name: &str, typed: &str, seams: &Seams<'_>) -> After {
+    if let Some(context) = known(seams.env.home(), name) {
+        renamed(&context, typed, seams);
+    }
+    After::Nothing
+}
+
+/// What came of one name for a deployment.
+enum Renamed {
+    /// It has the name, or keeps its own: an empty name or the same one
+    /// changes nothing, and an error of the file is a notification.
+    Done,
+    /// The name is taken, or the rule refuses it: the person was told.
+    Refused,
+}
+
+/// Gives `context` the name `typed`, without the spaces around it.
+fn renamed(context: &Context, typed: &str, seams: &Seams<'_>) -> Renamed {
+    let home = seams.env.home();
+    let new_name = typed.trim();
+    if new_name.is_empty() || new_name == shown(context) || new_name == context.name {
+        return Renamed::Done;
+    }
+    let renamed = {
+        let Some(_running) = seams.runs.begin(Job::Contexts, Cancel::default()) else {
+            busy(seams);
+            return Renamed::Done;
         };
-        match renamed {
-            Ok(()) => return,
-            Err(ContextError::NameTaken(taken)) => seams
+        contexts::rename(home, &context.name, new_name)
+    };
+    match renamed {
+        Ok(()) => Renamed::Done,
+        Err(ContextError::NameTaken(taken)) => {
+            seams
                 .desktop
-                .tell(&format!("Another deployment has the name {taken}.")),
-            Err(ContextError::BadName(_)) => seams
-                .desktop
-                .tell("A name has at most 63 characters and does not begin with -."),
-            Err(error) => {
-                return seams
-                    .desktop
-                    .notify(Notice::warning(of_a_command(&error.to_string(), home)));
-            }
+                .tell(&format!("Another deployment has the name {taken}."));
+            Renamed::Refused
         }
-        text = new_name.to_owned();
+        Err(ContextError::BadName(_)) => {
+            seams
+                .desktop
+                .tell("A name has at most 63 characters and does not begin with -.");
+            Renamed::Refused
+        }
+        Err(error) => {
+            seams
+                .desktop
+                .notify(Notice::warning(of_a_command(&error.to_string(), home)));
+            Renamed::Done
+        }
     }
 }
 
@@ -5132,6 +5166,29 @@ mod tests {
         assert_eq!(names_of(home.path()), ["acme", "Stage"]);
         assert!(program.runs().is_empty(), "a rename runs no command");
         assert!(test.runs.idle());
+    }
+
+    /// A name typed in place in the hosts window: no question; a name that
+    /// is refused is a message and changes nothing.
+    #[test]
+    fn a_rename_in_place_asks_nothing_and_says_why_a_name_is_refused() {
+        let home = home();
+        let test = Test::new(home.path());
+        let program = Scripted::new(home.path());
+        let person = Person::default();
+        let seams = test.seams(&program, &person);
+        rename_to("staging", "  My company ", &seams);
+        assert!(person.text_questions.lock().unwrap().is_empty());
+        assert_eq!(names_of(home.path()), ["acme", "My company"]);
+        rename_to("My company", "ACME", &seams);
+        assert_eq!(person.told(), ["Another deployment has the name ACME."]);
+        // An empty name and the same name change nothing, and say nothing.
+        for typed in ["", "   ", "My company"] {
+            rename_to("My company", typed, &seams);
+        }
+        assert_eq!(person.told().len(), 1);
+        assert_eq!(names_of(home.path()), ["acme", "My company"]);
+        assert!(program.runs().is_empty() && test.runs.idle());
     }
 
     /// A context with its default name shows as its host in the window, and

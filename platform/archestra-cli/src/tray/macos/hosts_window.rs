@@ -1,31 +1,35 @@
 //! The hosts window, laid out as a list of System Settings: the hosts in
 //! one rounded group, a hairline between two of them. A row has the sign
-//! of its host, its name over its state and its address, and on the right
-//! a "More" button with "Rename…" and "Remove" in its menu. A host
-//! connects and disconnects from its line in the menu, not here. Under the
-//! group, where a new host comes from on the left and "Done" on the right.
-//! With no host the group says so. It draws [`HostsView`], which it reads
-//! again on the timer of the item while it is open, and after each run
-//! that one of its menus started.
+//! of its host (its state in words is the tooltip of the sign), its name
+//! over its address, and on the right a trash button that removes it. A
+//! click on the name edits it in place: Return or a click elsewhere keeps
+//! the new name, Esc puts the old one back. A host connects and
+//! disconnects from its line in the menu, not here. Under the group, where
+//! a new host comes from on the left and "Done" on the right. With no host
+//! the group says so. It draws [`HostsView`], which it reads again on the
+//! timer of the item while it is open, and after each rename or removal.
 //!
 //! One window, made once and kept: closing it only hides it. It lives on
-//! the main thread, as all of AppKit; the lines of its menus run their
-//! actions on a worker, as the lines of the tray menu do.
+//! the main thread, as all of AppKit; a rename and a removal run on a
+//! worker, as the lines of the menu do.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 
 use objc2::rc::Retained;
-use objc2::runtime::NSObject;
+use objc2::runtime::{Bool, NSObject, ProtocolObject, Sel};
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSBackingStoreType, NSBox, NSBoxType, NSButton, NSColor, NSControlSize, NSFont, NSImage,
+    NSApplication, NSBackingStoreType, NSBox, NSBoxType, NSButton, NSColor, NSControl,
+    NSControlSize, NSControlTextEditingDelegate, NSEventType, NSFont, NSImage,
     NSImageSymbolConfiguration, NSImageView, NSLayoutAttribute, NSLayoutConstraintOrientation,
-    NSLineBreakMode, NSMenu, NSMenuItem, NSStackView, NSStackViewGravity, NSTextAlignment,
-    NSTextField, NSTitlePosition, NSUserInterfaceLayoutOrientation, NSView, NSWindow,
-    NSWindowStyleMask,
+    NSLineBreakMode, NSStackView, NSStackViewGravity, NSTextAlignment, NSTextField,
+    NSTextFieldDelegate, NSTextView, NSTitlePosition, NSUserInterfaceLayoutOrientation, NSView,
+    NSWindow, NSWindowStyleMask,
 };
-use objc2_foundation::{NSEdgeInsets, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString};
+use objc2_foundation::{
+    NSEdgeInsets, NSNotification, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString,
+};
 
 use super::{Shared, line_picture, lock, to_front, work};
 use crate::tray::actions;
@@ -50,27 +54,24 @@ const CORNER: f64 = 8.0;
 struct Open {
     shared: Arc<Shared>,
     window: Retained<NSWindow>,
-    /// What it shows now.
+    /// What it shows now. The tag of the name and of the trash button of a
+    /// row is the place of its host in `view.hosts`.
     view: Option<HostsView>,
-    /// "Rename…" and "Remove" of each row, by the tag of its "More"
-    /// button.
-    menus: Vec<[Action; 2]>,
 }
 
 thread_local! {
     static OPEN: RefCell<Option<Open>> = const { RefCell::new(None) };
     static TARGET: RefCell<Option<Retained<Target>>> = const { RefCell::new(None) };
-    /// The actions of the "More" menu that is open, by the tags of its
-    /// lines. The menu keeps its own: the window may be laid out again
-    /// while it is open, and a host that came or went must not move
-    /// "Remove" to another host.
-    static MENU: RefCell<Vec<Action>> = const { RefCell::new(Vec::new()) };
+    /// The tag of the name that is being edited: the window is not laid
+    /// out again until the edit ends, which would take the text from under
+    /// the person.
+    static EDITING: Cell<Option<isize>> = const { Cell::new(None) };
 }
 
 define_class!(
     // SAFETY:
     // - `NSObject` has no rules for its subclasses.
-    // - `MainThreadOnly`: the buttons and the menus call it on the main
+    // - `MainThreadOnly`: the buttons and the fields call it on the main
     //   thread only.
     // - The class does not implement `Drop`.
     #[unsafe(super(NSObject))]
@@ -79,29 +80,54 @@ define_class!(
     struct Target;
 
     impl Target {
-        /// A click on "Done".
+        /// A click on "Done", or Esc.
         #[unsafe(method(done:))]
         fn done(&self, _sender: &NSButton) {
             done();
         }
 
-        /// A click on a "More" button: its menu opens under it.
-        #[unsafe(method(more:))]
-        fn more(&self, sender: &NSButton) {
-            more(sender);
-        }
-
-        /// A line of a "More" menu.
-        #[unsafe(method(chose:))]
-        fn chose(&self, sender: &NSMenuItem) {
-            chose(sender.tag());
+        /// A click on the trash button of a row.
+        #[unsafe(method(remove:))]
+        fn remove(&self, sender: &NSButton) {
+            remove(sender.tag());
         }
     }
 
     unsafe impl NSObjectProtocol for Target {}
+
+    unsafe impl NSControlTextEditingDelegate for Target {
+        #[unsafe(method(controlTextDidBeginEditing:))]
+        fn began(&self, notification: &NSNotification) {
+            EDITING.set(field(notification).map(|field| field.tag()));
+        }
+
+        #[unsafe(method(controlTextDidEndEditing:))]
+        fn ended(&self, notification: &NSNotification) {
+            EDITING.set(None);
+            if let Some(field) = field(notification) {
+                renamed(field.tag(), &field.stringValue().to_string());
+            }
+        }
+
+        /// Return keeps the name, Esc puts the old one back: both end the
+        /// edit here, so that Esc does not also press "Done".
+        #[unsafe(method(control:textView:doCommandBySelector:))]
+        fn command(&self, control: &NSControl, text: &NSTextView, command: Sel) -> Bool {
+            if command == sel!(cancelOperation:) {
+                cancel_edit(control.tag(), text);
+            } else if command == sel!(insertNewline:) {
+                end_edit();
+            } else {
+                return Bool::NO;
+            }
+            Bool::YES
+        }
+    }
+
+    unsafe impl NSTextFieldDelegate for Target {}
 );
 
-/// The target of the buttons, made once.
+/// The target of the buttons and the delegate of the names, made once.
 fn target(mtm: MainThreadMarker) -> Retained<Target> {
     TARGET.with_borrow_mut(|target| {
         Retained::clone(target.get_or_insert_with(|| {
@@ -146,7 +172,6 @@ pub(super) fn show(mtm: MainThreadMarker, shared: &Arc<Shared>) {
                     shared: Arc::clone(shared),
                     window: Retained::clone(&window),
                     view: None,
-                    menus: Vec::new(),
                 });
             });
             window
@@ -180,8 +205,11 @@ pub(super) fn refresh(mtm: MainThreadMarker) {
 
 /// Lays the window out again from the hosts, when they changed. `shown`:
 /// it is about to show, so it is drawn even while hidden. The window keeps
-/// its top edge where it is.
+/// its top edge where it is. Not while a name is being edited.
 fn render(mtm: MainThreadMarker, shown: bool) {
+    if EDITING.get().is_some() {
+        return;
+    }
     let Some((shared, window, before)) = OPEN.with_borrow(|open| {
         let open = open.as_ref()?;
         Some((
@@ -200,12 +228,10 @@ fn render(mtm: MainThreadMarker, shown: bool) {
     if before.as_ref() == Some(&view) {
         return;
     }
-    let mut menus = Vec::new();
-    let content = content(mtm, &view, &mut menus);
+    let content = content(mtm, &view);
     OPEN.with_borrow_mut(|open| {
         if let Some(open) = open {
             open.view = Some(view);
-            open.menus = menus;
         }
     });
     let mut size = content.fittingSize();
@@ -222,12 +248,8 @@ fn render(mtm: MainThreadMarker, shown: bool) {
 }
 
 /// The note when the hosts cannot be read, the group of hosts, then the
-/// footer. `menus` takes the actions of the "More" menu of each row.
-fn content(
-    mtm: MainThreadMarker,
-    view: &HostsView,
-    menus: &mut Vec<[Action; 2]>,
-) -> Retained<NSView> {
+/// footer.
+fn content(mtm: MainThreadMarker, view: &HostsView) -> Retained<NSView> {
     let stack = vertical(mtm, 16.0);
     stack.setEdgeInsets(NSEdgeInsets {
         top: MARGIN,
@@ -242,7 +264,8 @@ fn content(
             let rows: Vec<Retained<NSView>> = view
                 .hosts
                 .iter()
-                .map(|host| host_row(mtm, host, view.busy, menus))
+                .enumerate()
+                .map(|(index, host)| host_row(mtm, host, index as isize, view.busy))
                 .collect();
             stack.addArrangedSubview(&group(mtm, &rows));
         }
@@ -313,14 +336,10 @@ fn hairline(mtm: MainThreadMarker) -> Retained<NSView> {
     holder
 }
 
-/// The row of a host: its sign, its name over its state and its address,
-/// and "More" on the right. While a run is in work "More" does nothing.
-fn host_row(
-    mtm: MainThreadMarker,
-    host: &HostRow,
-    busy: bool,
-    menus: &mut Vec<[Action; 2]>,
-) -> Retained<NSView> {
+/// The row of the host at `index`: its sign, its name over its address,
+/// and the trash button on the right. While a run is in work the name
+/// cannot be edited and the button does nothing.
+fn host_row(mtm: MainThreadMarker, host: &HostRow, index: isize, busy: bool) -> Retained<NSView> {
     let row = NSStackView::new(mtm);
     row.setOrientation(NSUserInterfaceLayoutOrientation::Horizontal);
     row.setSpacing(ROW_SPACING);
@@ -332,29 +351,24 @@ fn host_row(
     });
     if let Some(picture) = line_picture(Icon::sign(host.sign)) {
         let picture = NSImageView::imageViewWithImage(&picture, mtm);
+        picture.setToolTip(Some(&NSString::from_str(host.state)));
         row.addView_inGravity(&picture, NSStackViewGravity::Leading);
     }
-    let name = label(
+    let name = name_field(mtm, host, index, !busy);
+    let address = label(
         mtm,
-        &host.shown,
-        &NSFont::systemFontOfSize_weight(NSFont::systemFontSize(), MEDIUM),
-        None,
-    );
-    name.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
-    let detail = label(
-        mtm,
-        &format!("{} · {}", host.state, host.address),
+        &host.address,
         &NSFont::systemFontOfSize(NSFont::smallSystemFontSize()),
         Some(&NSColor::secondaryLabelColor()),
     );
-    detail.setLineBreakMode(NSLineBreakMode::ByTruncatingMiddle);
-    detail.setToolTip(Some(&NSString::from_str(&host.address)));
+    address.setLineBreakMode(NSLineBreakMode::ByTruncatingMiddle);
+    address.setToolTip(Some(&NSString::from_str(&host.address)));
     let names = vertical(mtm, 2.0);
     names.addArrangedSubview(&name);
-    names.addArrangedSubview(&detail);
-    // The texts give way to "More": a long address shortens in its middle,
-    // a long name at its end.
-    for view in [&*name, &*detail] {
+    names.addArrangedSubview(&address);
+    // The texts give way to the trash button: a long address shortens in
+    // its middle, a long name at its end.
+    for view in [&*name, &*address] {
         view.setContentCompressionResistancePriority_forOrientation(
             1.0,
             NSLayoutConstraintOrientation::Horizontal,
@@ -365,11 +379,74 @@ fn host_row(
         NSLayoutConstraintOrientation::Horizontal,
     );
     row.addView_inGravity(&names, NSStackViewGravity::Leading);
-    menus.push([host.rename.clone(), host.remove.clone()]);
-    let more = more_button(mtm, menus.len() as isize - 1, &host.shown, !busy);
-    row.addView_inGravity(&more, NSStackViewGravity::Trailing);
+    let trash = trash_button(mtm, host, index, !busy);
+    row.addView_inGravity(&trash, NSStackViewGravity::Trailing);
     full_width(&row, WIDTH);
     Retained::into_super(row)
+}
+
+/// The name of a host, which a click edits in place.
+fn name_field(
+    mtm: MainThreadMarker,
+    host: &HostRow,
+    index: isize,
+    enabled: bool,
+) -> Retained<NSTextField> {
+    let field = NSTextField::textFieldWithString(&NSString::from_str(&host.shown), mtm);
+    field.setFont(Some(&NSFont::systemFontOfSize_weight(
+        NSFont::systemFontSize(),
+        MEDIUM,
+    )));
+    field.setBordered(false);
+    field.setBezeled(false);
+    field.setDrawsBackground(false);
+    field.setEditable(enabled);
+    field.setSelectable(enabled);
+    field.setUsesSingleLineMode(true);
+    field.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+    field.setTag(index);
+    field.setToolTip(Some(&NSString::from_str("Click to rename")));
+    let target = target(mtm);
+    // SAFETY: the target lives for the life of the process, longer than
+    // the field, which only keeps a weak reference to it.
+    unsafe { field.setDelegate(Some(ProtocolObject::from_ref(&*target))) };
+    field
+}
+
+/// The trash button of the host at `index`: a click removes it, with no
+/// question, as "Remove" did.
+fn trash_button(
+    mtm: MainThreadMarker,
+    host: &HostRow,
+    index: isize,
+    enabled: bool,
+) -> Retained<NSButton> {
+    let target = target(mtm);
+    let description = format!("Remove {}", host.shown);
+    // SAFETY: `remove:` is a method of the target that takes the button;
+    // a thread-local keeps the target for the life of the process.
+    let control = unsafe {
+        match symbol("trash", 14.0, &description) {
+            Some(image) => NSButton::buttonWithImage_target_action(
+                &image,
+                Some(&target),
+                Some(sel!(remove:)),
+                mtm,
+            ),
+            None => NSButton::buttonWithTitle_target_action(
+                &NSString::from_str("Remove"),
+                Some(&target),
+                Some(sel!(remove:)),
+                mtm,
+            ),
+        }
+    };
+    control.setBordered(false);
+    control.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
+    control.setToolTip(Some(&NSString::from_str(&description)));
+    control.setTag(index);
+    control.setEnabled(enabled);
+    control
 }
 
 /// The group when there is no host: what to do, under a picture of a
@@ -507,89 +584,6 @@ fn symbol(name: &str, points: f64, description: &str) -> Option<Retained<NSImage
     image.imageWithSymbolConfiguration(&size).or(Some(image))
 }
 
-/// The "More" button of the row with the menu `menu`: a borderless
-/// ellipsis in a circle.
-fn more_button(
-    mtm: MainThreadMarker,
-    menu: isize,
-    host: &str,
-    enabled: bool,
-) -> Retained<NSButton> {
-    let target = target(mtm);
-    let description = format!("More for {host}");
-    let image = symbol("ellipsis.circle", 15.0, &description);
-    // SAFETY: `more:` is a method of the target that takes the button; a
-    // thread-local keeps the target for the life of the process.
-    let control = unsafe {
-        match &image {
-            Some(image) => NSButton::buttonWithImage_target_action(
-                image,
-                Some(&target),
-                Some(sel!(more:)),
-                mtm,
-            ),
-            None => NSButton::buttonWithTitle_target_action(
-                &NSString::from_str("…"),
-                Some(&target),
-                Some(sel!(more:)),
-                mtm,
-            ),
-        }
-    };
-    control.setBordered(false);
-    control.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
-    control.setToolTip(Some(&NSString::from_str("Rename or remove")));
-    control.setTag(menu);
-    control.setEnabled(enabled);
-    control
-}
-
-/// Opens the menu of a "More" button under it.
-fn more(sender: &NSButton) {
-    let Some(mtm) = MainThreadMarker::new() else {
-        return;
-    };
-    let Some(actions) = OPEN.with_borrow(|open| {
-        let open = open.as_ref()?;
-        open.menus.get(usize::try_from(sender.tag()).ok()?).cloned()
-    }) else {
-        return;
-    };
-    MENU.with_borrow_mut(|menu| *menu = actions.to_vec());
-    let menu = NSMenu::new(mtm);
-    menu.setAutoenablesItems(false);
-    for (tag, (title, picture)) in [("Rename…", "pencil"), ("Remove", "trash")]
-        .into_iter()
-        .enumerate()
-    {
-        if tag > 0 {
-            menu.addItem(&NSMenuItem::separatorItem(mtm));
-        }
-        // SAFETY: `chose:` is a method of the target that takes the line;
-        // a thread-local keeps the target for the life of the process.
-        let item = unsafe {
-            NSMenuItem::initWithTitle_action_keyEquivalent(
-                NSMenuItem::alloc(mtm),
-                &NSString::from_str(title),
-                Some(sel!(chose:)),
-                &NSString::from_str(""),
-            )
-        };
-        // SAFETY: the target lives for the life of the process.
-        unsafe { item.setTarget(Some(&target(mtm))) };
-        item.setTag(tag as isize);
-        item.setImage(symbol(picture, 13.0, title).as_deref());
-        menu.addItem(&item);
-    }
-    let bounds = sender.bounds();
-    let under = if sender.isFlipped() {
-        bounds.size.height + 4.0
-    } else {
-        -4.0
-    };
-    menu.popUpMenuPositioningItem_atLocation_inView(None, NSPoint::new(0.0, under), Some(sender));
-}
-
 /// A row as wide as `width`: what it has on the right stands at the right
 /// edge.
 fn full_width(row: &NSStackView, width: f64) {
@@ -616,24 +610,97 @@ fn pin(view: &NSView, holder: &NSView) {
     }
 }
 
-/// A line of the "More" menu that was open.
-fn chose(tag: isize) {
-    let Some(action) = MENU.with_borrow(|menu| menu.get(usize::try_from(tag).ok()?).cloned())
-    else {
-        return;
-    };
-    let Some(shared) = OPEN.with_borrow(|open| open.as_ref().map(|open| Arc::clone(&open.shared)))
-    else {
-        return;
-    };
-    work(&shared, move |seams| actions::perform(&action, seams));
+/// The host of the row with the tag `tag`, as the window shows it.
+fn host(tag: isize) -> Option<HostRow> {
+    OPEN.with_borrow(|open| {
+        let view = open.as_ref()?.view.as_ref()?;
+        view.hosts.get(usize::try_from(tag).ok()?).cloned()
+    })
 }
 
-/// A click on "Done": the window hides.
-fn done() {
-    if let Some(window) =
-        OPEN.with_borrow(|open| open.as_ref().map(|open| Retained::clone(&open.window)))
-    {
-        window.close();
+/// The window, and what its actions run with.
+fn open() -> Option<(Arc<Shared>, Retained<NSWindow>)> {
+    OPEN.with_borrow(|open| {
+        let open = open.as_ref()?;
+        Some((Arc::clone(&open.shared), Retained::clone(&open.window)))
+    })
+}
+
+/// The name field that a notification of an edit is about.
+fn field(notification: &NSNotification) -> Option<Retained<NSTextField>> {
+    notification.object()?.downcast::<NSTextField>().ok()
+}
+
+/// Ends the edit of a name: the field lets go of the keyboard, and its
+/// delegate hears of the end.
+fn end_edit() {
+    if let Some((_, window)) = open() {
+        window.makeFirstResponder(None);
     }
+}
+
+/// Ends the edit of the name with the tag `tag` with the name of before
+/// in `text`, the editor of the field: nothing is renamed.
+fn cancel_edit(tag: isize, text: &NSTextView) {
+    if let Some(host) = host(tag) {
+        text.setString(&NSString::from_str(&host.shown));
+    }
+    end_edit();
+}
+
+/// The edit of the name of the host with the tag `tag` ended on `typed`:
+/// a new name renames it. The window is drawn again when the rename ends,
+/// with the new name, or the old one when the name was refused.
+fn renamed(tag: isize, typed: &str) {
+    let Some(host) = host(tag) else {
+        return;
+    };
+    let Action::RenameContext { name } = host.rename else {
+        return;
+    };
+    if typed.trim() == host.shown {
+        return;
+    }
+    let Some((shared, _)) = open() else {
+        return;
+    };
+    OPEN.with_borrow_mut(|open| {
+        if let Some(open) = open {
+            open.view = None;
+        }
+    });
+    let typed = typed.to_owned();
+    work(&shared, move |seams| {
+        actions::rename_to(&name, &typed, seams)
+    });
+}
+
+/// A click on the trash button of the host with the tag `tag`.
+fn remove(tag: isize) {
+    let (Some(host), Some((shared, _))) = (host(tag), open()) else {
+        return;
+    };
+    work(&shared, move |seams| actions::perform(&host.remove, seams));
+}
+
+/// "Done": the window hides. Esc while a name is edited only ends the
+/// edit, with the old name; a click keeps the new one, then hides it.
+fn done() {
+    let Some((_, window)) = open() else {
+        return;
+    };
+    if let Some(tag) = EDITING.get() {
+        let mtm = MainThreadMarker::from(&*window);
+        let key = NSApplication::sharedApplication(mtm)
+            .currentEvent()
+            .is_some_and(|event| event.r#type() == NSEventType::KeyDown);
+        let editor = window
+            .firstResponder()
+            .and_then(|responder| responder.downcast::<NSTextView>().ok());
+        match editor {
+            Some(text) if key => return cancel_edit(tag, &text),
+            _ => end_edit(),
+        }
+    }
+    window.close();
 }

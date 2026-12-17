@@ -83,19 +83,22 @@ export function ConnectionPlatformToggle({
   options = CONNECT_PLATFORM_OPTIONS,
   ariaLabel = "Select a platform",
   dataTestId,
+  size = "sm",
 }: {
   value: ConnectPlatformOption;
   onValueChange: (value: ConnectPlatformOption) => void;
   options?: readonly ConnectPlatformOption[];
   ariaLabel?: string;
   dataTestId?: string;
+  /** The height of the controls it sits beside: 32px, or 36px by default size. */
+  size?: "sm" | "default";
 }) {
   return (
     <Tabs
       value={value}
       onValueChange={(next) => onValueChange(next as ConnectPlatformOption)}
     >
-      <TabsList size="sm" aria-label={ariaLabel} data-testid={dataTestId}>
+      <TabsList size={size} aria-label={ariaLabel} data-testid={dataTestId}>
         {options.map((platform) => (
           <TabsTrigger key={platform} value={platform}>
             <OsLogos platform={platform} />

@@ -143,6 +143,7 @@ export function AppHero({
                     setWindows(platform === "windows")
                   }
                   ariaLabel="System of the command"
+                  size="default"
                 />
               ) : (
                 // The download for the system beside it, which opens the
@@ -169,7 +170,7 @@ export function AppHero({
                 onValueChange={(value) => setCli(value === "cli")}
                 className="ml-auto"
               >
-                <TabsList size="sm" aria-label="How to install">
+                <TabsList aria-label="How to install">
                   <TabsTrigger value="app">
                     <Download />
                     <span>Desktop app</span>

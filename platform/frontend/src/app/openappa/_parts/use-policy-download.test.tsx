@@ -3,6 +3,8 @@ import { renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, it } from "vitest";
 import {
+  guardrailsEnvironmentEffectivePolicyQuery,
+  guardrailsEnvironmentPolicyFilesQuery,
   guardrailsEnvironmentPolicyQuery,
   guardrailsPolicyQuery,
 } from "@/lib/guardrails-policy.query";
@@ -78,7 +80,7 @@ describe("usePolicyDownload", () => {
     ]);
   });
 
-  it("zips another environment's own rules and validations alone, and no rules file for one that has none", async () => {
+  it("zips another environment's own rules, the files of its folder and its validations, with the policy as that environment follows it, and no rules file for one that has none", async () => {
     const client = cachedClient();
     client.setQueryData(
       guardrailsEnvironmentPolicyQuery("env-production").queryKey,
@@ -88,9 +90,29 @@ describe("usePolicyDownload", () => {
       guardrailsEnvironmentPolicyQuery("env-staging").queryKey,
       { content: "" } as never,
     );
+    // The policy every environment composes is not what one of them follows.
     client.setQueryData(effectivePolicyQuery.queryKey, {
       content: "composed",
     } as never);
+    client.setQueryData(
+      guardrailsEnvironmentEffectivePolicyQuery("env-production").queryKey,
+      { content: "as Production follows it" },
+    );
+    client.setQueryData(
+      guardrailsEnvironmentEffectivePolicyQuery("env-staging").queryKey,
+      { content: "as Staging follows it" },
+    );
+    client.setQueryData(
+      guardrailsEnvironmentPolicyFilesQuery("env-production").queryKey,
+      [
+        {
+          path: "environments/Production/mcp/payments_api.toml",
+          name: "mcp/payments_api.toml",
+          content: "production server rules",
+          mcpServerRules: true,
+        },
+      ] as never,
+    );
     const rulesOf = (environmentId: string, name: string) =>
       file({
         kind: "environment",
@@ -108,6 +130,13 @@ describe("usePolicyDownload", () => {
     const withRules = renderDownload(client, {
       files: [
         rulesOf("env-production", "Production"),
+        // A file of its folder is read with the environment's own files,
+        // not among the files the policy includes.
+        file({
+          kind: "repository",
+          entry: "environments/Production/mcp/payments_api.toml",
+          ownerEnvironmentId: "env-production",
+        }),
         file({
           kind: "validation",
           entry: "validation:environments/Production/merge.appa",
@@ -121,8 +150,12 @@ describe("usePolicyDownload", () => {
         path: "environments/Production/appa.toml",
         content: "production rules",
       },
+      {
+        path: "environments/Production/mcp/payments_api.toml",
+        content: "production server rules",
+      },
       { path: "environments/Production/merge.appa", content: "merge" },
-      { path: "effective-policy.toml", content: "composed" },
+      { path: "effective-policy.toml", content: "as Production follows it" },
     ]);
 
     const withoutRules = renderDownload(client, {
@@ -130,7 +163,7 @@ describe("usePolicyDownload", () => {
       validations,
     });
     expect(await withoutRules?.files()).toEqual([
-      { path: "effective-policy.toml", content: "composed" },
+      { path: "effective-policy.toml", content: "as Staging follows it" },
     ]);
   });
 

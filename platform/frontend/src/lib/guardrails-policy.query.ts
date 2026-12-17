@@ -93,16 +93,23 @@ export function useGuardrailsEnvironmentPolicyFiles(
 ) {
   const { data: canRead } = useHasPermissions({ guardrailsPolicy: ["read"] });
   return useQuery({
+    ...guardrailsEnvironmentPolicyFilesQuery(environment ?? ""),
+    enabled: canRead === true && environment !== null,
+  });
+}
+
+/** The files one environment's own rules include, for a caller that fetches them on demand. */
+export function guardrailsEnvironmentPolicyFilesQuery(environment: string) {
+  return queryOptions({
     queryKey: [...guardrailsPolicyEnvironmentsQueryKey, "files", environment],
     queryFn: async (): Promise<PolicyEnvironmentFile[]> => {
       const { data, error } =
         await archestraApiSdk.getGuardrailsEnvironmentPolicyFiles({
-          path: { environment: environment ?? "" },
+          path: { environment },
         });
       throwOnApiError(error, { toastOnError: false });
       return data?.files ?? [];
     },
-    enabled: canRead === true && environment !== null,
   });
 }
 
@@ -116,6 +123,14 @@ export function useGuardrailsEnvironmentEffectivePolicy(
 ) {
   const { data: canRead } = useHasPermissions({ guardrailsPolicy: ["read"] });
   return useQuery({
+    ...guardrailsEnvironmentEffectivePolicyQuery(environment ?? ""),
+    enabled: canRead === true && environment !== null,
+  });
+}
+
+/** The policy in force as one environment follows it, for a caller that fetches it on demand. */
+export function guardrailsEnvironmentEffectivePolicyQuery(environment: string) {
+  return queryOptions({
     queryKey: [
       ...guardrailsPolicyEnvironmentsQueryKey,
       "effective",
@@ -124,11 +139,10 @@ export function useGuardrailsEnvironmentEffectivePolicy(
     queryFn: async () => {
       const { data, error } =
         await archestraApiSdk.getGuardrailsEnvironmentEffectivePolicy({
-          path: { environment: environment ?? "" },
+          path: { environment },
         });
       throwOnApiError(error, { toastOnError: false });
       return data ?? null;
     },
-    enabled: canRead === true && environment !== null,
   });
 }

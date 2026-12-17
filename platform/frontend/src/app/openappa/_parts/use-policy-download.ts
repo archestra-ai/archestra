@@ -6,6 +6,8 @@ import type {
   WorkspaceDownload,
 } from "@/components/file-workspace/download-zip";
 import {
+  guardrailsEnvironmentEffectivePolicyQuery,
+  guardrailsEnvironmentPolicyFilesQuery,
   guardrailsEnvironmentPolicyQuery,
   guardrailsPolicyQuery,
 } from "@/lib/guardrails-policy.query";
@@ -21,9 +23,10 @@ import type { PolicyWorkspace } from "./use-policy-workspace";
  * composed policy the runtime enforces. For the built-in environment: the
  * policy itself at its repository path, each battery and repository file it
  * includes, and that environment's validations. For another: its own rules
- * when it has any, and its validations. A reader of MCP servers' rules gets
- * their rules files and nothing else. Files are fetched on click, from the
- * same queries the editor reads them with.
+ * when it has any, the files those include from its own folder, its
+ * validations, and the policy as that environment follows it. A reader of
+ * MCP servers' rules gets their rules files and nothing else. Files are
+ * fetched on click, from the same queries the editor reads them with.
  */
 export function usePolicyDownload(
   workspace: PolicyWorkspace,
@@ -58,6 +61,17 @@ export function usePolicyDownload(
               ? { path: file.path, content: rules.content }
               : null;
           }
+          if (file.ownerEnvironmentId) {
+            // A file of another environment's folder is read with that
+            // environment's own files, as the editor reads it.
+            const own = await queryClient.fetchQuery(
+              guardrailsEnvironmentPolicyFilesQuery(file.ownerEnvironmentId),
+            );
+            const content = own.find(
+              (item) => item.path === file.path,
+            )?.content;
+            return content === undefined ? null : { path: file.path, content };
+          }
           const source = await queryClient.fetchQuery(
             batteryPolicySourceQuery(file.entry ?? file.path, {
               serverRules: scoped,
@@ -66,9 +80,18 @@ export function usePolicyDownload(
           return { path: archivePath(file), content: source.content };
         }),
       );
+      // Another environment's files come with the policy as that
+      // environment follows it.
+      const environment =
+        files.find((file) => file.kind === "environment")?.environmentId ??
+        files.find((file) => file.ownerEnvironmentId)?.ownerEnvironmentId;
       const effective = scoped
         ? null
-        : await queryClient.fetchQuery(effectivePolicyQuery);
+        : environment
+          ? await queryClient.fetchQuery(
+              guardrailsEnvironmentEffectivePolicyQuery(environment),
+            )
+          : await queryClient.fetchQuery(effectivePolicyQuery);
       return [
         ...sources.filter((file): file is ArchiveFile => file !== null),
         ...(effective?.content

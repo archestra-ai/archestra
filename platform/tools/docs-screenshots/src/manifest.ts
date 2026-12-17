@@ -66,11 +66,6 @@ export const SHOTS: Shot[] = [
     },
   },
   {
-    asset: "automated_screenshots/mcp-servers-desktop_device",
-    route: () => "/account/devices",
-    viewport: { width: 1440, height: 520 },
-  },
-  {
     asset: "automated_screenshots/mcp-servers-desktop_add",
     route: () => "/mcp/registry/new",
     viewport: { width: 1440, height: 1000 },

@@ -53,7 +53,7 @@ To update manually, run `archestra update`.
 
 `archestra uninstall` stops the MCP bridge, unlinks the device from your account, deletes the program and its files, and takes `archestra` off your `PATH`. Your MCP servers and other programs stay.
 
-To unlink a device you no longer have, go to **Personal Settings → Device**, and click **Unlink device** next to it.
+To sign out a device you no longer have, open the **Connect** page, and click **Revoke** next to it.
 
 ## Files
 

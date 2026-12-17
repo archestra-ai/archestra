@@ -2,8 +2,8 @@
 //! privacy prompt ([`super::privacy`]). `archestra sessions filter` starts
 //! it in the terminal, where the person watches it upload the rest; the
 //! periodic upload runs it with no one watching (`claude -p`) every 12
-//! hours, when it is on. Both only let it read the transcripts and run
-//! `archestra sessions` with no question.
+//! hours, when it is on. Both let it read the transcripts, list the
+//! sessions and leave some out with no question; an upload asks first.
 
 use std::ffi::OsString;
 use std::fs;
@@ -55,18 +55,15 @@ fn user_path() -> Option<OsString> {
     crate::user_path::path().or_else(|| std::env::var_os("PATH"))
 }
 
-/// What Claude may do with no question: read the transcripts and run
-/// `archestra sessions`. A filter also uploads.
-fn allowed_tools(program: &str, run: Run) -> String {
-    let mut tools = vec![
+/// What Claude may do with no question: read the transcripts, list the
+/// sessions and leave some out. An upload always asks the person first.
+fn allowed_tools(program: &str) -> String {
+    [
         "Read(~/.claude/projects/**)".to_owned(),
         format!("Bash({program} sessions list:*)"),
         format!("Bash({program} sessions leave-out:*)"),
-    ];
-    if run == Run::Filter {
-        tools.push(format!("Bash({program} sessions upload:*)"));
-    }
-    tools.join(",")
+    ]
+    .join(",")
 }
 
 fn claude(path: Option<&OsString>) -> Result<PathBuf, SessionsError> {
@@ -86,7 +83,7 @@ pub(super) fn filter(home: &Path, product: &str) -> Result<ExitCode, SessionsErr
     let status = Command::new(claude)
         .arg(privacy::prompt(&program, product, Run::Filter))
         .arg("--allowedTools")
-        .arg(allowed_tools(&program, Run::Filter))
+        .arg(allowed_tools(&program))
         .current_dir(home)
         .status()?;
     Ok(if status.success() {
@@ -161,7 +158,7 @@ pub fn review(home: &Path) -> Result<Option<Reviewed>, SessionsError> {
             .arg("-p")
             .arg(privacy::prompt(&program, product, Run::Periodic))
             .arg("--allowedTools")
-            .arg(allowed_tools(&program, Run::Periodic))
+            .arg(allowed_tools(&program))
             .current_dir(home)
             .env("PATH", path.unwrap_or_default())
             .stdin(Stdio::null())
@@ -204,13 +201,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn claude_may_read_the_transcripts_and_run_the_sessions_commands_only() {
+    fn claude_may_read_the_transcripts_and_leave_sessions_out_but_never_upload_unasked() {
         assert_eq!(
-            allowed_tools("archestra", Run::Periodic),
+            allowed_tools("archestra"),
             "Read(~/.claude/projects/**),Bash(archestra sessions list:*),Bash(archestra sessions leave-out:*)"
-        );
-        assert!(
-            allowed_tools("archestra", Run::Filter).ends_with(",Bash(archestra sessions upload:*)")
         );
     }
 }

@@ -3,12 +3,13 @@
 //! icon, `archestra sessions filter` and the periodic upload; only its end
 //! differs. Claude reads the sessions through this program and their
 //! transcripts, marks the private ones with `leave-out`, and in a filter
-//! that the person watches, uploads the rest itself.
+//! that the person watches, asks them before it uploads the rest.
 
 /// Who runs the prompt, which decides its end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Run {
-    /// The person watches Claude in a terminal: it uploads the rest.
+    /// The person watches Claude in a terminal: it asks them, then uploads
+    /// the rest.
     Filter,
     /// The periodic upload, with no one watching: Claude only leaves
     /// sessions out, and this program uploads the rest after it, or asks.
@@ -24,8 +25,8 @@ pub fn prompt(program: &str, product: &str, run: Run) -> String {
     };
     let end = match run {
         Run::Filter => format!(
-            "5. Upload the rest: `{program} sessions upload --now`.\n\
-             6. End with a short summary: how many sessions went, and each one you left out with its reason."
+            "5. Tell me what you found: how many sessions can go, and each one you left out with its reason. Then ask me whether to upload them, and stop until I answer.\n\
+             6. Only when I say yes, upload them: `{program} sessions upload --now`. When I say no, upload nothing; when I name sessions to leave out too, leave them out first."
         ),
         Run::Periodic => "5. Upload nothing: archestra uploads the rest after you, or asks the person first.\n\
              6. End with a short summary: how many sessions can go, and each one you left out with its reason."
@@ -58,7 +59,10 @@ mod tests {
         let filter = prompt("archestra", "Archestra", Run::Filter);
         assert!(filter.contains("Run `archestra sessions list --new`."));
         assert!(filter.contains("`archestra sessions leave-out <id> --why \"<reason>\"`"));
-        assert!(filter.contains("Upload the rest: `archestra sessions upload --now`."));
+        assert!(filter.contains("ask me whether to upload them, and stop until I answer"));
+        assert!(
+            filter.contains("Only when I say yes, upload them: `archestra sessions upload --now`.")
+        );
         assert!(filter.contains("When you are not sure, leave it out."));
 
         let periodic = prompt("/opt/archestra", "Acme", Run::Periodic);

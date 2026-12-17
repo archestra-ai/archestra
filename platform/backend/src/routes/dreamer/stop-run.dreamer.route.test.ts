@@ -47,7 +47,10 @@ describe("POST /api/dreamer/runs/:id/stop", () => {
       .from(schema.tasksTable)
       .where(eq(schema.tasksTable.taskType, "dreamer_run_v2"));
     expect(tasks).toHaveLength(1);
-    expect(tasks[0]).toMatchObject({ payload: { runId: id }, status: "pending" });
+    expect(tasks[0]).toMatchObject({
+      payload: { runId: id },
+      status: "pending",
+    });
     expect(tasks[0].scheduledFor.getTime()).toBeLessThanOrEqual(Date.now());
   });
 

@@ -131,28 +131,28 @@ export default function DreamerPage() {
               <span>Stop</span>
             </Button>
           ) : (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                size="sm"
-                disabled={startRun.isPending || runs.isPending}
-              >
-                <Play className="size-4" />
-                <span>Run</span>
-                <ChevronDown className="size-4" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              {RUN_SESSIONS.map((sessions) => (
-                <DropdownMenuItem
-                  key={sessions}
-                  onSelect={() => startRun.mutate(sessions)}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  size="sm"
+                  disabled={startRun.isPending || runs.isPending}
                 >
-                  Last {sessions} sessions per person
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
+                  <Play className="size-4" />
+                  <span>Run</span>
+                  <ChevronDown className="size-4" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                {RUN_SESSIONS.map((sessions) => (
+                  <DropdownMenuItem
+                    key={sessions}
+                    onSelect={() => startRun.mutate(sessions)}
+                  >
+                    Last {sessions} sessions per person
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
           )}
         </div>
       }

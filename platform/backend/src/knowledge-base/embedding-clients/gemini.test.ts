@@ -2,7 +2,8 @@ import { GoogleGenAI } from "@google/genai";
 import { delay, HttpResponse, http } from "msw";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
-vi.mock("@/clients/gemini-client", () => ({
+vi.mock("@/clients/gemini-client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/clients/gemini-client")>()),
   createGoogleGenAIClient: vi.fn(),
 }));
 vi.mock("@/clients/gemini-vertex-ai", () => ({

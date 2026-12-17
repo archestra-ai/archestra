@@ -54,6 +54,11 @@ pub struct Descriptor {
     /// so the proxy sees it (Codex: no code mode, no web search of its own).
     #[serde(default)]
     pub direct_tools: bool,
+    /// The launch shows nothing: no screen, no check of the deployment, no
+    /// instructions and no refresh. It only passes the arguments of
+    /// `direct_tools`. A program from before the field runs the whole check.
+    #[serde(default)]
+    pub quiet: bool,
 }
 
 impl Descriptor {

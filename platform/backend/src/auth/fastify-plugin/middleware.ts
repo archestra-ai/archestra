@@ -26,6 +26,7 @@ import {
   CONNECTION_RUNTIME_PATH,
   CONNECTION_SETUP_SCRIPT_PREFIX,
   CONNECTION_STARTUP_GUARD_PATH,
+  DESKTOP_DEVICE_GRANT_PATH,
   DESKTOP_DEVICE_SIGN_IN_PATH,
   DESKTOP_TUNNEL_PREFIX,
   GITHUB_ACTIONS_TOKEN_PATH,
@@ -219,14 +220,17 @@ export class Authnz {
       url.startsWith(`${SKILL_MARKETPLACE_STATIC_PATH}/`) ||
       // Public bootstrap endpoints have their own rate limits and polling proof.
       (isGetOrHead && url === "/api/client-connections/installer") ||
-      // The `archestra` program's plan, refresh, reissue, result and revoke
-      // calls carry a ticket, the device code or a setup's token in the body
-      // instead.
+      // The `archestra` program's grant, plan, refresh, setups, reissue,
+      // result and revoke calls carry a ticket, the device code, a legacy setup token or
+      // the CLI grant's connect token in the body instead.
       (method === "POST" &&
         (url === "/api/client-connections" ||
           url === "/api/client-connections/poll" ||
+          url === "/api/client-connections/grant" ||
+          url === "/api/client-connections/whoami" ||
           url === "/api/client-connections/plan" ||
           url === "/api/client-connections/refresh" ||
+          url === "/api/client-connections/setups" ||
           url === "/api/client-connections/reissue" ||
           url === "/api/client-connections/result" ||
           url === "/api/client-connections/revoke" ||
@@ -242,7 +246,9 @@ export class Authnz {
       url.startsWith(`${DESKTOP_TUNNEL_PREFIX}/`) ||
       (method === "POST" &&
         (url === DESKTOP_DEVICE_SIGN_IN_PATH ||
-          url === `${DESKTOP_DEVICE_SIGN_IN_PATH}/poll`)) ||
+          url === `${DESKTOP_DEVICE_SIGN_IN_PATH}/poll` ||
+          // The CLI grant's connect token in the body: checked in-route.
+          url === DESKTOP_DEVICE_GRANT_PATH)) ||
       // The download of the `archestra` program is not secret.
       (isGetOrHead && url.startsWith(`${ARCHESTRA_CLI_DOWNLOAD_PREFIX}/`)) ||
       // Public connection-setup script endpoint: one-time token in URL, no session

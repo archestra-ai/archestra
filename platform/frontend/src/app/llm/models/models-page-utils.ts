@@ -11,6 +11,12 @@ export type ModelsPageModelTypeFilter =
   | "embedding"
   | "decisions";
 
+/**
+ * Narrows the page to models with no price of their own: all of them, or
+ * only those that served requests recently (`used`).
+ */
+export type ModelsPagePricingFilter = "all" | "unpriced" | "used";
+
 /** The generated update-route payload shape — never re-declared by hand. */
 type ConfiguredParametersBody =
   archestraApiTypes.UpdateModelData["body"]["configuredParameters"];
@@ -319,7 +325,31 @@ export type ModelsPageFilterableModel = {
   outputModalities?: readonly string[] | null;
   isFree: boolean;
   isBest?: boolean | null;
+  priceSource?: string;
+  pricePerMillionInput?: string | null;
+  pricePerMillionOutput?: string | null;
+  mediaPricing?: unknown;
 };
+
+/**
+ * Whether a model has no price of its own, so its requests are charged at the
+ * default estimate (or, with no estimate, recorded at $0). A self-hosted
+ * model whose default is free is priced; a media model is charged by its
+ * media rates.
+ */
+export function isUnpricedModel(model: {
+  priceSource?: string;
+  pricePerMillionInput?: string | null;
+  pricePerMillionOutput?: string | null;
+  mediaPricing?: unknown;
+}): boolean {
+  if (model.priceSource !== "default" || model.mediaPricing) return false;
+  const free = (price: string | null | undefined) =>
+    price != null && Number(price) === 0;
+  return !(
+    free(model.pricePerMillionInput) && free(model.pricePerMillionOutput)
+  );
+}
 
 /**
  * Whether this model row is the one the knowledge base resolves for embeddings:
@@ -372,6 +402,9 @@ export function filterModelsForPage<
   modelTypeFilter: ModelsPageModelTypeFilter;
   freeOnly: boolean;
   canFilterFreeModels: boolean;
+  pricingFilter?: ModelsPagePricingFilter;
+  /** Requests per model id in the recent window, for the `used` filter. */
+  recentRequests?: ReadonlyMap<string, number>;
 }): T[] {
   const {
     models,
@@ -380,6 +413,8 @@ export function filterModelsForPage<
     modelTypeFilter,
     freeOnly,
     canFilterFreeModels,
+    pricingFilter = "all",
+    recentRequests,
   } = params;
   let result = models;
 
@@ -416,6 +451,14 @@ export function filterModelsForPage<
   }
   if (freeOnly && canFilterFreeModels) {
     result = result.filter((model) => model.isFree);
+  }
+  if (pricingFilter !== "all") {
+    result = result.filter(isUnpricedModel);
+  }
+  if (pricingFilter === "used") {
+    result = result.filter(
+      (model) => (recentRequests?.get(model.modelId) ?? 0) > 0,
+    );
   }
 
   return [...result].sort(

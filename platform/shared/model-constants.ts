@@ -409,7 +409,8 @@ export function providerSupportsChat(
 /**
  * Providers where an API key can be omitted when creating a provider key.
  * Self-hosted providers are always optional. Azure is optional only when
- * Microsoft Entra ID authentication is enabled in the backend environment.
+ * Microsoft Entra ID authentication is enabled in the backend environment, and
+ * Gemini only when it runs on Vertex AI.
  */
 const PROVIDERS_WITH_OPTIONAL_API_KEY = new Set<SupportedProvider>([
   "ollama",
@@ -511,10 +512,13 @@ export function isProviderApiKeyOptional(params: {
   anthropicKeylessAuthEnabled?: boolean;
   /** @deprecated Pass anthropicKeylessAuthEnabled instead. */
   anthropicWifEnabled?: boolean;
+  /** Gemini runs on Vertex AI, which signs in with Google Cloud credentials. */
+  geminiVertexAiEnabled?: boolean;
 }): boolean {
   return (
     PROVIDERS_WITH_OPTIONAL_API_KEY.has(params.provider) ||
     (params.provider === "azure" && params.azureEntraIdEnabled === true) ||
+    (params.provider === "gemini" && params.geminiVertexAiEnabled === true) ||
     (params.provider === "anthropic" &&
       (params.anthropicKeylessAuthEnabled === true ||
         params.anthropicWifEnabled === true))
@@ -929,10 +933,14 @@ export function getProvidersWithOptionalApiKey(params?: {
   anthropicKeylessAuthEnabled?: boolean;
   /** @deprecated Pass anthropicKeylessAuthEnabled instead. */
   anthropicWifEnabled?: boolean;
+  geminiVertexAiEnabled?: boolean;
 }): SupportedProvider[] {
   const providers = [...PROVIDERS_WITH_OPTIONAL_API_KEY];
   if (params?.azureEntraIdEnabled === true) {
     providers.push("azure");
+  }
+  if (params?.geminiVertexAiEnabled === true) {
+    providers.push("gemini");
   }
   if (
     params?.anthropicKeylessAuthEnabled === true ||

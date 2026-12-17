@@ -107,7 +107,12 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// What the main thread and the workers share.
 pub(super) struct Shared {
     home: PathBuf,
-    /// The program that the runs start: this one.
+    /// The program that the runs start: the installed one, not the copy
+    /// in `Archestra.app` that runs the icon. The copy is signed again for
+    /// this computer, so to the macOS Keychain it is another app: a run of
+    /// it that reads the sign-in would make macOS ask the person, and a
+    /// sign-in it stored would make macOS ask each time an app's token
+    /// helper (the installed program) reads it.
     program: PathBuf,
     runs: Runs,
     login: LaunchAgent,
@@ -122,6 +127,8 @@ pub(super) struct Shared {
     /// Opens the upload of the Claude Code sessions, once for each
     /// context.
     sessions: Arc<Watch>,
+    /// What the tray icon connected on its own lately.
+    auto: actions::AutoConnect,
 }
 
 impl Shared {
@@ -435,7 +442,7 @@ fn show(
     let (wake, woken) = mpsc::channel();
     let shared = Arc::new(Shared {
         home: home.to_owned(),
-        program: std::env::current_exe()?,
+        program: super::program_to_start(home),
         runs: Runs::default(),
         login,
         check: Mutex::new(None),
@@ -443,6 +450,7 @@ fn show(
         prompts: Prompts::default(),
         wake: Mutex::new(wake),
         sessions: Watch::start(home, || DispatchQueue::main().exec_async(offer_sessions)),
+        auto: actions::AutoConnect::default(),
     });
     TRAY.with_borrow_mut(|tray| {
         *tray = Some(Tray {
@@ -556,6 +564,16 @@ fn check_now_and_then(shared: Arc<Shared>, woken: Receiver<()>) {
             let check = current_base_url(&shared.home)
                 .map(|base_url| snapshot::check(&shared.home, &base_url));
             let wait = snapshot::check_wait(check.as_ref(), fastrand::f64());
+            // A new app on this computer, signed in: it connects on its own.
+            if let Some(due) =
+                super::auto_connect_due(&shared.home, check.as_ref(), shared.runs.quiet())
+            {
+                let worker = Arc::clone(&shared);
+                work(&shared, move |seams| {
+                    actions::auto_connect(&due, &worker.auto, seams);
+                    After::Nothing
+                });
+            }
             *lock(&shared.check) = check;
             // An update installed another program while the tray icon ran:
             // it starts again from it, when no run or dialog is open.
@@ -715,7 +733,12 @@ fn line_picture(icon: Icon) -> Option<Retained<NSImage>> {
             Some((logo.size as usize, logo.rgba))
         })
         .collect();
-    image_of(&images, LINE_PICTURE)
+    let image = image_of(&images, LINE_PICTURE)?;
+    // A pictogram takes the colour of the text, as a symbol of the system.
+    if icon.glyph.is_some() {
+        image.setTemplate(true);
+    }
+    Some(image)
 }
 
 /// Builds the menu from the state of the computer, as it opens, and while

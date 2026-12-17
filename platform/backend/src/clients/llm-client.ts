@@ -69,7 +69,11 @@ import {
   getBedrockRegion,
   isBedrockIamAuthEnabled,
 } from "@/clients/bedrock-credentials";
-import { resolveVertexLocation } from "@/clients/gemini-client";
+import {
+  getVertexGoogleAuthOptions,
+  getVertexProject,
+  resolveVertexLocation,
+} from "@/clients/gemini-client";
 import { isVertexAiEnabled } from "@/clients/gemini-vertex-ai";
 import {
   guardrailCallHeader,
@@ -95,7 +99,7 @@ import {
   isFireworksEndpoint,
   resolveFireworksModel,
 } from "@/services/fireworks-model";
-import { ApiError } from "@/types";
+import { ApiError, type VertexAiSettings } from "@/types";
 import { resolveProviderApiKey } from "@/utils/llm-api-key-resolution";
 import { LlmProviderAuthRequiredError } from "@/utils/llm-provider-auth-error";
 import {
@@ -159,12 +163,15 @@ export function createDirectLLMModel({
   modelName,
   baseUrl,
   chatApiKeyId,
+  vertexAiSettings,
 }: {
   provider: SupportedProvider;
   apiKey: string | undefined;
   modelName: string;
   baseUrl: string | null;
   chatApiKeyId?: string;
+  /** Gemini on Vertex AI only: the connection's own project, location and identity. */
+  vertexAiSettings?: VertexAiSettings | null;
 }): LLMModel {
   const cfg = providerModelConfigs[provider];
   if (!cfg) {
@@ -219,6 +226,7 @@ export function createDirectLLMModel({
       // body here; the wrapper no-ops for non-healable requests.
       fetch: availableFetch,
       direct: true,
+      vertexAiSettings,
     }),
     { provider, modelName, chatApiKeyId },
   );
@@ -611,6 +619,8 @@ type ProviderModelConfig = {
      */
     supportedEndpoints?: SupportedProviderEndpoint[] | null;
     azureCapabilities?: AzureModelEvidence;
+    /** Gemini on Vertex AI, direct calls only: the connection's own project, location and identity. */
+    vertexAiSettings?: VertexAiSettings | null;
   }) => LLMModel;
   /** Default base URL for direct calls (falls back to provider's built-in default when undefined) */
   defaultBaseUrl: string | undefined;
@@ -1251,7 +1261,15 @@ const providerModelConfigs: Record<SupportedProvider, ProviderModelConfig> = {
   // --- Special providers ---
 
   gemini: {
-    createModel: ({ apiKey, modelName, baseURL, headers, fetch, direct }) => {
+    createModel: ({
+      apiKey,
+      modelName,
+      baseURL,
+      headers,
+      fetch,
+      direct,
+      vertexAiSettings,
+    }) => {
       // Proxy calls always use the Google wire, even when the server uses Vertex.
       if (!direct) {
         return createGoogleGenerativeAI({
@@ -1263,17 +1281,11 @@ const providerModelConfigs: Record<SupportedProvider, ProviderModelConfig> = {
       }
       // Direct path: use Vertex AI if enabled
       if (isVertexAiEnabled()) {
-        const { vertexAi } = config.llm.gemini;
         return createVertex({
           fetch,
-          project: vertexAi.project,
-          location: resolveVertexLocation(modelName),
-          googleAuthOptions: {
-            projectId: vertexAi.project,
-            ...(vertexAi.credentialsFile && {
-              keyFilename: vertexAi.credentialsFile,
-            }),
-          },
+          project: getVertexProject(vertexAiSettings) ?? "",
+          location: resolveVertexLocation(modelName, vertexAiSettings),
+          googleAuthOptions: getVertexGoogleAuthOptions(vertexAiSettings),
         })(modelName);
       }
       // Direct path without Vertex AI — key is required

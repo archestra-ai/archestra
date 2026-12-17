@@ -142,6 +142,7 @@ async function resolveGenerator(
       modelName: model.modelId,
       baseUrl: resolved.baseUrl,
       chatApiKeyId,
+      vertexAiSettings: resolved.vertexAiSettings,
     }),
   };
 }

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import {
   AGENT_TOOL_PREFIX,
+  CONNECT_OAUTH_SCOPE,
   ARCHESTRA_MCP_CATALOG_ID,
   ARCHESTRA_TOOL_GROUPS,
   extractMcpExecutedAs,
@@ -2068,6 +2069,10 @@ async function authenticateOAuthTokenByHash(
         { profileId: params.profileId },
         "validateOAuthToken: token expired",
       );
+      return { result: null, reason: "invalid_token" };
+    }
+
+    if (accessToken.scopes?.includes(CONNECT_OAUTH_SCOPE)) {
       return { result: null, reason: "invalid_token" };
     }
 

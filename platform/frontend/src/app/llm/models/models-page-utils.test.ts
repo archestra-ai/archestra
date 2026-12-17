@@ -116,6 +116,85 @@ describe("filterModelsForPage", () => {
   });
 });
 
+describe("unpriced models", () => {
+  const row = (
+    modelId: string,
+    pricing: Partial<ModelsPageFilterableModel>,
+  ): ModelsPageFilterableModel => ({
+    modelId,
+    provider: "openai",
+    apiKeys: [],
+    embeddingDimensions: null,
+    isFree: false,
+    priceSource: "default",
+    pricePerMillionInput: "50.00",
+    pricePerMillionOutput: "50.00",
+    mediaPricing: null,
+    ...pricing,
+  });
+  const catalog = [
+    row("estimated", {}),
+    row("estimated-unused", {}),
+    // A vLLM model with no rates has no estimate either.
+    row("unknown-rates", {
+      pricePerMillionInput: null,
+      pricePerMillionOutput: null,
+    }),
+    // Self-hosted models default to free, which is their real price.
+    row("self-hosted", {
+      pricePerMillionInput: "0.00",
+      pricePerMillionOutput: "0.00",
+    }),
+    row("synced", { priceSource: "models_dev" }),
+    row("custom-zero", {
+      priceSource: "custom",
+      pricePerMillionInput: "0",
+      pricePerMillionOutput: "0",
+    }),
+    // Media models are charged by their media rates, not token prices.
+    row("image", { mediaPricing: { kind: "image" } }),
+  ];
+  const filter = (
+    pricingFilter: "all" | "unpriced" | "used",
+    recentRequests?: Map<string, number>,
+  ) =>
+    filterModelsForPage({
+      models: catalog,
+      search: "",
+      apiKeyFilter: "all",
+      modelTypeFilter: "all",
+      freeOnly: false,
+      canFilterFreeModels: false,
+      pricingFilter,
+      recentRequests,
+    }).map((model) => model.modelId);
+
+  it("finds the models priced at the default estimate or at no rate", () => {
+    expect(filter("unpriced")).toEqual([
+      "estimated",
+      "estimated-unused",
+      "unknown-rates",
+    ]);
+  });
+
+  it("narrows to unpriced models that served requests", () => {
+    expect(
+      filter(
+        "used",
+        new Map([
+          ["estimated", 12],
+          ["estimated-unused", 0],
+          ["synced", 40],
+        ]),
+      ),
+    ).toEqual(["estimated"]);
+  });
+
+  it("keeps every model without a pricing filter", () => {
+    expect(filter("all")).toHaveLength(catalog.length);
+  });
+});
+
 describe("configured parameters round-trip", () => {
   it("survives defaults -> build -> defaults unchanged", () => {
     const saved = {

@@ -128804,6 +128804,9 @@
                     "setupRefresh": {
                       "type": "boolean"
                     },
+                    "cliGrant": {
+                      "type": "boolean"
+                    },
                     "icon": {
                       "nullable": true,
                       "type": "object",
@@ -174019,6 +174022,9 @@
                         "keepMediaInLogs": {
                           "type": "boolean"
                         },
+                        "blockUnpricedModels": {
+                          "type": "boolean"
+                        },
                         "allowToolAutoAssignment": {
                           "type": "boolean"
                         },
@@ -174745,6 +174751,7 @@
                         "allowChatFileUploads",
                         "allowUnauthenticatedLlmProxyRequests",
                         "keepMediaInLogs",
+                        "blockUnpricedModels",
                         "allowToolAutoAssignment",
                         "embeddingModel",
                         "embeddingDimensions",
@@ -176181,6 +176188,29 @@
                             },
                             "additionalProperties": false
                           },
+                          "vertexAiSettings": {
+                            "nullable": true,
+                            "type": "object",
+                            "properties": {
+                              "project": {
+                                "type": "string",
+                                "pattern": "^(?:[a-z][a-z0-9.-]*:)?[a-z][a-z0-9-]{4,28}[a-z0-9]$"
+                              },
+                              "location": {
+                                "type": "string",
+                                "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$"
+                              },
+                              "workloadIdentityProvider": {
+                                "type": "string",
+                                "pattern": "^(?:\\/\\/iam\\.googleapis\\.com\\/)?projects\\/[0-9]{1,20}\\/locations\\/global\\/workloadIdentityPools\\/[a-z0-9-]{4,32}\\/providers\\/[a-z0-9-]{4,32}$"
+                              },
+                              "serviceAccount": {
+                                "type": "string",
+                                "pattern": "^[a-z0-9][a-z0-9-]{0,62}@[a-z0-9][a-z0-9.-]*\\.gserviceaccount\\.com$"
+                              }
+                            },
+                            "additionalProperties": false
+                          },
                           "isSystem": {
                             "type": "boolean"
                           },
@@ -176331,6 +176361,7 @@
                           "inferenceBaseUrl",
                           "extraHeaders",
                           "azureIdentity",
+                          "vertexAiSettings",
                           "isSystem",
                           "isPrimary",
                           "createdByServiceAccountId",
@@ -176447,6 +176478,29 @@
                             },
                             "additionalProperties": false
                           },
+                          "vertexAiSettings": {
+                            "nullable": true,
+                            "type": "object",
+                            "properties": {
+                              "project": {
+                                "type": "string",
+                                "pattern": "^(?:[a-z][a-z0-9.-]*:)?[a-z][a-z0-9-]{4,28}[a-z0-9]$"
+                              },
+                              "location": {
+                                "type": "string",
+                                "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$"
+                              },
+                              "workloadIdentityProvider": {
+                                "type": "string",
+                                "pattern": "^(?:\\/\\/iam\\.googleapis\\.com\\/)?projects\\/[0-9]{1,20}\\/locations\\/global\\/workloadIdentityPools\\/[a-z0-9-]{4,32}\\/providers\\/[a-z0-9-]{4,32}$"
+                              },
+                              "serviceAccount": {
+                                "type": "string",
+                                "pattern": "^[a-z0-9][a-z0-9-]{0,62}@[a-z0-9][a-z0-9.-]*\\.gserviceaccount\\.com$"
+                              }
+                            },
+                            "additionalProperties": false
+                          },
                           "isSystem": {
                             "type": "boolean"
                           },
@@ -176597,6 +176651,7 @@
                           "inferenceBaseUrl",
                           "extraHeaders",
                           "azureIdentity",
+                          "vertexAiSettings",
                           "isSystem",
                           "isPrimary",
                           "createdByServiceAccountId",
@@ -179711,6 +179766,29 @@
                                 },
                                 "additionalProperties": false
                               },
+                              "vertexAiSettings": {
+                                "nullable": true,
+                                "type": "object",
+                                "properties": {
+                                  "project": {
+                                    "type": "string",
+                                    "pattern": "^(?:[a-z][a-z0-9.-]*:)?[a-z][a-z0-9-]{4,28}[a-z0-9]$"
+                                  },
+                                  "location": {
+                                    "type": "string",
+                                    "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$"
+                                  },
+                                  "workloadIdentityProvider": {
+                                    "type": "string",
+                                    "pattern": "^(?:\\/\\/iam\\.googleapis\\.com\\/)?projects\\/[0-9]{1,20}\\/locations\\/global\\/workloadIdentityPools\\/[a-z0-9-]{4,32}\\/providers\\/[a-z0-9-]{4,32}$"
+                                  },
+                                  "serviceAccount": {
+                                    "type": "string",
+                                    "pattern": "^[a-z0-9][a-z0-9-]{0,62}@[a-z0-9][a-z0-9.-]*\\.gserviceaccount\\.com$"
+                                  }
+                                },
+                                "additionalProperties": false
+                              },
                               "isSystem": {
                                 "type": "boolean"
                               },
@@ -179861,6 +179939,7 @@
                               "inferenceBaseUrl",
                               "extraHeaders",
                               "azureIdentity",
+                              "vertexAiSettings",
                               "isSystem",
                               "isPrimary",
                               "createdByServiceAccountId",
@@ -179977,6 +180056,29 @@
                                 },
                                 "additionalProperties": false
                               },
+                              "vertexAiSettings": {
+                                "nullable": true,
+                                "type": "object",
+                                "properties": {
+                                  "project": {
+                                    "type": "string",
+                                    "pattern": "^(?:[a-z][a-z0-9.-]*:)?[a-z][a-z0-9-]{4,28}[a-z0-9]$"
+                                  },
+                                  "location": {
+                                    "type": "string",
+                                    "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$"
+                                  },
+                                  "workloadIdentityProvider": {
+                                    "type": "string",
+                                    "pattern": "^(?:\\/\\/iam\\.googleapis\\.com\\/)?projects\\/[0-9]{1,20}\\/locations\\/global\\/workloadIdentityPools\\/[a-z0-9-]{4,32}\\/providers\\/[a-z0-9-]{4,32}$"
+                                  },
+                                  "serviceAccount": {
+                                    "type": "string",
+                                    "pattern": "^[a-z0-9][a-z0-9-]{0,62}@[a-z0-9][a-z0-9.-]*\\.gserviceaccount\\.com$"
+                                  }
+                                },
+                                "additionalProperties": false
+                              },
                               "isSystem": {
                                 "type": "boolean"
                               },
@@ -180127,6 +180229,7 @@
                               "inferenceBaseUrl",
                               "extraHeaders",
                               "azureIdentity",
+                              "vertexAiSettings",
                               "isSystem",
                               "isPrimary",
                               "createdByServiceAccountId",
@@ -211384,6 +211487,9 @@
                       "run": {
                         "type": "string",
                         "pattern": "^[a-f0-9]{32}$"
+                      },
+                      "signIn": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -212004,13 +212110,653 @@
         "description": "Authentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)"
       }
     },
+    "/api/client-connections/grant": {
+      "post": {
+        "operationId": "redeemClientConnectionGrant",
+        "tags": [
+          "Connection Setups"
+        ],
+        "description": "Redeems one browser approval for the first-party CLI grant. Single use. With `token`, a valid connect token of the same person, the approved setups join that grant and the answer has no refresh token.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "deviceCode": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{43}$"
+                  },
+                  "token": {
+                    "type": "string",
+                    "minLength": 20,
+                    "maxLength": 256
+                  }
+                },
+                "required": [
+                  "deviceCode"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "access_token": {
+                      "type": "string"
+                    },
+                    "token_type": {
+                      "type": "string",
+                      "enum": [
+                        "Bearer"
+                      ]
+                    },
+                    "expires_in": {
+                      "type": "number"
+                    },
+                    "expires_at": {
+                      "type": "number"
+                    },
+                    "refresh_token": {
+                      "type": "string"
+                    },
+                    "scope": {
+                      "type": "string"
+                    },
+                    "account": {
+                      "type": "object",
+                      "properties": {
+                        "email": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "organizationName": {
+                          "nullable": true,
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "email",
+                        "name",
+                        "organizationName"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "access_token",
+                    "token_type",
+                    "expires_in",
+                    "expires_at",
+                    "scope",
+                    "account"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_validation_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authentication_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authorization_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_not_found_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_conflict_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_internal_server_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        "x-required-permissions": {
+          "kind": "none",
+          "note": "None (no additional RBAC permission required)",
+          "permissions": []
+        }
+      }
+    },
+    "/api/client-connections/whoami": {
+      "post": {
+        "operationId": "getClientConnectionAccount",
+        "tags": [
+          "Connection Setups"
+        ],
+        "description": "Who the CLI grant of this connect token signs in as: the person and the organization.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "token": {
+                    "type": "string",
+                    "minLength": 20,
+                    "maxLength": 256
+                  }
+                },
+                "required": [
+                  "token"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "account": {
+                      "type": "object",
+                      "properties": {
+                        "email": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "organizationName": {
+                          "nullable": true,
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "email",
+                        "name",
+                        "organizationName"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "account"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_validation_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authentication_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authorization_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_not_found_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_conflict_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_internal_server_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        "x-required-permissions": {
+          "kind": "none",
+          "note": "None (no additional RBAC permission required)",
+          "permissions": []
+        }
+      }
+    },
     "/api/client-connections/plan": {
       "post": {
         "operationId": "getClientConnectionPlan",
         "tags": [
           "Connection Setups"
         ],
-        "description": "Redeems one app's ticket for the plan `archestra connect` applies. Single use, like the setup script.\n\nAuthentication:\n\nNot required.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
+        "description": "Redeems one app's ticket for its plan. Single use, like the setup script. With `token`, the CLI grant's connect token, the setup belongs to that grant. Without it (a program from before the grant), the plan carries a legacy setup token.\n\nAuthentication:\n\nNot required.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
         "requestBody": {
           "required": true,
           "content": {
@@ -212023,7 +212769,16 @@
                     "minLength": 20,
                     "maxLength": 256
                   },
+                  "token": {
+                    "type": "string",
+                    "minLength": 20,
+                    "maxLength": 256
+                  },
                   "programVersion": {
+                    "type": "string",
+                    "pattern": "^\\d+\\.\\d+\\.\\d+$"
+                  },
+                  "appVersion": {
                     "type": "string",
                     "pattern": "^\\d+\\.\\d+\\.\\d+$"
                   }
@@ -212231,6 +212986,100 @@
                                   "file",
                                   "at",
                                   "value"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+                                  },
+                                  "say": {
+                                    "type": "string"
+                                  },
+                                  "part": {
+                                    "type": "string",
+                                    "enum": [
+                                      "tools",
+                                      "proxy",
+                                      "skills",
+                                      "plugins",
+                                      "launch"
+                                    ]
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "jsonSetProgramCommand"
+                                    ]
+                                  },
+                                  "file": {
+                                    "type": "object",
+                                    "properties": {
+                                      "base": {
+                                        "type": "string",
+                                        "enum": [
+                                          "home",
+                                          "archestraDir",
+                                          "claudeConfigDir",
+                                          "claudeConfigHome",
+                                          "codexHome"
+                                        ]
+                                      },
+                                      "rel": {
+                                        "type": "string",
+                                        "maxLength": 1024
+                                      }
+                                    },
+                                    "required": [
+                                      "base",
+                                      "rel"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "at": {
+                                    "minItems": 1,
+                                    "maxItems": 32,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "args": {
+                                    "minItems": 1,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "minLength": 1
+                                    }
+                                  },
+                                  "within": {
+                                    "type": "object",
+                                    "properties": {
+                                      "value": {
+                                        "type": "object",
+                                        "additionalProperties": {}
+                                      },
+                                      "key": {
+                                        "type": "string",
+                                        "minLength": 1
+                                      }
+                                    },
+                                    "required": [
+                                      "value",
+                                      "key"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "type",
+                                  "file",
+                                  "at",
+                                  "args"
                                 ],
                                 "additionalProperties": false
                               },
@@ -213464,7 +214313,7 @@
         "tags": [
           "Connection Setups"
         ],
-        "description": "Gives the fresh plan of a redeemed setup for the setup's token, so that `archestra` connects an app again with no approval: the same person, app and setup, with what the deployment offers now. The plan carries a new token, and the one sent stops working. A revoked setup is refused.\n\nAuthentication:\n\nNot required.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
+        "description": "Gives the fresh plan of a redeemed setup, so that `archestra` connects an app again with no approval: the same person, app and setup, with what the deployment offers now. With the CLI grant's connect token, `setupId` names the setup. With a legacy setup token, the plan carries a new legacy token and the one sent stops working. A revoked setup is refused.\n\nAuthentication:\n\nNot required.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
         "requestBody": {
           "required": true,
           "content": {
@@ -213477,11 +214326,20 @@
                     "minLength": 20,
                     "maxLength": 256
                   },
+                  "setupId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
                   "run": {
                     "type": "string",
                     "pattern": "^[a-f0-9]{32}$"
                   },
                   "programVersion": {
+                    "type": "string",
+                    "pattern": "^\\d+\\.\\d+\\.\\d+$"
+                  },
+                  "appVersion": {
                     "type": "string",
                     "pattern": "^\\d+\\.\\d+\\.\\d+$"
                   }
@@ -213689,6 +214547,100 @@
                                   "file",
                                   "at",
                                   "value"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+                                  },
+                                  "say": {
+                                    "type": "string"
+                                  },
+                                  "part": {
+                                    "type": "string",
+                                    "enum": [
+                                      "tools",
+                                      "proxy",
+                                      "skills",
+                                      "plugins",
+                                      "launch"
+                                    ]
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "jsonSetProgramCommand"
+                                    ]
+                                  },
+                                  "file": {
+                                    "type": "object",
+                                    "properties": {
+                                      "base": {
+                                        "type": "string",
+                                        "enum": [
+                                          "home",
+                                          "archestraDir",
+                                          "claudeConfigDir",
+                                          "claudeConfigHome",
+                                          "codexHome"
+                                        ]
+                                      },
+                                      "rel": {
+                                        "type": "string",
+                                        "maxLength": 1024
+                                      }
+                                    },
+                                    "required": [
+                                      "base",
+                                      "rel"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "at": {
+                                    "minItems": 1,
+                                    "maxItems": 32,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "args": {
+                                    "minItems": 1,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "minLength": 1
+                                    }
+                                  },
+                                  "within": {
+                                    "type": "object",
+                                    "properties": {
+                                      "value": {
+                                        "type": "object",
+                                        "additionalProperties": {}
+                                      },
+                                      "key": {
+                                        "type": "string",
+                                        "minLength": 1
+                                      }
+                                    },
+                                    "required": [
+                                      "value",
+                                      "key"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "type",
+                                  "file",
+                                  "at",
+                                  "args"
                                 ],
                                 "additionalProperties": false
                               },
@@ -214920,6 +215872,437 @@
         }
       }
     },
+    "/api/client-connections/setups": {
+      "post": {
+        "operationId": "prepareClientConnectionSetups",
+        "tags": [
+          "Connection Setups"
+        ],
+        "description": "Builds the setup of each app of a signed-in `archestra` on the server, with no approval: from the Connect page's choices of the run it names, else from the app's earlier setup on that computer, else from the Connect page's defaults. Each setup belongs to the CLI grant of the connect token; the program then gets its plan from `POST /api/client-connections/refresh`.\n\nAuthentication:\n\nNot required.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "token": {
+                    "type": "string",
+                    "minLength": 20,
+                    "maxLength": 256
+                  },
+                  "clients": {
+                    "minItems": 1,
+                    "maxItems": 11,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "clientId": {
+                          "type": "string",
+                          "enum": [
+                            "claude-code",
+                            "cursor",
+                            "codex",
+                            "chatgpt",
+                            "claude-desktop",
+                            "copilot-cli",
+                            "opencode",
+                            "kilo",
+                            "pi",
+                            "kimi-code",
+                            "grok-build"
+                          ]
+                        },
+                        "mode": {
+                          "type": "string",
+                          "enum": [
+                            "new",
+                            "update",
+                            "current"
+                          ]
+                        },
+                        "previousSetupId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "exclude": {
+                          "maxItems": 4,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "tools",
+                              "skills",
+                              "proxy",
+                              "plugins"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "clientId",
+                        "mode"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "platform": {
+                    "type": "string",
+                    "enum": [
+                      "macos",
+                      "linux",
+                      "windows"
+                    ]
+                  },
+                  "deviceName": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "run": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{32}$"
+                  },
+                  "programVersion": {
+                    "type": "string",
+                    "pattern": "^\\d+\\.\\d+\\.\\d+$"
+                  }
+                },
+                "required": [
+                  "token",
+                  "clients",
+                  "platform"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "setups": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "clientId": {
+                            "type": "string",
+                            "enum": [
+                              "claude-code",
+                              "cursor",
+                              "codex",
+                              "chatgpt",
+                              "claude-desktop",
+                              "copilot-cli",
+                              "opencode",
+                              "kilo",
+                              "pi",
+                              "kimi-code",
+                              "grok-build"
+                            ]
+                          },
+                          "setupId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          }
+                        },
+                        "required": [
+                          "clientId",
+                          "setupId"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "refused": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "clientId": {
+                            "type": "string",
+                            "enum": [
+                              "claude-code",
+                              "cursor",
+                              "codex",
+                              "chatgpt",
+                              "claude-desktop",
+                              "copilot-cli",
+                              "opencode",
+                              "kilo",
+                              "pi",
+                              "kimi-code",
+                              "grok-build"
+                            ]
+                          },
+                          "reason": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "clientId",
+                          "reason"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "setups",
+                    "refused"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_validation_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authentication_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authorization_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_not_found_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_conflict_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_internal_server_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        "x-required-permissions": {
+          "kind": "none",
+          "note": "None (no additional RBAC permission required)",
+          "permissions": []
+        }
+      }
+    },
     "/api/client-connections/reissue": {
       "post": {
         "operationId": "reissueClientConnectionTicket",
@@ -215301,6 +216684,11 @@
                     "minLength": 20,
                     "maxLength": 256
                   },
+                  "setupId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
                   "outcome": {
                     "type": "string",
                     "enum": [
@@ -215568,7 +216956,7 @@
         "tags": [
           "Connection Setups"
         ],
-        "description": "Revokes one setup and its skills link by the revoke token its plan carried. Revoking it again succeeds.\n\nAuthentication:\n\nNot required.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
+        "description": "Revokes a legacy setup by its cst token. With the CLI grant's connect token: `setupId` revokes that one setup and keeps the grant; without it, the whole grant and every linked setup end. Repeating revocation succeeds.\n\nAuthentication:\n\nNot required.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
         "requestBody": {
           "required": true,
           "content": {
@@ -215580,6 +216968,11 @@
                     "type": "string",
                     "minLength": 20,
                     "maxLength": 256
+                  },
+                  "setupId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                   }
                 },
                 "required": [
@@ -216128,6 +217521,9 @@
                         ],
                         "additionalProperties": false
                       }
+                    },
+                    "signIn": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -216141,7 +217537,8 @@
                     "userCode",
                     "expiresAt",
                     "kind",
-                    "clients"
+                    "clients",
+                    "signIn"
                   ],
                   "additionalProperties": false
                 }
@@ -216469,6 +217866,27 @@
                     "required": [
                       "decision",
                       "setups"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "decision": {
+                        "type": "string",
+                        "enum": [
+                          "approve"
+                        ]
+                      },
+                      "signIn": {
+                        "type": "boolean",
+                        "enum": [
+                          true
+                        ]
+                      }
+                    },
+                    "required": [
+                      "decision",
+                      "signIn"
                     ]
                   },
                   {
@@ -225935,13 +227353,14 @@
                 "at",
                 "near",
                 "custom",
+                "default",
                 "none"
               ]
             },
             "in": "query",
             "name": "status",
             "required": false,
-            "description": "Only users at or near their limit, on a custom limit, or with no limit."
+            "description": "Only users at or near their limit, on a custom limit, on the organization's default user limit (`default`), or with no limit."
           }
         ],
         "responses": {
@@ -226160,6 +227579,16 @@
                           "minimum": -9007199254740991,
                           "maximum": 9007199254740991
                         },
+                        "organizationDefaultAt": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "organizationDefaultNear": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
                         "environmentDefault": {
                           "type": "integer",
                           "minimum": -9007199254740991,
@@ -226223,6 +227652,8 @@
                         "custom",
                         "none",
                         "organizationDefault",
+                        "organizationDefaultAt",
+                        "organizationDefaultNear",
                         "environmentDefault",
                         "flaggedCustom",
                         "spent",
@@ -229139,6 +230570,312 @@
                   },
                   "required": [
                     "lines"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_validation_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authentication_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authorization_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_not_found_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_conflict_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_internal_server_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        "x-required-permissions": {
+          "kind": "none",
+          "note": "None (no additional RBAC permission required)",
+          "permissions": []
+        }
+      }
+    },
+    "/api/desktop-devices/grant": {
+      "post": {
+        "operationId": "registerDesktopDeviceWithGrant",
+        "tags": [
+          "Desktop Devices"
+        ],
+        "description": "Called by the archestra program that holds a CLI grant: registers its device with no approval, for the MCP bridge and the session uploads. Replaces an earlier device of the same user.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "token": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
+                  },
+                  "deviceName": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "platform": {
+                    "type": "string",
+                    "enum": [
+                      "macos",
+                      "linux",
+                      "windows"
+                    ]
+                  }
+                },
+                "required": [
+                  "token",
+                  "deviceName",
+                  "platform"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "deviceKey": {
+                      "type": "string"
+                    },
+                    "tunnelId": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "deviceKey",
+                    "tunnelId"
                   ],
                   "additionalProperties": false
                 }
@@ -442666,6 +444403,29 @@
                         },
                         "additionalProperties": false
                       },
+                      "vertexAiSettings": {
+                        "nullable": true,
+                        "type": "object",
+                        "properties": {
+                          "project": {
+                            "type": "string",
+                            "pattern": "^(?:[a-z][a-z0-9.-]*:)?[a-z][a-z0-9-]{4,28}[a-z0-9]$"
+                          },
+                          "location": {
+                            "type": "string",
+                            "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$"
+                          },
+                          "workloadIdentityProvider": {
+                            "type": "string",
+                            "pattern": "^(?:\\/\\/iam\\.googleapis\\.com\\/)?projects\\/[0-9]{1,20}\\/locations\\/global\\/workloadIdentityPools\\/[a-z0-9-]{4,32}\\/providers\\/[a-z0-9-]{4,32}$"
+                          },
+                          "serviceAccount": {
+                            "type": "string",
+                            "pattern": "^[a-z0-9][a-z0-9-]{0,62}@[a-z0-9][a-z0-9.-]*\\.gserviceaccount\\.com$"
+                          }
+                        },
+                        "additionalProperties": false
+                      },
                       "isSystem": {
                         "type": "boolean"
                       },
@@ -442816,6 +444576,7 @@
                       "inferenceBaseUrl",
                       "extraHeaders",
                       "azureIdentity",
+                      "vertexAiSettings",
                       "isSystem",
                       "isPrimary",
                       "createdByServiceAccountId",
@@ -443158,6 +444919,29 @@
                       }
                     }
                   },
+                  "vertexAiSettings": {
+                    "description": "Gemini on Vertex AI only, for a connection without an API key: the Google Cloud project and Vertex AI location it uses, and the workload identity pool provider (and service account to impersonate) it signs in through with Workload Identity Federation. A value left out comes from the deployment's own Vertex AI settings.",
+                    "nullable": true,
+                    "type": "object",
+                    "properties": {
+                      "project": {
+                        "type": "string",
+                        "pattern": "^(?:[a-z][a-z0-9.-]*:)?[a-z][a-z0-9-]{4,28}[a-z0-9]$"
+                      },
+                      "location": {
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$"
+                      },
+                      "workloadIdentityProvider": {
+                        "type": "string",
+                        "pattern": "^(?:\\/\\/iam\\.googleapis\\.com\\/)?projects\\/[0-9]{1,20}\\/locations\\/global\\/workloadIdentityPools\\/[a-z0-9-]{4,32}\\/providers\\/[a-z0-9-]{4,32}$"
+                      },
+                      "serviceAccount": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9][a-z0-9-]{0,62}@[a-z0-9][a-z0-9.-]*\\.gserviceaccount\\.com$"
+                      }
+                    }
+                  },
                   "shared": {
                     "default": false,
                     "description": "Omitted or false: the key is yours alone (you own it and only you use it). True: a shared key with no owner, used by whoever its initialGrants reach. A service account cannot own a key, so it must send true.",
@@ -443485,6 +445269,29 @@
                       },
                       "additionalProperties": false
                     },
+                    "vertexAiSettings": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "project": {
+                          "type": "string",
+                          "pattern": "^(?:[a-z][a-z0-9.-]*:)?[a-z][a-z0-9-]{4,28}[a-z0-9]$"
+                        },
+                        "location": {
+                          "type": "string",
+                          "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$"
+                        },
+                        "workloadIdentityProvider": {
+                          "type": "string",
+                          "pattern": "^(?:\\/\\/iam\\.googleapis\\.com\\/)?projects\\/[0-9]{1,20}\\/locations\\/global\\/workloadIdentityPools\\/[a-z0-9-]{4,32}\\/providers\\/[a-z0-9-]{4,32}$"
+                        },
+                        "serviceAccount": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9][a-z0-9-]{0,62}@[a-z0-9][a-z0-9.-]*\\.gserviceaccount\\.com$"
+                        }
+                      },
+                      "additionalProperties": false
+                    },
                     "isSystem": {
                       "type": "boolean"
                     },
@@ -443635,6 +445442,7 @@
                     "inferenceBaseUrl",
                     "extraHeaders",
                     "azureIdentity",
+                    "vertexAiSettings",
                     "isSystem",
                     "isPrimary",
                     "createdByServiceAccountId",
@@ -444051,6 +445859,29 @@
                         },
                         "additionalProperties": false
                       },
+                      "vertexAiSettings": {
+                        "nullable": true,
+                        "type": "object",
+                        "properties": {
+                          "project": {
+                            "type": "string",
+                            "pattern": "^(?:[a-z][a-z0-9.-]*:)?[a-z][a-z0-9-]{4,28}[a-z0-9]$"
+                          },
+                          "location": {
+                            "type": "string",
+                            "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$"
+                          },
+                          "workloadIdentityProvider": {
+                            "type": "string",
+                            "pattern": "^(?:\\/\\/iam\\.googleapis\\.com\\/)?projects\\/[0-9]{1,20}\\/locations\\/global\\/workloadIdentityPools\\/[a-z0-9-]{4,32}\\/providers\\/[a-z0-9-]{4,32}$"
+                          },
+                          "serviceAccount": {
+                            "type": "string",
+                            "pattern": "^[a-z0-9][a-z0-9-]{0,62}@[a-z0-9][a-z0-9.-]*\\.gserviceaccount\\.com$"
+                          }
+                        },
+                        "additionalProperties": false
+                      },
                       "isSystem": {
                         "type": "boolean"
                       },
@@ -444201,6 +446032,7 @@
                       "inferenceBaseUrl",
                       "extraHeaders",
                       "azureIdentity",
+                      "vertexAiSettings",
                       "isSystem",
                       "isPrimary",
                       "createdByServiceAccountId",
@@ -444582,6 +446414,29 @@
                       },
                       "additionalProperties": false
                     },
+                    "vertexAiSettings": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "project": {
+                          "type": "string",
+                          "pattern": "^(?:[a-z][a-z0-9.-]*:)?[a-z][a-z0-9-]{4,28}[a-z0-9]$"
+                        },
+                        "location": {
+                          "type": "string",
+                          "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$"
+                        },
+                        "workloadIdentityProvider": {
+                          "type": "string",
+                          "pattern": "^(?:\\/\\/iam\\.googleapis\\.com\\/)?projects\\/[0-9]{1,20}\\/locations\\/global\\/workloadIdentityPools\\/[a-z0-9-]{4,32}\\/providers\\/[a-z0-9-]{4,32}$"
+                        },
+                        "serviceAccount": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9][a-z0-9-]{0,62}@[a-z0-9][a-z0-9.-]*\\.gserviceaccount\\.com$"
+                        }
+                      },
+                      "additionalProperties": false
+                    },
                     "isSystem": {
                       "type": "boolean"
                     },
@@ -444732,6 +446587,7 @@
                     "inferenceBaseUrl",
                     "extraHeaders",
                     "azureIdentity",
+                    "vertexAiSettings",
                     "isSystem",
                     "isPrimary",
                     "createdByServiceAccountId",
@@ -445043,6 +446899,29 @@
                       }
                     }
                   },
+                  "vertexAiSettings": {
+                    "description": "Gemini on Vertex AI only, for a connection without an API key: the Google Cloud project and Vertex AI location it uses, and the workload identity pool provider (and service account to impersonate) it signs in through with Workload Identity Federation. A value left out comes from the deployment's own Vertex AI settings.",
+                    "nullable": true,
+                    "type": "object",
+                    "properties": {
+                      "project": {
+                        "type": "string",
+                        "pattern": "^(?:[a-z][a-z0-9.-]*:)?[a-z][a-z0-9-]{4,28}[a-z0-9]$"
+                      },
+                      "location": {
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$"
+                      },
+                      "workloadIdentityProvider": {
+                        "type": "string",
+                        "pattern": "^(?:\\/\\/iam\\.googleapis\\.com\\/)?projects\\/[0-9]{1,20}\\/locations\\/global\\/workloadIdentityPools\\/[a-z0-9-]{4,32}\\/providers\\/[a-z0-9-]{4,32}$"
+                      },
+                      "serviceAccount": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9][a-z0-9-]{0,62}@[a-z0-9][a-z0-9.-]*\\.gserviceaccount\\.com$"
+                      }
+                    }
+                  },
                   "isPrimary": {
                     "type": "boolean"
                   },
@@ -445214,6 +447093,29 @@
                       },
                       "additionalProperties": false
                     },
+                    "vertexAiSettings": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "project": {
+                          "type": "string",
+                          "pattern": "^(?:[a-z][a-z0-9.-]*:)?[a-z][a-z0-9-]{4,28}[a-z0-9]$"
+                        },
+                        "location": {
+                          "type": "string",
+                          "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$"
+                        },
+                        "workloadIdentityProvider": {
+                          "type": "string",
+                          "pattern": "^(?:\\/\\/iam\\.googleapis\\.com\\/)?projects\\/[0-9]{1,20}\\/locations\\/global\\/workloadIdentityPools\\/[a-z0-9-]{4,32}\\/providers\\/[a-z0-9-]{4,32}$"
+                        },
+                        "serviceAccount": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9][a-z0-9-]{0,62}@[a-z0-9][a-z0-9.-]*\\.gserviceaccount\\.com$"
+                        }
+                      },
+                      "additionalProperties": false
+                    },
                     "isSystem": {
                       "type": "boolean"
                     },
@@ -445364,6 +447266,7 @@
                     "inferenceBaseUrl",
                     "extraHeaders",
                     "azureIdentity",
+                    "vertexAiSettings",
                     "isSystem",
                     "isPrimary",
                     "createdByServiceAccountId",
@@ -446039,6 +447942,29 @@
                       },
                       "additionalProperties": false
                     },
+                    "vertexAiSettings": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "project": {
+                          "type": "string",
+                          "pattern": "^(?:[a-z][a-z0-9.-]*:)?[a-z][a-z0-9-]{4,28}[a-z0-9]$"
+                        },
+                        "location": {
+                          "type": "string",
+                          "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$"
+                        },
+                        "workloadIdentityProvider": {
+                          "type": "string",
+                          "pattern": "^(?:\\/\\/iam\\.googleapis\\.com\\/)?projects\\/[0-9]{1,20}\\/locations\\/global\\/workloadIdentityPools\\/[a-z0-9-]{4,32}\\/providers\\/[a-z0-9-]{4,32}$"
+                        },
+                        "serviceAccount": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9][a-z0-9-]{0,62}@[a-z0-9][a-z0-9.-]*\\.gserviceaccount\\.com$"
+                        }
+                      },
+                      "additionalProperties": false
+                    },
                     "isSystem": {
                       "type": "boolean"
                     },
@@ -446189,6 +448115,7 @@
                     "inferenceBaseUrl",
                     "extraHeaders",
                     "azureIdentity",
+                    "vertexAiSettings",
                     "isSystem",
                     "isPrimary",
                     "createdByServiceAccountId",
@@ -523491,6 +525418,9 @@
                     "keepMediaInLogs": {
                       "type": "boolean"
                     },
+                    "blockUnpricedModels": {
+                      "type": "boolean"
+                    },
                     "allowToolAutoAssignment": {
                       "type": "boolean"
                     },
@@ -524217,6 +526147,7 @@
                     "allowChatFileUploads",
                     "allowUnauthenticatedLlmProxyRequests",
                     "keepMediaInLogs",
+                    "blockUnpricedModels",
                     "allowToolAutoAssignment",
                     "embeddingModel",
                     "embeddingDimensions",
@@ -525351,6 +527282,9 @@
                     "keepMediaInLogs": {
                       "type": "boolean"
                     },
+                    "blockUnpricedModels": {
+                      "type": "boolean"
+                    },
                     "allowToolAutoAssignment": {
                       "type": "boolean"
                     },
@@ -526077,6 +528011,7 @@
                     "allowChatFileUploads",
                     "allowUnauthenticatedLlmProxyRequests",
                     "keepMediaInLogs",
+                    "blockUnpricedModels",
                     "allowToolAutoAssignment",
                     "embeddingModel",
                     "embeddingDimensions",
@@ -526803,6 +528738,10 @@
                   "keepMediaInLogs": {
                     "type": "boolean"
                   },
+                  "blockUnpricedModels": {
+                    "description": "Refuse LLM proxy requests to models with no price (the ones charged at the default estimate) with a 403, until an administrator sets the model's price.",
+                    "type": "boolean"
+                  },
                   "newAppsDisabledByDefault": {
                     "type": "boolean"
                   },
@@ -526933,6 +528872,9 @@
                       "type": "boolean"
                     },
                     "keepMediaInLogs": {
+                      "type": "boolean"
+                    },
+                    "blockUnpricedModels": {
                       "type": "boolean"
                     },
                     "allowToolAutoAssignment": {
@@ -527661,6 +529603,7 @@
                     "allowChatFileUploads",
                     "allowUnauthenticatedLlmProxyRequests",
                     "keepMediaInLogs",
+                    "blockUnpricedModels",
                     "allowToolAutoAssignment",
                     "embeddingModel",
                     "embeddingDimensions",
@@ -528127,6 +530070,9 @@
                     "keepMediaInLogs": {
                       "type": "boolean"
                     },
+                    "blockUnpricedModels": {
+                      "type": "boolean"
+                    },
                     "allowToolAutoAssignment": {
                       "type": "boolean"
                     },
@@ -528853,6 +530799,7 @@
                     "allowChatFileUploads",
                     "allowUnauthenticatedLlmProxyRequests",
                     "keepMediaInLogs",
+                    "blockUnpricedModels",
                     "allowToolAutoAssignment",
                     "embeddingModel",
                     "embeddingDimensions",
@@ -529316,6 +531263,9 @@
                     "keepMediaInLogs": {
                       "type": "boolean"
                     },
+                    "blockUnpricedModels": {
+                      "type": "boolean"
+                    },
                     "allowToolAutoAssignment": {
                       "type": "boolean"
                     },
@@ -530042,6 +531992,7 @@
                     "allowChatFileUploads",
                     "allowUnauthenticatedLlmProxyRequests",
                     "keepMediaInLogs",
+                    "blockUnpricedModels",
                     "allowToolAutoAssignment",
                     "embeddingModel",
                     "embeddingDimensions",
@@ -531989,6 +533940,9 @@
                     "keepMediaInLogs": {
                       "type": "boolean"
                     },
+                    "blockUnpricedModels": {
+                      "type": "boolean"
+                    },
                     "allowToolAutoAssignment": {
                       "type": "boolean"
                     },
@@ -532715,6 +534669,7 @@
                     "allowChatFileUploads",
                     "allowUnauthenticatedLlmProxyRequests",
                     "keepMediaInLogs",
+                    "blockUnpricedModels",
                     "allowToolAutoAssignment",
                     "embeddingModel",
                     "embeddingDimensions",
@@ -533317,6 +535272,9 @@
                     "keepMediaInLogs": {
                       "type": "boolean"
                     },
+                    "blockUnpricedModels": {
+                      "type": "boolean"
+                    },
                     "allowToolAutoAssignment": {
                       "type": "boolean"
                     },
@@ -534043,6 +536001,7 @@
                     "allowChatFileUploads",
                     "allowUnauthenticatedLlmProxyRequests",
                     "keepMediaInLogs",
+                    "blockUnpricedModels",
                     "allowToolAutoAssignment",
                     "embeddingModel",
                     "embeddingDimensions",
@@ -534715,6 +536674,9 @@
                     "keepMediaInLogs": {
                       "type": "boolean"
                     },
+                    "blockUnpricedModels": {
+                      "type": "boolean"
+                    },
                     "allowToolAutoAssignment": {
                       "type": "boolean"
                     },
@@ -535441,6 +537403,7 @@
                     "allowChatFileUploads",
                     "allowUnauthenticatedLlmProxyRequests",
                     "keepMediaInLogs",
+                    "blockUnpricedModels",
                     "allowToolAutoAssignment",
                     "embeddingModel",
                     "embeddingDimensions",
@@ -535973,6 +537936,9 @@
                     "keepMediaInLogs": {
                       "type": "boolean"
                     },
+                    "blockUnpricedModels": {
+                      "type": "boolean"
+                    },
                     "allowToolAutoAssignment": {
                       "type": "boolean"
                     },
@@ -536699,6 +538665,7 @@
                     "allowChatFileUploads",
                     "allowUnauthenticatedLlmProxyRequests",
                     "keepMediaInLogs",
+                    "blockUnpricedModels",
                     "allowToolAutoAssignment",
                     "embeddingModel",
                     "embeddingDimensions",
@@ -537199,6 +539166,9 @@
                     "keepMediaInLogs": {
                       "type": "boolean"
                     },
+                    "blockUnpricedModels": {
+                      "type": "boolean"
+                    },
                     "allowToolAutoAssignment": {
                       "type": "boolean"
                     },
@@ -537925,6 +539895,7 @@
                     "allowChatFileUploads",
                     "allowUnauthenticatedLlmProxyRequests",
                     "keepMediaInLogs",
+                    "blockUnpricedModels",
                     "allowToolAutoAssignment",
                     "embeddingModel",
                     "embeddingDimensions",
@@ -538433,6 +540404,9 @@
                     "keepMediaInLogs": {
                       "type": "boolean"
                     },
+                    "blockUnpricedModels": {
+                      "type": "boolean"
+                    },
                     "allowToolAutoAssignment": {
                       "type": "boolean"
                     },
@@ -539159,6 +541133,7 @@
                     "allowChatFileUploads",
                     "allowUnauthenticatedLlmProxyRequests",
                     "keepMediaInLogs",
+                    "blockUnpricedModels",
                     "allowToolAutoAssignment",
                     "embeddingModel",
                     "embeddingDimensions",
@@ -539604,6 +541579,9 @@
                     "keepMediaInLogs": {
                       "type": "boolean"
                     },
+                    "blockUnpricedModels": {
+                      "type": "boolean"
+                    },
                     "allowToolAutoAssignment": {
                       "type": "boolean"
                     },
@@ -540330,6 +542308,7 @@
                     "allowChatFileUploads",
                     "allowUnauthenticatedLlmProxyRequests",
                     "keepMediaInLogs",
+                    "blockUnpricedModels",
                     "allowToolAutoAssignment",
                     "embeddingModel",
                     "embeddingDimensions",
@@ -541979,6 +543958,9 @@
                     "keepMediaInLogs": {
                       "type": "boolean"
                     },
+                    "blockUnpricedModels": {
+                      "type": "boolean"
+                    },
                     "allowToolAutoAssignment": {
                       "type": "boolean"
                     },
@@ -542705,6 +544687,7 @@
                     "allowChatFileUploads",
                     "allowUnauthenticatedLlmProxyRequests",
                     "keepMediaInLogs",
+                    "blockUnpricedModels",
                     "allowToolAutoAssignment",
                     "embeddingModel",
                     "embeddingDimensions",

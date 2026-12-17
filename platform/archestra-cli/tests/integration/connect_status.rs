@@ -60,7 +60,7 @@ fn part(part: &str, state: &str, detail: Option<&str>) -> Value {
     event
 }
 
-const STARTED: &str = r#"{"event":"app","app":"claude-code","label":"Claude Code","state":"started","parts":[{"part":"tools","label":"Tools"},{"part":"proxy","label":"LLM proxy"},{"part":"skills","label":"Skills"},{"part":"plugins","label":"Plugins"},{"part":"launch","label":"Launch check"}],"signIn":true}"#;
+const STARTED: &str = r#"{"event":"app","app":"claude-code","label":"Claude Code","state":"started","parts":[{"part":"tools","label":"Tools"},{"part":"proxy","label":"LLM proxy"},{"part":"skills","label":"Skills"},{"part":"plugins","label":"Plugins"}],"signIn":true}"#;
 
 /// The app as a disconnect starts it: the run takes its setup off.
 fn started_to_leave() -> Value {
@@ -79,7 +79,6 @@ fn parts_done() -> Vec<Value> {
         ),
         ("skills", "Installed from \"acme-skills\""),
         ("plugins", "Installed from \"acme-skills\""),
-        ("launch", "Runs each time you start claude"),
     ]
     .into_iter()
     .flat_map(|(name, detail)| {
@@ -293,12 +292,10 @@ fn a_declined_approval_ends_the_events_with_nothing_changed() {
 #[test]
 fn a_part_that_fails_fails_every_part_and_the_app() {
     let world = World::new();
-    // The file of the launch check cannot be written: a folder is there.
-    let descriptor = world
-        .computer
-        .home()
-        .join(".archestra/connect/startup/claude-code.json");
-    std::fs::create_dir_all(&descriptor).expect("a folder");
+    // Claude Code's settings cannot be written: a folder is there.
+    let settings = world.computer.home().join(".claude/settings.json");
+    let _ = std::fs::remove_file(&settings);
+    std::fs::create_dir_all(&settings).expect("a folder");
     let machine = Machine::default();
     let (exit, events) = world.connect_events(world.args(yes_to("claude-code")), &machine);
     assert_eq!(exit, Exit::Failed);
@@ -315,19 +312,10 @@ fn a_part_that_fails_fails_every_part_and_the_app() {
         .collect();
     let expected: Vec<(String, String)> = [
         ("tools", "working"),
-        ("tools", "done"),
-        ("proxy", "working"),
-        ("proxy", "done"),
-        ("skills", "working"),
-        ("skills", "done"),
-        ("plugins", "working"),
-        ("plugins", "done"),
-        ("launch", "working"),
         ("tools", "failed"),
         ("proxy", "failed"),
         ("skills", "failed"),
         ("plugins", "failed"),
-        ("launch", "failed"),
     ]
     .iter()
     .map(|(part, state)| ((*part).to_owned(), (*state).to_owned()))
@@ -341,15 +329,12 @@ fn a_part_that_fails_fails_every_part_and_the_app() {
             .unwrap_or_default()
             .to_owned()
     };
-    assert_eq!(detail_of("tools"), "Not set up: Launch check did not work.");
-    assert_eq!(
-        detail_of("plugins"),
-        "Not set up: Launch check did not work."
-    );
+    assert_eq!(detail_of("proxy"), "Not set up: Tools did not work.");
+    assert_eq!(detail_of("plugins"), "Not set up: Tools did not work.");
     assert!(
-        !detail_of("launch").is_empty() && !detail_of("launch").starts_with("Not set up"),
+        !detail_of("tools").is_empty() && !detail_of("tools").starts_with("Not set up"),
         "{}",
-        detail_of("launch")
+        detail_of("tools")
     );
     let app = shaped
         .iter()
@@ -540,7 +525,7 @@ fn a_sign_in_later_records_and_reports_it() {
     assert_eq!(bodies[0]["signIn"]["state"], "needed");
     assert_eq!(bodies[1]["signIn"]["state"], "done");
     assert!(bodies[1]["signIn"]["at"].is_string());
-    assert_eq!(bodies[1]["parts"].as_array().map(Vec::len), Some(5));
+    assert_eq!(bodies[1]["parts"].as_array().map(Vec::len), Some(4));
 
     // Signed in already: the app is signed out and in again all the same.
     let (exit, events) = world.connect_events(
@@ -668,13 +653,12 @@ fn a_list_shows_the_parts_and_asks_the_app_about_its_sign_in() {
         .position(|line| line == "  Claude Code   Sign-in needed")
         .unwrap_or_else(|| panic!("{text}"));
     assert_eq!(
-        person.said[at + 1..at + 7],
+        person.said[at + 1..at + 6],
         [
             "      Tools: Added as \"prod_gateway\"",
             "      LLM proxy: Claude Code now uses the Archestra LLM proxy with a virtual key made for you",
             "      Skills: Installed from \"acme-skills\"",
             "      Plugins: Installed from \"acme-skills\"",
-            "      Launch check: Runs each time you start claude",
             "      Sign-in to the MCP gateway: Needed. To sign in: Start claude, run /mcp, pick \"prod_gateway\" and sign in.",
         ]
     );
@@ -706,7 +690,7 @@ fn a_list_shows_the_parts_and_asks_the_app_about_its_sign_in() {
     let app = &listed["apps"][0];
     assert_eq!(app["status"], "connected");
     assert_eq!(app["detail"], "Connected");
-    assert_eq!(app["parts"].as_array().map(Vec::len), Some(5));
+    assert_eq!(app["parts"].as_array().map(Vec::len), Some(4));
     assert_eq!(
         app["parts"][3],
         json!({ "part": "plugins", "label": "Plugins", "state": "done", "detail": "Installed from \"acme-skills\"" })
@@ -780,7 +764,7 @@ fn the_events_of_a_disconnect_are_the_app_its_sign_out_and_its_parts() {
     assert_eq!(exit, Exit::Done, "{events:#?}");
     let mut expected = vec![started_to_leave()];
     expected.extend(sign_in(&[("signing_out", None), ("signed_out", None)]));
-    let parts = ["tools", "proxy", "skills", "plugins", "launch"];
+    let parts = ["tools", "proxy", "skills", "plugins"];
     expected.extend(parts.iter().map(|name| part(name, "working", None)));
     expected.extend(parts.iter().map(|name| part(name, "done", None)));
     expected.push(json!({ "event": "app", "app": "claude-code", "state": "disconnected" }));
@@ -828,7 +812,7 @@ fn a_sign_out_that_fails_in_a_disconnect_still_takes_the_setup_off_and_says_why(
         ("signing_out", None),
         ("sign_out_failed", Some(reason)),
     ]));
-    let parts = ["tools", "proxy", "skills", "plugins", "launch"];
+    let parts = ["tools", "proxy", "skills", "plugins"];
     expected.extend(parts.iter().map(|name| part(name, "working", None)));
     expected.extend(parts.iter().map(|name| part(name, "done", None)));
     expected.push(json!({ "event": "app", "app": "claude-code", "state": "disconnected" }));
@@ -870,7 +854,7 @@ fn a_receipt_with_no_sign_out_disconnects_as_before() {
     let mut started = started_to_leave();
     started.as_object_mut().expect("started").remove("signIn");
     let mut expected = vec![started];
-    let parts = ["tools", "proxy", "skills", "plugins", "launch"];
+    let parts = ["tools", "proxy", "skills", "plugins"];
     expected.extend(parts.iter().map(|name| part(name, "working", None)));
     expected.extend(parts.iter().map(|name| part(name, "done", None)));
     expected.push(json!({ "event": "app", "app": "claude-code", "state": "disconnected" }));

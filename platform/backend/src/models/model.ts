@@ -23,6 +23,7 @@ import {
   or,
   sql,
 } from "drizzle-orm";
+import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { isAzureOpenAiFirstPartyModelName } from "@/clients/azure-url";
 import { sanitizeOutputLimit } from "@/clients/models-dev-client";
 import db, { schema, type Transaction, withDbTransaction } from "@/database";
@@ -699,11 +700,7 @@ class ModelModel {
               // last known value.
               supportedEndpoints: sql`COALESCE(excluded.supported_endpoints, ${schema.modelsTable.supportedEndpoints})`,
               supportedReasoningEfforts: sql`COALESCE(excluded.supported_reasoning_efforts, ${schema.modelsTable.supportedReasoningEfforts})`,
-              promptPricePerToken: sql`excluded.prompt_price_per_token`,
-              completionPricePerToken: sql`excluded.completion_price_per_token`,
-              cacheReadPricePerToken: sql`excluded.cache_read_price_per_token`,
-              cacheWritePricePerToken: sql`excluded.cache_write_price_per_token`,
-              syncedLongContextPricing: sql`excluded.synced_long_context_pricing`,
+              ...keepLastSyncedPrices(),
               embeddingDimensions: sql`COALESCE(${schema.modelsTable.embeddingDimensions}, excluded.embedding_dimensions)`,
               // Display-only provider metadata (not user-editable): prefer the
               // fresh synced value so changed Ollama defaults show up, keeping
@@ -798,11 +795,9 @@ class ModelModel {
               supportsReasoningEffort: sql`excluded.supports_reasoning_effort`,
               supportedEndpoints: sql`excluded.supported_endpoints`,
               supportedReasoningEfforts: sql`excluded.supported_reasoning_efforts`,
-              promptPricePerToken: sql`excluded.prompt_price_per_token`,
-              completionPricePerToken: sql`excluded.completion_price_per_token`,
-              cacheReadPricePerToken: sql`excluded.cache_read_price_per_token`,
-              cacheWritePricePerToken: sql`excluded.cache_write_price_per_token`,
-              syncedLongContextPricing: sql`excluded.synced_long_context_pricing`,
+              // A full refresh resets what the administrator set, not what a
+              // provider once published: see keepLastSyncedPrices.
+              ...keepLastSyncedPrices(),
               embeddingDimensions: sql`excluded.embedding_dimensions`,
               defaultParameters: sql`excluded.default_parameters`,
               customPricePerMillionInput: sql`NULL`,
@@ -2170,4 +2165,46 @@ function resolveSupportedReasoningEfforts(
 
 function jsonbOrNull(value: unknown[] | null | undefined): string | null {
   return value == null ? null : JSON.stringify(value);
+}
+
+/**
+ * The synced-price columns of a catalog upsert: a sync that has no input or
+ * output price for a model keeps the prices the row already has.
+ *
+ * A registry lookup can miss on one sync and hit on the next (a provider
+ * catalog renames an id, models.dev drops an entry, an upstream is briefly
+ * unreachable). Writing that miss as null would put the model back on the
+ * default estimate and overcharge every request until the next sync found the
+ * price again. A sync that does have prices replaces all of them, so the
+ * input, output, cache and long-context prices always come from one source.
+ */
+function keepLastSyncedPrices() {
+  const t = schema.modelsTable;
+  // Only a row with no price at all is a sync gap; any price it carries is
+  // the provider's current pricing and replaces the stored set.
+  const unpriced = sql`excluded.prompt_price_per_token IS NULL AND excluded.completion_price_per_token IS NULL AND excluded.cache_read_price_per_token IS NULL AND excluded.cache_write_price_per_token IS NULL AND excluded.synced_long_context_pricing IS NULL`;
+  const synced = (column: AnyPgColumn, excluded: string) =>
+    sql`CASE WHEN ${unpriced} THEN ${column} ELSE ${sql.raw(`excluded.${excluded}`)} END`;
+  return {
+    promptPricePerToken: synced(
+      t.promptPricePerToken,
+      "prompt_price_per_token",
+    ),
+    completionPricePerToken: synced(
+      t.completionPricePerToken,
+      "completion_price_per_token",
+    ),
+    cacheReadPricePerToken: synced(
+      t.cacheReadPricePerToken,
+      "cache_read_price_per_token",
+    ),
+    cacheWritePricePerToken: synced(
+      t.cacheWritePricePerToken,
+      "cache_write_price_per_token",
+    ),
+    syncedLongContextPricing: synced(
+      t.syncedLongContextPricing,
+      "synced_long_context_pricing",
+    ),
+  };
 }

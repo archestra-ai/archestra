@@ -1,14 +1,13 @@
 //! The hosts window, laid out as a list of System Settings: the hosts in
 //! one rounded group, a hairline between two of them. A row has the sign
-//! of its host, its name over its address, and on the right a pencil that
-//! renames it and a trash button that removes it. A host connects and
+//! of its host, its name over its address, and on the right a trash
+//! button that removes it. A host connects and
 //! disconnects from its line in the menu, not here. Under the group, where
 //! a new host comes from on the left and "Done" on the right. With no host
 //! the group says so. It draws [`HostsView`], which it reads again on the
 //! timer of the item while it is open, and after each rename or removal.
 //!
-//! A name is a label until a click on it, or on its pencil, makes it a
-//! field: Return or a click elsewhere keeps the new name, Esc puts the old
+//! A name is a label until a click on it makes it a field: Return or a click elsewhere keeps the new name, Esc puts the old
 //! one back, and the field is a label again. So the window opens with no
 //! name in an edit, and an edit always ends.
 //!
@@ -87,8 +86,8 @@ const TIP_GAP: f64 = 4.0;
 struct Open {
     shared: Arc<Shared>,
     window: Retained<NSWindow>,
-    /// What it shows now. The tag of the name, the pencil and the trash
-    /// button of a row is the place of its host in `view.hosts`.
+    /// What it shows now. The tag of the name and the trash button of a
+    /// row is the place of its host in `view.hosts`.
     view: Option<HostsView>,
     /// The name of each row, as `view.hosts`: its part and its field.
     names: Vec<(Retained<Hover>, Retained<NSTextField>)>,
@@ -125,12 +124,6 @@ define_class!(
         #[unsafe(method(done:))]
         fn done(&self, _sender: &NSButton) {
             done();
-        }
-
-        /// A click on the pencil of a row.
-        #[unsafe(method(rename:))]
-        fn rename(&self, sender: &NSButton) {
-            start_edit(sender.tag());
         }
 
         /// A click on the trash button of a row.
@@ -187,7 +180,7 @@ enum Kind {
     /// The name of a host: a backdrop and the text cursor, and a click
     /// edits it.
     Name,
-    /// A pencil or a trash button: a backdrop, and the icon darkens.
+    /// The trash button: a backdrop, and the icon darkens.
     Icon,
 }
 
@@ -618,8 +611,8 @@ fn hairline(mtm: MainThreadMarker) -> Retained<NSView> {
 }
 
 /// The row of the host at `index`: its sign, its name over its address,
-/// and the pencil and the trash button on the right. While a run is in
-/// work (`busy`) the name cannot be edited and the buttons do nothing.
+/// and the trash button on the right. While a run is in work (`busy`) the
+/// name cannot be edited and the button does nothing.
 fn host_row(
     mtm: MainThreadMarker,
     host: &HostRow,
@@ -690,7 +683,7 @@ fn host_row(
     let texts = vertical(mtm, 1.0);
     texts.addArrangedSubview(&name);
     texts.addArrangedSubview(&address);
-    // The texts give way to the buttons: a long address shortens in its
+    // The texts give way to the button: a long address shortens in its
     // middle, a long name at its end.
     for view in [&*name, &*address] {
         view.setContentCompressionResistancePriority_forOrientation(
@@ -703,21 +696,13 @@ fn host_row(
         NSLayoutConstraintOrientation::Horizontal,
     );
     row.addView_inGravity(&texts, NSStackViewGravity::Leading);
-    let rename = icon_button(
-        mtm,
-        ("pencil", sel!(rename:)),
-        (index, !busy),
-        &format!("Rename {}", host.shown),
-    );
     let remove = icon_button(
         mtm,
         ("trash", sel!(remove:)),
         (index, !busy),
         &format!("Remove {}", host.shown),
     );
-    row.addView_inGravity(&rename, NSStackViewGravity::Trailing);
     row.addView_inGravity(&remove, NSStackViewGravity::Trailing);
-    row.setCustomSpacing_afterView(0.0, &rename);
     full_width(&row, WIDTH);
     Retained::into_super(row)
 }

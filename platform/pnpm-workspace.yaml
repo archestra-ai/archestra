@@ -60,10 +60,10 @@ overrides:
   protobufjs: '>=8.6.6'
   '@protobufjs/utf8': '>=1.1.1'
   # CVE-2026-112942 (HIGH, command injection) affects >=7.0.0 <=7.3.6 and is
-  # fixed in 7.3.7. Transitive-only (vitest, @vitest/mocker and
+  # fixed in 7.3.7 (7.3.8 is the current 7.3 patch). Transitive-only (vitest, @vitest/mocker and
   # vite-tsconfig-paths resolve it), so the override is the only way to lift
   # every resolution past the vulnerable range.
-  vite: 7.3.7
+  vite: 7.3.8
   # GHSA-395f-4hp3-45gv (HIGH): quadratic-complexity DoS in shell-quote's
   # parse(), fixed in 1.9.0. GHSA-pqg4-j6r4-53mv (CVE-2026-102422, CRITICAL):
   # command injection in quote() via a line terminator after a { comment }

@@ -13,7 +13,7 @@ FROM node:24.24.0-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66f
 
 RUN apt-get update \
   && apt-get install -y --no-install-recommends apt libapt-pkg6.0 tini libpcre2-8-0 perl-base zlib1g \
-    libpam0g libpam-modules libpam-modules-bin libpam-runtime libc6 libc-bin \
+    libpam0g libpam-modules libpam-modules-bin libpam-runtime login passwd libc6 libc-bin \
     util-linux util-linux-extra bsdutils mount libblkid1 libmount1 libsmartcols1 libuuid1 \
   # CVE-2026-109518: upgrade the package manager inherited from the base image.
   && for package in apt libapt-pkg6.0; do \
@@ -32,6 +32,10 @@ RUN apt-get update \
   # Reject a repository snapshot that predates the PAM update.
   && for package in libpam0g libpam-modules libpam-modules-bin libpam-runtime; do \
     dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge 1.5.2-6+deb12u3 || exit 1; \
+  done \
+  # Reject a repository snapshot that predates the shadow (login, passwd) update.
+  && for package in login passwd; do \
+    dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge 1:4.13.1+dfsg1-0+deb12u1 || exit 1; \
   done \
   # Reject a repository snapshot that predates the zlib update.
   && dpkg --compare-versions \

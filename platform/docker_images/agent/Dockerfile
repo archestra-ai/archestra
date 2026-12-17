@@ -40,14 +40,14 @@ FROM node:24.24.0-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66f
 # refresh-os-packages.yml moves this date every week. A new value changes the
 # cache key of every RUN below, so the package installs resolve against the
 # distribution's current index instead of a cached layer's old versions.
-ARG OS_PACKAGES_REFRESHED=2026-12-06
+ARG OS_PACKAGES_REFRESHED=2026-12-17
 
-# Require fixed apt, OpenSSL, Cyrus SASL, PAM and zlib packages and refresh cached apt layers.
+# Require fixed apt, OpenSSL, Cyrus SASL, PAM, shadow and zlib packages and refresh cached apt layers.
 # CVE-2026-109518 (apt), CVE-2026-84782 (OpenSSL), CVE-2026-107161 (Cyrus SASL).
 RUN apt-get update -qq \
  && apt-get install -y --no-install-recommends \
       apt libapt-pkg6.0 build-essential ca-certificates curl ffmpeg fonts-dejavu-core git jq less \
-      libpam0g libpam-modules libpam-modules-bin libpam-runtime \
+      libpam0g libpam-modules libpam-modules-bin libpam-runtime login passwd \
       libsasl2-2 libsasl2-modules-db libssl-dev libssl3 \
       openssh-client openssl pkg-config procps python3 python3-venv ripgrep tmux zlib1g \
  && for package in apt libapt-pkg6.0; do \
@@ -61,6 +61,9 @@ RUN apt-get update -qq \
     done \
  && for package in libpam0g libpam-modules libpam-modules-bin libpam-runtime; do \
       dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge '1.5.2-6+deb12u3' || exit 1; \
+    done \
+ && for package in login passwd; do \
+      dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge '1:4.13.1+dfsg1-0+deb12u1' || exit 1; \
     done \
  && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' zlib1g)" ge '1:1.2.13.dfsg-1+deb12u1' \
  && rm -rf /var/lib/apt/lists/*

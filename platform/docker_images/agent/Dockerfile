@@ -253,12 +253,12 @@ RUN --network=none \
 
 FROM agent-base AS agent-claude-code
 USER root
-RUN pnpm --config.ignore-scripts=false add --global @anthropic-ai/claude-code@2.1.340 \
+RUN pnpm --config.ignore-scripts=false add --global @anthropic-ai/claude-code@2.1.341 \
  && CLAUDE_PACKAGE_DIR=$(pnpm list --global --json @anthropic-ai/claude-code | jq -r '.[0].dependencies["@anthropic-ai/claude-code"].path') \
  && node "$CLAUDE_PACKAGE_DIR/install.cjs" \
  && claude --version \
  && mkdir -p /home/node/.claude \
- && printf '%s\n' '{"hasCompletedOnboarding":true,"lastOnboardingVersion":"2.1.340","theme":"dark","shiftEnterKeyBindingInstalled":true,"projects":{"/home/node/workspace":{"allowedTools":[],"hasTrustDialogAccepted":true}}}' > /home/node/.claude.json \
+ && printf '%s\n' '{"hasCompletedOnboarding":true,"lastOnboardingVersion":"2.1.341","theme":"dark","shiftEnterKeyBindingInstalled":true,"projects":{"/home/node/workspace":{"allowedTools":[],"hasTrustDialogAccepted":true}}}' > /home/node/.claude.json \
  && printf '%s\n' '{"skipDangerousModePermissionPrompt":true}' > /home/node/.claude/settings.json \
  && chmod 0600 /home/node/.claude.json /home/node/.claude/settings.json \
  && chown -R 1000:1000 /home/node
@@ -447,14 +447,14 @@ ARG TARGETARCH
 ENV GROK_DISABLE_AUTOUPDATER=1
 USER root
 RUN case "$TARGETARCH" in \
-      amd64) grok_arch=x64; checksum=a54e92c8285c46c8400e00d86e891902a759c6185710653e3a04e06e492fc44e ;; \
-      arm64) grok_arch=arm64; checksum=fd2fbca68945e4aa7d192e4b7dded49dbfaa87ffff2dddbe3627e77192553906 ;; \
+      amd64) grok_arch=x64; checksum=c7f68ac2df3ba49c9720675dc07ffd28d2e0758b0e3d0ce63dd0501f61b38182 ;; \
+      arm64) grok_arch=arm64; checksum=ec6b64eb44d932753957e81a7f62383def980338cfe695e49ada52ad52499c2b ;; \
       *) echo "Unsupported architecture: $TARGETARCH" >&2; exit 1 ;; \
     esac \
  && mkdir -p /tmp/grok /opt/grok/bin \
  && cd /tmp/grok \
- && npm pack --silent "@xai-official/grok-linux-${grok_arch}@1.0.108" \
- && tar -xzf "xai-official-grok-linux-${grok_arch}-1.0.108.tgz" \
+ && npm pack --silent "@xai-official/grok-linux-${grok_arch}@1.0.110" \
+ && tar -xzf "xai-official-grok-linux-${grok_arch}-1.0.110.tgz" \
  && echo "$checksum  package/bin/grok.br" | sha256sum -c - \
  && node -e 'const fs = require("fs"), zlib = require("zlib"); fs.writeFileSync("/opt/grok/bin/grok", zlib.brotliDecompressSync(fs.readFileSync("package/bin/grok.br")));' \
  && chmod 0755 /opt/grok/bin/grok \
@@ -507,13 +507,13 @@ FROM agent-base AS agent-copilot
 USER root
 ENV COPILOT_AUTO_UPDATE=false
 RUN case "$TARGETARCH" in \
-      amd64) copilot_arch=x64; copilot_checksum=91b4a4b03c852c421de3813fadfc21a53429ccbc839842a55317f8974e143b4b1dd5fdd626cf862aa689ce6ca51b9e5604d2d0e28e874b6600800545cd4e0687 ;; \
-      arm64) copilot_arch=arm64; copilot_checksum=742e26dc773ac35d7d7706f0e3c20936b71eb52d1702b1660b73ed7a6aab1282474d1ce27bd970e4d24a92c16a4c623e8a15d0a2633f7ba00d8dc52b0cfe2549 ;; \
+      amd64) copilot_arch=x64; copilot_checksum=8d656c8a05d94cceaca9ec2cfa3ad77927669fb62b5c57b69164d53e9714f281f8167d8fe575fffa761a0126c6b9fceba2d36d3aaa75811a140603059a1258a7 ;; \
+      arm64) copilot_arch=arm64; copilot_checksum=3285be0271085ae3afa52681eee8ab1662a0caab5419ddc9fc3b617bef88881505f037f65c31e365d44de1d98fde8d882c55337392dd41aa8814ce67c5f5d1cb ;; \
       *) echo "Unsupported architecture: $TARGETARCH" >&2; exit 1 ;; \
     esac \
  && mkdir -p /opt/copilot \
  && cd /tmp \
- && mv "$(npm pack --silent @github/copilot-linux-${copilot_arch}@1.0.123)" copilot.tgz \
+ && mv "$(npm pack --silent @github/copilot-linux-${copilot_arch}@1.0.124)" copilot.tgz \
  && echo "$copilot_checksum  copilot.tgz" | sha512sum -c - \
  && tar -xzf copilot.tgz --strip-components=1 -C /opt/copilot \
  && test -s /opt/copilot/LICENSE.md \

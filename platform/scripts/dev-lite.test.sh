@@ -114,6 +114,11 @@ out="$(e2e_output)"
 check "e2e without Keycloak: both unavailable" grep -q "E2E_UNAVAILABLE=kubernetes,keycloak " <<<"$out"
 check "e2e without Keycloak: no backend-side Keycloak URL" grep -q "E2E_KEYCLOAK_BACKEND_URL=unset " <<<"$out"
 check "e2e without Keycloak: no identity-providers project" fails grep -q -- "--project=identity-providers" <<<"$out"
+# Kubernetes is what the running backend started with, not what .env names
+# now: a kubeconfig that appeared later does not turn it on there.
+echo on > "$BACKEND_KUBERNETES_FILE"
+check "e2e: Kubernetes is available when the backend started with it" grep -q "E2E_UNAVAILABLE=keycloak " <<<"$(e2e_output)"
+rm -f "$BACKEND_KUBERNETES_FILE"
 out="$(E2E_UNAVAILABLE= e2e_output)"
 check "a value set by hand wins, even an empty one" grep -q "E2E_UNAVAILABLE= " <<<"$out"
 e2e_at() { local stub_cpus="$1"; (available_cpus() { echo "$stub_cpus"; }; unset E2E_WORKERS E2E_TIMEOUT_SCALE; cmd_e2e 2>&1) || true; }
@@ -205,7 +210,11 @@ out="$(backend_start build)"
 check "in build mode it serves the build" fails grep -q "ARCHESTRA_FRONTEND_DEV_SERVER_URL" <<<"$out"
 check "and records that" grep -qx "serves built" <<<"$out"
 check "the backend listens on the app's port" grep -q "ARCHESTRA_PORT=$FRONTEND_PORT" <<<"$out"
-check "and on its own former API port, not the one of a copied .env" grep -q "ARCHESTRA_INTERNAL_API_BASE_URL=http://127.0.0.1:$BACKEND_PORT" <<<"$out"
+# A .env copied from another checkout names port 9000; this stack has its own.
+copied_env_start() { (ENV_FILE="$ARCHESTRA_DEV_LITE_STATE_DIR/copied.env"; printf 'ARCHESTRA_INTERNAL_API_BASE_URL=%s\n' "$1" > "$ENV_FILE"; BACKEND_PORT=23000; backend_start build); }
+check "and on its own former API port, not the one of a copied .env" grep -q "ARCHESTRA_INTERNAL_API_BASE_URL=http://127.0.0.1:23000" <<<"$(copied_env_start http://127.0.0.1:9000)"
+check "a host named there stays, with the stack's port" grep -q "ARCHESTRA_INTERNAL_API_BASE_URL=http://host.docker.internal:23000/api" <<<"$(copied_env_start http://host.docker.internal:9000/api)"
+check "with no URL in .env it is the loopback address" grep -q "ARCHESTRA_INTERNAL_API_BASE_URL=http://127.0.0.1:23000" <<<"$(copied_env_start "")"
 # --- several stacks on one machine (the dev VM) ---------------------------
 shared() { (on_shared_machine() { return 0; }; "$@"); }
 check "in the dev VM the dev server starts on demand" gives lazy shared outside default_frontend_mode

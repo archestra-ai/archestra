@@ -154,6 +154,9 @@ FRONTEND_MODE_FILE="$STATE_DIR/frontend-mode"
 # (it forwards to the Vite dev server) or `built` (it serves the build). A
 # backend serves one of them from start to exit.
 BACKEND_SERVES_FILE="$STATE_DIR/backend-serves"
+# "on" or "off": whether the running backend started with Kubernetes, for
+# `e2e`, which skips the specs that need it when it is off.
+BACKEND_KUBERNETES_FILE="$STATE_DIR/backend-kubernetes"
 # Whether Keycloak is part of this stack: written by `up --keycloak` once it
 # starts, removed by `down`. Readiness and `e2e` fail when a requested Keycloak
 # is not running, instead of treating it as never asked for.
@@ -264,6 +267,19 @@ database_url() {
 }
 
 # --- .env ------------------------------------------------------------------
+
+# ARCHESTRA_INTERNAL_API_BASE_URL with this stack's former API port: the
+# one of .env with its port replaced (its scheme, host and path stay), else
+# the loopback address.
+internal_api_url() {
+  local url
+  url="$(env_value ARCHESTRA_INTERNAL_API_BASE_URL)"
+  if [[ "$url" =~ ^([a-z]+://)([^/:]+|\[[^]]+\])(:[0-9]+)?(/.*)?$ ]]; then
+    printf '%s%s:%s%s' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "$BACKEND_PORT" "${BASH_REMATCH[4]}"
+  else
+    printf 'http://127.0.0.1:%s' "$BACKEND_PORT"
+  fi
+}
 
 # Writes the kubeconfig of ARCHESTRA_DEV_LITE_KUBECONFIG to .env as an
 # absolute path: the backend runs in backend/, not in platform/.
@@ -653,8 +669,9 @@ start_backend() {
   # server, at the first page request.
   # The backend also listens on the port of ARCHESTRA_INTERNAL_API_BASE_URL
   # (the API's former port): a .env copied from another checkout names 9000,
-  # which another stack may hold. Each stack gets its own.
-  local serves=built frontend_env="ARCHESTRA_PORT=$FRONTEND_PORT ARCHESTRA_DEPRECATED_API_PORT=$BACKEND_PORT ARCHESTRA_INTERNAL_API_BASE_URL=http://127.0.0.1:$BACKEND_PORT"
+  # which another stack may hold. Each stack gets its own port; a host named
+  # there (host.docker.internal, for containers) stays.
+  local serves=built frontend_env="ARCHESTRA_PORT=$FRONTEND_PORT ARCHESTRA_DEPRECATED_API_PORT=$BACKEND_PORT ARCHESTRA_INTERNAL_API_BASE_URL=$(internal_api_url)"
   if dev_server_mode "$(frontend_mode)"; then
     serves=dev
     frontend_env="$frontend_env ARCHESTRA_FRONTEND_DEV_SERVER_URL=http://127.0.0.1:$VITE_PORT"
@@ -671,6 +688,9 @@ start_backend() {
   fi
   if on_shared_machine || [ ! -f "$(env_value ARCHESTRA_ORCHESTRATOR_KUBECONFIG)" ]; then
     frontend_env="$frontend_env ARCHESTRA_ORCHESTRATOR_ENABLED=false"
+    echo off > "$BACKEND_KUBERNETES_FILE"
+  else
+    echo on > "$BACKEND_KUBERNETES_FILE"
   fi
   if [ "$(frontend_mode)" = lazy ]; then
     frontend_env="$frontend_env ARCHESTRA_FRONTEND_DEV_SERVER_START_COMMAND=$(printf '%q' "bash $(printf '%q' "$SCRIPT_DIR/dev-lite.sh") frontend start")"
@@ -1447,12 +1467,12 @@ cmd_e2e() {
   # What this stack does not run. Specs tagged @needs-kubernetes or
   # @needs-keycloak skip with that reason instead of failing (see
   # e2e-tests/dependencies.ts). A value set by hand wins, even an empty one.
-  # Kubernetes counts as available when the kubeconfig the backend was
-  # started with exists: `up` writes ARCHESTRA_DEV_LITE_KUBECONFIG, or a path
-  # that does not exist, to .env.
+  # Kubernetes counts as available when the running backend started with it
+  # (start_backend records that): a kubeconfig that appears later does not
+  # turn it on in that backend.
   if [ -z "${E2E_UNAVAILABLE+set}" ]; then
     local unavailable=()
-    [ -f "$(env_value ARCHESTRA_ORCHESTRATOR_KUBECONFIG)" ] || unavailable+=(kubernetes)
+    [ "$(cat "$BACKEND_KUBERNETES_FILE" 2>/dev/null)" = on ] || unavailable+=(kubernetes)
     keycloak_requested || unavailable+=(keycloak)
     E2E_UNAVAILABLE="$(IFS=,; printf '%s' "${unavailable[*]}")"
   fi

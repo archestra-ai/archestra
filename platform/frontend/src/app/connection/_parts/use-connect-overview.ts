@@ -7,7 +7,7 @@
 import { DEFAULT_RESOURCE_ACCESS_RELATIONS } from "@archestra/shared";
 import { programAcceptsDeploymentUrl } from "@archestra/shared/connect";
 import { defaultConnectGatewayId } from "@archestra/shared/connect-defaults";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useDefaultMcpGateway } from "@/lib/agent.query";
 import {
   useHasPermissions,
@@ -71,8 +71,6 @@ export interface ConnectOverview {
   agents: ConnectedAgent[];
   /** Asks again, for a while, whether the app signed in. */
   watchForApp: () => void;
-  /** The page is waiting for the app to sign in. */
-  watching: boolean;
   canManage: boolean;
 }
 
@@ -141,18 +139,6 @@ export function useConnectOverview(): ConnectOverview {
   const refresh = useRefreshConnectedClients();
   // The tab that approves the app's sign-in tells this one.
   useConnectedSignal(true, refresh);
-  // The wait ends with the sign-in, or by itself.
-  const [watching, setWatching] = useState(false);
-  useEffect(() => {
-    if (appSignedIn || watchUntil === 0) return setWatching(false);
-    setWatching(true);
-    const timer = window.setTimeout(
-      () => setWatching(false),
-      Math.max(0, watchUntil - Date.now()),
-    );
-    return () => window.clearTimeout(timer);
-  }, [appSignedIn, watchUntil]);
-
   const apps = useMemo(() => {
     const offered = manifest
       ? new Set(
@@ -204,7 +190,6 @@ export function useConnectOverview(): ConnectOverview {
     appSignedIn,
     agents,
     watchForApp: () => setWatchUntil(Date.now() + WATCH_FOR_MS),
-    watching,
     canManage: canManage === true,
   };
 }

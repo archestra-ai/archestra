@@ -12,7 +12,7 @@ import {
   Settings,
   SquareTerminal,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import Link from "@/components/link";
 import { Button } from "@/components/ui/button";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
@@ -28,11 +28,11 @@ import {
   contextFileName,
   offersProgramLinks,
   PROGRAM_NAME,
+  programDownload,
   programTargetOs,
 } from "../connect-program.utils";
 import { ConnectionPlatformToggle } from "../platform-select";
 import { detectPlatform } from "../platform.utils";
-import { appDownloadOf, GetAppDialog } from "./get-app-dialog";
 import { PlatformSelect } from "./platform-select";
 import { openProgramLink, TEXT_LINK, WRAPPED_COMMAND } from "./program-link";
 import type { ConnectOverview } from "./use-connect-overview";
@@ -49,32 +49,18 @@ export function AppHero({
   appName: string;
 }) {
   const { manifest, appOffered, appSignedIn, apps } = overview;
-  const [open, setOpen] = useState(false);
   // The card shows the CLI's install command in place of the download.
   const [cli, setCli] = useState(false);
-  const [target, setTarget, processorKnown] = useProgramTarget();
+  const [target, setTarget] = useProgramTarget();
   // The system of the CLI's command: the download's, until the reader picks.
   const [commandWindows, setCommandWindows] = useState<boolean | null>(null);
   const windows = commandWindows ?? programTargetOs(target) === "windows";
   const setWindows = setCommandWindows;
-  // The sign-in the reader waited for arrived: the page shows it.
-  useEffect(() => {
-    if (appSignedIn) setOpen(false);
-  }, [appSignedIn]);
-
-  const dialog = manifest && appOffered && (
-    <GetAppDialog
-      open={open}
-      onOpenChange={setOpen}
-      appName={appName}
-      manifest={manifest}
-      target={target}
-      onTargetChange={setTarget}
-      processorKnown={processorKnown}
-      watching={overview.watching}
-      onStarted={overview.watchForApp}
-    />
-  );
+  // What the page downloads for the picked system, where it offers the app.
+  const file =
+    manifest && appOffered
+      ? programDownload({ target, appTargets: manifest.appTargets })
+      : null;
 
   if (appSignedIn)
     return (
@@ -94,17 +80,25 @@ export function AppHero({
             {`It connects the agents on your computer to ${appName} by itself and keeps them up to date.`}
           </p>
         </div>
-        {dialog && (
-          <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
-            <Download />
-            Get the app for another computer
-          </Button>
+        {file && (
+          // The app for another computer, for the system beside it.
+          <div className="flex flex-wrap items-center gap-2">
+            <Button asChild variant="outline">
+              <a
+                href={file.href}
+                download={file.fileName}
+                onClick={overview.watchForApp}
+              >
+                <Download />
+                <span>Get the app for another computer</span>
+              </a>
+            </Button>
+            <PlatformSelect target={target} onTargetChange={setTarget} />
+          </div>
         )}
-        {dialog}
       </section>
     );
 
-  const file = manifest && appOffered ? appDownloadOf(manifest, target) : null;
   return (
     <section
       aria-labelledby="connect-hero-title"
@@ -146,17 +140,13 @@ export function AppHero({
                   logosOnly
                 />
               ) : (
-                // The download for the system beside it, which opens the
-                // steps.
+                // The download for the system beside it.
                 <>
                   <Button asChild>
                     <a
                       href={file.href}
                       download={file.fileName}
-                      onClick={() => {
-                        setOpen(true);
-                        overview.watchForApp();
-                      }}
+                      onClick={overview.watchForApp}
                     >
                       <Download />
                       <span>{`Get the ${PROGRAM_NAME} app`}</span>
@@ -219,7 +209,6 @@ export function AppHero({
           </InlineNotice>
         )}
       </div>
-      {dialog}
     </section>
   );
 }

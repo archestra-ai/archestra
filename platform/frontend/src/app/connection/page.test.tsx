@@ -591,7 +591,7 @@ describe("ConnectPage (no connect request)", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("opens the steps, with the link that connects this computer", async () => {
+  it("downloads with one click, and opens no dialog", () => {
     mockApp({ manifest: appManifest() });
     openConnectPage();
 
@@ -599,23 +599,7 @@ describe("ConnectPage (no connect request)", () => {
       screen.getByRole("link", { name: "Get the Archestra app" }),
     );
 
-    const dialog = await screen.findByRole("dialog", {
-      name: "Get the Archestra app",
-    });
-    expect(
-      within(dialog).getByRole("heading", { name: "Download and open it" }),
-    ).toBeVisible();
-    // The app learns this deployment from the link: its address and no more.
-    expect(
-      within(dialog).getByRole("link", { name: "Connect this computer" }),
-    ).toHaveAttribute(
-      "href",
-      `archestra://connect?url=${encodeURIComponent(window.location.origin)}`,
-    );
-    // The page now asks whether the app signed in.
-    expect(within(dialog).getByRole("status")).toHaveTextContent(
-      "Waiting for the app to sign in…",
-    );
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("lets the reader pick another system before the download", async () => {
@@ -707,6 +691,10 @@ describe("ConnectPage (no connect request)", () => {
     expect(
       screen.queryByRole("link", { name: "Get the Archestra app" }),
     ).not.toBeInTheDocument();
+    // Another computer gets the app from here, for the system beside it.
+    expect(
+      screen.getByRole("link", { name: "Get the app for another computer" }),
+    ).toHaveAttribute("href", "/api/archestra-cli/darwin-arm64/app");
     expect(screen.getByRole("heading", { name: "Your agents" })).toBeVisible();
     const rows = screen.getAllByRole("row").slice(1);
     expect(rows).toHaveLength(1);

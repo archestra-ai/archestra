@@ -1,9 +1,9 @@
 import { expect, test } from "./fixtures";
 
 // The Connect page on a deployment that serves the `archestra` app. The page
-// has one action, "Get the app": its click downloads the app for the
-// reader's system and opens two steps, where another system and the terminal
-// install are a pick away, and one link lets the app on the computer sign in.
+// has one action, "Get the app": its click downloads the app for the system
+// beside it. The CLI's one command is a switch away in the same card, and one
+// link lets an app that is on the computer already sign in.
 // Once the app holds a sign-in, the page says so without a reload and lists
 // the reader's agents.
 
@@ -79,7 +79,7 @@ test("a deployment that does not serve the app offers no download", async ({
   ).toBeVisible();
 });
 
-test("the one action downloads the app for this system and opens the steps", async ({
+test("the one action downloads the app for this system, with no dialog", async ({
   page,
   mswControl,
 }, testInfo) => {
@@ -113,32 +113,16 @@ test("the one action downloads the app for this system and opens the steps", asy
   expect(new URL((await downloaded).url()).pathname).toBe(
     "/api/archestra-cli/windows-x86_64",
   );
-
-  const dialog = page.getByRole("dialog", { name: GET_THE_APP });
-  await expect(dialog).toBeVisible();
-  await expect(dialog).toContainText("Open archestra.exe");
-  await expect(dialog.getByRole("status")).toHaveText(
-    "Waiting for the app to sign in…",
-  );
-  // The app learns this deployment from the link: its address and no more.
-  await expect(
-    dialog.getByRole("link", { name: "Connect this computer" }),
-  ).toHaveAttribute("href", CONNECT_LINK);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
 
   // Another system is a pick away: a Mac gets the app on its disk image.
-  await dialog.getByRole("combobox", { name: "Platform" }).click();
+  await page.getByRole("combobox", { name: "Platform" }).click();
   await page.getByRole("option", { name: "macOS, Apple silicon" }).click();
-  const forMac = dialog.getByRole("link", { name: "Download" });
-  await expect(forMac).toHaveAttribute(
+  await expect(get).toHaveAttribute(
     "href",
     "/api/archestra-cli/darwin-arm64/app",
   );
-  await expect(forMac).toHaveAttribute("download", "Archestra.dmg");
-  await expect(dialog).toContainText("drag Archestra to Applications");
-  await testInfo.attach("the-steps", {
-    body: await dialog.screenshot(),
-    contentType: "image/png",
-  });
+  await expect(get).toHaveAttribute("download", "Archestra.dmg");
 });
 
 test("the card picks the system, switches to the CLI install, and connects a computer that has the app", async ({
@@ -209,8 +193,6 @@ test("the page shows the app as connected once it signs in, without a reload", a
   const downloaded = page.waitForEvent("download");
   await page.getByRole("link", { name: GET_THE_APP }).click();
   await downloaded;
-  const dialog = page.getByRole("dialog", { name: GET_THE_APP });
-  await expect(dialog).toBeVisible();
 
   // The reader approves the app's sign-in in another tab; the page asks again.
   await mswControl.use({
@@ -222,7 +204,6 @@ test("the page shows the app as connected once it signs in, without a reload", a
   await expect(
     page.getByRole("heading", { name: "The Archestra app is connected" }),
   ).toBeVisible();
-  await expect(dialog).toHaveCount(0);
   await expect(page.getByRole("link", { name: GET_THE_APP })).toHaveCount(0);
   await expect(
     page.getByRole("heading", { name: "Your agents" }),

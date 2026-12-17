@@ -276,7 +276,9 @@ describe("ConnectPage (no connect request)", () => {
       ).getAllByRole("listitem"),
     ).toHaveLength(3);
     // A computer that has the app connects by a link with this address.
-    expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute(
+    expect(
+      screen.getByRole("link", { name: "Connect this computer" }),
+    ).toHaveAttribute(
       "href",
       `archestra://connect?url=${encodeURIComponent(window.location.origin)}`,
     );

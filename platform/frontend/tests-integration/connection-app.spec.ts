@@ -132,7 +132,9 @@ test("the one action downloads the app for this system, with no dialog", async (
   // same place, and the line under it brings the download back.
   const toCli = page.getByRole("button", { name: "CLI installation" });
   const switchAt = await toCli.boundingBox();
-  const signIn = page.getByRole("button", { name: "Sign in" });
+  const signIn = page.getByRole("button", {
+    name: "Connect this computer",
+  });
   await expect(signIn).toBeVisible();
   await expect(get).toHaveCount(0);
   await expect(page.getByText("Already have the app?")).toHaveCount(0);
@@ -143,7 +145,9 @@ test("the one action downloads the app for this system, with no dialog", async (
   await page.getByRole("button", { name: "Download the app again" }).click();
   await expect(get).toBeVisible();
   await expect(signIn).toHaveCount(0);
-  await expect(page.getByText("Already have the app? Sign in.")).toBeVisible();
+  await expect(
+    page.getByText("Already have the app? Connect this computer."),
+  ).toBeVisible();
   expect(await toCli.boundingBox()).toEqual(switchAt);
 });
 
@@ -161,11 +165,12 @@ test("the card switches to the CLI install, and connects a computer that has the
   const get = page.getByRole("link", { name: GET_THE_APP });
 
   // A computer that has the app signs in by a link with this address.
-  await expect(page.getByText("Already have the app? Sign in.")).toBeVisible();
-  await expect(page.getByRole("link", { name: "Sign in" })).toHaveAttribute(
-    "href",
-    CONNECT_LINK,
-  );
+  await expect(
+    page.getByText("Already have the app? Connect this computer."),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "Connect this computer" }),
+  ).toHaveAttribute("href", CONNECT_LINK);
 
   // The CLI's one command takes the download's place in the card: no dialog.
   const toCli = page.getByRole("button", { name: "CLI installation" });

@@ -3,8 +3,8 @@
 // The hero of the Connect page, for a person whose app is not signed in yet:
 // one action, the app. It offers the download, with the CLI's one command a
 // switch away in the same card, under the same headline. Once the reader
-// took the download, the same button signs the app in, and the line under
-// it brings the download back. When the app opened the page for its
+// took the download, the same button connects the computer, and the line
+// under it brings the download back. When the app opened the page for its
 // sign-in, the card asks to approve it, in the same three lines.
 
 import { Download, Info, LogIn, Settings, SquareTerminal } from "lucide-react";
@@ -135,10 +135,11 @@ export function AppHero({
                         <span>{`Get the ${PROGRAM_NAME} app`}</span>
                       </a>
                     </Button>
-                    {/* The app is on the computer now: it signs in. */}
+                    {/* The app is on the computer now: its link signs it
+                        in and connects the computer. */}
                     <Button className="w-full" onClick={signIn}>
                       <LogIn />
-                      <span>Sign in</span>
+                      <span>Connect this computer</span>
                     </Button>
                     <ConnectionPlatformToggle
                       value={windows ? "windows" : "macos"}
@@ -272,7 +273,7 @@ function AlreadyHaveApp({
             onSignIn();
           }}
         >
-          Sign in
+          Connect this computer
         </a>
       ) : (
         <a

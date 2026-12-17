@@ -171,6 +171,29 @@ async function insertRevision(
   return saved;
 }
 
+/**
+ * A revisions stamp as one write of the caller's own leaves it: the policy's
+ * own revision, or one environment's, replaced by the one just saved. A
+ * caller that writes several documents keeps its stamp current with this, so
+ * that only someone else's write refuses its next save.
+ */
+export function revisionsStampAfter(
+  stamp: string,
+  written: { environmentRef: string | null; revision: number },
+): string {
+  const [policy = "policy:0", ...stored] = stamp.split(" ").filter(Boolean);
+  if (written.environmentRef === null)
+    return [`policy:${written.revision}`, ...stored].join(" ");
+  const prefix = `${written.environmentRef}:`;
+  return [
+    policy,
+    ...[
+      ...stored.filter((level) => !level.startsWith(prefix)),
+      `${prefix}${written.revision}`,
+    ].sort(),
+  ].join(" ");
+}
+
 /** The policy's latest revision and each level's, as one comparable text. */
 export async function revisionsStamp(
   executor: Pick<Transaction, "select">,

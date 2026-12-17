@@ -734,6 +734,53 @@ delta = {}
     ).toBe(refund);
   });
 
+  test("a move stops before the rules leave the policy when an environment's copy changed after the move saved it: the policy keeps its rules, so the environment is never left without them", async () => {
+    const { launch, explore } = await setUp();
+    const { preview, move } = moves(adminId);
+    const first = modelText(await preview());
+    const levelOf = (environment: string) =>
+      guardrailsPolicyService.getLevel({ organizationId, environment });
+
+    // Someone else empties Explore's policy once the move has saved its
+    // copy there, before the move saves the policy itself.
+    const update = guardrailsPolicyService.update.bind(guardrailsPolicyService);
+    const raced = vi
+      .spyOn(guardrailsPolicyService, "update")
+      .mockImplementationOnce(async (params) => {
+        const copied = await levelOf(explore.id);
+        expect(copied.content).toContain(
+          'name = "payments_api__refund_payment"',
+        );
+        await guardrailsPolicyService.saveLevel({
+          organizationId,
+          userId: adminId,
+          environment: explore.id,
+          content: "",
+          expectedRevision: copied.revision,
+        });
+        return update(params);
+      });
+    const stopped = await move({
+      revisions: first.documents.map(({ environment, revision }) => ({
+        environment: environment?.id ?? null,
+        revision,
+      })),
+    });
+    raced.mockRestore();
+    expect(errorText(stopped)).toBe(
+      "Error: The Guardrails policy changed while the rules were being moved, so the move stopped. The environments' policies saved so far hold copies of the rules, which rule calls as before. Preview the move again to finish it.",
+    );
+    // The policy still holds the rules Explore follows now.
+    expect(await guardrailsPolicyService.get(organizationId)).toMatchObject({
+      revision: 1,
+      content: ROOT,
+    });
+    expect((await levelOf(explore.id)).content).toBe("");
+    expect((await levelOf(launch.id)).content).toContain(
+      'name = "payments_api__refund_payment"',
+    );
+  });
+
   test("a move that stops after the environments' policies were saved is finished by the next preview and move, which take the validations along then: copied into the environments, and out of the built-in environment's", async () => {
     const { launch, explore } = await setUp();
     const { preview, move } = moves(adminId);

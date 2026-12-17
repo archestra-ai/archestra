@@ -6,6 +6,7 @@ import { type AllowedCacheKey, CacheKey, cacheManager } from "@/cache-manager";
 import { enterpriseTier } from "@/enterprise-tier";
 import logger from "@/logging";
 import EnvironmentModel from "@/models/environment";
+import GuardrailsPolicyModel from "@/models/guardrails-policy";
 import InternalMcpCatalogModel, {
   catalogNameAudienceOf,
 } from "@/models/internal-mcp-catalog";
@@ -2329,6 +2330,10 @@ async function savedSteps(
     for (const step of params.steps) {
       let settled = false;
       for (let attempt = 0; attempt < SAVE_ATTEMPTS && !settled; attempt++) {
+        // Taken before the step plans: a document anyone writes between the
+        // plan and its save refuses the save, and the step plans again.
+        const stamp =
+          await GuardrailsPolicyModel.revisionsStamp(organizationId);
         const change = await step();
         if (change === null) {
           settled = true;
@@ -2341,6 +2346,7 @@ async function savedSteps(
               userId,
               content: change.content,
               expectedRevision: change.revision,
+              revisionsStamp: stamp,
             });
           else
             await guardrailsPolicyService.saveLevel({
@@ -2349,6 +2355,7 @@ async function savedSteps(
               environment: change.environment,
               content: change.content,
               expectedRevision: change.revision,
+              revisionsStamp: stamp,
             });
           saved = true;
           settled = true;

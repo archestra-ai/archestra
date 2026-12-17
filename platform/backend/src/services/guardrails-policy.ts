@@ -850,6 +850,12 @@ export const guardrailsPolicyService = {
     content: string;
     expectedRevision: number;
     validation?: { expectedVersion: string; files?: PolicyTestFile[] };
+    /**
+     * For a caller that writes several documents of the policy: the stamp it
+     * took before it planned them, kept current with its own writes. The
+     * save then refuses once anyone else wrote any document since.
+     */
+    revisionsStamp?: string;
   }) {
     requireEnabled();
     const { organizationId, userId, content } = params;
@@ -857,7 +863,9 @@ export const guardrailsPolicyService = {
       throw new ApiError(409, "Stop Git sync before editing this policy.");
     // Taken before anything is read: a write of any document of the policy
     // since then refuses this save, which was checked against the old one.
-    const stamp = await GuardrailsPolicyModel.revisionsStamp(organizationId);
+    const stamp =
+      params.revisionsStamp ??
+      (await GuardrailsPolicyModel.revisionsStamp(organizationId));
     const latest = await this.get(organizationId);
     const resolved = await resolveBoth({
       organizationId,
@@ -1006,6 +1014,8 @@ export const guardrailsPolicyService = {
     environment: string;
     content: string;
     expectedRevision: number;
+    /** As `update` takes it: the stamp of a caller that writes several documents. */
+    revisionsStamp?: string;
   }) {
     requireEnabled();
     const { organizationId, userId, content } = params;
@@ -1014,7 +1024,9 @@ export const guardrailsPolicyService = {
       throw new ApiError(409, "Stop Git sync before editing this policy.");
     // Taken before anything is read: a write of any document of the policy
     // since then refuses this save, which was checked against the old one.
-    const stamp = await GuardrailsPolicyModel.revisionsStamp(organizationId);
+    const stamp =
+      params.revisionsStamp ??
+      (await GuardrailsPolicyModel.revisionsStamp(organizationId));
     const latest = await this.getLevel({ organizationId, environment });
     const validation = await this.validateLevel(content, {
       organizationId,

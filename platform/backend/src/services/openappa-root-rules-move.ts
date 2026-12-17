@@ -6,6 +6,9 @@ import {
 } from "@archestra/shared";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import { hasAnyAgentTypeAdminPermission, userHasPermission } from "@/auth";
+import GuardrailsPolicyModel, {
+  revisionsStampAfter,
+} from "@/models/guardrails-policy";
 import InternalMcpCatalogModel from "@/models/internal-mcp-catalog";
 import OpenAppaGithubSyncModel from "@/models/openappa-github-sync";
 import OpenAppaPolicyTestsModel from "@/models/openappa-policy-tests";
@@ -212,6 +215,11 @@ export async function moveRootRules(
   if (source) return moveThroughRepository({ ...params, source });
   // Previewed with Git sync, which has stopped since.
   if (params.commit) throw new ApiError(409, STALE);
+  // Taken before the move is planned, and kept current with the move's own
+  // writes: a document anyone else writes meanwhile stops the move, also one
+  // the move has saved already, so the rules never leave the policy while an
+  // environment's copy of them has changed.
+  let stamp = await GuardrailsPolicyModel.revisionsStamp(organizationId);
   const { suite, ...plan } = await plannedMove(params);
   assertPreviewed(plan.documents, params.revisions);
   // The validations the preview showed are the ones that go along.
@@ -242,6 +250,7 @@ export async function moveRootRules(
             environment: document.environment.id,
             content: document.after,
             expectedRevision: document.revision,
+            revisionsStamp: stamp,
           })
         : await guardrailsPolicyService.update({
             organizationId,
@@ -249,7 +258,13 @@ export async function moveRootRules(
             content: document.after,
             expectedRevision: document.revision,
             validation,
+            revisionsStamp: stamp,
           });
+      stamp = revisionsStampAfter(stamp, {
+        environmentRef:
+          "environmentRef" in written ? written.environmentRef : null,
+        revision: written.revision,
+      });
       saved.push({
         ...document,
         revision: written.revision,

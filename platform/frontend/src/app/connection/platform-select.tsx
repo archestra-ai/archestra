@@ -85,6 +85,7 @@ export function ConnectionPlatformToggle({
   dataTestId,
   size = "sm",
   logosOnly = false,
+  fill = false,
 }: {
   value: ConnectPlatformOption;
   onValueChange: (value: ConnectPlatformOption) => void;
@@ -95,13 +96,21 @@ export function ConnectionPlatformToggle({
   size?: "sm" | "default";
   /** Show the logos alone; the names stay in the text for a screen reader. */
   logosOnly?: boolean;
+  /** Take the width of the box it is in, in equal parts. */
+  fill?: boolean;
 }) {
   return (
     <Tabs
       value={value}
       onValueChange={(next) => onValueChange(next as ConnectPlatformOption)}
+      className={fill ? "w-full" : undefined}
     >
-      <TabsList size={size} aria-label={ariaLabel} data-testid={dataTestId}>
+      <TabsList
+        size={size}
+        aria-label={ariaLabel}
+        data-testid={dataTestId}
+        className={fill ? "w-full" : undefined}
+      >
         {options.map((platform) => (
           <TabsTrigger key={platform} value={platform}>
             <OsLogos platform={platform} />

@@ -117,10 +117,11 @@ export function AppHero({
         {file && manifest ? (
           <div className="mt-6 max-w-3xl">
             {/* One row in both modes: the download or the command's system,
-                then the switch. The first two share a box of the wider
-                one's width, so the switch stays where it is. */}
+                then the switch. The first two share one box, which the
+                system toggle fills, so the switch stays where it is, right
+                beside them. */}
             <div className="flex min-h-9 flex-wrap items-center gap-2">
-              <OneOf shown={cli ? 1 : 0} className="justify-items-start">
+              <OneOf shown={cli ? 1 : 0}>
                 {/* The download for this computer's system. */}
                 <Button asChild>
                   <a
@@ -140,6 +141,7 @@ export function AppHero({
                   ariaLabel="System of the command"
                   size="default"
                   logosOnly
+                  fill
                 />
               </OneOf>
               {/* One button that names the other way. Both names share a

@@ -511,6 +511,9 @@ fn a_double_click_hands_the_run_of_its_download_to_the_tray_icon() {
             run: Some(RUN.to_owned()),
         })
     );
+    // The downloaded app goes to the Trash after its record was read: the
+    // record is with the app.
+    assert_eq!(*tray.download_steps.borrow(), ["record", "trash"]);
 
     // A tray icon that starts and takes no link: the connect runs in the
     // window, which then waits for Enter.
@@ -530,4 +533,7 @@ fn a_double_click_hands_the_run_of_its_download_to_the_tray_icon() {
         person.questions.last().map(String::as_str),
         Some(archestra_cli::links::commands::PRESS_ENTER)
     );
+    // The tray icon started: the downloaded app goes to the Trash, after
+    // the connect that read its record again.
+    assert_eq!(*deaf.download_steps.borrow(), ["record", "record", "trash"]);
 }

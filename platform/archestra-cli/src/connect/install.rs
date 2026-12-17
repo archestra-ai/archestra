@@ -53,11 +53,51 @@ impl Installed {
     }
 }
 
+/// Which program in `~/.archestra/bin` gives way to the one that installs
+/// itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Replaces {
+    /// An older version, and another build of the same version. A newer
+    /// version stays: a run from another folder does not take the program
+    /// back.
+    Older,
+    /// Any other program, a newer version too: the downloaded app that a
+    /// person opened on macOS, which is an installer. The person got this
+    /// download to have it: the tray icon and the app of this user are of
+    /// this program from then on, not of the one before.
+    Any,
+}
+
 /// Puts the program that runs now into `~/.archestra/bin`, unless the
-/// program there is the same build or a newer version.
-pub fn install(home: &Path) -> io::Result<Installed> {
+/// program there is the same build or a newer version. `by_double_click`: a
+/// person opened this program from the desktop. The downloaded app of macOS
+/// then replaces a newer version too ([`Replaces::Any`]).
+pub fn install(home: &Path, by_double_click: bool) -> io::Result<Installed> {
     let current = std::env::current_exe()?;
-    install_from(home, &program_to_install(current), PROGRAM_VERSION)
+    let replaces = if by_double_click && is_of_an_app(&current) {
+        Replaces::Any
+    } else {
+        Replaces::Older
+    };
+    install_from(
+        home,
+        &program_to_install(current),
+        PROGRAM_VERSION,
+        replaces,
+    )
+}
+
+/// `current` is the program of an app of macOS (`Archestra.app`).
+fn is_of_an_app(current: &Path) -> bool {
+    #[cfg(any(target_os = "macos", test))]
+    {
+        crate::tray::launcher::app_of_program(current).is_some()
+    }
+    #[cfg(not(any(target_os = "macos", test)))]
+    {
+        let _ = current;
+        false
+    }
 }
 
 /// The file that puts the program that runs into `~/.archestra/bin`: the
@@ -80,8 +120,14 @@ fn program_to_install(current: PathBuf) -> PathBuf {
     current
 }
 
-/// As [`install`], with the program file and its version given.
-pub fn install_from(home: &Path, current: &Path, own_version: &str) -> io::Result<Installed> {
+/// As [`install`], with the program file, its version and the programs it
+/// replaces given.
+pub fn install_from(
+    home: &Path,
+    current: &Path,
+    own_version: &str,
+    replaces: Replaces,
+) -> io::Result<Installed> {
     let target = layout::program_path(home);
     if same_file(current, &target) || in_the_app_of_this_user(home, current) {
         return Ok(Installed::InPlace);
@@ -90,19 +136,8 @@ pub fn install_from(home: &Path, current: &Path, own_version: &str) -> io::Resul
     // one in place at the copy (an automatic update waits).
     let _lock = update::UpdateLock::for_install(home, std::time::Duration::from_secs(60))
         .map_err(io::Error::other)?;
-    if target.is_file() {
-        // A program from before `--version` gives none: it is older. One
-        // that does not answer in time may be newer: it stays.
-        let installed = probe_version(&target);
-        let own = update::version_core(own_version);
-        // The same version with other bytes is another build of it: the
-        // one the person runs now wins, or the installed program could
-        // lack what this one registers it for (links, for one).
-        let same_build = matches!(installed, Probe::Named(theirs) if Some(theirs) == own)
-            && same_bytes(current, &target);
-        if keeps_installed(installed, own) || same_build {
-            return Ok(Installed::Kept);
-        }
+    if target.is_file() && stays(current, &target, own_version, replaces) {
+        return Ok(Installed::Kept);
     }
     if runs_in_the_background(home) {
         // `archestra install` puts the program there and starts `archestra`
@@ -141,6 +176,28 @@ pub fn install_from(home: &Path, current: &Path, own_version: &str) -> io::Resul
         to: target,
         on_path_now,
     })
+}
+
+/// The installed program at `target` stays, and `current` does not take
+/// its place.
+fn stays(current: &Path, target: &Path, own_version: &str, replaces: Replaces) -> bool {
+    match replaces {
+        // The versions do not count: only the same bytes are the same
+        // program, and there is nothing to replace then.
+        Replaces::Any => same_bytes(current, target),
+        Replaces::Older => {
+            // A program from before `--version` gives none: it is older. One
+            // that does not answer in time may be newer: it stays.
+            let installed = probe_version(target);
+            let own = update::version_core(own_version);
+            // The same version with other bytes is another build of it: the
+            // one the person runs now wins, or the installed program could
+            // lack what this one registers it for (links, for one).
+            let same_build = matches!(installed, Probe::Named(theirs) if Some(theirs) == own)
+                && same_bytes(current, target);
+            keeps_installed(installed, own) || same_build
+        }
+    }
 }
 
 /// `current` is the program of `~/Applications/Archestra.app` on macOS: a
@@ -534,7 +591,8 @@ mod tests {
         let target = layout::program_path(&home);
 
         // No program yet: it is copied.
-        let installed = install_from(&home, &downloaded, "0.2.0").expect("install");
+        let installed =
+            install_from(&home, &downloaded, "0.2.0", Replaces::Older).expect("install");
         assert!(matches!(installed, Installed::Copied { ref to, .. } if *to == target));
         let line = installed.line(true).expect("line");
         assert!(line.starts_with("Installed archestra in "), "{line}");
@@ -545,7 +603,7 @@ mod tests {
 
         // The same build is there: it stays, and so does a newer version.
         assert_eq!(
-            install_from(&home, &downloaded, "0.2.0").expect("again"),
+            install_from(&home, &downloaded, "0.2.0", Replaces::Older).expect("again"),
             Installed::Kept
         );
         program(
@@ -554,7 +612,7 @@ mod tests {
             "#!/bin/sh\necho 'archestra 0.3.1'\n",
         );
         assert_eq!(
-            install_from(&home, &downloaded, "0.2.0").expect("newer"),
+            install_from(&home, &downloaded, "0.2.0", Replaces::Older).expect("newer"),
             Installed::Kept
         );
         assert_eq!(settled_version(&target), Some((0, 3, 1)));
@@ -566,7 +624,7 @@ mod tests {
             "#!/bin/sh\nexit 2\n",
         );
         assert!(matches!(
-            install_from(&home, &downloaded, "0.2.0").expect("older"),
+            install_from(&home, &downloaded, "0.2.0", Replaces::Older).expect("older"),
             Installed::Copied { .. }
         ));
         assert_eq!(settled_version(&target), Some((0, 2, 0)));
@@ -579,18 +637,18 @@ mod tests {
             "#!/bin/sh\n# an earlier build\necho 'archestra 0.2.0'\n",
         );
         assert!(matches!(
-            install_from(&home, &downloaded, "0.2.0").expect("another build"),
+            install_from(&home, &downloaded, "0.2.0", Replaces::Older).expect("another build"),
             Installed::Copied { .. }
         ));
         assert!(same_bytes(&downloaded, &target));
         assert_eq!(
-            install_from(&home, &downloaded, "0.2.0").expect("the same build"),
+            install_from(&home, &downloaded, "0.2.0", Replaces::Older).expect("the same build"),
             Installed::Kept
         );
 
         // From its own place it changes nothing.
         assert_eq!(
-            install_from(&home, &target, "0.2.0").expect("in place"),
+            install_from(&home, &target, "0.2.0", Replaces::Older).expect("in place"),
             Installed::InPlace
         );
 
@@ -605,7 +663,7 @@ mod tests {
             "#!/bin/sh\n# signed here\necho 'archestra 0.2.0'\n",
         );
         assert_eq!(
-            install_from(&home, &in_app, "0.2.0").expect("from the app"),
+            install_from(&home, &in_app, "0.2.0", Replaces::Older).expect("from the app"),
             Installed::InPlace
         );
         assert!(same_bytes(&downloaded, &target));
@@ -641,8 +699,13 @@ mod tests {
             "#!/bin/sh\n# as served\necho 'archestra 0.2.0'\n",
         );
         assert_eq!(program_to_install(executable.clone()), served);
-        let installed =
-            install_from(&home, &program_to_install(executable), "0.2.0").expect("install");
+        let installed = install_from(
+            &home,
+            &program_to_install(executable),
+            "0.2.0",
+            Replaces::Older,
+        )
+        .expect("install");
         assert!(matches!(installed, Installed::Copied { .. }));
         assert!(same_bytes(&served, &layout::program_path(&home)));
 
@@ -653,5 +716,86 @@ mod tests {
             "#!/bin/sh\necho 'archestra 0.2.0'\n",
         );
         assert_eq!(program_to_install(bare.clone()), bare);
+    }
+
+    /// The downloaded app that a person opened on macOS replaces whatever
+    /// is installed, a newer version too: the person got this download to
+    /// have it. The versions do not count, only the bytes: the same bytes
+    /// are the program that is there already.
+    #[cfg(unix)]
+    #[test]
+    fn an_opened_download_replaces_a_newer_program_and_another_build() {
+        let dir = tempfile::tempdir().expect("dir");
+        let home = dir.path().join("home");
+        let bin = layout::bin_dir(&home);
+        std::fs::create_dir_all(&bin).expect("bin");
+        let app = dir.path().join("Applications/Archestra.app");
+        let macos = app.join("Contents/MacOS");
+        let helpers = app.join("Contents/Helpers");
+        std::fs::create_dir_all(&macos).expect("MacOS");
+        std::fs::create_dir_all(&helpers).expect("Helpers");
+        let executable = program(
+            &macos,
+            "archestra",
+            "#!/bin/sh\n# signed with the app\necho 'archestra 0.2.0'\n",
+        );
+        let served = program(
+            &helpers,
+            "archestra",
+            "#!/bin/sh\n# as served\necho 'archestra 0.2.0'\n",
+        );
+        // Only the program of an app replaces any program when a person
+        // opened it: the double-click on Windows keeps its rule.
+        assert!(is_of_an_app(&executable));
+        assert!(!is_of_an_app(&served));
+        assert!(!is_of_an_app(&dir.path().join("archestra")));
+        let download = program_to_install(executable);
+        assert_eq!(download, served);
+        let target = layout::program_path(&home);
+
+        // A newer version is installed. A run from a terminal leaves it.
+        program(&bin, "archestra", "#!/bin/sh\necho 'archestra 0.3.1'\n");
+        assert_eq!(
+            install_from(&home, &download, "0.2.0", Replaces::Older).expect("from a terminal"),
+            Installed::Kept
+        );
+        assert_eq!(program_version(&target), Some((0, 3, 1)));
+        // The download that a person opened takes its place.
+        let installed =
+            install_from(&home, &download, "0.2.0", Replaces::Any).expect("over a newer one");
+        assert!(matches!(installed, Installed::Copied { ref to, .. } if *to == target));
+        assert!(same_bytes(&download, &target));
+
+        // Another build of the same version is replaced too.
+        program(
+            &bin,
+            "archestra",
+            "#!/bin/sh\n# an earlier build\necho 'archestra 0.2.0'\n",
+        );
+        assert!(matches!(
+            install_from(&home, &download, "0.2.0", Replaces::Any).expect("over another build"),
+            Installed::Copied { .. }
+        ));
+        assert!(same_bytes(&download, &target));
+
+        // The same bytes are there now: nothing to replace, also for an
+        // installed program that says another version than this one names.
+        assert_eq!(
+            install_from(&home, &download, "0.1.0", Replaces::Any).expect("the same program"),
+            Installed::Kept
+        );
+        // The app of this user is in place, whatever is asked.
+        let in_app = home.join("Applications/Archestra.app/Contents/MacOS");
+        std::fs::create_dir_all(&in_app).expect("the app");
+        let in_app = program(
+            &in_app,
+            "archestra",
+            "#!/bin/sh\n# signed here\necho 'archestra 0.2.0'\n",
+        );
+        assert_eq!(
+            install_from(&home, &in_app, "0.2.0", Replaces::Any).expect("from the app"),
+            Installed::InPlace
+        );
+        assert!(same_bytes(&download, &target));
     }
 }

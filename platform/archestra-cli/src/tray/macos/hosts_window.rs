@@ -177,7 +177,11 @@ fn render(mtm: MainThreadMarker, shown: bool) {
             open.actions = actions;
         }
     });
-    let size = content.fittingSize();
+    let mut size = content.fittingSize();
+    // Never narrower than a row with the margin on each side: the fitting
+    // size alone can leave out the margin on the right, and "Close" then
+    // touches the edge of the window.
+    size.width = size.width.max(WIDTH + 2.0 * MARGIN);
     window.setContentView(Some(&content));
     let before = window.frame();
     let mut frame = window.frameRectForContentRect(NSRect::new(NSPoint::new(0.0, 0.0), size));

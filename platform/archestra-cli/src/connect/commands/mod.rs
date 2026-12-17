@@ -185,7 +185,10 @@ pub trait System {
     /// Opens a page in the browser. `false`: it could not.
     fn open_url(&self, url: &str) -> bool;
     /// Puts this program into `~/.archestra/bin` ([`super::install`]).
-    fn install_program(&self, home: &Path) -> io::Result<Installed>;
+    /// `by_double_click`: a person opened it from the desktop. The
+    /// downloaded app of macOS then replaces whatever program is there, a
+    /// newer version too.
+    fn install_program(&self, home: &Path, by_double_click: bool) -> io::Result<Installed>;
     /// Gets the program the deployment serves, installs it, and runs it
     /// with the arguments of this run. The exit code of that run, or why it
     /// could not be done. The newer program hears the person's cancel
@@ -244,6 +247,14 @@ pub trait System {
     /// program in `~/.archestra/bin`: a copy keeps the record of the file
     /// it was copied from.
     fn download_record(&self, home: &Path) -> Vec<String>;
+    /// After a setup by double-click started the tray icon. On macOS the
+    /// downloaded app that runs goes to the Trash when the person put it
+    /// among the apps (`/Applications`): the tray icon runs from the app of
+    /// this user in `~/Applications`, and the list of the apps would show
+    /// Archestra twice. A download that is elsewhere stays, and so does
+    /// every download on the other systems. A failure is a line in the log:
+    /// the computer is set up either way.
+    fn trash_download(&self, home: &Path);
 }
 
 /// A run that ends early, with a line for the person.

@@ -136,4 +136,47 @@ describe("fetchVllmModels", () => {
     const models = await fetchVllmModels("k");
     expect(models[0].capabilities).toBeUndefined();
   });
+
+  test("marks models Fireworks lists as embedding models", async () => {
+    fetchSpy.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          data: [
+            {
+              id: "accounts/fireworks/models/qwen3-embedding-8b",
+              kind: "EMBEDDING_MODEL",
+              // Fireworks reports embedding models as chat-capable too.
+              supports_chat: true,
+            },
+            {
+              id: "accounts/fireworks/models/nomic-embed-text-v1p5",
+              kind: "EMBEDDING_MODEL",
+            },
+            {
+              id: "accounts/fireworks/models/bge-small-en-v1p5",
+              kind: "EMBEDDING_MODEL",
+            },
+            {
+              id: "accounts/fireworks/models/qwen3-embedding-chat-lookalike",
+              kind: "HF_BASE_MODEL",
+              supports_chat: true,
+            },
+          ],
+        }),
+        { status: 200 },
+      ),
+    );
+    const models = await fetchVllmModels("k");
+    expect(models.map((model) => model.capabilities)).toEqual([
+      {
+        embeddingDimensions: 1024,
+        inputModalities: ["text"],
+        outputModalities: [],
+        supportsToolCalling: false,
+      },
+      expect.objectContaining({ embeddingDimensions: 768 }),
+      expect.objectContaining({ embeddingDimensions: 384 }),
+      undefined,
+    ]);
+  });
 });

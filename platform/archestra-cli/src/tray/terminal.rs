@@ -11,7 +11,8 @@
 //!   with `-NoExit`: the window stays when the client ends, so that what it
 //!   printed last can be read. Windows 11 shows it in the terminal app that
 //!   the person chose as the default one.
-//! - macOS: Terminal opens a script that starts the shell of the person.
+//! - macOS: Terminal opens a script, in the folder of the tray icon, that
+//!   starts the shell of the person.
 //! - Linux: the terminal that `TERMINAL` names, else the first known one on
 //!   `PATH` ([`TERMINALS`]), starts the shell of the person.
 //!
@@ -119,11 +120,17 @@ fn powershell_words(command: &str) -> String {
 fn open_on_this_system(command: &OsStr, folder: &Path) -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
 
-    // Terminal runs a script that it is asked to open, in a new window.
+    // Terminal runs a script that it is asked to open, in a new window. The
+    // script is in the folder of the tray icon, in the home folder (the one
+    // the client starts in): no other account can put a file of its own, or
+    // a link, at its name, as it could in a temporary folder that every
+    // account shares.
     let name = Path::new(command)
         .file_name()
         .map_or_else(|| "client".into(), |name| name.to_string_lossy());
-    let script = std::env::temp_dir().join(format!("archestra-open-{name}.command"));
+    let scripts = crate::layout::tray_dir(folder);
+    std::fs::create_dir_all(&scripts)?;
+    let script = scripts.join(format!("open-{name}.command"));
     let (shell, words) = crate::user_path::terminal_shell();
     std::fs::write(&script, shell_script(&shell, words, command, folder))?;
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700))?;

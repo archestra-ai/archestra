@@ -1025,13 +1025,14 @@ async function deletedPreview(
     folder,
     prefixes: [server.prefix],
   });
-  const scope = await deletionScope({ ...change, holds });
-  if (scope.names.length === 0) return [];
+  const scope = await deletionScope({ ...change, holds, source });
+  if (scope.names.length === 0 && !scope.environment) return [];
   const planned = await plannedRepositoryDeletionChange({
     ...change,
     ...scope,
     path,
     folder,
+    source,
   });
   if (planned.unfollowable || planned.files.length === 0) return [];
   const [before, listings] = await Promise.all([
@@ -3456,13 +3457,19 @@ type Deletion = { actor: { name: string | null; email: string }; at: Date };
  * alone.
  */
 async function deletionScope(
-  params: DeletionChange & { holds: Held },
+  params: DeletionChange & {
+    holds: Held;
+    /** Git sync's settings while it syncs: the server's own environment's folder is looked at too. */
+    source?: SyncRow | null;
+  },
 ): Promise<{
   names: string[];
   label: string;
   /** What a deletion comments them out under; null for a restore. */
   note: string | null;
   inForce: boolean;
+  /** Its rules in its own environment's folder; null where it has none there. */
+  environment: FolderOfDeleted | null;
 }> {
   const { organizationId, server, holds } = params;
   const named = {
@@ -3477,7 +3484,11 @@ async function deletionScope(
     ? deletionNote({ ...named, ...params.deletion })
     : null;
   const inForce = holds(server.prefix);
-  if (params.kind === "restore") return { names: [], label, note, inForce };
+  if (params.kind === "restore")
+    return { names: [], label, note, inForce, environment: null };
+  const environment = params.source
+    ? await folderOfDeleted({ organizationId, source: params.source, server })
+    : null;
   const sole = !(await anotherServerCarries({
     organizationId,
     prefix: server.prefix,
@@ -3492,7 +3503,13 @@ async function deletionScope(
         holds.rules(namespace),
     )
     .map(([namespace]) => namespace);
-  return { names: [...new Set([...own, ...bindings])], label, note, inForce };
+  return {
+    names: [...new Set([...own, ...bindings])],
+    label,
+    note,
+    inForce,
+    environment,
+  };
 }
 
 async function assertDeletionChange(params: DeletionChange): Promise<void> {
@@ -3524,10 +3541,15 @@ async function assertDeletionChange(params: DeletionChange): Promise<void> {
     folder,
     prefixes: [server.prefix],
   }).catch(unread);
-  const scope = await deletionScope({ ...params, holds });
+  const scope = await deletionScope({ ...params, holds, source: syncing });
   // Rules in force for its names already are the ones the restored server
   // shares; a deletion with no name of its own takes nothing along.
-  if (kind === "restore" ? scope.inForce : scope.names.length === 0) return;
+  if (
+    kind === "restore"
+      ? scope.inForce
+      : scope.names.length === 0 && !scope.environment
+  )
+    return;
   if (settingUp || !path) {
     const { content } = await guardrailsPolicyService.get(organizationId);
     if (deletionChangedText({ ...params, ...scope, content }) !== content)
@@ -3542,6 +3564,7 @@ async function assertDeletionChange(params: DeletionChange): Promise<void> {
     ...scope,
     path,
     folder,
+    source: syncing,
   }).catch(unread);
   if (planned.files.length === 0 && !planned.unfollowable) return;
   if (!syncing.githubAppConfigId || syncing.gitlabTokenId)
@@ -3593,8 +3616,12 @@ async function changeServerGuardrails(
       folder: serverRulesFolderOf(source),
       prefixes: [server.prefix],
     });
-    const scope = await deletionScope({ ...params, holds });
-    if (kind === "restore" ? scope.inForce : scope.names.length === 0)
+    const scope = await deletionScope({ ...params, holds, source: syncing });
+    if (
+      kind === "restore"
+        ? scope.inForce
+        : scope.names.length === 0 && !scope.environment
+    )
       return null;
     return await changeThroughRepository({
       ...params,
@@ -3623,7 +3650,55 @@ type ScopedDeletionChange = DeletionChange & {
   names: readonly string[];
   label: string;
   note: string | null;
+  /** Its rules in its own environment's folder, under Git sync. */
+  environment?: FolderOfDeleted | null;
 };
+
+/** A deleted server's own environment's folder, and its tool prefix there. */
+type FolderOfDeleted = { key: string; prefix: string; folder: string };
+
+/**
+ * A deleted server's rules in its own environment's folder, under Git sync:
+ * the folder, from the policy file's, and the server's tool prefix, while no
+ * other server in that environment carries the prefix. Null for the built-in
+ * environment, whose policy is the root, and for an environment with no
+ * folder at the commit Git sync accepted.
+ */
+async function folderOfDeleted(params: {
+  organizationId: string;
+  source: SyncRow;
+  server: Server & { catalogId: string };
+}): Promise<FolderOfDeleted | null> {
+  const { organizationId, source, server } = params;
+  const key = environmentKey(server.environmentId);
+  const { repo, path, sourceCommit } = source;
+  if (key === DEFAULT_ENVIRONMENT_KEY || !repo || !path || !sourceCommit)
+    return null;
+  const carried =
+    (
+      await catalogToolPrefixes(organizationId, {
+        targets: [server.prefix],
+        catalogIds: [],
+      })
+    ).byPrefix.get(server.prefix) ?? [];
+  for (const catalogId of carried) {
+    if (catalogId === server.catalogId) continue;
+    const other = await InternalMcpCatalogModel.findById(catalogId, {
+      expandSecrets: false,
+    });
+    if (other && environmentKey(other.environmentId) === key) return null;
+  }
+  const listings = await openappaRepositoryIncludes.environmentFolders({
+    source: { ...source, repo, path },
+    commit: sourceCommit,
+  });
+  const folder = placedEnvironmentFolders({
+    listings,
+    organizationId,
+    wanted: [{ key, name: key }],
+  }).get(key)?.from;
+  return folder ? { key, prefix: server.prefix, folder } : null;
+}
 
 /**
  * The policy's own levels with the server's guardrails deleted, or back
@@ -3724,14 +3799,25 @@ async function changeThroughRepository(
   const by = `${requester?.name || "a user"}${requester?.email ? ` (${requester.email})` : ""}`;
   const body = [
     kind === "delete"
-      ? `${params.label} was deleted in ${appName}. This deletes its Guardrails, written under ${params.names.map((written) => `\`${written}\``).join(", ")}, from every policy file that names them${filePart}.`
+      ? `${params.label} was deleted in ${appName}. This deletes its Guardrails${params.names.length > 0 ? `, written under ${params.names.map((written) => `\`${written}\``).join(", ")}, from every policy file that names them${filePart}` : ""}${params.environment ? `${params.names.length > 0 ? ", and" : ""} from its environment's folder \`${params.environment.folder}\`` : ""}.`
       : `${server.name} was restored in ${appName}. This uncomments the Guardrails that its deletion commented out${filePart}.`,
     "",
     `Requested in ${appName} by ${by}, who ${kind === "delete" ? "deleted" : "restored"} the server. The ${POLICY_CHECK_NAME} check confirms this pull request changes nothing else; ${appName} merges it once its checks pass, and Git sync applies it right after.`,
   ].join("\n");
   const change: GuardrailsDeletion =
     kind === "delete"
-      ? { kind: "remove", names: [...params.names] }
+      ? {
+          kind: "remove",
+          names: [...params.names],
+          ...(params.environment
+            ? {
+                environment: {
+                  key: params.environment.key,
+                  prefix: params.environment.prefix,
+                },
+              }
+            : {}),
+        }
       : {
           kind: "restore",
           prefix: server.prefix,
@@ -3813,7 +3899,12 @@ async function changeThroughRepository(
  * restore: the deletion it takes back.
  */
 async function plannedRepositoryDeletionChange(
-  params: ScopedDeletionChange & { path: string; folder: string },
+  params: ScopedDeletionChange & {
+    path: string;
+    folder: string;
+    /** Git sync's settings, for the check of what the environment's folder is left with. */
+    source?: SyncRow | null;
+  },
 ) {
   const { organizationId, folder, kind, names, label } = params;
   const { rootName, root, included } = await acceptedPolicy(params);
@@ -3876,6 +3967,27 @@ async function plannedRepositoryDeletionChange(
         files.push({ path: file, content: after });
       }
     }
+  // In its own environment's folder: its file there goes whole, and the
+  // environment's policy loses the rules under its names.
+  const inFolder: Array<{ path: string; content: string | null }> = [];
+  if (kind === "delete" && params.environment) {
+    const { folder: own, prefix } = params.environment;
+    const levelPath = `${own}/${ENVIRONMENT_POLICY_FILE}`;
+    const filePath = `${own}/${serverRulesPath(folder, prefix)}`;
+    const held = await openappaRepositoryIncludes.readAccepted({
+      organizationId,
+      paths: [levelPath, filePath],
+    });
+    if (held.has(filePath)) inFolder.push({ path: filePath, content: null });
+    const level = held.get(levelPath);
+    if (level !== undefined) {
+      const after = withoutServerGuardrails({ root, level, prefix });
+      if (after === null) unfollowable = true;
+      else if (after !== level)
+        inFolder.push({ path: levelPath, content: after });
+    }
+    files.push(...inFolder);
+  }
   const planned = { rootName, before: root, root: rootAfter, files, deleted };
   if (files.length === 0 || unfollowable)
     return { ...planned, errors: [] as string[], unfollowable };
@@ -3895,9 +4007,27 @@ async function plannedRepositoryDeletionChange(
       ),
     ),
   });
+  // What the pull after its merge would refuse of the folder's files.
+  const written =
+    inFolder.length > 0 && params.source?.repo && params.source.sourceCommit
+      ? await checkWrittenPolicy({
+          organizationId,
+          source: {
+            ...params.source,
+            repo: params.source.repo,
+            path: params.path,
+          },
+          commit: params.source.sourceCommit,
+          files: new Map(files.map((file) => [file.path, file.content])),
+        })
+      : null;
   return {
     ...planned,
-    errors: [...shape, ...validation.errors],
+    errors: [
+      ...shape,
+      ...validation.errors,
+      ...(written && !written.valid ? written.errors : []),
+    ],
     unfollowable,
   };
 }

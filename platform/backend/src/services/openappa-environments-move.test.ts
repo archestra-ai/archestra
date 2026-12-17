@@ -39,9 +39,11 @@ import { getOpenAppaPolicyTests } from "@/services/openappa-policy-tests";
 import {
   assertServerGuardrailsCanMove,
   carryServerGuardrails,
+  deleteServerGuardrails,
   followServerGuardrailsMove,
   moveServerGuardrails,
   previewServerGuardrailsMove,
+  serverRemovalBy,
 } from "@/services/openappa-server-carry-over";
 import { proposeServerRulesChange } from "@/services/openappa-server-rules";
 import { accessGrants, expect, test } from "@/test";
@@ -2667,6 +2669,150 @@ test("an environment deleted while the pull request that carries a moved server'
   ).toBe(EXPLORE_FILE);
   await remove();
   expect(await EnvironmentModel.findById(explore.id)).toBeNull();
+}, 60_000);
+
+test("a deleted server in a named environment takes its rules out of that environment's folder: its file there whole, and its rules in the environment's own policy, in one pull request the check accepts and the App merges; a server of its name in another environment keeps its own, and before it is deleted the form shows the same files", async ({
+  makeOrganization,
+  makeAdmin,
+  makeMember,
+}) => {
+  const organizationId = (await makeOrganization()).id;
+  const admin = await makeAdmin();
+  await makeMember(admin.id, organizationId, { role: "admin" });
+  const level = await environmentLevelScaffold({ level: "", servers: "mcp" });
+  const voids = rule("payments_api__void_payment");
+  const { repo, pulls, explore, catalogs } = await connected({
+    organizationId,
+    files: {
+      "mcp/payments_api.toml": null,
+      "environments/explore/appa.toml": `${level}\n${voids}`,
+      "environments/explore/mcp/payments_api.toml": EXPLORE_FILE,
+      "environments/launch/mcp/payments_api.toml": SERVER_FILE,
+    },
+  });
+  const deletions = () =>
+    pulls.pulls.filter((pull) =>
+      pull.title.startsWith("Delete the Guardrails"),
+    );
+  const removal = await serverRemovalBy({
+    organizationId,
+    userId: admin.id,
+    catalogItem: {
+      id: catalogs.explore,
+      name: "payments_api",
+      environmentId: explore.id,
+    },
+  });
+  // Launch's payments_api still carries the prefix: only Explore's own go.
+  const shown = await previewServerGuardrailsMove({
+    organizationId,
+    userId: admin.id,
+    catalogId: catalogs.explore,
+    environmentId: explore.id,
+    deleting: true,
+  });
+  expect(shown).toMatchObject({ delivery: "pull_request", outcome: "moves" });
+  expect(
+    (shown.documents ?? []).map((document) => [document.path, document.change]),
+  ).toEqual([
+    ["environments/explore/mcp/payments_api.toml", "removed"],
+    ["environments/explore/appa.toml", "changed"],
+  ]);
+
+  await InternalMcpCatalogModel.delete(catalogs.explore);
+  const outcome = await deleteServerGuardrails(removal);
+  const [pull] = deletions();
+  expect(deletions()).toHaveLength(1);
+  expect(changesOf(pulls, pull as ServedPull)).toEqual({
+    "environments/explore/mcp/payments_api.toml": null,
+    "environments/explore/appa.toml": level,
+  });
+  expect(runOf(pulls, pull as ServedPull)).toMatchObject(ACCEPTED);
+  expect(pulls.merges).toContainEqual({
+    number: pull?.number,
+    sha: pull?.head,
+  });
+  expect(outcome).toMatchObject({
+    state: "applied",
+    pullRequest: { number: pull?.number },
+  });
+  const held = repo.commits[repo.head] ?? {};
+  expect(held["environments/explore/mcp/payments_api.toml"]).toBeUndefined();
+  expect(held["environments/launch/mcp/payments_api.toml"]).toBe(SERVER_FILE);
+}, 60_000);
+
+test("the check refuses a pull request that names a deleted server's rules in its environment's folder and changes more there, or another environment's file", async ({
+  makeOrganization,
+  makeAdmin,
+  makeMember,
+}) => {
+  const organizationId = (await makeOrganization()).id;
+  const admin = await makeAdmin();
+  await makeMember(admin.id, organizationId, { role: "admin" });
+  const level = await environmentLevelScaffold({ level: "", servers: "mcp" });
+  const voids = rule("payments_api__void_payment");
+  const { pulls, explore, catalogs } = await connected({
+    organizationId,
+    files: {
+      "mcp/payments_api.toml": null,
+      "environments/explore/appa.toml": `${level}\n${voids}`,
+      "environments/explore/mcp/payments_api.toml": EXPLORE_FILE,
+      "environments/launch/mcp/payments_api.toml": SERVER_FILE,
+    },
+  });
+  // The pull request stays open: GitHub does not merge it yet.
+  server.use(
+    http.put(
+      `${POLICY_REPOSITORY_API}/pulls/:number/merge`,
+      () => new HttpResponse(null, { status: 405 }),
+    ),
+  );
+  const removal = await serverRemovalBy({
+    organizationId,
+    userId: admin.id,
+    catalogItem: {
+      id: catalogs.explore,
+      name: "payments_api",
+      environmentId: explore.id,
+    },
+  });
+  await InternalMcpCatalogModel.delete(catalogs.explore);
+  await deleteServerGuardrails(removal);
+  const pull = pulls.pulls.find((each) =>
+    each.title.startsWith("Delete the Guardrails"),
+  ) as ServedPull;
+  const own = changesOf(pulls, pull);
+  const message = await messageOf(pull);
+  expect(message).toContain(
+    `\nRemoves-environment-guardrails: ${explore.id} payments_api`,
+  );
+  const as = (suffix: string, files: Record<string, string | null>) =>
+    pulls.open({
+      ref: `archestra/openappa-carry-over-payments_api-${suffix}`,
+      message,
+      files,
+    });
+  const more = as("0000000a", {
+    ...own,
+    "environments/explore/appa.toml": `${level}\n${rule("payments_api__refund_payment")}`,
+  });
+  const elsewhere = as("0000000b", {
+    ...own,
+    "environments/launch/mcp/payments_api.toml": null,
+  });
+  await checkAppaPullRequestsSoon(organizationId);
+  expect(runOf(pulls, pull)).toMatchObject(ACCEPTED);
+  expect(runOf(pulls, more)).toMatchObject({
+    conclusion: "failure",
+    output: {
+      summary:
+        "environments/explore/appa.toml is not the guardrails of payments_api deleted and nothing more.",
+    },
+  });
+  expect(runOf(pulls, elsewhere)).toMatchObject({ conclusion: "failure" });
+  expect(runOf(pulls, elsewhere)?.output?.summary).toContain(
+    "environments/launch/mcp/payments_api.toml",
+  );
 }, 60_000);
 
 async function connected(params: {

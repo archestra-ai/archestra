@@ -80,6 +80,7 @@ import {
   type FolderCarryOver,
   folderCarryOverOf,
 } from "@/openappa/folder-carry-over";
+import { withoutServerGuardrails } from "@/openappa/level-carry-over";
 import {
   asRecord,
   carriedPolicyText,
@@ -4202,12 +4203,15 @@ async function judgeDeletionChange(params: {
     deletion.kind === "restore"
       ? [deletion.prefix]
       : deletion.names.filter((name) => !name.includes("."));
-  const carried = (
-    await catalogToolPrefixes(source.organizationId, {
-      targets: prefixes,
-      catalogIds: [],
-    })
-  ).byPrefix;
+  const carried =
+    prefixes.length === 0
+      ? new Map<string, Set<string>>()
+      : (
+          await catalogToolPrefixes(source.organizationId, {
+            targets: prefixes,
+            catalogIds: [],
+          })
+        ).byPrefix;
   const stillCarried = prefixes.find((prefix) => carried.get(prefix)?.size);
   if (deletion.kind !== "restore" && stillCarried)
     return refused(
@@ -4242,8 +4246,94 @@ async function judgeDeletionChange(params: {
       return refused(error.message);
     return null;
   }
+  // The folder of the server's own environment, whose rules for it go too:
+  // as it was at the commit the change was made on.
+  let inFolder: {
+    folder: string;
+    prefix: string;
+    rootBefore: string;
+  } | null = null;
+  if (deletion.kind === "remove" && deletion.environment) {
+    const { key, prefix } = deletion.environment;
+    const there =
+      (
+        await catalogToolPrefixes(source.organizationId, {
+          targets: [prefix],
+          catalogIds: [],
+        })
+      ).byPrefix.get(prefix) ?? [];
+    for (const catalogId of there) {
+      const other = await InternalMcpCatalogModel.findById(catalogId, {
+        expandSecrets: false,
+      });
+      if (other && environmentKey(other.environmentId) === key)
+        return refused(
+          `An MCP server in that environment carries the prefix ${prefix}__ again, so its Guardrails rules there stay in force.`,
+        );
+    }
+    try {
+      const [listings, rootBefore] = await Promise.all([
+        openappaRepositoryIncludes.environmentFolders({
+          source,
+          commit: params.parent,
+        }),
+        openappaRepositoryIncludes.read({
+          source,
+          commit: params.parent,
+          paths: [root],
+        }),
+      ]);
+      const folder = placedEnvironmentFolders({
+        listings,
+        organizationId: source.organizationId,
+        wanted: [{ key, name: key }],
+      }).get(key)?.from;
+      if (!folder)
+        return refused(
+          "No folder is that of the environment whose Guardrails rules it deletes.",
+        );
+      inFolder = { folder, prefix, rootBefore: rootBefore.get(root) ?? "" };
+    } catch (error) {
+      if (error instanceof ApiError && error.statusCode < 500)
+        return refused(error.message);
+      return null;
+    }
+  }
+  const nothingMore = (path: string) =>
+    refused(
+      `${path} is not the guardrails of ${deletion.kind === "remove" ? `${[...deletion.names, ...(deletion.names.length === 0 && deletion.environment ? [deletion.environment.prefix] : [])].join(", ")} deleted` : deletion.kind === "comment-out" ? `${deletion.names.join(", ")} commented out` : "the restored server uncommented"} and nothing more.`,
+    );
   for (const path of paths) {
     const was = before.get(path);
+    if (inFolder && path.startsWith(`${inFolder.folder}/`)) {
+      const ownFile = `${inFolder.folder}/${serverRulesPath(servers, inFolder.prefix)}`;
+      // Its file there goes whole, or stays without its rules.
+      if (path === ownFile && was !== undefined && !after.has(path)) continue;
+      const left =
+        was === undefined
+          ? undefined
+          : path === ownFile
+            ? withServerGuardrailsRemoved({
+                content: was,
+                prefix: [inFolder.prefix],
+                annotators: true,
+              })
+            : path === `${inFolder.folder}/${ENVIRONMENT_POLICY_FILE}`
+              ? withoutServerGuardrails({
+                  root: inFolder.rootBefore,
+                  level: was,
+                  prefix: inFolder.prefix,
+                })
+              : undefined;
+      if (
+        left === undefined ||
+        left === null ||
+        left === was ||
+        left !== after.get(path)
+      )
+        return nothingMore(path);
+      continue;
+    }
     // What the change makes of this file: its parts that are the server's
     // commented out, or back. A deleted server's own file takes its
     // annotators along; another server's file is never changed by a deletion.
@@ -4291,9 +4381,7 @@ async function judgeDeletionChange(params: {
       expected === was ||
       expected !== after.get(path)
     )
-      return refused(
-        `${path} is not the guardrails of ${deletion.kind === "remove" ? `${deletion.names.join(", ")} deleted` : deletion.kind === "comment-out" ? `${deletion.names.join(", ")} commented out` : "the restored server uncommented"} and nothing more.`,
-      );
+      return nothingMore(path);
   }
   return { accepted: true };
 }

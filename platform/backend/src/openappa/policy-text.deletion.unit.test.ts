@@ -372,6 +372,46 @@ name = "read_ticket"`);
     ).toBeNull();
   });
 
+  test("the commit trailer of a deletion in a named environment names its folder's rules, with the names outside it or alone", () => {
+    const environment = { key: "3f0c1d5e-launch", prefix: "payments_api" };
+    const both = withGuardrailsDeletion(
+      withRequester("Delete the Guardrails of payments_api", "ada@example.com"),
+      { kind: "remove", names: ["payments_api.3f0c1d5e-launch"], environment },
+    );
+    expect(both).toBe(
+      "Delete the Guardrails of payments_api\n\nRequested-by: ada@example.com\nRemoves-guardrails: payments_api.3f0c1d5e-launch\nRemoves-environment-guardrails: 3f0c1d5e-launch payments_api",
+    );
+    expect(guardrailsDeletionOf(both)).toEqual({
+      kind: "remove",
+      names: ["payments_api.3f0c1d5e-launch"],
+      environment,
+    });
+    const alone = withGuardrailsDeletion(
+      "Delete the Guardrails of payments_api",
+      { kind: "remove", names: [], environment },
+    );
+    expect(alone).toBe(
+      "Delete the Guardrails of payments_api\n\nRemoves-environment-guardrails: 3f0c1d5e-launch payments_api",
+    );
+    expect(guardrailsDeletionOf(alone)).toEqual({
+      kind: "remove",
+      names: [],
+      environment,
+    });
+    // Two environments, a note, or another kind of change beside it name none.
+    expect(
+      guardrailsDeletionOf(
+        `${alone}\nRemoves-environment-guardrails: other payments_api`,
+      ),
+    ).toBeNull();
+    expect(guardrailsDeletionOf(`${alone}\nDeletion-note: ${NOTE}`)).toBeNull();
+    expect(
+      guardrailsDeletionOf(
+        `${alone}\nRestores-guardrails: payments_api 2026-11-23T21:40 payments_api`,
+      ),
+    ).toBeNull();
+  });
+
   test("a server in a named environment takes its own names along in one pass, each part once under a note that names its environment, and comes back by that note", () => {
     const note = deletionNote({
       name: "payments_api",

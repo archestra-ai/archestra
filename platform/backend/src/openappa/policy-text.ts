@@ -2979,6 +2979,7 @@ const COMMENTS_OUT_TRAILER = "Comments-out-guardrails";
 const REMOVES_TRAILER = "Removes-guardrails";
 const DELETION_NOTE_TRAILER = "Deletion-note";
 const RESTORES_TRAILER = "Restores-guardrails";
+const REMOVES_IN_ENVIRONMENT_TRAILER = "Removes-environment-guardrails";
 
 /**
  * A deleted server's guardrails: deleted, or commented out (as deletions did
@@ -2989,6 +2990,11 @@ export type GuardrailsDeletion =
       kind: "remove";
       /** The names they are written under, the server's tool prefix first. */
       names: string[];
+      /**
+       * Its rules in its own environment's folder, which go too: the
+       * environment's key, and the server's tool prefix there.
+       */
+      environment?: { key: string; prefix: string };
     }
   | {
       kind: "comment-out";
@@ -3019,7 +3025,16 @@ export function withGuardrailsDeletion(
   const one = (text: string) => text.replace(/\s+/g, " ").trim();
   const added =
     change.kind === "remove"
-      ? `${REMOVES_TRAILER}: ${change.names.join(" ")}`
+      ? [
+          ...(change.names.length > 0
+            ? [`${REMOVES_TRAILER}: ${change.names.join(" ")}`]
+            : []),
+          ...(change.environment
+            ? [
+                `${REMOVES_IN_ENVIRONMENT_TRAILER}: ${change.environment.key} ${change.environment.prefix}`,
+              ]
+            : []),
+        ].join("\n")
       : change.kind === "comment-out"
         ? `${COMMENTS_OUT_TRAILER}: ${change.names.join(" ")}\n${DELETION_NOTE_TRAILER}: ${one(change.note)}`
         : `${RESTORES_TRAILER}: ${change.prefix} ${change.deleted} ${one(change.label)}`;
@@ -3032,6 +3047,7 @@ export function guardrailsDeletionOf(
 ): GuardrailsDeletion | null {
   const found: GuardrailsDeletion[] = [];
   const notes: string[] = [];
+  const environments: Array<{ key: string; prefix: string }> = [];
   for (const raw of (message ?? "").split("\n")) {
     const line = raw.trim();
     const out =
@@ -3044,6 +3060,12 @@ export function guardrailsDeletionOf(
       /^Removes-guardrails:\s*([a-z0-9_.-]+(?: [a-z0-9_.-]+)*)$/.exec(line);
     if (removes?.[1])
       found.push({ kind: "remove", names: removes[1].split(" ") });
+    const inEnvironment =
+      /^Removes-environment-guardrails:\s*([a-z0-9-]+) ([a-z0-9_.-]+)$/.exec(
+        line,
+      );
+    if (inEnvironment?.[1] && inEnvironment[2])
+      environments.push({ key: inEnvironment[1], prefix: inEnvironment[2] });
     const back =
       /^Restores-guardrails:\s*([a-z0-9_.-]+)\s+(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})\s+(\S.*)$/.exec(
         line,
@@ -3058,10 +3080,22 @@ export function guardrailsDeletionOf(
     const note = /^Deletion-note:\s*(.+)$/.exec(line);
     if (note?.[1]) notes.push(note[1].trim());
   }
+  // A server's rules in its environment's folder go with a deletion's, or
+  // alone when no name outside the folder is its own.
+  const [environment] = environments;
+  if (environments.length > 1) return null;
+  if (environment && found.length === 0)
+    return notes.length === 0
+      ? { kind: "remove", names: [], environment }
+      : null;
   const [change] = found;
   if (found.length !== 1 || !change) return null;
-  if (change.kind === "restore" || change.kind === "remove")
-    return notes.length === 0 ? change : null;
+  if (environment && change.kind !== "remove") return null;
+  if (change.kind === "remove")
+    return notes.length === 0
+      ? { ...change, ...(environment ? { environment } : {}) }
+      : null;
+  if (change.kind === "restore") return notes.length === 0 ? change : null;
   const [note] = notes;
   // The note is written into the policy as a comment, so it must read as one.
   return notes.length === 1 && note && !/[\r\n]/.test(note)

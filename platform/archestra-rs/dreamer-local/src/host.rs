@@ -37,6 +37,11 @@ pub struct Turned {
     /// The sink's machine code, such as `invalid_path` or `no_grounding`.
     pub code: String,
     pub reason: String,
+    /// A rejected draft's insights and edits, so the report can show what was turned away.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub insight_ids: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub edits: Vec<Edit>,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -152,6 +157,8 @@ impl ScopeHost {
                 target: shown.clone(),
                 code: code_of(&abstain),
                 reason: reason.clone(),
+                insight_ids: Vec::new(),
+                edits: Vec::new(),
             });
             ResolveTargetResult::Abstain { reason }
         };
@@ -165,6 +172,8 @@ impl ScopeHost {
                 target: shown,
                 code: reason.split(':').next().unwrap_or_default().to_owned(),
                 reason: reason.clone(),
+                insight_ids: Vec::new(),
+                edits: Vec::new(),
             });
             return ResolveTargetResult::Abstain { reason };
         }
@@ -189,11 +198,15 @@ impl ScopeHost {
 
     pub fn submit_proposal(&mut self, args: SubmitProposalArgs) -> SubmitProposalResult {
         let shown = json!(args.target);
+        let insight_ids: Vec<String> = args.insight_ids.iter().map(|i| i.0.clone()).collect();
+        let edits: Vec<Edit> = args.edits.iter().cloned().map(edit_of).collect();
         let reject = |host: &mut Self, code: String, reason: String| {
             host.log.rejected.push(Turned {
                 target: shown.clone(),
                 code,
                 reason: reason.clone(),
+                insight_ids: insight_ids.clone(),
+                edits: edits.clone(),
             });
             SubmitProposalResult::Rejected { reason }
         };
@@ -221,6 +234,16 @@ impl ScopeHost {
     }
 }
 
+fn edit_of(e: ipc::EditPart) -> Edit {
+    match e.old.is_empty() {
+        true => Edit::Append { text: e.new },
+        false => Edit::Replace {
+            anchor: e.old,
+            with: e.new,
+        },
+    }
+}
+
 fn draft_of(args: SubmitProposalArgs, target: TargetRef) -> ProposalDraft {
     ProposalDraft {
         change: match args.change {
@@ -230,17 +253,7 @@ fn draft_of(args: SubmitProposalArgs, target: TargetRef) -> ProposalDraft {
             ipc::Change::Setup => ChangeKind::Setup,
         },
         target,
-        edits: args
-            .edits
-            .into_iter()
-            .map(|e| match e.old.is_empty() {
-                true => Edit::Append { text: e.new },
-                false => Edit::Replace {
-                    anchor: e.old,
-                    with: e.new,
-                },
-            })
-            .collect(),
+        edits: args.edits.into_iter().map(edit_of).collect(),
         references: args
             .references
             .into_iter()

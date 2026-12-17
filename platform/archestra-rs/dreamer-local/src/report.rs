@@ -34,6 +34,8 @@ struct ModelNames<'a> {
 
 #[derive(Serialize)]
 struct Report<'a> {
+    /// The run's folder name, `run-<UTC time>-<id>`.
+    run_folder: &'a str,
     models: ModelNames<'a>,
     stages: &'a BTreeMap<Stage, StageStats>,
     /// The calls' cost at the models' list prices.
@@ -50,6 +52,7 @@ pub fn write(
     top: usize,
 ) -> std::io::Result<Written> {
     let report = Report {
+        run_folder: out.file_name().and_then(|n| n.to_str()).unwrap_or_default(),
         models: ModelNames {
             miner: &models.miner,
             grouper: &models.grouper,
@@ -70,6 +73,21 @@ pub fn write(
     write_atomic(&written.html, crate::html::render(&value).as_bytes())?;
     write_atomic(&written.markdown, markdown(run, top).as_bytes())?;
     Ok(written)
+}
+
+/// Renders a written `report.json` again, with no model call: for a report an older viewer drew.
+pub fn render(json: &Path, html: &Path) -> std::io::Result<()> {
+    let mut value: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(json)?).map_err(std::io::Error::other)?;
+    // A report from before `run_folder` was recorded sits in its run's folder.
+    let folder = json
+        .parent()
+        .and_then(Path::file_name)
+        .and_then(|n| n.to_str());
+    if let (Some(report), Some(folder)) = (value.as_object_mut(), folder) {
+        report.entry("run_folder").or_insert_with(|| folder.into());
+    }
+    write_atomic(html, crate::html::render(&value).as_bytes())
 }
 
 fn markdown(run: &RunResult, top: usize) -> String {

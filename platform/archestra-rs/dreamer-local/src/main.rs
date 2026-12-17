@@ -2,13 +2,15 @@
 //! run writes them and its stages' answers to a new `run-<UTC time>-<id>` folder under `--out`.
 //! Progress and the summary go to stderr; session content goes to neither. Exit 0 on success, 1
 //! on a failed run, 2 on bad usage, a missing key, or a model without a fixed list price.
+//! `render <report.json>` draws a written report's HTML again, with no key and no model call, and
+//! prints the HTML's path.
 
 use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use clap::Parser;
+use clap::{Args, Parser, Subcommand};
 use dreamer_local::artifacts::Artifacts;
 use dreamer_local::llm::{ApiKey, Metered, OpenRouter, models, total_cost};
 use dreamer_local::local::{RepoRef, SessionQuery};
@@ -17,8 +19,28 @@ use dreamer_local::report;
 
 /// Run the Dreamer over local Claude Code sessions and print the paths of its report.
 #[derive(Parser)]
-#[command(version)]
+#[command(version, args_conflicts_with_subcommands = true)]
 struct Cli {
+    #[command(subcommand)]
+    command: Option<Command>,
+    #[command(flatten)]
+    run: Option<RunArgs>,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Draw a written report.json as HTML again, without running any model
+    Render {
+        /// A report.json a run wrote
+        report: PathBuf,
+        /// Where to write the HTML [default: report.html next to the report]
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+    },
+}
+
+#[derive(Args)]
+struct RunArgs {
     /// Session folder: `<project>/<session>.jsonl` inside [default: ~/.claude/projects]
     #[arg(long)]
     sessions: Option<PathBuf>,
@@ -85,7 +107,7 @@ const KEY_FILE_ENV: &str = "DREAMER_LOCAL_OPENROUTER_KEY";
 /// The model client, built before any thread starts: nitpicker reads its key only from the
 /// environment, once, here. The key is then taken out of this process's environment, so no
 /// child process (git, here or in the Curator agent) inherits it.
-fn client(cli: &Cli) -> Result<OpenRouter, String> {
+fn client(cli: &RunArgs) -> Result<OpenRouter, String> {
     let raw = match &cli.key_file {
         Some(path) => std::fs::read_to_string(path)
             .map_err(|e| format!("cannot read --key-file {}: {e}", path.display()))?,
@@ -104,8 +126,33 @@ fn client(cli: &Cli) -> Result<OpenRouter, String> {
     client.map_err(|e| e.to_string())
 }
 
+fn render(report: PathBuf, out: Option<PathBuf>) -> ExitCode {
+    let out = out.unwrap_or_else(|| report.with_file_name(report::REPORT_HTML));
+    match report::render(&report, &out) {
+        Ok(()) => {
+            println!("{}", out.display());
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("cannot render {}: {e}", report.display());
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    let cli = match Cli::parse() {
+        Cli {
+            command: Some(Command::Render { report, out }),
+            ..
+        } => return render(report, out),
+        Cli { run: Some(run), .. } => run,
+        Cli { run: None, .. } => {
+            // Unreachable from clap: without a subcommand the run's required flags are required.
+            eprintln!("missing the run's flags; see --help");
+            return ExitCode::from(2);
+        }
+    };
     let Some(home) = home() else {
         eprintln!("HOME is not set");
         return ExitCode::from(2);
@@ -130,7 +177,7 @@ fn main() -> ExitCode {
     runtime.block_on(run(cli, home, llm))
 }
 
-async fn run(cli: Cli, home: PathBuf, llm: OpenRouter) -> ExitCode {
+async fn run(cli: RunArgs, home: PathBuf, llm: OpenRouter) -> ExitCode {
     // Before any paid call: a model OpenRouter does not list, or lists without a fixed price,
     // fails the run for free.
     let ids = [&cli.miner_model, &cli.grouper_model, &cli.curator_model].map(String::as_str);

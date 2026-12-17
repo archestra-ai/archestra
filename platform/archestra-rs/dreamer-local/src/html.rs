@@ -1,16 +1,19 @@
 //! Renders a dreamer-local `report.json` into one self-contained HTML page.
 //!
 //! It reads a `serde_json::Value`, not the report structs, so the viewer tolerates partial or
-//! older reports and the report types can evolve without touching it. Every report string goes
-//! through `esc`; the only script is static and reads the DOM, never embedded report data.
+//! older reports and the report types can evolve without touching it: a field a report lacks
+//! leaves its part out. Every report string goes through `esc`, and the page has no script.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::{self, Write};
 
+use dreamer_core::evidence::base_session;
 use serde_json::Value;
 
 const STAGES: [&str; 3] = ["miner", "grouper", "curator"];
 const DIFF_CONTEXT: usize = 3;
+/// Quotes a proposal card shows from its insights.
+const QUOTES: usize = 3;
 
 pub fn render(report: &Value) -> String {
     let mut out = String::new();
@@ -225,16 +228,12 @@ fn display(v: &Value) -> String {
     }
 }
 
-/// A destination or target: `kind: path` when it names a path, else its compact JSON.
-fn location(v: &Value) -> String {
-    match (
-        v.get("path").and_then(Value::as_str),
-        v.get("kind").and_then(Value::as_str),
-    ) {
-        (Some(path), Some(kind)) => format!("{kind}: {path}"),
-        (Some(path), None) => path.to_owned(),
-        (None, _) => display(v),
-    }
+/// A destination or target: the path it names, else its compact JSON.
+fn target_path(v: &Value) -> String {
+    ["path", "skill_path"]
+        .iter()
+        .find_map(|k| v.get(k).and_then(Value::as_str))
+        .map_or_else(|| display(v), str::to_owned)
 }
 
 fn fmt_int(n: f64) -> String {
@@ -283,10 +282,10 @@ struct Gathered<'a> {
     routed: Vec<&'a Value>,
     rejected: Vec<&'a Value>,
     abstained: Vec<&'a Value>,
-    /// insight id -> 1-based routed proposal numbers.
-    routed_by_insight: HashMap<&'a str, Vec<usize>>,
+    routed_insights: HashSet<&'a str>,
     skipped_by_insight: HashMap<&'a str, Skip<'a>>,
     skip_counts: BTreeMap<&'a str, usize>,
+    failures: Vec<String>,
 }
 
 fn gather(scopes: &[Value]) -> Gathered<'_> {
@@ -294,211 +293,175 @@ fn gather(scopes: &[Value]) -> Gathered<'_> {
         routed: Vec::new(),
         rejected: Vec::new(),
         abstained: Vec::new(),
-        routed_by_insight: HashMap::new(),
+        routed_insights: HashSet::new(),
         skipped_by_insight: HashMap::new(),
         skip_counts: BTreeMap::new(),
+        failures: Vec::new(),
     };
     for sc in scopes {
         for p in list(sc, "routed") {
             g.routed.push(p);
-            let n = g.routed.len();
-            for iid in list(p, "insight_ids").iter().filter_map(Value::as_str) {
-                g.routed_by_insight.entry(iid).or_default().push(n);
-            }
+            g.routed_insights
+                .extend(list(p, "insight_ids").iter().filter_map(Value::as_str));
         }
         // A later scope that took an insight up again has the last word on it.
         for s in list(sc, "skipped") {
-            let category = text(s, "category");
             g.skipped_by_insight.insert(
                 text(s, "insight_id"),
                 Skip {
-                    category,
+                    category: text(s, "category"),
                     detail: text(s, "detail"),
                 },
             );
         }
         g.rejected.extend(list(sc, "rejected"));
         g.abstained.extend(list(sc, "abstained"));
+        let failure = sc.get("failure").filter(|f| !f.is_null());
+        for f in failure.into_iter().chain(list(sc, "failures")) {
+            g.failures
+                .push(format!("{}: {}", text(sc, "scope"), display(f)));
+        }
     }
     g.skipped_by_insight
-        .retain(|iid, _| !g.routed_by_insight.contains_key(iid));
+        .retain(|iid, _| !g.routed_insights.contains(iid));
     for skip in g.skipped_by_insight.values() {
         *g.skip_counts.entry(skip.category).or_default() += 1;
     }
+    g.routed
+        .sort_by(|a, b| num(b, "weight").total_cmp(&num(a, "weight")));
     g
 }
 
+type Insights<'a> = HashMap<&'a str, &'a Value>;
+
 // ---------------------------------------------------------------------------------------------
-// Sections
+// Sections, in page order: summary, routed, drafts, skipped, cost, run details
 
 fn write_report(out: &mut String, report: &Value) -> fmt::Result {
-    let scopes = list(report, "scopes");
-    let g = gather(scopes);
-    let scope_names: Vec<String> = scopes.iter().map(|s| esc(text(s, "scope"))).collect();
-
+    let g = gather(list(report, "scopes"));
+    let insights: Insights = list(report, "insights")
+        .iter()
+        .map(|i| (text(i, "id"), i))
+        .collect();
     write!(
         out,
         "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\" />\n\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n\
-         <title>Dreamer replay report</title>\n<style>{CSS}</style>\n</head>\n<body>\n<div class=\"wrap\">\n\
-         <h1>Dreamer replay report</h1>\n<div class=\"sub\">Scopes: <span class=\"mono\">{}</span></div>\n",
-        scope_names.join(", ")
+         <title>Dreamer report</title>\n<style>{CSS}</style>\n</head>\n<body>\n<main>\n"
     )?;
-    write_kpis(out, report, &g)?;
-    write_models(out, report)?;
-    write_repos(out, report)?;
-    write_stages(out, report)?;
-    write_counts(out, report)?;
-    write_routed(out, &g)?;
-    write_outcomes(out, "Rejected", "badge-err", &g.rejected)?;
-    write_outcomes(out, "Abstained", "badge-warn", &g.abstained)?;
-    write_skips(out, &g)?;
-    write_insights(out, report, &g)?;
-    write_scopes(out, report, scopes)?;
-    writeln!(out, "</div>\n<script>{JS}</script>\n</body>\n</html>")
+    write_summary(out, report, &g)?;
+    write_routed(out, &g, &insights)?;
+    write_drafts(out, &g)?;
+    write_skipped(out, &g, &insights)?;
+    write_cost(out, report)?;
+    write_run_details(out, report)?;
+    writeln!(out, "</main>\n</body>\n</html>")
 }
 
-fn write_kpis(out: &mut String, report: &Value, g: &Gathered) -> fmt::Result {
-    let total = num(report, "total_cost_usd");
-    let curator = report
-        .get("stages")
-        .and_then(|s| s.get("curator"))
-        .map_or(0.0, |c| num(c, "cost_usd"));
-    let skipped: usize = g.skip_counts.values().sum();
-    writeln!(
-        out,
-        "<div class=\"kpi-grid\">\
-         <div class=\"kpi\"><div class=\"kpi-label\">Total cost</div><div class=\"kpi-val\">${total:.3}</div>\
-         <div class=\"kpi-sub\">curator ${curator:.3}</div></div>\
-         <div class=\"kpi\"><div class=\"kpi-label\">Insights</div><div class=\"kpi-val\">{}</div>\
-         <div class=\"kpi-sub\">{skipped} skipped</div></div>\
-         <div class=\"kpi\"><div class=\"kpi-label\">Routed</div><div class=\"kpi-val ok\">{}</div>\
-         <div class=\"kpi-sub\">{} rejected · {} abstained</div></div></div>",
-        list(report, "insights").len(),
-        g.routed.len(),
-        g.rejected.len(),
-        g.abstained.len(),
-    )
+/// `run-2026-12-17T155614Z-3LQa` -> `2026-12-17 15:56:14 UTC`.
+fn run_time(folder: &str) -> Option<String> {
+    let (day, time) = folder
+        .strip_prefix("run-")?
+        .split_once('Z')?
+        .0
+        .split_once('T')?;
+    match (time.len(), time.bytes().all(|b| b.is_ascii_digit())) {
+        (6, true) => Some(format!(
+            "{day} {}:{}:{} UTC",
+            &time[..2],
+            &time[2..4],
+            &time[4..]
+        )),
+        _ => None,
+    }
 }
 
-fn write_models(out: &mut String, report: &Value) -> fmt::Result {
+fn write_summary(out: &mut String, report: &Value, g: &Gathered) -> fmt::Result {
+    let mut facts = Vec::new();
+    if let Some(when) = run_time(text(report, "run_folder")) {
+        facts.push(esc(&when));
+    }
     let models = report.get("models").unwrap_or(&Value::Null);
-    out.push_str("<section><h2>Models</h2><div class=\"kv-grid\">");
     for stage in STAGES {
-        write!(
-            out,
-            "<div class=\"kv\"><span class=\"badge stage-{stage}\">{stage}</span> <span class=\"mono\">{}</span></div>",
-            esc(&models.get(stage).map_or_else(|| "-".to_owned(), display))
-        )?;
+        if let Some(model) = models.get(stage).and_then(Value::as_str) {
+            facts.push(format!("{stage} <code>{}</code>", esc(model)));
+        }
     }
-    out.push_str("</div></section>\n");
-    Ok(())
-}
-
-fn write_repos(out: &mut String, report: &Value) -> fmt::Result {
-    let repos = list(report, "repos");
-    if repos.is_empty() {
-        return Ok(());
-    }
-    out.push_str(
-        "<section><h2>Repositories</h2><div class=\"card tight\"><table><thead><tr>\
-         <th>Repository</th><th>Ref</th><th>Commit</th></tr></thead><tbody>",
-    );
-    for r in repos {
-        write!(
-            out,
-            "<tr><td class=\"mono\">{}</td><td class=\"mono\">{}</td><td class=\"mono\">{}</td></tr>",
+    for r in list(report, "repos") {
+        let commit: String = text(r, "commit").chars().take(12).collect();
+        facts.push(format!(
+            "{} @ {} <code>{}</code>",
             esc(&display(r.get("repo").unwrap_or(&Value::Null))),
             esc(text(r, "ref")),
-            esc(text(r, "commit")),
-        )?;
+            esc(&commit)
+        ));
     }
-    out.push_str("</tbody></table></div></section>\n");
-    Ok(())
-}
+    facts.push(format!(
+        "<b>${:.2}</b> total",
+        num(report, "total_cost_usd")
+    ));
 
-fn write_stages(out: &mut String, report: &Value) -> fmt::Result {
-    let stages = report.get("stages").unwrap_or(&Value::Null);
-    let total = num(report, "total_cost_usd");
-    out.push_str(
-        "<section><h2>Stages and cost</h2><div class=\"card tight\"><table><thead><tr>\
-         <th>Stage</th><th class=\"num\">Calls</th><th class=\"num\">Input tok</th>\
-         <th class=\"num\">Output tok</th><th class=\"num\">Cached</th><th class=\"num\">Cache write</th>\
-         <th class=\"num\">Latency</th><th class=\"num\">Cost</th><th>Share</th></tr></thead><tbody>",
-    );
-    for stage in STAGES {
-        let st = stages.get(stage).unwrap_or(&Value::Null);
-        let cost = num(st, "cost_usd");
-        let share = pct(cost, total);
-        let input = num(st, "input_tokens");
-        let cached = num(st, "cached_input_tokens");
-        let failed = num(st, "failed_calls");
-        let uncosted = num(st, "calls_without_cost");
-        let mut calls = fmt_int(num(st, "calls"));
-        if failed > 0.0 {
-            write!(
-                calls,
-                " <span class=\"warn\">({} failed)</span>",
-                fmt_int(failed)
-            )?;
-        }
-        let mut cost_cell = format!("${cost:.3}");
-        if uncosted > 0.0 {
-            write!(
-                cost_cell,
-                " <span class=\"warn\">({} unpriced)</span>",
-                fmt_int(uncosted)
-            )?;
-        }
-        let cache_warn = if cached == 0.0 && input > 0.0 {
-            " warn"
-        } else {
-            ""
-        };
-        write!(
-            out,
-            "<tr><td><span class=\"badge stage-{stage}\">{stage}</span></td>\
-             <td class=\"num\">{calls}</td><td class=\"num\">{}</td><td class=\"num\">{}</td>\
-             <td class=\"num{cache_warn}\">{} ({:.0}%)</td><td class=\"num\">{}</td>\
-             <td class=\"num\">{}</td><td class=\"num strong\">{cost_cell}</td>\
-             <td class=\"share\"><div class=\"bar-bg\"><div class=\"bar-fill stage-bar-{stage}\" style=\"width:{share:.1}%\"></div></div>\
-             <div class=\"bar-label\">{share:.1}%</div></td></tr>",
-            fmt_int(input),
-            fmt_int(num(st, "output_tokens")),
-            fmt_int(cached),
-            pct(cached, input),
-            fmt_int(num(st, "cache_write_tokens")),
-            fmt_sec(num(st, "latency_ms")),
-        )?;
-    }
-    out.push_str("</tbody></table></div></section>\n");
-    Ok(())
-}
-
-fn write_counts(out: &mut String, report: &Value) -> fmt::Result {
-    let Some(counts) = report.get("counts").and_then(Value::as_object) else {
-        return Ok(());
+    let counts = report.get("counts").unwrap_or(&Value::Null);
+    let c = |k: &str| fmt_int(num(counts, k));
+    let pieces = match counts.get("sessions") {
+        Some(_) => format!("{} pieces ({} sessions)", c("pieces"), c("sessions")),
+        None => format!("{} pieces", c("pieces")),
     };
-    out.push_str("<section><h2>Counts</h2><div class=\"kpi-grid\">");
-    for (k, v) in counts {
-        if let Some(n) = v.as_f64() {
-            write!(
-                out,
-                "<div class=\"kpi\"><div class=\"kpi-label\">{}</div><div class=\"kpi-val\">{}</div></div>",
-                esc(&k.replace('_', " ")),
-                fmt_int(n)
-            )?;
+    let to_repo = g
+        .routed
+        .iter()
+        .filter(|p| {
+            p.get("destination")
+                .is_some_and(|d| text(d, "kind") == "repo")
+        })
+        .count();
+    let funnel = [
+        format!("{} session files", c("session_files")),
+        pieces,
+        format!("{} records", c("records")),
+        format!("{} entries", c("entries")),
+        format!(
+            "{} insights ({} problem / {} chore)",
+            c("insights"),
+            c("insights_problem"),
+            c("insights_chore")
+        ),
+        format!(
+            "{} proposals routed (repo {to_repo}, personal {})",
+            g.routed.len(),
+            g.routed.len() - to_repo
+        ),
+    ];
+    write!(
+        out,
+        "<header id=\"summary\"><h1>Dreamer report</h1><p class=\"meta\">{}</p>\
+         <p class=\"funnel\">{}</p>",
+        facts.join(" · "),
+        funnel.join(" <span class=\"arrow\">→</span> ")
+    )?;
+    if !g.failures.is_empty() {
+        out.push_str("<div class=\"alert\"><b>Scope failures</b>");
+        for f in &g.failures {
+            write!(out, "<div class=\"mono\">{}</div>", esc(f))?;
         }
+        out.push_str("</div>");
     }
-    out.push_str("</div></section>\n");
+    out.push_str("</header>\n");
     Ok(())
+}
+
+fn tag(out: &mut String, class: &str, label: &str) -> fmt::Result {
+    match label {
+        "" => Ok(()),
+        label => write!(out, "<span class=\"tag {class}\">{}</span>", esc(label)),
+    }
 }
 
 fn write_diff(out: &mut String, edits: &[Value]) -> fmt::Result {
     if edits.is_empty() {
         return Ok(());
     }
-    out.push_str("<div class=\"diff-box\">");
+    out.push_str("<div class=\"diff\">");
     for (kind, line) in edits.iter().flat_map(edit_lines) {
         write!(
             out,
@@ -512,281 +475,336 @@ fn write_diff(out: &mut String, edits: &[Value]) -> fmt::Result {
     Ok(())
 }
 
-fn write_routed(out: &mut String, g: &Gathered) -> fmt::Result {
+fn write_routed(out: &mut String, g: &Gathered, insights: &Insights) -> fmt::Result {
     write!(
         out,
-        "<section><h2>Routed proposals ({})</h2>",
+        "<section id=\"routed\"><h2>Routed proposals <span class=\"count\">{}</span></h2>",
         g.routed.len()
     )?;
     if g.routed.is_empty() {
-        out.push_str("<div class=\"card muted\">No routed proposals.</div>");
+        out.push_str("<p class=\"muted\">No proposal was routed.</p>");
     }
-    for (idx, p) in g.routed.iter().enumerate().map(|(i, p)| (i + 1, *p)) {
-        let support = p.get("support").unwrap_or(&Value::Null);
+    for (n, p) in g.routed.iter().enumerate().map(|(i, p)| (i + 1, *p)) {
+        let dest = p.get("destination").unwrap_or(&Value::Null);
+        let ids: Vec<&str> = list(p, "insight_ids")
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        let cited: Vec<&Value> = ids
+            .iter()
+            .filter_map(|i| insights.get(i).copied())
+            .collect();
+        let kinds: BTreeSet<&str> = cited.iter().map(|i| text(i, "kind")).collect();
+
         write!(
             out,
-            "<div class=\"card\" id=\"prop-{idx}\"><div class=\"prop-header\"><div>\
-             <span class=\"badge badge-ok\">#{idx}</span> \
-             <span class=\"badge badge-kind\">{}</span> <span class=\"badge badge-aud\">{}</span>\
-             <span class=\"prop-target mono\">{}</span></div><div class=\"prop-metrics\">\
-             <span>w = <b>{:.3}</b></span><span>B = <b>{}</b> lines</span>\
-             <span>support = <b>{}/{}</b></span>",
-            esc(&display(p.get("change").unwrap_or(&Value::Null))),
-            esc(&display(p.get("audience").unwrap_or(&Value::Null))),
-            esc(&location(p.get("destination").unwrap_or(&Value::Null))),
+            "<article class=\"card\" id=\"proposal-{n}\"><div class=\"card-head\">\
+             <span class=\"ordinal\">#{n}</span><code class=\"path\">{}</code></div><div class=\"tags\">",
+            esc(&target_path(dest))
+        )?;
+        tag(out, "tag-scope", text(dest, "kind"))?;
+        tag(out, "", &display(p.get("change").unwrap_or(&Value::Null)))?;
+        for kind in kinds {
+            tag(out, "tag-kind", kind)?;
+        }
+        if let Some(repo) = dest.get("repo").and_then(Value::as_str) {
+            write!(out, "<span class=\"muted mono\">{}</span>", esc(repo))?;
+        }
+        out.push_str("</div>");
+
+        for id in &ids {
+            let what = insights.get(id).map_or("", |i| text(i, "what"));
+            write!(
+                out,
+                "<p class=\"why\"><span class=\"mono muted\">{}</span> {}</p>",
+                esc(id),
+                esc(what)
+            )?;
+        }
+        let rationale = text(p, "rationale");
+        if !rationale.is_empty() {
+            write!(out, "<p class=\"rationale\">{}</p>", esc(rationale))?;
+        }
+
+        write_diff(out, list(p, "edits"))?;
+
+        let cites = list(p, "citations");
+        let piece_keys: Vec<&str> = cites.iter().map(|c| text(c, "piece_key")).collect();
+        let sessions: BTreeSet<&str> = piece_keys.iter().map(|k| base_session(k)).collect();
+        let days: BTreeSet<&str> = cites.iter().map(|c| text(c, "day")).collect();
+        let support = p.get("support").unwrap_or(&Value::Null);
+        let changed = p.get("fit").map_or(String::new(), |f| {
+            format!(" · {} lines changed", fmt_int(num(f, "changed_lines")))
+        });
+        write!(
+            out,
+            "<p class=\"evidence\">{} sessions · {} pieces · {} days · weight {:.3} · \
+             budget {} lines{changed} · support {}/{}</p>",
+            sessions.len(),
+            cites.len(),
+            days.len(),
             num(p, "weight"),
             fmt_int(num(p, "budget")),
             fmt_int(num(support, "supporting")),
             fmt_int(num(support, "eligible")),
         )?;
-        if let Some(fit) = p.get("fit").and_then(Value::as_object) {
-            for (k, v) in fit {
-                write!(out, "<span>{} = <b>{}</b></span>", esc(k), esc(&display(v)))?;
-            }
-        }
-        out.push_str("</div></div>");
 
-        let meta = [
-            ("repo", text(p, "canonical_repo")),
-            ("skill", text(p, "skill")),
-        ];
-        for (label, value) in meta.iter().filter(|(_, v)| !v.is_empty()) {
-            write!(
-                out,
-                "<div class=\"meta-row\"><span class=\"meta-label\">{label}</span><span class=\"mono\">{}</span></div>",
-                esc(value)
-            )?;
+        for q in cited.iter().flat_map(|i| list(i, "quotes")).take(QUOTES) {
+            write!(out, "<blockquote>{}</blockquote>", esc(text(q, "text")))?;
         }
-        write!(
-            out,
-            "<p class=\"rationale\">{}</p>",
-            esc(text(p, "rationale"))
-        )?;
 
-        out.push_str("<div class=\"meta-row\"><span class=\"meta-label\">insights</span>");
-        for iid in list(p, "insight_ids").iter().map(display) {
-            let iid = esc(&iid);
-            write!(out, "<a class=\"id-pill\" href=\"#ins-{iid}\">{iid}</a>")?;
-        }
-        out.push_str("</div><div class=\"meta-row\"><span class=\"meta-label\">grounding</span>");
-        for gr in list(p, "grounding") {
-            write!(
-                out,
-                "<span class=\"chip\"><span class=\"chip-k\">{}</span> {}</span>",
-                esc(text(gr, "kind")),
-                esc(&display(gr.get("value").unwrap_or(&Value::Null)))
-            )?;
-        }
-        out.push_str("</div>");
-
-        write_diff(out, list(p, "edits"))?;
-
-        let refs = list(p, "references");
-        if !refs.is_empty() {
-            write!(
-                out,
-                "<details><summary>References ({})</summary>",
-                refs.len()
-            )?;
-            for r in refs {
-                write!(
-                    out,
-                    "<div class=\"mono ref-file\">{}</div><pre class=\"ref-text\">{}</pre>",
-                    esc(text(r, "file")),
-                    esc(text(r, "text"))
-                )?;
+        let described: Vec<&&Value> = cited
+            .iter()
+            .filter(|i| !text(i, "description").is_empty())
+            .collect();
+        if !described.is_empty() {
+            out.push_str("<details><summary>Insight description</summary>");
+            for i in described {
+                write!(out, "<p class=\"pre\">{}</p>", esc(text(i, "description")))?;
             }
             out.push_str("</details>");
         }
-
-        let cites = list(p, "citations");
         write!(
             out,
-            "<details><summary>Citations ({})</summary><table class=\"mini-table\"><thead><tr>\
-             <th>Piece</th><th>Day</th><th>Hash</th></tr></thead><tbody>",
+            "<details><summary>Pieces ({})</summary><ul class=\"pieces mono\">",
             cites.len()
         )?;
         for c in cites {
-            let hash: String = text(c, "content_hash").chars().take(12).collect();
             write!(
                 out,
-                "<tr><td class=\"mono\">{}</td><td>{}</td><td class=\"mono\">{}</td></tr>",
-                esc(&display(c.get("piece_key").unwrap_or(&Value::Null))),
-                esc(&display(c.get("day").unwrap_or(&Value::Null))),
-                esc(&hash)
+                "<li>{} <span class=\"muted\">{}</span></li>",
+                esc(text(c, "piece_key")),
+                esc(text(c, "day"))
             )?;
         }
-        out.push_str("</tbody></table></details></div>");
+        out.push_str("</ul></details></article>");
     }
     out.push_str("</section>\n");
     Ok(())
 }
 
-fn write_outcomes(out: &mut String, title: &str, badge: &str, items: &[&Value]) -> fmt::Result {
-    if items.is_empty() {
+fn write_drafts(out: &mut String, g: &Gathered) -> fmt::Result {
+    if g.rejected.is_empty() && g.abstained.is_empty() {
         return Ok(());
     }
-    write!(out, "<section><h2>{title} ({})</h2>", items.len())?;
-    for it in items {
-        write!(
-            out,
-            "<div class=\"card\"><span class=\"badge {badge}\">{}</span> \
-             <span class=\"badge badge-code mono\">{}</span> <span class=\"mono\">{}</span>\
-             <p class=\"muted\">{}</p></div>",
-            esc(&title.to_lowercase()),
-            esc(text(it, "code")),
-            esc(&location(it.get("target").unwrap_or(&Value::Null))),
-            esc(text(it, "reason"))
-        )?;
+    write!(
+        out,
+        "<details id=\"drafts\" class=\"section\"><summary><h2>Rejected and abstained drafts \
+         <span class=\"count\">{} rejected · {} abstained</span></h2></summary>",
+        g.rejected.len(),
+        g.abstained.len()
+    )?;
+    for (outcome, items) in [("rejected", &g.rejected), ("abstained", &g.abstained)] {
+        for it in items.iter() {
+            out.push_str("<details class=\"draft\"><summary>");
+            tag(out, &format!("tag-{outcome}"), outcome)?;
+            write!(
+                out,
+                " <code>{}</code> <code class=\"path\">{}</code></summary><p>{}</p>",
+                esc(text(it, "code")),
+                esc(&target_path(it.get("target").unwrap_or(&Value::Null))),
+                esc(text(it, "reason"))
+            )?;
+            let ids: Vec<String> = list(it, "insight_ids")
+                .iter()
+                .map(|i| esc(&display(i)))
+                .collect();
+            if !ids.is_empty() {
+                write!(out, "<p class=\"muted mono\">{}</p>", ids.join(", "))?;
+            }
+            write_diff(out, list(it, "edits"))?;
+            out.push_str("</details>");
+        }
     }
-    out.push_str("</section>\n");
+    out.push_str("</details>\n");
     Ok(())
 }
 
-fn write_skips(out: &mut String, g: &Gathered) -> fmt::Result {
-    if g.skip_counts.is_empty() {
+fn write_skipped(out: &mut String, g: &Gathered, insights: &Insights) -> fmt::Result {
+    let mut groups: BTreeMap<&str, Vec<(&str, &str)>> = BTreeMap::new();
+    for (iid, skip) in &g.skipped_by_insight {
+        groups
+            .entry(skip.category)
+            .or_default()
+            .push((iid, skip.detail));
+    }
+    // Neither routed nor skipped, such as an insight of a failed scope.
+    let mut undecided: Vec<(&str, &str)> = insights
+        .keys()
+        .filter(|i| !g.routed_insights.contains(*i) && !g.skipped_by_insight.contains_key(*i))
+        .map(|i| (*i, ""))
+        .collect();
+    let total: usize = groups.values().map(Vec::len).sum::<usize>() + undecided.len();
+    if total == 0 {
         return Ok(());
     }
-    out.push_str("<section><h2>Skips by category</h2><div class=\"kpi-grid\">");
-    for (category, n) in &g.skip_counts {
-        write!(
-            out,
-            "<div class=\"kpi\"><div class=\"kpi-label\">{}</div><div class=\"kpi-val\">{n}</div></div>",
-            esc(&category.replace('_', " "))
-        )?;
+    let mut groups: Vec<(&str, Vec<(&str, &str)>)> = groups.into_iter().collect();
+    if !undecided.is_empty() {
+        undecided.sort_unstable();
+        groups.push(("no decision", undecided));
     }
-    out.push_str("</div></section>\n");
-    Ok(())
-}
-
-fn write_insights(out: &mut String, report: &Value, g: &Gathered) -> fmt::Result {
-    let mut insights: Vec<&Value> = list(report, "insights").iter().collect();
-    insights.sort_by(|a, b| num(b, "weight").total_cmp(&num(a, "weight")));
-    let status_of = |iid: &str| match (
-        g.routed_by_insight.contains_key(iid),
-        g.skipped_by_insight.contains_key(iid),
-    ) {
-        (true, _) => "routed",
-        (false, true) => "skipped",
-        (false, false) => "none",
-    };
-    let count = |s: &str| {
-        insights
-            .iter()
-            .filter(|i| status_of(text(i, "id")) == s)
-            .count()
-    };
+    groups.sort_by_key(|(_, items)| std::cmp::Reverse(items.len()));
+    let weight = |iid: &str| insights.get(iid).map_or(0.0, |i| num(i, "weight"));
 
     write!(
         out,
-        "<section><h2>Insights ({total})</h2><div class=\"controls\">\
-         <input type=\"search\" id=\"search\" placeholder=\"Filter insights\" />\
-         <button class=\"pill-btn active\" data-filter=\"all\">all ({total})</button>\
-         <button class=\"pill-btn\" data-filter=\"routed\">routed ({})</button>\
-         <button class=\"pill-btn\" data-filter=\"skipped\">skipped ({})</button>\
-         <button class=\"pill-btn\" data-filter=\"none\">none ({})</button></div>\
-         <div class=\"card tight\"><table><thead><tr><th>ID</th><th>Kind</th><th>Weight</th>\
-         <th class=\"num\">Budget</th><th class=\"num\">Sessions</th><th class=\"num\">Pieces</th>\
-         <th class=\"num\">Days</th><th>Status</th><th>Insight and curator decision</th></tr></thead>\
-         <tbody id=\"ins-body\">",
-        count("routed"),
-        count("skipped"),
-        count("none"),
-        total = insights.len(),
+        "<section id=\"skipped\"><h2>Skipped insights <span class=\"count\">{total}</span></h2>"
     )?;
-    for ins in insights {
-        let iid = text(ins, "id");
-        let status = status_of(iid);
-        let weight = num(ins, "weight");
-        let badge = match status {
-            "routed" => "badge-ok",
-            "skipped" => "badge-warn",
-            _ => "badge-kind",
-        };
+    for (category, mut items) in groups {
+        items.sort_by(|a, b| weight(b.0).total_cmp(&weight(a.0)));
         write!(
             out,
-            "<tr id=\"ins-{id}\" data-status=\"{status}\"><td class=\"mono\">{id}</td>\
-             <td><span class=\"badge badge-kind\">{}</span></td>\
-             <td class=\"nowrap\"><span class=\"w-bar\"><span class=\"w-fill\" style=\"width:{:.1}%\"></span></span>\
-             <span class=\"mono\">{weight:.3}</span></td><td class=\"num mono\">{}</td>\
-             <td class=\"num mono\">{}</td><td class=\"num mono\">{}</td><td class=\"num mono\">{}</td>\
-             <td><span class=\"badge {badge}\">{status}</span></td><td><div>{}</div>",
-            esc(match text(ins, "kind") {
-                "" => "-",
-                kind => kind,
-            }),
-            (weight * 100.0).clamp(0.0, 100.0),
-            fmt_int(num(ins, "budget_lines")),
-            fmt_int(num(ins, "sessions")),
-            fmt_int(num(ins, "pieces")),
-            fmt_int(num(ins, "days")),
-            esc(text(ins, "what")),
-            id = esc(iid),
+            "<details class=\"skip-group\"><summary>{} <span class=\"count\">{}</span></summary>",
+            esc(&category.replace('_', " ")),
+            items.len()
         )?;
-        let description = text(ins, "description");
-        if !description.is_empty() {
-            write!(out, "<div class=\"note pre\">{}</div>", esc(description))?;
-        }
-        let repo = text(ins, "canonical_repo");
-        if !repo.is_empty() {
-            write!(out, "<div class=\"note mono\">{}</div>", esc(repo))?;
-        }
-        if let Some(props) = g.routed_by_insight.get(iid) {
-            out.push_str("<div class=\"routed-note\">in ");
-            for n in props {
-                write!(out, "<a href=\"#prop-{n}\">#{n}</a> ")?;
-            }
-            out.push_str("</div>");
-        } else if let Some(skip) = g.skipped_by_insight.get(iid) {
+        for (iid, detail) in items {
+            let ins = insights.get(iid).copied().unwrap_or(&Value::Null);
             write!(
                 out,
-                "<div class=\"note\"><span class=\"badge badge-code\">{}</span> {}</div>",
-                esc(skip.category),
-                esc(skip.detail)
+                "<div class=\"skip\"><div><span class=\"mono\">{}</span> ",
+                esc(iid)
             )?;
+            tag(out, "tag-kind", text(ins, "kind"))?;
+            write!(
+                out,
+                " <span class=\"muted\">{} sessions · {} pieces · {} days · weight {:.3}</span></div>\
+                 <p>{}</p>",
+                fmt_int(num(ins, "sessions")),
+                fmt_int(num(ins, "pieces")),
+                fmt_int(num(ins, "days")),
+                num(ins, "weight"),
+                esc(text(ins, "what"))
+            )?;
+            if !detail.is_empty() {
+                write!(out, "<p class=\"detail\">{}</p>", esc(detail))?;
+            }
+            out.push_str("</div>");
         }
-        out.push_str("</td></tr>");
+        out.push_str("</details>");
     }
-    out.push_str("</tbody></table></div></section>\n");
+    out.push_str("</section>\n");
     Ok(())
 }
 
-fn write_scopes(out: &mut String, report: &Value, scopes: &[Value]) -> fmt::Result {
-    if scopes.is_empty() {
-        return Ok(());
+fn write_cost(out: &mut String, report: &Value) -> fmt::Result {
+    let stages = report.get("stages").unwrap_or(&Value::Null);
+    out.push_str(
+        "<section id=\"cost\"><h2>Cost by stage</h2><table><thead><tr><th>Stage</th>\
+         <th class=\"n\">Calls</th><th class=\"n\">Input tokens</th><th class=\"n\">Cached</th>\
+         <th class=\"n\">Output tokens</th><th class=\"n\">Call time</th><th class=\"n\">Cost</th>\
+         </tr></thead><tbody>",
+    );
+    let mut total = [0.0f64; 6];
+    for stage in STAGES {
+        let st = stages.get(stage).unwrap_or(&Value::Null);
+        let row = [
+            num(st, "calls"),
+            num(st, "input_tokens"),
+            num(st, "cached_input_tokens"),
+            num(st, "output_tokens"),
+            num(st, "latency_ms"),
+            num(st, "cost_usd"),
+        ];
+        for (t, v) in total.iter_mut().zip(row) {
+            *t += v;
+        }
+        let mut notes = String::new();
+        for (key, what) in [
+            ("failed_calls", "failed"),
+            ("calls_without_cost", "unpriced"),
+        ] {
+            let n = num(st, key);
+            if n > 0.0 {
+                write!(
+                    notes,
+                    " <span class=\"warn\">({} {what})</span>",
+                    fmt_int(n)
+                )?;
+            }
+        }
+        write_cost_row(out, stage, &row, &notes)?;
+    }
+    write_cost_row(out, "total", &total, "")?;
+    out.push_str(
+        "</tbody></table><p class=\"muted\">Call time sums each call's latency; calls overlap.</p>\
+         </section>\n",
+    );
+    Ok(())
+}
+
+fn write_cost_row(out: &mut String, stage: &str, r: &[f64; 6], notes: &str) -> fmt::Result {
+    write!(
+        out,
+        "<tr><td>{stage}{notes}</td><td class=\"n\">{}</td><td class=\"n\">{}</td>\
+         <td class=\"n\">{:.0}%</td><td class=\"n\">{}</td><td class=\"n\">{}</td>\
+         <td class=\"n\">${:.2}</td></tr>",
+        fmt_int(r[0]),
+        fmt_int(r[1]),
+        pct(r[2], r[1]),
+        fmt_int(r[3]),
+        fmt_sec(r[4]),
+        r[5],
+    )
+}
+
+fn write_run_details(out: &mut String, report: &Value) -> fmt::Result {
+    out.push_str(
+        "<details id=\"run-details\" class=\"section\"><summary><h2>Run details</h2></summary>",
+    );
+    if let Some(counts) = report.get("counts").and_then(Value::as_object) {
+        out.push_str("<dl class=\"counts\">");
+        for (k, v) in counts {
+            write!(
+                out,
+                "<div><dt>{}</dt><dd>{}</dd></div>",
+                esc(&k.replace('_', " ")),
+                fmt_int(v.as_f64().unwrap_or(0.0))
+            )?;
+        }
+        out.push_str("</dl>");
+    }
+    let scopes = list(report, "scopes");
+    if !scopes.is_empty() {
+        out.push_str(
+            "<table><thead><tr><th>Scope</th><th class=\"n\">Insights</th><th class=\"n\">Routed</th>\
+             <th class=\"n\">Skipped</th><th class=\"n\">Rejected</th><th class=\"n\">Abstained</th>\
+             <th class=\"n\">Carried</th></tr></thead><tbody>",
+        );
+        for sc in scopes {
+            write!(
+                out,
+                "<tr><td class=\"mono\">{}</td>",
+                esc(text(sc, "scope"))
+            )?;
+            for key in [
+                "insights",
+                "routed",
+                "skipped",
+                "rejected",
+                "abstained",
+                "carried",
+            ] {
+                write!(out, "<td class=\"n\">{}</td>", list(sc, key).len())?;
+            }
+            out.push_str("</tr>");
+        }
+        out.push_str("</tbody></table>");
     }
     let rule = text(report, "leftover_rule");
-    out.push_str(
-        "<section><h2>Scopes</h2><div class=\"card tight\"><table><thead><tr><th>Scope</th>\
-         <th class=\"num\">Insights</th><th class=\"num\">Routed</th><th class=\"num\">Skipped</th>\
-         <th class=\"num\">Rejected</th><th class=\"num\">Abstained</th><th class=\"num\">Carried</th>\
-         <th>Failures</th></tr></thead><tbody>",
-    );
-    for sc in scopes {
-        write!(
-            out,
-            "<tr><td class=\"mono\">{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td>\
-             <td class=\"num\">{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td>\
-             <td class=\"num\">{}</td><td>",
-            esc(text(sc, "scope")),
-            list(sc, "insights").len(),
-            list(sc, "routed").len(),
-            list(sc, "skipped").len(),
-            list(sc, "rejected").len(),
-            list(sc, "abstained").len(),
-            list(sc, "carried").len(),
-        )?;
-        let failure = sc.get("failure").filter(|f| !f.is_null());
-        for f in failure.into_iter().chain(list(sc, "failures")) {
-            write!(out, "<div class=\"warn mono\">{}</div>", esc(&display(f)))?;
-        }
-        out.push_str("</td></tr>");
-    }
-    out.push_str("</tbody></table>");
     if !rule.is_empty() {
         write!(out, "<p class=\"muted\">{}</p>", esc(rule))?;
     }
-    out.push_str("</div></section>\n");
+    for r in list(report, "repos") {
+        write!(
+            out,
+            "<p class=\"mono muted\">{} {} {}</p>",
+            esc(&display(r.get("repo").unwrap_or(&Value::Null))),
+            esc(text(r, "ref")),
+            esc(text(r, "commit"))
+        )?;
+    }
+    out.push_str("</details>\n");
     Ok(())
 }
 
@@ -794,110 +812,65 @@ fn write_scopes(out: &mut String, report: &Value, scopes: &[Value]) -> fmt::Resu
 // Static assets
 
 const CSS: &str = r##"
-:root { --bg:#0d1117; --surface:#161b22; --surface2:#1c222b; --border:#30363d; --text:#e6edf3;
-  --muted:#8b949e; --accent:#58a6ff; --green:#3fb950; --green-bg:rgba(63,185,80,0.12); --red:#f85149;
-  --red-bg:rgba(248,81,73,0.12); --amber:#d29922; --amber-bg:rgba(210,153,34,0.14); --purple:#bc8cff; }
+:root { --text:#1f2328; --muted:#59636e; --border:#d1d9e0; --surface:#f6f8fa; --accent:#0969da;
+  --add-bg:#dafbe1; --add:#1a7f37; --del-bg:#ffebe9; --del:#cf222e; --hunk-bg:#ddf4ff; --warn:#9a6700; }
 * { box-sizing:border-box; }
-body { margin:0; padding:28px 24px 64px; background:var(--bg); color:var(--text);
-  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; font-size:14px; line-height:1.5; }
-a { color:var(--accent); }
-.wrap { max-width:1240px; margin:0 auto; }
-h1 { font-size:24px; margin:0 0 4px; font-weight:650; letter-spacing:-0.02em; }
-h2 { font-size:16px; margin:28px 0 12px; font-weight:600; }
-.sub, .muted { color:var(--muted); font-size:13px; }
-.sub { margin-bottom:20px; }
-.mono { font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace; font-size:12.5px; }
-.nowrap { white-space:nowrap; }
-.kpi-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; margin-bottom:22px; }
-.kpi, .card { background:var(--surface); border:1px solid var(--border); border-radius:10px; }
-.kpi { padding:14px 16px; }
-.kpi-label { color:var(--muted); font-size:11.5px; text-transform:uppercase; letter-spacing:0.04em; }
-.kpi-val { font-size:22px; font-weight:700; margin-top:4px; }
-.kpi-val.ok { color:var(--green); }
-.kpi-sub { color:var(--muted); font-size:12px; margin-top:2px; }
-.kv-grid { display:flex; flex-wrap:wrap; gap:18px; }
-.card { padding:16px 18px; margin-bottom:14px; }
-.card.tight { padding:4px 12px; }
-table { width:100%; border-collapse:collapse; }
-th, td { text-align:left; padding:9px 10px; border-bottom:1px solid var(--border); vertical-align:top; }
-th { color:var(--muted); font-size:11.5px; text-transform:uppercase; letter-spacing:0.04em; font-weight:600; }
-td.num, th.num { text-align:right; font-variant-numeric:tabular-nums; }
-td.share { width:160px; }
-.strong { font-weight:650; }
-.warn { color:var(--amber); font-weight:600; }
-.badge { display:inline-block; padding:2px 8px; border-radius:999px; font-size:11px; font-weight:650; letter-spacing:0.02em; }
-.stage-miner { background:rgba(88,166,255,0.16); color:var(--accent); }
-.stage-grouper { background:rgba(188,140,255,0.16); color:var(--purple); }
-.stage-curator { background:rgba(210,153,34,0.18); color:var(--amber); }
-.badge-ok { background:var(--green-bg); color:var(--green); }
-.badge-warn { background:var(--amber-bg); color:var(--amber); }
-.badge-err { background:var(--red-bg); color:var(--red); }
-.badge-kind { background:var(--surface2); color:var(--text); border:1px solid var(--border); }
-.badge-aud { background:rgba(88,166,255,0.12); color:var(--accent); }
-.badge-code { background:var(--surface2); color:var(--amber); }
-.bar-bg { height:7px; background:var(--surface2); border-radius:4px; overflow:hidden; margin-top:5px; }
-.bar-fill { height:100%; border-radius:4px; }
-.stage-bar-miner { background:var(--accent); }
-.stage-bar-grouper { background:var(--purple); }
-.stage-bar-curator { background:var(--amber); }
-.bar-label { font-size:11px; color:var(--muted); text-align:right; margin-top:2px; }
-.prop-header { display:flex; flex-wrap:wrap; justify-content:space-between; gap:10px; align-items:center; margin-bottom:10px; }
-.prop-target { margin-left:8px; color:var(--accent); font-weight:600; }
-.prop-metrics { display:flex; flex-wrap:wrap; gap:14px; color:var(--muted); font-size:12.5px; }
-.prop-metrics b { color:var(--text); }
-.rationale { margin:8px 0 12px; }
-.meta-row { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-bottom:8px; }
-.meta-label { color:var(--muted); font-size:12px; margin-right:4px; }
-.chip { display:inline-flex; align-items:center; gap:5px; padding:2px 8px; border-radius:6px; background:var(--surface2);
-  border:1px solid var(--border); font-size:12px; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; }
-.chip-k { color:var(--muted); font-size:10.5px; text-transform:uppercase; }
-.id-pill { display:inline-block; padding:1px 7px; border-radius:5px; background:rgba(88,166,255,0.14);
-  color:var(--accent); text-decoration:none; font-family:ui-monospace,monospace; font-size:12px; }
-.diff-box { margin-top:12px; border:1px solid var(--border); border-radius:8px; overflow-x:auto; background:#0b0f14;
-  padding:8px 0; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12.5px; }
-.diff-line { padding:2px 14px; white-space:pre-wrap; word-break:break-word; }
-.diff-add { background:var(--green-bg); color:#7ee787; }
-.diff-del { background:var(--red-bg); color:#ffa198; }
-.diff-hunk { color:var(--accent); background:rgba(88,166,255,0.08); }
-.diff-ctx { color:var(--muted); }
-details { margin-top:12px; }
-summary { cursor:pointer; color:var(--muted); font-size:12.5px; }
-.ref-file { margin-top:8px; color:var(--accent); }
-.ref-text { white-space:pre-wrap; background:#0b0f14; border:1px solid var(--border); border-radius:6px; padding:8px; }
-.mini-table { margin-top:8px; font-size:12px; }
-.controls { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin-bottom:12px; }
-input[type=search] { background:var(--surface2); border:1px solid var(--border); color:var(--text);
-  padding:7px 12px; border-radius:8px; width:320px; font-size:13px; }
-.pill-btn { background:var(--surface2); border:1px solid var(--border); color:var(--muted);
-  padding:6px 12px; border-radius:8px; cursor:pointer; font-size:12.5px; }
-.pill-btn.active { background:rgba(88,166,255,0.16); color:var(--accent); border-color:var(--accent); }
-.w-bar { width:64px; height:6px; background:var(--surface2); border-radius:3px; overflow:hidden; display:inline-block;
-  vertical-align:middle; margin-right:6px; }
-.w-fill { display:block; height:100%; background:linear-gradient(90deg,var(--accent),var(--green)); }
-.note { color:var(--muted); font-size:12.5px; margin-top:4px; }
-.note.pre { white-space:pre-wrap; }
-.routed-note { color:var(--green); font-size:12.5px; margin-top:4px; font-weight:500; }
-"##;
-
-// Filters the server-rendered rows in place; it reads only the DOM, so no report data is embedded.
-const JS: &str = r##"
-(() => {
-  let filter = "all", query = "";
-  const rows = Array.from(document.querySelectorAll("#ins-body tr"));
-  const apply = () => rows.forEach(r => {
-    const ok = (filter === "all" || r.dataset.status === filter)
-      && (!query || r.textContent.toLowerCase().includes(query));
-    r.style.display = ok ? "" : "none";
-  });
-  const search = document.getElementById("search");
-  if (search) search.addEventListener("input", e => { query = e.target.value.toLowerCase(); apply(); });
-  document.querySelectorAll(".pill-btn").forEach(btn => btn.addEventListener("click", () => {
-    document.querySelectorAll(".pill-btn").forEach(b => b.classList.remove("active"));
-    btn.classList.add("active");
-    filter = btn.dataset.filter;
-    apply();
-  }));
-})();
+body { margin:0; background:#fff; color:var(--text); font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",
+  Roboto,"Helvetica Neue",Arial,sans-serif; }
+main { max-width:1040px; margin:0 auto; padding:32px 24px 80px; }
+h1 { font-size:26px; margin:0 0 6px; }
+h2 { font-size:19px; margin:40px 0 14px; display:inline-block; }
+code, .mono, .diff, pre { font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:13px; }
+code { background:var(--surface); padding:1px 5px; border-radius:4px; }
+.muted { color:var(--muted); }
+.count { color:var(--muted); font-weight:400; font-size:15px; margin-left:6px; }
+.meta { color:var(--muted); margin:0 0 10px; }
+.funnel { font-size:16px; margin:0; padding:12px 16px; background:var(--surface); border-radius:8px; }
+.arrow { color:var(--muted); margin:0 4px; }
+.alert { margin-top:12px; padding:10px 14px; border:1px solid var(--del); background:var(--del-bg); border-radius:8px; }
+.card { border:1px solid var(--border); border-radius:10px; padding:18px 20px; margin:0 0 20px; }
+.card-head { display:flex; gap:10px; align-items:baseline; flex-wrap:wrap; }
+.ordinal { color:var(--muted); font-weight:600; }
+.path { font-size:14px; font-weight:600; background:none; padding:0; word-break:break-all; }
+.tags { display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin:8px 0 10px; }
+.tag { display:inline-block; padding:1px 8px; border-radius:999px; font-size:12px; font-weight:600;
+  border:1px solid var(--border); background:var(--surface); }
+.tag-scope { color:var(--accent); border-color:#b6d7ff; background:#eef6ff; }
+.tag-kind { color:#6639ba; border-color:#d8c8f5; background:#f6f0ff; }
+.tag-rejected { color:var(--del); border-color:#ffcecb; background:var(--del-bg); }
+.tag-abstained { color:var(--warn); border-color:#f0d78a; background:#fff8c5; }
+.why { margin:4px 0; font-weight:600; }
+.rationale { margin:6px 0 0; color:var(--muted); }
+.diff { margin:14px 0; border:1px solid var(--border); border-radius:8px; overflow-x:auto; padding:6px 0; }
+.diff-line { padding:1px 14px; white-space:pre-wrap; word-break:break-word; }
+.diff-add { background:var(--add-bg); }
+.diff-del { background:var(--del-bg); }
+.diff-hunk { background:var(--hunk-bg); color:var(--muted); }
+.evidence { margin:10px 0; color:var(--muted); font-variant-numeric:tabular-nums; }
+blockquote { margin:8px 0; padding:4px 14px; border-left:3px solid var(--border); white-space:pre-wrap; }
+details { margin:8px 0; }
+summary { cursor:pointer; color:var(--muted); }
+details.section > summary, .skip-group > summary { color:var(--text); }
+details.section > summary h2 { margin:40px 0 6px; }
+.pieces { margin:6px 0; padding-left:20px; }
+.pre { white-space:pre-wrap; }
+.draft { border:1px solid var(--border); border-radius:8px; padding:10px 14px; }
+.draft > summary { color:var(--text); }
+.skip-group { border-top:1px solid var(--border); padding-top:8px; }
+.skip-group > summary { font-weight:600; }
+.skip { padding:10px 0 10px 16px; border-bottom:1px solid var(--surface); }
+.skip p { margin:4px 0; }
+.detail { color:var(--muted); }
+table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
+th, td { text-align:left; padding:7px 10px; border-bottom:1px solid var(--border); }
+th { font-size:13px; color:var(--muted); font-weight:600; }
+.n { text-align:right; white-space:nowrap; }
+tbody tr:last-child td { font-weight:600; }
+#run-details tbody tr:last-child td { font-weight:400; }
+.warn { color:var(--warn); font-weight:600; }
+.counts { display:grid; grid-template-columns:repeat(auto-fill,minmax(240px,1fr)); gap:2px 24px; margin:8px 0 16px; }
+.counts div { display:flex; justify-content:space-between; border-bottom:1px solid var(--surface); padding:3px 0; }
+.counts dd { margin:0; font-variant-numeric:tabular-nums; }
 "##;
 
 #[cfg(test)]
@@ -911,27 +884,30 @@ mod tests {
     #[test]
     fn report_text_is_escaped_everywhere() {
         let report = json!({
+            "run_folder": EVIL,
+            "models": {"miner": EVIL, "grouper": EVIL, "curator": EVIL},
             "insights": [
-                {"id": EVIL, "kind": EVIL, "what": EVIL, "description": EVIL, "weight": 0.5},
-                {"id": "i2", "what": "plain", "weight": 0.2}
+                {"id": EVIL, "kind": EVIL, "what": EVIL, "description": EVIL, "weight": 0.5,
+                 "quotes": [{"entry": EVIL, "piece": EVIL, "text": EVIL}]},
+                {"id": "i2", "kind": EVIL, "what": EVIL, "weight": 0.2}
             ],
             "repos": [{"repo": EVIL, "ref": EVIL, "commit": EVIL}],
             "leftover_rule": EVIL,
+            "counts": {EVIL: 1},
             "scopes": [{
                 "scope": EVIL,
                 "routed": [{
                     "change": EVIL,
-                    "destination": {"kind": "repo", "path": EVIL},
+                    "destination": {"kind": EVIL, "path": EVIL, "repo": EVIL},
                     "rationale": EVIL,
                     "insight_ids": [EVIL],
                     "edits": [{"replace": {"anchor": EVIL, "with": "x"}}, {"append": {"text": EVIL}}],
-                    "references": [{"file": EVIL, "text": EVIL}],
-                    "grounding": [{"kind": EVIL, "value": EVIL}],
-                    "citations": [{"piece_key": EVIL, "day": EVIL, "content_hash": EVIL}]
+                    "citations": [{"piece_key": EVIL, "day": EVIL}]
                 }],
                 "skipped": [{"insight_id": "i2", "category": EVIL, "detail": EVIL}],
-                "rejected": [{"target": EVIL, "code": EVIL, "reason": EVIL}],
-                "abstained": [{"target": {"path": EVIL}, "code": "c", "reason": EVIL}],
+                "rejected": [{"target": {"kind": EVIL, "skill_path": EVIL}, "code": EVIL, "reason": EVIL,
+                              "insight_ids": [EVIL], "edits": [{"append": {"text": EVIL}}]}],
+                "abstained": [{"target": {"path": EVIL}, "code": EVIL, "reason": EVIL}],
                 "failure": EVIL,
                 "failures": [EVIL]
             }]
@@ -940,6 +916,76 @@ mod tests {
         assert!(!html.contains("<script>alert"));
         assert!(!html.contains("\"&'"));
         assert!(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;&quot;&amp;&#x27;"));
+    }
+
+    fn one_of_each() -> Value {
+        json!({
+            "counts": {"pieces": 3},
+            "insights": [
+                {"id": "I001", "kind": "problem", "what": "w", "weight": 0.5},
+                {"id": "I002", "kind": "chore", "what": "w", "weight": 0.2}
+            ],
+            "stages": {"miner": {"calls": 1}},
+            "scopes": [{
+                "scope": "personal",
+                "routed": [{
+                    "destination": {"kind": "personal", "path": "~/.claude/CLAUDE.md"},
+                    "insight_ids": ["I001"],
+                    "edits": [{"replace": {"anchor": "keep\nold line\n", "with": "keep\nnew line\n"}}]
+                }],
+                "skipped": [{"insight_id": "I002", "category": "not_actionable"}],
+                "rejected": [{"target": {"path": "x"}, "code": "c", "reason": "r",
+                              "edits": [{"append": {"text": "drafted line"}}]}]
+            }]
+        })
+    }
+
+    fn position(html: &str, needle: &str) -> usize {
+        html.find(needle)
+            .unwrap_or_else(|| panic!("{needle} is missing"))
+    }
+
+    #[test]
+    fn sections_come_in_reading_order() {
+        let html = render(&one_of_each());
+        let order = [
+            "id=\"summary\"",
+            "id=\"routed\"",
+            "id=\"drafts\"",
+            "id=\"skipped\"",
+            "id=\"cost\"",
+            "id=\"run-details\"",
+        ]
+        .map(|id| position(&html, id));
+        assert!(order.is_sorted(), "{order:?}");
+    }
+
+    #[test]
+    fn a_routed_proposal_shows_its_diff() {
+        let html = render(&one_of_each());
+        let card = position(&html, "id=\"proposal-1\"");
+        let removed = position(&html, "<div class=\"diff-line diff-del\">-old line</div>");
+        let added = position(&html, "<div class=\"diff-line diff-add\">+new line</div>");
+        assert!(card < removed && removed < added);
+        assert!(added < position(&html, "id=\"drafts\""));
+    }
+
+    #[test]
+    fn drafts_skips_and_run_details_start_collapsed() {
+        let html = render(&one_of_each());
+        for opening in [
+            "<details id=\"drafts\" class=\"section\">",
+            "<details class=\"draft\">",
+            "<details class=\"skip-group\">",
+            "<details id=\"run-details\" class=\"section\">",
+        ] {
+            position(&html, opening);
+        }
+        assert!(!html.contains("<details open"));
+        position(
+            &html,
+            "<div class=\"diff-line diff-add\">+drafted line</div>",
+        );
     }
 
     #[test]
@@ -952,6 +998,15 @@ mod tests {
         let g = gather(&scopes);
         assert!(!g.skipped_by_insight.contains_key("I001"));
         assert_eq!(g.skip_counts.get("no_matching_sink"), Some(&1));
+    }
+
+    #[test]
+    fn the_run_folder_names_its_start() {
+        assert_eq!(
+            run_time("run-2026-12-17T155614Z-3LQa").as_deref(),
+            Some("2026-12-17 15:56:14 UTC")
+        );
+        assert_eq!(run_time("elsewhere"), None);
     }
 
     #[test]

@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex};
 
 use dreamer_core::corpus::{Corpus, Day, PieceFacts, PieceKey, Scope, UserId, Window};
 use dreamer_core::evidence::{
-    EvidenceEntry, EvidenceFile, EvidenceInput, InsightEvidence, InsightIndexFacts, PieceEvidence,
-    evidence,
+    EvidenceEntry, EvidenceFile, EvidenceInput, InsightEvidence, InsightIndexFacts, InsightQuote,
+    PieceEvidence, base_session, evidence,
 };
 use dreamer_core::grouper::{GrouperLaneOutput, InsightKey, merge};
 use dreamer_core::lanes::{EntryKey, LaneConfig, UnseenEntry, plan_lanes};
@@ -82,6 +82,8 @@ pub enum RunError {
 pub struct Counts {
     pub session_files: usize,
     pub pieces: usize,
+    /// Distinct sessions among the pieces: a session's continuations after compactions are one.
+    pub sessions: usize,
     pub pieces_undated: usize,
     pub pieces_too_short: usize,
     /// Characters of the Miner prompts sent.
@@ -123,6 +125,8 @@ pub struct InsightSummary {
     pub pieces: usize,
     pub days: usize,
     pub canonical_repo: Option<CanonicalRepo>,
+    /// The Grouper's representative entries, verbatim.
+    pub quotes: Vec<InsightQuote>,
 }
 
 #[derive(Debug, Serialize)]
@@ -201,6 +205,12 @@ pub async fn run<L: Llm>(config: &Config, llm: Arc<Metered<L>>) -> Result<RunRes
     let mut counts = Counts {
         session_files: set.files,
         pieces: set.pieces.len(),
+        sessions: set
+            .pieces
+            .iter()
+            .map(|p| base_session(&p.session.id))
+            .collect::<BTreeSet<_>>()
+            .len(),
         pieces_undated: set.undated,
         ..Counts::default()
     };
@@ -408,6 +418,7 @@ pub async fn run<L: Llm>(config: &Config, llm: Arc<Metered<L>>) -> Result<RunRes
             pieces: facts.pieces,
             days: facts.days,
             canonical_repo: p.repo.clone(),
+            quotes: p.evidence.quotes.clone(),
         });
     }
     counts.insights = insights.len();

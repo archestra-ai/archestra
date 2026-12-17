@@ -117,13 +117,25 @@ check "e2e without Keycloak: no backend-side Keycloak URL" grep -q "E2E_KEYCLOAK
 check "e2e without Keycloak: no identity-providers project" fails grep -q -- "--project=identity-providers" <<<"$out"
 # Kubernetes is what the running backend started with, not what .env names
 # now: a kubeconfig that appeared later does not turn it on there.
+rm -f "$BACKEND_KUBERNETES_FILE"
+check "e2e: with no record of the start, Kubernetes is unavailable" grep -q "E2E_UNAVAILABLE=kubernetes,keycloak " <<<"$(e2e_output)"
 echo on > "$BACKEND_KUBERNETES_FILE"
 check "e2e: Kubernetes is available when the backend started with it" grep -q "E2E_UNAVAILABLE=keycloak " <<<"$(e2e_output)"
 # A kubeconfig the runtime cannot use turns it off after the start.
 printf 'Failed to load Kubernetes config\n' >> "$LOG_DIR/backend.log"
 check "e2e: not when the runtime failed to load the kubeconfig since" grep -q "E2E_UNAVAILABLE=kubernetes,keycloak " <<<"$(e2e_output)"
-echo "on $(wc -l < "$LOG_DIR/backend.log" | tr -d ' ')" > "$BACKEND_KUBERNETES_FILE"
-check "e2e: a failure of a start before does not count" grep -q "E2E_UNAVAILABLE=keycloak " <<<"$(e2e_output)"
+# A start again after a crash is a new runtime.
+printf 'backend exited (1); restarting in 1 s\n' >> "$LOG_DIR/backend.log"
+check "e2e: a failure before a restart does not count" grep -q "E2E_UNAVAILABLE=keycloak " <<<"$(e2e_output)"
+printf 'Failed to initialize MCP Server Runtime: refused\n' >> "$LOG_DIR/backend.log"
+check "e2e: a failure after it does" grep -q "E2E_UNAVAILABLE=kubernetes,keycloak " <<<"$(e2e_output)"
+# A new start of the session moves the log aside: its failures are of the
+# backend before.
+(ALIVE=""; start_session backend "$PLATFORM_DIR" true >/dev/null)
+check "e2e: a failure of a session before does not count" grep -q "E2E_UNAVAILABLE=keycloak " <<<"$(e2e_output)"
+# Much log after a failure: the check reads all of it.
+{ printf 'Failed to load Kubernetes config\n'; seq 1 200000; } >> "$LOG_DIR/backend.log"
+check "e2e: a failure early in a long log counts" grep -q "E2E_UNAVAILABLE=kubernetes,keycloak " <<<"$(e2e_output)"
 rm -f "$BACKEND_KUBERNETES_FILE"
 out="$(E2E_UNAVAILABLE= e2e_output)"
 check "a value set by hand wins, even an empty one" grep -q "E2E_UNAVAILABLE= " <<<"$out"
@@ -252,7 +264,7 @@ given_kubeconfig="$ARCHESTRA_DEV_LITE_STATE_DIR/given.kubeconfig"
 kube_start() { (STATE_DIR="$ARCHESTRA_DEV_LITE_STATE_DIR/kube-$1"; mkdir -p "$STATE_DIR"; BACKEND_KUBERNETES_FILE="$STATE_DIR/kubernetes"; shift; "$@"; backend_start lazy | grep -o "ARCHESTRA_ORCHESTRATOR_[A-Z_]*=[^ ]*" | sort | tr '\n' ' '; cat "$BACKEND_KUBERNETES_FILE"); }
 out="$(kube_start given export ARCHESTRA_DEV_LITE_KUBECONFIG="$given_kubeconfig")"
 check "with a kubeconfig given the backend gets it, and Kubernetes" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=true ARCHESTRA_ORCHESTRATOR_KUBECONFIG=$given_kubeconfig" <<<"$out"
-check "and e2e counts on it" grep -qE " on [0-9]+$" <<<"$out"
+check "and e2e counts on it" grep -qE " on$" <<<"$out"
 check "a reload without the variable keeps it" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=true" <<<"$(kube_start given true)"
 check "an exported orchestrator kubeconfig is the stack's too" grep -q "ARCHESTRA_ORCHESTRATOR_KUBECONFIG=$given_kubeconfig" <<<"$(kube_start exported export ARCHESTRA_ORCHESTRATOR_KUBECONFIG="$given_kubeconfig")"
 relative="$(cd "$ARCHESTRA_DEV_LITE_STATE_DIR" && kube_start relative export ARCHESTRA_DEV_LITE_KUBECONFIG=given.kubeconfig)"

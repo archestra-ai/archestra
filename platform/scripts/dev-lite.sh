@@ -729,9 +729,10 @@ start_backend() {
     # The path only, in a file of its own name: a kubeconfig the developer
     # keeps in the state folder is never written over.
     printf '%s\n' "$kubeconfig" > "$STATE_DIR/kubeconfig-path"
-    # Where the backend log stands now: e2e looks at what this start wrote
-    # after it, as a kubeconfig it cannot use turns its runtime off.
-    echo "on $(wc -l < "$LOG_DIR/backend.log" 2>/dev/null | tr -d ' ' || echo 0)" > "$BACKEND_KUBERNETES_FILE"
+    # e2e counts on Kubernetes while the log of this start (start_session
+    # begins a new one) shows no failure of its runtime: a kubeconfig it
+    # cannot use turns the runtime off.
+    echo on > "$BACKEND_KUBERNETES_FILE"
   else
     frontend_env="$frontend_env ARCHESTRA_ORCHESTRATOR_ENABLED=false"
     # Off, also by hand: a later resume stays off.
@@ -1491,6 +1492,17 @@ available_cpus() {
   nproc
 }
 
+# The runtime of the running backend did not fail: no failure in its log
+# since the start of its process. The log is this start's (start_session
+# begins a new one); a backend that the loop of start_backend started again
+# after a crash begins after its "backend exited" line. awk reads the whole
+# log, so no pipe ends early.
+kubernetes_runs() {
+  [ ! -f "$LOG_DIR/backend.log" ] || awk '/backend exited \(/ { failed = 0 }
+    /Failed to load Kubernetes config|Failed to initialize MCP Server Runtime/ { failed = 1 }
+    END { exit failed }' "$LOG_DIR/backend.log"
+}
+
 cmd_e2e() {
   e2e_enabled || die "start the stack with --e2e first"
   http_ok "http://127.0.0.1:$BACKEND_PORT/ready" || die "backend is not ready"
@@ -1515,14 +1527,13 @@ cmd_e2e() {
   # @needs-keycloak skip with that reason instead of failing (see
   # e2e-tests/dependencies.ts). A value set by hand wins, even an empty one.
   # Kubernetes counts as available when the running backend started with it
-  # (start_backend records that), and its runtime did not fail to load the
-  # kubeconfig since: a kubeconfig that appears later does not turn it on in
-  # that backend, and one it cannot use turns it off.
+  # (start_backend records that), and its runtime did not fail since:
+  # a kubeconfig that appears later does not turn it on in that backend, and
+  # one it cannot use turns it off.
   if [ -z "${E2E_UNAVAILABLE+set}" ]; then
-    local unavailable=() kubernetes since
-    read -r kubernetes since < "$BACKEND_KUBERNETES_FILE" 2>/dev/null || true
-    if [ "$kubernetes" != on ] || tail -n "+$((${since:-0} + 1))" "$LOG_DIR/backend.log" 2>/dev/null \
-      | grep -qE "Failed to load Kubernetes config|Failed to initialize MCP Server Runtime"; then
+    local unavailable=() kubernetes=off
+    read -r kubernetes < "$BACKEND_KUBERNETES_FILE" 2>/dev/null || true
+    if [ "$kubernetes" != on ] || ! kubernetes_runs; then
       unavailable+=(kubernetes)
     fi
     keycloak_requested || unavailable+=(keycloak)

@@ -16,7 +16,6 @@ import { useEffect, useState } from "react";
 import Link from "@/components/link";
 import { Button } from "@/components/ui/button";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { ConnectManifest } from "@/lib/connect-program.query";
 import { installCliCommand } from "@/lib/mcp/mcp-bridge-command";
 import { ClientIcon } from "../client-icon";
@@ -31,6 +30,7 @@ import {
   PROGRAM_NAME,
   programTargetOs,
 } from "../connect-program.utils";
+import { ConnectionPlatformToggle } from "../platform-select";
 import { detectPlatform } from "../platform.utils";
 import { appDownloadOf, GetAppDialog } from "./get-app-dialog";
 import { PlatformSelect } from "./platform-select";
@@ -219,16 +219,12 @@ function CliInstall({
   return (
     <section aria-label="CLI installation" className="mt-6 max-w-3xl">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <Tabs
-          value={windows ? "windows" : "posix"}
-          onValueChange={(value) => setWindows(value === "windows")}
-        >
-          <TabsList>
-            <TabsTrigger value="posix">macOS and Linux</TabsTrigger>
-            <TabsTrigger value="windows">Windows</TabsTrigger>
-          </TabsList>
-        </Tabs>
-        <Button variant="ghost" onClick={onLeave}>
+        <ConnectionPlatformToggle
+          value={windows ? "windows" : "macos"}
+          onValueChange={(platform) => setWindows(platform === "windows")}
+          ariaLabel="System of the command"
+        />
+        <Button variant="ghost" size="sm" onClick={onLeave}>
           <Download />
           Desktop app
         </Button>

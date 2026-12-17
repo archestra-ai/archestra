@@ -78,6 +78,10 @@ export function servedRecord(params: {
     composedAt: params.composedAt.toISOString(),
     batteries: params.batteries.map((battery) => {
       const owner = helperOwner(params.installs, battery.name);
+      // The owner row may be a server of an environment with a connection
+      // of its own, whose keys it carries: the organization's are the
+      // battery's own.
+      const ready = battery.connections.filter((connection) => connection.ready);
       return {
         entry: battery.entry,
         name: battery.name,
@@ -86,7 +90,20 @@ export function servedRecord(params: {
         packageHash: battery.packageHash,
         target: owner?.target ?? null,
         installId: owner?.id ?? null,
-        credentialBindings: owner?.credentialBindings ?? {},
+        credentialBindings:
+          battery.connections.length > 0
+            ? boundKeys(battery.credentials)
+            : (owner?.credentialBindings ?? {}),
+        ...(ready.length > 0
+          ? {
+              environments: Object.fromEntries(
+                ready.map(({ environment, credentials }) => [
+                  environment,
+                  boundKeys(credentials),
+                ]),
+              ),
+            }
+          : {}),
       };
     }),
   };
@@ -205,6 +222,34 @@ export function enforcedBattery(
 }
 
 /**
+ * The keys a served composition reads for one battery, when the named
+ * environments connect it for themselves: the organization connection's, and
+ * each ready environment's own by environment key. Null for a record that
+ * does not describe the row's bytes, or a battery no environment connects:
+ * the install row then says what the composition uses.
+ */
+export function servedConnections(
+  row: Pick<EffectivePolicy, "contentHash"> & {
+    served: ServedComposition | null;
+  },
+  installId: string,
+): {
+  organization: Record<string, string>;
+  environments: Record<string, Record<string, string>>;
+} | null {
+  if (!anchored(row) || row.served.kind !== "composition") return null;
+  const battery = row.served.batteries?.find(
+    (entry) => entry.installId === installId,
+  );
+  return battery?.environments
+    ? {
+        organization: battery.credentialBindings,
+        environments: battery.environments,
+      }
+    : null;
+}
+
+/**
  * The install a helper URL of the enforced composition names, as that
  * composition deployed it. Null unless a refusal holds and the record knows
  * the install: otherwise the install row itself is what the composition uses.
@@ -242,6 +287,17 @@ export function servedHelperSource(
 // =============================================================================
 // Internal helpers
 // =============================================================================
+
+/** The keys of the variables that have one. */
+function boundKeys(
+  credentials: ReadonlyArray<{ variable: string; key: string | null }>,
+): Record<string, string> {
+  return Object.fromEntries(
+    credentials.flatMap(({ variable, key }) =>
+      key === null ? [] : [[variable, key]],
+    ),
+  );
+}
 
 function anchored<
   T extends { contentHash: string; served: ServedComposition | null },

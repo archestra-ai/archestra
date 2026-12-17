@@ -34,6 +34,7 @@ const PackageHashParamsSchema = z.object({
   contentHash: z.string().regex(/^[0-9a-f]{64}$/),
 });
 const MatchesQuerySchema = z.object({ catalogId: z.uuid() });
+const EnvironmentParamsSchema = z.object({ environment: z.uuid() });
 const PolicySourceQuerySchema = z.object({ entry: z.string().min(1).max(512) });
 const DeletedSchema = z.object({ success: z.literal(true) });
 
@@ -63,8 +64,19 @@ const routes: FastifyPluginAsyncZod = async (app) => {
         response: constructResponseSchema(PolicyDeclarationsViewSchema),
       },
     },
-    async (request) =>
-      openappaBatteriesService.policyDeclarations(request.organizationId),
+    async (request) => {
+      // A named environment's own connections are shown to who may read
+      // that environment's policy.
+      const environments = await guardrailsPolicyService.listEnvironments({
+        organizationId: request.organizationId,
+        userId: request.user.id,
+      });
+      const readable = new Set(environments.map(({ id }) => id));
+      return openappaBatteriesService.policyDeclarations(
+        request.organizationId,
+        { readable: (key) => readable.has(key) },
+      );
+    },
   );
   app.get(
     "/api/openappa/battery-policy-source",
@@ -292,6 +304,54 @@ const routes: FastifyPluginAsyncZod = async (app) => {
         variable: request.params.variable,
         key: request.body.key,
       }),
+  );
+  app.get(
+    "/api/openappa/environments/:environment/credential-bindings",
+    {
+      schema: {
+        operationId: RouteId.GetOpenappaEnvironmentCredentialBindings,
+        description:
+          "List the credential bindings of one named environment's own battery connections; credential values are never returned.",
+        tags: ["OpenAPPA"],
+        params: EnvironmentParamsSchema,
+        response: constructResponseSchema(z.array(CredentialBindingViewSchema)),
+      },
+    },
+    async (request) =>
+      openappaBatteriesService.listEnvironmentCredentialBindings({
+        organizationId: request.organizationId,
+        userId: request.user.id,
+        environment: request.params.environment,
+      }),
+  );
+  app.put(
+    "/api/openappa/environments/:environment/credential-bindings/:variable",
+    {
+      schema: {
+        operationId: RouteId.SetOpenappaEnvironmentCredentialBinding,
+        description:
+          "Bind a battery credential variable for one named environment's own connections, or unbind it with a null key. The batteries that environment includes in its own policy read it for that environment's MCP servers; the organization's bindings are not changed.",
+        tags: ["OpenAPPA"],
+        params: EnvironmentParamsSchema.extend(
+          CredentialBindingParamsSchema.shape,
+        ),
+        body: SetCredentialBindingSchema,
+        response: constructResponseSchema(PolicyDeclarationsViewSchema),
+      },
+    },
+    async (request) => {
+      const { environment, variable } = request.params;
+      request.auditResourceId = {
+        value: `${environment.toLowerCase()}/${variable}`,
+      };
+      return openappaBatteriesService.setCredentialBinding({
+        userId: request.user.id,
+        organizationId: request.organizationId,
+        variable,
+        key: request.body.key,
+        environment,
+      });
+    },
   );
   app.put(
     "/api/openappa/battery-packages/:name",

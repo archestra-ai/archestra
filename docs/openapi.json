@@ -399710,6 +399710,14 @@
                       "replace",
                       "keep"
                     ]
+                  },
+                  "batteriesOnMove": {
+                    "description": "For a move out of an environment that connects a Guardrails battery for itself: `bring` also binds that environment's credentials for the battery in the environment the server goes to, where that one has no connection of its own and the caller may change its policy and use each credential. `leave`, the default, moves no credential: the server reads the connection the environment it goes to has, or the battery's rules without lookups until a credential is bound there. A connection that environment already has is never replaced.",
+                    "type": "string",
+                    "enum": [
+                      "bring",
+                      "leave"
+                    ]
                   }
                 }
               }
@@ -511990,6 +511998,88 @@
                               "type": "string"
                             }
                           },
+                          "organization": {
+                            "type": "boolean"
+                          },
+                          "connections": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "environment": {
+                                  "type": "string"
+                                },
+                                "status": {
+                                  "type": "string",
+                                  "enum": [
+                                    "unavailable",
+                                    "missing_credentials",
+                                    "naming_conflict",
+                                    "server_missing",
+                                    "unrouted",
+                                    "refused",
+                                    "active"
+                                  ]
+                                },
+                                "ready": {
+                                  "type": "boolean"
+                                },
+                                "credentials": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "variable": {
+                                        "type": "string"
+                                      },
+                                      "key": {
+                                        "nullable": true,
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "variable",
+                                      "key"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "servers": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "target": {
+                                        "type": "string"
+                                      },
+                                      "environment": {
+                                        "nullable": true,
+                                        "type": "string"
+                                      },
+                                      "catalogId": {
+                                        "nullable": true,
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "target",
+                                      "environment",
+                                      "catalogId"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                }
+                              },
+                              "required": [
+                                "environment",
+                                "status",
+                                "ready",
+                                "credentials",
+                                "servers"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
                           "served": {
                             "nullable": true,
                             "type": "object",
@@ -512029,6 +512119,8 @@
                           "servers",
                           "credentials",
                           "helpers",
+                          "organization",
+                          "connections",
                           "served"
                         ],
                         "additionalProperties": false
@@ -512245,6 +512337,29 @@
                         ],
                         "additionalProperties": false
                       }
+                    },
+                    "environmentCredentialBindings": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "environment": {
+                            "type": "string"
+                          },
+                          "variable": {
+                            "type": "string"
+                          },
+                          "key": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "environment",
+                          "variable",
+                          "key"
+                        ],
+                        "additionalProperties": false
+                      }
                     }
                   },
                   "required": [
@@ -512255,7 +512370,8 @@
                     "lastError",
                     "composition",
                     "managedInGithub",
-                    "credentialBindings"
+                    "credentialBindings",
+                    "environmentCredentialBindings"
                   ],
                   "additionalProperties": false
                 }
@@ -513996,6 +514112,13 @@
                     "nullable": true,
                     "type": "string",
                     "pattern": "^[0-9a-f]{64}$"
+                  },
+                  "connection": {
+                    "type": "string",
+                    "enum": [
+                      "own",
+                      "organization"
+                    ]
                   }
                 },
                 "required": [
@@ -514132,6 +514255,88 @@
                       "items": {
                         "type": "string"
                       }
+                    },
+                    "organization": {
+                      "type": "boolean"
+                    },
+                    "connections": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "environment": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "unavailable",
+                              "missing_credentials",
+                              "naming_conflict",
+                              "server_missing",
+                              "unrouted",
+                              "refused",
+                              "active"
+                            ]
+                          },
+                          "ready": {
+                            "type": "boolean"
+                          },
+                          "credentials": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "variable": {
+                                  "type": "string"
+                                },
+                                "key": {
+                                  "nullable": true,
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "variable",
+                                "key"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "servers": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "target": {
+                                  "type": "string"
+                                },
+                                "environment": {
+                                  "nullable": true,
+                                  "type": "string"
+                                },
+                                "catalogId": {
+                                  "nullable": true,
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "target",
+                                "environment",
+                                "catalogId"
+                              ],
+                              "additionalProperties": false
+                            }
+                          }
+                        },
+                        "required": [
+                          "environment",
+                          "status",
+                          "ready",
+                          "credentials",
+                          "servers"
+                        ],
+                        "additionalProperties": false
+                      }
                     }
                   },
                   "required": [
@@ -514145,7 +514350,9 @@
                     "line",
                     "servers",
                     "credentials",
-                    "helpers"
+                    "helpers",
+                    "organization",
+                    "connections"
                   ],
                   "additionalProperties": false
                 }
@@ -514913,6 +515120,88 @@
                       "items": {
                         "type": "string"
                       }
+                    },
+                    "organization": {
+                      "type": "boolean"
+                    },
+                    "connections": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "environment": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "unavailable",
+                              "missing_credentials",
+                              "naming_conflict",
+                              "server_missing",
+                              "unrouted",
+                              "refused",
+                              "active"
+                            ]
+                          },
+                          "ready": {
+                            "type": "boolean"
+                          },
+                          "credentials": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "variable": {
+                                  "type": "string"
+                                },
+                                "key": {
+                                  "nullable": true,
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "variable",
+                                "key"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "servers": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "target": {
+                                  "type": "string"
+                                },
+                                "environment": {
+                                  "nullable": true,
+                                  "type": "string"
+                                },
+                                "catalogId": {
+                                  "nullable": true,
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "target",
+                                "environment",
+                                "catalogId"
+                              ],
+                              "additionalProperties": false
+                            }
+                          }
+                        },
+                        "required": [
+                          "environment",
+                          "status",
+                          "ready",
+                          "credentials",
+                          "servers"
+                        ],
+                        "additionalProperties": false
+                      }
                     }
                   },
                   "required": [
@@ -514926,7 +515215,9 @@
                     "line",
                     "servers",
                     "credentials",
-                    "helpers"
+                    "helpers",
+                    "organization",
+                    "connections"
                   ],
                   "additionalProperties": false
                 }
@@ -516505,6 +516796,88 @@
                               "type": "string"
                             }
                           },
+                          "organization": {
+                            "type": "boolean"
+                          },
+                          "connections": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "environment": {
+                                  "type": "string"
+                                },
+                                "status": {
+                                  "type": "string",
+                                  "enum": [
+                                    "unavailable",
+                                    "missing_credentials",
+                                    "naming_conflict",
+                                    "server_missing",
+                                    "unrouted",
+                                    "refused",
+                                    "active"
+                                  ]
+                                },
+                                "ready": {
+                                  "type": "boolean"
+                                },
+                                "credentials": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "variable": {
+                                        "type": "string"
+                                      },
+                                      "key": {
+                                        "nullable": true,
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "variable",
+                                      "key"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "servers": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "target": {
+                                        "type": "string"
+                                      },
+                                      "environment": {
+                                        "nullable": true,
+                                        "type": "string"
+                                      },
+                                      "catalogId": {
+                                        "nullable": true,
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "target",
+                                      "environment",
+                                      "catalogId"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                }
+                              },
+                              "required": [
+                                "environment",
+                                "status",
+                                "ready",
+                                "credentials",
+                                "servers"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
                           "served": {
                             "nullable": true,
                             "type": "object",
@@ -516544,6 +516917,8 @@
                           "servers",
                           "credentials",
                           "helpers",
+                          "organization",
+                          "connections",
                           "served"
                         ],
                         "additionalProperties": false
@@ -516760,6 +517135,29 @@
                         ],
                         "additionalProperties": false
                       }
+                    },
+                    "environmentCredentialBindings": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "environment": {
+                            "type": "string"
+                          },
+                          "variable": {
+                            "type": "string"
+                          },
+                          "key": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "environment",
+                          "variable",
+                          "key"
+                        ],
+                        "additionalProperties": false
+                      }
                     }
                   },
                   "required": [
@@ -516770,7 +517168,8 @@
                     "lastError",
                     "composition",
                     "managedInGithub",
-                    "credentialBindings"
+                    "credentialBindings",
+                    "environmentCredentialBindings"
                   ],
                   "additionalProperties": false
                 }
@@ -517017,6 +517416,1115 @@
           ]
         },
         "description": "Authentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`guardrailsPolicy:update`](/docs/reference/permissions#guardrailsPolicy:update): Validate and edit Guardrails policy and manage batteries"
+      }
+    },
+    "/api/openappa/environments/{environment}/credential-bindings": {
+      "get": {
+        "operationId": "getOpenappaEnvironmentCredentialBindings",
+        "tags": [
+          "OpenAPPA"
+        ],
+        "description": "List the credential bindings of one named environment's own battery connections; credential values are never returned.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`guardrailsPolicy:read`](/docs/reference/permissions#guardrailsPolicy:read): View Guardrails policy, batteries, and coverage",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "path",
+            "name": "environment",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "variable": {
+                        "type": "string"
+                      },
+                      "credentialKey": {
+                        "type": "string"
+                      },
+                      "hasValue": {
+                        "type": "boolean"
+                      },
+                      "updatedBy": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "createdAt": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "updatedAt": {
+                        "type": "string",
+                        "format": "date-time"
+                      }
+                    },
+                    "required": [
+                      "variable",
+                      "credentialKey",
+                      "hasValue",
+                      "updatedBy",
+                      "createdAt",
+                      "updatedAt"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_validation_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authentication_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authorization_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_not_found_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_conflict_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_internal_server_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        "x-required-permissions": {
+          "kind": "static",
+          "permissions": [
+            "guardrailsPolicy:read"
+          ]
+        }
+      }
+    },
+    "/api/openappa/environments/{environment}/credential-bindings/{variable}": {
+      "put": {
+        "operationId": "setOpenappaEnvironmentCredentialBinding",
+        "tags": [
+          "OpenAPPA"
+        ],
+        "description": "Bind a battery credential variable for one named environment's own connections, or unbind it with a null key. The batteries that environment includes in its own policy read it for that environment's MCP servers; the organization's bindings are not changed.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`guardrailsPolicy:update`](/docs/reference/permissions#guardrailsPolicy:update): Validate and edit Guardrails policy and manage batteries",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "key": {
+                    "nullable": true,
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  }
+                },
+                "required": [
+                  "key"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "path",
+            "name": "environment",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^APPA_PROVIDER_[A-Z0-9_]+$"
+            },
+            "in": "path",
+            "name": "variable",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "batteries": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "entry": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "source": {
+                            "type": "string",
+                            "enum": [
+                              "bundled",
+                              "upload"
+                            ]
+                          },
+                          "packageHash": {
+                            "nullable": true,
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "unavailable",
+                              "missing_credentials",
+                              "naming_conflict",
+                              "server_missing",
+                              "unrouted",
+                              "refused",
+                              "active"
+                            ]
+                          },
+                          "scope": {
+                            "type": "string",
+                            "enum": [
+                              "catalogs",
+                              "organization"
+                            ]
+                          },
+                          "composed": {
+                            "type": "boolean"
+                          },
+                          "line": {
+                            "type": "number"
+                          },
+                          "servers": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "target": {
+                                  "type": "string"
+                                },
+                                "environment": {
+                                  "nullable": true,
+                                  "type": "string"
+                                },
+                                "catalogId": {
+                                  "nullable": true,
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "target",
+                                "environment",
+                                "catalogId"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "credentials": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "variable": {
+                                  "type": "string"
+                                },
+                                "key": {
+                                  "nullable": true,
+                                  "type": "string"
+                                },
+                                "source": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "enum": [
+                                        "policy",
+                                        "binding"
+                                      ]
+                                    },
+                                    {
+                                      "type": "string",
+                                      "nullable": true,
+                                      "enum": [
+                                        null
+                                      ]
+                                    }
+                                  ]
+                                },
+                                "readers": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                }
+                              },
+                              "required": [
+                                "variable",
+                                "key",
+                                "source",
+                                "readers"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "helpers": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "organization": {
+                            "type": "boolean"
+                          },
+                          "connections": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "environment": {
+                                  "type": "string"
+                                },
+                                "status": {
+                                  "type": "string",
+                                  "enum": [
+                                    "unavailable",
+                                    "missing_credentials",
+                                    "naming_conflict",
+                                    "server_missing",
+                                    "unrouted",
+                                    "refused",
+                                    "active"
+                                  ]
+                                },
+                                "ready": {
+                                  "type": "boolean"
+                                },
+                                "credentials": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "variable": {
+                                        "type": "string"
+                                      },
+                                      "key": {
+                                        "nullable": true,
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "variable",
+                                      "key"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "servers": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "target": {
+                                        "type": "string"
+                                      },
+                                      "environment": {
+                                        "nullable": true,
+                                        "type": "string"
+                                      },
+                                      "catalogId": {
+                                        "nullable": true,
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "target",
+                                      "environment",
+                                      "catalogId"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                }
+                              },
+                              "required": [
+                                "environment",
+                                "status",
+                                "ready",
+                                "credentials",
+                                "servers"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "served": {
+                            "nullable": true,
+                            "type": "object",
+                            "properties": {
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "unavailable",
+                                  "missing_credentials",
+                                  "naming_conflict",
+                                  "server_missing",
+                                  "unrouted",
+                                  "refused",
+                                  "active"
+                                ]
+                              },
+                              "composed": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "status",
+                              "composed"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": [
+                          "entry",
+                          "name",
+                          "source",
+                          "packageHash",
+                          "status",
+                          "scope",
+                          "composed",
+                          "line",
+                          "servers",
+                          "credentials",
+                          "helpers",
+                          "organization",
+                          "connections",
+                          "served"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "unusedAliases": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "namespace": {
+                            "type": "string"
+                          },
+                          "servers": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "line": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "namespace",
+                          "servers",
+                          "line"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "repositoryFiles": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "path": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "path"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "rootRevision": {
+                      "type": "number"
+                    },
+                    "lastError": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "composition": {
+                      "type": "object",
+                      "properties": {
+                        "served": {
+                          "oneOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": [
+                                    "current"
+                                  ]
+                                },
+                                "rootRevision": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "composedAt": {
+                                  "type": "string",
+                                  "format": "date-time"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "rootRevision",
+                                "composedAt"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": [
+                                    "previous"
+                                  ]
+                                },
+                                "rootRevision": {
+                                  "nullable": true,
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "composedAt": {
+                                  "nullable": true,
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                "batteries": {
+                                  "nullable": true,
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "name": {
+                                        "type": "string"
+                                      },
+                                      "status": {
+                                        "type": "string",
+                                        "enum": [
+                                          "unavailable",
+                                          "missing_credentials",
+                                          "naming_conflict",
+                                          "server_missing",
+                                          "unrouted",
+                                          "refused",
+                                          "active"
+                                        ]
+                                      },
+                                      "composed": {
+                                        "type": "boolean"
+                                      }
+                                    },
+                                    "required": [
+                                      "name",
+                                      "status",
+                                      "composed"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "rootRevision",
+                                "composedAt",
+                                "batteries"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": [
+                                    "root_only"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "kind"
+                              ],
+                              "additionalProperties": false
+                            }
+                          ]
+                        },
+                        "refusal": {
+                          "nullable": true,
+                          "type": "object",
+                          "properties": {
+                            "message": {
+                              "type": "string"
+                            },
+                            "at": {
+                              "type": "string",
+                              "format": "date-time"
+                            },
+                            "rootRevision": {
+                              "nullable": true,
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "message",
+                            "at",
+                            "rootRevision"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "served",
+                        "refusal"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "managedInGithub": {
+                      "type": "boolean"
+                    },
+                    "credentialBindings": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "variable": {
+                            "type": "string"
+                          },
+                          "key": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "variable",
+                          "key"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "environmentCredentialBindings": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "environment": {
+                            "type": "string"
+                          },
+                          "variable": {
+                            "type": "string"
+                          },
+                          "key": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "environment",
+                          "variable",
+                          "key"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "batteries",
+                    "unusedAliases",
+                    "repositoryFiles",
+                    "rootRevision",
+                    "lastError",
+                    "composition",
+                    "managedInGithub",
+                    "credentialBindings",
+                    "environmentCredentialBindings"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_validation_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authentication_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authorization_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_not_found_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_conflict_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_internal_server_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        "x-required-permissions": {
+          "kind": "static",
+          "permissions": [
+            "guardrailsPolicy:update"
+          ]
+        }
       }
     },
     "/api/openappa/battery-packages/{name}": {
@@ -525891,6 +527399,48 @@
                         "keep"
                       ],
                       "additionalProperties": false
+                    },
+                    "batteries": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "battery": {
+                            "type": "string"
+                          },
+                          "credentials": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "target": {
+                            "type": "string",
+                            "enum": [
+                              "own",
+                              "organization",
+                              "none"
+                            ]
+                          },
+                          "targetCredentials": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "canBring": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "battery",
+                          "credentials",
+                          "target",
+                          "targetCredentials",
+                          "canBring"
+                        ],
+                        "additionalProperties": false
+                      }
                     }
                   },
                   "required": [

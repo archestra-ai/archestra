@@ -574,6 +574,33 @@ const ServerRulesMoveDocumentSchema = z.object({
 });
 
 /**
+ * One battery the environment a moved server leaves connects for itself and
+ * binds to the server: what reads its lookups where the server goes.
+ */
+export const MovedBatterySchema = z.object({
+  battery: z.string(),
+  /** The credentials bound for it in the environment the server leaves, by key. */
+  credentials: z.array(z.string()),
+  /**
+   * What the environment it goes to has for the battery: a connection of
+   * its own (`own`), the organization's, which it follows (`organization`),
+   * or none, where the battery's rules apply without a credential until one
+   * is bound there.
+   */
+  target: z.enum(["own", "organization", "none"]),
+  /** The credentials that connection reads, by key. */
+  targetCredentials: z.array(z.string()),
+  /**
+   * Whether the caller may bring the credentials along
+   * (`batteriesOnMove: "bring"`): the environment it goes to has no
+   * connection of its own yet, and the caller may change that environment's
+   * policy and use each credential.
+   */
+  canBring: z.boolean(),
+});
+export type MovedBattery = z.infer<typeof MovedBatterySchema>;
+
+/**
  * What renaming an MCP server, or moving it to another environment, does
  * with its Guardrails rules, before the change is made: nothing (`none`),
  * the texts it writes (`moves`), the texts either answer writes where the
@@ -600,6 +627,12 @@ export const ServerRulesMovePreviewSchema = z.object({
       keep: z.array(ServerRulesMoveDocumentSchema),
     })
     .optional(),
+  /**
+   * For a move: the batteries the environment it leaves connects for itself
+   * and binds to the server. A move never copies or replaces a credential
+   * unless it is asked to bring one along.
+   */
+  batteries: z.array(MovedBatterySchema).optional(),
 });
 export type ServerRulesMovePreview = z.infer<
   typeof ServerRulesMovePreviewSchema

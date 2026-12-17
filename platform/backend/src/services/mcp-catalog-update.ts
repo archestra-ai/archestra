@@ -120,6 +120,13 @@ export const UpdateMcpCatalogItemBodySchema =
       .describe(
         "For a move to an environment whose Guardrails policy already has rules for this server's name: `replace` writes the server's own rules over those for the same tools, `keep` leaves that policy as it is and removes the server's own rules from the policy of the environment it leaves. Without it such a move is refused with the code `guardrails_move_choice`.",
       ),
+    // Not a column either: read by a move to another environment alone.
+    batteriesOnMove: z
+      .enum(["bring", "leave"])
+      .optional()
+      .describe(
+        "For a move out of an environment that connects a Guardrails battery for itself: `bring` also binds that environment's credentials for the battery in the environment the server goes to, where that one has no connection of its own and the caller may change its policy and use each credential. `leave`, the default, moves no credential: the server reads the connection the environment it goes to has, or the battery's rules without lookups until a credential is bound there. A connection that environment already has is never replaced.",
+      ),
   });
 export async function cascadeReinstallForCatalog(
   originalCatalogItem: InternalMcpCatalog,
@@ -439,6 +446,7 @@ export async function updateMcpCatalogItem(params: {
   const {
     multitenant: requestedMultitenant,
     guardrailsOnMove,
+    batteriesOnMove,
     // SPDX-SnippetBegin
     // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
     // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
@@ -762,6 +770,11 @@ export async function updateMcpCatalogItem(params: {
   // twice for a rename: once before the rename is committed, so a request
   // the environment refuses leaves the name as it was, and once at its
   // usual place, on the values as they are stored.
+  // The batteries a move brings credentials along for: read where the move
+  // is checked, before the server's row or its rules change.
+  let batteriesFollowing: Awaited<
+    ReturnType<typeof openappaBatteriesService.connectionsFollowing>
+  > = [];
   const assertEnvironmentAccepts = async (
     environment: LocalConfig["environment"],
   ) => {
@@ -808,6 +821,16 @@ export async function updateMcpCatalogItem(params: {
         environmentId: governingEnvironmentId,
         held: guardrailsOnMove,
       });
+      // Read before anything changes: what the server's batteries read
+      // where it is, which is what `bring` binds where it goes.
+      if (batteriesOnMove === "bring")
+        batteriesFollowing =
+          await openappaBatteriesService.connectionsFollowing({
+            organizationId,
+            userId,
+            catalogId: id,
+            environmentId: governingEnvironmentId,
+          });
     }
 
     // Enforce the governing environment's allowlist regex. Validate when
@@ -1318,6 +1341,14 @@ export async function updateMcpCatalogItem(params: {
       });
       // What could not follow is what the caller has to know about.
       if (moved && guardrailsRules?.state !== "failed") guardrailsRules = moved;
+      if (batteriesFollowing.length > 0)
+        await openappaBatteriesService.bringConnections({
+          organizationId,
+          userId,
+          from: originalCatalogItem.environmentId,
+          to: catalogItem.environmentId,
+          following: batteriesFollowing,
+        });
       await openappaBatteriesService.recompileForCatalog(
         catalogItem.organizationId,
       );

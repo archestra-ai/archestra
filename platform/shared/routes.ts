@@ -1183,6 +1183,10 @@ export const RouteId = {
   SetOpenappaCredentialBinding: "setOpenappaCredentialBinding",
   GetOpenappaCredentialBindings: "getOpenappaCredentialBindings",
   GetOpenappaCredentialBinding: "getOpenappaCredentialBinding",
+  GetOpenappaEnvironmentCredentialBindings:
+    "getOpenappaEnvironmentCredentialBindings",
+  SetOpenappaEnvironmentCredentialBinding:
+    "setOpenappaEnvironmentCredentialBinding",
   GetOpenappaPolicyDeclarations: "getOpenappaPolicyDeclarations",
   ConsultOpenappaBatteryHelper: "consultOpenappaBatteryHelper",
   // white-label-ok: operation id for the builtin = "archestra" annotator route, a wire identifier

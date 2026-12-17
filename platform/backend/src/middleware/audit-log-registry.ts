@@ -43,6 +43,7 @@ import OauthClientFederatedCredentialModel from "@/models/oauth-client-federated
 import OpenAppaBatteryInstallModel from "@/models/openappa-battery-install";
 import OpenAppaBatteryPackageModel from "@/models/openappa-battery-package";
 import OpenAppaCredentialBindingModel from "@/models/openappa-credential-binding";
+import OpenAppaEnvironmentCredentialBindingModel from "@/models/openappa-environment-credential-binding";
 import OpenAppaGithubSyncModel from "@/models/openappa-github-sync";
 import OpenAppaYellModel from "@/models/openappa-yell";
 import OrganizationModel from "@/models/organization";
@@ -1068,6 +1069,13 @@ export const AUDITABLE_ROUTES: Record<string, AuditableRouteConfig> = {
     resourceIdParam: "variable",
     fetchById: (variable, orgId) =>
       OpenAppaCredentialBindingModel.findByIdForAudit(variable, orgId),
+  },
+  // One named environment's own binding. The handler names it, as
+  // `<environment>/<variable>`: the route has two parameters.
+  "/api/openappa/environments/:environment/credential-bindings/:variable": {
+    resourceType: "openappaCredentialBinding",
+    fetchById: (id, orgId) =>
+      OpenAppaEnvironmentCredentialBindingModel.findByIdForAudit(id, orgId),
   },
   "/api/openappa/battery-packages/:contentHash": {
     resourceType: "openappaBatteryPackage",

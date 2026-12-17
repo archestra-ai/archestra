@@ -2062,6 +2062,14 @@ export const requiredEndpointPermissionsMap: Partial<
   // The variable -> key pairs are readable through GetOpenappaPolicyDeclarations too.
   [RouteId.GetOpenappaCredentialBindings]: { guardrailsPolicy: ["read"] },
   [RouteId.GetOpenappaCredentialBinding]: { guardrailsPolicy: ["read"] },
+  // A named environment's own bindings: the handlers also take the caller's
+  // access to that environment, and a write takes `use` on the credential.
+  [RouteId.GetOpenappaEnvironmentCredentialBindings]: {
+    guardrailsPolicy: ["read"],
+  },
+  [RouteId.SetOpenappaEnvironmentCredentialBinding]: {
+    guardrailsPolicy: ["update"],
+  },
   [RouteId.GetOpenappaPolicyDeclarations]: { guardrailsPolicy: ["read"] },
   // Publishing a held pull is a policy write; each reason it names carries its
   // own permission on top, checked where the pull's changes are known.

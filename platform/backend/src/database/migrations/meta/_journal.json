@@ -5006,6 +5006,13 @@
       "when": 1797847847699,
       "tag": "0714_guardrails-environment-policy-levels",
       "breakpoints": true
+    },
+    {
+      "idx": 715,
+      "version": "7",
+      "when": 1797847963234,
+      "tag": "0715_openappa-environment-credential-bindings",
+      "breakpoints": true
     }
   ]
 }

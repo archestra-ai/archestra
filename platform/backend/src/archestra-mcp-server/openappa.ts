@@ -1052,7 +1052,7 @@ const registry = defineArchestraTools([
     title: "List OpenAPPA batteries that fit",
     annotations: { readOnlyHint: true },
     description:
-      "List the batteries that fit the MCP servers you can see and are not declared yet, or only those fitting one server when mcpServerId is a catalog ID. Omit mcpServerId for all visible servers. Each fit gives the `include` entry to add to the policy (the one get_guardrails_policy reads without `environment`), the battery's namespaces to point at the server's `toolPrefixes` with an `[aliases.mcp]` line in the policy of the environment the server is in (the policy itself for a server in the built-in environment, that environment's own policy for any other), the credential variables to bind to a runtime credential key with bind_guardrails_credential (the policy text may not hold a `[credentials]` line), `newlyCovered` (the server's tools no rule names today that it would judge), and every battery rule for the server's tools: its kind (`read` narrows labels, `write` requires labels and can block a call, `approval` asks a person, `neutral` does neither), delta, requires, annotator, and `currentRule`, what judges the tool today. A rule written in a policy keeps priority over the battery's. This changes nothing. Declared batteries and their status are in get_guardrails_policy.",
+      "List the batteries that fit the MCP servers you can see and are not declared yet, or only those fitting one server when mcpServerId is a catalog ID. Omit mcpServerId for all visible servers. Each fit gives the `include` entry to add to the policy (the one get_guardrails_policy reads without `environment`) or, for a server of another environment that connects the battery for itself, with its own credential, to that environment's own policy, the battery's namespaces to point at the server's `toolPrefixes` with an `[aliases.mcp]` line in the policy of the environment the server is in (the policy itself for a server in the built-in environment, that environment's own policy for any other), the credential variables to bind to a runtime credential key with bind_guardrails_credential (the policy text may not hold a `[credentials]` line), `newlyCovered` (the server's tools no rule names today that it would judge), and every battery rule for the server's tools: its kind (`read` narrows labels, `write` requires labels and can block a call, `approval` asks a person, `neutral` does neither), delta, requires, annotator, and `currentRule`, what judges the tool today. A rule written in a policy keeps priority over the battery's. This changes nothing. Declared batteries and their status are in get_guardrails_policy.",
     schema: z.strictObject({
       mcpServerId: UuidIdSchema.nullish().describe(
         "The catalog ID of one MCP server. Omit it for every server you can see.",
@@ -1075,7 +1075,7 @@ const registry = defineArchestraTools([
     title: "Validate OpenAPPA policy",
     annotations: { readOnlyHint: true },
     description:
-      "Validate a proposed text of the policy (organization.appa.toml) without applying changes. The batteries its `include` list names are composed into the check, so an entry no battery answers is refused unless the current revision already spells it — an entry the current revision keeps is valid with a warning instead, and `warnings` names every battery that would govern nothing. The text is also composed as this deployment would compose it, with every battery held back by a missing server, credential or package composed as empty: a refusal the text introduces is an error, and one the current revision already meets is a warning naming the held-back battery to fix. Pass another environment's id as `environment` to validate a proposed text of that environment's own policy instead: it may hold [[policy.tool]] rules for MCP servers' tools, named <server>__<tool>, the [[policy.annotator]] entries those rules name, `[policy.deployment] confined_results` for its own tools and `[aliases.mcp]` lines, and it is composed under the policy as saved. The built-in environment's policy is the policy itself: validate it without `environment`. Report the warnings; do not read `valid` alone as working. Explain the intended behavior to the user before updating their policy.",
+      "Validate a proposed text of the policy (organization.appa.toml) without applying changes. The batteries its `include` list names are composed into the check, so an entry no battery answers is refused unless the current revision already spells it — an entry the current revision keeps is valid with a warning instead, and `warnings` names every battery that would govern nothing. The text is also composed as this deployment would compose it, with every battery held back by a missing server, credential or package composed as empty: a refusal the text introduces is an error, and one the current revision already meets is a warning naming the held-back battery to fix. Pass another environment's id as `environment` to validate a proposed text of that environment's own policy instead: it may hold [[policy.tool]] rules for MCP servers' tools, named <server>__<tool>, the [[policy.annotator]] entries those rules name, `[policy.deployment] confined_results` for its own tools, `[aliases.mcp]` lines and the `include` entries of the bundled batteries it connects for its own servers (`batteries/<name>/appa.toml`), and it is composed under the policy as saved. The built-in environment's policy is the policy itself: validate it without `environment`. Report the warnings; do not read `valid` alone as working. Explain the intended behavior to the user before updating their policy.",
     schema: z
       .strictObject({
         content: GuardrailsPolicyContentSchema,
@@ -1327,7 +1327,7 @@ const registry = defineArchestraTools([
     shortName: "bind_guardrails_credential",
     title: "Bind OpenAPPA battery credential",
     description:
-      "Bind one battery credential variable to a runtime credential key, or pass key null to unbind it. The binding is stored beside the policy, not in its text, so it needs no policy change and works while Git sync owns the policy. One variable has one key for the whole organization: every battery whose `credentials` list it is in reads that key. Use the variable names list_guardrails_battery_fits returns and keys from list_runtime_credentials that have an organization value. A variable bound by a `[credentials]` line in the policy text is refused; that line wins until a policy change removes it (update_guardrails_policy; with Git sync, through the repository). Returns every declared battery with its credentials and their source.",
+      "Bind one battery credential variable to a runtime credential key, or pass key null to unbind it. The binding is stored beside the policy, not in its text, so it needs no policy change and works while Git sync owns the policy. One variable has one key for the whole organization: every battery whose `credentials` list it is in reads that key. Pass another environment's id as `environment` to bind the variable for that environment's own connections instead: the bundled batteries that environment includes in its own policy then read this key for that environment's MCP servers, and the organization's binding is not changed. An environment that includes a battery reads its own keys once every variable of the battery is bound there with a value, and follows the organization's until then; it takes the right to change that environment's policy. Use the variable names list_guardrails_battery_fits returns and keys from list_runtime_credentials that have an organization value. A variable bound by a `[credentials]` line in the policy text is refused; that line wins until a policy change removes it (update_guardrails_policy; with Git sync, through the repository). Returns every declared battery with its credentials and their source.",
     schema: z.strictObject({
       variable: z
         .string()
@@ -1341,18 +1341,22 @@ const registry = defineArchestraTools([
         .max(200)
         .nullable()
         .describe("The runtime credential key to bind, or null to unbind."),
+      environment: PolicyEnvironmentSchema,
     }),
     handler: ({ args, context }) =>
       refusalAsResult(async () => {
         const { organizationId, userId } = organizationUser(context);
+        const environment = namedEnvironment(args.environment);
         // TOOL_PERMISSIONS checks guardrailsPolicy:update; the service also
-        // requires `use` on the credential, as the REST route does.
+        // requires `use` on the credential, as the REST route does, and for
+        // a named environment the caller's right to change its policy.
         return result(
           await openappaBatteriesService.setCredentialBinding({
             userId,
             organizationId,
             variable: args.variable,
             key: args.key,
+            ...(environment === null ? {} : { environment }),
           }),
         );
       }),

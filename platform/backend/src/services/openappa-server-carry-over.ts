@@ -27,7 +27,9 @@ import {
   placedEnvironmentFolders,
   resolveEnvironmentFolders,
 } from "@/openappa/environment-folders";
+import { bundledEntry, openappaDeclarations } from "@/openappa/declarations";
 import { serverAliases } from "@/openappa/environment-identities";
+import { levelBatteries, levelTargets } from "@/openappa/environment-levels";
 import {
   DEFAULT_ENVIRONMENT_KEY,
   environmentIdOf,
@@ -72,6 +74,8 @@ import {
   serverRulesPath,
   withCarryOver,
   withGuardrailsDeletion,
+  withIncludeEntry,
+  withoutIncludeEntry,
   withRequester,
   withServerGuardrailsRemoved,
   withServerGuardrailsRestored,
@@ -466,6 +470,18 @@ export async function serverGuardrailsMoveRefusal(params: {
  * stands, which the other has not changed yet. It changes nothing.
  */
 export async function previewServerGuardrailsMove(
+  params: Parameters<typeof previewServerRulesMove>[0],
+): Promise<ServerRulesMovePreview> {
+  const preview = await previewServerRulesMove(params);
+  if (preview.outcome === "refused" || params.clone || params.deleting)
+    return preview;
+  // What the batteries its environment connects for itself read where it
+  // goes: shown beside the rules, since no credential moves by itself.
+  const batteries = await openappaBatteriesService.connectionsFollowing(params);
+  return batteries.length > 0 ? { ...preview, batteries } : preview;
+}
+
+async function previewServerRulesMove(
   params: Caller & {
     catalogId: string;
     /** The environment it would be in; null for the built-in one. */
@@ -1582,16 +1598,27 @@ export async function moveServerGuardrails(
               environment: here,
             }),
           ]);
-          const content = withoutServerGuardrails({
+          const without = withoutServerGuardrails({
             root: root.content,
             level: level.content,
             prefix: server.prefix,
           });
-          if (content === null)
+          if (without === null)
             throw new ApiError(
               409,
               `${server.name}'s Guardrails rules were copied to the policy of the environment it is in now, and stay in the policy of the one it left as well: they are written in a way they could not be taken out. Remove them there in the policy.`,
             );
+          // A battery the environment connects for itself leaves with the
+          // last server it was bound to there.
+          const { source: content } = await withConnectionsCarried({
+            organizationId,
+            root: root.content,
+            left: level.content,
+            prefix: server.prefix,
+            named: true,
+            leaving: here,
+            written: { target: "", source: without },
+          });
           return content === level.content
             ? null
             : {
@@ -2097,9 +2124,26 @@ async function plannedMove(params: {
   if ("unfollowable" in moved)
     return { refusal: { kind: "unfollowable" }, changes: [] };
   const content = await withBoundServers(moved.target, moved.bindings);
-  if (content === target.content && moved.source === source.content)
+  // The batteries the environment it leaves connects for itself, and binds
+  // to it, go where it goes: see `withConnectionsCarried`.
+  const carried = (written: { target: string; source: string }) =>
+    withConnectionsCarried({
+      organizationId,
+      root: root.content,
+      left: source.content,
+      prefix: server.prefix,
+      named: !inRoot,
+      leaving: here,
+      written,
+    });
+  const plain = await carried({ target: content, source: moved.source });
+  if (plain.target === target.content && plain.source === source.content)
     return { changes: [] };
-  const changes = (written: { target: string; source: string }) => ({
+  const changes = async (unwritten: { target: string; source: string }) => {
+    const written = await carried(unwritten);
+    return changesOf(written);
+  };
+  const changesOf = (written: { target: string; source: string }) => ({
     changes: [
       ...(written.target === target.content
         ? []
@@ -2179,6 +2223,79 @@ async function plannedMove(params: {
   )
     return { refusal: { kind: "followed" }, changes: [] };
   return changes({ target: content, source: moved.source });
+}
+
+/**
+ * Both policy texts of a move with the batteries the environment the server
+ * leaves connects for itself, and binds to it, following the server.
+ *
+ * The environment it goes to gets the battery's `include` entry in its own
+ * policy when neither it nor the organization's policy has it: the server
+ * keeps the battery's rules there, without a credential until someone binds
+ * one for that environment. Where the environment it goes to already
+ * connects the battery, or follows the organization's connection, nothing is
+ * written: that connection is the one the server reads from then on, and no
+ * credential moves or is replaced. The built-in environment's connections
+ * are the organization's policy's own, which a move does not write.
+ *
+ * The entry leaves the environment the server left with the last server the
+ * battery was bound to there. The credential bound for that environment
+ * stays saved.
+ */
+async function withConnectionsCarried(params: {
+  organizationId: string;
+  root: string;
+  /** The level of the environment it leaves, before the move. */
+  left: string;
+  prefix: string;
+  /** False when it goes to the built-in environment. */
+  named: boolean;
+  /** The key of the environment it leaves. */
+  leaving: string;
+  written: { target: string; source: string };
+}): Promise<{ target: string; source: string }> {
+  const { organizationId, root, left, prefix, named } = params;
+  const connected = levelBatteries(left);
+  if (connected.length === 0) return params.written;
+  // A line may name a server the environment does not hold: only one it
+  // holds keeps the battery there.
+  const servers =
+    (await guardrailsPolicyService.environmentServers(organizationId)).get(
+      params.leaving,
+    ) ?? new Set<string>();
+  const rootAliases = serverAliases(root);
+  const leftAliases = serverAliases(left);
+  const inPolicy = new Set(levelBatteries(root));
+  let { target, source } = params.written;
+  for (const name of connected) {
+    const battery = await openappaDeclarations.resolveInstalled({
+      organizationId,
+      name,
+      packageHash: null,
+    });
+    const namespaces = battery?.namespaces ?? [name];
+    const reached = namespaces.some((namespace) =>
+      levelTargets({
+        namespace,
+        level: leftAliases,
+        root: rootAliases,
+      }).includes(prefix),
+    );
+    if (!reached) continue;
+    const entry = bundledEntry(name);
+    if (named && !inPolicy.has(name) && !levelBatteries(target).includes(name))
+      target = await withIncludeEntry(target, entry);
+    // Bound to another server there before the move, it stays for that one.
+    const bound = namespaces.some((namespace) =>
+      levelTargets({
+        namespace,
+        level: leftAliases,
+        root: rootAliases,
+      }).some((other) => other !== prefix && servers.has(other)),
+    );
+    if (!bound) source = await withoutIncludeEntry(source, entry);
+  }
+  return { target, source };
 }
 
 /**

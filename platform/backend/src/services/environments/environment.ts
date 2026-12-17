@@ -21,6 +21,7 @@ import {
   OrganizationModel,
   PlaywrightRuntimeModel,
 } from "@/models";
+import OpenAppaEnvironmentCredentialBindingModel from "@/models/openappa-environment-credential-binding";
 import { port } from "@/models/ports";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import {
@@ -547,6 +548,11 @@ export async function deleteEnvironment(params: {
 
   // Limits on the environment itself have no foreign key; drop them with it.
   await LimitModel.deleteForEntity({ entityType: "environment", entityId: id });
+  // So do the credentials bound for its own Guardrails battery connections.
+  await OpenAppaEnvironmentCredentialBindingModel.deleteForEnvironment({
+    organizationId,
+    environmentRef: id.toLowerCase(),
+  });
 
   teardownEnvironmentEngine(environment);
   // Its agents are now unbound, so their own engines move to the

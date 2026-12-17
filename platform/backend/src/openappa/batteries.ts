@@ -15,6 +15,7 @@ import OpenAppaBatteryInstallModel from "@/models/openappa-battery-install";
 import OpenAppaBatteryPackageModel from "@/models/openappa-battery-package";
 import OpenAppaCredentialBindingModel from "@/models/openappa-credential-binding";
 import OpenAppaDeploymentModel from "@/models/openappa-deployment";
+import OpenAppaEnvironmentCredentialBindingModel from "@/models/openappa-environment-credential-binding";
 import OpenAppaEffectivePolicyModel, {
   type EffectivePolicyValues,
 } from "@/models/openappa-effective-policy";
@@ -29,10 +30,12 @@ import {
   GUARDRAILS_REVISION_CONFLICT,
   guardrailsPolicyService,
   type LevelReplacement,
+  levelAccess,
 } from "@/services/guardrails-policy";
 import { openappaRepositoryIncludes } from "@/services/openappa-github-access";
 import { ApiError, GITHUB_COM_API_URL, type GitHubUserId } from "@/types";
 import type { GuardrailsPolicy } from "@/types/guardrails-policy";
+import type { MovedBattery } from "@/types/openappa-github-sync";
 import type {
   AttachReadiness,
   BatteryCredentialBindings,
@@ -64,6 +67,7 @@ import {
   declaredCredentials,
   deployBattery,
   deployedFiles,
+  deployedFromRow,
   deployedSource,
   prospectiveDeployment,
   viewedDeployment,
@@ -81,6 +85,7 @@ import {
   addedGrants,
   bundledEntry,
   type DeployedEntries,
+  type EntryResolution,
   grantKey,
   helperUrlBase,
   openappaDeclarations,
@@ -89,11 +94,15 @@ import {
   uploadedEntry,
 } from "./declarations";
 import { requireDriveCatalog } from "./drive-catalog";
-import { namespaceParts } from "./environment-identities";
+import { namespaceParts, serverIdentity } from "./environment-identities";
+import { DEFAULT_ENVIRONMENT_KEY, environmentKey } from "./environment-key";
 import {
+  type EnvironmentLevel,
   type LoweredRoot,
+  levelBatteries,
   levelNamespaces,
   lowerEnvironmentLevels,
+  scopeBatteryPolicy,
 } from "./environment-levels";
 import {
   withHostClientCodingAliases,
@@ -164,6 +173,25 @@ class OpenAppaBatteriesService {
   ): Promise<CredentialBindingView[]> {
     const [bindings, bindable] = await Promise.all([
       OpenAppaCredentialBindingModel.list(organizationId),
+      this.bindableKeys(organizationId),
+    ]);
+    return bindings.map((binding) => credentialBindingView(binding, bindable));
+  }
+
+  /** One named environment's stored credential bindings, without any value. */
+  async listEnvironmentCredentialBindings(params: {
+    organizationId: string;
+    userId: string;
+    environment: string;
+  }): Promise<CredentialBindingView[]> {
+    const { organizationId } = params;
+    const environmentRef =
+      await guardrailsPolicyService.requireNamedEnvironment(params);
+    const [bindings, bindable] = await Promise.all([
+      OpenAppaEnvironmentCredentialBindingModel.listForEnvironment({
+        organizationId,
+        environmentRef,
+      }),
       this.bindableKeys(organizationId),
     ]);
     return bindings.map((binding) => credentialBindingView(binding, bindable));
@@ -297,19 +325,40 @@ class OpenAppaBatteriesService {
   /** What the root declares, what came of each declaration, and what holds it back. */
   async policyDeclarations(
     organizationId: string,
+    options?: {
+      /**
+       * The named environments whose own connections the reader may see, by
+       * key; every one without it.
+       */
+      readable?: (environmentKey: string) => boolean;
+    },
   ): Promise<PolicyDeclarationsView> {
     const { policy, batteries, unusedAliases, included } =
       await this.current(organizationId);
-    const [sync, bindings] = await Promise.all([
+    const [sync, bindings, environmentBindings] = await Promise.all([
       OpenAppaGithubSyncModel.find(organizationId),
       OpenAppaCredentialBindingModel.list(organizationId),
+      OpenAppaEnvironmentCredentialBindingModel.list(organizationId),
     ]);
     const composition = compositionView(policy);
+    const readable = options?.readable ?? (() => true);
     return {
-      batteries: batteries.map((battery) => ({
-        ...battery,
-        served: servedOf(composition, battery),
-      })),
+      batteries: batteries
+        // A battery only environments connect is theirs to see.
+        .filter(
+          (battery) =>
+            battery.organization ||
+            battery.connections.some(({ environment }) =>
+              readable(environment),
+            ),
+        )
+        .map((battery) => ({
+          ...battery,
+          connections: battery.connections.filter(({ environment }) =>
+            readable(environment),
+          ),
+          served: servedOf(composition, battery),
+        })),
       unusedAliases,
       repositoryFiles: (included ?? []).map(({ path }) => ({ path })),
       rootRevision: policy.rootRevision,
@@ -320,6 +369,13 @@ class OpenAppaBatteriesService {
         variable,
         key: credentialKey,
       })),
+      environmentCredentialBindings: environmentBindings
+        .filter(({ environmentRef }) => readable(environmentRef))
+        .map(({ environmentRef, variable, credentialKey }) => ({
+          environment: environmentRef,
+          variable,
+          key: credentialKey,
+        })),
     };
   }
 
@@ -708,6 +764,24 @@ class OpenAppaBatteriesService {
       battery,
       catalogId: install.catalogId ?? null,
     });
+    if (install.connection === "own") {
+      if (catalog === null || install.packageHash !== null)
+        throw new ApiError(
+          400,
+          "An environment connects a bundled battery for its own MCP servers. An uploaded battery, or one that governs the organization, is included in the organization's policy.",
+        );
+      await this.connectInEnvironment({
+        organizationId,
+        userId,
+        battery,
+        catalog,
+      });
+      return this.batteryView({
+        organizationId,
+        name: install.batteryName,
+        catalogId: catalog.id,
+      });
+    }
     await this.editRoot({
       organizationId,
       userId,
@@ -840,8 +914,27 @@ class OpenAppaBatteriesService {
     organizationId: string;
     variable: string;
     key: string | null;
+    /**
+     * A named environment's id: the binding is then that environment's own,
+     * read by the batteries it connects for its own servers.
+     */
+    environment?: string;
   }): Promise<PolicyDeclarationsView> {
     const { userId, organizationId, variable, key } = params;
+    if (
+      params.environment !== undefined &&
+      environmentKey(params.environment) !== DEFAULT_ENVIRONMENT_KEY
+    ) {
+      await this.setEnvironmentCredentialBinding({
+        userId,
+        organizationId,
+        variable,
+        key,
+        environment: params.environment,
+      });
+      await this.recompose(organizationId);
+      return this.policyDeclarations(organizationId);
+    }
     const root = await guardrailsPolicyService.get(organizationId);
     const { credentials } = await openappaDeclarations.resolve({
       organizationId,
@@ -892,6 +985,366 @@ class OpenAppaBatteriesService {
   }
 
   /**
+   * Bind a helper variable for one named environment's own connections, or
+   * unbind it. It takes the right to change that environment's policy, and
+   * use of the credential: the binding hands its value to the bundled helper
+   * code of the batteries that environment connects.
+   */
+  private async setEnvironmentCredentialBinding(params: {
+    userId: string;
+    organizationId: string;
+    variable: string;
+    key: string | null;
+    environment: string;
+  }): Promise<void> {
+    const { userId, organizationId, variable, key } = params;
+    const environmentRef = await guardrailsPolicyService.requireNamedEnvironment(
+      {
+        organizationId,
+        userId,
+        environment: params.environment,
+        change: true,
+      },
+    );
+    if (key === null) {
+      const bound = await OpenAppaEnvironmentCredentialBindingModel.find({
+        organizationId,
+        environmentRef,
+        variable,
+      });
+      if (bound)
+        await CredentialAccess.requireUseOfKey({
+          organizationId,
+          userId,
+          key: bound.credentialKey,
+          message: `Use access to ${bound.credentialKey} is required to unbind it`,
+        });
+      await OpenAppaEnvironmentCredentialBindingModel.delete({
+        organizationId,
+        environmentRef,
+        variable,
+      });
+      return;
+    }
+    if (!(await this.bindableKeys(organizationId)).has(key))
+      throw new ApiError(
+        400,
+        `${key} is not a credential with an organization value`,
+      );
+    await CredentialAccess.requireByKey({
+      organizationId,
+      userId,
+      key,
+      action: "use",
+    });
+    await OpenAppaEnvironmentCredentialBindingModel.upsert({
+      organizationId,
+      environmentRef,
+      variable,
+      credentialKey: key,
+      updatedBy: isServiceAccountUserId(userId) ? null : userId,
+    });
+  }
+
+  /**
+   * Connect a bundled battery for one MCP server in its named environment's
+   * own policy: the battery's `include` entry and the alias line that binds
+   * it to the server are written there, and the organization's policy is not
+   * changed. The environment's servers then read the credentials bound for
+   * that environment.
+   */
+  private async connectInEnvironment(params: {
+    organizationId: string;
+    userId: string;
+    battery: NativeBatteryPackage;
+    catalog: { id: string; name: string; environmentId?: string | null };
+  }): Promise<void> {
+    const { organizationId, userId, battery, catalog } = params;
+    const environment = environmentKey(catalog.environmentId);
+    if (environment === DEFAULT_ENVIRONMENT_KEY)
+      throw new ApiError(
+        400,
+        `${catalog.name} is in the built-in environment, whose connection is the organization's own. Include the battery in the organization's policy instead.`,
+      );
+    const { targets, readiness } = await this.attachTargets({
+      organizationId,
+      catalogId: catalog.id,
+    });
+    assertAttachable({ catalog: catalog.name, readiness });
+    await this.editLevel({
+      organizationId,
+      userId,
+      environment,
+      edits: async (latest) => {
+        const resolution = await openappaDeclarations.resolve({
+          organizationId,
+          content: latest,
+        });
+        return [
+          { kind: "addInclude", entry: bundledEntry(battery.name) },
+          ...bindEdits({ resolution, namespaces: battery.namespaces, targets }),
+        ];
+      },
+    });
+  }
+
+  /**
+   * Take one MCP server off the battery its named environment connects for
+   * itself: its prefixes leave that environment's alias lines, and the
+   * battery's entry leaves with the last server it was bound to there. False
+   * when the server's environment does not connect the battery itself.
+   */
+  private async disconnectInEnvironment(params: {
+    organizationId: string;
+    userId: string;
+    batteryName: string;
+    namespaces: readonly string[];
+    catalog: { id: string; name: string; environmentId?: string | null };
+  }): Promise<boolean> {
+    const { organizationId, userId, batteryName, namespaces, catalog } = params;
+    const environment = environmentKey(catalog.environmentId);
+    if (environment === DEFAULT_ENVIRONMENT_KEY) return false;
+    const level = await guardrailsPolicyService.getLevel({
+      organizationId,
+      environment,
+    });
+    if (!levelBatteries(level.content).includes(batteryName)) return false;
+    const { targets } = await this.attachTargets({
+      organizationId,
+      catalogId: catalog.id,
+    });
+    await this.editLevel({
+      organizationId,
+      userId,
+      environment,
+      edits: async (latest) => {
+        const resolution = await openappaDeclarations.resolve({
+          organizationId,
+          content: latest,
+        });
+        const remaining = namespaces.some(
+          (namespace) =>
+            remainingTargets({ resolution, namespace, targets }).length > 0,
+        );
+        return [
+          ...(remaining
+            ? []
+            : [
+                {
+                  kind: "removeInclude" as const,
+                  entry: bundledEntry(batteryName),
+                },
+              ]),
+          ...unbindEdits({
+            resolution,
+            namespaces,
+            targets,
+            keep: new Set<string>(),
+          }),
+        ];
+      },
+    });
+    return true;
+  }
+
+  /**
+   * `editRoot` for a named environment's own policy: apply declaration edits
+   * to its latest revision and save them, with the caller's access to that
+   * environment.
+   */
+  private async editLevel(params: {
+    organizationId: string;
+    userId: string;
+    environment: string;
+    edits: (latest: string) => Promise<PolicyEditInput[]>;
+  }): Promise<void> {
+    const { organizationId, userId, environment } = params;
+    const native = await loadNative();
+    for (let attempt = 0; attempt < EDIT_ATTEMPTS; attempt++) {
+      const latest = await guardrailsPolicyService.getLevel({
+        organizationId,
+        environment,
+      });
+      // A level with no text yet starts as the policy's version alone.
+      const content =
+        latest.content.trim() === ""
+          ? await this.emptyLevel(organizationId)
+          : latest.content;
+      const edits = await params.edits(content);
+      if (edits.length === 0) return;
+      const edited = await native.editOpenappaPolicy(content, edits);
+      if (edited.content === undefined || edited.content === null)
+        throw new ApiError(400, edited.errors.join("\n"));
+      if (edited.content === latest.content) return;
+      try {
+        await guardrailsPolicyService.updateLevel({
+          organizationId,
+          userId,
+          environment,
+          content: edited.content,
+          expectedRevision: latest.revision,
+        });
+        return;
+      } catch (error) {
+        if (
+          !(error instanceof ApiError) ||
+          error.internalCode !== GUARDRAILS_REVISION_CONFLICT
+        )
+          throw error;
+      }
+    }
+    throw new ApiError(
+      409,
+      "This policy is being changed by someone else. Retry shortly.",
+    );
+  }
+
+  /** The text a named environment's policy starts from: the policy's version. */
+  private async emptyLevel(organizationId: string): Promise<string> {
+    const root = await guardrailsPolicyService.get(organizationId);
+    const version = /^\s*version\s*=\s*(\d+)/m.exec(root.content)?.[1] ?? "2";
+    return `[policy]\nversion = ${version}\n`;
+  }
+
+  /**
+   * The batteries the environment a server is in connects for itself and
+   * binds to it, with what moving the server to another environment means
+   * for each: the connection it reads there, and whether the caller may
+   * bring the credentials along. None for a server of the built-in
+   * environment, whose connections are the organization's: every
+   * environment without its own follows them already.
+   */
+  async connectionsFollowing(params: {
+    organizationId: string;
+    userId: string;
+    catalogId: string;
+    /** The environment it would be in; null for the built-in one. */
+    environmentId: string | null;
+  }): Promise<MovedBattery[]> {
+    const { organizationId, userId, catalogId } = params;
+    const catalog = await this.requireCatalog({ organizationId, catalogId });
+    const from = environmentKey(catalog.environmentId);
+    const to = environmentKey(params.environmentId);
+    if (from === to || from === DEFAULT_ENVIRONMENT_KEY) return [];
+    const { batteries } = await this.current(organizationId);
+    const following = batteries.flatMap((battery) => {
+      const connection = battery.connections.find(
+        ({ environment, servers }) =>
+          environment === from &&
+          servers.some((server) => server.catalogId === catalogId),
+      );
+      return connection ? [{ battery, connection }] : [];
+    });
+    if (following.length === 0) return [];
+    const [access, usable] = await Promise.all([
+      to === DEFAULT_ENVIRONMENT_KEY
+        ? null
+        : levelAccess({ organizationId, userId, environmentIds: [to] }),
+      CredentialAccess.usableKeys({
+        organizationId,
+        userId,
+        keys: following.flatMap(({ connection }) =>
+          connection.credentials.flatMap(({ key }) => key ?? []),
+        ),
+      }),
+    ]);
+    return following.map(({ battery, connection }) => {
+      const there = battery.connections.find(
+        ({ environment }) => environment === to,
+      );
+      const target = there
+        ? ("own" as const)
+        : battery.organization
+          ? ("organization" as const)
+          : ("none" as const);
+      const keys = connection.credentials.flatMap(({ key }) => key ?? []);
+      return {
+        battery: battery.name,
+        credentials: keys,
+        target,
+        targetCredentials: (there
+          ? there.credentials
+          : battery.organization
+            ? battery.credentials
+            : []
+        ).flatMap(({ key }) => key ?? []),
+        // The connection the environment already has is never replaced.
+        canBring:
+          target !== "own" &&
+          access?.changeable(to) === true &&
+          keys.length > 0 &&
+          keys.length === connection.credentials.length &&
+          keys.every((key) => usable.has(key)),
+      };
+    });
+  }
+
+  /**
+   * Bind, in the environment a server moved to, the credentials its
+   * batteries read where it came from: what `connectionsFollowing` answered
+   * before the move, for the batteries the caller may bring. The environment
+   * gets the battery's entry in its own policy, so its servers read these
+   * credentials from then on. A variable already bound there stays as it is.
+   */
+  async bringConnections(params: {
+    organizationId: string;
+    userId: string;
+    /** The environment the server left, and the one it is in now. */
+    from: string | null;
+    to: string | null;
+    following: readonly MovedBattery[];
+  }): Promise<void> {
+    const { organizationId, userId } = params;
+    const from = environmentKey(params.from);
+    const to = environmentKey(params.to);
+    const brought = params.following.filter(({ canBring }) => canBring);
+    if (brought.length === 0 || to === DEFAULT_ENVIRONMENT_KEY) return;
+    const [left, held] = await Promise.all([
+      OpenAppaEnvironmentCredentialBindingModel.listForEnvironment({
+        organizationId,
+        environmentRef: from,
+      }),
+      OpenAppaEnvironmentCredentialBindingModel.listForEnvironment({
+        organizationId,
+        environmentRef: to,
+      }),
+    ]);
+    const bound = new Set(held.map(({ variable }) => variable));
+    for (const { battery: name } of brought) {
+      const battery = await openappaDeclarations.resolveInstalled({
+        organizationId,
+        name,
+        packageHash: null,
+      });
+      if (!battery) continue;
+      for (const variable of declaredCredentials(battery)) {
+        const key = left.find(
+          (binding) => binding.variable === variable,
+        )?.credentialKey;
+        if (!key || bound.has(variable)) continue;
+        await this.setEnvironmentCredentialBinding({
+          userId,
+          organizationId,
+          variable,
+          key,
+          environment: to,
+        });
+      }
+      // An environment that followed the organization's connection gets one
+      // of its own: the battery's entry in its own policy.
+      await this.editLevel({
+        organizationId,
+        userId,
+        environment: to,
+        edits: async () => [
+          { kind: "addInclude", entry: bundledEntry(battery.name) },
+        ],
+      });
+    }
+    await this.recompose(organizationId);
+  }
+
+  /**
    * Stop governing one catalog with a battery: its prefixes leave the battery's
    * namespaces, and the entry itself goes once no target is left for it.
    */
@@ -918,6 +1371,21 @@ class OpenAppaBatteriesService {
       name: existing.batteryName,
       packageHash: existing.packageHash,
     });
+    // A server whose environment connects the battery for itself leaves that
+    // environment's own policy, and the organization's stays as it is.
+    if (
+      catalog !== null &&
+      (await this.disconnectInEnvironment({
+        organizationId,
+        userId,
+        batteryName: existing.batteryName,
+        namespaces: battery?.namespaces ?? [],
+        catalog,
+      }))
+    ) {
+      await this.recompile(organizationId);
+      return;
+    }
     await this.editRoot({
       organizationId,
       userId,
@@ -1652,7 +2120,7 @@ class OpenAppaBatteriesService {
       organizationId,
       content: params.root.content,
     });
-    const { resolution, credentialSource } = bound;
+    const { credentialSource } = bound;
     // A root whose repository files cannot be read composes as written: the
     // runtime refuses its unanswered entries, and the last composition stays.
     const root = {
@@ -1675,22 +2143,50 @@ class OpenAppaBatteriesService {
       ...(bound.foldErrors ?? []),
       ...(levelFoldErrors ?? []),
     ];
+    const bindable = await this.bindableKeys(organizationId);
+    // The batteries the named environments connect for their own servers:
+    // the entries only they include, and the keys each of them binds.
+    const connections = await this.environmentConnections({
+      organizationId,
+      entries: bound.resolution.entries,
+      levels,
+      bindable,
+    });
+    const resolution: PolicyResolution = {
+      ...bound.resolution,
+      entries: [...bound.resolution.entries, ...connections.entries],
+    };
+    const inPolicy = new Set(
+      bound.resolution.entries.map((entry) => entry.name),
+    );
+    const { deployed, scoped } = deployConnections({
+      resolution,
+      inPolicy,
+      own: connections.own,
+      keyOf: (variable) => resolution.credentials[variable] ?? null,
+      bindable,
+    });
     const lowered = lowerEnvironmentLevels({
       root: root.content,
       written: params.root.content,
       levels,
+      ...(connections.own.size > 0
+        ? {
+            batteries: {
+              include: connections.entries.map((entry) => entry.entry),
+              scoped,
+            },
+          }
+        : {}),
     });
     const toldApart = new Set(lowered.keys);
-    const [prefixes, bindable] = await Promise.all([
-      catalogToolPrefixes(organizationId, {
-        // A target may name one environment's server: its prefix carries the tools.
-        targets: [...lowered.aliases.values()].flatMap((targets) =>
-          targets.map((target) => namespaceParts(target).prefix),
-        ),
-        catalogIds: governed,
-      }),
-      this.bindableKeys(organizationId),
-    ]);
+    const prefixes = await catalogToolPrefixes(organizationId, {
+      // A target may name one environment's server: its prefix carries the tools.
+      targets: [...lowered.aliases.values()].flatMap((targets) =>
+        targets.map((target) => namespaceParts(target).prefix),
+      ),
+      catalogIds: governed,
+    });
     const toldApartIn = new Map(
       levels.flatMap((level) =>
         toldApart.has(level.key)
@@ -1709,11 +2205,6 @@ class OpenAppaBatteriesService {
       const key = environmentOf.get(catalogId);
       return key === undefined || !toldApartIn.get(key)?.has(prefix);
     };
-    const deployed = deployEntries({
-      resolution,
-      keyOf: (variable) => resolution.credentials[variable] ?? null,
-      bindable,
-    });
     const roster = await this.hostMemberRoster({
       organizationId,
       resolution,
@@ -1744,8 +2235,22 @@ class OpenAppaBatteriesService {
       const scope = batteryScope(entry.battery);
       const organizationWide = scope === "organization";
       const namespaces = entry.battery?.namespaces ?? [];
-      const bound = namespaces
-        .flatMap((namespace) => aliases.get(namespace) ?? [])
+      const own = connections.own.get(entry.name);
+      // A battery the policy itself includes reaches every server its names
+      // stand for. One only named environments connect reaches their
+      // servers alone, under the names it is written for there.
+      const reached = inPolicy.has(entry.name)
+        ? namespaces.flatMap((namespace) => aliases.get(namespace) ?? [])
+        : [...(own?.keys() ?? [])].flatMap((key) =>
+            namespaces.flatMap((namespace) => {
+              const name = serverIdentity({
+                prefix: namespace,
+                environmentKey: key,
+              });
+              return aliases.get(name) ?? [name];
+            }),
+          );
+      const bound = reached
         .map((written) => {
           const { prefix, environmentKey: key } = namespaceParts(written);
           const carrying = [...(prefixes.byPrefix.get(prefix) ?? [])];
@@ -1811,23 +2316,70 @@ class OpenAppaBatteriesService {
               },
         });
       // Whether it composes depends only on what the chosen deployment reads:
-      // a base waiting on its target's credentials still composes.
+      // a base waiting on its target's credentials still composes. With
+      // connections of their own, its lookups are written only for the
+      // environments whose credentials are ready, so it waits on none.
       const deploysWith = new Set(deployed.get(entry.entry)?.credentials);
       const composed = composes({
         status: statusOf(
-          credentials.filter(({ variable }) => deploysWith.has(variable)),
+          own
+            ? []
+            : credentials.filter(({ variable }) => deploysWith.has(variable)),
         ),
         scope,
       });
-      const status = statusOf(credentials);
+      // A battery only environments connect reads no key of the
+      // organization: it is active once one of them is ready.
+      const status = statusOf(
+        !inPolicy.has(entry.name) &&
+          [...(own?.values() ?? [])].some((connection) => connection.ready)
+          ? []
+          : credentials,
+      );
+      const serverViews = servers.map(({ target, environment, catalogs }) => ({
+        target,
+        environment,
+        catalogId: catalogs.size === 1 ? ([...catalogs][0] as string) : null,
+      }));
+      const environmentConnections = [...(own ?? [])]
+        .map(([key, connection]) => {
+          const reachedHere = servers.filter(
+            (server) => server.environment === key,
+          );
+          return {
+            environment: key,
+            ready: connection.ready,
+            status: batteryStatus({
+              resolved: entry.battery !== null && !duplicated.has(entry.name),
+              credentials: connection.credentials,
+              bindable,
+              governs: {
+                kind: "catalogs",
+                servers: reachedHere,
+                conflicting: reachedHere.some(({ catalogs }) =>
+                  [...catalogs].some((catalogId) =>
+                    prefixes.conflicting.has(catalogId),
+                  ),
+                ),
+              },
+            }),
+            credentials: connection.credentials,
+            servers: serverViews.filter(
+              (server) => server.environment === key,
+            ),
+          };
+        })
+        .sort((a, b) => a.environment.localeCompare(b.environment));
       return {
         entry,
         scope,
         servers,
+        serverViews,
         credentials,
         catalogIds,
         status,
         composed,
+        connections: environmentConnections,
       };
     });
     // A tool rule routes to an annotator from the root or from a battery that
@@ -1844,7 +2396,8 @@ class OpenAppaBatteriesService {
     const batteries: PlannedBattery[] = [];
     const rows = new Map<string, BatteryInstallRow>();
     for (const draft of drafts) {
-      const { entry, scope, servers, credentials, catalogIds } = draft;
+      const { entry, scope, servers, serverViews, credentials, catalogIds } =
+        draft;
       // SPDX-SnippetBegin
       // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
       // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
@@ -1901,24 +2454,33 @@ class OpenAppaBatteriesService {
         scope,
         composed: draft.composed,
         helpers: entry.battery?.helpers ?? [],
-        servers: servers.map(({ target, environment, catalogs }) => ({
-          target,
-          environment,
-          catalogId: catalogs.size === 1 ? ([...catalogs][0] as string) : null,
-        })),
+        servers: serverViews,
         credentials,
+        organization: inPolicy.has(entry.name),
+        connections: draft.connections,
       });
       for (const catalogId of organizationWide ? [null] : catalogIds) {
         const key = rowKey({ batteryName: entry.name, catalogId });
         if (rows.has(key)) continue;
+        // A server reads its environment's own connection once that one is
+        // ready, and the organization's until then.
+        const connection =
+          catalogId === null
+            ? undefined
+            : draft.connections.find(
+                ({ environment }) =>
+                  environment === environmentOf.get(catalogId),
+              );
         rows.set(key, {
           batteryName: entry.name,
           catalogId,
-          status,
+          status: connection ? connection.status : status,
           target: deployed.get(entry.entry)?.target?.name ?? null,
           packageHash: entry.packageHash,
           lastError: null,
-          credentialBindings: bindings,
+          credentialBindings: connection?.ready
+            ? boundKeys(connection.credentials)
+            : bindings,
         });
       }
     }
@@ -1958,6 +2520,88 @@ class OpenAppaBatteriesService {
       ...(bound.included ? { included: bound.included } : {}),
       ...(foldErrors.length > 0 ? { foldErrors } : {}),
     };
+  }
+
+  /**
+   * The batteries the named environments connect for their own servers: each
+   * bundled battery a level includes, with the keys that environment binds
+   * for it. A battery the policy does not include itself is resolved here,
+   * as the bundled battery of that name. One the policy includes as an
+   * uploaded package stays the policy's: an environment's own connection
+   * runs bundled helper code only, so it follows the policy's there.
+   */
+  private async environmentConnections(params: {
+    organizationId: string;
+    /** The entries the policy itself includes. */
+    entries: readonly EntryResolution[];
+    levels: readonly EnvironmentLevel[];
+    bindable: ReadonlySet<string>;
+  }): Promise<EnvironmentConnections> {
+    const { organizationId, bindable } = params;
+    const connecting = new Map<string, string[]>();
+    for (const level of params.levels) {
+      if (level.key === DEFAULT_ENVIRONMENT_KEY) continue;
+      for (const name of levelBatteries(level.written ?? level.content))
+        connecting.set(name, [...(connecting.get(name) ?? []), level.key]);
+    }
+    const own: EnvironmentConnections["own"] = new Map();
+    const entries: EntryResolution[] = [];
+    if (connecting.size === 0) return { own, entries };
+    const stored =
+      await OpenAppaEnvironmentCredentialBindingModel.list(organizationId);
+    for (const [name, keys] of [...connecting].sort(([a], [b]) =>
+      a.localeCompare(b),
+    )) {
+      const included = params.entries.find((entry) => entry.name === name);
+      if (included && included.entry !== bundledEntry(name)) continue;
+      const battery = included
+        ? included.battery
+        : await openappaDeclarations.resolveInstalled({
+            organizationId,
+            name,
+            packageHash: null,
+          });
+      // A battery made of annotators alone rules the organization, not an
+      // environment's servers: it is the policy's to include.
+      if (battery && batteryScope(battery) === "organization") continue;
+      if (!included)
+        entries.push({
+          entry: bundledEntry(name),
+          name,
+          line: 0,
+          source: "bundled",
+          packageHash: null,
+          battery,
+        });
+      const variables = battery ? declaredCredentials(battery) : [];
+      own.set(
+        name,
+        new Map(
+          keys.sort().map((key) => {
+            const credentials = variables.map((variable) => ({
+              variable,
+              key:
+                stored.find(
+                  (binding) =>
+                    binding.environmentRef === key &&
+                    binding.variable === variable,
+                )?.credentialKey ?? null,
+            }));
+            return [
+              key,
+              {
+                credentials,
+                ready: credentials.every(
+                  (credential) =>
+                    credential.key !== null && bindable.has(credential.key),
+                ),
+              },
+            ] as const;
+          }),
+        ),
+      );
+    }
+    return { own, entries };
   }
 
   /** Keys of the organization's credential definitions holding an organization value. */
@@ -2710,6 +3354,21 @@ function compositionFingerprint(params: {
         ...(planned.lowered.keys.length > 0
           ? { lowered: hash(planned.lowered.content) }
           : {}),
+        // Absent while no environment connects a battery of its own, likewise.
+        ...(planned.batteries.some(
+          ({ connections }) => connections.length > 0,
+        )
+          ? {
+              connections: planned.batteries.map(({ name, connections }) => [
+                name,
+                connections.map(({ environment, ready, credentials }) => [
+                  environment,
+                  ready,
+                  credentials,
+                ]),
+              ]),
+            }
+          : {}),
       }),
     ) +
     (root.revision === 0 ? `:${root.contentHash}` : "")
@@ -2747,6 +3406,116 @@ function deployEntries(params: {
         : [],
     ),
   );
+}
+
+/**
+ * What the named environments connect for their own servers: the entries
+ * only they include, and, by battery name and environment key, the keys an
+ * environment binds and whether every variable has one with a value.
+ */
+type EnvironmentConnections = {
+  entries: EntryResolution[];
+  own: Map<
+    string,
+    Map<
+      string,
+      {
+        credentials: Array<{ variable: string; key: string | null }>;
+        ready: boolean;
+      }
+    >
+  >;
+};
+
+/** The keys of the variables that have one. */
+function boundKeys(
+  credentials: ReadonlyArray<{ variable: string; key: string | null }>,
+): BatteryCredentialBindings {
+  return Object.fromEntries(
+    credentials.flatMap(({ variable, key }) =>
+      key === null ? [] : [[variable, key]],
+    ),
+  );
+}
+
+/**
+ * How each resolved entry deploys once environments connect batteries of
+ * their own, and the battery namespaces written for single environments.
+ *
+ * The composed policy holds one copy of a battery. So one the policy does
+ * not include is written for the environments that connect it, and nowhere
+ * else. Its lookups, which read a credential, run where a connection is
+ * ready: everywhere once the organization's is, and otherwise only in the
+ * environments whose own is. Everywhere else the battery's base rules apply.
+ * A battery no environment connects deploys as it always did.
+ */
+function deployConnections(params: {
+  resolution: PolicyResolution;
+  /** The names of the batteries the policy itself includes. */
+  inPolicy: ReadonlySet<string>;
+  own: EnvironmentConnections["own"];
+  keyOf: (variable: string) => string | null;
+  bindable: ReadonlySet<string>;
+}): {
+  deployed: Map<string, ReturnType<typeof deployBattery>>;
+  scoped: Array<{ namespace: string; key: string }>;
+} {
+  const { resolution, inPolicy, own } = params;
+  const organization = deployEntries(params);
+  if (own.size === 0) return { deployed: organization, scoped: [] };
+  const sandboxEnabled = sandboxRuntimeService.isEnabled;
+  const deployed = new Map(organization);
+  const scoped: Array<{ namespace: string; key: string }> = [];
+  for (const entry of resolution.entries) {
+    const connections = own.get(entry.name);
+    const battery = entry.battery;
+    if (!connections || !battery) continue;
+    const keys = [...connections.keys()].sort();
+    const ready = keys.filter((key) => connections.get(key)?.ready);
+    const everywhere =
+      inPolicy.has(entry.name) && organization.get(entry.entry)?.target;
+    const looksUp =
+      battery.multiUser !== undefined &&
+      sandboxEnabled &&
+      battery.multiUser.targetCredentials.length > 0;
+    const lookups: readonly string[] | "everywhere" | null = everywhere
+      ? "everywhere"
+      : looksUp && ready.length > 0
+        ? ready
+        : null;
+    const base: readonly string[] | "everywhere" = inPolicy.has(entry.name)
+      ? "everywhere"
+      : keys;
+    const shape = deployedFromRow(
+      battery,
+      lookups === null ? null : "multi-user",
+    );
+    deployed.set(entry.entry, {
+      ...shape,
+      basePolicy:
+        base === "everywhere"
+          ? shape.basePolicy
+          : scopeBatteryPolicy({ policy: shape.basePolicy, keys: base }),
+      target:
+        shape.target && lookups !== null && lookups !== "everywhere"
+          ? {
+              ...shape.target,
+              policy: scopeBatteryPolicy({
+                policy: shape.target.policy,
+                keys: lookups,
+              }),
+            }
+          : shape.target,
+    });
+    const written = new Set([
+      ...(base === "everywhere" ? [] : base),
+      ...(lookups === null || lookups === "everywhere" ? [] : lookups),
+    ]);
+    for (const key of written)
+      for (const namespace of battery.namespaces)
+        scoped.push({ namespace, key });
+  }
+  return { deployed, scoped };
 }
 
 /**

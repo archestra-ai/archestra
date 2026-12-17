@@ -35,6 +35,7 @@ import OauthClientFederatedCredentialModel from "@/models/oauth-client-federated
 import OpenAppaBatteryInstallModel from "@/models/openappa-battery-install";
 import OpenAppaBatteryPackageModel from "@/models/openappa-battery-package";
 import OpenAppaCredentialBindingModel from "@/models/openappa-credential-binding";
+import OpenAppaEnvironmentCredentialBindingModel from "@/models/openappa-environment-credential-binding";
 import OpenAppaGithubSyncModel from "@/models/openappa-github-sync";
 import OpenAppaYellModel from "@/models/openappa-yell";
 import OrganizationModel from "@/models/organization";
@@ -1249,6 +1250,10 @@ export const AUDIT_DECISIONS = {
   openappaCredentialBindingsTable: {
     audited: true,
     model: OpenAppaCredentialBindingModel,
+  },
+  openappaEnvironmentCredentialBindingsTable: {
+    audited: true,
+    model: OpenAppaEnvironmentCredentialBindingModel,
   },
   openappaEffectivePoliciesTable: {
     audited: false,

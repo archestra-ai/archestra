@@ -10,9 +10,10 @@ import { asRecord, parsePolicyToml } from "@/openappa/policy-text";
  * The policy is the built-in environment's: its text, the batteries it
  * includes and its repository files. Every other environment follows all of
  * it, and has a level of its own on top: rules for the tools of the MCP
- * servers in that environment, the annotators those rules name, and
+ * servers in that environment, the annotators those rules name,
  * `[aliases.mcp]` lines that bind a rules namespace to that environment's
- * servers. Such an environment's effective policy is the policy with its own
+ * servers, and the bundled batteries it connects for its own servers (see
+ * `scopeBatteryPolicy`). Such an environment's effective policy is the policy with its own
  * level applied: where both rule a tool, the environment's rule wins. One
  * whose level holds nothing follows the policy alone. The built-in
  * environment has no level: what belongs to it is in the policy.
@@ -77,7 +78,7 @@ export function environmentLevelErrors(
     ? `${options.defaultName}'s policy`
     : "the built-in environment's policy";
   const belongsToPolicy = (what: string) =>
-    `${what} is set in ${followed}, which every other environment follows. An environment's own policy holds rules for its MCP servers' tools, the annotators those rules name, and [aliases.mcp] lines.`;
+    `${what} is set in ${followed}, which every other environment follows. An environment's own policy holds rules for its MCP servers' tools, the annotators those rules name, [aliases.mcp] lines, and the bundled batteries it connects.`;
   const outside = Object.keys(document).filter(
     (key) => !["policy", "aliases", "include"].includes(key),
   );
@@ -176,11 +177,81 @@ export function environmentLevelErrors(
     errors.push("Write include as a list of file paths.");
   else
     for (const entry of (include as string[] | undefined) ?? [])
-      if (entry.startsWith("batteries/"))
+      // A bundled battery is the environment's own connection of it. An
+      // uploaded package carries helper code of its own, which stays with
+      // who may update the organization's policy.
+      if (entry.startsWith("batteries/") && bundledBatteryName(entry) === null)
         errors.push(
-          `include ${JSON.stringify(entry)}: batteries are included in ${followed}, and bound to this environment's servers with an [aliases.mcp] line here.`,
+          `include ${JSON.stringify(entry)}: an environment's own policy includes bundled batteries only, as batteries/<name>/appa.toml. An uploaded battery is included in ${followed}, and bound to this environment's servers with an [aliases.mcp] line here.`,
         );
   return errors;
+}
+
+/**
+ * The bundled batteries a level's text includes, each once: the environment's
+ * own connections. Its servers read the credentials bound for the
+ * environment, not the organization's.
+ */
+export function levelBatteries(content: string): string[] {
+  const include = parsePolicyToml(content)?.include;
+  if (!Array.isArray(include)) return [];
+  return [
+    ...new Set(
+      include.flatMap((entry) => {
+        const name = typeof entry === "string" ? bundledBatteryName(entry) : null;
+        return name === null ? [] : [name];
+      }),
+    ),
+  ];
+}
+
+/** The battery a bundled `include` entry names; null for any other entry. */
+export function bundledBatteryName(entry: string): string | null {
+  return BUNDLED_BATTERY.exec(entry)?.[1] ?? null;
+}
+
+const BUNDLED_BATTERY = /^batteries\/([a-z0-9][a-z0-9-]*)\/appa\.toml$/;
+
+/**
+ * A battery's policy text with its MCP server rules written for some
+ * environments alone: each rule once per environment, under that
+ * environment's name for the rule's namespace (`<namespace>.<key>`, which
+ * `lowerEnvironmentLevels` binds to the environment's servers). A rule that
+ * names no server's tool stays as it is, once.
+ *
+ * The composed policy holds one copy of a battery, and the names it writes
+ * rules under reach every environment. So a battery only some environments
+ * connect, or whose lookups only some may run, is written under their names
+ * before it is composed.
+ */
+export function scopeBatteryPolicy(params: {
+  policy: string;
+  keys: readonly string[];
+}): string {
+  const document = parsePolicyToml(params.policy);
+  const policy = asRecord(document?.policy);
+  const rules = tables(policy?.tool);
+  if (!document || !policy || !rules) return params.policy;
+  const names = new Map<string, string[]>();
+  policy.tool = rules.flatMap((rule) => {
+    const target = ruleTarget(rule);
+    if (!target) return [rule];
+    const scoped = params.keys.map((key) =>
+      target.renamed(identityOf(target.namespace, key)),
+    );
+    if (typeof rule.name === "string")
+      names.set(
+        rule.name,
+        scoped.flatMap(({ name }) => (typeof name === "string" ? [name] : [])),
+      );
+    return scoped;
+  });
+  const deployment = asRecord(policy.deployment);
+  if (deployment && Array.isArray(deployment.confined_results))
+    deployment.confined_results = deployment.confined_results.flatMap(
+      (name) => (typeof name === "string" ? (names.get(name) ?? [name]) : [name]),
+    );
+  return stringifyToml(document);
 }
 
 /**
@@ -311,6 +382,16 @@ export function lowerEnvironmentLevels(params: {
   /** The root as written, when `root` has files folded in. */
   written?: string;
   levels: readonly EnvironmentLevel[];
+  /**
+   * The batteries the levels connect: the `include` entries the root does
+   * not spell itself, which are added to it, and each battery namespace with
+   * the environments it is written for (see `scopeBatteryPolicy`), whose
+   * names are bound to those environments' servers.
+   */
+  batteries?: {
+    include: readonly string[];
+    scoped: ReadonlyArray<{ namespace: string; key: string }>;
+  };
 }): LoweredRoot {
   const document = parsePolicyToml(params.root);
   // The legacy spelling stands for `aliases.mcp`; a document may not use both.
@@ -429,6 +510,22 @@ export function lowerEnvironmentLevels(params: {
       ),
     };
   });
+  // A battery written for an environment alone is bound there as that
+  // environment's own rules are: a server's own name is its identity, and a
+  // name that stands for other servers gets a line of its own.
+  for (const { namespace, key } of params.batteries?.scoped ?? []) {
+    const level = active.find((candidate) => candidate.key === key);
+    if (!level) continue;
+    const targets = levelTargets({
+      namespace,
+      level: level.aliases,
+      root: rootAliases,
+    });
+    const identities = identitiesOf({ namespace, level, rootAliases });
+    const plain = targets.length === 1 && targets[0] === namespace;
+    if (!plain && identities.length > 0)
+      bound.set(identityOf(namespace, key), identities);
+  }
   // A server whose own name stands for other servers here is still told
   // apart: its calls are ruled under its identity, which nothing reaches.
   const reached = new Set([...bound.values()].flat());
@@ -474,6 +571,14 @@ export function lowerEnvironmentLevels(params: {
     policy.deployment = deployment;
   }
   document.policy = policy;
+  const connected = params.batteries?.include ?? [];
+  if (connected.length > 0) {
+    const included = Array.isArray(document.include) ? document.include : [];
+    document.include = [
+      ...included,
+      ...connected.filter((entry) => !included.includes(entry)),
+    ];
+  }
   if (bound.size > 0) {
     const table = Object.fromEntries(bound);
     if (legacy) document.server_aliases = table;
@@ -621,6 +726,8 @@ type ParsedLevel = {
   files: Record<string, unknown>[];
   annotators: Record<string, unknown>[];
   confined: string[];
+  /** The bundled batteries its `include` names: its own connections. */
+  batteries: string[];
 };
 
 /** A level read for composition; null for a text that does not parse. */
@@ -644,6 +751,7 @@ function parseLevel(level: EnvironmentLevel): ParsedLevel | null {
     confined: Array.isArray(confined)
       ? confined.filter((name): name is string => typeof name === "string")
       : [],
+    batteries: levelBatteries(level.content),
   };
 }
 
@@ -668,7 +776,8 @@ function isEmpty(level: ParsedLevel): boolean {
     level.own.length === 0 &&
     level.files.length === 0 &&
     level.annotators.length === 0 &&
-    level.aliases.size === 0
+    level.aliases.size === 0 &&
+    level.batteries.length === 0
   );
 }
 

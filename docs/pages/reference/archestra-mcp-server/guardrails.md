@@ -280,6 +280,7 @@ Required RBAC permission: [`guardrailsPolicy:update`](/docs/reference/permission
 |-----------|------|----------|-------------|
 | `variable` | `string` | Yes | The battery's credential variable, e.g. APPA_PROVIDER_GITHUB_TOKEN. |
 | `key` | `string \| null` | Yes | The runtime credential key to bind, or null to unbind. |
+| `environment` | `string \| "default" \| "" \| null` | No | Omit it for the policy itself: the built-in environment's policy, with its batteries, which every other environment follows. Pass another environment's `id` from `environments` in get_guardrails_policy, or from `mcpServer.environment` in inspect_guardrails_server, for that environment's own policy: the rules for the tools of the MCP servers in it. The built-in environment's id, `default`, is refused here: its policy is the policy itself, read and changed without `environment`. |
 
 
 ### get_openappa_policy_tests

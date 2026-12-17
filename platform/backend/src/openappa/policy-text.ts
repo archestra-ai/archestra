@@ -453,6 +453,23 @@ export async function withIncludeEntry(
 }
 
 /**
+ * A policy text without `entry` in its `include` list, through OpenAPPA's own
+ * editor; the text as it is when it does not hold the entry.
+ */
+export async function withoutIncludeEntry(
+  content: string,
+  entry: string,
+): Promise<string> {
+  const native = await import("@archestra/openappa-rs");
+  const edited = await native.editOpenappaPolicy(content, [
+    { kind: "removeInclude", entry },
+  ]);
+  if (edited.content === undefined || edited.content === null)
+    throw new Error(edited.errors.join("\n"));
+  return edited.content;
+}
+
+/**
  * The root with `<folder>/*.toml` in its include list. A narrower glob over
  * the same folder, such as `mcp/a*.toml`, is replaced rather than joined:
  * OpenAPPA refuses a file two globs match, so the two could not stand

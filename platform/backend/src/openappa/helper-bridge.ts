@@ -18,7 +18,7 @@ import { shellQuote } from "@/utils/shell-quote";
 import { archestraAudience } from "./archestra-audience";
 import { deployedFromRow, WORKSPACE_BATTERY } from "./battery-target";
 import { boundGithubApiUrl } from "./bound-github-api-url";
-import { servedHelperSource } from "./composition-view";
+import { servedConnections, servedHelperSource } from "./composition-view";
 import { openappaDeclarations } from "./declarations";
 import { draftHelperSource } from "./draft-helper-sources";
 import { bundledGithubContextNoop } from "./github-context-noop";
@@ -214,9 +214,19 @@ class OpenAppaHelperBridge {
       });
     }
 
+    // The environment the consult is for decides whose keys it reads: that
+    // environment's own connection, or the organization's.
+    const connection = consultConnection({
+      request: params.request,
+      kind,
+      credentials: deployed.credentials,
+      organization: install.credentialBindings,
+      environments: install.environments,
+    });
+    const reading = { ...install, credentialBindings: connection };
     const resolved = await Promise.all(
       deployed.credentials.map((credential) =>
-        this.resolveCredential({ install, credential }),
+        this.resolveCredential({ install: reading, credential }),
       ),
     );
     const secretEnv: Array<{ name: string; value: string }> = [];
@@ -241,7 +251,7 @@ class OpenAppaHelperBridge {
     const githubApiUrl = await boundGithubApiUrl({
       organizationId: install.organizationId,
       credentialKeys: deployed.credentials.flatMap(
-        (credential) => install.credentialBindings[credential] ?? [],
+        (credential) => connection[credential] ?? [],
       ),
     });
     const environment = await this.organizationEngine(install.organizationId);
@@ -342,7 +352,10 @@ class OpenAppaHelperBridge {
     batteryName: string;
     packageHash: string | null;
     target: "multi-user" | null;
+    /** The organization connection's keys. */
     credentialBindings: Record<string, string>;
+    /** Each named environment's own connection's keys, by environment key. */
+    environments?: Record<string, Record<string, string>>;
   } | null> {
     const draft = draftHelperSource(installId);
     if (draft) return draft;
@@ -350,8 +363,15 @@ class OpenAppaHelperBridge {
     const stored = row
       ? await OpenAppaEffectivePolicyModel.findServed(row.organizationId)
       : await OpenAppaEffectivePolicyModel.findServingInstall(installId);
+    // What the composition's record says the named environments read, when
+    // any connects the battery for itself.
+    const connections = stored ? servedConnections(stored, installId) : null;
     const served = stored ? servedHelperSource(stored, installId) : null;
-    if (served) return served;
+    if (served)
+      return {
+        ...served,
+        ...(connections ? { environments: connections.environments } : {}),
+      };
     return row
       ? {
           id: row.id,
@@ -359,7 +379,11 @@ class OpenAppaHelperBridge {
           batteryName: row.batteryName,
           packageHash: row.packageHash,
           target: row.target,
-          credentialBindings: row.credentialBindings,
+          // The owner row may be a server of an environment with its own
+          // connection, whose keys it carries: the record has both apart.
+          credentialBindings:
+            connections?.organization ?? row.credentialBindings,
+          ...(connections ? { environments: connections.environments } : {}),
         }
       : null;
   }
@@ -431,6 +455,71 @@ const CONSULT_TIMEOUT_VARIABLE = "APPA_CONSULT_TIMEOUT_MS";
  * silent NoAnswer upstream.
  */
 const HELPER_DEADLINE_MS = HELPER_EXEC_TIMEOUT_SECONDS * 1000 + 500;
+
+/**
+ * The keys one consult reads: those of the connection of the environment the
+ * consult is for.
+ *
+ * A consult about a tool call names the tool as it was dispatched, and a
+ * server of a named environment is dispatched under its identity,
+ * `<prefix>.<environment key>` (see `environment-identities.ts`): a prefix
+ * holds no `.`, so a server cannot spell another environment's. Such a
+ * consult reads that environment's own connection when it has one, and the
+ * organization's otherwise.
+ *
+ * An audience lookup names no tool, so nothing says which environment asks.
+ * It reads the organization's connection when that one has every key, and
+ * otherwise the only environment's connection there is. With several to
+ * choose from it reads the organization's, which then answers that a
+ * credential is unbound: the lookup is refused rather than answered with
+ * another environment's credential.
+ */
+export function consultConnection(params: {
+  request: string;
+  kind: string | undefined;
+  /** The variables the deployment reads. */
+  credentials: readonly string[];
+  organization: Record<string, string>;
+  environments: Record<string, Record<string, string>> | undefined;
+}): Record<string, string> {
+  const { organization, environments } = params;
+  const keys = Object.keys(environments ?? {});
+  if (!environments || keys.length === 0) return organization;
+  const tool = consultTool(params.request, params.kind);
+  if (tool !== undefined) {
+    const key = keys.find(
+      (candidate) =>
+        tool.includes(`.${candidate}/`) || tool.includes(`.${candidate}__`),
+    );
+    return key ? (environments[key] ?? organization) : organization;
+  }
+  if (params.credentials.every((variable) => organization[variable]))
+    return organization;
+  return keys.length === 1
+    ? (environments[keys[0] as string] ?? organization)
+    : organization;
+}
+
+/** The tool a consult is about, as it was dispatched; none for a consult that names no call. */
+function consultTool(
+  request: string,
+  kind: string | undefined,
+): string | undefined {
+  if (kind === "audience") return undefined;
+  try {
+    const artifact = (JSON.parse(request) as { artifact?: unknown }).artifact;
+    if (typeof artifact !== "object" || artifact === null) return undefined;
+    const { tool, args } = artifact as { tool?: unknown; args?: unknown };
+    if (typeof tool === "string") return tool;
+    const name =
+      typeof args === "object" && args !== null
+        ? (args as { name?: unknown }).name
+        : undefined;
+    return typeof name === "string" ? name : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 function consultKind(request: string): string | undefined {
   try {

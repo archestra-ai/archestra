@@ -5,6 +5,7 @@ import {
   openappaBatteryPackagesTable,
   openappaCredentialBindingsTable,
   openappaEffectivePoliciesTable,
+  openappaEnvironmentCredentialBindingsTable,
 } from "@/database/schemas/openappa-batteries";
 
 export const BatteryPackageFileSchema = z.strictObject({
@@ -34,6 +35,36 @@ export const CredentialBindingSchema = createSelectSchema(
   updatedAt: z.coerce.date(),
 });
 export type CredentialBinding = z.infer<typeof CredentialBindingSchema>;
+
+/** One named environment's binding of a helper variable to a runtime credential key. */
+export const EnvironmentCredentialBindingSchema = createSelectSchema(
+  openappaEnvironmentCredentialBindingsTable,
+).extend({
+  variable: z.string().regex(BATTERY_CREDENTIAL_VARIABLE),
+  createdAt: z.coerce.date(),
+  updatedAt: z.coerce.date(),
+});
+export type EnvironmentCredentialBinding = z.infer<
+  typeof EnvironmentCredentialBindingSchema
+>;
+
+/**
+ * The environment a binding belongs to: a named environment's id, or absent
+ * (or `default`) for the organization's own, which every environment without
+ * a connection of its own follows.
+ */
+export const CredentialBindingEnvironmentQuerySchema = z.object({
+  environment: z.string().min(1).max(100).optional(),
+});
+
+/**
+ * Whose credentials a battery reads for one MCP server: the organization's
+ * connection, or the server's environment's own.
+ */
+export const BatteryConnectionSourceSchema = z.enum(["own", "organization"]);
+export type BatteryConnectionSource = z.infer<
+  typeof BatteryConnectionSourceSchema
+>;
 
 /**
  * Where a variable's key comes from: a `[credentials]` line in the policy text,
@@ -145,7 +176,16 @@ const ServedBatterySchema = z.object({
   packageHash: z.string().nullable(),
   target: z.union([BatteryTargetNameSchema, z.null()]),
   installId: z.string().nullable(),
+  /** The organization connection's keys. */
   credentialBindings: z.record(z.string(), z.string()),
+  /**
+   * The keys of each named environment's own connection the composition
+   * serves, by environment key. Absent on a record stored before
+   * environments had connections of their own.
+   */
+  environments: z
+    .record(z.string(), z.record(z.string(), z.string()))
+    .optional(),
 });
 
 /**
@@ -323,6 +363,24 @@ const BatteryCredentialViewSchema = z.object({
   readers: z.array(z.string()),
 });
 
+/**
+ * One named environment's own connection of a battery: its policy includes
+ * the battery, and its servers read the credentials bound here.
+ */
+const BatteryConnectionViewSchema = z.object({
+  /** The environment's key: its id. */
+  environment: z.string(),
+  status: BatteryInstallStatusSchema,
+  /** Whether every variable is bound to a credential that has a value. */
+  ready: z.boolean(),
+  credentials: z.array(
+    z.object({ variable: z.string(), key: z.string().nullable() }),
+  ),
+  /** The environment's servers the battery rules. */
+  servers: z.array(BatteryServerViewSchema),
+});
+export type BatteryConnectionView = z.infer<typeof BatteryConnectionViewSchema>;
+
 /** One include entry as the panel shows it: what it spells and what came of it. */
 export const PolicyBatteryViewSchema = z.object({
   entry: z.string(),
@@ -338,6 +396,13 @@ export const PolicyBatteryViewSchema = z.object({
   servers: z.array(BatteryServerViewSchema),
   credentials: z.array(BatteryCredentialViewSchema),
   helpers: z.array(z.string()),
+  /**
+   * Whether the organization's policy includes it. False for a battery only
+   * named environments include: it rules their servers alone.
+   */
+  organization: z.boolean(),
+  /** The named environments with a connection of their own. */
+  connections: z.array(BatteryConnectionViewSchema),
 });
 export type PolicyBatteryView = z.infer<typeof PolicyBatteryViewSchema>;
 
@@ -384,6 +449,17 @@ export const PolicyDeclarationsViewSchema = z.object({
   credentialBindings: z.array(
     z.object({ variable: z.string(), key: z.string() }),
   ),
+  /**
+   * The bindings of the named environments the reader may see, including
+   * those no connection reads at present.
+   */
+  environmentCredentialBindings: z.array(
+    z.object({
+      environment: z.string(),
+      variable: z.string(),
+      key: z.string(),
+    }),
+  ),
 });
 export type PolicyDeclarationsView = z.infer<
   typeof PolicyDeclarationsViewSchema
@@ -416,6 +492,13 @@ export const CreateBatteryInstallSchema = z.strictObject({
     .regex(/^[0-9a-f]{64}$/)
     .nullable()
     .default(null),
+  /**
+   * For a server of a named environment: `own` includes the battery in that
+   * environment's own policy, so its servers read the credentials bound for
+   * that environment and the organization's policy is not changed. Absent or
+   * `organization` includes it in the organization's policy.
+   */
+  connection: BatteryConnectionSourceSchema.optional(),
 });
 export type CreateBatteryInstall = z.infer<typeof CreateBatteryInstallSchema>;
 

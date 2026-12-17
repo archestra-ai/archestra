@@ -1,5 +1,6 @@
 import {
   boolean,
+  foreignKey,
   index,
   integer,
   jsonb,
@@ -140,4 +141,43 @@ export const openappaCredentialBindingsTable = pgTable(
       .defaultNow(),
   },
   (table) => [primaryKey({ columns: [table.organizationId, table.variable] })],
+);
+
+// Which runtime credential key fills a helper variable for one named
+// environment's own connection of a battery. `environmentRef` is the
+// environment's id, as `guardrails_environment_policy_revisions` spells it; the
+// built-in environment's bindings are the organization's, in the table above.
+// Not a foreign key to the environment: deleting one removes its rows in code.
+export const openappaEnvironmentCredentialBindingsTable = pgTable(
+  "openappa_environment_credential_bindings",
+  {
+    organizationId: text("organization_id").notNull(),
+    environmentRef: text("environment_ref").notNull(),
+    variable: text().notNull(),
+    credentialKey: text("credential_key").notNull(),
+    updatedBy: text("updated_by"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    // Named: the derived names are longer than PostgreSQL keeps.
+    primaryKey({
+      name: "openappa_environment_credential_bindings_pk",
+      columns: [table.organizationId, table.environmentRef, table.variable],
+    }),
+    foreignKey({
+      name: "openappa_environment_credential_bindings_organization_fk",
+      columns: [table.organizationId],
+      foreignColumns: [organizationsTable.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "openappa_environment_credential_bindings_updated_by_fk",
+      columns: [table.updatedBy],
+      foreignColumns: [usersTable.id],
+    }).onDelete("set null"),
+  ],
 );

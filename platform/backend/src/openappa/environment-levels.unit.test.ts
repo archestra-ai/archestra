@@ -6,9 +6,11 @@ import {
   environmentLevelErrors,
   environmentView,
   holdsOverrides,
+  levelBatteries,
   levelNamespaces,
   levelWarnings,
   lowerEnvironmentLevels,
+  scopeBatteryPolicy,
 } from "./environment-levels";
 
 const LAUNCH = "1a2efd78-e515-4d1a-a896-63031775fdb0";
@@ -114,7 +116,7 @@ delta = {}
 `;
     // Each refusal names the built-in environment as the organization does.
     const holds =
-      "An environment's own policy holds rules for its MCP servers' tools, the annotators those rules name, and [aliases.mcp] lines.";
+      "An environment's own policy holds rules for its MCP servers' tools, the annotators those rules name, [aliases.mcp] lines, and the bundled batteries it connects.";
     expect(environmentLevelErrors(text, { defaultName: "Main" })).toEqual([
       `[credentials] is set in Main's policy, which every other environment follows. ${holds}`,
       `[aliases.host] is set in Main's policy, which every other environment follows. ${holds}`,
@@ -125,7 +127,7 @@ delta = {}
       `[[policy.tool]] "*": an environment's policy holds rules for its MCP servers' tools, named <server>__<tool>. A rule for any other tool belongs in Main's policy.`,
       expect.stringContaining('"payments.launch" is not a server name'),
       `policy.deployment.context_control is set in Main's policy, which every other environment follows. ${holds}`,
-      `include "batteries/github": batteries are included in Main's policy, and bound to this environment's servers with an [aliases.mcp] line here.`,
+      `include "batteries/github": an environment's own policy includes bundled batteries only, as batteries/<name>/appa.toml. An uploaded battery is included in Main's policy, and bound to this environment's servers with an [aliases.mcp] line here.`,
     ]);
     // Without its name at hand, it is named for what it is.
     expect(environmentLevelErrors(text).slice(0, 3)).toEqual([
@@ -672,5 +674,110 @@ delta = {}
       '[aliases.mcp] "github": no MCP server in this environment has tools that start with "github_enterprise". The line binds nothing until one is installed here.',
       'No MCP server in this environment answers to "payments": the rules written for it apply once one is installed here.',
     ]);
+  });
+});
+
+describe("the batteries an environment connects for its own servers", () => {
+  test("a level may include a bundled battery, which counts as something of its own; an uploaded one stays the policy's", () => {
+    const bundled = 'include = ["mcp/*.toml", "batteries/github/appa.toml"]\n';
+    expect(environmentLevelErrors(bundled)).toEqual([]);
+    expect(levelBatteries(bundled)).toEqual(["github"]);
+    expect(holdsOverrides(bundled)).toBe(true);
+    expect(holdsOverrides('include = ["mcp/*.toml"]\n')).toBe(false);
+
+    const uploaded = `include = ["batteries/github@sha256-${"a".repeat(64)}/appa.toml"]\n`;
+    expect(environmentLevelErrors(uploaded, { defaultName: "Main" })).toEqual([
+      expect.stringContaining("includes bundled batteries only"),
+    ]);
+    expect(levelBatteries(uploaded)).toEqual([]);
+  });
+
+  test("a battery's server rules are written once per environment under that environment's name, and the rest once", () => {
+    const scoped = parse(
+      scopeBatteryPolicy({
+        keys: [EXPLORE, LAUNCH],
+        policy: `[policy]
+version = 2
+
+[policy.deployment]
+confined_results = ["mcp/github/get_file_contents"]
+
+[[policy.annotator]]
+name = "github.visibility"
+
+[[policy.tool]]
+name = "mcp/github/get_file_contents(path:*.env)"
+annotator = "github.visibility"
+
+[[policy.tool]]
+name = "host/claude-code/Bash"
+delta = {}
+`,
+      }),
+    ) as Document;
+    expect(scoped.policy.tool).toEqual([
+      {
+        name: `mcp/github.${EXPLORE}/get_file_contents(path:*.env)`,
+        annotator: "github.visibility",
+      },
+      {
+        name: `mcp/github.${LAUNCH}/get_file_contents(path:*.env)`,
+        annotator: "github.visibility",
+      },
+      { name: "host/claude-code/Bash", delta: {} },
+    ]);
+    // The annotator it declares stays one, under its own name.
+    expect(scoped.policy.annotator).toEqual([{ name: "github.visibility" }]);
+  });
+
+  test("a battery only an environment connects is added to the root's includes and bound to that environment's servers under its own name", () => {
+    const { document, content } = lowered({
+      root: ROOT,
+      levels: [
+        // Launch's server has another name: its own line says so.
+        {
+          key: LAUNCH,
+          content: `include = ["batteries/github/appa.toml"]
+
+[aliases.mcp]
+github = ["acme_github"]
+`,
+          servers: ["acme_github"],
+        },
+        // Explore's server carries the battery's own name.
+        {
+          key: EXPLORE,
+          content: 'include = ["batteries/github/appa.toml"]\n',
+          servers: ["github"],
+        },
+      ],
+      batteries: {
+        include: ["batteries/github/appa.toml"],
+        scoped: [
+          { namespace: "github", key: LAUNCH },
+          { namespace: "github", key: EXPLORE },
+        ],
+      },
+    });
+    expect((parse(content) as { include?: string[] }).include).toEqual([
+      "batteries/github/appa.toml",
+    ]);
+    // The name written for Launch stands for its server there. Explore's
+    // server answers to the name itself: its identity needs no line.
+    expect(document.aliases?.mcp?.[`github.${LAUNCH}`]).toEqual([
+      `acme_github.${LAUNCH}`,
+    ]);
+    expect(boundIdentities(content)).toContain(`github.${EXPLORE}`);
+  });
+
+  test("without a connecting environment the root is lowered as it always was", () => {
+    const levels = [{ key: LAUNCH, content: "", servers: ["payments_api"] }];
+    expect(
+      lowerEnvironmentLevels({
+        root: ROOT,
+        levels,
+        batteries: { include: [], scoped: [] },
+      }).content,
+    ).toBe(lowerEnvironmentLevels({ root: ROOT, levels }).content);
   });
 });

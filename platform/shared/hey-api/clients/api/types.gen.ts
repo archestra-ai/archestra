@@ -101145,6 +101145,10 @@ export type UpdateInternalMcpCatalogItemData = {
          * For a move to an environment whose Guardrails policy already has rules for this server's name: `replace` writes the server's own rules over those for the same tools, `keep` leaves that policy as it is and removes the server's own rules from the policy of the environment it leaves. Without it such a move is refused with the code `guardrails_move_choice`.
          */
         guardrailsOnMove?: 'replace' | 'keep';
+        /**
+         * For a move out of an environment that connects a Guardrails battery for itself: `bring` also binds that environment's credentials for the battery in the environment the server goes to, where that one has no connection of its own and the caller may change its policy and use each credential. `leave`, the default, moves no credential: the server reads the connection the environment it goes to has, or the battery's rules without lookups until a credential is bound there. A connection that environment already has is never replaced.
+         */
+        batteriesOnMove?: 'bring' | 'leave';
     };
     path: {
         id: string;
@@ -131364,6 +131368,21 @@ export type GetOpenappaPolicyDeclarationsResponses = {
                 readers: Array<string>;
             }>;
             helpers: Array<string>;
+            organization: boolean;
+            connections: Array<{
+                environment: string;
+                status: 'unavailable' | 'missing_credentials' | 'naming_conflict' | 'server_missing' | 'unrouted' | 'refused' | 'active';
+                ready: boolean;
+                credentials: Array<{
+                    variable: string;
+                    key: string | null;
+                }>;
+                servers: Array<{
+                    target: string;
+                    environment: string | null;
+                    catalogId: string | null;
+                }>;
+            }>;
             served: {
                 status: 'unavailable' | 'missing_credentials' | 'naming_conflict' | 'server_missing' | 'unrouted' | 'refused' | 'active';
                 composed: boolean;
@@ -131404,6 +131423,11 @@ export type GetOpenappaPolicyDeclarationsResponses = {
         };
         managedInGithub: boolean;
         credentialBindings: Array<{
+            variable: string;
+            key: string;
+        }>;
+        environmentCredentialBindings: Array<{
+            environment: string;
             variable: string;
             key: string;
         }>;
@@ -131827,6 +131851,7 @@ export type CreateOpenappaBatteryInstallData = {
         batteryName: string;
         catalogId?: string;
         packageHash?: string | null;
+        connection?: 'own' | 'organization';
     };
     path?: never;
     query?: never;
@@ -131926,6 +131951,21 @@ export type CreateOpenappaBatteryInstallResponses = {
             readers: Array<string>;
         }>;
         helpers: Array<string>;
+        organization: boolean;
+        connections: Array<{
+            environment: string;
+            status: 'unavailable' | 'missing_credentials' | 'naming_conflict' | 'server_missing' | 'unrouted' | 'refused' | 'active';
+            ready: boolean;
+            credentials: Array<{
+                variable: string;
+                key: string | null;
+            }>;
+            servers: Array<{
+                target: string;
+                environment: string | null;
+                catalogId: string | null;
+            }>;
+        }>;
     };
 };
 
@@ -132224,6 +132264,21 @@ export type UpdateOpenappaBatteryInstallResponses = {
             readers: Array<string>;
         }>;
         helpers: Array<string>;
+        organization: boolean;
+        connections: Array<{
+            environment: string;
+            status: 'unavailable' | 'missing_credentials' | 'naming_conflict' | 'server_missing' | 'unrouted' | 'refused' | 'active';
+            ready: boolean;
+            credentials: Array<{
+                variable: string;
+                key: string | null;
+            }>;
+            servers: Array<{
+                target: string;
+                environment: string | null;
+                catalogId: string | null;
+            }>;
+        }>;
     };
 };
 
@@ -132606,6 +132661,21 @@ export type SetOpenappaCredentialBindingResponses = {
                 readers: Array<string>;
             }>;
             helpers: Array<string>;
+            organization: boolean;
+            connections: Array<{
+                environment: string;
+                status: 'unavailable' | 'missing_credentials' | 'naming_conflict' | 'server_missing' | 'unrouted' | 'refused' | 'active';
+                ready: boolean;
+                credentials: Array<{
+                    variable: string;
+                    key: string | null;
+                }>;
+                servers: Array<{
+                    target: string;
+                    environment: string | null;
+                    catalogId: string | null;
+                }>;
+            }>;
             served: {
                 status: 'unavailable' | 'missing_credentials' | 'naming_conflict' | 'server_missing' | 'unrouted' | 'refused' | 'active';
                 composed: boolean;
@@ -132649,10 +132719,282 @@ export type SetOpenappaCredentialBindingResponses = {
             variable: string;
             key: string;
         }>;
+        environmentCredentialBindings: Array<{
+            environment: string;
+            variable: string;
+            key: string;
+        }>;
     };
 };
 
 export type SetOpenappaCredentialBindingResponse = SetOpenappaCredentialBindingResponses[keyof SetOpenappaCredentialBindingResponses];
+
+export type GetOpenappaEnvironmentCredentialBindingsData = {
+    body?: never;
+    path: {
+        environment: string;
+    };
+    query?: never;
+    url: '/api/openappa/environments/{environment}/credential-bindings';
+};
+
+export type GetOpenappaEnvironmentCredentialBindingsErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type GetOpenappaEnvironmentCredentialBindingsError = GetOpenappaEnvironmentCredentialBindingsErrors[keyof GetOpenappaEnvironmentCredentialBindingsErrors];
+
+export type GetOpenappaEnvironmentCredentialBindingsResponses = {
+    /**
+     * Default Response
+     */
+    200: Array<{
+        variable: string;
+        credentialKey: string;
+        hasValue: boolean;
+        updatedBy: string | null;
+        createdAt: string;
+        updatedAt: string;
+    }>;
+};
+
+export type GetOpenappaEnvironmentCredentialBindingsResponse = GetOpenappaEnvironmentCredentialBindingsResponses[keyof GetOpenappaEnvironmentCredentialBindingsResponses];
+
+export type SetOpenappaEnvironmentCredentialBindingData = {
+    body: {
+        key: string | null;
+    };
+    path: {
+        environment: string;
+        variable: string;
+    };
+    query?: never;
+    url: '/api/openappa/environments/{environment}/credential-bindings/{variable}';
+};
+
+export type SetOpenappaEnvironmentCredentialBindingErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type SetOpenappaEnvironmentCredentialBindingError = SetOpenappaEnvironmentCredentialBindingErrors[keyof SetOpenappaEnvironmentCredentialBindingErrors];
+
+export type SetOpenappaEnvironmentCredentialBindingResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        batteries: Array<{
+            entry: string;
+            name: string;
+            source: 'bundled' | 'upload';
+            packageHash: string | null;
+            status: 'unavailable' | 'missing_credentials' | 'naming_conflict' | 'server_missing' | 'unrouted' | 'refused' | 'active';
+            scope: 'catalogs' | 'organization';
+            composed: boolean;
+            line: number;
+            servers: Array<{
+                target: string;
+                environment: string | null;
+                catalogId: string | null;
+            }>;
+            credentials: Array<{
+                variable: string;
+                key: string | null;
+                source: 'policy' | 'binding' | null;
+                readers: Array<string>;
+            }>;
+            helpers: Array<string>;
+            organization: boolean;
+            connections: Array<{
+                environment: string;
+                status: 'unavailable' | 'missing_credentials' | 'naming_conflict' | 'server_missing' | 'unrouted' | 'refused' | 'active';
+                ready: boolean;
+                credentials: Array<{
+                    variable: string;
+                    key: string | null;
+                }>;
+                servers: Array<{
+                    target: string;
+                    environment: string | null;
+                    catalogId: string | null;
+                }>;
+            }>;
+            served: {
+                status: 'unavailable' | 'missing_credentials' | 'naming_conflict' | 'server_missing' | 'unrouted' | 'refused' | 'active';
+                composed: boolean;
+            } | null;
+        }>;
+        unusedAliases: Array<{
+            namespace: string;
+            servers: Array<string>;
+            line: number;
+        }>;
+        repositoryFiles: Array<{
+            path: string;
+        }>;
+        rootRevision: number;
+        lastError: string | null;
+        composition: {
+            served: {
+                kind: 'current';
+                rootRevision: number;
+                composedAt: string;
+            } | {
+                kind: 'previous';
+                rootRevision: number | null;
+                composedAt: string | null;
+                batteries: Array<{
+                    name: string;
+                    status: 'unavailable' | 'missing_credentials' | 'naming_conflict' | 'server_missing' | 'unrouted' | 'refused' | 'active';
+                    composed: boolean;
+                }> | null;
+            } | {
+                kind: 'root_only';
+            };
+            refusal: {
+                message: string;
+                at: string;
+                rootRevision: number | null;
+            } | null;
+        };
+        managedInGithub: boolean;
+        credentialBindings: Array<{
+            variable: string;
+            key: string;
+        }>;
+        environmentCredentialBindings: Array<{
+            environment: string;
+            variable: string;
+            key: string;
+        }>;
+    };
+};
+
+export type SetOpenappaEnvironmentCredentialBindingResponse = SetOpenappaEnvironmentCredentialBindingResponses[keyof SetOpenappaEnvironmentCredentialBindingResponses];
 
 export type UploadOpenappaBatteryPackageData = {
     body: {
@@ -134977,6 +135319,13 @@ export type GetOpenappaServerRulesMovePreviewResponses = {
                 partial?: boolean;
             }>;
         };
+        batteries?: Array<{
+            battery: string;
+            credentials: Array<string>;
+            target: 'own' | 'organization' | 'none';
+            targetCredentials: Array<string>;
+            canBring: boolean;
+        }>;
     };
 };
 

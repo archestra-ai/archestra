@@ -418,7 +418,7 @@ describe("ConnectPage (no connect request)", () => {
     expect(cells[1]).toHaveTextContent("Needs a step");
   });
 
-  it("ends the devices with a row that connects a new device, which opens the app's card in its place", async () => {
+  it("ends the devices with a row for a new device: connect this computer first, then the app as a download or with the CLI", async () => {
     mockApp({ manifest: appManifest() });
     mockConnected({ appSignedIn: true, clients: [] });
     mockDevices(["work-laptop"]);
@@ -428,44 +428,42 @@ describe("ConnectPage (no connect request)", () => {
     mockOrganization({});
     render(<ConnectionPage />);
 
-    // The signed-in page has no card with the app until the reader asks.
-    expect(
-      screen.queryByRole("region", { name: "The Archestra app" }),
-    ).not.toBeInTheDocument();
     const devices = screen.getByRole("region", { name: "Your devices" });
     // The last row of the table, after the reader's devices.
     const rows = within(devices).getAllByRole("row");
     const last = rows[rows.length - 1];
     expect(rows[rows.length - 2]).toHaveTextContent("work-laptop");
-    const open = within(last).getByRole("button", {
-      name: "Connect new device",
-    });
-    expect(open).toHaveAttribute("aria-expanded", "false");
-    await userEvent.click(open);
-
-    // The same card as before the first sign-in, in that row: the download,
-    // the CLI, and the link for a computer that has the app.
-    expect(open).toHaveAttribute("aria-expanded", "true");
-    const card = within(last).getByRole("region", {
-      name: "The Archestra app",
-    });
+    expect(last).toHaveTextContent("Connect new device");
+    // In this order, and nothing more: no headline, no card of the app.
     expect(
-      within(card).getByRole("link", { name: "Get the Archestra app" }),
+      [
+        ...within(last).getAllByRole("button"),
+        ...within(last).getAllByRole("link"),
+      ]
+        .sort((a, b) =>
+          a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING
+            ? -1
+            : 1,
+        )
+        .map((control) => control.textContent),
+    ).toEqual(["Connect this computer", "Download app", "CLI install"]);
+    expect(
+      within(last).getByRole("link", { name: "Download app" }),
     ).toHaveAttribute("href", "/api/archestra-cli/darwin-arm64/app");
-    expect(
-      within(card).getByRole("link", { name: "Connect this computer" }),
-    ).toBeVisible();
-    expect(
-      within(card).getByRole("button", { name: "CLI installation" }),
-    ).toBeVisible();
-
-    await userEvent.click(open);
     expect(
       screen.queryByRole("region", { name: "The Archestra app" }),
     ).not.toBeInTheDocument();
+
+    // The CLI's command shows only when the reader asks for it.
+    expect(within(last).queryByText(/install\.sh/)).not.toBeInTheDocument();
+    await userEvent.click(
+      within(last).getByRole("button", { name: "CLI install" }),
+    );
+    expect(within(last).getByText(/install\.sh/)).toBeVisible();
+    expect(within(last).getByText(/archestra login --url/)).toBeVisible();
   });
 
-  it("has the row for a new device also with no device to list", () => {
+  it("has the row for a new device also with no device to list, and none where the app is not offered", () => {
     mockApp({ manifest: appManifest() });
     mockConnected({ appSignedIn: true, clients: [] });
     mockDevices([]);
@@ -473,12 +471,18 @@ describe("ConnectPage (no connect request)", () => {
       new URLSearchParams() as ReturnType<typeof useSearchParams>,
     );
     mockOrganization({});
-    render(<ConnectionPage />);
+    const { unmount } = render(<ConnectionPage />);
 
-    const devices = screen.getByRole("region", { name: "Your devices" });
     expect(
-      within(devices).getByRole("button", { name: "Connect new device" }),
+      within(screen.getByRole("region", { name: "Your devices" })).getByText(
+        "Connect new device",
+      ),
     ).toBeVisible();
+    unmount();
+
+    mockApp({ manifest: null });
+    render(<ConnectionPage />);
+    expect(screen.queryByText("Connect new device")).not.toBeInTheDocument();
   });
 
   it("says on each tile how its part is connected, once the app is signed in", () => {

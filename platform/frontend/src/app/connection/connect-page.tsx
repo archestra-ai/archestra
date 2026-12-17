@@ -9,8 +9,8 @@
 // organization has ready for the agents. Once it is signed in: first the
 // computers the app is signed in on, each with its Revoke, then the same
 // tiles, each with how its part is connected, and the person's agents. A
-// tile opens what it holds. The devices always end with the row "Connect new
-// device", which opens the app's card in its place, for one more computer.
+// tile opens what it holds. The devices end with the row "Connect new
+// device": connect this computer, or get the app for it.
 //
 // The app opens the page with its sign-in request. Such a page is the one
 // from before the sign-in until the person approves the request, whatever
@@ -33,6 +33,7 @@ import { AgentsTable, lastActiveColumn } from "./_parts/agents-table";
 import { AppHero } from "./_parts/app-hero";
 import { type Browse, BrowseDialog } from "./_parts/browse-dialog";
 import { DevicesTable } from "./_parts/devices-table";
+import { NewDeviceRow } from "./_parts/new-device-row";
 import { ReadyTiles } from "./_parts/ready-tiles";
 import {
   type ApprovedComputer,
@@ -111,13 +112,7 @@ export function ConnectPage() {
             connecting={approved}
             lastColumn={lastActiveColumn(overview.guardrails !== null)}
             newDevice={
-              <AppHero
-                bare
-                overview={overview}
-                appName={appName}
-                signInRequest={null}
-                onApproved={onApproved}
-              />
+              overview.appOffered ? <NewDeviceRow overview={overview} /> : null
             }
           />
           <ReadyTiles

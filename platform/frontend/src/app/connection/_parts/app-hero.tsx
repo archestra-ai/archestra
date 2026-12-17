@@ -20,24 +20,20 @@ import type { ConnectClient } from "../clients";
 import { OneOf, ScriptBlock, useCopy } from "../connect-page-parts";
 import {
   CONTEXT_FILE_DOWNLOAD_PATH,
-  connectComputerLink,
   contextFileName,
-  offersProgramLinks,
   PROGRAM_NAME,
-  programDownload,
   programTargetOs,
 } from "../connect-program.utils";
 import { ConnectionPlatformToggle } from "../platform-select";
-import { detectPlatform } from "../platform.utils";
 import { HEADLINE, HeadlineSlot } from "./headline-slot";
-import { openProgramLink, TEXT_LINK, WRAPPED_COMMAND } from "./program-link";
+import { TEXT_LINK, WRAPPED_COMMAND } from "./program-link";
 import {
   type ApprovedComputer,
   SignInApproval,
   useSignInRequestProblem,
 } from "./sign-in-approval";
+import { useAppWays } from "./use-app-ways";
 import type { ConnectOverview } from "./use-connect-overview";
-import { useProgramTarget } from "./use-program-target";
 
 /** The agents the hero draws: the first few the app connects. */
 const DRAWN_APPS = 5;
@@ -47,7 +43,6 @@ export function AppHero({
   appName,
   signInRequest,
   onApproved,
-  bare = false,
 }: {
   overview: ConnectOverview;
   appName: string;
@@ -55,13 +50,8 @@ export function AppHero({
   signInRequest: string | null;
   /** The person approved the request: the app signs in a moment later. */
   onApproved: (computer: ApprovedComputer) => void;
-  /**
-   * Inside another frame (the last row of the devices): only the actions,
-   * with no card, no headline and no marks of the agents around them.
-   */
-  bare?: boolean;
 }) {
-  const { manifest, appOffered, apps } = overview;
+  const { manifest, apps } = overview;
   const [denied, setDenied] = useState(false);
   const unanswerable = useSignInRequestProblem(signInRequest);
   // What the headline says of a request the card cannot approve, or that
@@ -73,27 +63,17 @@ export function AppHero({
   const [cli, setCli] = useState(false);
   // The reader took the download: the next step is the app's sign-in.
   const [downloaded, setDownloaded] = useState(false);
-  const target = useProgramTarget();
+  // What the page downloads for this system, where it offers the app, and
+  // the link that has the app on this computer sign in.
+  const {
+    target,
+    file,
+    connectLink: signInLink,
+    connect: signIn,
+  } = useAppWays(overview);
   // The system of the CLI's command: the download's, until the reader picks.
   const [commandWindows, setCommandWindows] = useState<boolean | null>(null);
   const windows = commandWindows ?? programTargetOs(target) === "windows";
-  // What the page downloads for this system, where it offers the app.
-  const file =
-    manifest && appOffered
-      ? programDownload({ target, appTargets: manifest.appTargets })
-      : null;
-
-  // The link that has the app on this computer sign in, where the served
-  // app takes links.
-  const signInLink =
-    manifest && offersProgramLinks({ manifest, platform: detectPlatform() })
-      ? connectComputerLink(window.location.origin)
-      : null;
-  const signIn = () => {
-    if (!signInLink) return;
-    openProgramLink(signInLink);
-    overview.watchForApp();
-  };
   // The button signs in once the download is taken and the app takes links.
   const toSignIn = downloaded && signInLink !== null;
 
@@ -105,10 +85,7 @@ export function AppHero({
   return (
     <section
       aria-label={`The ${PROGRAM_NAME} app`}
-      className={cn(
-        !bare &&
-          "grid items-start gap-8 rounded-2xl border bg-card p-6 shadow-xs md:p-10 lg:grid-cols-[minmax(0,1fr)_auto]",
-      )}
+      className="grid items-start gap-8 rounded-2xl border bg-card p-6 shadow-xs md:p-10 lg:grid-cols-[minmax(0,1fr)_auto]"
     >
       <div className="min-w-0">
         {approving ? (
@@ -123,13 +100,11 @@ export function AppHero({
           />
         ) : (
           <>
-            {!bare && (
-              <HeadlineSlot headline={headline}>
-                <h2 className={HEADLINE}>{problem ?? headline}</h2>
-              </HeadlineSlot>
-            )}
+            <HeadlineSlot headline={headline}>
+              <h2 className={HEADLINE}>{problem ?? headline}</h2>
+            </HeadlineSlot>
             {file && manifest ? (
-              <div className={cn(!bare && "mt-6")}>
+              <div className="mt-6">
                 {/* One row in every mode: the download, the sign-in or
                     the command's system, then the switch. The first three
                     share one box, which each fills, so the switch stays
@@ -201,7 +176,7 @@ export function AppHero({
             ) : (
               <InlineNotice
                 variant="info"
-                className={cn("max-w-2xl", !bare && "mt-6")}
+                className="mt-6 max-w-2xl"
                 action={
                   overview.canManage ? (
                     <Button asChild size="xs" variant="outline">
@@ -225,7 +200,7 @@ export function AppHero({
           </>
         )}
       </div>
-      {apps.length > 0 && !bare && <AppMarks apps={apps} />}
+      {apps.length > 0 && <AppMarks apps={apps} />}
     </section>
   );
 }

@@ -472,26 +472,25 @@ test("the signed-in page starts with the reader's devices, and one Revoke ends a
     contentType: "image/png",
   });
 
-  // One more computer: the last row of the table opens the card with the
-  // app in its place, and the row's button stays where it is.
-  const newDevice = devices.getByRole("row").last().getByRole("button", {
-    name: "Connect new device",
-  });
-  const at = await newDevice.boundingBox();
-  await newDevice.click();
-  const card = devices.getByRole("region", { name: "The Archestra app" });
-  await expect(card.getByRole("link", { name: GET_THE_APP })).toBeVisible();
+  // One more computer: the last row of the table. Connect this computer
+  // first, then the app as a download or with the CLI's command.
+  const newDevice = devices.getByRole("row").last();
+  await expect(newDevice).toContainText("Connect new device");
   await expect(
-    card.getByRole("link", { name: "Connect this computer" }),
+    newDevice.getByRole("button", { name: "Connect this computer" }),
   ).toBeVisible();
-  expect(await newDevice.boundingBox()).toEqual(at);
-  expect((await card.boundingBox())?.y).toBeGreaterThan(at?.y ?? 0);
+  await expect(
+    newDevice.getByRole("link", { name: "Download app" }),
+  ).toHaveAttribute("href", "/api/archestra-cli/windows-x86_64");
+  await expect(newDevice.locator("pre")).toHaveCount(0);
+  await newDevice.getByRole("button", { name: "CLI install" }).click();
+  await expect(newDevice.locator("pre")).toContainText(
+    "/api/archestra-cli/install.ps1",
+  );
   await testInfo.attach("new-device", {
     body: await page.screenshot({ fullPage: true }),
     contentType: "image/png",
   });
-  await newDevice.click();
-  await expect(card).toHaveCount(0);
 
   await row.getByRole("button", { name: "Revoke work-laptop" }).click();
   const dialog = page.getByRole("dialog", { name: "Revoke device" });

@@ -66,9 +66,7 @@ describe("DevicesTable", () => {
     expect(container).toBeEmptyDOMElement();
 
     show([device()]);
-    expect(
-      screen.queryByRole("button", { name: "Connect new device" }),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByText("Connect new device")).not.toBeInTheDocument();
   });
 
   it("lists each computer as one device: its name, its system and when it was last active", () => {

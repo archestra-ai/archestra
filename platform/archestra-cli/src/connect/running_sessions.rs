@@ -191,14 +191,30 @@ mod tests {
     /// each removed variable as the empty text.
     fn settle_and_see(watch: Watch, file: &Path) -> (Vec<&'static str>, Option<Value>) {
         let seen = std::sync::Mutex::new(None);
+        let done = std::sync::atomic::AtomicBool::new(false);
         let gone = std::thread::scope(|scope| {
+            // Reads the file until it has an empty variable (the moment
+            // between the writes) or the settle ends: a busy machine may
+            // write late.
             let reader = scope.spawn(|| {
-                std::thread::sleep(Duration::from_millis(120));
-                *seen.lock().expect("lock") = std::fs::read(file)
-                    .ok()
-                    .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+                loop {
+                    let finished = done.load(std::sync::atomic::Ordering::SeqCst);
+                    let read: Option<Value> = std::fs::read(file)
+                        .ok()
+                        .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+                    let between = read
+                        .as_ref()
+                        .and_then(|value| value["env"].as_object())
+                        .is_some_and(|env| env.values().any(|v| v == ""));
+                    if between || finished {
+                        *seen.lock().expect("lock") = read;
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
             });
             let gone = watch.settle(Duration::from_millis(400));
+            done.store(true, std::sync::atomic::Ordering::SeqCst);
             reader.join().expect("reader");
             gone
         });

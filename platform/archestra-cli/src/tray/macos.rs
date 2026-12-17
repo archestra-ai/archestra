@@ -53,9 +53,7 @@ use objc2_foundation::{
 use tracing::{debug, info, warn};
 
 use super::actions::sessions::{Confirmed, UploadDialog};
-use super::actions::{
-    self, After, Desktop, FileQuestion, Notice, Runs, Seams, TextQuestion,
-};
+use super::actions::{self, After, Desktop, FileQuestion, Notice, Runs, Seams, TextQuestion};
 use super::child::ChildProgram;
 use super::handover::{self, Listener, Message};
 use super::model::{self, Action, Entry, Icon, Mark};

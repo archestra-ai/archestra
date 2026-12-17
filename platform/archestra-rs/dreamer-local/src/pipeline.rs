@@ -13,7 +13,7 @@ use dreamer_core::sink::{BatchContext, ContentHash, CorpusStats, LivePiece, OrgI
 use dreamer_core::weight::{LineBudget, PieceFriction, WeightConfig, WeightInputs, weight};
 use dreamer_core::{
     AgentScope, CanonicalRepo, Entry, EntryKind, EntryOrigin, GrouperLaneInput, GrouperState,
-    MinerOutcome, MinerPlan, NextIds, Record, Role, SYSTEM, Thresholds,
+    MinerOutcome, MinerPlan, NextIds, PromptLabels, Record, Role, SYSTEM, Thresholds,
     curator_agent_system_prompt, miner_prompt, parse_miner_answer, plan_review,
 };
 use dreamer_curator_agent::ipc::{BearerToken, CuratorInput, InsightBrief, InsightId, JsonObject};
@@ -161,7 +161,7 @@ pub async fn run<L: Llm>(config: &Config, llm: Arc<Metered<L>>) -> Result<RunRes
             MinerPlan::Fresh { part, checkpoint } | MinerPlan::Continue { part, checkpoint } => {
                 let prompt = miner_prompt(&piece.session, part, None);
                 counts.miner_prompt_chars += prompt.len();
-                prompts.push((mined.len(), prompt));
+                prompts.push((mined.len(), prompt, PromptLabels::of(&piece.session, part)));
                 (PieceOutcome::Failed, checkpoint.hash)
             }
             MinerPlan::TooShort | MinerPlan::UpToDate => {
@@ -398,6 +398,8 @@ pub async fn run<L: Llm>(config: &Config, llm: Arc<Metered<L>>) -> Result<RunRes
                     )
                 })
                 .collect(),
+            // No dismissals run locally: what prompts an insight comes from is never compared.
+            insight_prompts: BTreeMap::new(),
             corpus: CorpusStats {
                 eligible_pieces: stats.eligible_pieces,
                 uploaders: stats.users,
@@ -449,11 +451,11 @@ fn scope_name(repo: Option<&CanonicalRepo>) -> String {
 async fn mine<L: Llm>(
     llm: &Arc<Metered<L>>,
     config: &Config,
-    prompts: Vec<(usize, String)>,
+    prompts: Vec<(usize, String, PromptLabels)>,
 ) -> Vec<(usize, PieceOutcome)> {
     let gate = Arc::new(Semaphore::new(config.jobs.get()));
     let mut tasks = JoinSet::new();
-    for (i, prompt) in prompts {
+    for (i, prompt, labels) in prompts {
         let (llm, gate, model) = (
             Arc::clone(llm),
             Arc::clone(&gate),
@@ -470,7 +472,7 @@ async fn mine<L: Llm>(
                 let Ok(reply) = llm.chat(Stage::Miner, request).await else {
                     break;
                 };
-                match parse_miner_answer(&reply.content, None, NextIds::default()) {
+                match parse_miner_answer(&reply.content, None, NextIds::default(), labels) {
                     Ok(MinerOutcome::Record(record)) => return (i, PieceOutcome::Record(record)),
                     Ok(MinerOutcome::Skip(_)) => return (i, PieceOutcome::Private),
                     Err(_) => continue,

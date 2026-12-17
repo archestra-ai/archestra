@@ -6,7 +6,7 @@ use crate::text::{clip, strip};
 
 /// The version of the rendering. Bump it whenever the rendered text of a session changes: the
 /// Miner's records of the old rendering are then out of date.
-pub const RENDERER_VERSION: usize = 2;
+pub const RENDERER_VERSION: usize = 3;
 
 /// A block of a prompt (a paste, a log, a code block) longer than this many lines is cut,
 const DUMP_LINES: usize = 40;
@@ -25,10 +25,12 @@ const INPUT_CHARS: usize = 160;
 /// A line of a tool error keeps this many characters.
 const LINE_CHARS: usize = 400;
 
-/// The events as lines for the model, in order.
-pub(crate) fn render_events(events: &[&Event]) -> String {
+/// The events as lines for the model, in order. Each prompt is labeled `[U<k>]`, `k` its
+/// position in the whole session; `first` is the position of the first prompt of `events`.
+pub(crate) fn render_events(events: &[&Event], first: usize) -> String {
     let mut s = String::new();
     let mut i = 0;
+    let mut prompt = first;
     while i < events.len() {
         let e = events[i];
         // Consecutive identical tool calls show once, with their count.
@@ -42,7 +44,11 @@ pub(crate) fn render_events(events: &[&Event]) -> String {
             }
         }
         s += &match e.role {
-            Role::User | Role::Interrupted => format!("[User]: {}\n", user_text(&e.text)),
+            Role::User => {
+                prompt += 1;
+                format!("[U{}]: {}\n", prompt - 1, user_text(&e.text))
+            }
+            Role::Interrupted => "(the user interrupted the agent)\n".to_owned(),
             Role::Assistant => format!("[Assistant]: {}\n", assistant_text(&e.text)),
             Role::Tool => match n {
                 1 => format!("[Tool: {}] {}\n", e.tool, tool_text(&e.tool, &e.text)),
@@ -288,7 +294,7 @@ mod tests {
     }
 
     fn render(events: &[Event]) -> String {
-        render_events(&events.iter().collect::<Vec<_>>())
+        render_events(&events.iter().collect::<Vec<_>>(), 0)
     }
 
     fn numbered(prefix: &str, n: usize) -> Vec<String> {
@@ -404,6 +410,26 @@ mod tests {
 
         let short = "Exit code 1\nboom";
         assert_eq!(error_text(short), short);
+    }
+
+    #[test]
+    fn prompts_are_labeled_by_position_and_an_interruption_is_not_a_prompt() {
+        let events = [
+            ev(Role::User, "fix the build", ""),
+            ev(Role::Interrupted, "[interrupted the agent]", ""),
+            ev(Role::Assistant, "ok", ""),
+            ev(Role::User, "now the tests", ""),
+        ];
+        let out = render_events(&events.iter().collect::<Vec<_>>(), 7);
+        assert_eq!(
+            out.lines().collect::<Vec<_>>(),
+            [
+                "[U7]: fix the build",
+                "(the user interrupted the agent)",
+                "[Assistant]: ok",
+                "[U8]: now the tests",
+            ]
+        );
     }
 
     #[test]

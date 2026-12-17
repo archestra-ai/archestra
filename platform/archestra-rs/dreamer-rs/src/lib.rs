@@ -19,7 +19,8 @@ use dreamer_core::sink::{
 use dreamer_core::weight::{WeightConfig, WeightError, WeightInputs};
 use dreamer_core::{
     AgentScope, CanonicalRepo, ClaudeCode, DreamerError, EntryOrigin, GrouperLaneInput,
-    GrouperState, MinerCheckpoint, NextIds, Part, Record, Session, SessionSource, Thresholds,
+    GrouperState, MinerCheckpoint, NextIds, Part, PromptLabels, Record, Session, SessionSource,
+    Thresholds,
 };
 use napi::bindgen_prelude::Buffer;
 use napi_derive::napi;
@@ -169,22 +170,27 @@ pub fn miner_prompt(
     })
 }
 
-/// The Miner's answer as `{ "record": Record }` or `{ "skip": reason }` JSON. A fresh review
-/// of a piece that had a record passes that record's `next_ids` as `id_floor_json`
-/// (`{ "task", "problem" }`), so no id is given twice.
+/// The Miner's answer to the prompt of `part_json` of `session_json` as `{ "record": Record }`
+/// or `{ "skip": reason }` JSON. A fresh review of a piece that had a record passes that
+/// record's `next_ids` as `id_floor_json` (`{ "task", "problem" }`), so no id is given twice.
 #[napi]
 pub fn parse_miner_answer(
     answer: String,
+    session_json: String,
+    part_json: String,
     prev_record_json: Option<String>,
     id_floor_json: Option<String>,
 ) -> napi::Result<String> {
     guarded(|| {
+        let session: Session = parse(&session_json, "session")?;
+        let part: Part = parse(&part_json, "part")?;
         let prev: Option<Record> = parse_optional(prev_record_json.as_deref(), "record")?;
         let floor: Option<NextIds> = parse_optional(id_floor_json.as_deref(), "id floor")?;
         to_json(&dreamer_core::parse_miner_answer(
             &answer,
             prev.as_ref(),
             floor.unwrap_or_default(),
+            PromptLabels::of(&session, part),
         )?)
     })
 }

@@ -41,6 +41,9 @@ pub struct Entry {
     /// another piece of evidence. Left out by entries made before it existed.
     #[serde(default)]
     pub content_hash: ContentHash,
+    /// The positions in the session of the prompts it comes from; none when unknown.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub prompts: Vec<u32>,
 }
 
 /// Where a record comes from: what its entries carry besides their text.

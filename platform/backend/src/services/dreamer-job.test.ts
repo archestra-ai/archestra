@@ -28,6 +28,7 @@ import {
 import { TaskInterruptedByShutdownError } from "@/task-queue/task-interrupted-error";
 import { afterAll, beforeAll, describe, expect, test } from "@/test";
 import { useMswServer } from "@/test/msw";
+import type { DreamerPromptHash } from "@/types/dreamer";
 import { dreamerService, enqueueDreamerRun } from "./dreamer";
 import { handleDreamerRun, handleLegacyDreamerRun } from "./dreamer-job";
 import { getDreamerSettings } from "./dreamer-settings";
@@ -1712,6 +1713,74 @@ describe("the Curator stage", () => {
     expect(await db.select().from(schema.dreamerLessonsTable)).toEqual([
       expect.objectContaining({ changeKind: "skill_edit", skill: "deploy" }),
     ]);
+  });
+
+  test("the prompts an entry comes from reach the citations of its proposal, piece by piece", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const world = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    await threeSessions(world);
+    // What the Miner names on the entries it mines: here one prompt each.
+    const records = await db
+      .select({
+        id: schema.dreamerRecordsTable.id,
+        sessionId: schema.dreamerRecordsTable.sessionId,
+        problems: schema.dreamerRecordsTable.problems,
+      })
+      .from(schema.dreamerRecordsTable);
+    const promptOf = (sessionId: string) =>
+      `prompt-of-${sessionId}` as DreamerPromptHash;
+    await dreamerTransaction(async (tx) => {
+      for (const record of records) {
+        await tx
+          .update(schema.dreamerRecordsTable)
+          .set({
+            problems: record.problems.map((problem) => ({
+              ...problem,
+              promptHashes: [promptOf(record.sessionId)],
+            })),
+          })
+          .where(eq(schema.dreamerRecordsTable.id, record.id));
+      }
+    });
+    const skill = { kind: "repo_skill", skill_path: ".agents/skills/deploy" };
+    serveModel(undefined, ({ n, brief }) =>
+      n === 0
+        ? [resolve(brief, skill)]
+        : n === 1
+          ? [
+              submit(brief, {
+                change: "skill_edit",
+                target: skill,
+                edits: [
+                  {
+                    old: "Run `make deploy`.",
+                    new: "Run `make deploy-login`, then `make deploy`.",
+                  },
+                ],
+              }),
+            ]
+          : [FINISH],
+    );
+
+    const id = await world.run();
+
+    expect(await runRow(id)).toMatchObject({ status: "done" });
+    const [proposal] = await db.select().from(schema.dreamerProposalsTable);
+    const cited = (proposal.citations ?? []).map(
+      ({ pieceKey, intentPrompts }) => [pieceKey, intentPrompts],
+    );
+    expect(cited.sort()).toEqual(
+      records.map(({ sessionId }) => [sessionId, [promptOf(sessionId)]]).sort(),
+    );
   });
 
   test("two people's sessions of one name are two pieces: both count, and each is cited as its own", async ({

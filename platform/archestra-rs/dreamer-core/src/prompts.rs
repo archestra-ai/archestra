@@ -15,7 +15,7 @@ You see the part of the session since the last review, and the RECORD FROM THE L
 
 Above the session are SESSION METRICS, which code counted over this part: tool calls by tool, repeated calls, errors, calls that failed and then succeeded, and interruptions. SKILLS THAT RAN lists the skills and /commands used in the session so far.
 
-The session below is shortened by code; the metrics count all of it. The user's words and the agent's prose are whole, but a paste, a log or a code block of the user longer than 40 lines keeps only its first and last lines, with a note of how many lines it had. A code block the agent wrote shows as [code: N lines, lang]. A tool call shows the first line of its command or input, cut short, with [+N lines] for the lines left out. The same tool call made several times in a row shows once, with (×N). The output of a tool is not shown, except for a [Tool error], which keeps the line that names the error and the first and last lines of the output. [Tool recovered: <tool>] marks a call that failed before and then succeeded.
+The session below is shortened by code; the metrics count all of it. Each prompt of the user starts with its label, such as [U3]; (the user interrupted the agent) marks an interruption. The user's words and the agent's prose are whole, but a paste, a log or a code block of the user longer than 40 lines keeps only its first and last lines, with a note of how many lines it had. A code block the agent wrote shows as [code: N lines, lang]. A tool call shows the first line of its command or input, cut short, with [+N lines] for the lines left out. The same tool call made several times in a row shows once, with (×N). The output of a tool is not shown, except for a [Tool error], which keeps the line that names the error and the first and last lines of the output. [Tool recovered: <tool>] marks a call that failed before and then succeeded.
 
 RECORD.
 - tasks: each piece of work the USER asked for that has a goal and a result. One task can span many turns: split on a change of goal, not on every message of the user. Most sessions hold one to three tasks, a long one sometimes more, and some hold none. Write down what was done; do not judge whether it will come back.
@@ -37,6 +37,7 @@ RECORD.
   - "quote": the user's words that say something went wrong or how they want the work done, verbatim, in their language. "" when they said nothing of the kind: never put here a question or a request that only stands near the problem. Problems of the last two kinds usually have "".
   - "skill": the skill whose work the problem is about, when it is listed under SKILLS THAT RAN: the user corrected what the skill produced, the skill led the agent wrong, or it lacked a step that was needed. Else "".
   - "needed": what is needed to fix this problem, from the session, that "what" and "quote" do not hold: what the agent wrote or did that the user answered to, the part of a skill's output that was wrong. Keep it short. "" when "what" and "quote" say it all.
+- Each task and each problem has "from": the labels of the prompts of the part you see that it comes from, such as ["U3", "U4"]; [] when none.
 
 PRIVACY. The record leaves this machine and is read together with the records of teammates.
 - Do not copy other people's names, messages, credentials or customer data. Refer to people by role ("a teammate", "a customer"). The user's own words may be quoted.
@@ -54,7 +55,7 @@ Code that only has such fields or handles such data (a users table, a billing mo
 To skip, return only {"skip": "medical"}, with the one word or phrase of the list that fits. Code then drops the whole session and the record so far.
 
 RESPOND WITH ONLY A VALID JSON OBJECT, the record:
-{"tasks": [{"id": "", "did": "", "skill": "", "steps": ""}], "problems": [{"id": "", "what": "", "quote": "", "skill": "", "needed": ""}]}"##;
+{"tasks": [{"id": "", "did": "", "skill": "", "steps": "", "from": []}], "problems": [{"id": "", "what": "", "quote": "", "skill": "", "needed": "", "from": []}]}"##;
 
 /// The Grouper: new entries into insights.
 pub(crate) const GROUPER: &str = r##"You keep the list of INSIGHTS about work with coding agents. An insight is something that repeats across sessions and that a change to the agent's setup could improve: the same problem, the same work done again, or a problem that comes with one kind of work. It holds the tasks and problems that show it, from different sessions. Other steps decide later what to change, and whether to change anything.

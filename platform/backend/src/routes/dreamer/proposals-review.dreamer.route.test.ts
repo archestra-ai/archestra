@@ -1,12 +1,14 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import db, { schema } from "@/database";
 import { dreamerFeedback } from "@/models/dreamer-feedback";
+import { dreamerTransaction } from "@/models/dreamer-write";
 import { describe, expect, test } from "@/test";
 import { useDreamerTestApp } from "@/test/dreamer-route-app";
 import type {
   DreamerChangeKind,
   DreamerCitation,
   DreamerPieceRef,
+  DreamerPromptHash,
   DreamerRunStatus,
   DreamerScope,
 } from "@/types/dreamer";
@@ -51,6 +53,7 @@ describe("proposals up for review, and what their labels feed back", () => {
     day: "2026-12-01",
     contentHash: null,
   });
+  const hashes = (...prompts: string[]) => prompts as DreamerPromptHash[];
 
   /** People's pieces, in one order whatever the database's. */
   const pieces = (...refs: Array<[{ id: string }, string]>) =>
@@ -158,6 +161,35 @@ describe("proposals up for review, and what their labels feed back", () => {
       expect(await ids(ctx.carol)).toEqual([newer]);
     });
 
+    test("edits out of other prompts of the same long sessions are both kept; the same prompts proposed again, however worded, are one", async () => {
+      await sendSessions();
+      const cited = (alice: string[], bob: string[]) => [
+        { ...cite(ctx.alice, "s1"), intentPrompts: hashes(...alice) },
+        { ...cite(ctx.bob, "b1"), intentPrompts: hashes(...bob) },
+      ];
+      const edit = async (target: string, citations: DreamerCitation[]) =>
+        propose({
+          runId: await run(),
+          changeKind: "skill_edit",
+          target: `.claude/skills/${target}/SKILL.md`,
+          citations,
+        });
+      const deploy = await edit("deploy", cited(["a0", "a1"], ["b0"]));
+      const review = await edit("review", cited(["a7", "a8"], ["b5"]));
+      // The same two pieces, but disjoint prompts: two intents.
+      expect(await ids(ctx.carol)).toEqual([deploy, review].sort());
+
+      const reworded = await edit("code-review", cited(["a7", "a8"], ["b5"]));
+      expect(await ids(ctx.carol)).toEqual([deploy, reworded].sort());
+
+      // One that does not know its prompts is compared by its pieces.
+      const unknown = await edit("ci", [
+        cite(ctx.alice, "s1"),
+        cite(ctx.bob, "b1"),
+      ]);
+      expect(await ids(ctx.carol)).toEqual([unknown]);
+    });
+
     test("the last finished run counts: a newer failed or unfinished run hides nothing", async () => {
       await sendSessions();
       const done = await run();
@@ -262,7 +294,11 @@ describe("proposals up for review, and what their labels feed back", () => {
     };
     // A label keeps each piece's prompts, which a CLI's record does not name.
     const snapshot = (...refs: Array<[{ id: string }, string]>) =>
-      pieces(...refs).map((piece) => ({ ...piece, promptHashes: null }));
+      pieces(...refs).map((piece) => ({
+        ...piece,
+        promptHashes: null,
+        intentPrompts: null,
+      }));
 
     test("a proposal's label keeps its scope, repo and pieces as read when labeled, and again when relabeled", async () => {
       await sendSessions();
@@ -318,6 +354,80 @@ describe("proposals up for review, and what their labels feed back", () => {
         canonicalRepo: REPO,
         pieces: snapshot([ctx.bob, "b2"], [ctx.alice, "s1"]),
       });
+    });
+
+    test("an insight's label keeps the prompts its entries come from, and the feedback compares by them only when every piece knows its own", async () => {
+      await sendSessions();
+      // What the Miner names on the entries it mines.
+      const name = async (
+        user: { id: string },
+        sessionId: string,
+        prompts: Record<string, DreamerPromptHash[]>,
+      ) => {
+        const table = schema.dreamerRecordsTable;
+        const where = and(
+          eq(table.userId, user.id),
+          eq(table.sessionId, sessionId),
+        );
+        const [record] = await db
+          .select({ tasks: table.tasks, problems: table.problems })
+          .from(table)
+          .where(where);
+        const named = <E extends { id: string }>(entries: E[]) =>
+          entries.map((e) =>
+            prompts[e.id] ? { ...e, promptHashes: prompts[e.id] } : e,
+          );
+        await dreamerTransaction((tx) =>
+          tx
+            .update(table)
+            .set({
+              tasks: named(record.tasks),
+              problems: named(record.problems),
+            })
+            .where(where),
+        );
+      };
+      await name(ctx.alice, "s1", { p0: hashes("h2", "h1") });
+      await name(ctx.bob, "b2", { t0: hashes("h9") });
+      const runId = await run();
+      const known = await ctx.makeInsight({
+        runId,
+        entries: [
+          { recordId: await ctx.recordId(ctx.alice, "s1"), entryId: "p0" },
+          { recordId: await ctx.recordId(ctx.bob, "b2"), entryId: "t0" },
+        ],
+      });
+      // Alice's task of s1 names no prompt: her piece's are unknown.
+      const partly = await ctx.makeInsight({
+        runId,
+        what: "The suite is slow",
+        entries: [
+          { recordId: await ctx.recordId(ctx.alice, "s1"), entryId: "p0" },
+          { recordId: await ctx.recordId(ctx.alice, "s1"), entryId: "t0" },
+          { recordId: await ctx.recordId(ctx.bob, "b2"), entryId: "t0" },
+        ],
+      });
+      for (const insight of [known, partly]) {
+        expect(
+          (await label(ctx.carol, "insight", insight, "bad", "Noise"))
+            .statusCode,
+        ).toBe(200);
+      }
+
+      expect((await stored(known))?.pieces).toEqual(
+        snapshot([ctx.bob, "b2"], [ctx.alice, "s1"]).map((piece) => ({
+          ...piece,
+          intentPrompts: piece.pieceKey === "s1" ? ["h1", "h2"] : ["h9"],
+        })),
+      );
+      const { dismissed } = await dreamerFeedback.forCuratorScope({
+        organizationId: ctx.organizationId,
+        canonicalRepo: REPO,
+      });
+      const promptsOf = (id: string) =>
+        dismissed.find((d) => d.targetId === id)?.prompts;
+      expect(promptsOf(known)).toEqual(["h1", "h2", "h9"]);
+      expect(promptsOf(partly)).toBeNull();
     });
 
     test("a deleted record leaves the labels of the proposals that cite it", async () => {
@@ -456,6 +566,7 @@ describe("proposals up for review, and what their labels feed back", () => {
           changeKind: null,
           target: null,
           pieces: pieces([ctx.bob, "b2"], [ctx.alice, "s2"]),
+          prompts: null,
         },
         {
           targetType: "proposal",
@@ -463,6 +574,7 @@ describe("proposals up for review, and what their labels feed back", () => {
           changeKind: "rule",
           target: "CLAUDE.md",
           pieces: pieces([ctx.alice, "s3"]),
+          prompts: null,
         },
         {
           targetType: "proposal",
@@ -470,6 +582,7 @@ describe("proposals up for review, and what their labels feed back", () => {
           changeKind: "rule",
           target: "CLAUDE.md",
           pieces: pieces([ctx.bob, "b1"], [ctx.alice, "s1"]),
+          prompts: null,
         },
       ]);
     });

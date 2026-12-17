@@ -263,8 +263,10 @@ describe("mineSession", () => {
       makeSecret,
       makeLlmProviderApiKey,
     });
+    // Prompts are labeled by their place in the whole session: U4 is the
+    // second prompt of the second piece, U0 the first of the first.
     const model = serveModel(
-      '{"tasks": [{"id": "", "did": "built the page"}]}',
+      '{"tasks": [{"id": "", "did": "built the page", "from": ["U0", "U4"]}]}',
     );
     const id = await upload({ ...owner, prompts: 6, compactAfter: 3 });
 
@@ -275,15 +277,28 @@ describe("mineSession", () => {
       .select({
         sessionId: schema.dreamerRecordsTable.sessionId,
         promptsReviewed: schema.dreamerRecordsTable.promptsReviewed,
+        promptHashes: schema.dreamerRecordsTable.promptHashes,
+        tasks: schema.dreamerRecordsTable.tasks,
       })
       .from(schema.dreamerRecordsTable);
-    expect(records).toEqual(
+    expect(
+      records.map(({ sessionId, promptsReviewed }) => ({
+        sessionId,
+        promptsReviewed,
+      })),
+    ).toEqual(
       expect.arrayContaining([
         { sessionId: "s1", promptsReviewed: 3 },
         { sessionId: "s1-c1", promptsReviewed: 3 },
       ]),
     );
     expect(records).toHaveLength(2);
+    // Each piece keeps the label it shows, as the hash of that prompt.
+    const bySession = new Map(records.map((r) => [r.sessionId, r]));
+    const first = bySession.get("s1");
+    const second = bySession.get("s1-c1");
+    expect(first?.tasks[0].promptHashes).toEqual([first?.promptHashes?.[0]]);
+    expect(second?.tasks[0].promptHashes).toEqual([second?.promptHashes?.[1]]);
   });
 
   test("a piece the Miner finds private after it had a record is retracted: the proposals citing it lose it, and one citing only it goes", async ({

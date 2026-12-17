@@ -1,7 +1,7 @@
 //! The Miner: reviews one session, a piece of a session between two compactions, whole, and keeps its record,
 //! the tasks and the problems of the session. The host calls the model for each part.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -27,6 +27,46 @@ pub(crate) const MIN_MINUTES: usize = 1; // and when it lasted this many minutes
 pub struct Part {
     pub from: usize,
     pub to: usize,
+}
+
+/// The positions in the whole session of the prompts a part shows, `from..to`: the labels an
+/// answer may name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PromptLabels {
+    pub from: u32,
+    pub to: u32,
+}
+
+impl PromptLabels {
+    pub fn of(session: &Session, part: Part) -> Self {
+        let to = part.to.min(session.events.len());
+        let at = |n: usize| {
+            let before = session.events[..n]
+                .iter()
+                .filter(|e| e.role == Role::User)
+                .count();
+            u32::try_from(session.first_prompt + before).unwrap_or(u32::MAX)
+        };
+        Self {
+            from: at(part.from.min(to)),
+            to: at(to),
+        }
+    }
+
+    /// The positions an entry's `"from"` names that the part shows, each once, in order.
+    fn read(self, entry: &Map<String, Value>) -> BTreeSet<u32> {
+        entry
+            .get("from")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|label| {
+                let label = label.as_str()?.trim().trim_matches(['[', ']']);
+                label.strip_prefix('U')?.parse::<u32>().ok()
+            })
+            .filter(|k| (self.from..self.to).contains(k))
+            .collect()
+    }
 }
 
 /// What the Miner has reviewed of a piece: its first `events` events, which hash to `hash`,
@@ -67,9 +107,12 @@ pub struct Task {
     pub did: String,
     pub skill: String,
     pub steps: String,
-    /// Of the other fields; set by `parse_miner_answer`, never read back.
+    /// Of the other fields but `prompts`; set by `parse_miner_answer`, never read back.
     #[serde(default)]
     pub content_hash: ContentHash,
+    /// The positions in the session of the prompts it comes from.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub prompts: Vec<u32>,
 }
 
 /// A problem of a record: something that went wrong, or how the person wants the work done.
@@ -80,9 +123,12 @@ pub struct Problem {
     pub quote: String,
     pub skill: String,
     pub needed: String,
-    /// Of the other fields; set by `parse_miner_answer`, never read back.
+    /// Of the other fields but `prompts`; set by `parse_miner_answer`, never read back.
     #[serde(default)]
     pub content_hash: ContentHash,
+    /// The positions in the session of the prompts it comes from.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub prompts: Vec<u32>,
 }
 
 impl Task {
@@ -241,14 +287,23 @@ pub fn miner_prompt(session: &Session, part: Part, prev: Option<&Record>) -> Str
     )
 }
 
+/// An entry's prompts: those of the part its answer names, and, when it keeps an id of the last
+/// record, those it had: an earlier part's prompts are not labeled again.
+fn prompts_of(labels: PromptLabels, entry: &Map<String, Value>, kept: Option<&[u32]>) -> Vec<u32> {
+    let mut prompts = labels.read(entry);
+    prompts.extend(kept.into_iter().flatten());
+    prompts.into_iter().collect()
+}
+
 /// Reads the Miner's answer for one part. An entry that keeps an id of `prev` keeps it; an entry
 /// with an id that `prev` does not have, or with an id used twice, is a new entry and gets the
 /// next free id, never below `floor`: a fresh review of a piece passes the `next_ids` of the
-/// record it replaces.
+/// record it replaces. An entry's `"from"` keeps the labels of `labels` only.
 pub fn parse_miner_answer(
     answer: &str,
     prev: Option<&Record>,
     floor: NextIds,
+    labels: PromptLabels,
 ) -> Result<MinerOutcome, DreamerError> {
     let d = json_object(answer).ok_or_else(|| DreamerError::no_json(answer))?;
     if truthy(d.get("skip")) {
@@ -270,7 +325,11 @@ pub fn parse_miner_answer(
     let known: HashSet<&str> = prev.tasks.iter().map(|x| x.id.as_str()).collect();
     let tasks = rows(&d, "tasks", "did", &known)
         .map(|(id, x)| {
+            let kept = id
+                .as_ref()
+                .and_then(|id| prev.tasks.iter().find(|t| &t.id == id));
             let mut task = Task {
+                prompts: prompts_of(labels, x, kept.map(|t| t.prompts.as_slice())),
                 id: id.unwrap_or_else(|| new_id('t', &mut next.task)),
                 did: text_of(x.get("did")),
                 skill: text_of(x.get("skill")),
@@ -284,7 +343,11 @@ pub fn parse_miner_answer(
     let known: HashSet<&str> = prev.problems.iter().map(|x| x.id.as_str()).collect();
     let problems = rows(&d, "problems", "what", &known)
         .map(|(id, x)| {
+            let kept = id
+                .as_ref()
+                .and_then(|id| prev.problems.iter().find(|p| &p.id == id));
             let mut problem = Problem {
+                prompts: prompts_of(labels, x, kept.map(|p| p.prompts.as_slice())),
                 id: id.unwrap_or_else(|| new_id('p', &mut next.problem)),
                 what: text_of(x.get("what")),
                 quote: text_of(x.get("quote")),
@@ -313,7 +376,8 @@ impl Record {
                      quote: &str,
                      needed: &str,
                      skill: &str,
-                     content_hash: ContentHash| Entry {
+                     content_hash: ContentHash,
+                     prompts: &[u32]| Entry {
             id: format!("{short}:{id}"),
             kind,
             session: origin.session.clone(),
@@ -330,6 +394,7 @@ impl Record {
             needed: needed.to_owned(),
             skill: skill.to_owned(),
             content_hash,
+            prompts: prompts.to_vec(),
         };
         let tasks = self.tasks.iter().map(|x| {
             entry(
@@ -340,6 +405,7 @@ impl Record {
                 &x.steps,
                 &x.skill,
                 x.hash(),
+                &x.prompts,
             )
         });
         let problems = self.problems.iter().map(|x| {
@@ -351,6 +417,7 @@ impl Record {
                 &x.needed,
                 &x.skill,
                 x.hash(),
+                &x.prompts,
             )
         });
         tasks.chain(problems).collect()
@@ -523,7 +590,7 @@ fn render(t: &Session, events: &[&Event], ran: &[String], done: usize) -> String
     if done > 0 {
         s += &format!("[... the first {done} prompts were reviewed before ...]\n");
     }
-    s += &render_events(events);
+    s += &render_events(events, t.first_prompt + done);
     s
 }
 
@@ -556,8 +623,13 @@ mod tests {
         }
     }
 
+    const ANY: PromptLabels = PromptLabels {
+        from: 0,
+        to: u32::MAX,
+    };
+
     fn record(answer: &str, prev: Option<&Record>) -> Record {
-        match parse_miner_answer(answer, prev, NextIds::default()).unwrap() {
+        match parse_miner_answer(answer, prev, NextIds::default(), ANY).unwrap() {
             MinerOutcome::Record(r) => r,
             MinerOutcome::Skip(why) => panic!("skipped: {why:?}"),
         }
@@ -654,6 +726,7 @@ mod tests {
             r#"{"tasks": [{"id": "t0", "did": "built it"}], "problems": [{"id": "", "what": "flaky"}]}"#,
             None,
             floor,
+            ANY,
         )
         .unwrap();
         let MinerOutcome::Record(r) = outcome else {
@@ -747,7 +820,7 @@ mod tests {
 
     #[test]
     fn a_skip_answer_drops_the_session() {
-        let parse = |a: &str| parse_miner_answer(a, None, NextIds::default());
+        let parse = |a: &str| parse_miner_answer(a, None, NextIds::default(), ANY);
         assert_eq!(
             parse(r#"{"skip": "Medical"}"#),
             Ok(MinerOutcome::Skip(SkipReason::Medical))
@@ -783,10 +856,77 @@ mod tests {
 
         assert!(prompt.starts_with(MINER));
         assert!(prompt.contains("SKILLS THAT RAN: release\n"));
-        assert!(prompt.contains("[... the first 10 prompts were reviewed before ...]\n[User]: prompt 10\n[User]: prompt 11\n"));
+        assert!(prompt.contains(
+            "[... the first 10 prompts were reviewed before ...]\n[U10]: prompt 10\n[U11]: prompt 11\n"
+        ));
         assert!(!prompt.contains("prompt 9"));
         assert!(prompt.ends_with(
             "RECORD FROM THE LAST REVIEW:\n{\"tasks\": [{\"id\": \"t0\", \"did\": \"ran a release\", \"skill\": \"\", \"steps\": \"\"}], \"problems\": []}\n"
         ));
+    }
+
+    #[test]
+    fn a_later_piece_labels_its_prompts_by_their_place_in_the_whole_session() {
+        // The second piece of a session whose first piece had 5 prompts, reviewed from its
+        // third prompt on.
+        let piece = Session {
+            first_prompt: 5,
+            ..session(4)
+        };
+        let part = Part { from: 2, to: 4 };
+        let prompt = miner_prompt(&piece, part, None);
+        assert!(prompt.contains("\n[U7]: prompt 2\n[U8]: prompt 3\n"));
+        assert!(!prompt.contains("[U6]"));
+        assert_eq!(
+            PromptLabels::of(&piece, part),
+            PromptLabels { from: 7, to: 9 }
+        );
+    }
+
+    #[test]
+    fn an_entry_keeps_the_labels_of_its_part_and_the_prompts_it_had() {
+        let labels = PromptLabels { from: 7, to: 9 };
+        let prev = Record {
+            tasks: vec![Task {
+                id: "t0".into(),
+                did: "built the page".into(),
+                prompts: vec![2],
+                ..Task::default()
+            }],
+            ..Record::default()
+        };
+        let answer = r#"{"tasks": [
+            {"id": "t0", "did": "built the page and its form", "from": ["U8"]},
+            {"id": "", "did": "fixed the test", "from": ["U9", "U6", "x", "U8", "[U7]", "U8", 7]}
+        ], "problems": [{"id": "", "what": "the login expired"}]}"#;
+        let MinerOutcome::Record(r) =
+            parse_miner_answer(answer, Some(&prev), NextIds::default(), labels).unwrap()
+        else {
+            panic!("skipped")
+        };
+        assert_eq!(r.tasks[0].prompts, [2, 8]);
+        // Out of the part, not a label, or named twice: dropped.
+        assert_eq!(r.tasks[1].prompts, [7, 8]);
+        assert!(r.problems[0].prompts.is_empty());
+
+        let origin = EntryOrigin {
+            session: "s1".into(),
+            day: "2026-01-02".into(),
+            repo: String::new(),
+            canonical_repo: None,
+            person: "dev".into(),
+        };
+        let entries = r.entries(&origin);
+        assert_eq!(entries[1].prompts, [7, 8]);
+        // The provenance is no part of the content: a re-mine naming other prompts keeps the hash.
+        assert_eq!(
+            r.tasks[0].content_hash,
+            record(
+                r#"{"tasks": [{"id": "", "did": "built the page and its form"}]}"#,
+                None
+            )
+            .tasks[0]
+                .content_hash
+        );
     }
 }

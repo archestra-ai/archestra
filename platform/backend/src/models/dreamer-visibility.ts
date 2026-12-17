@@ -3,7 +3,7 @@ import { and, eq, getTableName, type SQL, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { schema } from "@/database";
 import { canonicalRepoSql } from "@/services/dreamer-canonical-repo";
-import type { DreamerPieceRef } from "@/types/dreamer";
+import type { DreamerPieceSnapshot } from "@/types/dreamer";
 import {
   dreamerSnapshotHashesSql,
   dreamerWithdrawnSql,
@@ -154,15 +154,17 @@ export function proposalCanonicalRepo(): SQL<string | null> {
 
 /**
  * The pieces of the proposals row's live citations, sorted; with
- * `promptHashes`, as a snapshot keeps them (`DreamerPieceSnapshot`).
+ * `promptHashes` and `intentPrompts`, as a snapshot keeps them
+ * (`DreamerPieceSnapshot`).
  */
 export function proposalPieces(
-  options: { promptHashes?: boolean } = {},
-): SQL<DreamerPieceRef[]> {
+  options: { promptHashes?: boolean; intentPrompts?: boolean } = {},
+): SQL<DreamerPieceSnapshot[]> {
   return pieceRefsOf({
     userId: sql`pc.user_id`,
     pieceKey: sql`pc.piece_key`,
     promptHashes: options.promptHashes ? sql`pc.prompt_hashes` : undefined,
+    intentPrompts: options.intentPrompts ? sql`pc.intent_prompts` : undefined,
     from: sql`from (${proposalCitations()}) pc`,
   });
 }
@@ -240,7 +242,8 @@ function proposalCitations(): SQL {
   const organizationId = qualified(proposals.organizationId);
   return sql`
     select pce.e ->> 'userId' as user_id, pce.e ->> 'canonicalRepo' as canonical_repo,
-      pce.e ->> 'pieceKey' as piece_key, pce.e -> 'promptHashes' as prompt_hashes
+      pce.e ->> 'pieceKey' as piece_key, pce.e -> 'promptHashes' as prompt_hashes,
+      pce.e -> 'intentPrompts' as intent_prompts
     from jsonb_array_elements(
       case when jsonb_typeof(${citations}) = 'array' then ${citations} else '[]'::jsonb end
     ) as pce(e)
@@ -252,7 +255,7 @@ function proposalCitations(): SQL {
     })}
     union all
     select plr.user_id, ${canonicalRepoSql(sql`plr.repo`)}, plr.session_id,
-      to_jsonb(plr.prompt_hashes)
+      to_jsonb(plr.prompt_hashes), null::jsonb
     from ${schema.dreamerRecordsTable} plr
     where ${citations} is null
       and plr.id in (${proposalRecordIds(qualified(proposals.id))})

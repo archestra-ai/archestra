@@ -36,12 +36,14 @@ struct Cli {
     /// File holding the OpenRouter key [default: $OPENROUTER_API_KEY]
     #[arg(long)]
     key_file: Option<PathBuf>,
-    #[arg(long, default_value = "google/gemini-3.1-flash-lite")]
+    /// OpenRouter model of the Miner: one call per session part
+    #[arg(long, value_name = "MODEL")]
     miner_model: String,
-    #[arg(long, default_value = "google/gemini-3.1-flash-lite")]
+    /// OpenRouter model of the Grouper
+    #[arg(long, value_name = "MODEL")]
     grouper_model: String,
-    /// Needs tool calling
-    #[arg(long, default_value = "google/gemini-3.6-flash")]
+    /// OpenRouter model of the Curator; needs tool calling
+    #[arg(long, value_name = "MODEL")]
     curator_model: String,
     /// Where report.json and proposals.md go
     #[arg(long, default_value = "dreamer-local-out")]

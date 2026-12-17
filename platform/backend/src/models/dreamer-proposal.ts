@@ -2,7 +2,7 @@ import { and, asc, eq, sql } from "drizzle-orm";
 import db, { schema } from "@/database";
 import type {
   DreamerChangeKind,
-  DreamerPieceRef,
+  DreamerPieceSnapshot,
   DreamerProposalBody,
   DreamerScope,
 } from "@/types/dreamer";
@@ -76,7 +76,7 @@ class DreamerProposalModel {
         intentKey: table.intentKey,
         fingerprint: table.fingerprint,
         canonicalRepo: proposalCanonicalRepo(),
-        pieces: proposalPieces(),
+        pieces: proposalPieces({ intentPrompts: true }),
         citedPeople: proposalPeople(),
         ownerKept: sql<boolean>`coalesce(${
           dreamerVisibility.proposalOwner(params.viewer, params.owner) ??
@@ -145,8 +145,8 @@ export type DreamerProposalIdentity = {
   citedPeople: string[];
   intentKey: string | null;
   fingerprint: string | null;
-  /** Its live citations' pieces, sorted. */
-  pieces: DreamerPieceRef[];
+  /** Its live citations' pieces, sorted, with the prompts behind them. */
+  pieces: DreamerPieceSnapshot[];
 };
 
 // === internal ===

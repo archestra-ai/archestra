@@ -109,6 +109,28 @@ export default DreamerLabelModel;
 // === internal ===
 
 /**
+ * The prompts the insight's entries of the record `r` come from, sorted;
+ * null when one of them names none (`intentPromptsOf`).
+ */
+function insightPromptsOf(insightId: string): SQL {
+  return sql`(
+    select case when bool_and(n.named) then
+      jsonb_agg(distinct h.hash order by h.hash) filter (where h.hash is not null) end
+    from ${schema.dreamerInsightEntriesTable} pie
+    join lateral jsonb_array_elements(r.tasks || r.problems) pe(e)
+      on pe.e ->> 'id' = pie.entry_id
+    cross join lateral (
+      select case when jsonb_typeof(pe.e -> 'promptHashes') = 'array'
+        then jsonb_array_length(pe.e -> 'promptHashes') > 0 else false end as named
+    ) n
+    left join lateral jsonb_array_elements_text(
+      case when n.named then pe.e -> 'promptHashes' else '[]'::jsonb end
+    ) h(hash) on true
+    where pie.insight_id = ${insightId} and pie.record_id = r.id
+  )`;
+}
+
+/**
  * The item's scope, canonical repo and cited pieces as it is read now, as
  * subqueries of one statement with the label's write. An insight's pieces
  * are its entries' records; a proposal's are its live citations.
@@ -126,7 +148,9 @@ function itemSnapshot(
       return {
         scope: sql<DreamerScope>`${proposal(sql`${schema.dreamerProposalsTable.scope}`)}`,
         canonicalRepo: proposal(proposalCanonicalRepo()),
-        pieces: proposal(proposalPieces({ promptHashes: true })),
+        pieces: proposal(
+          proposalPieces({ promptHashes: true, intentPrompts: true }),
+        ),
       };
     }
     case "insight": {
@@ -149,6 +173,7 @@ function itemSnapshot(
           userId: sql`r.user_id`,
           pieceKey: sql`r.session_id`,
           promptHashes: sql`to_jsonb(r.prompt_hashes)`,
+          intentPrompts: insightPromptsOf(targetId),
           from: records,
         }),
       };

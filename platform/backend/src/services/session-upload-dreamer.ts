@@ -107,17 +107,26 @@ type CoreSession = {
   end: string | null;
   prompts: number;
   events: Array<{ role: string; text: string }>;
+  /** The position in the whole session of the piece's first prompt. */
+  first_prompt: number;
 };
 
 /** The core's `Record`, as far as this module reads it. */
 type CoreRecord = {
-  tasks: Array<{ id: string; did: string; skill: string; steps: string }>;
+  tasks: Array<{
+    id: string;
+    did: string;
+    skill: string;
+    steps: string;
+    prompts?: number[];
+  }>;
   problems: Array<{
     id: string;
     what: string;
     quote: string;
     skill: string;
     needed: string;
+    prompts?: number[];
   }>;
   next_ids?: CoreNextIds;
 };
@@ -297,6 +306,7 @@ type PendingReview = {
   read: DreamerPieceRead;
   day: string;
   plan: Extract<CoreMinerPlan, { plan: "continue" | "fresh" }>;
+  pieceJson: string;
   prompt: string;
   prev: string | undefined;
   floor: string | undefined;
@@ -365,6 +375,7 @@ async function planPiece(
         read,
         day,
         plan,
+        pieceJson,
         prompt: minerPrompt(pieceJson, JSON.stringify(plan.part), prev),
         prev,
         floor: idFloor ? JSON.stringify(idFloor) : undefined,
@@ -397,7 +408,15 @@ type MinerOutcome = { record: CoreRecord } | { skip: unknown };
 
 /** The answer read by the core; throws when it holds no JSON object. */
 function parseAnswer(pending: PendingReview, text: string): MinerOutcome {
-  return JSON.parse(parseMinerAnswer(text, pending.prev, pending.floor));
+  return JSON.parse(
+    parseMinerAnswer(
+      text,
+      pending.pieceJson,
+      JSON.stringify(pending.plan.part),
+      pending.prev,
+      pending.floor,
+    ),
+  );
 }
 
 /**
@@ -455,8 +474,14 @@ async function applyOutcome(
         title: titleOf(piece),
         promptsReviewed: piece.prompts,
         minerVersion: session.version,
-        tasks: outcome.record.tasks.map(toTask),
-        problems: outcome.record.problems.map(toProblem),
+        tasks: outcome.record.tasks.map((task) => ({
+          ...toTask(task),
+          ...promptsOf(pending, task),
+        })),
+        problems: outcome.record.problems.map((problem) => ({
+          ...toProblem(problem),
+          ...promptsOf(pending, problem),
+        })),
         friction: frictionOf(piece),
         promptHashes: pending.promptHashes,
       },
@@ -581,6 +606,21 @@ function titleOf(session: CoreSession): string {
   if (session.title) return session.title;
   const first = session.events.find(({ role }) => role === "user");
   return [...(first?.text ?? "")].slice(0, TITLE_CHARS).join("");
+}
+
+/**
+ * The hashes of the prompts an entry comes from, by their positions in the
+ * session (the core checked each is one of the piece's).
+ */
+function promptsOf(
+  pending: PendingReview,
+  entry: { prompts?: number[] },
+): { promptHashes?: DreamerPromptHash[] } {
+  const promptHashes = (entry.prompts ?? []).flatMap(
+    (position) =>
+      pending.promptHashes[position - pending.piece.first_prompt] ?? [],
+  );
+  return promptHashes.length > 0 ? { promptHashes } : {};
 }
 
 function toTask(task: CoreRecord["tasks"][number]): DreamerTask {

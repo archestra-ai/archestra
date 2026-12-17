@@ -53,6 +53,10 @@ pub struct Session {
     /// Where the agent compacted its context, in order.
     #[serde(default)]
     pub compactions: Vec<Compaction>,
+    /// The position in the whole session of this piece's first prompt: the prompts of the
+    /// pieces before it. A prompt is labeled by its position wherever the session is cut.
+    #[serde(default)]
+    pub first_prompt: usize,
 }
 
 /// A compaction of the agent's context: the events before `at` were summed up.
@@ -80,7 +84,7 @@ impl Session {
     /// the id; piece `n` after it gets `<id>-c<n>`. A session never compacted is one piece.
     pub fn pieces(&self) -> Vec<Session> {
         let mut out = Vec::new();
-        let (mut from, mut start) = (0, self.start.clone());
+        let (mut from, mut start, mut first_prompt) = (0, self.start.clone(), 0);
         let ends = self
             .compactions
             .iter()
@@ -89,6 +93,7 @@ impl Session {
         for (n, (to, end)) in ends.enumerate() {
             let to = to.clamp(from, self.events.len());
             let events = self.events[from..to].to_vec();
+            let prompts = events.iter().filter(|e| e.role == Role::User).count();
             out.push(Session {
                 id: match n {
                     0 => self.id.clone(),
@@ -98,11 +103,12 @@ impl Session {
                 title: self.title.clone(),
                 start: start.clone(),
                 end: end.clone(),
-                prompts: events.iter().filter(|e| e.role == Role::User).count(),
+                prompts,
                 events,
                 compactions: Vec::new(),
+                first_prompt,
             });
-            (from, start) = (to, end);
+            (from, start, first_prompt) = (to, end, first_prompt + prompts);
         }
         out
     }
@@ -646,6 +652,11 @@ mod tests {
                 .events
                 .iter()
                 .any(|e| e.text.contains("continued"))
+        );
+        // The host's prompt positions count across the pieces.
+        assert_eq!(
+            pieces.iter().map(|p| p.first_prompt).collect::<Vec<_>>(),
+            [0, 2]
         );
     }
 }

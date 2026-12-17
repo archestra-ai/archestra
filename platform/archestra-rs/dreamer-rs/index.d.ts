@@ -84,11 +84,11 @@ export declare function minerPrompt(sessionJson: string, partJson: string, prevR
 export declare function minerVersion(): string
 
 /**
- * The Miner's answer as `{ "record": Record }` or `{ "skip": reason }` JSON. A fresh review
- * of a piece that had a record passes that record's `next_ids` as `id_floor_json`
- * (`{ "task", "problem" }`), so no id is given twice.
+ * The Miner's answer to the prompt of `part_json` of `session_json` as `{ "record": Record }`
+ * or `{ "skip": reason }` JSON. A fresh review of a piece that had a record passes that
+ * record's `next_ids` as `id_floor_json` (`{ "task", "problem" }`), so no id is given twice.
  */
-export declare function parseMinerAnswer(answer: string, prevRecordJson?: string | undefined | null, idFloorJson?: string | undefined | null): string
+export declare function parseMinerAnswer(answer: string, sessionJson: string, partJson: string, prevRecordJson?: string | undefined | null, idFloorJson?: string | undefined | null): string
 
 /** A short hash of the prompts and the numbers of the pipeline. */
 export declare function pipelineVersion(): string

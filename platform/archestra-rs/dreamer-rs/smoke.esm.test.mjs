@@ -23,7 +23,11 @@ const infallible = {
   rendererVersion: [],
   curatorAgentSystemPrompt: ["repo"],
   readClaudeCodeSession: ["s1", Buffer.from("")],
-  parseMinerAnswer: ['{"tasks": []}'],
+  parseMinerAnswer: [
+    '{"tasks": []}',
+    JSON.stringify({ id: "s1", cwd: "", title: "", start: null, end: null, prompts: 0, events: [] }),
+    JSON.stringify({ from: 0, to: 0 }),
+  ],
 };
 for (const name of esmKeys) {
   const fn = mod[name];

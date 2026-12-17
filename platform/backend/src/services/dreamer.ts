@@ -3,7 +3,11 @@ import { pipelineVersion } from "@archestra/dreamer-rs";
 import { calculatePaginationMeta } from "@archestra/shared";
 import config from "@/config";
 import { dreamerEvidence, dreamerPieceId } from "@/models/dreamer-evidence";
-import { sameIntentByPieces } from "@/models/dreamer-feedback";
+import {
+  type DreamerIntentEvidence,
+  intentPromptsOf,
+  sameIntent,
+} from "@/models/dreamer-feedback";
 import DreamerInsightModel from "@/models/dreamer-insight";
 import DreamerLabelModel from "@/models/dreamer-label";
 import DreamerLessonModel from "@/models/dreamer-lesson";
@@ -545,9 +549,10 @@ const RUN_STALE_AFTER_MS = 60 * 60_000;
  * Whether the proposal at an index is superseded by one of a later run that
  * proposes what it does: of the same kind, scope and canonical repo (and,
  * for personal ones, the same people), with the same intent or fingerprint,
- * or citing mostly the same pieces (which catches a change re-proposed under
- * another name). Indexed by group, intent, fingerprint and piece, so only
- * proposals that share a piece are compared.
+ * or resting mostly on the same prompts, else pieces (`sameIntent`, which
+ * catches a change re-proposed under another name). Indexed by group,
+ * intent, fingerprint, piece and prompt, so only proposals that share one
+ * are compared.
  */
 function supersededAmong(
   identities: DreamerProposalIdentity[],
@@ -559,9 +564,14 @@ function supersededAmong(
       identity.canonicalRepo,
       identity.scope === "team" ? null : identity.citedPeople,
     ]);
-  const pieces = identities.map((identity) =>
-    identity.pieces.map(dreamerPieceId),
-  );
+  const evidence: DreamerIntentEvidence[] = identities.map((identity) => ({
+    pieces: identity.pieces.map(dreamerPieceId),
+    prompts: intentPromptsOf(identity.pieces),
+  }));
+  // A piece or a prompt the proposal rests on: a session cut anew names its
+  // pieces otherwise, but not its prompts.
+  const keysOf = ({ pieces, prompts }: DreamerIntentEvidence) =>
+    new Set([...pieces, ...(prompts ?? [])]);
   // The newest run of each (group, intent) and (group, fingerprint), and the
   // proposals of each (group, piece).
   const newest = new Map<string, number>();
@@ -574,7 +584,7 @@ function supersededAmong(
       note(`${group}\nintent\n${identity.intentKey}`, identity.runSeq);
     if (identity.fingerprint !== null)
       note(`${group}\nfingerprint\n${identity.fingerprint}`, identity.runSeq);
-    for (const piece of new Set(pieces[index])) {
+    for (const piece of keysOf(evidence[index])) {
       const key = `${group}\n${piece}`;
       citing.set(key, [...(citing.get(key) ?? []), index]);
     }
@@ -593,12 +603,14 @@ function supersededAmong(
       return true;
     }
     const sharing = new Set(
-      pieces[index].flatMap((piece) => citing.get(`${group}\n${piece}`) ?? []),
+      [...keysOf(evidence[index])].flatMap(
+        (piece) => citing.get(`${group}\n${piece}`) ?? [],
+      ),
     );
     return [...sharing].some(
       (other) =>
         identities[other].runSeq > identity.runSeq &&
-        sameIntentByPieces(pieces[other], pieces[index]),
+        sameIntent(evidence[other], evidence[index]),
     );
   };
 }

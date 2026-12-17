@@ -52,17 +52,32 @@ assert.deepEqual(
   { plan: "up_to_date" },
 );
 
+// A piece whose one prompt is the session's third: only U2 is its label.
+const minedPiece = JSON.stringify({
+  id: "s1-c1",
+  cwd: "",
+  title: "",
+  start: null,
+  end: null,
+  prompts: 1,
+  events: [{ role: "user", text: "fix the build" }],
+  first_prompt: 2,
+});
+const minedPart = JSON.stringify({ from: 0, to: 1 });
 const outcome = JSON.parse(
   dreamer.parseMinerAnswer(
-    '{"tasks": [{"id": "", "did": "fixed the build"}], "problems": []}',
+    '{"tasks": [{"id": "", "did": "fixed the build", "from": ["U2", "U0"]}], "problems": []}',
+    minedPiece,
+    minedPart,
     null,
     JSON.stringify({ task: 3, problem: 0 }),
   ),
 );
 assert.equal(outcome.record.tasks[0].id, "t3");
+assert.deepEqual(outcome.record.tasks[0].prompts, [2]);
 assert.match(outcome.record.tasks[0].content_hash, /^[0-9a-f]{64}$/);
 assert.deepEqual(outcome.record.next_ids, { task: 4, problem: 0 });
-assert.deepEqual(JSON.parse(dreamer.parseMinerAnswer('{"skip": "finances"}')), {
+assert.deepEqual(JSON.parse(dreamer.parseMinerAnswer('{"skip": "finances"}', minedPiece, minedPart)), {
   skip: "finances",
 });
 
@@ -334,7 +349,7 @@ assert.ok(Number.isInteger(dreamer.rendererVersion()));
 assert.throws(() => dreamer.minerPlan("not json"), {
   code: "ARCHESTRA_DREAMER_INVALID_INPUT",
 });
-assert.throws(() => dreamer.parseMinerAnswer("I cannot tell."), {
+assert.throws(() => dreamer.parseMinerAnswer("I cannot tell.", minedPiece, minedPart), {
   code: "ARCHESTRA_DREAMER_NO_JSON",
 });
 assert.throws(

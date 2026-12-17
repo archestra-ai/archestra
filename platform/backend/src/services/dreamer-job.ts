@@ -59,7 +59,7 @@ import {
 import { TaskInterruptedByShutdownError } from "@/task-queue/task-interrupted-error";
 import { TaskReschedule } from "@/task-queue/task-reschedule";
 import type { TaskClaim, TaskHandlerContext } from "@/types";
-import type { DreamerRunStage } from "@/types/dreamer";
+import type { DreamerPromptHash, DreamerRunStage } from "@/types/dreamer";
 import {
   defaultMaxOutputTokens,
   resolveModelOutputBudget,
@@ -506,7 +506,12 @@ class DreamerJob {
           };
           refs[id] = ref;
           byRef.set(linkKey(ref), id);
-          entries.push({ ...entry, id });
+          const promptHashes = local[k].promptHashes ?? [];
+          entries.push({
+            ...entry,
+            id,
+            ...(promptHashes.length > 0 ? { prompt_hashes: promptHashes } : {}),
+          });
           if (sampledIds.has(record.id)) fromSample.add(id);
         });
       }
@@ -899,6 +904,8 @@ type CoreEntry = {
   needed: string;
   skill: string;
   content_hash?: string;
+  /** The prompts it comes from; the host's, the core never reads it. */
+  prompt_hashes?: DreamerPromptHash[];
 };
 
 /** The core's `LanePlan`. */

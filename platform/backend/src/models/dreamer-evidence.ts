@@ -449,19 +449,27 @@ export function dreamerSnapshotHashesSql(hashes: SQL): SQL {
 /**
  * The pieces of the rows `from` (a `from ... where` clause) reaches, by their
  * `userId` and `pieceKey` expressions: a sorted jsonb array of
- * `DreamerPieceRef`s, `[]` for none. With `promptHashes` (a jsonb
- * expression), a snapshot's `DreamerPieceSnapshot`s.
+ * `DreamerPieceRef`s, `[]` for none. With `promptHashes` and
+ * `intentPrompts` (jsonb expressions, alike for every row of a piece), a
+ * snapshot's `DreamerPieceSnapshot`s.
  */
 export function pieceRefsOf(params: {
   userId: SQL;
   pieceKey: SQL;
   promptHashes?: SQL;
+  intentPrompts?: SQL;
   from: SQL;
 }): SQL<DreamerPieceSnapshot[]> {
-  const piece =
-    params.promptHashes === undefined
-      ? sql`jsonb_build_object('userId', ${params.userId}, 'pieceKey', ${params.pieceKey})`
-      : sql`jsonb_build_object('userId', ${params.userId}, 'pieceKey', ${params.pieceKey}, 'promptHashes', ${params.promptHashes})`;
+  const fields = [
+    sql`'userId', ${params.userId}, 'pieceKey', ${params.pieceKey}`,
+    ...(params.promptHashes === undefined
+      ? []
+      : [sql`'promptHashes', ${params.promptHashes}`]),
+    ...(params.intentPrompts === undefined
+      ? []
+      : [sql`'intentPrompts', ${params.intentPrompts}`]),
+  ];
+  const piece = sql`jsonb_build_object(${sql.join(fields, sql`, `)})`;
   return sql<DreamerPieceSnapshot[]>`coalesce((
     select jsonb_agg(d.piece order by d.piece)
     from (
@@ -559,8 +567,10 @@ export type DreamerPublishOutcome =
 
 export type DreamerPublishedRecord = Omit<
   DreamerRecordInput,
-  "sessionId" | "skipped"
+  "sessionId" | "skipped" | "tasks" | "problems"
 > & {
+  tasks: DreamerStoredTask[];
+  problems: DreamerStoredProblem[];
   friction?: number | null;
   /** Of each prompt the Miner reviewed; none for a CLI's record. */
   promptHashes?: DreamerPromptHash[];

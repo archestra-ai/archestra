@@ -21,8 +21,9 @@ import { type DreamerPieceId, dreamerPieceId } from "@/models/dreamer-evidence";
 import {
   type DreamerCuratorFeedback,
   type DreamerDismissedIntent,
+  type DreamerIntentEvidence,
   dreamerFeedback,
-  sameIntentByPieces,
+  sameIntent,
 } from "@/models/dreamer-feedback";
 import DreamerRecordModel from "@/models/dreamer-record";
 import DreamerRunModel from "@/models/dreamer-run";
@@ -32,6 +33,7 @@ import type {
   DreamerChangeKind,
   DreamerCitation,
   DreamerLessonChangeKind,
+  DreamerPromptHash,
   DreamerProposalBody,
   DreamerScope,
 } from "@/types/dreamer";
@@ -136,13 +138,15 @@ export function curatorPublication(state: CuratorStageState): {
       );
       const cited = new Set(routed.citations.map((c) => c.piece_key));
       const candidates = insights.flatMap((id) => insightEntries.get(id) ?? []);
-      const entries = [...new Set(candidates)].flatMap((id) => {
+      const citedEntries = [...new Set(candidates)].flatMap((id) => {
         const entry = byId.get(id);
         const ref = state.refs[id];
         return entry && ref && cited.has(pieceOf(entry))
-          ? [{ recordId: ref.recordId, entryId: ref.entryId }]
+          ? [{ entry, ref: { recordId: ref.recordId, entryId: ref.entryId } }]
           : [];
       });
+      const entries = citedEntries.map(({ ref }) => ref);
+      const promptsOf = promptsByPiece(citedEntries.map(({ entry }) => entry));
       for (const id of insights) proposed.add(id);
       lessons.push({
         key,
@@ -174,6 +178,7 @@ export function curatorPublication(state: CuratorStageState): {
                   canonicalRepo: c.canonical_repo,
                   day: c.day,
                   contentHash: c.content_hash,
+                  intentPrompts: promptsOf.get(c.piece_key) ?? null,
                   recordId: record.recordId,
                 },
               ]
@@ -322,6 +327,8 @@ type CuratorEntry = {
   quote: string;
   needed: string;
   skill: string;
+  /** The prompts it comes from; none when unknown. */
+  prompt_hashes?: DreamerPromptHash[];
 };
 
 type Audience = "team" | "personal";
@@ -430,6 +437,8 @@ type SinkContext = {
   citations: Record<string, LivePiece>;
   /** Each insight's cited pieces: a draft names its insights and cites only these. */
   insights?: Record<string, string[]>;
+  /** The prompts behind each insight's entries, by cited piece. */
+  insight_prompts?: Record<string, Record<string, DreamerPromptHash[]>>;
   corpus: { eligible_pieces: number; uploaders: number };
   weight: Record<string, never>;
   team_people: number;
@@ -459,6 +468,7 @@ type DismissedIntent = {
   kind: DreamerChangeKind;
   destination: Destination | null;
   pieces: DreamerPieceId[];
+  prompts: DreamerPromptHash[] | null;
 };
 
 type PersonalInventory = {
@@ -579,6 +589,8 @@ type InsightEvidence = {
   what: string;
   entries: CuratorEntry[];
   pieces: DreamerPieceId[];
+  /** The prompts behind its entries, by piece; a piece left out has none known. */
+  prompts: Map<DreamerPieceId, DreamerPromptHash[]>;
   owners: string[];
   days: string[];
   repo: string | null;
@@ -614,6 +626,7 @@ async function planScopes(params: {
         what: insight.what,
         entries,
         pieces: unique(entries.map(pieceOf)),
+        prompts: promptsByPiece(entries),
         owners: unique(entries.map((e) => e.person)),
         days: unique(entries.map((e) => e.day)).sort(),
         repo: repos.size === 1 && repo ? repo : null,
@@ -740,7 +753,10 @@ async function planScopes(params: {
       const dismissed = (await feedback.get(insight.repo)).dismissed.some(
         (d) =>
           d.targetType === "insight" &&
-          sameIntentByPieces(d.pieces.map(dreamerPieceId), insight.pieces),
+          sameIntent(
+            { pieces: d.pieces.map(dreamerPieceId), prompts: d.prompts },
+            intentOf(insight),
+          ),
       );
       const verdict = JSON.parse(
         eligibility(
@@ -860,6 +876,14 @@ async function planScopes(params: {
           kept.map((insight) => [
             insight.id,
             insight.pieces.filter((piece) => piece in citations),
+          ]),
+        ),
+        insight_prompts: Object.fromEntries(
+          kept.map((insight) => [
+            insight.id,
+            Object.fromEntries(
+              [...insight.prompts].filter(([piece]) => piece in citations),
+            ),
           ]),
         ),
         corpus: {
@@ -1035,6 +1059,7 @@ async function scopeFeedback(params: {
           kind,
           destination,
           pieces: item.pieces.map(dreamerPieceId),
+          prompts: item.prompts,
         });
       }
       if (item.targetType === "insight") dismissedInsights.push(item.targetId);
@@ -1988,6 +2013,40 @@ function recordsByPiece(
       found.set(piece, { recordId: ref.recordId, pieceKey: entry.session });
   }
   return found;
+}
+
+/**
+ * The prompts the entries of each piece come from: a piece with an entry
+ * that names none has none known.
+ */
+function promptsByPiece(
+  entries: CuratorEntry[],
+): Map<DreamerPieceId, DreamerPromptHash[]> {
+  const found = new Map<DreamerPieceId, DreamerPromptHash[] | null>();
+  for (const entry of entries) {
+    const piece = pieceOf(entry);
+    const known = found.has(piece) ? found.get(piece) : [];
+    const own = entry.prompt_hashes ?? [];
+    found.set(piece, known && own.length > 0 ? [...known, ...own] : null);
+  }
+  return new Map(
+    [...found].flatMap(([piece, prompts]) =>
+      prompts ? [[piece, unique(prompts).sort()]] : [],
+    ),
+  );
+}
+
+/** The insight's evidence as `sameIntent` compares it. */
+function intentOf(insight: InsightEvidence): DreamerIntentEvidence {
+  const known = insight.pieces.every((piece) => insight.prompts.has(piece));
+  return {
+    pieces: insight.pieces,
+    prompts: known
+      ? unique(
+          insight.pieces.flatMap((piece) => insight.prompts.get(piece) ?? []),
+        )
+      : null,
+  };
 }
 
 /** The entry's piece: its session's, of its person. */

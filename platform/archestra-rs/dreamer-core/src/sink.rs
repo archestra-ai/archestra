@@ -312,10 +312,11 @@ pub struct CorpusStats {
 }
 
 /// Evidence a person dismissed (D48): a draft for the same repo and kind is suppressed when its
-/// citations and the dismissed pieces have a Jaccard index of at least 1/2 (D25), wherever it
-/// goes, or, for a dismissal of that very destination, when at least half its citations are
-/// dismissed pieces, so citing a few of a dismissed set does not dodge it. The host passes the
-/// scope's own.
+/// evidence and the dismissed evidence have a Jaccard index of at least 1/2 (D25), wherever it
+/// goes, or, for a dismissal of that very destination, when at least half its evidence is
+/// dismissed, so citing a few of a dismissed set does not dodge it. Evidence is compared as the
+/// prompts behind the entries when both sides know theirs, else as pieces: one long session is
+/// one piece, but its tasks come from different prompts. The host passes the scope's own.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DismissedIntent {
     pub canonical_repo: Option<CanonicalRepo>,
@@ -323,7 +324,14 @@ pub struct DismissedIntent {
     #[serde(default)]
     pub destination: Option<Destination>,
     pub pieces: BTreeSet<PieceKey>,
+    /// The prompts behind the dismissed entries; `None` when a piece's are unknown.
+    #[serde(default)]
+    pub prompts: Option<BTreeSet<PromptHash>>,
 }
+
+/// A prompt of an uploaded session, as the host hashes it: the same wherever the session is cut.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct PromptHash(pub String);
 
 /// The scope's checkout at the pinned commit, as the host indexed it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -382,6 +390,9 @@ pub struct BatchContext {
     /// The scope's insights and the pieces of their evidence: a draft names the insights it
     /// acts on and cites only their pieces.
     pub insights: BTreeMap<InsightId, BTreeSet<PieceKey>>,
+    /// The prompts behind each insight's entries, by piece; a piece left out has none known.
+    #[serde(default)]
+    pub insight_prompts: BTreeMap<InsightId, BTreeMap<PieceKey, BTreeSet<PromptHash>>>,
     pub corpus: CorpusStats,
     pub weight: WeightConfig,
     /// The people a repository change rests on, read as at least 2.
@@ -691,10 +702,21 @@ impl SinkLedger {
 // Phase 1
 
 /// Bind the citations, weigh them, check eligibility and dismissals, and validate the
-/// destination. `ledger` only feeds `remaining_budget`.
+/// destination. `ledger` only feeds `remaining_budget`. Without the draft's insights the prompts
+/// behind the citations are not known: a dismissal compared by prompts waits for `submit`.
 pub fn resolve(
     target: &TargetRef,
     citations: &[PieceKey],
+    ledger: &SinkLedger,
+    ctx: &BatchContext,
+) -> Result<Resolved, Abstain> {
+    resolve_for(target, citations, None, ledger, ctx)
+}
+
+fn resolve_for(
+    target: &TargetRef,
+    citations: &[PieceKey],
+    insights: Option<&[InsightId]>,
     ledger: &SinkLedger,
     ctx: &BatchContext,
 ) -> Result<Resolved, Abstain> {
@@ -803,13 +825,17 @@ pub fn resolve(
     .map_err(|e| Abstain::InvalidContext {
         message: e.to_string(),
     })?;
-    let cited: BTreeSet<&PieceKey> = pieces.iter().map(|(k, _)| *k).collect();
+    let cited: BTreeSet<PieceKey> = pieces.iter().map(|(k, _)| (*k).clone()).collect();
+    let cited_prompts = cited_prompts(&cited, insights, ctx);
     let dismissed = ctx.dismissals.iter().any(|d| {
+        let here = d.destination.as_ref() == Some(&place.destination);
         d.canonical_repo == canonical
             && place.role.admits(d.kind)
-            && (same_intent(&cited, &d.pieces)
-                || (d.destination.as_ref() == Some(&place.destination)
-                    && mostly_dismissed(&cited, &d.pieces)))
+            && match (&cited_prompts, &d.prompts) {
+                (Provenance::Known(cited), Some(prompts)) => holds(here, cited, prompts),
+                (Provenance::Pending, Some(_)) => false,
+                (Provenance::Unknown, _) | (_, None) => holds(here, &cited, &d.pieces),
+            }
     });
     let input = EligibilityInput {
         repo: repo_evidence,
@@ -1087,17 +1113,62 @@ fn frozen_base(place: &Place, ctx: &BatchContext) -> Result<Base, Abstain> {
     }
 }
 
-/// D25: the Jaccard index of the cited and the dismissed pieces is at least 1/2. The host's
-/// `sameIntentByPieces` is the same rule.
-fn same_intent(cited: &BTreeSet<&PieceKey>, dismissed: &BTreeSet<PieceKey>) -> bool {
-    let inter = dismissed.iter().filter(|k| cited.contains(k)).count();
+/// The prompts behind a draft's citations: what its insights' entries of each cited piece come
+/// from.
+enum Provenance {
+    Known(BTreeSet<PromptHash>),
+    /// A cited piece has no known prompts in any insight: compared as pieces.
+    Unknown,
+    /// Every cited piece has prompts in some insight, but the draft's insights are not named yet.
+    Pending,
+}
+
+fn cited_prompts(
+    cited: &BTreeSet<PieceKey>,
+    insights: Option<&[InsightId]>,
+    ctx: &BatchContext,
+) -> Provenance {
+    let of =
+        |piece: &PieceKey, ids: &mut dyn Iterator<Item = &InsightId>| -> BTreeSet<PromptHash> {
+            ids.filter_map(|id| ctx.insight_prompts.get(id)?.get(piece))
+                .flatten()
+                .cloned()
+                .collect()
+        };
+    let known = |piece: &PieceKey| !of(piece, &mut ctx.insight_prompts.keys()).is_empty();
+    if cited.is_empty() || !cited.iter().all(known) {
+        return Provenance::Unknown;
+    }
+    let Some(ids) = insights else {
+        return Provenance::Pending;
+    };
+    let mut prompts = BTreeSet::new();
+    for piece in cited {
+        let own = of(piece, &mut ids.iter());
+        if own.is_empty() {
+            return Provenance::Unknown;
+        }
+        prompts.extend(own);
+    }
+    Provenance::Known(prompts)
+}
+
+/// D25: the Jaccard index of the cited and the dismissed evidence is at least 1/2. The host's
+/// `sameIntent` is the same rule.
+fn same_intent<T: Ord>(cited: &BTreeSet<T>, dismissed: &BTreeSet<T>) -> bool {
+    let inter = dismissed.intersection(cited).count();
     let union = cited.len() + dismissed.len() - inter;
     union > 0 && 2 * inter >= union
 }
 
+/// Whether a dismissal holds for the cited evidence; `here` when it dismissed this destination.
+fn holds<T: Ord>(here: bool, cited: &BTreeSet<T>, dismissed: &BTreeSet<T>) -> bool {
+    same_intent(cited, dismissed) || (here && mostly_dismissed(cited, dismissed))
+}
+
 /// `|cited ∩ dismissed| / |cited| >= 1/2`: a subset of a dismissed set, however small.
-fn mostly_dismissed(cited: &BTreeSet<&PieceKey>, dismissed: &BTreeSet<PieceKey>) -> bool {
-    let inter = dismissed.iter().filter(|k| cited.contains(k)).count();
+fn mostly_dismissed<T: Ord>(cited: &BTreeSet<T>, dismissed: &BTreeSet<T>) -> bool {
+    let inter = dismissed.intersection(cited).count();
     inter > 0 && 2 * inter >= cited.len()
 }
 
@@ -1122,8 +1193,14 @@ pub fn submit(
     ctx: &BatchContext,
     hasher: Hasher,
 ) -> Result<Routed, Rejected> {
-    let fresh = resolve(&draft.target, &draft.citations, ledger, ctx)
-        .map_err(|abstain| Rejected::Abstained { abstain })?;
+    let fresh = resolve_for(
+        &draft.target,
+        &draft.citations,
+        Some(&draft.insight_ids),
+        ledger,
+        ctx,
+    )
+    .map_err(|abstain| Rejected::Abstained { abstain })?;
     if fresh.destination != resolved.destination || fresh.base != resolved.base {
         return Err(Rejected::ResolutionMismatch);
     }
@@ -1747,6 +1824,7 @@ mod tests {
                 (InsightId("i-o".into()), keyset(&["o1"])),
                 (InsightId("i-n".into()), keyset(&["a1", "n1"])),
             ]),
+            insight_prompts: BTreeMap::new(),
             corpus: CorpusStats {
                 eligible_pieces: 20,
                 uploaders: 2,
@@ -2353,6 +2431,7 @@ mod tests {
                 destination: None,
                 // Jaccard {a1,a2,b1} vs {a1,a2,x9} = 2/4.
                 pieces: BTreeSet::from([key("a1"), key("a2"), key("x9")]),
+                prompts: None,
             }],
             ..ctx()
         };
@@ -2678,6 +2757,7 @@ mod tests {
                 kind: ChangeKind::Setup,
                 destination,
                 pieces: keyset(pieces),
+                prompts: None,
             }],
             ..ctx()
         };
@@ -2748,6 +2828,77 @@ mod tests {
             )
             .is_ok()
         );
+    }
+
+    #[test]
+    fn a_dismissal_compares_the_prompts_behind_the_entries_when_both_sides_know_them() {
+        let prompts = |ps: &[&str]| -> BTreeSet<PromptHash> {
+            ps.iter().map(|p| PromptHash((*p).into())).collect()
+        };
+        // Two insights from the same two long sessions, out of different prompts of each.
+        let by_piece = |a: &[&str], b: &[&str]| {
+            BTreeMap::from([(key("a1"), prompts(a)), (key("b1"), prompts(b))])
+        };
+        let with = |dismissed: Option<BTreeSet<PromptHash>>, known: bool| BatchContext {
+            insights: BTreeMap::from([
+                (InsightId("i-a".into()), keyset(&["a1", "b1"])),
+                (InsightId("i-b".into()), keyset(&["a1", "b1"])),
+            ]),
+            insight_prompts: match known {
+                true => BTreeMap::from([
+                    (InsightId("i-a".into()), by_piece(&["a:0", "a:1"], &["b:0"])),
+                    (InsightId("i-b".into()), by_piece(&["a:7", "a:8"], &["b:5"])),
+                ]),
+                false => BTreeMap::new(),
+            },
+            // What was dismissed: a proposal out of the prompts of `i-b`.
+            dismissals: vec![DismissedIntent {
+                canonical_repo: Some(repo()),
+                kind: ChangeKind::Setup,
+                destination: None,
+                pieces: keyset(&["a1", "b1"]),
+                prompts: dismissed,
+            }],
+            ..ctx()
+        };
+        let d = |insight: &str| ProposalDraft {
+            citations: keys(&["a1", "b1"]),
+            insight_ids: vec![InsightId(insight.into())],
+            grounding: ground(GroundingKind::Path, ".gitignore"),
+            ..draft(
+                ChangeKind::Setup,
+                repo_file(".gitignore"),
+                append(".worktrees/\n"),
+            )
+        };
+        let suppressed = |r| {
+            abstained(r)
+                == Abstain::Ineligible {
+                    reason: IneligibleReason::Dismissed,
+                }
+        };
+        let dismissed = Some(prompts(&["a:7", "a:8", "b:5"]));
+
+        // The same pieces, other prompts: another intent.
+        let ctx = with(dismissed.clone(), true);
+        assert!(route(&d("i-a"), &mut SinkLedger::default(), &ctx).is_ok());
+        // The dismissed prompts, under whatever insight and wording they are grouped now.
+        assert!(suppressed(route(
+            &d("i-b"),
+            &mut SinkLedger::default(),
+            &ctx
+        )));
+        // Either side without prompts: the pieces decide, and they are the same.
+        assert!(suppressed(route(
+            &d("i-a"),
+            &mut SinkLedger::default(),
+            &with(None, true)
+        )));
+        assert!(suppressed(route(
+            &d("i-a"),
+            &mut SinkLedger::default(),
+            &with(dismissed, false)
+        )));
     }
 
     #[test]

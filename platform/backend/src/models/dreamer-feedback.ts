@@ -4,6 +4,8 @@ import type {
   DreamerChangeKind,
   DreamerLabelTarget,
   DreamerPieceRef,
+  DreamerPieceSnapshot,
+  DreamerPromptHash,
   DreamerScope,
 } from "@/types/dreamer";
 import { type DreamerPieceId, proposalRecordIds } from "./dreamer-evidence";
@@ -88,6 +90,7 @@ export const dreamerFeedback = {
                 changeKind: row.changeKind,
                 target: row.proposalTarget,
                 pieces: refsOf(row.pieces),
+                prompts: intentPromptsOf(row.pieces),
               },
             ]
           : [],
@@ -142,6 +145,8 @@ export type DreamerDismissedIntent = {
   /** The dismissed proposal's destination path; null as `changeKind` is. */
   target: string | null;
   pieces: DreamerPieceRef[];
+  /** The prompts behind the dismissed entries; null when unknown. */
+  prompts: DreamerPromptHash[] | null;
 };
 
 /** Why people rejected an item: fed back so the Curator does not repeat it. */
@@ -170,24 +175,56 @@ export type DreamerCuratorFeedback = {
   rejected: DreamerRejectedEdit[];
 };
 
+/** What an item rests on, as `sameIntent` compares it. */
+export type DreamerIntentEvidence = {
+  pieces: readonly DreamerPieceId[];
+  /** The prompts behind its entries; null when a piece's are unknown. */
+  prompts: readonly DreamerPromptHash[] | null;
+};
+
 /**
- * Whether two items mean the same: they cite mostly the same pieces (Jaccard
- * at least one half). Items that cite nothing are never the same.
+ * Whether two items mean the same (D25): they rest mostly on the same
+ * prompts (Jaccard at least one half) when both know theirs, else on the
+ * same pieces. One long session is one piece, but its tasks come from
+ * different prompts. Items that rest on nothing are never the same. The
+ * core's sink applies the same rule.
  */
-export function sameIntentByPieces(
-  a: readonly DreamerPieceId[],
-  b: readonly DreamerPieceId[],
+export function sameIntent(
+  a: DreamerIntentEvidence,
+  b: DreamerIntentEvidence,
 ): boolean {
+  return a.prompts !== null && b.prompts !== null
+    ? mostlyShared(a.prompts, b.prompts)
+    : mostlyShared(a.pieces, b.pieces);
+}
+
+/**
+ * The prompts behind snapshots' entries: null unless every piece knows its
+ * own, so a side is never compared on part of its evidence.
+ */
+export function intentPromptsOf(
+  pieces: readonly DreamerPieceSnapshot[],
+): DreamerPromptHash[] | null {
+  if (pieces.length === 0) return null;
+  const prompts = new Set<DreamerPromptHash>();
+  for (const piece of pieces) {
+    if (!piece.intentPrompts?.length) return null;
+    for (const prompt of piece.intentPrompts) prompts.add(prompt);
+  }
+  return [...prompts].sort();
+}
+
+// === internal ===
+
+const SAME_INTENT_JACCARD = 0.5;
+
+function mostlyShared(a: readonly string[], b: readonly string[]): boolean {
   const left = new Set(a);
   const right = new Set(b);
   const shared = [...left].filter((key) => right.has(key)).length;
   const union = left.size + right.size - shared;
   return union > 0 && shared / union >= SAME_INTENT_JACCARD;
 }
-
-// === internal ===
-
-const SAME_INTENT_JACCARD = 0.5;
 const REJECTED_EDITS_LIMIT = 20;
 
 /**

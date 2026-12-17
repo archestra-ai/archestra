@@ -556,6 +556,12 @@ export type DreamerPieceRef = {
  */
 export type DreamerPieceSnapshot = DreamerPieceRef & {
   promptHashes?: DreamerPromptHash[] | null;
+  /**
+   * The prompts the item's own entries of the piece come from: what tells
+   * two items of one long session apart (`sameIntent`). Null or absent when
+   * unknown.
+   */
+  intentPrompts?: DreamerPromptHash[] | null;
 };
 
 /**
@@ -573,10 +579,17 @@ export type DreamerCitation = DreamerPieceSnapshot & {
 
 /**
  * A task or problem as a record stores it: with the hash of its content, so
- * a link to it holds only while the entry still says the same.
+ * a link to it holds only while the entry still says the same, and the
+ * hashes of the prompts it comes from when the Miner named them.
  */
-export type DreamerStoredTask = DreamerTask & { contentHash?: string };
-export type DreamerStoredProblem = DreamerProblem & { contentHash?: string };
+export type DreamerStoredTask = DreamerTask & {
+  contentHash?: string;
+  promptHashes?: DreamerPromptHash[];
+};
+export type DreamerStoredProblem = DreamerProblem & {
+  contentHash?: string;
+  promptHashes?: DreamerPromptHash[];
+};
 
 /**
  * The next free entry number of a record, per kind (`t`, `p`): an id once

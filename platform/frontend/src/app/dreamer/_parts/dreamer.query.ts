@@ -235,10 +235,10 @@ export function useStartDreamerRun() {
       }
       return data;
     },
-    onSuccess: () => {
-      toast.success("Run started");
-      queryClient.invalidateQueries({ queryKey: dreamerKeys.runs });
-    },
+    onSuccess: () => toast.success("Run started"),
+    // A 409 means another member started or stopped a run meanwhile.
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: dreamerKeys.runs }),
   });
 }
 
@@ -255,10 +255,10 @@ export function useStopDreamerRun() {
       }
       return data;
     },
-    onSuccess: () => {
-      toast.success("Run stopped");
-      queryClient.invalidateQueries({ queryKey: dreamerKeys.runs });
-    },
+    onSuccess: () => toast.success("Run stopped"),
+    // A 409 means another member started or stopped a run meanwhile.
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: dreamerKeys.runs }),
   });
 }
 

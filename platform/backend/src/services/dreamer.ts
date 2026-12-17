@@ -20,7 +20,6 @@ import type {
   DreamerOwnerFilter,
   DreamerViewer,
 } from "@/models/dreamer-visibility";
-import TaskModel from "@/models/task";
 import { taskQueueService } from "@/task-queue";
 import { ApiError } from "@/types";
 import type {
@@ -178,13 +177,9 @@ class DreamerService {
       error: "Stopped",
     });
     if (!stopped) throw new ApiError(409, "The run has already ended");
-    // A Miner waiting on its batches sleeps until the next poll: woken now,
-    // it deletes them instead of letting them run on.
-    await TaskModel.wakePending({
-      taskType: "dreamer_run_v2",
-      key: "runId",
-      value: run.id,
-    });
+    // Its own task may be asleep until the next batch poll, running, or gone:
+    // a task of its own deletes the run's Miner batches now.
+    await enqueueDreamerRun(run.id);
     return this.getRun(params);
   }
 

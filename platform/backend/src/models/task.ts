@@ -302,28 +302,6 @@ class TaskModel {
   }
 
   /**
-   * Run now the pending tasks of this type whose payload has `key` = `value`:
-   * one sleeping until its next poll learns sooner that its work ended.
-   */
-  static async wakePending(params: {
-    taskType: TaskType;
-    key: string;
-    value: string;
-  }): Promise<void> {
-    const t = schema.tasksTable;
-    await db
-      .update(t)
-      .set({ scheduledFor: new Date() })
-      .where(
-        and(
-          eq(t.taskType, params.taskType),
-          eq(t.status, "pending"),
-          sql`${t.payload}->>${params.key} = ${params.value}`,
-        ),
-      );
-  }
-
-  /**
    * Whether the claim still holds its task, locking the row in `tx` until it
    * ends: a write the handler fences with it cannot interleave with a sweep
    * or a reclaim of the task.

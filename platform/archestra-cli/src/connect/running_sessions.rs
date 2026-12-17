@@ -236,8 +236,16 @@ fn edit(
             }
             Change::Delete => None,
         };
-        let _lock = DirLock::acquire(&with_suffix(file, ".lock"), LOCK_WAIT, LOCK_STALE, None)
-            .map_err(|error| std::io::Error::other(format!("{error:?}")))?;
+        let _lock = match DirLock::acquire(&with_suffix(file, ".lock"), LOCK_WAIT, LOCK_STALE, None)
+        {
+            Ok(lock) => lock,
+            Err(error) => {
+                if let Some(temporary) = &temporary {
+                    let _ = std::fs::remove_file(temporary);
+                }
+                return Err(std::io::Error::other(format!("{error:?}")));
+            }
+        };
         if !snapshot.still_at(file) {
             if let Some(temporary) = &temporary {
                 let _ = std::fs::remove_file(temporary);

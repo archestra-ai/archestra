@@ -9,11 +9,14 @@ import {
   DreamerDeviceProposalSchema,
   PutDreamerDeviceApplyBodySchema,
 } from "@/types/dreamer";
+import { clientDisconnectSignal } from "@/utils/client-disconnect-signal";
 
 /**
  * The `archestra` program reads the person's personal Dreamer proposals here
  * and writes them to their own files (`archestra dreamer list` and
- * `apply`), then says how each apply went. It signs each call with its
+ * `apply`), then says how each apply went. Its tray icon keeps a long poll
+ * open for the proposals whose Apply button was clicked, as the MCP bridge
+ * does for its MCP messages, and applies each as soon as it comes. It signs each call with its
  * device key (`Authorization: Bearer`), as the session uploads do, so these
  * routes are public in the auth middleware and check the key themselves.
  * They serve no page and get no built-in tool: their caller is a program.
@@ -40,6 +43,39 @@ const dreamerDeviceRoutes: FastifyPluginAsyncZod = async (fastify) => {
         .send(
           await dreamerService.listDeviceProposals({ caller: caller.owner }),
         );
+    },
+  );
+
+  fastify.get(
+    "/api/dreamer-device/proposals/waiting",
+    {
+      schema: {
+        operationId: RouteId.GetDreamerDeviceWaitingProposals,
+        hide: true,
+        description:
+          "Long poll for the caller's personal proposals whose Apply button was clicked and that wait for the archestra program to apply them. Answers as soon as one waits, or with none when the wait ended.",
+        tags: ["Dreamer"],
+        querystring: z.object({
+          timeout_ms: z.coerce
+            .number()
+            .int()
+            .min(0)
+            .max(MAX_REQUESTED_WAIT_MS)
+            .default(DEFAULT_REQUESTED_WAIT_MS),
+        }),
+        response: constructResponseSchema(z.array(DreamerDeviceProposalSchema)),
+      },
+    },
+    async (request, reply) => {
+      const caller = await sessionUploadService.caller(
+        request.headers.authorization,
+      );
+      const waiting = await dreamerService.waitForDeviceApplies({
+        caller: caller.owner,
+        timeoutMs: request.query.timeout_ms,
+        signal: clientDisconnectSignal({ request, reply }),
+      });
+      return reply.header("cache-control", "no-store").send(waiting);
     },
   );
 
@@ -73,3 +109,8 @@ const dreamerDeviceRoutes: FastifyPluginAsyncZod = async (fastify) => {
 };
 
 export default dreamerDeviceRoutes;
+
+/** The wait the program asks for when it names none. */
+const DEFAULT_REQUESTED_WAIT_MS = 30_000;
+/** The longest wait the program may ask for; the server holds it less. */
+const MAX_REQUESTED_WAIT_MS = 600_000;

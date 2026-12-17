@@ -308,6 +308,29 @@ impl Api {
         self.read(&bytes)
     }
 
+    /// The proposals whose Apply button was clicked and that wait for this
+    /// computer, as soon as one does: a long poll of at most `wait`, which
+    /// Archestra may hold for less. Empty when the wait ended with none:
+    /// `GET /api/dreamer-device/proposals/waiting`.
+    pub(crate) async fn dreamer_waiting(
+        &self,
+        wait: Duration,
+    ) -> Result<Vec<crate::dreamer::change::Proposal>, ApiError> {
+        let url = format!(
+            "{}/api/dreamer-device/proposals/waiting?timeout_ms={}",
+            self.base_url,
+            wait.as_millis()
+        );
+        let bytes = self
+            .call(|http, token| {
+                http.get(&url)
+                    .bearer_auth(token)
+                    .timeout(wait + CALL_TIMEOUT)
+            })
+            .await?;
+        self.read(&bytes)
+    }
+
     /// Says how the apply of a proposal went: done, or failed with why.
     pub(crate) async fn put_dreamer_apply(
         &self,

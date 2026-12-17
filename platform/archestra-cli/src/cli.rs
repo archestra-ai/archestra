@@ -644,8 +644,8 @@ Actions:
 
 An id may be its first characters, as `list` shows them: 3f2a9c1e.
 
-The Apply button on a proposal's page has the tray icon apply it at its
-next check, within a minute.
+The Apply button on a proposal's page has the tray icon apply it at once,
+while the tray icon runs.
 
 Each applied proposal is a commit in the git repository
 ~/.archestra/dreamer/history, with a copy of the files it changed. Your

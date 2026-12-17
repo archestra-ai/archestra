@@ -10,6 +10,7 @@
 pub(crate) mod change;
 mod history;
 
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::path::Path;
 use std::process::ExitCode;
@@ -184,31 +185,60 @@ fn write_with_history(
     }))
 }
 
+/// The applies this program made for the proposals that waited for it,
+/// by proposal and the time of its click, with why one failed. A proposal
+/// that comes again with the same click was written already: only how it
+/// went is sent again, so a report that did not reach Archestra never
+/// writes the change twice.
+#[derive(Debug, Default)]
+pub(crate) struct Handled(HashMap<(String, String), Option<String>>);
+
 /// Applies the proposals that wait for this computer: their Apply button
-/// on the page was clicked. The tray icon runs this at each check. Returns
-/// the proposals that are still to apply.
+/// on the page was clicked. The tray icon runs this as soon as Archestra
+/// answers its long poll. False when a report did not reach Archestra.
 pub(crate) async fn apply_waiting(
     home: &Path,
     api: &Api,
-    proposals: Vec<Proposal>,
-) -> Vec<Proposal> {
-    let mut left = Vec::with_capacity(proposals.len());
-    for proposal in proposals {
-        if !proposal.waits() {
-            left.push(proposal);
-            continue;
-        }
-        match apply_and_report(home, api, &proposal).await {
-            Ok(_) => {
-                tracing::info!(id = %proposal.id, target = %proposal.target, "applied a Dreamer proposal")
+    proposals: &[Proposal],
+    handled: &mut Handled,
+) -> bool {
+    let mut reported = true;
+    for proposal in proposals.iter().filter(|proposal| proposal.waits()) {
+        let click = proposal
+            .apply
+            .as_ref()
+            .map(|apply| apply.updated_at.clone())
+            .unwrap_or_default();
+        let key = (proposal.id.clone(), click);
+        let outcome = match handled.0.get(&key) {
+            Some(outcome) => outcome.clone(),
+            None => {
+                let outcome = change::plan(home, proposal)
+                    .and_then(|writes| write_with_history(home, proposal, &writes))
+                    .map(drop)
+                    .err()
+                    .map(|error| error.to_string());
+                match &outcome {
+                    None => {
+                        tracing::info!(id = %proposal.id, target = %proposal.target, "applied a Dreamer proposal")
+                    }
+                    Some(reason) => {
+                        tracing::warn!(id = %proposal.id, %reason, "a Dreamer proposal was not applied")
+                    }
+                }
+                handled.0.insert(key, outcome.clone());
+                outcome
             }
-            Err(reason) => {
-                tracing::warn!(id = %proposal.id, %reason, "a Dreamer proposal was not applied");
-                left.push(proposal);
-            }
+        };
+        if let Err(error) = api
+            .put_dreamer_apply(&proposal.id, outcome.as_deref())
+            .await
+        {
+            tracing::warn!(%error, id = %proposal.id, "archestra could not tell Archestra how the apply went");
+            reported = false;
         }
     }
-    left
+    reported
 }
 
 /// The proposal whose id is `id` or starts with it.
@@ -358,6 +388,7 @@ mod tests {
         failed.apply = Some(Apply {
             state: "failed".into(),
             error: Some("~/.claude/CLAUDE.md does not exist.".into()),
+            updated_at: String::new(),
         });
         let text = list_text(&[proposal("3f2a9c1e-0000-4000-8000-000000000001"), failed]);
         assert_eq!(
@@ -461,13 +492,14 @@ mod tests {
     type Reports = std::sync::Arc<std::sync::Mutex<Vec<(String, serde_json::Value)>>>;
 
     #[tokio::test]
-    async fn the_tray_applies_what_waits_says_how_it_went_and_leaves_the_rest() {
+    async fn the_tray_applies_what_waits_once_and_says_how_it_went_again_when_asked_again() {
         let (home, api, reports) = signed_in_home().await;
         let waits = |id: &str, edits: Vec<Edit>| Proposal {
             edits,
             apply: Some(Apply {
                 state: "running".into(),
                 error: None,
+                updated_at: "2026-12-17T14:37:02.502Z".into(),
             }),
             ..proposal(id)
         };
@@ -486,35 +518,38 @@ mod tests {
             }],
         );
         let not_asked = proposal("00000000-0000-4000-8000-000000000003");
+        let all = [applied.clone(), gone.clone(), not_asked];
+        let mut handled = Handled::default();
+        let rules = home.path().join(".claude/CLAUDE.md");
 
-        let left = apply_waiting(
-            home.path(),
-            &api,
-            vec![applied.clone(), gone.clone(), not_asked.clone()],
-        )
-        .await;
-
-        assert_eq!(left, vec![gone.clone(), not_asked]);
+        assert!(apply_waiting(home.path(), &api, &all, &mut handled).await);
         assert_eq!(
-            std::fs::read_to_string(home.path().join(".claude/CLAUDE.md")).unwrap(),
+            std::fs::read_to_string(&rules).unwrap(),
             "- Ask before you push.\n"
         );
-        let reports = reports.lock().unwrap().clone();
+        let done = (
+            applied.id.clone(),
+            serde_json::json!({"state": "done", "error": null}),
+        );
+        let failed = (
+            gone.id.clone(),
+            serde_json::json!({
+                "state": "failed",
+                "error": "~/.claude/CLAUDE.md no longer has the text that edit 1 replaces: - Be brief."
+            }),
+        );
+        assert_eq!(*reports.lock().unwrap(), vec![done.clone(), failed.clone()]);
+
+        // Archestra did not keep the reports: the same click comes again.
+        // Only the reports go again; the rule is not added twice.
+        assert!(apply_waiting(home.path(), &api, &all, &mut handled).await);
         assert_eq!(
-            reports,
-            vec![
-                (
-                    applied.id,
-                    serde_json::json!({"state": "done", "error": null})
-                ),
-                (
-                    gone.id,
-                    serde_json::json!({
-                        "state": "failed",
-                        "error": "~/.claude/CLAUDE.md no longer has the text that edit 1 replaces: - Be brief."
-                    })
-                ),
-            ]
+            std::fs::read_to_string(&rules).unwrap(),
+            "- Ask before you push.\n"
+        );
+        assert_eq!(
+            *reports.lock().unwrap(),
+            vec![done.clone(), failed.clone(), done, failed]
         );
     }
 }

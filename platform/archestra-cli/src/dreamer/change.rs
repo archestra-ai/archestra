@@ -54,9 +54,13 @@ pub(crate) struct Reference {
 
 /// The last apply of the proposal.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct Apply {
     pub state: String,
     pub error: Option<String>,
+    /// When it last changed: a new click on Apply changes it.
+    #[serde(default)]
+    pub updated_at: String,
 }
 
 /// A file to write, with its whole new text.

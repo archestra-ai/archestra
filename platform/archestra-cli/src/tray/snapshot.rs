@@ -167,9 +167,9 @@ pub fn check(home: &Path, base_url: &str) -> Check {
 }
 
 /// The person's personal Dreamer proposals not applied yet, for the menu:
-/// none when this computer is not signed in or the ask fails. First it
-/// applies those whose Apply button was clicked on their page. It never
-/// signs in: `archestra dreamer list` does.
+/// none when this computer is not signed in or the ask fails. It never
+/// signs in: `archestra dreamer list` does. Those whose Apply button was
+/// clicked are applied by [`super::dreamer_watch`], not here.
 async fn proposals(home: &Path, base_url: &str) -> Vec<ProposalLine> {
     let Some(context) = contexts::load(home)
         .ready()
@@ -186,8 +186,7 @@ async fn proposals(home: &Path, base_url: &str) -> Vec<ProposalLine> {
     }
     // As short as the ask of the manifest: the check waits for it.
     match tokio::time::timeout(REQUEST_TIMEOUT, api.dreamer_proposals()).await {
-        Ok(Ok(proposals)) => crate::dreamer::apply_waiting(home, &api, proposals)
-            .await
+        Ok(Ok(proposals)) => proposals
             .iter()
             .map(|proposal| ProposalLine {
                 label: crate::dreamer::menu_label(proposal),

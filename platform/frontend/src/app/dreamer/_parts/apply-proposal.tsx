@@ -38,7 +38,7 @@ export function ApplyProposal({ proposal }: { proposal: DreamerProposal }) {
 /**
  * Under a personal change to a file in the person's home folder: a button
  * that asks the `archestra` tray icon on the person's computer to write it
- * there. While it waits, the page checks again every few seconds; then it
+ * there at once. While it waits, the page checks again every few seconds; then it
  * shows that it was applied, or why it failed, as the program said, with a
  * button to try again.
  */
@@ -76,10 +76,7 @@ function ApplyOnComputer({ proposal }: { proposal: DreamerProposal }) {
     return (
       <p className="flex items-center gap-2 text-sm text-muted-foreground">
         <Loader2 className="size-4 animate-spin" />
-        <span>
-          Waiting for your computer. The Archestra tray icon applies it within a
-          minute.
-        </span>
+        <span>Waiting for the Archestra tray icon on your computer.</span>
       </p>
     );
   }

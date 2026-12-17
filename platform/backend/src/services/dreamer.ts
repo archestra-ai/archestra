@@ -31,6 +31,8 @@ import {
   type DreamerSinkResult,
   DreamerProposalChangeSchema,
 } from "@/services/dreamer-sink";
+import type { KeyedNotifier } from "@/services/pg-notify-hub";
+import { sharedNotifyHub } from "@/services/shared-notify-hub";
 import { taskQueueService } from "@/task-queue";
 import { ApiError } from "@/types";
 import type {
@@ -483,7 +485,10 @@ class DreamerService {
       userId: viewer.userId,
       staleBefore: new Date(),
     });
-    if (claimed) return toDreamerApply(claimed);
+    if (claimed) {
+      await deviceApplyNotifier.notify(deviceKeyOf(viewer));
+      return toDreamerApply(claimed);
+    }
     const current = await DreamerApplyModel.findForProposal({
       organizationId: viewer.organizationId,
       proposalId: proposal.id,
@@ -503,6 +508,37 @@ class DreamerService {
   }): Promise<DreamerDeviceProposal[]> {
     const proposals = await this.deviceProposals(params.caller);
     return proposals.filter((proposal) => proposal.apply?.state !== "done");
+  }
+
+  /**
+   * The caller's personal proposals whose Apply button was clicked and that
+   * wait for their computer, as soon as there is one, or none once
+   * `timeoutMs` (held at most the MCP bridge's poll wait, below the load
+   * balancer's timeout) has passed. A click wakes the wait on any pod; a
+   * lost wake-up is caught by the read after the wait.
+   */
+  async waitForDeviceApplies(params: {
+    caller: DreamerCaller;
+    timeoutMs: number;
+    signal: AbortSignal;
+  }): Promise<DreamerDeviceProposal[]> {
+    const { caller, signal } = params;
+    const deadline =
+      Date.now() + Math.min(params.timeoutMs, config.mcpBridge.pollMaxWaitMs);
+    for (;;) {
+      if (signal.aborted) return [];
+      const waiting = (await this.deviceProposals(caller)).filter(
+        (proposal) => proposal.apply?.state === "running",
+      );
+      if (waiting.length > 0) return waiting;
+      const left = deadline - Date.now();
+      if (left <= 0) return [];
+      await deviceApplyNotifier.wait({
+        key: deviceKeyOf(caller),
+        timeoutMs: left,
+        abortSignal: signal,
+      });
+    }
   }
 
   /**
@@ -830,6 +866,18 @@ const APPLY_STALE_AFTER_MS = 10 * 60_000;
 
 function sinkFor(proposal: DreamerSinkProposal): DreamerSink | null {
   return DREAMER_SINKS.find((sink) => sink.accepts(proposal)) ?? null;
+}
+
+/**
+ * Wake-ups for the tray icons that wait for a click on Apply, keyed by the
+ * person ([`deviceKeyOf`]).
+ */
+const deviceApplyNotifier: KeyedNotifier = sharedNotifyHub.channel(
+  "dreamer_device_applies",
+);
+
+function deviceKeyOf(caller: DreamerCaller): string {
+  return `${caller.organizationId}:${caller.userId}`;
 }
 
 /** The Sink that applies the proposal: one of `DREAMER_SINKS`, or the person's computer. */

@@ -403,6 +403,9 @@ fn show(home: &Path, args: TrayArgs) -> io::Result<()> {
     });
     listen(listener, inbox_sender, shared.window);
     check_now_and_then(Arc::clone(&shared), woken);
+    // A click on Apply on a proposal's page: applied at once, then shown.
+    let proposals = Arc::clone(&shared);
+    super::dreamer_watch::start(home, move || proposals.ask_again());
     if args.after_setup {
         balloon(&shared, actions::set_up_notice(home));
     }

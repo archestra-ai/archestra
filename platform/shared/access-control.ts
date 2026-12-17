@@ -675,6 +675,7 @@ export const requiredEndpointPermissionsMap: Partial<
   // The personal Dreamer proposals the `archestra` program applies,
   // authenticated by its device key in the route.
   [RouteId.GetDreamerDeviceProposals]: {},
+  [RouteId.GetDreamerDeviceWaitingProposals]: {},
   [RouteId.PutDreamerDeviceApply]: {},
   // Connect runs: any signed-in user makes and reads their own (the service
   // answers another user's as unknown); the program's take is public, as a

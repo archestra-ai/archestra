@@ -287,7 +287,7 @@ export function useDreamerProposals(params: {
 }
 
 /** How often a page looks again while an apply waits for the computer. */
-const WAIT_CHECK_MS = 5_000;
+const WAIT_CHECK_MS = 2_000;
 
 function waitsForComputer(apply: DreamerApply | null | undefined): boolean {
   return apply?.sink === "archestra_cli" && apply.state === "running";
@@ -303,8 +303,8 @@ export function useDreamerProposal(id: string) {
       throwOnApiError(error, { toastOnError: false, allowNotFound: true });
       return data ?? null;
     },
-    // An apply that waits for the person's computer ends when its tray
-    // icon checks: look again until it does.
+    // An apply that waits for the person's computer ends as soon as its
+    // tray icon applies it: look again until it does.
     refetchInterval: (query) =>
       waitsForComputer(query.state.data?.apply) ? WAIT_CHECK_MS : false,
   });

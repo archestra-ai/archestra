@@ -370,19 +370,23 @@ export function RuntimeCredentialDefinitionDialog({
             {!definition &&
               initialKind !== "github_app" &&
               credentialsFailed && (
-                <InlineNotice variant="error">
+                <InlineNotice
+                  variant="error"
+                  action={
+                    <Button
+                      type="button"
+                      variant="link"
+                      size="sm"
+                      className="h-auto p-0 text-xs"
+                      onClick={() => refetchCredentials()}
+                    >
+                      Retry
+                    </Button>
+                  }
+                >
                   <InlineNoticeText>
                     Couldn&apos;t check GitHub Apps.
                   </InlineNoticeText>
-                  <Button
-                    type="button"
-                    variant="link"
-                    size="sm"
-                    className="ml-auto h-auto p-0 text-xs"
-                    onClick={() => refetchCredentials()}
-                  >
-                    Retry
-                  </Button>
                 </InlineNotice>
               )}
             <FormMessage />

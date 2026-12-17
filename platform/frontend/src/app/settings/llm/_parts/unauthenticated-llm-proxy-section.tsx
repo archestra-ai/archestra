@@ -4,11 +4,7 @@ import { AlertTriangle } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { WithPermissions } from "@/components/roles/with-permissions";
 import { SettingsSaveBar } from "@/components/settings/settings-block";
-import {
-  InlineNotice,
-  InlineNoticeBody,
-  InlineNoticeText,
-} from "@/components/ui/inline-notice";
+import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { Switch } from "@/components/ui/switch";
 import {
   useOrganization,
@@ -58,14 +54,12 @@ export function UnauthenticatedLlmProxySection() {
         </h2>
         <InlineNotice variant="warning">
           <AlertTriangle />
-          <InlineNoticeBody>
-            <span className="font-medium">Dangerous</span>
-            <InlineNoticeText>
-              These requests are not tied to a user, so per-user limits and
-              attribution don't apply. Keyless self-hosted upstreams such as
-              Ollama or vLLM become reachable by anyone who can reach the proxy.
-            </InlineNoticeText>
-          </InlineNoticeBody>
+          <span className="font-medium">Dangerous</span>
+          <InlineNoticeText>
+            These requests are not tied to a user, so per-user limits and
+            attribution don't apply. Keyless self-hosted upstreams such as
+            Ollama or vLLM become reachable by anyone who can reach the proxy.
+          </InlineNoticeText>
         </InlineNotice>
         <div className="flex items-center justify-between gap-4">
           <p

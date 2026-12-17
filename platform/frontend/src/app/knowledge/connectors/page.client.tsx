@@ -821,18 +821,23 @@ function SalesforceAuthMigrationNotice() {
   const { data: hasLegacyConnector } = useHasLegacySalesforceConnector();
   if (!hasLegacyConnector) return null;
   return (
-    <InlineNotice variant="warning" className="mb-4 sm:mb-6">
+    <InlineNotice
+      variant="warning"
+      className="mb-4 sm:mb-6"
+      action={
+        <Link
+          href="/knowledge/connectors?connectorType=salesforce"
+          className="underline underline-offset-4"
+        >
+          Review Salesforce connectors
+        </Link>
+      }
+    >
       <AlertTriangle />
       <InlineNoticeText>
         Salesforce password login retires in Summer ’27. Migrate existing
         connectors to OAuth.
       </InlineNoticeText>
-      <Link
-        href="/knowledge/connectors?connectorType=salesforce"
-        className="underline underline-offset-4"
-      >
-        Review Salesforce connectors
-      </Link>
     </InlineNotice>
   );
 }

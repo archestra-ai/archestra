@@ -8,11 +8,7 @@ import {
   AccordionItem,
   AccordionTrigger,
 } from "@/components/ui/accordion";
-import {
-  InlineNotice,
-  InlineNoticeBody,
-  InlineNoticeText,
-} from "@/components/ui/inline-notice";
+import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { Label } from "@/components/ui/label";
 import {
   RadioGroup,
@@ -121,19 +117,17 @@ export function ProviderAccessField({
         <div className="space-y-3">
           <InlineNotice variant="neutral">
             <Info />
-            <InlineNoticeBody>
-              <InlineNoticeText>
-                Uses each provider’s shared API key marked <PrimaryTerm />.
-                Personal and subscription API keys are excluded.
-                {connect ? (
-                  <span>
-                    {" "}
-                    New keys from Connect use this setting. Existing keys are
-                    unchanged.
-                  </span>
-                ) : null}
-              </InlineNoticeText>
-            </InlineNoticeBody>
+            <InlineNoticeText>
+              Uses each provider’s shared API key marked <PrimaryTerm />.
+              Personal and subscription API keys are excluded.
+              {connect ? (
+                <span>
+                  {" "}
+                  New keys from Connect use this setting. Existing keys are
+                  unchanged.
+                </span>
+              ) : null}
+            </InlineNoticeText>
           </InlineNotice>
           <Accordion type="single" collapsible className="w-full">
             <AccordionItem value="api-keys">

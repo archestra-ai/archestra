@@ -5,8 +5,14 @@
 //!
 //! A Linux with no Secret Service (WSL, SSH, a server with no desktop) keeps
 //! it in the grant's own file of mode 0600 instead ([`Store::File`]), and so
-//! does a computer where `ARCHESTRA_CLI_CREDENTIAL_STORE=file`. Tests always
-//! use the file.
+//! does a computer where `ARCHESTRA_CLI_CREDENTIAL_STORE=file`.
+//!
+//! Only a build of the release workflow uses the system store: the one that
+//! is signed and that people install. A build of a checkout (`cargo build`,
+//! the tests, the dev build of Tilt) keeps every sign-in in the file and
+//! never calls the system store, not even for a sign-in that a release
+//! build kept there: macOS would ask the person about a program it does not
+//! know, or find no keychain under the home folder of a test.
 
 use thiserror::Error;
 
@@ -38,9 +44,14 @@ impl Store {
 #[error("the {SYSTEM_LABEL} did not answer: {0}")]
 pub struct SecretError(pub String);
 
+/// Whether this program is a build of the release workflow, which sets
+/// `ARCHESTRA_CLI_RELEASE_BUILD` for `cargo build`.
+const RELEASE_BUILD: bool = option_env!("ARCHESTRA_CLI_RELEASE_BUILD").is_some();
+
 /// The store this computer uses for a new sign-in.
 pub fn preferred() -> Store {
     if cfg!(test)
+        || !RELEASE_BUILD
         || std::env::var("ARCHESTRA_CLI_CREDENTIAL_STORE").is_ok_and(|value| value == "file")
     {
         return Store::File;
@@ -52,20 +63,34 @@ pub fn preferred() -> Store {
     }
 }
 
-/// The secret of `account` in the system store. `None`: there is none.
+/// The secret of `account` in the system store. `None`: there is none, or
+/// this build does not use the system store (the sign-in is then signed
+/// out, and the next `archestra login` keeps it in the file).
 pub fn read(account: &str) -> Result<Option<String>, SecretError> {
+    if !RELEASE_BUILD {
+        return Ok(None);
+    }
     os::read(account)
 }
 
 /// Keeps `secret` for `account` in the system store, in place of the one
 /// before.
 pub fn write(account: &str, secret: &str) -> Result<(), SecretError> {
+    if !RELEASE_BUILD {
+        return Err(SecretError(
+            "this build keeps the sign-in in a file".to_owned(),
+        ));
+    }
     os::write(account, secret)
 }
 
 /// Removes the secret of `account` from the system store. One that is not
-/// there is removed already.
+/// there is removed already. A build that does not use the system store
+/// leaves it as it is: it is the release build's.
 pub fn delete(account: &str) -> Result<(), SecretError> {
+    if !RELEASE_BUILD {
+        return Ok(());
+    }
     os::delete(account)
 }
 

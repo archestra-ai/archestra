@@ -757,6 +757,8 @@ In the merge queue, `Archestra CLI Checks` runs clippy and the tests with and wi
 
 The tests run the client against a mock of the Archestra endpoints and two small MCP servers in `tests/fixtures/` that write, read and list files in a temporary folder (`python` on Windows). The tests of the start at login use a temp home folder and recorders in place of `launchctl`, `systemctl`, the registry and the background process: they never touch the real home folder, launchd, systemd or the registry. The Linux and Windows logic is plain Rust with these recorders, so `cargo test` on macOS runs it too; CI runs the tests on macOS, Linux and Windows.
 
+A build of this checkout keeps the sign-in of `archestra login` in its file in `~/.archestra/grants` (mode 0600) and never calls the macOS Keychain, the Windows Credential Manager or the Secret Service, so a test or a dev build never makes the system ask anything. A sign-in that a release build kept there is signed out for it: `archestra login` signs in again, in the file. Only the release workflow builds with `ARCHESTRA_CLI_RELEASE_BUILD=1`, which keeps the sign-in in the system's store; set it for a local build to try that.
+
 On Windows x86_64, `aws-lc-sys` needs NASM, or `AWS_LC_SYS_PREBUILT_NASM=1` for its prebuilt objects.
 
 Archestra offers the program in its install command from the folder that `ARCHESTRA_CLI_DIR` names (default `/app/archestra-cli`, where the platform image has it).

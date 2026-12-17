@@ -3406,16 +3406,31 @@ mod tests {
         let home = home();
         let test = Test::new(home.path());
         let program = Scripted::new(home.path());
-        let person = Person::default();
-        perform(&Action::FilterSessions, &test.seams(&program, &person));
-        assert_eq!(
-            *person.terminals.lock().unwrap(),
-            [(
-                PathBuf::from("archestra sessions filter"),
-                home.path().to_path_buf()
-            )]
-        );
+        let filter = Person::default();
+        perform(&Action::FilterSessions, &test.seams(&program, &filter));
+        if cfg!(windows) {
+            // The terminal of Windows takes a program with no words: the
+            // notice says what to type instead.
+            assert!(filter.terminals.lock().unwrap().is_empty());
+            assert_eq!(
+                filter.texts(),
+                [
+                    "Run `archestra sessions filter` in a terminal: Claude Code leaves the private sessions out and asks before it uploads the rest."
+                ]
+            );
+        } else {
+            assert_eq!(
+                *filter.terminals.lock().unwrap(),
+                [(
+                    PathBuf::from("archestra sessions filter"),
+                    home.path().to_path_buf()
+                )]
+            );
+            assert!(filter.notices().is_empty());
+        }
         assert!(program.runs().is_empty());
+
+        let person = Person::default();
 
         assert_eq!(
             crate::sessions::tray_line(home.path()).unwrap().periodic,

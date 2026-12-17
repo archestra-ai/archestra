@@ -67,7 +67,6 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
-#[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
 use self::handover::Message;
 #[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
 use self::instance::TrayLock;

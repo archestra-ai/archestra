@@ -136,8 +136,12 @@ fn on_own_runtime<T: Send + 'static>(
 /// Runs `archestra tray --foreground`: the tray icon in this process, until
 /// Quit.
 pub fn run(home: &Path, args: TrayArgs) -> ExitCode {
-    // Before anything is written: a desktop with no tray keeps no file.
+    // Before anything is written: a desktop with no tray keeps no file. The
+    // start at login of an older program may be what runs this: it goes.
     if !wait_for_tray() {
+        if let Err(error) = login::remove(home) {
+            warn!(%error, "the start at login of an older tray icon stays");
+        }
         println!("{}", super::NO_TRAY);
         return ExitCode::SUCCESS;
     }

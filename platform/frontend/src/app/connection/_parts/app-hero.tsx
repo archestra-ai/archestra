@@ -33,7 +33,6 @@ import {
 } from "../connect-program.utils";
 import { ConnectionPlatformToggle } from "../platform-select";
 import { detectPlatform } from "../platform.utils";
-import { PlatformSelect } from "./platform-select";
 import { openProgramLink, TEXT_LINK, WRAPPED_COMMAND } from "./program-link";
 import type { ConnectOverview } from "./use-connect-overview";
 import { useProgramTarget } from "./use-program-target";
@@ -51,12 +50,12 @@ export function AppHero({
   const { manifest, appOffered, appSignedIn, apps } = overview;
   // The card shows the CLI's install command in place of the download.
   const [cli, setCli] = useState(false);
-  const [target, setTarget] = useProgramTarget();
+  const target = useProgramTarget();
   // The system of the CLI's command: the download's, until the reader picks.
   const [commandWindows, setCommandWindows] = useState<boolean | null>(null);
   const windows = commandWindows ?? programTargetOs(target) === "windows";
   const setWindows = setCommandWindows;
-  // What the page downloads for the picked system, where it offers the app.
+  // What the page downloads for this system, where it offers the app.
   const file =
     manifest && appOffered
       ? programDownload({ target, appTargets: manifest.appTargets })
@@ -81,20 +80,17 @@ export function AppHero({
           </p>
         </div>
         {file && (
-          // The app for another computer, for the system beside it.
-          <div className="flex flex-wrap items-center gap-2">
-            <Button asChild variant="outline">
-              <a
-                href={file.href}
-                download={file.fileName}
-                onClick={overview.watchForApp}
-              >
-                <Download />
-                <span>Get the app for another computer</span>
-              </a>
-            </Button>
-            <PlatformSelect target={target} onTargetChange={setTarget} />
-          </div>
+          // The app for another computer, as this browser's system has it.
+          <Button asChild variant="outline">
+            <a
+              href={file.href}
+              download={file.fileName}
+              onClick={overview.watchForApp}
+            >
+              <Download />
+              <span>Get the app for another computer</span>
+            </a>
+          </Button>
         )}
       </section>
     );
@@ -126,10 +122,22 @@ export function AppHero({
       <div className="min-w-0">
         {file && manifest ? (
           <div className="mt-6 max-w-3xl">
-            {/* One row in both modes, with the switch at its end: nothing
-                moves when the reader switches. */}
+            {/* One row in both modes: the download or the command's system,
+                then the switch. The first two share a box of the wider
+                one's width, so the switch stays where it is. */}
             <div className="flex min-h-9 flex-wrap items-center gap-2">
-              {cli ? (
+              <OneOf shown={cli ? 1 : 0} className="justify-items-start">
+                {/* The download for this computer's system. */}
+                <Button asChild>
+                  <a
+                    href={file.href}
+                    download={file.fileName}
+                    onClick={overview.watchForApp}
+                  >
+                    <Download />
+                    <span>{`Get the ${PROGRAM_NAME} app`}</span>
+                  </a>
+                </Button>
                 <ConnectionPlatformToggle
                   value={windows ? "windows" : "macos"}
                   onValueChange={(platform) =>
@@ -139,30 +147,11 @@ export function AppHero({
                   size="default"
                   logosOnly
                 />
-              ) : (
-                // The download for the system beside it.
-                <>
-                  <Button asChild>
-                    <a
-                      href={file.href}
-                      download={file.fileName}
-                      onClick={overview.watchForApp}
-                    >
-                      <Download />
-                      <span>{`Get the ${PROGRAM_NAME} app`}</span>
-                    </a>
-                  </Button>
-                  <PlatformSelect target={target} onTargetChange={setTarget} />
-                </>
-              )}
+              </OneOf>
               {/* One button that names the other way. Both names share a
                   box of the longer one's width, so the button is the same
                   size, in the same place, whichever it shows. */}
-              <Button
-                variant="ghost"
-                className="ml-auto"
-                onClick={() => setCli(!cli)}
-              >
+              <Button variant="ghost" onClick={() => setCli(!cli)}>
                 <OneOf inline shown={cli ? 1 : 0}>
                   <span className="flex items-center justify-center gap-2">
                     <SquareTerminal />

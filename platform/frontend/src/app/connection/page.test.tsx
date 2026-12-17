@@ -602,22 +602,6 @@ describe("ConnectPage (no connect request)", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
-  it("lets the reader pick another system before the download", async () => {
-    mockApp({ manifest: appManifest() });
-    openConnectPage();
-
-    await userEvent.click(screen.getByRole("combobox", { name: "Platform" }));
-    await userEvent.click(
-      await screen.findByRole("option", { name: "Linux, x86-64" }),
-    );
-
-    const download = screen.getByRole("link", {
-      name: "Get the Archestra app",
-    });
-    expect(download).toHaveAttribute("href", "/api/archestra-cli/linux-x86_64");
-    expect(download).toHaveAttribute("download", "archestra");
-  });
-
   it("switches the card to the CLI's one command, and back", async () => {
     mockApp({ manifest: appManifest() });
     openConnectPage();
@@ -691,7 +675,7 @@ describe("ConnectPage (no connect request)", () => {
     expect(
       screen.queryByRole("link", { name: "Get the Archestra app" }),
     ).not.toBeInTheDocument();
-    // Another computer gets the app from here, for the system beside it.
+    // Another computer gets the app from here.
     expect(
       screen.getByRole("link", { name: "Get the app for another computer" }),
     ).toHaveAttribute("href", "/api/archestra-cli/darwin-arm64/app");

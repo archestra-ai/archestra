@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   defaultProgramTarget,
   type ProgramTarget,
@@ -8,21 +8,14 @@ import {
 import { detectPlatform } from "../platform.utils";
 
 /**
- * The system the app is downloaded for: this browser's, until the person
- * picks another. A browser that tells its processor (Chromium's client hints)
- * refines the first guess, unless the person already picked. The third value
- * says whether the browser told its processor.
+ * The system the app is downloaded for: this browser's. A browser that tells
+ * its processor (Chromium's client hints) refines the first guess; others get
+ * the processor most computers of their system have.
  */
-export function useProgramTarget(): [
-  ProgramTarget,
-  (target: ProgramTarget) => void,
-  boolean,
-] {
+export function useProgramTarget(): ProgramTarget {
   const [target, setTarget] = useState<ProgramTarget>(() =>
     defaultProgramTarget({ platform: detectPlatform(), architecture: null }),
   );
-  const [known, setKnown] = useState(false);
-  const picked = useRef(false);
   useEffect(() => {
     const hints = (
       navigator as Navigator & {
@@ -38,8 +31,7 @@ export function useProgramTarget(): [
     hints
       .getHighEntropyValues(["architecture"])
       .then((values) => {
-        if (!current || picked.current) return;
-        if (values.architecture) setKnown(true);
+        if (!current) return;
         setTarget(
           defaultProgramTarget({
             platform: detectPlatform(),
@@ -53,12 +45,5 @@ export function useProgramTarget(): [
       current = false;
     };
   }, []);
-  return [
-    target,
-    (next) => {
-      picked.current = true;
-      setTarget(next);
-    },
-    known,
-  ];
+  return target;
 }

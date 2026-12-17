@@ -1,8 +1,8 @@
 import { expect, test } from "./fixtures";
 
 // The Connect page on a deployment that serves the `archestra` app. The page
-// has one action, "Get the app": its click downloads the app for the system
-// beside it. The CLI's one command is a switch away in the same card, and one
+// has one action, "Get the app": its click downloads the app for this
+// browser's system. The CLI's one command is a switch away in the same card, and one
 // link lets an app that is on the computer already sign in.
 // Once the app holds a sign-in, the page says so without a reload and lists
 // the reader's agents.
@@ -114,18 +114,9 @@ test("the one action downloads the app for this system, with no dialog", async (
     "/api/archestra-cli/windows-x86_64",
   );
   await expect(page.getByRole("dialog")).toHaveCount(0);
-
-  // Another system is a pick away: a Mac gets the app on its disk image.
-  await page.getByRole("combobox", { name: "Platform" }).click();
-  await page.getByRole("option", { name: "macOS, Apple silicon" }).click();
-  await expect(get).toHaveAttribute(
-    "href",
-    "/api/archestra-cli/darwin-arm64/app",
-  );
-  await expect(get).toHaveAttribute("download", "Archestra.dmg");
 });
 
-test("the card picks the system, switches to the CLI install, and connects a computer that has the app", async ({
+test("the card switches to the CLI install, and connects a computer that has the app", async ({
   page,
   mswControl,
 }, testInfo) => {
@@ -136,12 +127,7 @@ test("the card picks the system, switches to the CLI install, and connects a com
   });
   await page.goto("/connection");
 
-  // The system is a pick away on the page, before any download.
   const get = page.getByRole("link", { name: GET_THE_APP });
-  await page.getByRole("combobox", { name: "Platform" }).click();
-  await page.getByRole("option", { name: "Linux, ARM64" }).click();
-  await expect(get).toHaveAttribute("href", "/api/archestra-cli/linux-arm64");
-  await expect(get).toHaveAttribute("download", "archestra");
 
   // A computer that has the app connects by a link with this address.
   await expect(
@@ -156,12 +142,13 @@ test("the card picks the system, switches to the CLI install, and connects a com
   const prompt = page.getByRole("region", { name: "CLI installation" });
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(get).toHaveCount(0);
-  // It installs the app and signs it in to this deployment.
+  // It installs the app and signs it in to this deployment. Playwright's
+  // desktop Chrome reports Windows, so the command starts as PowerShell's.
   await expect(prompt.locator("pre")).toContainText(
-    "/api/archestra-cli/install.sh",
+    "/api/archestra-cli/install.ps1",
   );
   await expect(prompt.locator("pre")).toContainText(
-    /archestra login --url http:\/\/127\.0\.0\.1:\d+/,
+    /login --url http:\/\/127\.0\.0\.1:\d+/,
   );
   // The switch names the way back, and stays where it was.
   expect(await toApp.boundingBox()).toEqual(before);
@@ -169,9 +156,10 @@ test("the card picks the system, switches to the CLI install, and connects a com
     body: await page.screenshot({ fullPage: true }),
     contentType: "image/png",
   });
-  await page.getByRole("tab", { name: "Windows" }).click();
+  // The other systems' command is a toggle away.
+  await page.getByRole("tab", { name: "macOS / Linux" }).click();
   await expect(prompt.locator("pre")).toContainText(
-    "/api/archestra-cli/install.ps1",
+    "/api/archestra-cli/install.sh",
   );
 
   // And back to the download.

@@ -61,9 +61,14 @@ describe("DevicesTable", () => {
     } as unknown as ReturnType<typeof useRevokeConnectedDevice>);
   });
 
-  it("shows nothing while the reader has no device", () => {
+  it("shows nothing while the reader has no device, and no row for a new one without a way to one", () => {
     const { container } = show([]);
     expect(container).toBeEmptyDOMElement();
+
+    show([device()]);
+    expect(
+      screen.queryByRole("button", { name: "Connect new device" }),
+    ).not.toBeInTheDocument();
   });
 
   it("lists each computer as one device: its name, its system and when it was last active", () => {

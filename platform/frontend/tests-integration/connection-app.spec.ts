@@ -472,28 +472,25 @@ test("the signed-in page starts with the reader's devices, and one Revoke ends a
     contentType: "image/png",
   });
 
-  // One more computer: the card with the app opens over the devices, and
-  // the button that opened it stays where it is.
-  const another = devices.getByRole("button", {
-    name: "Connect another device",
+  // One more computer: the last row of the table opens the card with the
+  // app in its place, and the row's button stays where it is.
+  const newDevice = devices.getByRole("row").last().getByRole("button", {
+    name: "Connect new device",
   });
-  const at = await another.boundingBox();
-  await another.click();
-  const card = page.getByRole("region", { name: "The Archestra app" });
+  const at = await newDevice.boundingBox();
+  await newDevice.click();
+  const card = devices.getByRole("region", { name: "The Archestra app" });
   await expect(card.getByRole("link", { name: GET_THE_APP })).toBeVisible();
   await expect(
     card.getByRole("link", { name: "Connect this computer" }),
   ).toBeVisible();
-  const close = devices.getByRole("button", { name: "Close" });
-  expect(await close.boundingBox()).toEqual(at);
-  expect((await card.boundingBox())?.y).toBeLessThan(
-    (await devices.getByRole("table").boundingBox())?.y ?? 0,
-  );
-  await testInfo.attach("another-device", {
+  expect(await newDevice.boundingBox()).toEqual(at);
+  expect((await card.boundingBox())?.y).toBeGreaterThan(at?.y ?? 0);
+  await testInfo.attach("new-device", {
     body: await page.screenshot({ fullPage: true }),
     contentType: "image/png",
   });
-  await close.click();
+  await newDevice.click();
   await expect(card).toHaveCount(0);
 
   await row.getByRole("button", { name: "Revoke work-laptop" }).click();

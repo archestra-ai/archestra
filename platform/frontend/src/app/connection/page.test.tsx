@@ -418,7 +418,7 @@ describe("ConnectPage (no connect request)", () => {
     expect(cells[1]).toHaveTextContent("Needs a step");
   });
 
-  it("offers the app for one more computer on the signed-in page, over the devices", async () => {
+  it("ends the devices with a row that connects a new device, which opens the app's card in its place", async () => {
     mockApp({ manifest: appManifest() });
     mockConnected({ appSignedIn: true, clients: [] });
     mockDevices(["work-laptop"]);
@@ -433,13 +433,22 @@ describe("ConnectPage (no connect request)", () => {
       screen.queryByRole("region", { name: "The Archestra app" }),
     ).not.toBeInTheDocument();
     const devices = screen.getByRole("region", { name: "Your devices" });
-    await userEvent.click(
-      within(devices).getByRole("button", { name: "Connect another device" }),
-    );
+    // The last row of the table, after the reader's devices.
+    const rows = within(devices).getAllByRole("row");
+    const last = rows[rows.length - 1];
+    expect(rows[rows.length - 2]).toHaveTextContent("work-laptop");
+    const open = within(last).getByRole("button", {
+      name: "Connect new device",
+    });
+    expect(open).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(open);
 
-    // The same card as before the first sign-in: the download, the CLI, and
-    // the link for a computer that has the app.
-    const card = screen.getByRole("region", { name: "The Archestra app" });
+    // The same card as before the first sign-in, in that row: the download,
+    // the CLI, and the link for a computer that has the app.
+    expect(open).toHaveAttribute("aria-expanded", "true");
+    const card = within(last).getByRole("region", {
+      name: "The Archestra app",
+    });
     expect(
       within(card).getByRole("link", { name: "Get the Archestra app" }),
     ).toHaveAttribute("href", "/api/archestra-cli/darwin-arm64/app");
@@ -449,18 +458,27 @@ describe("ConnectPage (no connect request)", () => {
     expect(
       within(card).getByRole("button", { name: "CLI installation" }),
     ).toBeVisible();
-    // It stands over the devices, under their title.
-    expect(
-      card.compareDocumentPosition(within(devices).getByRole("table")) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
 
-    await userEvent.click(
-      within(devices).getByRole("button", { name: "Close" }),
-    );
+    await userEvent.click(open);
     expect(
       screen.queryByRole("region", { name: "The Archestra app" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("has the row for a new device also with no device to list", () => {
+    mockApp({ manifest: appManifest() });
+    mockConnected({ appSignedIn: true, clients: [] });
+    mockDevices([]);
+    vi.mocked(useSearchParams).mockReturnValue(
+      new URLSearchParams() as ReturnType<typeof useSearchParams>,
+    );
+    mockOrganization({});
+    render(<ConnectionPage />);
+
+    const devices = screen.getByRole("region", { name: "Your devices" });
+    expect(
+      within(devices).getByRole("button", { name: "Connect new device" }),
+    ).toBeVisible();
   });
 
   it("says on each tile how its part is connected, once the app is signed in", () => {

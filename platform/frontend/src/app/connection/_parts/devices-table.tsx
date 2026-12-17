@@ -5,7 +5,7 @@
 // it runs, its session uploads), so a row is the whole computer, and its one
 // action, Revoke, ends all of it.
 
-import { Info } from "lucide-react";
+import { ChevronDown, Info, Plus } from "lucide-react";
 import { useState } from "react";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 import { QueryLoadError } from "@/components/query-load-error";
@@ -20,6 +20,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { UnstyledButton } from "@/components/ui/unstyled-button";
 import {
   type ConnectedDevice,
   useConnectedDevices,
@@ -37,21 +38,22 @@ import { SectionTitle } from "./ready-tiles";
 import type { ApprovedComputer } from "./sign-in-approval";
 
 /**
- * Nothing while the reader has no device: the page says how to get one.
+ * Nothing while the reader has no device and the page gives no way to a
+ * new one here: it then says how to get the app in its own card.
  *
  * - `reserve`: the page of a signed-in app. The section keeps its room while
  *   the devices load, so nothing under it moves when they arrive.
  * - `connecting`: the computer whose sign-in the person just approved. It
  *   has a row at once, before its app has signed in.
- * - `action`: shown beside the title, also with no device to list.
- * - `above`: what the action opens, between the title and the devices.
+ * - `newDevice`: the way to one more device. The table then always ends
+ *   with the row "Connect new device", also with no device to list, and
+ *   the row opens to show this.
  */
 export function DevicesTable({
   reserve = false,
   connecting = null,
   lastColumn = "sm:w-60",
-  action = null,
-  above = null,
+  newDevice = null,
 }: {
   reserve?: boolean;
   connecting?: ApprovedComputer | null;
@@ -61,10 +63,8 @@ export function DevicesTable({
    * active" stand in one line.
    */
   lastColumn?: string;
-  /** What stands at the right of the title: the way to one more device. */
-  action?: React.ReactNode;
-  /** What stands between the title and the devices. */
-  above?: React.ReactNode;
+  /** What the last row, "Connect new device", opens. */
+  newDevice?: React.ReactNode;
 }) {
   const appName = useAppName();
   const listed = useConnectedDevices().data;
@@ -79,13 +79,7 @@ export function DevicesTable({
   );
 
   const title = (
-    <>
-      <div className="flex min-h-8 items-center justify-between gap-3">
-        <SectionTitle id="connect-devices-title">Your devices</SectionTitle>
-        {action}
-      </div>
-      {above && <div className="mt-3">{above}</div>}
-    </>
+    <SectionTitle id="connect-devices-title">Your devices</SectionTitle>
   );
   const rows = devices.data ?? [];
   if (!devices.isLoadingError && rows.length === 0 && !awaited) {
@@ -96,10 +90,8 @@ export function DevicesTable({
           <Skeleton className="mt-3 h-[7.75rem] rounded-2xl" />
         </section>
       );
-    // No device to list: the action still has its place.
-    return action ? (
-      <section aria-labelledby="connect-devices-title">{title}</section>
-    ) : null;
+    // No device to list: the row for a new one still has its table.
+    if (!newDevice) return null;
   }
 
   const updateNotice =
@@ -153,6 +145,7 @@ export function DevicesTable({
                     onRevoke={() => setDeviceToRevoke(device)}
                   />
                 ))}
+                {newDevice && <NewDeviceRow>{newDevice}</NewDeviceRow>}
               </TableBody>
             </Table>
           </div>
@@ -176,6 +169,39 @@ export function DevicesTable({
         }}
       />
     </section>
+  );
+}
+
+/**
+ * The last row of the devices: the way to one more. It opens in its place,
+ * under its own line, so nothing over it moves.
+ */
+function NewDeviceRow({ children }: { children: React.ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <TableRow className="hover:bg-transparent">
+      <TableCell colSpan={2} className="p-0 md:p-0">
+        <UnstyledButton
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+          className="flex w-full items-center gap-3 px-6 py-4 text-left transition-colors hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
+        >
+          {/* Where a device has its logo. */}
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-[10px] border border-dashed text-muted-foreground">
+            <Plus aria-hidden className="size-5" />
+          </span>
+          <span className="font-semibold">Connect new device</span>
+          <ChevronDown
+            aria-hidden
+            className={cn(
+              "ml-auto size-4 text-muted-foreground transition-transform motion-reduce:transition-none",
+              open && "rotate-180",
+            )}
+          />
+        </UnstyledButton>
+        {open && <div className="border-t p-6 md:p-10">{children}</div>}
+      </TableCell>
+    </TableRow>
   );
 }
 

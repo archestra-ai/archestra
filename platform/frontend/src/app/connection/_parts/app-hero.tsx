@@ -47,6 +47,7 @@ export function AppHero({
   appName,
   signInRequest,
   onApproved,
+  bare = false,
 }: {
   overview: ConnectOverview;
   appName: string;
@@ -54,6 +55,11 @@ export function AppHero({
   signInRequest: string | null;
   /** The person approved the request: the app signs in a moment later. */
   onApproved: (computer: ApprovedComputer) => void;
+  /**
+   * Inside another frame (the last row of the devices): the same structure
+   * with no card of its own around it.
+   */
+  bare?: boolean;
 }) {
   const { manifest, appOffered, apps } = overview;
   const [denied, setDenied] = useState(false);
@@ -99,7 +105,10 @@ export function AppHero({
   return (
     <section
       aria-label={`The ${PROGRAM_NAME} app`}
-      className="grid items-start gap-8 rounded-2xl border bg-card p-6 shadow-xs md:p-10 lg:grid-cols-[minmax(0,1fr)_auto]"
+      className={cn(
+        "grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_auto]",
+        !bare && "rounded-2xl border bg-card p-6 shadow-xs md:p-10",
+      )}
     >
       <div className="min-w-0">
         {approving ? (

@@ -9,9 +9,8 @@
 // organization has ready for the agents. Once it is signed in: first the
 // computers the app is signed in on, each with its Revoke, then the same
 // tiles, each with how its part is connected, and the person's agents. A
-// tile opens what it holds. "Connect another device" beside the title of the
-// devices opens the card with the app again, between that title and the
-// devices, for one more computer.
+// tile opens what it holds. The devices always end with the row "Connect new
+// device", which opens the app's card in its place, for one more computer.
 //
 // The app opens the page with its sign-in request. Such a page is the one
 // from before the sign-in until the person approves the request, whatever
@@ -21,7 +20,7 @@
 // no request: the address loses it, and the page is the usual one.
 
 import { requiredPagePermissionsMap } from "@archestra/shared/access-control";
-import { ChartColumn, Plus, Settings, X } from "lucide-react";
+import { ChartColumn, Settings } from "lucide-react";
 import { useEffect, useState } from "react";
 import Link from "@/components/link";
 import { Button } from "@/components/ui/button";
@@ -41,7 +40,6 @@ import {
   useSignInRequestProblem,
 } from "./_parts/sign-in-approval";
 import { useConnectOverview } from "./_parts/use-connect-overview";
-import { OneOf } from "./connect-page-parts";
 
 export function ConnectPage() {
   usePageTitle("Connect");
@@ -71,9 +69,6 @@ export function ConnectPage() {
   const pendingRequest = approved || expired ? null : signInRequest;
   const signedIn =
     !pendingRequest && (overview.appSignedIn || approved !== null);
-  // The signed-in page shows the card with the app again, for one more
-  // computer.
-  const [adding, setAdding] = useState(false);
   // What the reader opened from a tile or from an agent.
   const [browse, setBrowse] = useState<Browse | null>(null);
 
@@ -115,35 +110,14 @@ export function ConnectPage() {
             reserve
             connecting={approved}
             lastColumn={lastActiveColumn(overview.guardrails !== null)}
-            action={
-              // One more computer: the card with the app opens under this
-              // button, over the devices, so the button stays where it is.
-              <Button
-                variant="ghost"
-                size="sm"
-                aria-expanded={adding}
-                onClick={() => setAdding(!adding)}
-              >
-                {adding ? <X /> : <Plus />}
-                <OneOf
-                  inline
-                  shown={adding ? 1 : 0}
-                  className="justify-items-start"
-                >
-                  <span>Connect another device</span>
-                  <span>Close</span>
-                </OneOf>
-              </Button>
-            }
-            above={
-              adding && (
-                <AppHero
-                  overview={overview}
-                  appName={appName}
-                  signInRequest={null}
-                  onApproved={onApproved}
-                />
-              )
+            newDevice={
+              <AppHero
+                bare
+                overview={overview}
+                appName={appName}
+                signInRequest={null}
+                onApproved={onApproved}
+              />
             }
           />
           <ReadyTiles

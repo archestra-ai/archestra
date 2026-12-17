@@ -3,8 +3,8 @@
   "@id": "https://github.com/archestra-ai/archestra/blob/main/vex/openvex.json",
   "author": "Archestra (https://archestra.ai)",
   "role": "Document Creator",
-  "timestamp": "2026-12-11T14:36:42Z",
-  "version": 596,
+  "timestamp": "2026-12-17T14:25:44Z",
+  "version": 597,
   "statements": [
     {
       "vulnerability": {
@@ -11974,6 +11974,25 @@
       "timestamp": "2026-12-01T22:36:26Z",
       "justification": "vulnerable_code_not_in_execute_path",
       "impact_statement": "The image ships tar 7.5.22 only inside npm 11.21.1; Debian's npm ships tar 7.5.21, which is outside the affected range. The vulnerable code is tar's synchronous stream extraction: tar.x({sync: true}) without `file`, or new UnpackSync(). npm extracts package tarballs with the asynchronous stream (pacote calls tar.x({cwd, ...})) and its node-gyp with asynchronous tar.extract(); outside the tar package itself, no file refers to UnpackSync or passes sync: true. A package tarball whose hard link entry fails, which hangs tar 7.5.22's sync stream, installs with this npm in one second."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-146838"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/p4-shim",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libc6@2.41-12%2Bdeb13u5%2Bdhi1?upstream=glibc"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-11T15:28:30Z",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The overflow needs a process running in the yi_US.CP1255 locale. p4-shim ships no compiled locale (no /usr/lib/locale, no locale-archive) and no localedef, and its configuration sets no LANG, LC_* or LOCPATH, so node runs in the C locale."
     },
     {
       "vulnerability": {

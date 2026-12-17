@@ -56,8 +56,8 @@ export function AppHero({
   /** The person approved the request: the app signs in a moment later. */
   onApproved: (computer: ApprovedComputer) => void;
   /**
-   * Inside another frame (the last row of the devices): the same structure
-   * with no card of its own around it.
+   * Inside another frame (the last row of the devices): only the actions,
+   * with no card, no headline and no marks of the agents around them.
    */
   bare?: boolean;
 }) {
@@ -106,8 +106,8 @@ export function AppHero({
     <section
       aria-label={`The ${PROGRAM_NAME} app`}
       className={cn(
-        "grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_auto]",
-        !bare && "rounded-2xl border bg-card p-6 shadow-xs md:p-10",
+        !bare &&
+          "grid items-start gap-8 rounded-2xl border bg-card p-6 shadow-xs md:p-10 lg:grid-cols-[minmax(0,1fr)_auto]",
       )}
     >
       <div className="min-w-0">
@@ -123,11 +123,13 @@ export function AppHero({
           />
         ) : (
           <>
-            <HeadlineSlot headline={headline}>
-              <h2 className={HEADLINE}>{problem ?? headline}</h2>
-            </HeadlineSlot>
+            {!bare && (
+              <HeadlineSlot headline={headline}>
+                <h2 className={HEADLINE}>{problem ?? headline}</h2>
+              </HeadlineSlot>
+            )}
             {file && manifest ? (
-              <div className="mt-6">
+              <div className={cn(!bare && "mt-6")}>
                 {/* One row in every mode: the download, the sign-in or
                     the command's system, then the switch. The first three
                     share one box, which each fills, so the switch stays
@@ -199,7 +201,7 @@ export function AppHero({
             ) : (
               <InlineNotice
                 variant="info"
-                className="mt-6 max-w-2xl"
+                className={cn("max-w-2xl", !bare && "mt-6")}
                 action={
                   overview.canManage ? (
                     <Button asChild size="xs" variant="outline">
@@ -223,7 +225,7 @@ export function AppHero({
           </>
         )}
       </div>
-      {apps.length > 0 && <AppMarks apps={apps} />}
+      {apps.length > 0 && !bare && <AppMarks apps={apps} />}
     </section>
   );
 }

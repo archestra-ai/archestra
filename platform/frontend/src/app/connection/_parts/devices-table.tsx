@@ -45,9 +45,9 @@ import type { ApprovedComputer } from "./sign-in-approval";
  *   the devices load, so nothing under it moves when they arrive.
  * - `connecting`: the computer whose sign-in the person just approved. It
  *   has a row at once, before its app has signed in.
- * - `newDevice`: the way to one more device. The table then always ends
- *   with the row "Connect new device", also with no device to list, and
- *   the row opens to show this.
+ * - `newDevice`: the way to one more device (the actions of the app). The
+ *   table then always ends with the row "Connect new device", also with no
+ *   device to list, and the row opens to show this under its label.
  */
 export function DevicesTable({
   reserve = false,
@@ -199,7 +199,8 @@ function NewDeviceRow({ children }: { children: React.ReactNode }) {
             )}
           />
         </UnstyledButton>
-        {open && <div className="border-t p-6 md:p-10">{children}</div>}
+        {/* Under the label, at its left edge. */}
+        {open && <div className="pt-1 pr-6 pb-5 pl-[4.75rem]">{children}</div>}
       </TableCell>
     </TableRow>
   );

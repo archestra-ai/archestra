@@ -1070,35 +1070,33 @@ mod tests {
                 "  5 Connect all [enabled=false]",
                 "  6  [type=separator]",
                 "  7 Claude Code · Connecting [icon-data=claude-code]",
-                "  8 Approval in the browser · Working [enabled=false]",
-                "  9 Check that the page shows the code ABCD-1234. [enabled=false]",
-                "  10 Cancel []",
-                "  11 Codex · Not connected [icon-data=codex]",
-                "  12  [type=separator]",
-                "  13 Local MCPs [children-display=submenu]",
-                "    14 Stopped [enabled=false]",
-                "    15 Start []",
-                "  16  [type=separator]",
+                "  8 Cancel []",
+                "  9 Codex · Not connected [icon-data=codex]",
+                "  10  [type=separator]",
+                "  11 Local MCPs [children-display=submenu]",
+                "    12 Stopped [enabled=false]",
+                "    13 Start []",
+                "  14  [type=separator]",
                 concat!(
-                    "  17 Version ",
+                    "  15 Version ",
                     env!("CARGO_PKG_VERSION"),
                     " [enabled=false]"
                 ),
-                "  18 Quit []",
+                "  16 Quit []",
             ]
         );
         // While a run is in work, the hosts do nothing, nor do the notes
         // and the line of the app that the run works on; the hosts window
         // opens all the same, and a click on another app opens it.
-        for id in [1, 2, 5, 7, 8, 9, 14] {
+        for id in [1, 2, 5, 7, 12] {
             assert_eq!(tree.find(id).and_then(|node| node.action.clone()), None);
         }
         assert_eq!(
-            tree.find(10).and_then(|node| node.action.clone()),
+            tree.find(8).and_then(|node| node.action.clone()),
             Some(Action::Cancel { app: "claude-code" })
         );
         assert_eq!(
-            tree.find(11).and_then(|node| node.action.clone()),
+            tree.find(9).and_then(|node| node.action.clone()),
             Some(Action::Open { app: "codex" })
         );
         assert_eq!(
@@ -1166,7 +1164,7 @@ mod tests {
     fn the_line_of_an_app_has_its_logo_in_every_state() {
         let mut ids = Ids::default();
         let before = layout(&model::menu(&state()), &mut ids);
-        let codex = before.find(11).expect("the line of Codex");
+        let codex = before.find(9).expect("the line of Codex");
         assert_eq!(codex.icon, Some(Icon::app("codex")));
         let png = menu_icon(Icon::app("codex")).expect("a logo");
         assert!(
@@ -1182,7 +1180,7 @@ mod tests {
         let after = layout(&model::menu(&changed), &mut ids);
         let Changes { changed, lost, .. } = changes(&before, &after);
         assert_eq!(
-            after.find(11).expect("the same line").icon,
+            after.find(9).expect("the same line").icon,
             Some(Icon::app("codex"))
         );
         assert!(
@@ -1444,12 +1442,12 @@ mod tests {
         let mut ids = Ids::default();
         let before = layout(&model::menu(&state()), &mut ids);
         let start_bridge = before
-            .find(15)
+            .find(13)
             .expect("the item")
             .action
             .clone()
             .expect("an action");
-        let quit = 18;
+        let quit = 16;
 
         let mut changed = state();
         changed.apps.remove(0);
@@ -1464,7 +1462,7 @@ mod tests {
             }
             walk(&after, action).map(|node| node.id)
         };
-        assert_eq!(find(&start_bridge), Some(15));
+        assert_eq!(find(&start_bridge), Some(13));
         assert_eq!(find(&Action::Quit), Some(quit));
         // The line of Claude Code is gone, and its id is no other item.
         assert!(after.find(7).is_none());
@@ -1521,7 +1519,7 @@ mod tests {
             .filter(|node| node.submenu)
             .map(|node| node.id)
             .collect();
-        assert_eq!(submenus, [13]);
+        assert_eq!(submenus, [11]);
         assert_eq!(unread_submenus(&tree, 1), submenus);
         assert_eq!(unread_submenus(&tree, -1), Vec::<i32>::new());
         assert_eq!(unread_submenus(&tree, 0), Vec::<i32>::new());

@@ -1085,73 +1085,49 @@ fn any_in_work(apps: &[AppLine]) -> bool {
 }
 
 /// The lines of the clients: one for each client that the program
-/// connects here. A client that the program cannot connect to
-/// the current deployment has no line: one that the deployment does not
-/// offer, and one that it sets up on its Connect page only.
-///
-/// Under a client with a run in work, its steps follow as notes: the step
-/// that waits for the person, with the code to compare and the address when
-/// the browser did not open. The tray icon shows no notification, so the
-/// menu is the one place that has them.
+/// connects here, its sign saying its state, and under it only what a
+/// click does: the Cancel of its run, or its sign-in. A client
+/// that the program cannot connect to the current deployment has no line:
+/// one that the deployment does not offer, and one that it sets up on its
+/// Connect page only.
 fn clients_entries(state: &State) -> Vec<Entry> {
-    let notes = |steps: &[Step]| -> Vec<Entry> {
-        steps
-            .iter()
-            .flat_map(|step| {
-                let mut lines = vec![Entry::Note(if step.state.is_empty() {
-                    step.label.clone()
-                } else {
-                    format!("{} · {}", step.label, step.state)
-                })];
-                lines.extend(step.note.clone().map(Entry::Note));
-                lines
-            })
-            .collect()
-    };
     let mut entries = Vec::new();
-    // The steps of a client that has no line (one not on this computer)
-    // still show, at the end: a run of all clients that failed may be on it.
-    let mut alone = Vec::new();
     for app in &state.apps {
-        match app_line(app, state.signs) {
-            Some(line) => {
-                entries.push(line);
-                entries.extend(notes(&app.run));
-                // The run that works on the client stops with Cancel under
-                // it: a sign-in that waits for a browser the person closed,
-                // a connect, a disconnect, or a run of all clients.
-                if app.cancellable
-                    && matches!(
-                        app.status,
-                        AppStatus::Connecting | AppStatus::Disconnecting | AppStatus::SigningIn
-                    )
-                {
-                    entries.push(item(
-                        "Cancel".to_owned(),
-                        Action::Cancel { app: app.id },
-                        Mark::None,
-                    ));
-                }
-                // A connected client that waits for its sign-in has the line
-                // that the texts of the tray point to.
-                if app.status == AppStatus::Connected
-                    && app.setup.as_ref().is_some_and(|setup| setup.sign_in_needed)
-                    && !in_work(state)
-                {
-                    entries.push(item(
-                        SIGN_IN_ITEM.to_owned(),
-                        Action::SignIn { app: app.id },
-                        Mark::None,
-                    ));
-                }
-            }
-            None => alone.extend(notes(&app.run)),
+        let Some(line) = app_line(app, state.signs) else {
+            continue;
+        };
+        entries.push(line);
+        // The run that works on the client stops with Cancel under it: a
+        // sign-in that waits for a browser the person closed, a connect, a
+        // disconnect, or a run of all clients.
+        if app.cancellable
+            && matches!(
+                app.status,
+                AppStatus::Connecting | AppStatus::Disconnecting | AppStatus::SigningIn
+            )
+        {
+            entries.push(item(
+                "Cancel".to_owned(),
+                Action::Cancel { app: app.id },
+                Mark::None,
+            ));
+        }
+        // A connected client that waits for its sign-in has the line that
+        // the texts of the tray point to.
+        if app.status == AppStatus::Connected
+            && app.setup.as_ref().is_some_and(|setup| setup.sign_in_needed)
+            && !in_work(state)
+        {
+            entries.push(item(
+                SIGN_IN_ITEM.to_owned(),
+                Action::SignIn { app: app.id },
+                Mark::None,
+            ));
         }
     }
     if entries.is_empty() {
-        entries.push(Entry::Note(NO_CLIENTS.to_owned()));
+        return vec![Entry::Note(NO_CLIENTS.to_owned())];
     }
-    entries.extend(alone);
     // A run of all clients that works on none of them yet (it waits for the
     // approval in the browser) has its Cancel after them.
     if state.shared_cancel {
@@ -3093,33 +3069,8 @@ mod tests {
                 // Each client is one line: its sign says its state.
                 "[claude-code Needs] Claude Code -> Open { app: \"claude-code\" }",
                 "[codex Working] Codex",
-                // A run in work shows its steps under the client, with the
-                // code to compare: no notification carries it.
-                "Approval in the browser · Waiting for you",
-                "Check that the page shows the code ABCD-1234.",
                 "Cancel -> Cancel { app: \"codex\" }",
                 "[cursor Off] Cursor",
-            ]
-        );
-
-        // No client to list: a run of all clients that failed still says
-        // why, under the line that says so.
-        let alone = signed(State {
-            apps: vec![AppLine {
-                run: vec![Step {
-                    note: Some("Install a supported app first.".to_owned()),
-                    ..Step::of("No client was connected", "", Sign::Failed)
-                }],
-                ..app("cursor", "Cursor", AppStatus::NotInstalled)
-            }],
-            ..state()
-        });
-        assert_eq!(
-            clients(&alone),
-            [
-                NO_CLIENTS,
-                "No client was connected",
-                "Install a supported app first.",
             ]
         );
 

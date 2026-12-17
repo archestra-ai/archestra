@@ -2313,8 +2313,6 @@ fn remove(name: &str, seams: &Seams<'_>) {
     }
 }
 
-/// Opens `address` in the browser, and says the address when it did not
-/// open.
 /// A click on the line of a client: a terminal window that runs the
 /// client's command, in the home folder of the person. Nothing is asked
 /// first, and a client that is not connected opens as it is.
@@ -2337,6 +2335,8 @@ fn open_client(id: &str, seams: &Seams<'_>) {
     }
 }
 
+/// Opens `address` in the browser, and says the address when it did not
+/// open.
 fn open_page(address: &str, seams: &Seams<'_>) {
     if !seams.desktop.open(address) {
         seams.desktop.notify(Notice::warning(format!(

@@ -385,6 +385,30 @@ class ConnectionSetupModel {
     return rows as ConnectionSetup[];
   }
 
+  /**
+   * Every setup of one user that a CLI grant owns, in one organization,
+   * newest first: revoked ones too, which still say which computer their
+   * grant signed in on.
+   */
+  static async listOfGrantsForUser(params: {
+    organizationId: string;
+    userId: string;
+  }): Promise<ConnectionSetup[]> {
+    const table = schema.connectionSetupsTable;
+    const rows = await db
+      .select()
+      .from(table)
+      .where(
+        and(
+          eq(table.organizationId, params.organizationId),
+          eq(table.userId, params.userId),
+          isNotNull(table.oauthGrantId),
+        ),
+      )
+      .orderBy(desc(table.createdAt));
+    return rows as ConnectionSetup[];
+  }
+
   /** Mark one setup revoked, keeping its original revocation time if present. */
   static async revokeById(params: {
     id: string;

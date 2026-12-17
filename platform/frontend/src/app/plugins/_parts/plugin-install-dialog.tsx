@@ -3,10 +3,8 @@
 import { RotateCcw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ConnectStep } from "@/components/connect-rail";
-import Link from "@/components/link";
 import { StandardDialog } from "@/components/standard-dialog";
 import { TerminalCard } from "@/components/terminal-surface";
-import { Button } from "@/components/ui/button";
 import {
   Select,
   SelectContent,
@@ -69,8 +67,8 @@ export function PluginInstallDialog({
   const compatibility = resolvePluginInstallSelection(plugins);
   const clientType = compatibility.clientType ?? "claude-code";
   // A Claude Desktop setup writes its whole profile (gateway, tools, and
-  // plugins together), so a plugin-only setup would drop the rest. Desktop
-  // plugins install through Connect instead.
+  // plugins together), so a plugin-only setup would drop the rest. Nothing
+  // sets Claude Desktop up yet: the dialog says so.
   const installsThroughConnect = clientType === "claude-desktop";
   const pluginIdsKey = plugins.map((plugin) => plugin.id).join(",");
   const pluginIds = useMemo(
@@ -276,21 +274,14 @@ export function PluginInstallDialog({
           <ConnectStep
             variant="wizard"
             number={2}
-            title="Set up Claude Desktop from Connect"
+            title="Claude Desktop gets its plugins with its setup"
             last
           >
-            <div className="flex flex-col items-start gap-3 text-sm text-muted-foreground">
-              <p className="max-w-2xl">
-                Desktop’s setup installs its approved plugins together with its
-                gateway and tools. Run it from Connect, or run it again there to
-                pick up new plugins.
-              </p>
-              <Button asChild size="sm">
-                <Link href="/connection?clientId=claude-desktop">
-                  Open Connect
-                </Link>
-              </Button>
-            </div>
+            <p className="max-w-2xl text-sm text-muted-foreground">
+              Desktop’s setup installs its approved plugins together with its
+              gateway and tools, so a setup of plugins alone would drop the
+              rest. That setup is not available yet.
+            </p>
           </ConnectStep>
         ) : (
           <ConnectStep

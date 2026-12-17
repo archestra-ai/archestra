@@ -20,7 +20,6 @@ import type { Transaction } from "@/database";
 import logger from "@/logging";
 import ConnectionSetupModel from "@/models/connection-setup";
 import type { SetupScriptContext } from "@/services/agent-connection-setup";
-import { CLIENT_CONNECTION_INSTALLER } from "@/services/agent-connection-setup/bootstrap/client-connection-installer";
 import {
   CONNECT_PLAN_BUILDERS,
   type ConnectPlanBuilder,
@@ -33,7 +32,6 @@ import {
 } from "@/services/archestra-cli-grant";
 import { connectDeploymentId } from "@/services/archestra-cli/connect-manifest";
 import { clientConnectionService } from "@/services/client-connection";
-import { clientConnectionRunService } from "@/services/client-connection-run";
 import { mintRevokeToken, sha256Hex } from "@/services/connect-tickets";
 import {
   recordConnectionSetupResult,
@@ -50,7 +48,6 @@ import {
   BoundConnectClientSchema,
   ClientConnectionReviewSchema,
 } from "@/types/client-connection";
-import { ConnectRunIdSchema } from "@/types/client-connection-run";
 import {
   type ConnectionSetup,
   ConnectionSetupClientIdSchema,
@@ -65,23 +62,6 @@ import {
 import { getPublicRequestOrigin } from "../request-origin";
 
 const routes: FastifyPluginAsyncZod = async (app) => {
-  app.get(
-    "/api/client-connections/installer",
-    {
-      schema: {
-        operationId: RouteId.GetClientConnectionInstaller,
-        tags: ["Connection Setups"],
-        description:
-          "Public, credential-free Node.js client connection installer.",
-      },
-    },
-    async (_request, reply) =>
-      reply
-        .header("Cache-Control", "no-store")
-        .type("text/javascript")
-        .send(CLIENT_CONNECTION_INSTALLER),
-  );
-
   app.post(
     "/api/client-connections",
     {
@@ -116,12 +96,6 @@ const routes: FastifyPluginAsyncZod = async (app) => {
             verificationPath: z.string(),
             expiresAt: z.string(),
             interval: z.number(),
-            /**
-             * The approval starts from the choices of the Connect page run
-             * that the request names: the program applies the approved
-             * plan whole, with the parts it had turned off.
-             */
-            fromPage: z.boolean().optional(),
           }),
         ),
       },
@@ -135,7 +109,6 @@ const routes: FastifyPluginAsyncZod = async (app) => {
             clientIds: request.body.clients.map(({ clientId }) => clientId),
             platform: request.body.platform,
             programVersion: request.body.programVersion ?? null,
-            namesRun: request.body.run !== undefined,
           },
           "connect: archestra started a request",
         );
@@ -324,11 +297,6 @@ const routes: FastifyPluginAsyncZod = async (app) => {
         },
         "connect: archestra redeemed a plan",
       );
-      // The Connect page shows the sign-in that ends this connect, if any.
-      await clientConnectionRunService.recordPlan({
-        setupId: plan.setupId,
-        signIn: plan.ending.signIn ? { howTo: plan.ending.signIn.howTo } : null,
-      });
       return reply.header("Cache-Control", "no-store").send({ plan });
     },
   );
@@ -344,8 +312,6 @@ const routes: FastifyPluginAsyncZod = async (app) => {
         body: z.object({
           token: RevokeTokenSchema,
           setupId: z.string().uuid().optional(),
-          /** The Connect page's run this connect answers, if one started it. */
-          run: ConnectRunIdSchema.optional(),
           programVersion: ProgramVersionSchema.optional(),
           /** The app's version, as the program found it. */
           appVersion: AppVersionSchema.optional(),
@@ -353,11 +319,6 @@ const routes: FastifyPluginAsyncZod = async (app) => {
         response: constructResponseSchema(
           z.object({
             plan: ConnectPlanSchema,
-            /**
-             * The plan follows a Connect page run that chose the parts: the
-             * program applies it whole, with the parts it had turned off.
-             */
-            fromPage: z.boolean(),
           }),
         ),
       },
@@ -391,22 +352,6 @@ const routes: FastifyPluginAsyncZod = async (app) => {
           409,
           `archestra cannot set up ${INSTALLER_CLIENT_LABELS[held.clientId]} from the terminal yet.`,
         );
-      }
-      // A click on the Connect page is its own account's: a setup that
-      // another account approved does not answer it.
-      const run = request.body.run
-        ? await clientConnectionRunService.forRefresh({
-            run: request.body.run,
-            setup: held,
-          })
-        : null;
-      if (run === "anotherAccount") {
-        throw new ApiError(410, SETUP_OF_ANOTHER_ACCOUNT);
-      }
-      // The page asked for other parts than the setup gives: the click gets
-      // its own approval, which starts from the page's choices.
-      if (run === "otherChoices") {
-        throw new ApiError(410, SETUP_OF_OTHER_CHOICES);
       }
       const baseUrl = getPublicRequestOrigin(request);
       const deploymentId = await connectDeploymentId();
@@ -453,22 +398,10 @@ const routes: FastifyPluginAsyncZod = async (app) => {
           clientId: plan.clientId,
           setupId: plan.setupId,
           programVersion: request.body.programVersion ?? null,
-          namesRun: request.body.run !== undefined,
         },
         "connect: archestra got the fresh plan of a setup",
       );
-      if (run) {
-        await clientConnectionRunService.recordRefresh({
-          runHash: run.follows,
-          setupId: plan.setupId,
-          signIn: plan.ending.signIn
-            ? { howTo: plan.ending.signIn.howTo }
-            : null,
-        });
-      }
-      return reply
-        .header("Cache-Control", "no-store")
-        .send({ plan, fromPage: run?.fromPage ?? false });
+      return reply.header("Cache-Control", "no-store").send({ plan });
     },
   );
 
@@ -479,14 +412,12 @@ const routes: FastifyPluginAsyncZod = async (app) => {
         operationId: RouteId.PrepareClientConnectionSetups,
         tags: ["Connection Setups"],
         description:
-          "Builds the setup of each app of a signed-in `archestra` on the server, with no approval: from the Connect page's choices of the run it names, else from the app's earlier setup on that computer, else from the Connect page's defaults. Each setup belongs to the CLI grant of the connect token; the program then gets its plan from `POST /api/client-connections/refresh`.",
+          "Builds the setup of each app of a signed-in `archestra` on the server, with no approval: from the app's earlier setup on that computer, else from the Connect page's defaults. Each setup belongs to the CLI grant of the connect token; the program then gets its plan from `POST /api/client-connections/refresh`.",
         body: z.object({
           token: RevokeTokenSchema,
           clients: BatchClientConnectionStartSchema.shape.clients,
           platform: ConnectionSetupPlatformSchema,
           deviceName: z.string().trim().min(1).max(64).optional(),
-          /** The Connect page's run this connect answers, if one started it. */
-          run: ConnectRunIdSchema.optional(),
           programVersion: ProgramVersionSchema.optional(),
         }),
         response: constructResponseSchema(
@@ -516,7 +447,6 @@ const routes: FastifyPluginAsyncZod = async (app) => {
         clients: body.clients,
         platform: body.platform,
         deviceName: body.deviceName ?? null,
-        run: body.run ?? null,
         origin: getPublicRequestOrigin(request),
       });
       return reply.header("Cache-Control", "no-store").send(result);
@@ -580,15 +510,6 @@ const routes: FastifyPluginAsyncZod = async (app) => {
         if (!setup) throw new ApiError(404, UNKNOWN_SETUP_TOKEN);
         await recordConnectionSetupResult({
           setup,
-          outcome,
-          details: { parts, signIn },
-        });
-      }
-      // The Connect page follows the connect when a run named its approval.
-      if (outcome !== "disconnected") {
-        await clientConnectionRunService.recordResult({
-          revokeToken: token,
-          setupId,
           outcome,
           details: { parts, signIn },
         });
@@ -759,10 +680,6 @@ const ProgramVersionSchema = z.string().regex(/^\d+\.\d+\.\d+$/);
 const AppVersionSchema = z.string().regex(/^\d+\.\d+\.\d+$/);
 const UNKNOWN_SETUP_TOKEN = "Unknown setup token";
 const SETUP_REVOKED = "This setup is revoked. Connect the app again.";
-const SETUP_OF_ANOTHER_ACCOUNT =
-  "This setup is of another account. Connect the app again.";
-const SETUP_OF_OTHER_CHOICES =
-  "The Connect page asked for other choices than this setup has. Approve the new setup.";
 
 /**
  * The plan of a setup from its app's builder, with the CLI grant's connect

@@ -4,7 +4,6 @@ import {
   INSTALLER_CLIENT_IDS,
 } from "@archestra/shared/connection-setup";
 import { z } from "zod";
-import { ConnectRunIdSchema } from "./client-connection-run";
 import {
   ConnectionSetupClientIdSchema,
   ConnectionSetupPlatformSchema,
@@ -66,12 +65,6 @@ export const BatchClientConnectionStartSchema = z.strictObject({
     .regex(/^\d+\.\d+\.\d+$/)
     .optional(),
   /**
-   * The connect run the program took from the Connect page's link or
-   * download: the page then follows this approval and its result. Sent only
-   * after the take succeeded, so a deployment of before never sees it.
-   */
-  run: ConnectRunIdSchema.optional(),
-  /**
    * The approval signs the program in (`archestra login`): the page approves
    * the sign-in alone, and the server builds each app's setup from its
    * earlier one or the Connect page's defaults. A program of before never
@@ -105,34 +98,14 @@ export type PreviousConnectionSetup = z.infer<
   typeof PreviousConnectionSetupSchema
 >;
 
-/**
- * What the Connect page's "Choose what to include" asked for, from the
- * connect run that started the request. The approval row starts from it.
- */
-export const ConnectPageChoicesSchema = z.object({
-  /** Parts the page left out. */
-  exclude: z.array(z.enum(CONNECT_SETUP_PARTS)),
-  /** Gateway slug or id picked on the page; null: the default gateway. */
-  gateway: z.string().nullable(),
-  /** Plugin slugs kept on the page; null: every plugin on offer. */
-  plugins: z.array(z.string()).nullable(),
-});
-
-export type ConnectPageChoices = z.infer<typeof ConnectPageChoicesSchema>;
-
 export const ConnectionRequestClientSchema = z.object({
   clientId: ConnectionSetupClientIdSchema,
   mode: ConnectClientModeSchema,
   previous: PreviousConnectionSetupSchema.nullable(),
   /**
-   * The Connect page's choices, when its click started the request for this
-   * app. They win over `previous`: the person just made them.
-   */
-  fromPage: ConnectPageChoicesSchema.nullable(),
-  /**
    * The parts the program asked for, when the person turned a part on in
    * the terminal or the tray icon: the row starts from `previous` with
-   * these parts left out. `fromPage` wins over it.
+   * these parts left out.
    */
   fromProgram: z
     .object({ exclude: z.array(z.enum(CONNECT_SETUP_PARTS)) })

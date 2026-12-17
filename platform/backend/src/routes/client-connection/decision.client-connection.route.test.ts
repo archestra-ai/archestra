@@ -519,10 +519,6 @@ describe("client connection authentication boundary", () => {
     app.addHook("preHandler", new Authnz().handle);
     await app.register(routes);
     try {
-      expect(
-        (await app.inject({ url: "/api/client-connections/installer" }))
-          .statusCode,
-      ).toBe(200);
       const response = await app.inject({
         method: "POST",
         url: "/api/client-connections",

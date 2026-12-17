@@ -104,7 +104,8 @@
 #       frontend` rebuilds it after changes). Default build inside an Agent
 #       Runtime, lazy in the dev VM, dev elsewhere. --e2e always builds.
 #   ARCHESTRA_DEV_LITE_KUBECONFIG
-#       kubeconfig for the MCP orchestrator (default: none, orchestrator disabled)
+#       kubeconfig for the MCP orchestrator (default: none, orchestrator
+#       disabled); kept for later reloads of this stack, never written to .env
 #   ARCHESTRA_DEV_LITE_PUBLIC_FRONTEND_URL, ARCHESTRA_DEV_LITE_PUBLIC_API_URL
 #       browser-facing origins when the stack is reached through a tunnel
 #   ARCHESTRA_DEV_LITE_BANNER
@@ -125,9 +126,16 @@ env_value() {
   local line
   line="$(grep "^$1=" "$ENV_FILE" 2>/dev/null | tail -n 1 || true)"
   line="${line#*=}"
+  # As dotenv reads it: a quoted value up to its closing quote, else the
+  # text before a comment, without the spaces around it.
+  line="${line#"${line%%[![:space:]]*}"}"
   case "$line" in
-    \"*\") line="${line#\"}"; line="${line%\"}" ;;
-    \'*\') line="${line#\'}"; line="${line%\'}" ;;
+    \"*) line="${line#\"}"; line="${line%%\"*}" ;;
+    \'*) line="${line#\'}"; line="${line%%\'*}" ;;
+    *)
+      line="${line%%#*}"
+      line="${line%"${line##*[![:space:]]}"}"
+      ;;
   esac
   printf '%s' "$line"
 }
@@ -284,24 +292,40 @@ database_url() {
 # one of .env with its port replaced (its scheme, host and path stay), else
 # the loopback address.
 internal_api_url() {
-  local url
+  local url scheme rest authority tail host
   url="$(effective_value ARCHESTRA_INTERNAL_API_BASE_URL)"
-  if [[ "$url" =~ ^([a-z]+://)([^/:]+|\[[^]]+\])(:[0-9]+)?(/.*)?$ ]]; then
-    printf '%s%s:%s%s' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "$BACKEND_PORT" "${BASH_REMATCH[4]}"
-  else
-    printf 'http://127.0.0.1:%s' "$BACKEND_PORT"
+  if [[ "$url" =~ ^([A-Za-z][A-Za-z0-9+.-]*://)(.*)$ ]]; then
+    scheme="${BASH_REMATCH[1]}"
+    rest="${BASH_REMATCH[2]}"
+    # The authority ends at the first /, ? or #: the path, the query and
+    # the fragment stay as they are.
+    authority="${rest%%[/?#]*}"
+    tail="${rest#"$authority"}"
+    host="${authority##*@}"
+    if [[ "$host" =~ ^(\[[^]]+\])(:[0-9]*)?$ ]] || [[ "$host" =~ ^([^:]+)(:[0-9]*)?$ ]]; then
+      printf '%s%s:%s%s' "$scheme" "${BASH_REMATCH[1]}" "$BACKEND_PORT" "$tail"
+      return
+    fi
   fi
+  printf 'http://127.0.0.1:%s' "$BACKEND_PORT"
 }
 
-# Writes the kubeconfig of ARCHESTRA_DEV_LITE_KUBECONFIG to .env as an
-# absolute path: the backend runs in backend/, not in platform/.
-remember_kubeconfig() {
-  local given="$ARCHESTRA_DEV_LITE_KUBECONFIG"
-  case "$given" in
-    /*) ;;
-    *) given="$PWD/$given" ;;
-  esac
-  set_env_kv ARCHESTRA_ORCHESTRATOR_KUBECONFIG "$given"
+# The kubeconfig of this lite stack, as an absolute path: the backend runs
+# in backend/, not in platform/. One given now (ARCHESTRA_DEV_LITE_KUBECONFIG,
+# or an exported ARCHESTRA_ORCHESTRATOR_KUBECONFIG) is kept with the stack's
+# state, so a reload and a resume use it too. Empty: none.
+lite_kubeconfig() {
+  local given="${ARCHESTRA_DEV_LITE_KUBECONFIG:-${ARCHESTRA_ORCHESTRATOR_KUBECONFIG:-}}"
+  if [ -n "$given" ]; then
+    case "$given" in
+      /*) ;;
+      *) given="$PWD/$given" ;;
+    esac
+    printf '%s\n' "$given" > "$STATE_DIR/kubeconfig"
+    printf '%s' "$given"
+  elif [ -f "$STATE_DIR/kubeconfig" ]; then
+    cat "$STATE_DIR/kubeconfig"
+  fi
 }
 
 set_env_kv() {
@@ -335,25 +359,8 @@ ensure_env() {
   else
     set_env_kv ARCHESTRA_DATABASE_URL "$(database_url)"
   fi
-  # Without a cluster the MCP server runtime would probe the default
-  # kubeconfig every 30 s and log a warning each time. A kubeconfig path that
-  # does not exist makes it disable itself once at startup, and Tilt puts its
-  # own path in its place when the checkout runs Tilt again. The lite backend
-  # also gets ARCHESTRA_ORCHESTRATOR_ENABLED=false in its own environment
-  # (start_backend): without it the backend waits for that file, as the
-  # quickstart's does for its cluster, and /ready answers 503 until it
-  # appears. The flag stays out of .env, which the checkout's Tilt stack
-  # reads too. In the dev VM the .env is also the worktree's Tilt stack's,
-  # which has a cluster: there the lite backend is told in its own
-  # environment only.
-  if ! on_shared_machine; then
-    if [ -n "${ARCHESTRA_DEV_LITE_KUBECONFIG:-}" ]; then
-      remember_kubeconfig
-    else
-      set_env_kv ARCHESTRA_ORCHESTRATOR_KUBECONFIG "$STATE_DIR/no-kubernetes.kubeconfig"
-    fi
-    set_env_kv ARCHESTRA_ORCHESTRATOR_LOAD_KUBECONFIG_FROM_CURRENT_CLUSTER false
-  fi
+  # The settings of the orchestrator stay out of .env, which the checkout's
+  # Tilt stack reads too: start_backend gives them to the lite backend.
   email="${ARCHESTRA_DEV_AUTO_LOGIN_EMAIL-admin@example.com}"
   if [ -n "$email" ]; then
     set_env_kv ARCHESTRA_AUTH_DEV_AUTO_AUTHENTICATE_EMAIL "$email"
@@ -688,24 +695,18 @@ start_backend() {
     serves=dev
     frontend_env="$frontend_env ARCHESTRA_FRONTEND_DEV_SERVER_URL=http://127.0.0.1:$VITE_PORT"
   fi
-  # The lite stack runs no Kubernetes workloads unless the kubeconfig in
-  # .env is a file. A kubeconfig given on this command (also a reload or a
-  # resume) goes to .env first, as an absolute path: the backend, which runs
-  # in backend/, and `e2e` read that same value. A path that does not exist
-  # would make the backend wait for it. The process environment wins over
-  # .env, which the checkout's Tilt stack shares: the off switch never goes
-  # there.
-  if ! on_shared_machine && [ -n "${ARCHESTRA_DEV_LITE_KUBECONFIG:-}" ]; then
-    remember_kubeconfig
-  fi
-  # The backend reads them as it does: the environment, else .env. A switch
-  # that is off already stays off.
-  if on_shared_machine || [ "$(effective_value ARCHESTRA_ORCHESTRATOR_ENABLED)" = false ] \
-    || [ ! -f "$(effective_value ARCHESTRA_ORCHESTRATOR_KUBECONFIG)" ]; then
+  # Kubernetes runs only with a kubeconfig of this stack that is a file. The
+  # backend gets every setting of the orchestrator in its start command, so
+  # neither .env nor the environment of the tmux server can say another
+  # thing; e2e reads the same decision.
+  local kubeconfig
+  kubeconfig="$(lite_kubeconfig)"
+  if ! on_shared_machine && [ -n "$kubeconfig" ] && [ -f "$kubeconfig" ]; then
+    frontend_env="$frontend_env ARCHESTRA_ORCHESTRATOR_ENABLED=true ARCHESTRA_ORCHESTRATOR_KUBECONFIG=$(printf '%q' "$kubeconfig") ARCHESTRA_ORCHESTRATOR_LOAD_KUBECONFIG_FROM_CURRENT_CLUSTER=false"
+    echo on > "$BACKEND_KUBERNETES_FILE"
+  else
     frontend_env="$frontend_env ARCHESTRA_ORCHESTRATOR_ENABLED=false"
     echo off > "$BACKEND_KUBERNETES_FILE"
-  else
-    echo on > "$BACKEND_KUBERNETES_FILE"
   fi
   if [ "$(frontend_mode)" = lazy ]; then
     frontend_env="$frontend_env ARCHESTRA_FRONTEND_DEV_SERVER_START_COMMAND=$(printf '%q' "bash $(printf '%q' "$SCRIPT_DIR/dev-lite.sh") frontend start")"

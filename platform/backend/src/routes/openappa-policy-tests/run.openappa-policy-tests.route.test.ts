@@ -446,8 +446,12 @@ describe("policy replay runs", () => {
     });
     expect(history.json()[0]).toMatchObject({ id: run.json().id });
   });
-  test("every validation belongs to one environment and is replayed once there: another environment's with its calls made as that environment's servers, the built-in environment's exactly as written", async () => {
+  test("every validation belongs to one environment and is replayed once there: another environment's with its calls made as that environment's servers, the built-in environment's exactly as written", async ({
+    makeMember,
+  }) => {
     const organizationId = ctx.organizationId;
+    // Who edits the policy lists every environment's validations.
+    await makeMember(ctx.user.id, organizationId, { role: "admin" });
     const launch = await EnvironmentModel.create({
       organizationId,
       name: "Launch",

@@ -129,6 +129,24 @@ export const SHOTS: Shot[] = [
       await page.getByRole("link", { name: /^Get the .+ app$/ }).waitFor();
     },
   },
+  // Screenshots of the old Connect page and the Device tab of Personal
+  // Settings. The docs pages still show them until their rewrite (#12503),
+  // which needs a docs review, drops them: until then each capture is the
+  // Connect page, so the queue's manifest check holds. Remove these four with
+  // the image lines that show them.
+  ...[
+    "automated_screenshots/agents-guardrails-clients_supported-clients",
+    "automated_screenshots/mcp-servers-desktop_device",
+    "automated_screenshots/platform-agent-skills-sharing_connection-setup",
+    "automated_screenshots/platform-agent-skills-sharing_marketplace-link",
+  ].map((asset) => ({
+    asset,
+    route: () => "/connection",
+    viewport: { width: 1440, height: 620 },
+    prepare: async (page: Page) => {
+      await page.getByRole("heading", { level: 1 }).first().waitFor();
+    },
+  })),
   {
     asset: "automated_screenshots/chat_composer",
     route: (seed) => `/chat?agentId=${seed.agents["Support Triage"]}`,

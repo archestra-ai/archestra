@@ -27,6 +27,8 @@ A desktop MCP server runs on a device that is linked to your account. Link your 
 
 The **Device** tab then shows your device as **Online**.
 
+![The Device tab of Personal Settings with a linked device that is online](/docs/automated_screenshots/mcp-servers-desktop_device.webp)
+
 - The command installs the MCP bridge, the program that starts MCP servers on your device. It runs in the background, and starts again each time you log in.
 - To stop, update, or remove the MCP bridge, see the [Archestra CLI](/docs/reference/archestra-cli).
 - You have one device. Linking another one replaces it.

@@ -3,6 +3,7 @@ import {
   compareModelsForDisplay,
   MAX_CONFIGURABLE_NUM_CTX,
   MAX_CUSTOM_MODEL_TOKEN_LIMIT,
+  SUPPORTED_EMBEDDING_DIMENSIONS,
 } from "@archestra/shared";
 
 export type ModelsPageModelTypeFilter =
@@ -20,6 +21,31 @@ export type ModelsPagePricingFilter = "all" | "unpriced" | "used";
 /** The generated update-route payload shape — never re-declared by hand. */
 type ConfiguredParametersBody =
   archestraApiTypes.UpdateModelData["body"]["configuredParameters"];
+
+type UpdateModelEmbeddingDimensions = NonNullable<
+  archestraApiTypes.UpdateModelData["body"]["embeddingDimensions"]
+>;
+
+/** The model dialog's embedding-size select value: a supported size, or "" for none. */
+export type EditModelEmbeddingDimensionsValue =
+  | ""
+  | `${UpdateModelEmbeddingDimensions}`;
+
+export function getEmbeddingDimensionsString(
+  value: UpdateModelEmbeddingDimensions,
+): EditModelEmbeddingDimensionsValue {
+  return SUPPORTED_EMBEDDING_DIMENSIONS.includes(value) ? `${value}` : "";
+}
+
+export function getEmbeddingDimensionsValue(
+  value: EditModelEmbeddingDimensionsValue,
+): UpdateModelEmbeddingDimensions | null {
+  return (
+    SUPPORTED_EMBEDDING_DIMENSIONS.find(
+      (dimension) => `${dimension}` === value,
+    ) ?? null
+  );
+}
 
 /**
  * String-typed form fields for the native Ollama configured parameters.

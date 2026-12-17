@@ -1,8 +1,9 @@
 "use client";
 
 // The hero of the Connect page: one action, the app. Before the app signs in
-// it offers the download; after, it says the app is connected and offers the
-// download for another computer.
+// it offers the download, with the CLI's install command a switch away in the
+// same card; after, it says the app is connected and offers the download for
+// another computer.
 
 import {
   CircleCheck,
@@ -15,16 +16,29 @@ import { useEffect, useState } from "react";
 import Link from "@/components/link";
 import { Button } from "@/components/ui/button";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import type { ConnectManifest } from "@/lib/connect-program.query";
+import { installCliCommand } from "@/lib/mcp/mcp-bridge-command";
 import { ClientIcon } from "../client-icon";
 import type { ConnectClient } from "../clients";
-import { PROGRAM_NAME } from "../connect-program.utils";
+import { ScriptBlock, useCopy } from "../connect-page-parts";
+import {
+  CONTEXT_FILE_DOWNLOAD_PATH,
+  connectComputerLink,
+  contextFileName,
+  installAddsContext,
+  offersProgramLinks,
+  PROGRAM_NAME,
+  programTargetOs,
+} from "../connect-program.utils";
+import { detectPlatform } from "../platform.utils";
 import { appDownloadOf, GetAppDialog } from "./get-app-dialog";
 import { PlatformSelect } from "./platform-select";
+import { openProgramLink, TEXT_LINK, WRAPPED_COMMAND } from "./program-link";
 import type { ConnectOverview } from "./use-connect-overview";
 import { useProgramTarget } from "./use-program-target";
 
-/** The agents the hero names and draws: the first few the app connects. */
-const NAMED_APPS = 3;
+/** The agents the hero draws: the first few the app connects. */
 const DRAWN_APPS = 5;
 
 export function AppHero({
@@ -36,17 +50,13 @@ export function AppHero({
 }) {
   const { manifest, appOffered, appSignedIn, apps } = overview;
   const [open, setOpen] = useState(false);
-  // The steps install with the CLI in place of the download.
-  const [terminal, setTerminal] = useState(false);
+  // The card shows the CLI's install command in place of the download.
+  const [cli, setCli] = useState(false);
   const [target, setTarget, processorKnown] = useProgramTarget();
   // The sign-in the reader waited for arrived: the page shows it.
   useEffect(() => {
     if (appSignedIn) setOpen(false);
   }, [appSignedIn]);
-  const openSteps = (withTerminal: boolean) => {
-    setTerminal(withTerminal);
-    setOpen(true);
-  };
 
   const dialog = manifest && appOffered && (
     <GetAppDialog
@@ -59,8 +69,6 @@ export function AppHero({
       processorKnown={processorKnown}
       watching={overview.watching}
       onStarted={overview.watchForApp}
-      terminal={terminal}
-      onTerminalChange={setTerminal}
     />
   );
 
@@ -83,7 +91,7 @@ export function AppHero({
           </p>
         </div>
         {dialog && (
-          <Button variant="outline" size="sm" onClick={() => openSteps(false)}>
+          <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
             <Download />
             Get the app for another computer
           </Button>
@@ -107,31 +115,43 @@ export function AppHero({
           {`Bring the agents on your computer into ${appName}`}
         </h2>
         <p className="mt-4 max-w-2xl text-base leading-relaxed text-foreground/80">
-          {`Install the ${PROGRAM_NAME} app once. It connects ${namesOf(apps)} by itself, and keeps them up to date with your organization's MCP servers, skills and guardrails.`}
+          {`Install the ${PROGRAM_NAME} app. It connects your agents and keeps them up to date with your organization's MCP servers, skills and guardrails.`}
         </p>
-        {file ? (
-          // The download for the system beside it, which opens the steps;
-          // the same steps with the CLI's install in place of the download.
-          <div className="mt-6 flex flex-wrap items-center gap-2">
-            <Button asChild>
-              <a
-                href={file.href}
-                download={file.fileName}
-                onClick={() => {
-                  openSteps(false);
-                  overview.watchForApp();
-                }}
-              >
-                <Download />
-                <span>{`Get the ${PROGRAM_NAME} app`}</span>
-              </a>
-            </Button>
-            <PlatformSelect target={target} onTargetChange={setTarget} />
-            <Button variant="ghost" onClick={() => openSteps(true)}>
-              <SquareTerminal />
-              Install with the CLI
-            </Button>
-          </div>
+        {file && manifest ? (
+          <>
+            {cli ? (
+              <CliInstall
+                manifest={manifest}
+                windows={programTargetOs(target) === "windows"}
+                onCopy={overview.watchForApp}
+                onLeave={() => setCli(false)}
+              />
+            ) : (
+              // The download for the system beside it, which opens the
+              // steps; or the CLI's install command, here in the card.
+              <div className="mt-6 flex flex-wrap items-center gap-2">
+                <Button asChild>
+                  <a
+                    href={file.href}
+                    download={file.fileName}
+                    onClick={() => {
+                      setOpen(true);
+                      overview.watchForApp();
+                    }}
+                  >
+                    <Download />
+                    <span>{`Get the ${PROGRAM_NAME} app`}</span>
+                  </a>
+                </Button>
+                <PlatformSelect target={target} onTargetChange={setTarget} />
+                <Button variant="ghost" onClick={() => setCli(true)}>
+                  <SquareTerminal />
+                  CLI installation
+                </Button>
+              </div>
+            )}
+            <AlreadyHaveApp manifest={manifest} onOpen={overview.watchForApp} />
+          </>
         ) : (
           <InlineNotice
             variant="info"
@@ -163,6 +183,120 @@ export function AppHero({
   );
 }
 
+/**
+ * The CLI's install, in the card where the download was: one command for
+ * macOS and Linux, one for PowerShell on Windows, then the login. It installs
+ * the app and adds this deployment to it. `windows`: the system picked for
+ * the download, the command's first one.
+ */
+function CliInstall({
+  manifest,
+  windows: windowsTarget,
+  onCopy,
+  onLeave,
+}: {
+  manifest: ConnectManifest;
+  windows: boolean;
+  onCopy: () => void;
+  /** Back to the download. */
+  onLeave: () => void;
+}) {
+  const [windows, setWindows] = useState(windowsTarget);
+  const { copied, copy } = useCopy();
+  const command = installCliCommand(
+    window.location.origin,
+    windows,
+    installAddsContext(manifest),
+  );
+  return (
+    <section aria-label="CLI installation" className="mt-6 max-w-3xl">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Tabs
+          value={windows ? "windows" : "posix"}
+          onValueChange={(value) => setWindows(value === "windows")}
+        >
+          <TabsList>
+            <TabsTrigger value="posix">macOS and Linux</TabsTrigger>
+            <TabsTrigger value="windows">Windows</TabsTrigger>
+          </TabsList>
+        </Tabs>
+        <Button variant="ghost" onClick={onLeave}>
+          <Download />
+          Desktop app
+        </Button>
+      </div>
+      <ScriptBlock
+        command={command}
+        copied={copied}
+        disabled={false}
+        className={WRAPPED_COMMAND}
+        onCopy={async () => {
+          if (await copy(command)) onCopy();
+        }}
+        onSelectionCopy={onCopy}
+      />
+      <p className="mt-3 text-sm text-muted-foreground">
+        Then run{" "}
+        <code className="rounded bg-muted px-1 py-0.5 font-mono text-[0.85em] text-foreground">
+          archestra login
+        </code>{" "}
+        in a new terminal.
+      </p>
+    </section>
+  );
+}
+
+/**
+ * For a computer that has the app: the `archestra://` link has it add this
+ * deployment, sign in with one approval in the browser, and connect the
+ * agents it finds. A browser shows nothing at all for a link that no program
+ * takes, so after a click a line says what to do when nothing opened. Where
+ * the served app takes no links, the reader adds the deployment with its
+ * profile.
+ */
+function AlreadyHaveApp({
+  manifest,
+  onOpen,
+}: {
+  manifest: ConnectManifest;
+  onOpen: () => void;
+}) {
+  const [opened, setOpened] = useState(false);
+  const link = connectComputerLink(window.location.origin);
+  return (
+    <p className="mt-4 text-sm text-muted-foreground">
+      <span>Already have the app? </span>
+      {offersProgramLinks({ manifest, platform: detectPlatform() }) ? (
+        <a
+          href={link}
+          className={TEXT_LINK}
+          onClick={(event) => {
+            event.preventDefault();
+            openProgramLink(link);
+            setOpened(true);
+            onOpen();
+          }}
+        >
+          Connect this computer
+        </a>
+      ) : (
+        <a
+          href={CONTEXT_FILE_DOWNLOAD_PATH}
+          download={contextFileName()}
+          className={TEXT_LINK}
+          onClick={onOpen}
+        >
+          Download the profile of this deployment
+        </a>
+      )}
+      <span>.</span>
+      {opened && (
+        <span> Nothing opened? Start the app first, then try again.</span>
+      )}
+    </p>
+  );
+}
+
 /** The marks of the agents the app connects, with a word for the rest. */
 function AppMarks({ apps }: { apps: ConnectClient[] }) {
   return (
@@ -179,18 +313,4 @@ function AppMarks({ apps }: { apps: ConnectClient[] }) {
       </p>
     </div>
   );
-}
-
-/**
- * The agents the app connects, in a sentence: all of them while they are
- * few ("Claude Code and Codex CLI"), else the first ones and a word for the
- * rest ("Claude Code, Cursor, Codex CLI and your other agents").
- */
-function namesOf(apps: ConnectClient[]): string {
-  const labels = apps.map((app) => app.label);
-  if (labels.length === 0) return "your agents";
-  if (labels.length === 1) return labels[0];
-  if (labels.length <= NAMED_APPS)
-    return `${labels.slice(0, -1).join(", ")} and ${labels[labels.length - 1]}`;
-  return `${labels.slice(0, NAMED_APPS).join(", ")} and your other agents`;
 }

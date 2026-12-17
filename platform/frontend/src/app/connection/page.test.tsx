@@ -540,10 +540,19 @@ describe("ConnectPage (no connect request)", () => {
         name: "Bring the agents on your computer into Example Platform",
       }),
     ).toBeVisible();
-    // The agents the app connects, by name.
+    // The agents the app connects, by their marks.
     expect(
-      screen.getByText(/It connects .*Claude Code.* by itself/),
-    ).toBeVisible();
+      within(
+        screen.getByRole("list", { name: "Agents the app connects" }),
+      ).getAllByRole("listitem"),
+    ).toHaveLength(3);
+    // A computer that has the app connects by a link with this address.
+    expect(
+      screen.getByRole("link", { name: "Connect this computer" }),
+    ).toHaveAttribute(
+      "href",
+      `archestra://connect?url=${encodeURIComponent(window.location.origin)}`,
+    );
     const download = screen.getByRole("link", {
       name: "Get the Archestra app",
     });
@@ -607,11 +616,6 @@ describe("ConnectPage (no connect request)", () => {
     expect(within(dialog).getByRole("status")).toHaveTextContent(
       "Waiting for the app to sign in…",
     );
-
-    // A person who prefers a terminal gets the install command and the login.
-    await userEvent.click(within(dialog).getByRole("tab", { name: "CLI" }));
-    expect(within(dialog).getByText(/install\.sh/)).toBeVisible();
-    expect(within(dialog).getByText("archestra login")).toBeVisible();
   });
 
   it("lets the reader pick another system before the download", async () => {
@@ -630,24 +634,34 @@ describe("ConnectPage (no connect request)", () => {
     expect(download).toHaveAttribute("download", "archestra");
   });
 
-  it("opens the CLI install from the page, with no download", async () => {
+  it("switches the card to the CLI's install command, and back", async () => {
     mockApp({ manifest: appManifest() });
     openConnectPage();
 
     await userEvent.click(
-      screen.getByRole("button", { name: "Install with the CLI" }),
+      screen.getByRole("button", { name: "CLI installation" }),
     );
 
-    const dialog = await screen.findByRole("dialog", {
-      name: "Get the Archestra app",
-    });
+    // The command takes the download's place in the card: no dialog.
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(
-      within(dialog).getByRole("heading", { name: "Install with the CLI" }),
-    ).toBeVisible();
-    expect(within(dialog).getByText(/install\.sh/)).toBeVisible();
-    expect(
-      within(dialog).queryByRole("link", { name: "Download" }),
+      screen.queryByRole("link", { name: "Get the Archestra app" }),
     ).not.toBeInTheDocument();
+    const install = screen.getByRole("region", { name: "CLI installation" });
+    expect(within(install).getByText(/install\.sh/)).toBeVisible();
+    expect(within(install).getByText("archestra login")).toBeVisible();
+    // The Windows command is a toggle away.
+    await userEvent.click(
+      within(install).getByRole("tab", { name: "Windows" }),
+    );
+    expect(within(install).getByText(/install\.ps1/)).toBeVisible();
+
+    await userEvent.click(
+      within(install).getByRole("button", { name: "Desktop app" }),
+    );
+    expect(
+      screen.getByRole("link", { name: "Get the Archestra app" }),
+    ).toBeVisible();
   });
 
   it("says the app is connected, and lists the reader's agents with what each has", () => {

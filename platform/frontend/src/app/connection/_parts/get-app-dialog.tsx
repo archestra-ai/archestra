@@ -4,21 +4,18 @@
 // reader's computer: put the app there, then let it sign in. The app then
 // connects the agents it finds, by itself.
 
-import { Download, Loader2, PlugZap, SquareTerminal } from "lucide-react";
+import { Download, Loader2, PlugZap } from "lucide-react";
 import { useRef, useState } from "react";
 import { StandardDialog } from "@/components/standard-dialog";
 import { Button } from "@/components/ui/button";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { ConnectManifest } from "@/lib/connect-program.query";
 import { typeRole } from "@/lib/design/type-scale";
-import { installCliCommand } from "@/lib/mcp/mcp-bridge-command";
 import { cn } from "@/lib/utils/tailwind";
 import { ScriptBlock, useCopy } from "../connect-page-parts";
 import {
   CONTEXT_FILE_DOWNLOAD_PATH,
   connectComputerLink,
   contextFileName,
-  installAddsContext,
   isServedApp,
   offersProgramLinks,
   PROGRAM_FIRST_START_COMMAND,
@@ -29,6 +26,7 @@ import {
 } from "../connect-program.utils";
 import { detectPlatform } from "../platform.utils";
 import { PlatformSelect } from "./platform-select";
+import { openProgramLink, TEXT_LINK, WRAPPED_COMMAND } from "./program-link";
 
 export function GetAppDialog({
   open,
@@ -40,8 +38,6 @@ export function GetAppDialog({
   processorKnown,
   watching,
   onStarted,
-  terminal,
-  onTerminalChange,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -56,11 +52,7 @@ export function GetAppDialog({
   watching: boolean;
   /** The reader took a step here: the page watches for the app. */
   onStarted: () => void;
-  /** The steps install with the CLI instead of the download. */
-  terminal: boolean;
-  onTerminalChange: (terminal: boolean) => void;
 }) {
-  const os = programTargetOs(target);
   return (
     <StandardDialog
       open={open}
@@ -82,55 +74,19 @@ export function GetAppDialog({
         </div>
       }
     >
-      {/* The two ways to put the app on the computer. */}
-      <Tabs
-        value={terminal ? "cli" : "app"}
-        onValueChange={(value) => onTerminalChange(value === "cli")}
-        className="mb-5"
-      >
-        <TabsList>
-          <TabsTrigger value="app">
-            <Download />
-            Desktop app
-          </TabsTrigger>
-          <TabsTrigger value="cli">
-            <SquareTerminal />
-            CLI
-          </TabsTrigger>
-        </TabsList>
-      </Tabs>
       <ol className="space-y-6">
-        <Step
-          number={1}
-          title={terminal ? "Install with the CLI" : "Download and open it"}
-        >
-          {terminal ? (
-            <TerminalInstall
-              addsContext={installAddsContext(manifest)}
-              windows={os === "windows"}
-              onCopy={onStarted}
-            />
-          ) : (
-            <AppDownload
-              appName={appName}
-              manifest={manifest}
-              target={target}
-              onTargetChange={onTargetChange}
-              processorKnown={processorKnown}
-              onDownload={onStarted}
-            />
-          )}
+        <Step number={1} title="Download and open it">
+          <AppDownload
+            appName={appName}
+            manifest={manifest}
+            target={target}
+            onTargetChange={onTargetChange}
+            processorKnown={processorKnown}
+            onDownload={onStarted}
+          />
         </Step>
         <Step number={2} title="Connect this computer">
-          {terminal ? (
-            <p className="text-sm text-muted-foreground">
-              Run <Code>archestra login</Code> in a new terminal. It opens a
-              browser tab where you approve the sign-in. The app then connects
-              the agents on this computer by itself.
-            </p>
-          ) : (
-            <ConnectComputer manifest={manifest} onOpen={onStarted} />
-          )}
+          <ConnectComputer manifest={manifest} onOpen={onStarted} />
         </Step>
       </ol>
     </StandardDialog>
@@ -257,53 +213,6 @@ function FirstStart({ appName }: { appName: string }) {
   );
 }
 
-/**
- * The install for a person who prefers a terminal to the download: one
- * command for macOS and Linux, one for PowerShell on Windows. It installs the
- * app and adds this deployment to it. `windows`: the system picked for the
- * download, the command's first one.
- */
-function TerminalInstall({
-  addsContext,
-  windows: windowsTarget,
-  onCopy,
-}: {
-  addsContext: boolean;
-  windows: boolean;
-  onCopy: () => void;
-}) {
-  const [windows, setWindows] = useState(windowsTarget);
-  const { copied, copy } = useCopy();
-  const command = installCliCommand(
-    window.location.origin,
-    windows,
-    addsContext,
-  );
-  return (
-    <div className="space-y-3">
-      <Tabs
-        value={windows ? "windows" : "posix"}
-        onValueChange={(value) => setWindows(value === "windows")}
-      >
-        <TabsList>
-          <TabsTrigger value="posix">macOS and Linux</TabsTrigger>
-          <TabsTrigger value="windows">Windows</TabsTrigger>
-        </TabsList>
-      </Tabs>
-      <ScriptBlock
-        command={command}
-        copied={copied}
-        disabled={false}
-        className={cn("mt-0", WRAPPED_COMMAND)}
-        onCopy={async () => {
-          if (await copy(command)) onCopy();
-        }}
-        onSelectionCopy={onCopy}
-      />
-    </div>
-  );
-}
-
 // === Step 2 ===
 
 /**
@@ -395,38 +304,6 @@ function Step({
       </div>
     </li>
   );
-}
-
-function Code({ children }: { children: React.ReactNode }) {
-  return (
-    <code className="rounded bg-muted px-1 py-0.5 font-mono text-[0.85em] text-foreground">
-      {children}
-    </code>
-  );
-}
-
-/** A command in the dialog wraps at its width, clear of the Copy button. */
-const WRAPPED_COMMAND =
-  "[&>pre]:whitespace-pre-wrap [&>pre]:[overflow-wrap:anywhere]";
-
-/** A link in a line of muted text. */
-const TEXT_LINK =
-  "rounded-sm underline decoration-muted-foreground/40 underline-offset-4 hover:text-foreground hover:decoration-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
-
-/**
- * Opens an `archestra://` link from a hidden frame, so that the page stays
- * whatever the browser makes of the link: a page that itself goes to a link
- * no program takes can end on the browser's error page. The browser asks to
- * open the app for the frame's link as it does for the page's own, and the
- * click lets the frame start it. The frame goes after a while; a question the
- * browser still shows stays.
- */
-function openProgramLink(link: string) {
-  const frame = document.createElement("iframe");
-  frame.hidden = true;
-  frame.src = link;
-  document.body.append(frame);
-  window.setTimeout(() => frame.remove(), 10_000);
 }
 
 /** Saves a file from this deployment by a hidden link's click. */

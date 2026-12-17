@@ -139,25 +139,12 @@ test("the one action downloads the app for this system and opens the steps", asy
     body: await dialog.screenshot(),
     contentType: "image/png",
   });
-
-  // A person who prefers a terminal gets one command, then the login.
-  await dialog.getByRole("tab", { name: "CLI" }).click();
-  await expect(dialog.locator("pre")).toContainText(
-    "/api/archestra-cli/install.sh",
-  );
-  await expect(dialog).toContainText("archestra login");
-  await expect(dialog.getByRole("link", { name: "Download" })).toHaveCount(0);
-  // The Windows command is a tab away.
-  await dialog.getByRole("tab", { name: "Windows" }).click();
-  await expect(dialog.locator("pre")).toContainText(
-    "/api/archestra-cli/install.ps1",
-  );
 });
 
-test("the page itself picks the system and offers the CLI install", async ({
+test("the card picks the system, switches to the CLI install, and connects a computer that has the app", async ({
   page,
   mswControl,
-}) => {
+}, testInfo) => {
   await mswControl.use({
     method: "get",
     url: "/api/archestra-cli/connect-manifest",
@@ -172,16 +159,32 @@ test("the page itself picks the system and offers the CLI install", async ({
   await expect(get).toHaveAttribute("href", "/api/archestra-cli/linux-arm64");
   await expect(get).toHaveAttribute("download", "archestra");
 
-  // The CLI install opens its steps and downloads nothing.
-  await page.getByRole("button", { name: "Install with the CLI" }).click();
-  const dialog = page.getByRole("dialog", { name: GET_THE_APP });
+  // A computer that has the app connects by a link with this address.
   await expect(
-    dialog.getByRole("heading", { name: "Install with the CLI" }),
-  ).toBeVisible();
-  await expect(dialog.locator("pre")).toContainText(
+    page.getByRole("link", { name: "Connect this computer" }),
+  ).toHaveAttribute("href", CONNECT_LINK);
+
+  // The CLI's install takes the download's place in the card: no dialog.
+  await page.getByRole("button", { name: "CLI installation" }).click();
+  const install = page.getByRole("region", { name: "CLI installation" });
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(get).toHaveCount(0);
+  await expect(install.locator("pre")).toContainText(
     "/api/archestra-cli/install.sh",
   );
-  await expect(dialog).toContainText("archestra login");
+  await expect(install).toContainText("archestra login");
+  await testInfo.attach("cli-installation", {
+    body: await page.screenshot({ fullPage: true }),
+    contentType: "image/png",
+  });
+  await install.getByRole("tab", { name: "Windows" }).click();
+  await expect(install.locator("pre")).toContainText(
+    "/api/archestra-cli/install.ps1",
+  );
+
+  // And back to the download.
+  await install.getByRole("button", { name: "Desktop app" }).click();
+  await expect(get).toBeVisible();
 });
 
 test("the page shows the app as connected once it signs in, without a reload", async ({

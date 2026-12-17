@@ -1,5 +1,45 @@
 # Changelog
 
+## [1.4.51](https://github.com/archestra-ai/archestra/compare/platform-v1.4.50...platform-v1.4.51) (2026-12-17)
+
+
+### Bug Fixes
+
+* **agent-runtime:** keep the run output tail in time proportional to each chu (backport release/1.4) ([#12358](https://github.com/archestra-ai/archestra/issues/12358)) ([8bed173](https://github.com/archestra-ai/archestra/commit/8bed173f0b2e0e8a049994348a6506a84515a52a))
+* **agent-runtime:** stream run output reliably and render the run terminal cleanly ([#12344](https://github.com/archestra-ai/archestra/issues/12344)) ([ae61d77](https://github.com/archestra-ai/archestra/commit/ae61d770532ae8f177f565259f00f3c3b774c768))
+* **agents:** align laptop handoff icon to top (backport release/1.4) ([#12337](https://github.com/archestra-ai/archestra/issues/12337)) ([e36cb91](https://github.com/archestra-ai/archestra/commit/e36cb910074eb9dbef70624813352ff40d2db20c))
+* **agents:** keep headless runs alive when a tool call throws (backport release/1.4) ([#12349](https://github.com/archestra-ai/archestra/issues/12349)) ([0940c09](https://github.com/archestra-ai/archestra/commit/0940c098b1f3f177d6af66a106c4e90cd359424b))
+* **agents:** keep subagent and headless runs alive on invalid tool arguments (backport release/1.4) ([#12322](https://github.com/archestra-ai/archestra/issues/12322)) ([9537747](https://github.com/archestra-ai/archestra/commit/9537747e0806e4e7f5826394b66f9c2ea0ae63a3))
+* **chat:** keep chat search from scanning every user's messages (backport release/1.4) ([#12277](https://github.com/archestra-ai/archestra/issues/12277)) ([2b3d8d5](https://github.com/archestra-ai/archestra/commit/2b3d8d5677de949bdf06d5629bf0baa1955b989d))
+* **chat:** keep the conversation alive on invalid tool arguments (backport release/1.4) ([#12235](https://github.com/archestra-ai/archestra/issues/12235)) ([d57ad0d](https://github.com/archestra-ai/archestra/commit/d57ad0de608f017e0c126dd08a50474ab35c97f7))
+* **frontend:** stop filing a proxy's error page as an application error ([#12236](https://github.com/archestra-ai/archestra/issues/12236)) (backport release/1 ([#12243](https://github.com/archestra-ai/archestra/issues/12243)) ([258d9a9](https://github.com/archestra-ai/archestra/commit/258d9a96e3a2f903b79df2f9499fa05665689340))
+* **guardrails:** refuse remedy and inbox tools as a tool error when Guardrail (backport release/1.4) ([#12278](https://github.com/archestra-ai/archestra/issues/12278)) ([c4bfcc8](https://github.com/archestra-ai/archestra/commit/c4bfcc8574ce2fc366e4367569e7e4e8873de3b7))
+* **guardrails:** show a labeler's answer in the Guardrails log instead of [object Object] ([#12289](https://github.com/archestra-ai/archestra/issues/12289)) ([2aaeaa6](https://github.com/archestra-ai/archestra/commit/2aaeaa6aab3e74c2aea705abdbc3d3a30351f425))
+* **knowledge:** use Fireworks embedding models through vLLM-type keys (backport release/1.4) ([#12448](https://github.com/archestra-ai/archestra/issues/12448)) ([59b0ad9](https://github.com/archestra-ai/archestra/commit/59b0ad9b700ca59c342d4546000abc4f1496f413))
+* **limits:** report spend limits in dollars, not tokens, in the 402 error (backport release/1.4) ([#12430](https://github.com/archestra-ai/archestra/issues/12430)) ([e97e0e4](https://github.com/archestra-ai/archestra/commit/e97e0e41ad1bb4241664b4d472ca543b48e509aa))
+* **llm-proxy:** forward session-affinity headers to the upstream provider (backport release/1.4) ([#12433](https://github.com/archestra-ai/archestra/issues/12433)) ([6f44292](https://github.com/archestra-ai/archestra/commit/6f4429217984dd1183d603bf3ca9387e2acda762))
+* **llm-proxy:** keep synced prices and price router requests as the served model (backport release/1 ([#12445](https://github.com/archestra-ai/archestra/issues/12445)) ([9ef37cd](https://github.com/archestra-ai/archestra/commit/9ef37cdb70af4a48c4b0f41982ff2d7cd29fe790))
+* **llm-proxy:** send streamed Bedrock usage as the final OpenAI chunk (backport release/1.4) ([#12458](https://github.com/archestra-ai/archestra/issues/12458)) ([700f120](https://github.com/archestra-ai/archestra/commit/700f120d1058d43bceb392c5b13b50278b8d1471))
+* **mcp-gateway:** count refused Archestra tool calls as errors in metrics (backport release/1.4) ([#12314](https://github.com/archestra-ai/archestra/issues/12314)) ([4eaa5b6](https://github.com/archestra-ai/archestra/commit/4eaa5b6607446e06a7fb68de9907e67132e54a58))
+* **mcp-server:** require the fixed sqlite-libs in the base image (release/1.4) ([#12484](https://github.com/archestra-ai/archestra/issues/12484)) ([ec504a3](https://github.com/archestra-ai/archestra/commit/ec504a329470a54133f055c5be2815bc04b5d720))
+* **mcp:** rank search_tools results by the caller's available connections (backport release/1.4) ([#12370](https://github.com/archestra-ai/archestra/issues/12370)) ([e487e31](https://github.com/archestra-ai/archestra/commit/e487e316717c76c91f91f213b9a612c85b1eec36))
+* **mcp:** serialize OAuth token refreshes across replicas (backport release/1.4) ([#12393](https://github.com/archestra-ai/archestra/issues/12393)) ([bbb6bda](https://github.com/archestra-ai/archestra/commit/bbb6bda51595886d61a77dad6aa2e65ac1ca7050))
+* **mcp:** treat a malformed catalog id in a registry link as a missing item (backport release/1.4) ([#12260](https://github.com/archestra-ai/archestra/issues/12260)) ([61d35f1](https://github.com/archestra-ai/archestra/commit/61d35f18d272fb4670b32607d159b243d769ea29))
+* **observability:** stop reporting a node restart as an application crash (backport release/1.4) ([#12298](https://github.com/archestra-ai/archestra/issues/12298)) ([1fc61b4](https://github.com/archestra-ai/archestra/commit/1fc61b4565215b6dd30070097d90b12b913f9740))
+* **openappa:** backport run_tool exact names and subagent spawn, review and remedy fixes (release/1.4) ([#12195](https://github.com/archestra-ai/archestra/issues/12195)) ([a87ed9a](https://github.com/archestra-ai/archestra/commit/a87ed9a6a8dc28d482b9ab952e4fd9bd91a4539f))
+* **server:** close WebSockets before the HTTP server so shutdown finishes (backport release/1.4) ([#12295](https://github.com/archestra-ai/archestra/issues/12295)) ([28bd0fa](https://github.com/archestra-ai/archestra/commit/28bd0fa2435fecbc37f658337ff628983c6a1b07))
+* **settings:** keep the page still when the settings section list scrolls (backport release/1.4) ([#12336](https://github.com/archestra-ai/archestra/issues/12336)) ([9e18392](https://github.com/archestra-ai/archestra/commit/9e18392ff70e1bcb5e49a92fa10f581d7a585f98))
+* **task-queue:** delete finished task rows past retention ([#12362](https://github.com/archestra-ai/archestra/issues/12362)) (backport release/1.4) ([#12368](https://github.com/archestra-ai/archestra/issues/12368)) ([3742cda](https://github.com/archestra-ai/archestra/commit/3742cdad2ce0a804e4c0e9bdc6c3b6bea3011e71))
+
+
+### Miscellaneous Chores
+
+* **deps:** bump Go to 1.27.5, x/net to 0.64.0 and hardened Debian bases in release images (backpor ([#12424](https://github.com/archestra-ai/archestra/issues/12424)) ([d15b4e0](https://github.com/archestra-ai/archestra/commit/d15b4e00aede5a2ee1861d90e959ec5dc3a32404))
+* **deps:** refresh the OS packages in the release images, and bump shadow and vite ([#12462](https://github.com/archestra-ai/archestra/issues/12462)) ([e7c1d82](https://github.com/archestra-ai/archestra/commit/e7c1d820eb4d1be3db03216345e165f01bb75f23))
+* **dev:** run the commit checks one package at a time on release/1.4 ([#12252](https://github.com/archestra-ai/archestra/issues/12252)) ([4b956c7](https://github.com/archestra-ai/archestra/commit/4b956c7d9e25868339420d5d00117dd5784e29d3))
+* **openappa:** pin the OpenAPPA backport branch with audience, return-floor and replay fixes (release/1.4) ([#12238](https://github.com/archestra-ai/archestra/issues/12238)) ([263b461](https://github.com/archestra-ai/archestra/commit/263b4613276e7d7745db22bed283248a99f28433))
+* update client versions (release/1.4) ([#12267](https://github.com/archestra-ai/archestra/issues/12267)) ([47e6852](https://github.com/archestra-ai/archestra/commit/47e68528119107a3ca92c05c786d6993c4fa044c))
+
 ## [1.4.50](https://github.com/archestra-ai/archestra/compare/platform-v1.4.49...platform-v1.4.50) (2026-12-15)
 
 

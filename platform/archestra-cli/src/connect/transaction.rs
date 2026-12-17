@@ -9,7 +9,7 @@
 
 use std::cell::Cell;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -31,8 +31,11 @@ use super::receipt::{
 };
 use super::steps::{self, StepCx};
 use super::undo::{self, LeftAlone, Mode, Order, Target, Undo, UndoCx, UndoEntry};
-use super::{Options, Stop, StopAt, files};
+use super::{Options, Stop, StopAt, files, running_sessions};
 use crate::layout;
+
+/// The app whose open sessions follow its settings file.
+const CLAUDE_CODE: &str = "claude-code";
 
 /// What a run needs from its caller.
 pub struct Engine<'a> {
@@ -265,6 +268,10 @@ impl<'a> Engine<'a> {
             recovered: None,
         };
         session.recovered = session.recover()?;
+        // What an earlier version left of a setup from before receipts, and
+        // that keeps the app from starting, goes before the run reads the
+        // app's files.
+        super::leftover::sweep_locked(self, &session.app, timings.edit_lock_wait);
         Ok(session)
     }
 }
@@ -681,6 +688,52 @@ impl AppSession<'_, '_> {
         plan: &Plan,
         request: &ConnectRequest,
     ) -> Result<ConnectOutcome, ConnectError> {
+        let sessions = self.sessions_watch();
+        let outcome = self.connect_run(plan, request)?;
+        self.settle_sessions(sessions);
+        Ok(outcome)
+    }
+
+    /// The settings file of Claude Code before a run, for the sessions
+    /// that are open while it changes ([`running_sessions`]). `None`:
+    /// another app.
+    fn sessions_watch(&self) -> Option<running_sessions::Watch> {
+        if self.app.client_id != CLAUDE_CODE {
+            return None;
+        }
+        // The folder the setup was made in, when there is one.
+        let connected = receipt::load(self.home(), &self.app.client_id)
+            .ok()
+            .flatten()
+            .and_then(|receipt| {
+                receipt
+                    .paths
+                    .get(Base::ClaudeConfigDir)
+                    .map(Path::to_path_buf)
+            });
+        let folder = connected.unwrap_or_else(|| self.engine.env.resolve(Base::ClaudeConfigDir));
+        Some(running_sessions::Watch::of(folder.join("settings.json")))
+    }
+
+    /// After a run that did its work: the open sessions leave the LLM proxy
+    /// that the run took out.
+    fn settle_sessions(&self, sessions: Option<running_sessions::Watch>) {
+        if let Some(sessions) = sessions {
+            let left = sessions.settle(self.engine.options.timings.session_leave_wait);
+            if !left.is_empty() {
+                tracing::info!(
+                    variables = ?left,
+                    "the open Claude Code sessions leave the LLM proxy"
+                );
+            }
+        }
+    }
+
+    fn connect_run(
+        &mut self,
+        plan: &Plan,
+        request: &ConnectRequest,
+    ) -> Result<ConnectOutcome, ConnectError> {
         let home = self.home().to_path_buf();
         let id = self.app.client_id.clone();
         if let Some(not_put_back) = self.pending() {
@@ -926,6 +979,17 @@ impl AppSession<'_, '_> {
     }
 
     fn take_out(
+        &mut self,
+        parts: Option<&[Part]>,
+        adopted: Option<Vec<UndoEntry>>,
+    ) -> Result<DisconnectOutcome, DisconnectError> {
+        let sessions = self.sessions_watch();
+        let outcome = self.take_out_run(parts, adopted)?;
+        self.settle_sessions(sessions);
+        Ok(outcome)
+    }
+
+    fn take_out_run(
         &mut self,
         parts: Option<&[Part]>,
         adopted: Option<Vec<UndoEntry>>,

@@ -16,6 +16,13 @@
 //! icon does not start, the setup goes on by itself and says its end in a
 //! dialog. On macOS the downloaded app does the same when it is opened with
 //! no link (`main.rs`).
+//!
+//! The downloaded app of macOS is an installer: opened, it puts its program
+//! in the place of whatever program is installed, and the tray icon starts
+//! from the app of this user in `~/Applications`, again when it ran already
+//! from the program before. A copy of the download that the person dragged
+//! to Applications then goes to the Trash, so that the apps of the computer
+//! list Archestra one time ([`super::System::trash_download`]).
 
 use std::time::{Duration, Instant};
 
@@ -51,6 +58,20 @@ const TRAY_LINK_TICK: Duration = Duration::from_millis(100);
 /// end of the run before it goes.
 pub fn setup(by_double_click: bool, host: &mut Host<'_>) -> Exit {
     let home = host.env.home().to_path_buf();
+    let mut tray_started = false;
+    let exit = set_up_and_go_on(by_double_click, &mut tray_started, host);
+    if tray_started {
+        // Last, after all that reads the download: its record is with its
+        // app, and the program that runs is in it.
+        host.system.trash_download(&home);
+    }
+    exit
+}
+
+/// The setup, and what comes after it: the tray icon, or the connect of
+/// the download's run. `tray_started`: the tray icon started for this run.
+fn set_up_and_go_on(by_double_click: bool, tray_started: &mut bool, host: &mut Host<'_>) -> Exit {
+    let home = host.env.home().to_path_buf();
     let runtime = match runtime() {
         Ok(runtime) => runtime,
         Err(stop) => {
@@ -58,11 +79,12 @@ pub fn setup(by_double_click: bool, host: &mut Host<'_>) -> Exit {
             return keep_window(by_double_click, stop.exit, host);
         }
     };
-    let links_open = match set_up(host, &runtime) {
+    let links_open = match set_up(by_double_click, host, &runtime) {
         Ok(links_open) => links_open,
         Err(exit) => return keep_window(by_double_click, exit, host),
     };
-    if by_double_click && host.system.start_tray(&home, true) {
+    *tray_started = by_double_click && host.system.start_tray(&home, true);
+    if *tray_started {
         // The tray icon takes the link of the download's run as it takes
         // the page's: it asks before it adds an Archestra, in a dialog.
         let run = download::run_of(&host.system.download_record(&home));
@@ -104,8 +126,10 @@ fn keep_window(by_double_click: bool, exit: Exit, host: &mut Host<'_>) -> Exit {
 
 /// The steps of a first connect before the apps, in its order: the
 /// download's Archestra, the program, the links. A second run changes
-/// nothing. `true`: the links open this program.
-fn set_up(host: &mut Host<'_>, runtime: &Runtime) -> Result<bool, Exit> {
+/// nothing, but for the downloaded app of macOS that a person opened
+/// (`by_double_click`), which installs its program over any other one.
+/// `true`: the links open this program.
+fn set_up(by_double_click: bool, host: &mut Host<'_>, runtime: &Runtime) -> Result<bool, Exit> {
     let home = host.env.home().to_path_buf();
     let system = host.system;
     contexts::commands::take_download(
@@ -115,7 +139,7 @@ fn set_up(host: &mut Host<'_>, runtime: &Runtime) -> Result<bool, Exit> {
         host.terminal,
         system.bridge(),
     );
-    match system.install_program(&home) {
+    match system.install_program(&home, by_double_click) {
         Ok(installed) => {
             if let Some(line) = installed.line(host.terminal.is_interactive()) {
                 host.terminal.say(&line);

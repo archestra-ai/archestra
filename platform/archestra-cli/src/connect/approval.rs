@@ -306,7 +306,9 @@ pub async fn prepare(
     if let Some(run) = run {
         body["run"] = json!(run);
     }
-    let answer = remote.post("/api/client-connections/setups", &body).await?;
+    let answer = remote
+        .post_signed_in("/api/client-connections/setups", body)
+        .await?;
     read(remote, answer)
 }
 
@@ -337,9 +339,19 @@ pub async fn refresh(
     if let Some(version) = app_version {
         body["appVersion"] = json!(version);
     }
-    let answer = match remote.post("/api/client-connections/refresh", &body).await {
+    // A setup of the sign-in sends the sign-in's token.
+    let sent = if setup_id.is_some() {
+        remote
+            .post_signed_in("/api/client-connections/refresh", body)
+            .await
+    } else {
+        remote.post("/api/client-connections/refresh", &body).await
+    };
+    let answer = match sent {
         Ok(answer) => answer,
         Err(error) if matches!(error.status(), Some(404 | 410)) => return Ok(Fresh::FirstTime),
+        // The sign-in was ended in Archestra: the approval signs in again.
+        Err(RemoteError::SignedOut { .. }) => return Ok(Fresh::FirstTime),
         Err(error) => return Err(error.into()),
     };
     // A deployment from before the field never follows a page's choices.

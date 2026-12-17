@@ -379,6 +379,45 @@ mod tests {
         assert!(!outdated(Some("a"), Some("a")));
     }
 
+    /// The tray icon that runs is of the program before whenever the bytes
+    /// of the installed program are other ones, whatever the versions: a
+    /// download that a person opened installs itself over a newer version
+    /// and over another build of its own, and the tray icon starts again
+    /// from it. The same bytes leave the tray icon as it is.
+    #[test]
+    fn a_tray_icon_is_outdated_for_other_bytes_whatever_the_versions() {
+        let home = tempfile::tempdir().expect("home");
+        let home = home.path();
+        let installed = layout::program_path(home);
+        fs::create_dir_all(installed.parent().expect("bin")).expect("bin");
+        make_folder(&layout::tray_dir(home)).expect("the folder of the tray icon");
+        let install = |program: &[u8]| fs::write(&installed, program).expect("program");
+        let runs = |program: &[u8]| {
+            fs::write(
+                layout::tray_program_path(home),
+                crate::program::sha256_hex(program),
+            )
+            .expect("the record of the tray icon");
+        };
+
+        install(b"archestra 0.5.0");
+        runs(b"archestra 0.5.0");
+        assert!(!is_outdated(home, &installed));
+        // An older version was installed over the one that runs.
+        install(b"archestra 0.4.1");
+        assert!(is_outdated(home, &installed));
+        // The tray icon started again from it: nothing more to do.
+        runs(b"archestra 0.4.1");
+        assert!(!is_outdated(home, &installed));
+        // Another build of the same version.
+        install(b"archestra 0.4.1, built again");
+        assert!(is_outdated(home, &installed));
+        // A newer version, as every setup before.
+        runs(b"archestra 0.4.1, built again");
+        install(b"archestra 0.6.0");
+        assert!(is_outdated(home, &installed));
+    }
+
     /// On macOS the tray icon runs the copy in its app, which its new
     /// signature changed: the stamp of the app names the program. A build
     /// of a developer is not the installed program.

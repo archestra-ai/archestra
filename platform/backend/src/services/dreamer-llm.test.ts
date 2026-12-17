@@ -180,6 +180,43 @@ describe("dreamerChatTurn", () => {
     expect(rows.every(({ failed }) => failed === false)).toBe(true);
   });
 
+  test.each([
+    {
+      provider: "openrouter" as const,
+      modelName: "anthropic/claude-sonnet-4.5",
+      marked: true,
+    },
+    {
+      provider: "openrouter" as const,
+      modelName: "openai/gpt-5-mini",
+      marked: false,
+    },
+    { provider: "openai" as const, modelName: MODEL, marked: false },
+  ])(
+    "$provider $modelName: cache markers on the system prompt and the newest message: $marked",
+    async ({ provider, modelName, marked }) => {
+      const served = serveAnswers(() => completion({ content: "answer" }));
+      const history: ModelMessage[] = [
+        userMessage(),
+        { role: "assistant", content: "earlier answer" },
+        { role: "user", content: "the newest message" },
+      ];
+
+      await dreamerChatTurn(turnParams(history, { provider, modelName }));
+
+      const [body] = served.bodies;
+      const markers = (message: Record<string, unknown>) =>
+        JSON.stringify(message).includes('"cache_control"');
+      const withMarker = body.messages.map(markers);
+      expect(body.messages[0]).toMatchObject({ role: "system" });
+      expect(withMarker[0]).toBe(marked);
+      expect(withMarker.at(-1)).toBe(marked);
+      if (!marked) expect(JSON.stringify(body)).not.toContain("cache_control");
+      // The caller's history is left without markers.
+      expect(JSON.stringify(history)).not.toContain("cache");
+    },
+  );
+
   test("a retried write of an attempt's row adds no row and calls no provider", async () => {
     const provider = serveAnswers(() =>
       HttpResponse.json({ error: { message: "bad" } }, { status: 400 }),
@@ -242,17 +279,24 @@ function userMessage(): ModelMessage {
   return { role: "user", content: SECRET };
 }
 
-function turnParams(messages: ModelMessage[]) {
+function turnParams(
+  messages: ModelMessage[],
+  route: { provider: "openai" | "openrouter"; modelName: string } = {
+    provider: "openai",
+    modelName: MODEL,
+  },
+) {
   return {
     source: "dreamer:run" as const,
-    provider: "openai" as const,
+    provider: route.provider,
     model: createDirectLLMModel({
-      provider: "openai",
+      provider: route.provider,
       apiKey: "test-key",
-      modelName: MODEL,
+      modelName: route.modelName,
       baseUrl: BASE_URL,
     }),
-    modelName: MODEL,
+    modelName: route.modelName,
+    baseUrl: BASE_URL,
     system: "system",
     maxOutputTokens: undefined,
     abortSignal: new AbortController().signal,

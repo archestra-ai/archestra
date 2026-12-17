@@ -2,7 +2,7 @@
 //! local corpus, then curate each scope with the agent over the host relay.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::num::{NonZeroU64, NonZeroUsize};
+use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -22,6 +22,7 @@ use serde_json::json;
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 
+use crate::artifacts::{Artifacts, slug};
 use crate::host::{Relay, ScopeHost, ScopeLog};
 use crate::llm::{ChatRequest, Llm, Metered, Stage};
 use crate::local::{
@@ -46,6 +47,10 @@ pub struct Config {
     pub jobs: NonZeroUsize,
     pub curator_max_turns: NonZeroUsize,
     pub curator_timeout_secs: NonZeroU64,
+    /// The people a repository change needs, in place of the production floor (at least 2).
+    pub min_people: Option<NonZeroU32>,
+    /// Where each stage's answers are kept as they come.
+    pub artifacts: Artifacts,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -161,7 +166,12 @@ pub async fn run<L: Llm>(config: &Config, llm: Arc<Metered<L>>) -> Result<RunRes
             MinerPlan::Fresh { part, checkpoint } | MinerPlan::Continue { part, checkpoint } => {
                 let prompt = miner_prompt(&piece.session, part, None);
                 counts.miner_prompt_chars += prompt.len();
-                prompts.push((mined.len(), prompt, PromptLabels::of(&piece.session, part)));
+                prompts.push(MinerJob {
+                    index: mined.len(),
+                    piece: piece.session.id.clone(),
+                    prompt,
+                    labels: PromptLabels::of(&piece.session, part),
+                });
                 (PieceOutcome::Failed, checkpoint.hash)
             }
             MinerPlan::TooShort | MinerPlan::UpToDate => {
@@ -346,6 +356,7 @@ pub async fn run<L: Llm>(config: &Config, llm: Arc<Metered<L>>) -> Result<RunRes
         ));
     }
     counts.insights = insights.len();
+    config.artifacts.write("insights.json", &insights);
 
     let live: BTreeMap<PieceKey, LivePiece> = mined
         .iter()
@@ -406,6 +417,7 @@ pub async fn run<L: Llm>(config: &Config, llm: Arc<Metered<L>>) -> Result<RunRes
             },
             weight: weights,
             team_people: u32::try_from(thresholds.team_people).unwrap_or(u32::MAX),
+            local_team_floor: config.min_people,
             batch_budget: scope_briefs
                 .iter()
                 .map(|(_, b, _)| *b)
@@ -448,37 +460,85 @@ fn scope_name(repo: Option<&CanonicalRepo>) -> String {
     repo.map_or_else(|| "personal".to_owned(), |r| format!("repo:{}", r.as_str()))
 }
 
+struct MinerJob {
+    index: usize,
+    piece: String,
+    prompt: String,
+    labels: PromptLabels,
+}
+
+/// One piece's Miner answers as `miner/<index>.json` keeps them.
+#[derive(Serialize)]
+struct MinerArtifact<'a> {
+    piece: &'a str,
+    answers: &'a [String],
+    errors: &'a [String],
+    outcome: &'static str,
+    record: Option<&'a Record>,
+}
+
 async fn mine<L: Llm>(
     llm: &Arc<Metered<L>>,
     config: &Config,
-    prompts: Vec<(usize, String, PromptLabels)>,
+    jobs: Vec<MinerJob>,
 ) -> Vec<(usize, PieceOutcome)> {
     let gate = Arc::new(Semaphore::new(config.jobs.get()));
     let mut tasks = JoinSet::new();
-    for (i, prompt, labels) in prompts {
-        let (llm, gate, model) = (
+    for job in jobs {
+        let (llm, gate, model, artifacts) = (
             Arc::clone(llm),
             Arc::clone(&gate),
             config.models.miner.clone(),
+            config.artifacts.clone(),
         );
         tasks.spawn(async move {
             let _permit = gate
                 .acquire_owned()
                 .await
                 .expect("the gate is never closed");
+            let (mut answers, mut errors) = (Vec::new(), Vec::new());
+            let mut outcome = PieceOutcome::Failed;
             // One retry for an answer without JSON; a transport failure was retried below.
             for _ in 0..2 {
-                let request = ChatRequest::prompt(&model, SYSTEM, prompt.clone());
-                let Ok(reply) = llm.chat(Stage::Miner, request).await else {
-                    break;
+                let request = ChatRequest::prompt(&model, SYSTEM, job.prompt.clone());
+                let reply = match llm.chat(Stage::Miner, request).await {
+                    Ok(reply) => reply,
+                    Err(e) => {
+                        errors.push(e.to_string());
+                        break;
+                    }
                 };
-                match parse_miner_answer(&reply.content, None, NextIds::default(), labels) {
-                    Ok(MinerOutcome::Record(record)) => return (i, PieceOutcome::Record(record)),
-                    Ok(MinerOutcome::Skip(_)) => return (i, PieceOutcome::Private),
-                    Err(_) => continue,
+                answers.push(reply.content);
+                let answer = answers.last().map_or("", String::as_str);
+                match parse_miner_answer(answer, None, NextIds::default(), job.labels) {
+                    Ok(MinerOutcome::Record(record)) => {
+                        outcome = PieceOutcome::Record(record);
+                        break;
+                    }
+                    Ok(MinerOutcome::Skip(_)) => {
+                        outcome = PieceOutcome::Private;
+                        break;
+                    }
+                    Err(e) => errors.push(e.to_string()),
                 }
             }
-            (i, PieceOutcome::Failed)
+            let (name, record) = match &outcome {
+                PieceOutcome::Record(record) => ("record", Some(record)),
+                PieceOutcome::Private => ("private", None),
+                PieceOutcome::Failed => ("failed", None),
+                PieceOutcome::TooShort => ("too_short", None),
+            };
+            artifacts.write(
+                &format!("miner/{:04}.json", job.index),
+                &MinerArtifact {
+                    piece: &job.piece,
+                    answers: &answers,
+                    errors: &errors,
+                    outcome: name,
+                    record,
+                },
+            );
+            (job.index, outcome)
         });
     }
     tasks.join_all().await
@@ -522,23 +582,46 @@ async fn group<L: Llm>(
                 .collect(),
             thresholds: *thresholds,
         };
-        let (llm, model, dropped) = (
+        let (llm, model, dropped, artifacts) = (
             Arc::clone(llm),
             config.models.grouper.clone(),
             Arc::clone(&dropped),
+            config.artifacts.clone(),
         );
+        let file = format!("grouper/{}.json", slug(&lane.id.0));
+        let lane_name = lane.id.0.clone();
         tasks.spawn(async move {
             let mut state = GrouperState::new(input);
+            let mut log = GrouperArtifact {
+                lane: lane_name,
+                calls: Vec::new(),
+                output: None,
+            };
             while let Some(call) = state.next_call() {
                 let mut applied = false;
+                let mut entry = GrouperCallArtifact {
+                    call: call.id.clone(),
+                    answers: Vec::new(),
+                    errors: Vec::new(),
+                    applied: false,
+                };
                 for _ in 0..2 {
                     let request = ChatRequest::prompt(&model, SYSTEM, call.prompt.clone());
-                    let Ok(reply) = llm.chat(Stage::Grouper, request).await else {
-                        break;
+                    let reply = match llm.chat(Stage::Grouper, request).await {
+                        Ok(reply) => reply,
+                        Err(e) => {
+                            entry.errors.push(e.to_string());
+                            break;
+                        }
                     };
-                    if state.apply(&call.id, &reply.content).is_ok() {
-                        applied = true;
-                        break;
+                    let result = state.apply(&call.id, &reply.content);
+                    entry.answers.push(reply.content);
+                    match result {
+                        Ok(()) => {
+                            applied = true;
+                            break;
+                        }
+                        Err(e) => entry.errors.push(e.to_string()),
                     }
                 }
                 if !applied {
@@ -548,8 +631,14 @@ async fn group<L: Llm>(
                         .apply(&call.id, "{}")
                         .expect("an empty answer applies to the waiting call");
                 }
+                entry.applied = applied;
+                log.calls.push(entry);
+                artifacts.write(&file, &log);
             }
-            state.finish().expect("every call was applied")
+            let output = state.finish().expect("every call was applied");
+            log.output = Some(output.clone());
+            artifacts.write(&file, &log);
+            output
         });
     }
     let outputs: Vec<GrouperLaneOutput> = tasks.join_all().await;
@@ -559,6 +648,22 @@ async fn group<L: Llm>(
         .into_iter()
         .filter(|i| matches!(i.key, InsightKey::New { .. }))
         .collect())
+}
+
+/// One lane's Grouper calls as `grouper/<lane>.json` keeps them, rewritten after each call.
+#[derive(Serialize)]
+struct GrouperArtifact {
+    lane: String,
+    calls: Vec<GrouperCallArtifact>,
+    output: Option<GrouperLaneOutput>,
+}
+
+#[derive(Serialize)]
+struct GrouperCallArtifact {
+    call: String,
+    answers: Vec<String>,
+    errors: Vec<String>,
+    applied: bool,
 }
 
 async fn curate<L: Llm>(
@@ -584,23 +689,37 @@ async fn curate<L: Llm>(
         OwnerId(OWNER.to_owned()),
         snapshot.clone(),
     )));
+    let dir = format!("curator/{}", slug(&scope_name(repo)));
+    config.artifacts.write(
+        &format!("{dir}/input.json"),
+        &json!({
+            "scope": scope_name(repo),
+            "corpus_stats": corpus_stats,
+            "budgets": budgets,
+            "insights": insights,
+        }),
+    );
     let finish = |failure: Option<String>, skipped| {
         let log = std::mem::take(&mut host.lock().unwrap_or_else(|p| p.into_inner()).log);
-        ScopeOutcome {
+        let outcome = ScopeOutcome {
             scope: scope_name(repo),
             insights: ids.clone(),
             failure,
             skipped,
             log,
-        }
+        };
+        config
+            .artifacts
+            .write(&format!("{dir}/outcome.json"), &outcome);
+        outcome
     };
 
     // macOS caps socket paths near 104 bytes: a short dir of its own, not under --out.
-    let dir = match tempfile::Builder::new().prefix("dl-").tempdir() {
+    let socket_dir = match tempfile::Builder::new().prefix("dl-").tempdir() {
         Ok(dir) => dir,
         Err(e) => return finish(Some(format!("cannot make the socket dir: {e}")), Vec::new()),
     };
-    let socket = dir.path().join("relay.sock");
+    let socket = socket_dir.path().join("relay.sock");
     let listener = match tokio::net::UnixListener::bind(&socket) {
         Ok(listener) => listener,
         Err(e) => {
@@ -619,6 +738,7 @@ async fn curate<L: Llm>(
         model: config.models.curator.clone(),
         token: token.clone(),
         host: Arc::clone(&host),
+        log: crate::host::TurnLog::new(config.artifacts.clone(), dir.clone()),
     });
     let server = tokio::spawn(relay.serve(listener));
 

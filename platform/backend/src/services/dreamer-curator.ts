@@ -36,6 +36,7 @@ import type {
   DreamerPromptHash,
   DreamerProposalBody,
   DreamerScope,
+  DreamerSkipReason,
 } from "@/types/dreamer";
 import type { CanonicalRepo } from "./dreamer-canonical-repo";
 import {
@@ -45,6 +46,7 @@ import {
 } from "./dreamer-curator-agent";
 import type {
   CuratorHostTools,
+  CuratorOutput,
   CuratorTurnRecord,
   CuratorTurnStore,
   HostToolCall,
@@ -155,6 +157,7 @@ export function curatorPublication(state: CuratorStageState): {
         skill: routed.skill ?? null,
         scope: routed.audience,
         whyNone: null,
+        whyNoneCategory: null,
         insightKeys: insights,
         entries,
       });
@@ -202,7 +205,8 @@ export function curatorPublication(state: CuratorStageState): {
       changeKind: "none",
       skill: null,
       scope: plan.audience,
-      whyNone: why,
+      whyNone: why.detail,
+      whyNoneCategory: why.category,
       insightKeys: [insight.id],
       entries: insight.entries.flatMap((id) => {
         const ref = state.refs[id];
@@ -298,13 +302,6 @@ const SCOPE_CONCURRENCY = 2;
 const WINDOW_DAYS = 90;
 const AGENT_MAX_TURNS = 20;
 const AGENT_TIMEOUT_SECS = 300;
-/**
- * The most of a scope's insights the agent is told, in tokens: its brief
- * goes with every turn. The heaviest insights go first; the rest are left
- * out of this run, each with a lesson that says so.
- */
-const SCOPE_INPUT_TOKENS = 40_000;
-const CHARS_PER_TOKEN = 4;
 /** The largest file a target's base may be; `checkout::MAX_BASE_BYTES` in the core. */
 const MAX_BASE_BYTES = 256 * 1024;
 const PERSONAL_SKILL_ROOT = "~/.claude/skills";
@@ -350,8 +347,6 @@ type ScopeProgress = {
   repo: string | null;
   owner: string | null;
   insights: string[];
-  /** Insights left out of the agent's input for its token budget. */
-  dropped?: string[];
   /** The commit the scope reads, pinned on its first attempt. */
   checkout: { commitSha: string } | null;
   /** The sink's `BatchContext` without the checkout, pinned at planning. */
@@ -366,7 +361,7 @@ type ScopeProgress = {
 };
 
 type ScopeOutcome =
-  | { kind: "done"; skipped: Array<{ insight_id: string; reason: string }> }
+  | { kind: "done"; skipped: CuratorOutput["skipped"] }
   | { kind: "abstained"; reason: string }
   | { kind: "failed"; reason: string };
 
@@ -565,6 +560,7 @@ type PublishedLesson = {
   skill: string | null;
   scope: DreamerScope;
   whyNone: string | null;
+  whyNoneCategory: DreamerSkipReason | null;
   insightKeys: string[];
   entries: Array<{ recordId: string; entryId: string }>;
 };
@@ -818,7 +814,7 @@ async function planScopes(params: {
       repo: scope.repo,
       insights: scope.insights,
     });
-    const { kept, dropped } = withinInputBudget(scope.insights, plans);
+    const kept = scope.insights;
     const citations: Record<DreamerPieceId, LivePiece> = {};
     for (const insight of kept) {
       for (const entry of insight.entries) {
@@ -866,7 +862,6 @@ async function planScopes(params: {
       repo: scope.repo,
       owner: scope.owner,
       insights: kept.map((insight) => insight.id),
-      dropped: dropped.map((insight) => insight.id),
       checkout: null,
       context: {
         org: run.organizationId,
@@ -939,62 +934,6 @@ function briefOf(insight: InsightEvidence, plan: InsightPlan): InsightBrief {
       day: entry.day,
     })),
   };
-}
-
-/**
- * The scope's insights that fit the agent's input, heaviest first. When the
- * heaviest alone does not fit, it goes with its newest evidence that does,
- * keeping each person's newest piece.
- */
-function withinInputBudget(
-  insights: InsightEvidence[],
-  plans: Record<string, InsightPlan>,
-): { kept: InsightEvidence[]; dropped: InsightEvidence[] } {
-  const limit = SCOPE_INPUT_TOKENS * CHARS_PER_TOKEN;
-  const size = (insight: InsightEvidence) =>
-    JSON.stringify(briefOf(insight, plans[insight.id])).length;
-  const kept: InsightEvidence[] = [];
-  const dropped: InsightEvidence[] = [];
-  let used = 0;
-  const heaviest = [...insights].sort(
-    (a, b) =>
-      plans[b.id].weight - plans[a.id].weight || a.id.localeCompare(b.id),
-  );
-  for (const insight of heaviest) {
-    const chars = size(insight);
-    if (used + chars <= limit) {
-      kept.push(insight);
-      used += chars;
-      continue;
-    }
-    if (kept.length > 0) {
-      dropped.push(insight);
-      continue;
-    }
-    const newest = [...insight.entries].sort((a, b) =>
-      b.day.localeCompare(a.day),
-    );
-    let cut = insight;
-    while (size(cut) > limit) {
-      // The oldest evidence goes first, but never a person's last: how many
-      // people it comes from decides where a change of it may go.
-      const at = newest.findLastIndex((entry, k) =>
-        newest.some((other, j) => j !== k && other.person === entry.person),
-      );
-      if (at < 0) break;
-      newest.splice(at, 1);
-      cut = {
-        ...insight,
-        entries: insight.entries.filter((e) => newest.includes(e)),
-        pieces: unique(newest.map(pieceOf)),
-        owners: unique(newest.map((e) => e.person)),
-        days: unique(newest.map((e) => e.day)).sort(),
-      };
-    }
-    kept.push(cut);
-    used += size(cut);
-  }
-  return { kept, dropped };
 }
 
 type CorpusAnswer = {
@@ -1849,22 +1788,28 @@ type CoreResolved = {
 function whyNoChange(
   scope: ScopeProgress,
   insightId: string,
-): string | undefined {
-  if (scope.dropped?.includes(insightId)) {
-    return "Left out of this run: its repository had more evidence than the curator reads at once";
-  }
+): { category: DreamerSkipReason | null; detail: string } | undefined {
   switch (scope.outcome?.kind) {
     case undefined:
       return undefined;
     case "abstained":
-      return `The repository could not be read (${scope.outcome.reason.replaceAll("_", " ")}), so no change was proposed`;
+      return {
+        category: null,
+        detail: `The repository could not be read (${scope.outcome.reason.replaceAll("_", " ")}), so no change was proposed`,
+      };
     case "failed":
-      return `The curator stopped before proposing a change (${scope.outcome.reason.replaceAll("_", " ")})`;
-    case "done":
-      return (
-        scope.outcome.skipped.find((s) => s.insight_id === insightId)?.reason ??
-        "The curator proposed no change for it"
+      return {
+        category: null,
+        detail: `The curator stopped before proposing a change (${scope.outcome.reason.replaceAll("_", " ")})`,
+      };
+    case "done": {
+      const skipped = scope.outcome.skipped.find(
+        (s) => s.insight_id === insightId,
       );
+      return skipped
+        ? { category: skipped.category, detail: skipped.detail }
+        : { category: null, detail: "The curator proposed no change for it" };
+    }
   }
 }
 

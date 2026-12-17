@@ -117,7 +117,7 @@ fn relays_model_turns_and_host_tools_and_prints_skipped() {
             json!({
                 "content": "",
                 "toolCalls": [{"id": "call-3", "name": "finish_curation", "arguments": {
-                    "skipped": [{"insight_id": "i-1", "reason": "already in README"}]
+                    "skipped": [{"insight_id": "i-1", "category": "already_covered", "detail": "already in README"}]
                 }}],
                 "usage": {"inputTokens": 20, "outputTokens": 5}
             }),
@@ -134,7 +134,7 @@ fn relays_model_turns_and_host_tools_and_prints_skipped() {
     let stdout: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(
         stdout,
-        json!({"skipped": [{"insight_id": "i-1", "reason": "already in README"}]})
+        json!({"skipped": [{"insight_id": "i-1", "category": "already_covered", "detail": "already in README"}]})
     );
 
     let [first, host, second] = requests.as_slice() else {
@@ -201,6 +201,58 @@ fn relays_model_turns_and_host_tools_and_prints_skipped() {
     assert_eq!(
         serde_json::from_str::<Value>(resolve["content"].as_str().unwrap()).unwrap(),
         resolved
+    );
+}
+
+#[test]
+fn a_prompt_over_the_threshold_compacts_through_the_relay() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("repo");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(root.join("README.md"), "run tests with make test-db\n").unwrap();
+    git(&root, &["init", "-q"]);
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "-q", "-m", "init"]);
+    let commit = git(&root, &["rev-parse", "HEAD"]);
+    let socket = dir.path().join("relay.sock");
+    let finish = json!({
+        "content": "",
+        "toolCalls": [{"id": "call-2", "name": "finish_curation", "arguments": {"skipped": []}}],
+        "usage": {"inputTokens": 20, "outputTokens": 5}
+    });
+    let relay = serve(
+        UnixListener::bind(&socket).unwrap(),
+        vec![
+            json!({
+                "content": "",
+                "toolCalls": [{"id": "call-1", "name": "read_file", "arguments": {"path": "README.md"}}],
+                "usage": {"inputTokens": 150_000, "outputTokens": 5}
+            }),
+            json!({
+                "content": "<summary>Read README.md: tests run with make test-db.</summary>",
+                "toolCalls": [],
+                "usage": {"inputTokens": 30, "outputTokens": 10}
+            }),
+            finish,
+        ],
+    );
+
+    let output = run_agent(&input(&socket, &root, &commit));
+    let requests = relay.join().unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let [_, summarize, after] = requests.as_slice() else {
+        panic!("expected 3 frames, got {requests:#?}");
+    };
+    // The summary call offers no tools; the turn after it starts from the summary alone.
+    assert_eq!(summarize["tools"], json!([]));
+    let roles = names(after["messages"].as_array().unwrap(), "role");
+    assert!(
+        !roles.contains(&"assistant"),
+        "roles after compaction: {roles:?}"
     );
 }
 

@@ -1,14 +1,15 @@
-//! stdout: the paths of the report and the proposals, one per line, on success. Progress and
+//! stdout: the paths of report.json, report.html and proposals.md, one per line, on success. Progress and
 //! the summary go to stderr; session content goes to neither. Exit 0 on success, 1 on a
 //! failed run, 2 on bad usage or a missing key.
 
-use std::num::{NonZeroU64, NonZeroUsize};
+use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 
 use clap::Parser;
-use dreamer_local::llm::{ApiKey, Metered, OpenRouter};
+use dreamer_local::artifacts::Artifacts;
+use dreamer_local::llm::{ApiKey, Metered, OpenRouter, prices};
 use dreamer_local::local::SessionQuery;
 use dreamer_local::pipeline::{self, Config, Models};
 use dreamer_local::report;
@@ -45,9 +46,13 @@ struct Cli {
     /// OpenRouter model of the Curator; needs tool calling
     #[arg(long, value_name = "MODEL")]
     curator_model: String,
-    /// Where report.json and proposals.md go
+    /// Where report.json, report.html, proposals.md and each stage's answers go
     #[arg(long, default_value = "dreamer-local-out")]
     out: PathBuf,
+    /// People a repository change needs [default: the production floor, at least 2, so a solo
+    /// run proposes personal changes only]; 1 lets a solo replay curate repository targets
+    #[arg(long, value_name = "N")]
+    min_people: Option<NonZeroU32>,
     /// Model calls in flight at once
     #[arg(long, default_value = "8")]
     jobs: NonZeroUsize,
@@ -65,35 +70,72 @@ fn home() -> Option<PathBuf> {
     std::env::var_os("HOME").map(PathBuf::from)
 }
 
-fn api_key(cli: &Cli) -> Result<ApiKey, String> {
-    let raw = match &cli.key_file {
-        Some(path) => std::fs::read_to_string(path)
-            .map_err(|e| format!("cannot read --key-file {}: {e}", path.display()))?,
-        None => std::env::var("OPENROUTER_API_KEY")
-            .map_err(|_| "no key: set OPENROUTER_API_KEY or pass --key-file".to_owned())?,
+const KEY_ENV: &str = "OPENROUTER_API_KEY";
+/// Where a `--key-file` key sits for the moment nitpicker reads it.
+const KEY_FILE_ENV: &str = "DREAMER_LOCAL_OPENROUTER_KEY";
+
+/// The model client, built before any thread starts: nitpicker reads its key only from the
+/// environment, and a key from `--key-file` is put there just for this and removed again, so
+/// no child process (git) inherits it.
+fn client(cli: &Cli) -> Result<OpenRouter, String> {
+    let Some(path) = &cli.key_file else {
+        let raw = std::env::var(KEY_ENV)
+            .map_err(|_| format!("no key: set {KEY_ENV} or pass --key-file"))?;
+        ApiKey::parse(&raw).ok_or("the OpenRouter key is empty or malformed")?;
+        return OpenRouter::connect(KEY_ENV).map_err(|e| e.to_string());
     };
-    ApiKey::parse(&raw).ok_or_else(|| "the OpenRouter key is empty or malformed".to_owned())
+    let raw = std::fs::read_to_string(path)
+        .map_err(|e| format!("cannot read --key-file {}: {e}", path.display()))?;
+    let key = ApiKey::parse(&raw).ok_or("the OpenRouter key is empty or malformed")?;
+    // SAFETY: called from `main` before the runtime starts, while this is the only thread.
+    unsafe { std::env::set_var(KEY_FILE_ENV, key.expose()) };
+    let client = OpenRouter::connect(KEY_FILE_ENV);
+    // SAFETY: as above.
+    unsafe { std::env::remove_var(KEY_FILE_ENV) };
+    client.map_err(|e| e.to_string())
 }
 
-#[tokio::main]
-async fn main() -> ExitCode {
+fn main() -> ExitCode {
     let cli = Cli::parse();
     let Some(home) = home() else {
         eprintln!("HOME is not set");
         return ExitCode::from(2);
     };
-    let key = match api_key(&cli) {
-        Ok(key) => key,
+    let llm = match client(&cli) {
+        Ok(llm) => llm,
         Err(e) => {
             eprintln!("{e}");
             return ExitCode::from(2);
         }
     };
-    let llm = match OpenRouter::new(key) {
-        Ok(llm) => Arc::new(Metered::new(llm)),
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(e) => {
+            eprintln!("cannot start the runtime: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    runtime.block_on(run(cli, home, llm))
+}
+
+async fn run(cli: Cli, home: PathBuf, llm: OpenRouter) -> ExitCode {
+    let artifacts = match Artifacts::create(&cli.out) {
+        Ok(artifacts) => artifacts,
+        Err(e) => {
+            eprintln!("cannot write to {}: {e}", cli.out.display());
+            return ExitCode::FAILURE;
+        }
+    };
+    // Before any paid call: a model OpenRouter does not list fails the run for free.
+    let models = [&cli.miner_model, &cli.grouper_model, &cli.curator_model].map(String::as_str);
+    let llm = match prices(&models).await {
+        Ok(prices) => Arc::new(Metered::new(llm.priced(prices))),
         Err(e) => {
             eprintln!("{e}");
-            return ExitCode::FAILURE;
+            return ExitCode::from(2);
         }
     };
     let config = Config {
@@ -116,6 +158,8 @@ async fn main() -> ExitCode {
         jobs: cli.jobs,
         curator_max_turns: cli.curator_max_turns,
         curator_timeout_secs: cli.curator_timeout,
+        min_people: cli.min_people,
+        artifacts,
     };
     let result = pipeline::run(&config, Arc::clone(&llm)).await;
     let stages = llm.stats();
@@ -128,7 +172,7 @@ async fn main() -> ExitCode {
         }
     };
     match report::write(&cli.out, &config.models, &stages, &run, cli.top) {
-        Ok((json, md)) => {
+        Ok(written) => {
             let spent: f64 = stages.values().map(|s| s.cost_usd).sum();
             let c = &run.counts;
             eprintln!(
@@ -140,7 +184,12 @@ async fn main() -> ExitCode {
                 c.proposals_rejected,
                 c.resolve_abstained
             );
-            println!("{}\n{}", json.display(), md.display());
+            println!(
+                "{}\n{}\n{}",
+                written.json.display(),
+                written.html.display(),
+                written.markdown.display()
+            );
             ExitCode::SUCCESS
         }
         Err(e) => {

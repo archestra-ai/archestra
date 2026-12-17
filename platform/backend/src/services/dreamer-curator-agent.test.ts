@@ -45,7 +45,13 @@ describe("runCuratorAgent", () => {
       () =>
         toolCalls([
           call("call-1", "finish_curation", {
-            skipped: [{ insight_id: "i-1", reason: "already documented" }],
+            skipped: [
+              {
+                insight_id: "i-1",
+                category: "already_covered",
+                detail: "already documented",
+              },
+            ],
           }),
         ]),
     );
@@ -55,7 +61,13 @@ describe("runCuratorAgent", () => {
     expect(result).toEqual({
       ok: true,
       output: {
-        skipped: [{ insight_id: "i-1", reason: "already documented" }],
+        skipped: [
+          {
+            insight_id: "i-1",
+            category: "already_covered",
+            detail: "already documented",
+          },
+        ],
       },
     });
     expect(provider.bodies).toHaveLength(2);
@@ -78,7 +90,13 @@ describe("runCuratorAgent", () => {
       () =>
         toolCalls([
           call("call-4", "finish_curation", {
-            skipped: [{ insight_id: "i-1", reason: "no target" }],
+            skipped: [
+              {
+                insight_id: "i-1",
+                category: "no_matching_sink",
+                detail: "no target",
+              },
+            ],
           }),
         ]),
     );
@@ -88,7 +106,15 @@ describe("runCuratorAgent", () => {
 
     expect(result).toEqual({
       ok: true,
-      output: { skipped: [{ insight_id: "i-1", reason: "no target" }] },
+      output: {
+        skipped: [
+          {
+            insight_id: "i-1",
+            category: "no_matching_sink",
+            detail: "no target",
+          },
+        ],
+      },
     });
     expect(hostTools.resolveCalls).toEqual([
       { args: resolveArgs, call: { toolCallId: "call-3", turn: 1 } },
@@ -477,6 +503,7 @@ function chatParams() {
       baseUrl: BASE_URL,
     }),
     modelName: MODEL,
+    baseUrl: BASE_URL,
     maxOutputTokens: undefined,
   };
 }

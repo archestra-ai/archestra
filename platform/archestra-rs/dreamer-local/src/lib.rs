@@ -3,7 +3,9 @@
 //! diff of the top proposals out. The same `dreamer_core` steps and the same curator agent
 //! the backend runs; the agent is not sandboxed (D36) and spend is not capped (D38).
 
+pub mod artifacts;
 pub mod host;
+pub mod html;
 pub mod llm;
 pub mod local;
 pub mod pipeline;

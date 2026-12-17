@@ -4,6 +4,7 @@
  * is parsed strictly: it reads repo content chosen by a model.
  */
 import { z } from "zod";
+import { DreamerSkipReasonSchema } from "@/types/dreamer";
 
 // ===== stdin / stdout =====
 
@@ -27,7 +28,11 @@ export interface CuratorScopeInput {
 
 export const CuratorOutputSchema = z.strictObject({
   skipped: z.array(
-    z.strictObject({ insight_id: z.string(), reason: z.string() }),
+    z.strictObject({
+      insight_id: z.string(),
+      category: DreamerSkipReasonSchema,
+      detail: z.string(),
+    }),
   ),
 });
 export type CuratorOutput = z.infer<typeof CuratorOutputSchema>;

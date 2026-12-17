@@ -21,6 +21,11 @@ use crate::ipc::{CuratorInput, CuratorOutput, InsightBrief, InsightId, JsonObjec
 use crate::relay::{HostLink, RelayClient};
 use crate::tools::{Checkout, CommitSha, FINISH_TOOL, build_tools};
 
+/// A turn whose prompt reaches this many tokens summarizes the conversation first: the brief is not
+/// capped, so a large scope grows its history instead. Well under the 128k context of the
+/// smallest models a Curator runs on, with room for one more turn of tool output.
+pub const COMPACT_THRESHOLD_TOKENS: u64 = 100_000;
+
 #[derive(Debug, thiserror::Error)]
 pub enum CuratorError {
     #[error("invalid input: {0}")]
@@ -120,6 +125,7 @@ pub async fn run(input: CuratorInput) -> Result<CuratorOutput, CuratorError> {
         RelayClient::new(Arc::clone(&link)).into_arc(),
     )
     .max_turns(input.max_turns.get())
+    .compact_threshold(COMPACT_THRESHOLD_TOKENS)
     .build();
     config.terminal_tools = vec![FINISH_TOOL.to_owned()];
 

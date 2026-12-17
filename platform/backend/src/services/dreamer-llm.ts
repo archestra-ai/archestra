@@ -7,6 +7,7 @@ import {
   type ToolChoice,
   type ToolSet,
 } from "ai";
+import { isAnthropicNativeEndpoint } from "@/clients/anthropic-endpoint";
 import type { LLMModel } from "@/clients/llm-client";
 import {
   calculateKbCost,
@@ -16,6 +17,7 @@ import logger from "@/logging";
 import { InteractionModel } from "@/models";
 import { metrics } from "@/observability";
 import { startActiveLlmSpan } from "@/observability/tracing/llm";
+import { applyPromptCacheBreakpoints } from "@/routes/chat/normalization/apply-prompt-cache";
 import type { InteractionRequest, InteractionResponse } from "@/types";
 import { uuidv7 } from "@/utils/uuid";
 
@@ -26,6 +28,8 @@ export interface DreamerModelParams {
   provider: SupportedProvider;
   model: LLMModel;
   modelName: string;
+  /** The key's base URL: an Anthropic-compatible gateway takes no cache markers. */
+  baseUrl: string | null;
   system: string;
   maxOutputTokens: number | undefined;
   abortSignal: AbortSignal;
@@ -196,8 +200,7 @@ async function callProvider(
       try {
         const result = await generateText({
           model: params.model,
-          system: params.system,
-          messages: params.messages,
+          messages: withPromptCache(params),
           tools: params.tools,
           toolChoice: params.toolChoice,
           maxOutputTokens: params.maxOutputTokens,
@@ -238,6 +241,32 @@ async function callProvider(
         return { ok: false, error };
       }
     },
+  });
+}
+
+/**
+ * The turn's messages behind the system prompt, with cache breakpoints where
+ * the provider needs explicit ones (Anthropic, OpenRouter's `anthropic/*`):
+ * every Curator turn resends the whole conversation, so its prefix is read
+ * from the cache instead of billed again. A copy per request: the kept
+ * history carries no markers, so they never pile up past the provider's cap.
+ */
+function withPromptCache(
+  params: Pick<
+    DreamerModelParams,
+    "provider" | "modelName" | "baseUrl" | "system"
+  > &
+    DreamerTurnInput,
+): ModelMessage[] {
+  return applyPromptCacheBreakpoints({
+    provider: params.provider,
+    model: params.modelName,
+    messages: [{ role: "system", content: params.system }, ...params.messages],
+    anthropicNativeEndpoint: isAnthropicNativeEndpoint({
+      provider: params.provider,
+      model: params.modelName,
+      baseUrl: params.baseUrl,
+    }),
   });
 }
 

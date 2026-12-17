@@ -1,5 +1,6 @@
-//! The run's outputs: `report.json` (numbers and every sink outcome) and `proposals.md` (the
-//! routed proposals with the highest weight, as diffs to eyeball).
+//! The run's outputs: `report.json` (numbers and every sink outcome), `report.html` (the same,
+//! to read) and `proposals.md` (the routed proposals with the highest weight, as diffs to
+//! eyeball).
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -13,7 +14,14 @@ use crate::llm::{Stage, StageStats};
 use crate::pipeline::{Models, RunResult};
 
 pub const REPORT_JSON: &str = "report.json";
+pub const REPORT_HTML: &str = "report.html";
 pub const PROPOSALS_MD: &str = "proposals.md";
+
+pub struct Written {
+    pub json: PathBuf,
+    pub html: PathBuf,
+    pub markdown: PathBuf,
+}
 
 #[derive(Serialize)]
 struct ModelNames<'a> {
@@ -26,7 +34,7 @@ struct ModelNames<'a> {
 struct Report<'a> {
     models: ModelNames<'a>,
     stages: &'a BTreeMap<Stage, StageStats>,
-    /// The sum of the costs the provider reported.
+    /// The calls' cost at the models' list prices.
     total_cost_usd: f64,
     #[serde(flatten)]
     run: &'a RunResult,
@@ -38,7 +46,7 @@ pub fn write(
     stages: &BTreeMap<Stage, StageStats>,
     run: &RunResult,
     top: usize,
-) -> std::io::Result<(PathBuf, PathBuf)> {
+) -> std::io::Result<Written> {
     std::fs::create_dir_all(out)?;
     let report = Report {
         models: ModelNames {
@@ -50,12 +58,17 @@ pub fn write(
         total_cost_usd: stages.values().map(|s| s.cost_usd).sum(),
         run,
     };
-    let json_path = out.join(REPORT_JSON);
-    let json = serde_json::to_string_pretty(&report).map_err(std::io::Error::other)?;
-    std::fs::write(&json_path, json + "\n")?;
-    let md_path = out.join(PROPOSALS_MD);
-    std::fs::write(&md_path, markdown(run, top))?;
-    Ok((json_path, md_path))
+    let value = serde_json::to_value(&report).map_err(std::io::Error::other)?;
+    let written = Written {
+        json: out.join(REPORT_JSON),
+        html: out.join(REPORT_HTML),
+        markdown: out.join(PROPOSALS_MD),
+    };
+    let json = serde_json::to_string_pretty(&value).map_err(std::io::Error::other)?;
+    std::fs::write(&written.json, json + "\n")?;
+    std::fs::write(&written.html, crate::html::render(&value))?;
+    std::fs::write(&written.markdown, markdown(run, top))?;
+    Ok(written)
 }
 
 fn markdown(run: &RunResult, top: usize) -> String {

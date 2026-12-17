@@ -1235,6 +1235,7 @@ async function resolveChat(
     provider: resolved.provider,
     model: llm,
     modelName: model.modelId,
+    baseUrl: resolved.baseUrl,
     maxOutputTokens,
   };
 }

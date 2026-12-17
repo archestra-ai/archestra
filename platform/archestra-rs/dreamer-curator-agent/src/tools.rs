@@ -20,7 +20,7 @@ use tokio::process::Command;
 
 use crate::ipc::{
     CuratorOutput, HostToolName, InsightId, JsonObject, ResolveTargetArgs, ResolveTargetResult,
-    SubmitProposalArgs, SubmitProposalResult,
+    SkipReason, SubmitProposalArgs, SubmitProposalResult,
 };
 use crate::relay::HostLink;
 
@@ -855,7 +855,7 @@ impl Tool for FinishTool {
     fn definition(&self) -> ToolDefinition {
         definition(
             FINISH_TOOL,
-            "End the curation. List every insight you made no accepted proposal for, with the reason.",
+            "End the curation. List every insight you made no accepted proposal for, with why: a category and a short detail.",
             json!({
                 "type": "object",
                 "properties": {
@@ -865,9 +865,14 @@ impl Tool for FinishTool {
                             "type": "object",
                             "properties": {
                                 "insight_id": {"type": "string"},
-                                "reason": {"type": "string"}
+                                "category": {
+                                    "type": "string",
+                                    "enum": SkipReason::ALL.map(SkipReason::as_str),
+                                    "description": "already_covered: the setup already states it. no_matching_sink: a real pattern no target can carry. not_actionable: no concrete, grounded fix. insufficient_audience: too few people back it for the target it needs. dismissed: a dismissed insight."
+                                },
+                                "detail": {"type": "string"}
                             },
-                            "required": ["insight_id", "reason"],
+                            "required": ["insight_id", "category", "detail"],
                             "additionalProperties": false
                         }
                     }

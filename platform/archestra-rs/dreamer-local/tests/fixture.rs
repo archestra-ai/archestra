@@ -1,12 +1,13 @@
 //! A whole local run over fixture sessions and a temp git repo, with a scripted model: no
 //! network, no spend. The curator agent runs for real against the host relay.
 
-use std::num::{NonZeroU64, NonZeroUsize};
-use std::path::Path;
+use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 
 use dreamer_curator_agent::ipc::{WireMessage, WireToolCall};
+use dreamer_local::artifacts::Artifacts;
 use dreamer_local::llm::{ChatReply, ChatRequest, Llm, LlmError, Metered, Stage, Usage};
 use dreamer_local::local::{SessionQuery, today};
 use dreamer_local::pipeline::{self, Config, Models};
@@ -89,8 +90,8 @@ fn reply(content: &str, tool_calls: Vec<WireToolCall>) -> ChatReply {
             input_tokens: 100,
             output_tokens: 10,
             cached_input_tokens: 0,
+            cache_write_tokens: 0,
             cost_usd: Some(0.001),
-            byok: false,
         },
     }
 }
@@ -106,10 +107,32 @@ fn call(id: &str, name: &str, arguments: Value) -> WireToolCall {
     }
 }
 
-/// Answers each stage from a script; the curator's turns go in order.
-#[derive(Default)]
+/// What the Grouper names the insight: markup, so the HTML report has something to escape.
+const INSIGHT: &str = "tests need <b>strict</b> mode & \"flags\"";
+
+/// Answers each stage from a script; the curator's turns go in order. Each call first checks
+/// that what the earlier stages answered is already on disk.
 struct Scripted {
+    out: PathBuf,
+    curator: Vec<WireToolCall>,
     curator_turns: Mutex<usize>,
+}
+
+impl Scripted {
+    fn new(out: &Path, curator: Vec<WireToolCall>) -> Self {
+        Self {
+            out: out.to_path_buf(),
+            curator,
+            curator_turns: Mutex::new(0),
+        }
+    }
+
+    fn written(&self, rel: &str) -> Value {
+        let path = self.out.join(rel);
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("{} is not written yet: {e}", path.display()));
+        serde_json::from_str(&text).unwrap()
+    }
 }
 
 impl Llm for Scripted {
@@ -119,80 +142,76 @@ impl Llm for Scripted {
                 r#"{"tasks": [], "problems": [{"id": "p0", "what": "ran the suite without strict mode", "quote": "use strict mode", "skill": "", "needed": "set DEMO_STRICT_MODE=1"}]}"#,
                 vec![],
             ),
-            Stage::Grouper => reply(
-                r#"{"into": [], "new": [{"what": "tests need strict mode", "ids": ["s0:p0", "s1:p0"]}]}"#,
-                vec![],
-            ),
+            Stage::Grouper => {
+                for piece in ["miner/0000.json", "miner/0001.json"] {
+                    assert_eq!(self.written(piece)["outcome"], json!("record"));
+                }
+                reply(
+                    &json!({"into": [], "new": [{"what": INSIGHT, "ids": ["s0:p0", "s1:p0"]}]})
+                        .to_string(),
+                    vec![],
+                )
+            }
             Stage::Curator => {
                 let mut turn = self.curator_turns.lock().unwrap();
                 *turn += 1;
-                // The scope brief carries the piece keys the agent cites.
                 assert!(matches!(request.messages[0], WireMessage::System { .. }));
-                let cites = json!(["sess-a", "sess-b"]);
-                match *turn {
-                    1 => reply(
-                        "",
-                        vec![call(
-                            "c1",
-                            "resolve_target",
-                            json!({
-                                "target": {"kind": "repo_file", "rel_path": "/Users/someone/code/demo/AGENTS.md"},
-                                "citations": cites,
-                            }),
-                        )],
-                    ),
-                    2 => reply(
-                        "",
-                        vec![call(
-                            "c2",
-                            "resolve_target",
-                            json!({
-                                "target": {"kind": "repo_file", "rel_path": "AGENTS.md"},
-                                "citations": cites,
-                            }),
-                        )],
-                    ),
-                    // One person is not enough for the repository: their own setup takes it.
-                    3 => reply(
-                        "",
-                        vec![call(
-                            "c3",
-                            "resolve_target",
-                            json!({
-                                "target": {"kind": "personal_rule"},
-                                "citations": cites,
-                            }),
-                        )],
-                    ),
-                    4 => reply(
-                        "",
-                        vec![call(
-                            "c4",
-                            "submit_proposal",
-                            json!({
-                                "insight_ids": ["I001"],
-                                "change": "rule",
-                                "target": {"kind": "personal_rule"},
-                                "edits": [{"old": "", "new": format!("{SENTINEL}\n")}],
-                                "citations": cites,
-                                "grounding": [{"kind": "env", "value": "DEMO_STRICT_MODE"}],
-                                "rationale": "Both sessions reran the suite in strict mode by hand.",
-                            }),
-                        )],
-                    ),
-                    _ => reply(
-                        "",
-                        vec![call("c5", "finish_curation", json!({"skipped": []}))],
-                    ),
+                let scope = "curator/repo-github-com-acme-demo";
+                assert_eq!(self.written("insights.json")[0]["what"], json!(INSIGHT));
+                assert!(self.written(&format!("{scope}/input.json"))["insights"].is_array());
+                if *turn > 1 {
+                    let earlier = self.written(&format!("{scope}/turn-{:03}.json", *turn - 1));
+                    assert!(earlier["reply"]["tool_calls"].is_array());
+                    // The sink's answer to the earlier turn's host tool is kept before this turn.
+                    assert!(self.written(&format!("{scope}/sink.json"))["abstained"].is_array());
                 }
+                let next = self
+                    .curator
+                    .get(*turn - 1)
+                    .cloned()
+                    .unwrap_or_else(|| call("done", "finish_curation", json!({"skipped": []})));
+                reply("", vec![next])
             }
         };
         Ok(answer)
     }
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_local_run_routes_one_persons_rule_to_their_own_setup_and_abstains_on_a_host_path() {
+const CITES: [&str; 2] = ["sess-a", "sess-b"];
+
+fn resolve(id: &str, target: Value) -> WireToolCall {
+    call(
+        id,
+        "resolve_target",
+        json!({"target": target, "citations": CITES}),
+    )
+}
+
+fn submit(id: &str, change: &str, target: Value) -> WireToolCall {
+    call(
+        id,
+        "submit_proposal",
+        json!({
+            "insight_ids": ["I001"],
+            "change": change,
+            "target": target,
+            "edits": [{"old": "", "new": format!("{SENTINEL}\n")}],
+            "citations": CITES,
+            "grounding": [{"kind": "env", "value": "DEMO_STRICT_MODE"}],
+            "rationale": "Both sessions reran the suite in strict mode by hand.",
+        }),
+    )
+}
+
+struct Fixture {
+    tmp: tempfile::TempDir,
+    repo: PathBuf,
+    config: Config,
+}
+
+/// One person's two sessions in a repo, and a home with only a personal rule file: the run reads
+/// no real personal setup.
+fn fixture(min_people: Option<NonZeroU32>) -> Fixture {
     let tmp = tempfile::tempdir().unwrap();
     let repo = tmp.path().join("demo");
     std::fs::create_dir_all(&repo).unwrap();
@@ -211,11 +230,9 @@ async fn a_local_run_routes_one_persons_rule_to_their_own_setup_and_abstains_on_
         &repo,
         &now.minus(2).to_string(),
     );
-    // A home of its own with only a personal rule file: the run reads no real personal setup.
     let home = tmp.path().join("home");
     std::fs::create_dir_all(home.join(".claude")).unwrap();
     std::fs::write(home.join(".claude/CLAUDE.md"), "# Notes\n").unwrap();
-
     let config = Config {
         sessions: SessionQuery {
             dir: tmp.path().join("sessions"),
@@ -233,11 +250,32 @@ async fn a_local_run_routes_one_persons_rule_to_their_own_setup_and_abstains_on_
         jobs: NonZeroUsize::new(2).unwrap(),
         curator_max_turns: NonZeroUsize::new(10).unwrap(),
         curator_timeout_secs: NonZeroU64::new(60).unwrap(),
+        min_people,
+        artifacts: Artifacts::create(&tmp.path().join("out")).unwrap(),
     };
-    let llm = Arc::new(Metered::new(Scripted::default()));
-    let run = pipeline::run(&config, Arc::clone(&llm)).await.unwrap();
+    Fixture { tmp, repo, config }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_local_run_routes_one_persons_rule_to_their_own_setup_and_abstains_on_a_host_path() {
+    let Fixture { tmp, repo, config } = fixture(None);
     let out = tmp.path().join("out");
-    let (json_path, md_path) = report::write(&out, &config.models, &llm.stats(), &run, 10).unwrap();
+    let llm = Arc::new(Metered::new(Scripted::new(
+        &out,
+        vec![
+            resolve(
+                "c1",
+                json!({"kind": "repo_file", "rel_path": "/Users/someone/code/demo/AGENTS.md"}),
+            ),
+            resolve("c2", json!({"kind": "repo_file", "rel_path": "AGENTS.md"})),
+            // One person is not enough for the repository: their own setup takes it.
+            resolve("c3", json!({"kind": "personal_rule"})),
+            submit("c4", "rule", json!({"kind": "personal_rule"})),
+        ],
+    )));
+    let run = pipeline::run(&config, Arc::clone(&llm)).await.unwrap();
+    let written = report::write(&out, &config.models, &llm.stats(), &run, 10).unwrap();
+    let (json_path, md_path) = (written.json, written.markdown);
 
     let report: Value = serde_json::from_str(&std::fs::read_to_string(json_path).unwrap()).unwrap();
     let counts = &report["counts"];
@@ -280,4 +318,39 @@ async fn a_local_run_routes_one_persons_rule_to_their_own_setup_and_abstains_on_
         .output()
         .unwrap();
     assert!(status.stdout.is_empty());
+
+    // Every stage's answers stay on disk next to the report.
+    let scope = out.join("curator/repo-github-com-acme-demo");
+    for turn in 1..=5 {
+        assert!(scope.join(format!("turn-{turn:03}.json")).is_file());
+    }
+    let outcome: Value =
+        serde_json::from_str(&std::fs::read_to_string(scope.join("outcome.json")).unwrap())
+            .unwrap();
+    assert_eq!(outcome["routed"][0]["audience"], json!("personal"));
+    assert_eq!(std::fs::read_dir(out.join("grouper")).unwrap().count(), 1);
+    let html = std::fs::read_to_string(written.html).unwrap();
+    assert!(html.starts_with("<!DOCTYPE html>"));
+    assert!(html.contains("tests need &lt;b&gt;strict&lt;/b&gt; mode &amp;"));
+    assert!(!html.contains("<b>strict</b>"));
+}
+
+/// D56: a solo replay with `--min-people 1` may change the repository; without it (above) the
+/// same evidence abstains as too few people.
+#[tokio::test(flavor = "multi_thread")]
+async fn min_people_one_lets_a_solo_replay_route_to_the_repository() {
+    let Fixture { tmp, config, .. } = fixture(NonZeroU32::new(1));
+    let out = tmp.path().join("out");
+    let target = json!({"kind": "repo_file", "rel_path": "AGENTS.md"});
+    let llm = Arc::new(Metered::new(Scripted::new(
+        &out,
+        vec![resolve("c1", target.clone()), submit("c2", "rule", target)],
+    )));
+    let run = pipeline::run(&config, Arc::clone(&llm)).await.unwrap();
+    let report = serde_json::to_value(&run).unwrap();
+    let scope = &report["scopes"][0];
+    assert_eq!(scope["abstained"], json!([]), "{scope}");
+    let routed = &scope["routed"][0];
+    assert_eq!(routed["audience"], json!("team"), "{scope}");
+    assert_eq!(routed["destination"]["kind"], json!("repo"));
 }

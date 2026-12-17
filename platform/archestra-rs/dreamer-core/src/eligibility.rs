@@ -10,6 +10,8 @@
 //!                   AND w >= w_min AND NOT dismissed
 //! ```
 
+use std::num::NonZeroU32;
+
 use serde::{Deserialize, Serialize};
 
 use crate::Audience;
@@ -51,6 +53,17 @@ pub struct EligibilityInput {
     pub dismissal: Dismissal,
     /// `Thresholds::team_people`; read as at least 2, so one person is never a team.
     pub team_people: u32,
+    /// `BatchContext::local_team_floor`: a local replay's own floor, never from the host's JSON.
+    #[serde(skip)]
+    pub local_team_floor: Option<NonZeroU32>,
+}
+
+/// The people a team change needs: at least 2, unless a local replay set its own floor.
+pub fn team_floor(team_people: u32, local: Option<NonZeroU32>) -> u32 {
+    match local {
+        Some(floor) => floor.get(),
+        None => team_people.max(2),
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -77,7 +90,7 @@ pub enum Eligibility {
 
 /// Reasons are checked in the order of the equation; the first failing one is returned.
 pub fn eligibility(input: &EligibilityInput, config: &WeightConfig) -> Eligibility {
-    let team_floor = input.team_people.max(2);
+    let team_floor = team_floor(input.team_people, input.local_team_floor);
     // Personal setup is never shared, whoever else hit the same habit.
     let audience = match (input.workflow, input.repo) {
         (Workflow::RepoScoped, RepoEvidence::Bound { .. })
@@ -124,6 +137,7 @@ mod tests {
             weight: Weight::new(0.5).unwrap(),
             dismissal: Dismissal::Active,
             team_people: 2,
+            local_team_floor: None,
         }
     }
 

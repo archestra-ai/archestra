@@ -20,6 +20,7 @@ import type {
   DreamerProposalBody,
   DreamerRunStage,
   DreamerScope,
+  DreamerSkipReason,
 } from "@/types/dreamer";
 import {
   type DreamerEvidenceVersion,
@@ -450,6 +451,7 @@ class DreamerRunModel {
       skill: string | null;
       scope: DreamerScope;
       whyNone: string | null;
+      whyNoneCategory: DreamerSkipReason | null;
       insightKeys: string[];
       entries: EntryRef[];
     }>;
@@ -556,6 +558,7 @@ class DreamerRunModel {
             skill: lesson.skill,
             scope: lesson.scope,
             whyNone: lesson.whyNone,
+            whyNoneCategory: lesson.whyNoneCategory,
             createdAt: new Date(base + k),
           })
           .returning({ id: schema.dreamerLessonsTable.id });

@@ -98,7 +98,45 @@ pub struct CuratorOutput {
 #[serde(deny_unknown_fields)]
 pub struct Skipped {
     pub insight_id: InsightId,
-    pub reason: String,
+    pub category: SkipReason,
+    pub detail: String,
+}
+
+/// Why an insight got no accepted proposal. Typed so a strong pattern with no sink yet
+/// (`no_matching_sink`) stays apart from one the setup already states and from noise.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SkipReason {
+    /// The setup already states it.
+    AlreadyCovered,
+    /// A real pattern, but no target can carry a change for it.
+    NoMatchingSink,
+    /// No concrete, grounded change would help.
+    NotActionable,
+    /// Too few people back it for the target it needs.
+    InsufficientAudience,
+    /// A person dismissed it.
+    Dismissed,
+}
+
+impl SkipReason {
+    pub const ALL: [Self; 5] = [
+        Self::AlreadyCovered,
+        Self::NoMatchingSink,
+        Self::NotActionable,
+        Self::InsufficientAudience,
+        Self::Dismissed,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::AlreadyCovered => "already_covered",
+            Self::NoMatchingSink => "no_matching_sink",
+            Self::NotActionable => "not_actionable",
+            Self::InsufficientAudience => "insufficient_audience",
+            Self::Dismissed => "dismissed",
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -376,10 +414,20 @@ mod tests {
 
     #[test]
     fn output_rejects_unknown_fields() {
-        let ok: CuratorOutput =
-            serde_json::from_value(json!({"skipped": [{"insight_id": "i", "reason": "r"}]}))
-                .unwrap();
-        assert_eq!(ok.skipped.len(), 1);
+        let ok: CuratorOutput = serde_json::from_value(json!({"skipped": [
+            {"insight_id": "i", "category": "no_matching_sink", "detail": "d"}
+        ]}))
+        .unwrap();
+        assert_eq!(ok.skipped[0].category, SkipReason::NoMatchingSink);
+        for skipped in [
+            json!({"insight_id": "i", "category": "boring", "detail": "d"}),
+            json!({"insight_id": "i", "reason": "r"}),
+            json!({"insight_id": "i", "category": "dismissed"}),
+        ] {
+            assert!(
+                serde_json::from_value::<CuratorOutput>(json!({"skipped": [skipped]})).is_err()
+            );
+        }
         assert!(
             serde_json::from_value::<CuratorOutput>(json!({"skipped": [], "proposals": []}))
                 .is_err()

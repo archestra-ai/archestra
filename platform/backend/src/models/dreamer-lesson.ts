@@ -55,6 +55,7 @@ function lessonColumns() {
     skill: table.skill,
     scope: table.scope,
     whyNone: table.whyNone,
+    whyNoneCategory: table.whyNoneCategory,
     insightIds: sql<string[]>`coalesce((
       select json_agg(li.insight_id order by li.insight_id)
       from ${schema.dreamerLessonInsightsTable} li

@@ -259,4 +259,5 @@ END;
 $$;--> statement-breakpoint
 CREATE TRIGGER "dreamer_v2_writes_only" BEFORE INSERT OR UPDATE OR DELETE ON "dreamer_records" FOR EACH ROW EXECUTE FUNCTION "dreamer_v2_writes_only"();--> statement-breakpoint
 CREATE TRIGGER "dreamer_v2_writes_only" BEFORE INSERT OR UPDATE OR DELETE ON "dreamer_insight_entries" FOR EACH ROW EXECUTE FUNCTION "dreamer_v2_writes_only"();--> statement-breakpoint
-CREATE TRIGGER "dreamer_v2_writes_only" BEFORE INSERT OR UPDATE OR DELETE ON "dreamer_lesson_entries" FOR EACH ROW EXECUTE FUNCTION "dreamer_v2_writes_only"();
+CREATE TRIGGER "dreamer_v2_writes_only" BEFORE INSERT OR UPDATE OR DELETE ON "dreamer_lesson_entries" FOR EACH ROW EXECUTE FUNCTION "dreamer_v2_writes_only"();--> statement-breakpoint
+ALTER TABLE "dreamer_lessons" ADD COLUMN "why_none_category" text;

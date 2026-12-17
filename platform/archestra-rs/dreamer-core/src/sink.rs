@@ -19,6 +19,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::num::NonZeroU32;
 
 use serde::{Deserialize, Serialize};
 
@@ -397,6 +398,11 @@ pub struct BatchContext {
     pub weight: WeightConfig,
     /// The people a repository change rests on, read as at least 2.
     pub team_people: u32,
+    /// A local replay's own floor for a repository change, in place of `max(2, team_people)`.
+    /// Never read from or written to the host's JSON, so the backend cannot lower the floor;
+    /// only `dreamer-local --min-people` sets it.
+    #[serde(skip)]
+    pub local_team_floor: Option<NonZeroU32>,
     /// `max(B)` over the batch's insights: the cumulative cap per target.
     pub batch_budget: LineBudget,
     #[serde(default)]
@@ -848,6 +854,7 @@ fn resolve_for(
             false => Dismissal::Active,
         },
         team_people: ctx.team_people,
+        local_team_floor: ctx.local_team_floor,
     };
     let audience = match eligibility(&input, &ctx.weight) {
         Eligibility::Eligible(audience) => audience,
@@ -1176,9 +1183,9 @@ fn count(n: usize) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
 }
 
-/// One person is never a team.
+/// One person is never a team, except in a local replay that asks for it.
 fn team_floor(ctx: &BatchContext) -> u32 {
-    ctx.team_people.max(2)
+    crate::eligibility::team_floor(ctx.team_people, ctx.local_team_floor)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1831,6 +1838,7 @@ mod tests {
             },
             weight: WeightConfig::default(),
             team_people: 2,
+            local_team_floor: None,
             batch_budget: LineBudget(60),
             dismissals: vec![],
             dismissed_fingerprints: BTreeSet::new(),
@@ -2254,6 +2262,19 @@ mod tests {
             },
             ground(GroundingKind::Path, "~/.claude/settings.json"),
         );
+        // A local replay may lower the floor; the host's JSON never carries it.
+        let replay = BatchContext {
+            local_team_floor: NonZeroU32::new(1),
+            ..solo.clone()
+        };
+        let routed = route(&to_repo, &mut SinkLedger::default(), &replay).unwrap();
+        assert_eq!(routed.audience, Audience::Team);
+        let mut wire = serde_json::to_value(&replay).unwrap();
+        assert!(wire.get("local_team_floor").is_none());
+        wire["local_team_floor"] = serde_json::json!(1);
+        let from_host: BatchContext = serde_json::from_value(wire).unwrap();
+        assert_eq!(from_host.local_team_floor, None);
+
         let routed = route(&to_settings, &mut SinkLedger::default(), &solo).unwrap();
         assert_eq!(routed.audience, Audience::Personal);
         assert_eq!(

@@ -700,6 +700,7 @@ export async function resolveMiner(organizationId: string): Promise<MinerAsk> {
       provider: miner.provider,
       model: llm,
       modelName: miner.modelName,
+      baseUrl: miner.baseUrl,
       system,
       messages: [{ role: "user", content: prompt }],
       maxOutputTokens: miner.maxOutputTokens,

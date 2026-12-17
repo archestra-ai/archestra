@@ -434,6 +434,19 @@ export const DreamerInsightSummarySchema = DreamerInsightSchema.extend({
 });
 export type DreamerInsightSummary = z.infer<typeof DreamerInsightSummarySchema>;
 
+/**
+ * Why the curator made no change for an insight: what is already stated
+ * stays apart from a real pattern no target can carry yet, and from noise.
+ */
+export const DreamerSkipReasonSchema = z.enum([
+  "already_covered",
+  "no_matching_sink",
+  "not_actionable",
+  "insufficient_audience",
+  "dismissed",
+]);
+export type DreamerSkipReason = z.infer<typeof DreamerSkipReasonSchema>;
+
 /** A lesson, as a proposal shows it under each insight it came from. */
 export const DreamerLessonSchema = z.object({
   id: z.string().uuid(),
@@ -443,6 +456,8 @@ export const DreamerLessonSchema = z.object({
   skill: z.string().nullable(),
   scope: DreamerScopeSchema,
   whyNone: z.string().nullable(),
+  /** The curator's category of `whyNone`; null when the curator gave none. */
+  whyNoneCategory: DreamerSkipReasonSchema.nullable(),
   /** The lesson's own cases: the tasks and problems it cites. */
   entries: z.array(DreamerEntrySchema),
 });

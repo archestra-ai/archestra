@@ -1,5 +1,9 @@
 import { index, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
-import type { DreamerLessonChangeKind, DreamerScope } from "@/types/dreamer";
+import type {
+  DreamerLessonChangeKind,
+  DreamerScope,
+  DreamerSkipReason,
+} from "@/types/dreamer";
 import dreamerRunsTable from "./dreamer-run";
 import organizationsTable from "./organization";
 
@@ -20,6 +24,8 @@ const dreamerLessonsTable = pgTable(
     scope: text("scope").$type<DreamerScope>().notNull(),
     /** Why the lesson calls for no change, when its change kind is `none`. */
     whyNone: text("why_none"),
+    /** The curator's category of `whyNone`, when it skipped the insight. */
+    whyNoneCategory: text("why_none_category").$type<DreamerSkipReason>(),
     createdAt: timestamp("created_at", { mode: "date" }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { mode: "date" })
       .notNull()

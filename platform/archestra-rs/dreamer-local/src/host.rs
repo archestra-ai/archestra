@@ -3,6 +3,7 @@
 //! `BatchContext`. The same frames the backend serves.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use dreamer_core::checkout;
@@ -21,6 +22,7 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 
+use crate::artifacts::Artifacts;
 use crate::llm::{ChatRequest, Llm, Metered, Stage};
 use crate::local::Snapshot;
 
@@ -292,6 +294,34 @@ fn code_of(error: &impl Serialize) -> String {
 // ---------------------------------------------------------------------------------------------
 // The socket
 
+/// A scope's Curator turns and sink outcomes under `curator/<scope>/`, written as each comes.
+pub struct TurnLog {
+    artifacts: Artifacts,
+    dir: String,
+    turns: AtomicUsize,
+}
+
+impl TurnLog {
+    pub fn new(artifacts: Artifacts, dir: String) -> Self {
+        Self {
+            artifacts,
+            dir,
+            turns: AtomicUsize::new(0),
+        }
+    }
+
+    fn turn(&self, turn: &Value) {
+        let n = self.turns.fetch_add(1, Ordering::Relaxed) + 1;
+        self.artifacts
+            .write(&format!("{}/turn-{n:03}.json", self.dir), turn);
+    }
+
+    fn sink(&self, log: &ScopeLog) {
+        self.artifacts
+            .write(&format!("{}/sink.json", self.dir), log);
+    }
+}
+
 /// Serves the agent's frames until the task is dropped: one request and one reply per
 /// connection, every frame checked against the run's token.
 pub struct Relay<L> {
@@ -299,6 +329,7 @@ pub struct Relay<L> {
     pub model: String,
     pub token: BearerToken,
     pub host: Arc<Mutex<ScopeHost>>,
+    pub log: TurnLog,
 }
 
 fn lock(host: &Mutex<ScopeHost>) -> MutexGuard<'_, ScopeHost> {
@@ -366,9 +397,11 @@ impl<L: Llm> Relay<L> {
             true => {
                 // The sink is pure, but grounding lookups run `git grep`: off the runtime.
                 let host = Arc::clone(&self.host);
-                tokio::task::spawn_blocking(move || host_tool(&host, frame))
+                let reply = tokio::task::spawn_blocking(move || host_tool(&host, frame))
                     .await
-                    .map_err(|e| format!("the host tool panicked: {e}"))?
+                    .map_err(|e| format!("the host tool panicked: {e}"))?;
+                self.log.sink(&lock(&self.host).log);
+                reply
             }
             false => self.model_turn(frame).await,
         }
@@ -377,7 +410,13 @@ impl<L: Llm> Relay<L> {
     async fn model_turn(&self, frame: Value) -> Result<Value, String> {
         let request: ChatTurnRequest =
             serde_json::from_value(frame).map_err(|_| "invalid model turn frame".to_owned())?;
-        let reply = self
+        let tools: Vec<&str> = request.tools.iter().map(|t| t.name.as_str()).collect();
+        let mut turn = json!({
+            "messages": request.messages,
+            "tools": tools,
+            "tool_choice": request.tool_choice,
+        });
+        let result = self
             .llm
             .chat(
                 Stage::Curator,
@@ -388,8 +427,17 @@ impl<L: Llm> Relay<L> {
                     tool_choice: request.tool_choice,
                 },
             )
-            .await
-            .map_err(|e| format!("the model call failed: {e}"))?;
+            .await;
+        turn["reply"] = match &result {
+            Ok(reply) => json!({
+                "content": reply.content,
+                "tool_calls": reply.tool_calls,
+                "usage": reply.usage,
+            }),
+            Err(e) => json!({ "error": e.to_string() }),
+        };
+        self.log.turn(&turn);
+        let reply = result.map_err(|e| format!("the model call failed: {e}"))?;
         let reply = ChatTurnReply {
             content: reply.content,
             tool_calls: reply.tool_calls,

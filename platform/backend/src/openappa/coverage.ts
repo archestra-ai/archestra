@@ -6,6 +6,7 @@ import {
 import { isMcpInstallationAdmin } from "@/auth/mcp-catalog-permissions";
 import InternalMcpCatalogModel from "@/models/internal-mcp-catalog";
 import ToolModel from "@/models/tool";
+import { levelAccess } from "@/services/guardrails-policy";
 import type { CompositionView } from "@/types/openappa-batteries";
 import type {
   CoverageBatteryFit,
@@ -30,7 +31,7 @@ import {
 } from "./battery-target";
 import { enforcedBattery } from "./composition-view";
 import { namespaceParts, reachedBy } from "./environment-identities";
-import { environmentKey } from "./environment-key";
+import { DEFAULT_ENVIRONMENT_KEY, environmentKey } from "./environment-key";
 import {
   asRecord,
   type ToolEntry,
@@ -387,7 +388,7 @@ export async function coverageVisibility(
     isAdmin: isCatalogAdmin,
     organizationId,
   });
-  return { visibleCatalogIds };
+  return { visibleCatalogIds, viewerId: userId };
 }
 
 /**
@@ -529,6 +530,12 @@ type CoverageVisibility = {
   includeAppCatalogs?: boolean;
   /** Visible catalogs, narrowed to the selected page when counts do not sort it. */
   inventoryCatalogIds?: string[];
+  /**
+   * Who reads the rows. A rule in an environment's own policy says what it
+   * does only to who may read that policy: anyone else who reaches the
+   * server sees that the tool is ruled and how it is classified, no more.
+   */
+  viewerId?: string;
 };
 
 /**
@@ -777,6 +784,21 @@ async function buildReport(
   );
   const { composition } = snapshot;
   const { statusOf, fallbackLine, fallback, byMatch } = matchRules(snapshot);
+  const named = snapshot.levels.flatMap((level) =>
+    level.key === DEFAULT_ENVIRONMENT_KEY ? [] : [level.key],
+  );
+  const access =
+    visibility?.viewerId && named.length > 0
+      ? await levelAccess({
+          organizationId,
+          userId: visibility.viewerId,
+          environmentIds: named,
+        })
+      : null;
+  const withheld = (rule: CoverageRule) =>
+    access !== null &&
+    rule.environment !== null &&
+    !access.readable(rule.environment);
 
   const catalogById = new Map(
     inventory.catalogs.map((catalog) => [catalog.id, catalog]),
@@ -818,7 +840,9 @@ async function buildReport(
           ...base,
           kind: covered ? primary.kind : "unlisted",
           policySource: covered ? primary.rule.source : "not_covered",
-          rule: primary.rule,
+          rule: withheld(primary.rule)
+            ? withoutItsText(primary.rule, tool.name)
+            : primary.rule,
           fallbackLine: specific ? null : fallbackLine,
           unlisted: !covered,
           enforced: primary.rule.enforced,
@@ -833,8 +857,9 @@ async function buildReport(
           enforced: false,
         };
     rows.push({ tool: own, own: true });
+    // A selector is the rule's own text: its row is for who may read it.
     for (const entry of matched)
-      if (entry.rule.selector !== null)
+      if (entry.rule.selector !== null && !withheld(entry.rule))
         rows.push({
           tool: {
             ...base,
@@ -892,6 +917,25 @@ async function buildReport(
     included: [...statusOf].map(([name, status]) => ({ name, status })),
     composition,
     rootRevision: snapshot.rootRevision,
+  };
+}
+
+/**
+ * A rule as someone who may not read its environment's policy sees it: that
+ * it rules the tool, from which policy, and whether it is enforced. What it
+ * says stays out: the name it is spelled by, its labels, its requirements,
+ * its annotator and its line.
+ */
+function withoutItsText(rule: CoverageRule, toolName: string): CoverageRule {
+  return {
+    ...rule,
+    line: null,
+    name: toolName,
+    selector: null,
+    delta: {},
+    forwards: {},
+    requires: {},
+    annotator: null,
   };
 }
 

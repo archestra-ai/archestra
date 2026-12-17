@@ -6,8 +6,8 @@
 // in the app, for every agent at once. The server builds each agent's setup,
 // and the app then connects every agent with that one sign-in.
 //
-// It takes the place of the card's headline, actions and line, each with its
-// own: the code, the answer, and who signs in. The card keeps its shape.
+// It takes the place of the card's headline, actions and line: the code
+// with where it comes from and who signs in, then the answer.
 
 import { Check, Loader2 } from "lucide-react";
 import { useState } from "react";
@@ -26,7 +26,7 @@ import {
 } from "@/lib/client-connection.query";
 import { postConnected } from "@/lib/connect-signal";
 import { PROGRAM_NAME } from "../connect-program.utils";
-import { HeadlineSlot } from "./headline-slot";
+import { HEADLINE } from "./headline-slot";
 
 /**
  * Why a request the page was opened for cannot be approved here, as the
@@ -74,20 +74,25 @@ export function SignInApproval({
         : null;
 
   return (
-    <section aria-labelledby="connect-hero-title" aria-busy={!request.data}>
-      {/* Where the headline is: the code to check, and where it comes from. */}
-      <HeadlineSlot headline={headline}>
-        <div className="flex min-h-9 flex-wrap items-baseline gap-x-4 gap-y-1">
+    // The card's own lines keep their room under the approval, so the card
+    // is never shorter than it is without a request. The approval has more
+    // to show, at a size that reads, so the card is taller while it asks.
+    <section
+      aria-labelledby="connect-hero-title"
+      aria-busy={!request.data}
+      className="grid grid-cols-[minmax(0,1fr)]"
+    >
+      <div aria-hidden className="invisible [grid-area:1/1]">
+        <p className={HEADLINE}>{headline}</p>
+        <div className="mt-6 h-9" />
+        <div className="mt-3 h-5" />
+      </div>
+      <div className="min-w-0 [grid-area:1/1]">
+        {/* The code to check: where it comes from, the code, who signs in. */}
+        <div className="min-w-0">
           <h2 id="connect-hero-title" className="sr-only">
             Approve the sign-in
           </h2>
-          {request.data ? (
-            <p className="font-mono text-2xl font-semibold tracking-wider break-all md:text-3xl">
-              {request.data.userCode}
-            </p>
-          ) : (
-            <Skeleton className="h-8 w-44 self-center" />
-          )}
           <p className="text-sm text-muted-foreground">
             <span>Sign-in code</span>
             {request.data?.deviceName && (
@@ -99,76 +104,88 @@ export function SignInApproval({
               </span>
             )}
           </p>
-        </div>
-      </HeadlineSlot>
-      {/* Where the actions are: the check of the code, then the answer. */}
-      <div className="mt-6 flex min-h-9 flex-wrap items-center gap-x-2 gap-y-2">
-        <Tooltip>
-          <TooltipTrigger asChild>
-            {/* A disabled button gets no pointer or focus events, so this
-                wrapper carries the reason. */}
-            <span
-              className="inline-flex"
-              // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a tab stop only while the button inside is disabled, so its reason stays reachable
-              tabIndex={blockedReason ? 0 : undefined}
-            >
-              <Button
-                disabled={blockedReason !== null}
-                onClick={() =>
-                  decision.mutate(
-                    { decision: "approve", signIn: true },
-                    {
-                      onSuccess: (result) => {
-                        if (result?.status !== "approved") return;
-                        // Tell any other open Connect page, and this one.
-                        postConnected();
-                        onApproved();
-                      },
-                    },
-                  )
-                }
-              >
-                {decision.isPending ? (
-                  <Loader2 aria-hidden className="animate-spin" />
-                ) : (
-                  <Check aria-hidden />
-                )}
-                <span>Approve sign-in</span>
-              </Button>
-            </span>
-          </TooltipTrigger>
-          {blockedReason && (
-            <TooltipContent className="max-w-xs">
-              {blockedReason}
-            </TooltipContent>
+          {request.data ? (
+            <p className="mt-1 font-mono text-2xl font-semibold tracking-wider break-all md:text-3xl">
+              {request.data.userCode}
+            </p>
+          ) : (
+            <div className="mt-1 flex h-8 items-center md:h-9">
+              <Skeleton className="h-7 w-44" />
+            </div>
           )}
-        </Tooltip>
-        <Button
-          variant="ghost"
-          disabled={decision.isPending || !request.data}
-          onClick={() =>
-            decision.mutate({ decision: "deny" }, { onSuccess: onDenied })
-          }
-        >
-          <span>Deny</span>
-        </Button>
-        <label
-          htmlFor="confirm-sign-in-code"
-          className="flex items-center gap-2 pl-1 text-sm"
-        >
-          <Checkbox
-            id="confirm-sign-in-code"
-            checked={confirmed}
-            disabled={!request.data}
-            onCheckedChange={(value) => setConfirmed(value === true)}
-          />
-          <span>Code matches</span>
-        </label>
+          <p className="mt-1 text-sm text-muted-foreground">
+            {email
+              ? `The app signs in as ${email}.`
+              : "The app signs in as you."}
+          </p>
+        </div>
+        {/* The answer: the check of the code, then the buttons. */}
+        <div className="mt-6">
+          <label
+            htmlFor="confirm-sign-in-code"
+            className="flex items-center gap-2 text-sm"
+          >
+            <Checkbox
+              id="confirm-sign-in-code"
+              checked={confirmed}
+              disabled={!request.data}
+              onCheckedChange={(value) => setConfirmed(value === true)}
+            />
+            <span>Code matches</span>
+          </label>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <Tooltip>
+              <TooltipTrigger asChild>
+                {/* A disabled button gets no pointer or focus events, so
+                    this wrapper carries the reason. */}
+                <span
+                  className="inline-flex"
+                  // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a tab stop only while the button inside is disabled, so its reason stays reachable
+                  tabIndex={blockedReason ? 0 : undefined}
+                >
+                  <Button
+                    disabled={blockedReason !== null}
+                    onClick={() =>
+                      decision.mutate(
+                        { decision: "approve", signIn: true },
+                        {
+                          onSuccess: (result) => {
+                            if (result?.status !== "approved") return;
+                            // Tell any other open Connect page, and this one.
+                            postConnected();
+                            onApproved();
+                          },
+                        },
+                      )
+                    }
+                  >
+                    {decision.isPending ? (
+                      <Loader2 aria-hidden className="animate-spin" />
+                    ) : (
+                      <Check aria-hidden />
+                    )}
+                    <span>Approve sign-in</span>
+                  </Button>
+                </span>
+              </TooltipTrigger>
+              {blockedReason && (
+                <TooltipContent className="max-w-xs">
+                  {blockedReason}
+                </TooltipContent>
+              )}
+            </Tooltip>
+            <Button
+              variant="ghost"
+              disabled={decision.isPending || !request.data}
+              onClick={() =>
+                decision.mutate({ decision: "deny" }, { onSuccess: onDenied })
+              }
+            >
+              <span>Deny</span>
+            </Button>
+          </div>
+        </div>
       </div>
-      {/* Where the line is: who signs in, and what follows. */}
-      <p className="mt-3 truncate text-sm text-muted-foreground">
-        {email ? `The app signs in as ${email}.` : "The app signs in as you."}
-      </p>
     </section>
   );
 }

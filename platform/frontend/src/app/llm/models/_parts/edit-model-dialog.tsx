@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  type archestraApiTypes,
   INPUT_MODALITY_OPTIONS,
   type ModelInputModality,
   type ModelOutputModality,
@@ -51,7 +50,10 @@ import { formatThousands } from "@/lib/utils/format-thousands";
 import {
   buildConfiguredParameters,
   type ConfiguredParametersFormValues,
+  type EditModelEmbeddingDimensionsValue,
   getConfiguredParameterDefaults,
+  getEmbeddingDimensionsString,
+  getEmbeddingDimensionsValue,
   isKnowledgeBaseEmbeddingModel,
   type OLLAMA_NATIVE_PARAM_RULES,
   parseCustomTokenLimit,
@@ -113,23 +115,7 @@ function DialogSection({
   );
 }
 
-type UpdateModelBody = archestraApiTypes.UpdateModelData["body"];
-type UpdateModelEmbeddingDimensions = NonNullable<
-  UpdateModelBody["embeddingDimensions"]
->;
-
-const EMBEDDING_DIMENSION_MAP = {
-  "384": 384,
-  "768": 768,
-  "1024": 1024,
-  "1536": 1536,
-  "3072": 3072,
-} satisfies Record<string, UpdateModelEmbeddingDimensions>;
 const NOT_EMBEDDING_MODEL_VALUE = "none";
-
-type EditModelEmbeddingDimensionsValue =
-  | ""
-  | keyof typeof EMBEDDING_DIMENSION_MAP;
 
 // "user" shares the model with named individuals — the finer-grained peer of a
 // team restriction. Stored as grants beside the team list, not as a scope.
@@ -1018,27 +1004,6 @@ function getDefaults(model: ModelWithApiKeys): EditModelFormValues {
     outputModalities: model.outputModalities ?? [],
     configuredParameters: getConfiguredParameterDefaults(model),
   };
-}
-
-function getEmbeddingDimensionsString(
-  value: UpdateModelEmbeddingDimensions,
-): EditModelEmbeddingDimensionsValue {
-  if (value === 384) return "384";
-  if (value === 768) return "768";
-  if (value === 1024) return "1024";
-  if (value === 1536) return "1536";
-  if (value === 3072) return "3072";
-  return "";
-}
-
-function getEmbeddingDimensionsValue(
-  value: EditModelEmbeddingDimensionsValue,
-): UpdateModelEmbeddingDimensions | null {
-  if (!value) {
-    return null;
-  }
-
-  return EMBEDDING_DIMENSION_MAP[value];
 }
 
 function shouldRequireOutputModalities(

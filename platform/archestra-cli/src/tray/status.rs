@@ -695,6 +695,8 @@ pub struct RunStatus {
     closing: Vec<String>,
     /// The steps of an update. `None`: the run is no update.
     update: Option<UpdateSteps>,
+    /// When the run ended. `None`: it runs.
+    ended_at: Option<std::time::SystemTime>,
 }
 
 /// One row of a status: a step and its state.
@@ -894,6 +896,7 @@ impl RunStatus {
             cancelling: false,
             closing: Vec::new(),
             update: None,
+            ended_at: None,
         }
     }
 
@@ -1413,7 +1416,13 @@ impl RunStatus {
     /// The end of the run, with the words of its notification. A step that was in work did not finish; an approval or a
     /// sign-in that never started was not a step of this run, unless the
     /// program said that the setup has it.
+    /// When the run ended. `None`: it runs.
+    pub fn ended_at(&self) -> Option<std::time::SystemTime> {
+        self.ended_at
+    }
+
     pub fn finish(&mut self, end: End, cancelled: bool) {
+        self.ended_at = Some(std::time::SystemTime::now());
         let stopped = || {
             if cancelled {
                 StepState::Cancelled
@@ -1653,6 +1662,17 @@ impl RunStatus {
             title: words.title,
             body: words.plain_body.unwrap_or_default(),
         })
+    }
+
+    /// The approval that waits for the person in the browser now: the code
+    /// to compare and the address of its page, as the run said them.
+    /// `None`: no approval waits.
+    pub fn waiting_approval(&self) -> Option<(Option<String>, Option<String>)> {
+        let approval = self
+            .approval
+            .as_ref()
+            .filter(|approval| self.is_running() && approval.state == StepState::Working)?;
+        Some((approval.code.clone(), approval.url.clone()))
     }
 
     /// The app, or the apps of the run: "your apps" before they are known.

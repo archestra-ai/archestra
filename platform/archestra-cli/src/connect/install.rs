@@ -389,6 +389,20 @@ mod tests {
         assert_eq!(version_line(""), None);
     }
 
+    /// The version that the program at `path` names, asked again while a
+    /// busy test run keeps it from answering (`Probe::Unknown`).
+    #[cfg(unix)]
+    fn settled_version(path: &Path) -> Option<(u64, u64, u64)> {
+        for _ in 0..5 {
+            match probe_version(path) {
+                Probe::Named(version) => return Some(version),
+                Probe::Unknown => std::thread::sleep(Duration::from_millis(200)),
+                Probe::Unnamed | Probe::Broken => return None,
+            }
+        }
+        None
+    }
+
     #[cfg(unix)]
     fn program(folder: &Path, name: &str, script: &str) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
@@ -494,7 +508,7 @@ mod tests {
         // With no terminal, no word about one.
         let line = installed.line(false).expect("line");
         assert!(!line.contains("terminal"), "{line}");
-        assert_eq!(program_version(&target), Some((0, 2, 0)));
+        assert_eq!(settled_version(&target), Some((0, 2, 0)));
 
         // The same build is there: it stays, and so does a newer version.
         assert_eq!(
@@ -510,7 +524,7 @@ mod tests {
             install_from(&home, &downloaded, "0.2.0").expect("newer"),
             Installed::Kept
         );
-        assert_eq!(program_version(&target), Some((0, 3, 1)));
+        assert_eq!(settled_version(&target), Some((0, 3, 1)));
 
         // A program from before `--version`, or an older one, is replaced.
         program(
@@ -522,7 +536,7 @@ mod tests {
             install_from(&home, &downloaded, "0.2.0").expect("older"),
             Installed::Copied { .. }
         ));
-        assert_eq!(program_version(&target), Some((0, 2, 0)));
+        assert_eq!(settled_version(&target), Some((0, 2, 0)));
 
         // Another build of the same version is replaced by the one that
         // runs now.

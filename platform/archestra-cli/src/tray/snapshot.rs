@@ -329,7 +329,7 @@ pub fn read(sources: &Sources<'_>) -> State {
         ),
         reach: reach(check),
         apps: with_shared_approval(
-            with_failed_run_of_all(apps(&listed, check, sources), sources.runs),
+            with_failed_run_of_all(home, apps(&listed, check, sources), sources.runs),
             sources.runs,
         ),
         bridge,
@@ -342,6 +342,7 @@ pub fn read(sources: &Sources<'_>) -> State {
             home,
             current.map(|current| current.base_url.as_str()),
             check,
+            runs,
         ),
         chosen_off: crate::connect::choice::off(home),
         signs: sources.signs,
@@ -351,10 +352,22 @@ pub fn read(sources: &Sources<'_>) -> State {
 /// The sign-in to the current deployment. It is read from this computer
 /// alone: a sign-in that is there shows even before the first check, and
 /// "Log in" shows once a check found that the deployment offers it.
-fn account(home: &Path, base_url: Option<&str>, check: Option<&Check>) -> Account {
+fn account(home: &Path, base_url: Option<&str>, check: Option<&Check>, runs: &Runs) -> Account {
     let Some(base_url) = base_url else {
         return Account::NotOffered;
     };
+    // "Log in" in work: what it waits for, and its way out.
+    if runs.logging_in() {
+        let waiting = runs
+            .statuses()
+            .running(NO_APP)
+            .and_then(|tracked| tracked.status().waiting_approval());
+        let (code, url) = waiting.unwrap_or_default();
+        return Account::LoggingIn {
+            code,
+            page: url.is_some(),
+        };
+    }
     match crate::grant::signed_in(home, &crate::connect::remote::origin_of(base_url)) {
         Some(signed_in) => Account::SignedIn(signed_in.account.email),
         None if check.is_some_and(|check| check.sign_in) => Account::SignedOut,
@@ -568,7 +581,7 @@ fn apps(listed: &[Listed], check: Option<&Check>, sources: &Sources<'_>) -> Vec<
                 label: app.label,
                 status,
                 setup,
-                run: run_steps(sources.runs, app.id),
+                run: run_steps(sources.env.home(), sources.runs, app.id),
                 part_run: sources.runs.part(app.id),
             }
         })
@@ -577,7 +590,7 @@ fn apps(listed: &[Listed], check: Option<&Check>, sources: &Sources<'_>) -> Vec<
 
 /// The steps of the run of the app that is in work: its own, or those of
 /// a connect that picks the apps.
-fn run_steps(runs: &Runs, app: &str) -> Vec<Step> {
+fn run_steps(home: &Path, runs: &Runs, app: &str) -> Vec<Step> {
     let board = runs.statuses();
     // A run of no single app has one approval for all clients: it shows
     // once ([`with_shared_approval`]), not under each.
@@ -585,7 +598,7 @@ fn run_steps(runs: &Runs, app: &str) -> Vec<Step> {
         Some(tracked) => (tracked, false),
         None => match board.running(NO_APP) {
             Some(tracked) => (tracked, true),
-            None => return failed_end(runs, app),
+            None => return failed_end(home, runs, app),
         },
     };
     tracked
@@ -643,11 +656,11 @@ fn with_shared_approval(mut apps: Vec<AppLine>, runs: &Runs) -> Vec<AppLine> {
 /// leaves its end once in the Clients submenu, until the next such run: no
 /// notification says why any more. Also with no client to list: the menu
 /// shows it alone then.
-fn with_failed_run_of_all(mut apps: Vec<AppLine>, runs: &Runs) -> Vec<AppLine> {
+fn with_failed_run_of_all(home: &Path, mut apps: Vec<AppLine>, runs: &Runs) -> Vec<AppLine> {
     if runs.statuses().running(NO_APP).is_some() {
         return apps;
     }
-    let failed = failed_end(runs, NO_APP);
+    let failed = failed_end(home, runs, NO_APP);
     if failed.is_empty() {
         return apps;
     }
@@ -670,15 +683,32 @@ fn with_failed_run_of_all(mut apps: Vec<AppLine>, runs: &Runs) -> Vec<AppLine> {
     apps
 }
 
+/// A failure of `app` that ended at `ended` is old news: the setup of the
+/// app was written since (a connect by a run of all clients, or one that
+/// connected it by itself), or a run of all clients went well since.
+fn overtaken(home: &Path, runs: &Runs, app: &str, ended: Option<std::time::SystemTime>) -> bool {
+    let Some(ended) = ended else {
+        return false;
+    };
+    let written_since = std::fs::metadata(receipt::receipt_path(home, app))
+        .and_then(|metadata| metadata.modified())
+        .is_ok_and(|written| written > ended);
+    written_since
+        || runs.statuses().get(NO_APP).is_some_and(|all| {
+            let all = all.status();
+            !all.failed() && all.ended_at().is_some_and(|at| at > ended)
+        })
+}
+
 /// The end of the last run of `app` when it failed, until the next run of
 /// the app: the tray icon shows no notification, so the menu is the one
 /// place that says why (a denied approval, a connect that failed).
-fn failed_end(runs: &Runs, app: &str) -> Vec<Step> {
+fn failed_end(home: &Path, runs: &Runs, app: &str) -> Vec<Step> {
     let Some(tracked) = runs.statuses().get(app) else {
         return Vec::new();
     };
     let status = tracked.status();
-    if !status.failed() {
+    if !status.failed() || overtaken(home, runs, app, status.ended_at()) {
         return Vec::new();
     }
     let view = status.view();
@@ -739,6 +769,51 @@ mod tests {
     use super::*;
     use crate::bridge::autostart::Status;
 
+    /// A failure of a client is old news once its setup was written after it,
+    /// or a run of all clients went well after it.
+    #[test]
+    fn a_failure_that_a_later_run_overtook_shows_no_more() {
+        use super::super::status::{End, RunStatus};
+        let home = tempfile::tempdir().expect("home");
+        let runs = Runs::default();
+        let failed = runs.statuses().put(
+            "claude-code",
+            RunStatus::connect(Some(("claude-code", "Claude Code")), "Acme AI"),
+        );
+        failed.update(|status| {
+            status.finish(
+                End::update_failed(Some("it did not answer".to_owned())),
+                false,
+            );
+        });
+        assert_eq!(run_steps(home.path(), &runs, "claude-code").len(), 1);
+        std::thread::sleep(Duration::from_millis(20));
+        // A connect of all clients went well after it.
+        let all = runs
+            .statuses()
+            .put(NO_APP, RunStatus::connect(None, "Acme AI"));
+        all.update(|status| status.finish(End::up_to_date("Acme AI", "1.0.0"), false));
+        assert!(run_steps(home.path(), &runs, "claude-code").is_empty());
+
+        // The setup of the client was written after its failure.
+        let other = tempfile::tempdir().expect("home");
+        let runs = Runs::default();
+        let failed = runs.statuses().put(
+            "codex",
+            RunStatus::connect(Some(("codex", "Codex")), "Acme AI"),
+        );
+        failed.update(|status| {
+            status.finish(
+                End::update_failed(Some("it did not answer".to_owned())),
+                false,
+            );
+        });
+        assert_eq!(run_steps(other.path(), &runs, "codex").len(), 1);
+        std::thread::sleep(Duration::from_millis(20));
+        write_receipt(other.path(), "codex", "https://acme.example.com");
+        assert!(run_steps(other.path(), &runs, "codex").is_empty());
+    }
+
     /// The approval of a run of no single app shows once, under the first
     /// client listed, not under each client.
     #[test]
@@ -759,7 +834,7 @@ mod tests {
             label: id,
             status,
             setup: None,
-            run: run_steps(&runs, id),
+            run: run_steps(Path::new("/nowhere"), &runs, id),
             part_run: None,
         };
         let apps = with_shared_approval(
@@ -779,7 +854,7 @@ mod tests {
     #[test]
     fn a_failed_run_leaves_its_end_under_its_client() {
         let runs = Runs::default();
-        assert!(run_steps(&runs, "claude-code").is_empty());
+        assert!(run_steps(Path::new("/nowhere"), &runs, "claude-code").is_empty());
         let tracked = runs.statuses().put(
             "claude-code",
             super::super::status::RunStatus::connect(
@@ -793,7 +868,7 @@ mod tests {
                 false,
             );
         });
-        let steps = run_steps(&runs, "claude-code");
+        let steps = run_steps(Path::new("/nowhere"), &runs, "claude-code");
         assert_eq!(steps.len(), 1, "{steps:?}");
         assert_eq!(steps[0].sign, Sign::Failed);
         assert_eq!(steps[0].label, "The update did not finish");
@@ -805,7 +880,7 @@ mod tests {
                 false,
             );
         });
-        assert!(run_steps(&runs, "claude-code").is_empty());
+        assert!(run_steps(Path::new("/nowhere"), &runs, "claude-code").is_empty());
 
         // A run of no single app that failed shows once, under the first
         // client the menu lists.
@@ -828,6 +903,7 @@ mod tests {
             part_run: None,
         };
         let apps = with_failed_run_of_all(
+            Path::new("/nowhere"),
             vec![
                 line("cursor", AppStatus::NotInstalled),
                 line("claude-code", AppStatus::NotConnected),

@@ -378,24 +378,21 @@ pub fn take_download(
         Ok(file) => file,
         Err(reason) => return refused(terminal, reason),
     };
-    // The person downloaded the program from this Archestra and started it:
-    // it is the one the program came from, which automatic updates trust
-    // ([`crate::update::trusted_source`]). A link never brings this file.
-    if let Err(error) = crate::update::save_archestra_url(home, &file.base_url) {
-        tracing::warn!(%error, "the address of the download is not saved");
-    }
     // A file that cannot be written: the command says why it cannot go on.
     let Loaded::Ready(mut contexts) = load(home) else {
         return;
     };
     let current = contexts.current().cloned();
-    if current
-        .as_ref()
-        .is_some_and(|current| same_address(&current.base_url, &file.base_url))
-    {
-        context_file::delete(&path);
-        return;
-    }
+    // The person downloaded the program from this Archestra and started it:
+    // once the deployment answers as the file names it, it is the one the
+    // program came from, which automatic updates trust
+    // ([`crate::update::trusted_source`]). A link never brings this file; a
+    // file that is refused changes nothing.
+    let came_from = || {
+        if let Err(error) = crate::update::save_archestra_url(home, &file.base_url) {
+            tracing::warn!(%error, "the address of the download is not saved");
+        }
+    };
     let manifest = match Remote::new(&file.base_url) {
         Ok(remote) => runtime.block_on(verified_manifest(&remote, Some(&file))),
         Err(error) => Err(ContextError::Address(error.to_string())),
@@ -416,6 +413,7 @@ pub fn take_download(
         })
         .map(|context| context.id.clone());
     if known.is_some() && known == contexts.current {
+        came_from();
         context_file::delete(&path);
         return;
     }
@@ -429,6 +427,7 @@ pub fn take_download(
         terminal.warn(&line::refusal(&host, &update, &newer));
         return;
     }
+    came_from();
     let id = known.unwrap_or_else(|| contexts.add(&file.base_url, None));
     if contexts
         .by_id(&id)

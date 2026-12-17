@@ -345,6 +345,9 @@ enum Job {
     Switch,
     /// "Connect all".
     Clients,
+    /// "Log in": `archestra login`. It waits for the approval in the
+    /// browser, and the account lines of the menu offer its Cancel.
+    Login,
     /// A change of the contexts themselves: a rename, a removal.
     Contexts,
     /// The update of the program, which the tray icon starts by itself.
@@ -379,7 +382,7 @@ impl Job {
         let alone = |job: Self| {
             matches!(
                 job,
-                Self::Update | Self::Contexts | Self::Switch | Self::Clients
+                Self::Update | Self::Contexts | Self::Switch | Self::Clients | Self::Login
             )
         };
         if alone(self) || alone(other) {
@@ -504,6 +507,11 @@ impl Runs {
 
     pub fn updating(&self) -> bool {
         self.has(Job::Update)
+    }
+
+    /// "Log in" is in work.
+    pub fn logging_in(&self) -> bool {
+        self.has(Job::Login)
     }
 
     /// The tray icon starts the update to the program of `sha256` by itself
@@ -672,7 +680,7 @@ impl Runs {
                 // A run of no app of its own stops with the Cancel of any
                 // client, not with the one of the MCP bridge or of the
                 // upload of the sessions.
-                Job::Connect(None) | Job::Switch | Job::Clients
+                Job::Connect(None) | Job::Switch | Job::Clients | Job::Login
                     if id != model::BRIDGE_KEY && id != sessions::SESSIONS_KEY =>
                 {
                     NO_APP
@@ -906,6 +914,19 @@ pub fn perform(action: &Action, seams: &Seams<'_>) -> After {
             }
             None => seams.desktop.notify(no_current(home)),
         },
+        // The person closed the page of the approval, or lost it: the run
+        // still waits for it.
+        Action::OpenApprovalPage => {
+            let page = seams
+                .runs
+                .statuses()
+                .running(NO_APP)
+                .and_then(|tracked| tracked.status().waiting_approval())
+                .and_then(|(_, url)| url);
+            if let Some(page) = page {
+                open_page(&page, seams);
+            }
+        }
         Action::SignOutAccount => match current(home) {
             Some(context) => sign_out(&context, seams),
             None => seams.desktop.notify(no_current(home)),
@@ -1574,6 +1595,7 @@ impl Operation<'_> {
     fn job(&self) -> Job {
         match self {
             Self::Connect(_) | Self::Disconnect(_) => Job::Switch,
+            Self::SignIn(_) => Job::Login,
             _ => Job::Clients,
         }
     }
@@ -1847,10 +1869,13 @@ pub fn update_due(
     true
 }
 
-/// `archestra` in the background runs and updates by itself.
+/// `archestra` in the background runs and updates by itself. A status that
+/// cannot be read counts as running: an install from here could stop it in
+/// the middle of a tool call, and it updates by itself if it runs.
 #[cfg(not(test))]
 fn background_updates(home: &Path) -> bool {
-    crate::connect::install::runs_in_the_background(home)
+    crate::update::archestra_url(home).is_some()
+        && crate::bridge::autostart::status_at(home).map_or(true, |status| status.running)
 }
 
 /// In the tests nothing runs in the background.
@@ -1929,7 +1954,9 @@ fn install_update(tracked: &Arc<Tracked>, seams: &Seams<'_>) -> After {
     // program, and the next check starts the tray icon again from it.
     if ran.code == Some(i32::from(crate::update::BUSY_EXIT_CODE)) {
         end(seams, tracked, End::updating_elsewhere(&product), false);
-        return After::AskAgain;
+        // The next check, at its time, starts the tray icon again from the
+        // program it installs.
+        return After::Nothing;
     }
     if !ran.succeeded() {
         let reason = update_failure(&tracked.status(), &ran);
@@ -1946,7 +1973,9 @@ fn install_update(tracked: &Arc<Tracked>, seams: &Seams<'_>) -> After {
             return After::AskAgain;
         }
         end(seams, tracked, End::update_failed(reason), false);
-        return After::AskAgain;
+        // The next check at its time, not now: a check now would start the
+        // same failing update again at once.
+        return After::Nothing;
     }
     if installed_another(seams) {
         // The status says that the tray icon starts again, until it does.
@@ -1963,7 +1992,9 @@ fn install_update(tracked: &Arc<Tracked>, seams: &Seams<'_>) -> After {
         _ => End::up_to_date(&product, PROGRAM_VERSION),
     };
     end(seams, tracked, outcome, false);
-    After::AskAgain
+    // Nothing was installed (it is up to date, or Archestra allows no
+    // automatic update): the next check at its time.
+    After::Nothing
 }
 
 /// The program in `~/.archestra/bin` is another one than this tray icon
@@ -4104,6 +4135,102 @@ mod tests {
 
     /// "Log in" is one run of `archestra login` in its window; "Log out"
     /// runs `archestra logout`. Neither asks first.
+    /// "Log in" waits for the approval in the browser until the deployment
+    /// drops the request, minutes later. A person who closed the page, or
+    /// whose sign-in there failed, is not stuck: the account lines open the
+    /// page again and cancel the run, and "Log in" is there again at once.
+    #[test]
+    fn a_log_in_that_waits_for_a_closed_page_opens_it_again_and_cancels() {
+        let home = home();
+        let test = Test::new(home.path());
+        let (started, wait) = std::sync::mpsc::channel();
+        let program = Scripted::new(home.path()).then(move |_, cancel: &Cancel| {
+            assert!(cancel.asks_first(), "the run takes itself back");
+            started.send(()).expect("started");
+            while !cancel.is_cancelled() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let say = |text: &str| Line {
+                text: format!(r#"{{"event":"line","level":"say","text":"{text}"}}"#),
+                error: false,
+            };
+            Ran {
+                code: Some(1),
+                lines: vec![
+                    say("Cancelled."),
+                    say("archestra put back what this run changed: every client is as it was before."),
+                ],
+                cancelled: true,
+            }
+        });
+        let person = Person::default();
+        let account = || {
+            super::super::snapshot::read(&super::super::snapshot::Sources {
+                env: &test.env,
+                runner: &NoCommands,
+                bridge: &Login::default(),
+                runs: &test.runs,
+                check: None,
+                asked: &[],
+                at_login: false,
+                upload: false,
+                signs: false,
+            })
+            .account
+        };
+        std::thread::scope(|scope| {
+            let worker =
+                scope.spawn(|| perform(&Action::SignInAccount, &test.seams(&program, &person)));
+            wait.recv().expect("the run waits");
+            assert_eq!(
+                account(),
+                model::Account::LoggingIn {
+                    code: None,
+                    page: false
+                }
+            );
+            // The run asks for the approval, as its events say.
+            let tracked = test.runs.statuses().running(NO_APP).expect("the run");
+            tracked.update(|status| {
+                status.apply(
+                    r#"{"event":"approval","state":"waiting","url":"https://acme.example.com/approve?code=ABCD-1234","code":"ABCD-1234"}"#,
+                );
+            });
+            assert_eq!(
+                account(),
+                model::Account::LoggingIn {
+                    code: Some("ABCD-1234".to_owned()),
+                    page: true
+                }
+            );
+            // The person closed the page: it opens again.
+            perform(&Action::OpenApprovalPage, &test.seams(&program, &person));
+            assert_eq!(
+                *person.opened.lock().unwrap(),
+                ["https://acme.example.com/approve?code=ABCD-1234"]
+            );
+            perform(
+                &Action::Cancel {
+                    app: super::super::status::NO_APP,
+                },
+                &test.seams(&program, &person),
+            );
+            assert_eq!(worker.join().expect("the worker"), After::Nothing);
+        });
+        assert!(test.runs.idle(), "Log in is there again");
+        assert_ne!(
+            std::mem::discriminant(&account()),
+            std::mem::discriminant(&model::Account::LoggingIn {
+                code: None,
+                page: false
+            })
+        );
+        assert_eq!(
+            program.runs(),
+            [format!("login --context acme --events {CANCEL_OPTION}")]
+        );
+    }
+
     #[test]
     fn log_in_and_log_out_run_the_program() {
         let home = home();
@@ -5298,8 +5425,8 @@ mod tests {
         };
         let seams = test.seams(&program, &person);
         // Nothing newer (`archestra` in the background was first): the
-        // status says so, and the tray icon asks its Archestra again.
-        assert_eq!(update_by_itself(&seams), After::AskAgain);
+        // status says so, and the next check comes at its time.
+        assert_eq!(update_by_itself(&seams), After::Nothing);
         assert_eq!(*person.windows.lock().unwrap(), [UPDATE_KEY]);
         assert_eq!(
             last_window(&person),
@@ -5386,7 +5513,8 @@ mod tests {
         });
         let person = Person::default();
         let seams = test.seams(&program, &person);
-        assert_eq!(update_by_itself(&seams), After::AskAgain);
+        // The next check at its time: a check now would start it again at once.
+        assert_eq!(update_by_itself(&seams), After::Nothing);
         assert!(person.notices().is_empty());
         assert_eq!(last_window(&person).0, "Acme AI is updating");
     }
@@ -5415,7 +5543,8 @@ mod tests {
         });
         let person = Person::default();
         let seams = test.seams(&program, &person);
-        assert_eq!(update_by_itself(&seams), After::AskAgain);
+        // The next check at its time: a check now would start it again at once.
+        assert_eq!(update_by_itself(&seams), After::Nothing);
         assert_eq!(
             last_window(&person),
             (

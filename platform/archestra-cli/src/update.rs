@@ -985,12 +985,17 @@ fn run_with(args: &UpdateArgs, report: &Report) -> Result<ExitCode, UpdateComman
         // prints goes to the error stream, as lines for a person.
         command.stdout(io::stderr());
     }
-    let child = command
-        .spawn()
-        .map_err(|source| UpdateCommandError::Start {
-            path: downloaded.clone(),
-            source,
-        })?;
+    let child = match command.spawn() {
+        Ok(child) => child,
+        Err(source) => {
+            // The download goes too: each try has a file of its own.
+            remove_downloaded_program(&home);
+            return Err(UpdateCommandError::Start {
+                path: downloaded.clone(),
+                source,
+            });
+        }
+    };
     let status = wait_at_most(child, INSTALL_TIMEOUT);
     remove_downloaded_program(&home);
     let Some(status) = status else {

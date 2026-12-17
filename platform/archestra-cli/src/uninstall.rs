@@ -68,9 +68,8 @@ pub fn run() -> Result<ExitCode, UninstallError> {
     // An install that runs now would put the program or `archestra` in the
     // background back after this removed them: this waits for it, and holds
     // the lock until the end, so no update starts meanwhile.
-    let _update_lock =
-        crate::update::UpdateLock::for_install(&home, crate::update::INSTALL_TIMEOUT)
-            .map_err(UninstallError::Updating)?;
+    let update_lock = crate::update::UpdateLock::for_install(&home, crate::update::INSTALL_TIMEOUT)
+        .map_err(UninstallError::Updating)?;
     if !disconnect_apps(&home) {
         return Err(UninstallError::Apps);
     }
@@ -100,7 +99,6 @@ pub fn run() -> Result<ExitCode, UninstallError> {
     for path in [
         layout::archestra_url_path(&home),
         crate::update::tried_path(&home),
-        crate::update::lock_path(&home),
     ] {
         let _ = std::fs::remove_file(path);
     }
@@ -134,6 +132,11 @@ pub fn run() -> Result<ExitCode, UninstallError> {
             off_the_path
         )
     );
+    // The lock goes last, once it is let go: a file of it removed while it
+    // is held would let another update lock a new file at the same path.
+    drop(update_lock);
+    let _ = std::fs::remove_file(crate::update::lock_path(&home));
+    let _ = std::fs::remove_dir(layout::archestra_dir(&home));
     Ok(ExitCode::SUCCESS)
 }
 

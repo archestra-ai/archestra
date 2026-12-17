@@ -425,6 +425,7 @@
     "src/task-queue/task-queue.ts",
     "src/task-queue/periodic-tasks.ts",
     "src/task-queue/task-interrupted-error.ts",
+    "src/task-queue/task-reschedule.ts",
 
     "src/knowledge-base/**",
     // Provider clients and billing helpers are checked in tsconfig.llm-clients.json.
@@ -605,6 +606,7 @@
     "src/services/apps/app-ui-policy.ts",
     "src/services/bedrock-aws-pricing.ts",
     "src/services/config-cache.ts",
+    "src/services/dreamer-canonical-repo.ts",
     "src/services/connected-client-oauth.ts",
     "src/services/cross-provider-pricing.ts",
     "src/services/credential-resource-permissions.ts",

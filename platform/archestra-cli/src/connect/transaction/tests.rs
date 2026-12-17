@@ -599,7 +599,7 @@ fn a_disconnect_makes_open_sessions_leave_the_llm_proxy() {
     // Another Archestra: the open sessions take the new address as it is.
     let seen = std::sync::Mutex::new(Vec::new());
     let watch = |until: &std::sync::atomic::AtomicBool| {
-        while !until.load(std::sync::atomic::Ordering::Relaxed) {
+        let sample = || {
             if let Ok(bytes) = std::fs::read(home.file(".claude/settings.json"))
                 && let Ok(value) = serde_json::from_slice::<Value>(&bytes)
             {
@@ -609,8 +609,13 @@ fn a_disconnect_makes_open_sessions_leave_the_llm_proxy() {
                     seen.push(now);
                 }
             }
+        };
+        while !until.load(std::sync::atomic::Ordering::Relaxed) {
+            sample();
             std::thread::sleep(Duration::from_millis(5));
         }
+        // The last write can land between two polls: read the settled file once more.
+        sample();
     };
     let done = std::sync::atomic::AtomicBool::new(false);
     std::thread::scope(|scope| {

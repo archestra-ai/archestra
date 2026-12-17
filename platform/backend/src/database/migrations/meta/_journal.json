@@ -4901,6 +4901,13 @@
       "when": 1797464958505,
       "tag": "0699_military_spirit",
       "breakpoints": true
+    },
+    {
+      "idx": 700,
+      "version": "7",
+      "when": 1797482442715,
+      "tag": "0700_wonderful_selene",
+      "breakpoints": true
     }
   ]
 }

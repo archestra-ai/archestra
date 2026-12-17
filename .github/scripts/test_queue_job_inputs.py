@@ -61,6 +61,8 @@ class ClassificationTests(unittest.TestCase):
         # Not read by the backend or frontend suites, but not on their skip
         # lists either: an unknown path for them still runs them.
         self.assertEqual(runs("platform/archestra-cli/src/main.rs"), {"backend", "frontend", "archestra_cli"})
+        # The program builds against dreamer-core, so core-only changes run its checks.
+        self.assertIn("archestra_cli", runs("platform/archestra-rs/dreamer-core/src/lib.rs"))
         # The release lock changes the platform image, not the program's build.
         self.assertEqual(runs("platform/archestra-cli/release.lock.json"), {"backend", "frontend"})
 

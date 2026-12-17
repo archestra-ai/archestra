@@ -15,11 +15,12 @@ import {
   sql,
 } from "drizzle-orm";
 import config from "@/config";
-import db, { schema, type Transaction } from "@/database";
+import db, { schema, type Transaction, withDbTransaction } from "@/database";
 import { PreparedQuery } from "@/database/prepared-query";
 import logger from "@/logging";
 import type { UpdateUser } from "@/types";
 import AgentModel from "./agent";
+import { retractDreamerUser } from "./dreamer-evidence";
 import InteractionUserActivityModel from "./interaction-user-activity";
 import KbFileModel from "./kb-file";
 import McpServerModel from "./mcp-server";
@@ -337,6 +338,7 @@ class UserModel {
       await AgentModel.deletePersonalAgentsForUser({ userId, tx });
       await SkillModel.deletePersonalSkillsForUser(userId, tx);
       await ResourcePermissionPolicyModel.removeUserGrants({ userId, tx });
+      await retractDreamerUser(tx, userId);
       const result = await tx
         .delete(schema.usersTable)
         .where(eq(schema.usersTable.id, userId))
@@ -405,13 +407,26 @@ class UserModel {
       );
     }
 
-    const result = await db
-      .delete(schema.usersTable)
-      .where(eq(schema.usersTable.id, userId))
-      .returning();
-    const deleted = result.length > 0;
+    const deleted = await UserModel.deleteRowWithDreamerEvidence(userId);
     logger.debug({ deleted }, "UserModel.delete: completed");
     return deleted;
+  }
+
+  /**
+   * Delete the user row, their dreamer evidence leaving every proposal and
+   * label with it, in one transaction: a failure keeps the user rather than
+   * half of them. Also the last step of better-auth's deletion hook, whose
+   * own delete then finds no row.
+   */
+  static async deleteRowWithDreamerEvidence(userId: string): Promise<boolean> {
+    const result = await withDbTransaction(async (deleting) => {
+      await retractDreamerUser(deleting, userId);
+      return deleting
+        .delete(schema.usersTable)
+        .where(eq(schema.usersTable.id, userId))
+        .returning();
+    });
+    return result.length > 0;
   }
 
   /**

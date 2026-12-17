@@ -126,7 +126,6 @@ export const SHOTS: Shot[] = [
     // The page as a deployment that serves the app shows it, whatever the
     // captured instance serves.
     beforeNavigate: async (page) => {
-      await overrideFeatures(page, { connectAppEnabled: true });
       await page.route("**/api/archestra-cli/connect-manifest*", (route) =>
         route.fulfill({ json: CONNECT_APP_MANIFEST }),
       );

@@ -421,6 +421,8 @@ export const SelectOrganizationSchema = InternalSelectOrganizationSchema.omit({
   // Superseded by connectionClientProviderKeys; retained in DB only.
   connectionDefaultProviderKeys: true,
   appsHackathonRecorderEnabled: true,
+  // The Connect page always offers the app; retained in DB only.
+  connectionAppEnabled: true,
 });
 const OrganizationDefaultModelRefSchema = z.object({
   id: z.string().uuid(),
@@ -471,6 +473,8 @@ export const InsertOrganizationSchema = createInsertSchema(
   presetEntityDefaultValidationRegex: true,
   connectionDefaultProviderKeys: true,
   appsHackathonRecorderEnabled: true,
+  // The Connect page always offers the app; retained in DB only.
+  connectionAppEnabled: true,
 });
 /**
  * The white-label app name is not only shown in the UI: it is substituted into
@@ -689,12 +693,6 @@ export const UpdateConnectionSettingsSchema = z.object({
   connectionLlmProxyEnabled: z.boolean().optional(),
   connectionPluginsEnabled: z.boolean().optional(),
   connectionRuntimeHandoffEnabled: z.boolean().optional(),
-  connectionAppEnabled: z
-    .boolean()
-    .optional()
-    .describe(
-      "Beta: the Connect page offers the app, which connects the agents on a computer. False offers no download. Has effect only where ARCHESTRA_CONNECT_APP_ENABLED is true.",
-    ),
   connectionRuntimeHandoffInstructions: z
     .string()
     .trim()

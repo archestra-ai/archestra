@@ -46692,7 +46692,6 @@ export type GetBootstrapResponses = {
             connectionLlmProxyEnabled: boolean;
             connectionPluginsEnabled: boolean;
             connectionRuntimeHandoffEnabled: boolean;
-            connectionAppEnabled: boolean;
             connectionRuntimeHandoffInstructions: string | null;
             modelProviderOverrides: {
                 [key: string]: {
@@ -46840,7 +46839,6 @@ export type GetBootstrapResponses = {
                     redirectUri: string;
                 };
                 devFeedbackEnabled: boolean;
-                connectAppEnabled: boolean;
             };
             providerBaseUrls: {
                 [key: string]: string | null;
@@ -58284,7 +58282,6 @@ export type GetConfigResponses = {
                 redirectUri: string;
             };
             devFeedbackEnabled: boolean;
-            connectAppEnabled: boolean;
         };
         providerBaseUrls: {
             [key: string]: string | null;
@@ -135206,7 +135203,6 @@ export type GetOrganizationResponses = {
         connectionLlmProxyEnabled: boolean;
         connectionPluginsEnabled: boolean;
         connectionRuntimeHandoffEnabled: boolean;
-        connectionAppEnabled: boolean;
         connectionRuntimeHandoffInstructions: string | null;
         modelProviderOverrides: {
             [key: string]: {
@@ -135701,7 +135697,6 @@ export type UpdateAppearanceSettingsResponses = {
         connectionLlmProxyEnabled: boolean;
         connectionPluginsEnabled: boolean;
         connectionRuntimeHandoffEnabled: boolean;
-        connectionAppEnabled: boolean;
         connectionRuntimeHandoffInstructions: string | null;
         modelProviderOverrides: {
             [key: string]: {
@@ -135964,7 +135959,6 @@ export type UpdateSecuritySettingsResponses = {
         connectionLlmProxyEnabled: boolean;
         connectionPluginsEnabled: boolean;
         connectionRuntimeHandoffEnabled: boolean;
-        connectionAppEnabled: boolean;
         connectionRuntimeHandoffInstructions: string | null;
         modelProviderOverrides: {
             [key: string]: {
@@ -136219,7 +136213,6 @@ export type UpdateMcpSettingsResponses = {
         connectionLlmProxyEnabled: boolean;
         connectionPluginsEnabled: boolean;
         connectionRuntimeHandoffEnabled: boolean;
-        connectionAppEnabled: boolean;
         connectionRuntimeHandoffInstructions: string | null;
         modelProviderOverrides: {
             [key: string]: {
@@ -136473,7 +136466,6 @@ export type UpdateSkillsSettingsResponses = {
         connectionLlmProxyEnabled: boolean;
         connectionPluginsEnabled: boolean;
         connectionRuntimeHandoffEnabled: boolean;
-        connectionAppEnabled: boolean;
         connectionRuntimeHandoffInstructions: string | null;
         modelProviderOverrides: {
             [key: string]: {
@@ -137151,7 +137143,6 @@ export type UpdateAgentSettingsResponses = {
         connectionLlmProxyEnabled: boolean;
         connectionPluginsEnabled: boolean;
         connectionRuntimeHandoffEnabled: boolean;
-        connectionAppEnabled: boolean;
         connectionRuntimeHandoffInstructions: string | null;
         modelProviderOverrides: {
             [key: string]: {
@@ -137245,10 +137236,6 @@ export type UpdateConnectionSettingsData = {
         connectionLlmProxyEnabled?: boolean;
         connectionPluginsEnabled?: boolean;
         connectionRuntimeHandoffEnabled?: boolean;
-        /**
-         * Beta: the Connect page offers the app, which connects the agents on a computer. False offers no download. Has effect only where ARCHESTRA_CONNECT_APP_ENABLED is true.
-         */
-        connectionAppEnabled?: boolean;
         connectionRuntimeHandoffInstructions?: string | null;
         connectionBaseUrls?: Array<{
             url: string;
@@ -137433,7 +137420,6 @@ export type UpdateConnectionSettingsResponses = {
         connectionLlmProxyEnabled: boolean;
         connectionPluginsEnabled: boolean;
         connectionRuntimeHandoffEnabled: boolean;
-        connectionAppEnabled: boolean;
         connectionRuntimeHandoffInstructions: string | null;
         modelProviderOverrides: {
             [key: string]: {
@@ -137751,7 +137737,6 @@ export type UpdateIntegrationSettingsResponses = {
         connectionLlmProxyEnabled: boolean;
         connectionPluginsEnabled: boolean;
         connectionRuntimeHandoffEnabled: boolean;
-        connectionAppEnabled: boolean;
         connectionRuntimeHandoffInstructions: string | null;
         modelProviderOverrides: {
             [key: string]: {
@@ -138015,7 +138000,6 @@ export type UpdateDefaultEnvironmentResponses = {
         connectionLlmProxyEnabled: boolean;
         connectionPluginsEnabled: boolean;
         connectionRuntimeHandoffEnabled: boolean;
-        connectionAppEnabled: boolean;
         connectionRuntimeHandoffInstructions: string | null;
         modelProviderOverrides: {
             [key: string]: {
@@ -138279,7 +138263,6 @@ export type UpdateAuthSettingsResponses = {
         connectionLlmProxyEnabled: boolean;
         connectionPluginsEnabled: boolean;
         connectionRuntimeHandoffEnabled: boolean;
-        connectionAppEnabled: boolean;
         connectionRuntimeHandoffInstructions: string | null;
         modelProviderOverrides: {
             [key: string]: {
@@ -138540,7 +138523,6 @@ export type UpdateKnowledgeSettingsResponses = {
         connectionLlmProxyEnabled: boolean;
         connectionPluginsEnabled: boolean;
         connectionRuntimeHandoffEnabled: boolean;
-        connectionAppEnabled: boolean;
         connectionRuntimeHandoffInstructions: string | null;
         modelProviderOverrides: {
             [key: string]: {
@@ -138791,7 +138773,6 @@ export type DropEmbeddingConfigResponses = {
         connectionLlmProxyEnabled: boolean;
         connectionPluginsEnabled: boolean;
         connectionRuntimeHandoffEnabled: boolean;
-        connectionAppEnabled: boolean;
         connectionRuntimeHandoffInstructions: string | null;
         modelProviderOverrides: {
             [key: string]: {
@@ -139404,7 +139385,6 @@ export type CompleteOnboardingResponses = {
         connectionLlmProxyEnabled: boolean;
         connectionPluginsEnabled: boolean;
         connectionRuntimeHandoffEnabled: boolean;
-        connectionAppEnabled: boolean;
         connectionRuntimeHandoffInstructions: string | null;
         modelProviderOverrides: {
             [key: string]: {

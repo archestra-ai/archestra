@@ -1046,7 +1046,6 @@ class OrganizationModel {
       connectionLlmProxyEnabled: org.connectionLlmProxyEnabled,
       connectionPluginsEnabled: org.connectionPluginsEnabled,
       connectionRuntimeHandoffEnabled: org.connectionRuntimeHandoffEnabled,
-      connectionAppEnabled: org.connectionAppEnabled,
       connectionRuntimeHandoffInstructions:
         org.connectionRuntimeHandoffInstructions ?? null,
       popularAgentOverrides: org.popularAgentOverrides ?? null,

@@ -204,12 +204,6 @@ export const ConfigResponseSchema = z.strictObject({
     }),
     /** Internal UI feedback overlay; on only where its Slack channel is set. */
     devFeedbackEnabled: z.boolean(),
-    /**
-     * BETA: the Connect page's `archestra` app. With it, the organization's
-     * `connectionAppEnabled` setting says whether the page offers the app;
-     * without it, the page offers no download.
-     */
-    connectAppEnabled: z.boolean(),
   }),
   providerBaseUrls: z.record(SupportedProvidersSchema, z.string().nullable()),
 });
@@ -298,7 +292,6 @@ export function getConfigResponse(): z.infer<typeof ConfigResponseSchema> {
         redirectUri: getGoogleDriveOAuthRedirectUri(),
       },
       devFeedbackEnabled: devFeedbackService.isAvailable,
-      connectAppEnabled: config.archestraCli.connectAppEnabled,
     },
     providerBaseUrls: {
       openai: config.llm.openai.baseUrl || null,

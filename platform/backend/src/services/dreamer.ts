@@ -16,6 +16,7 @@ import DreamerProposalModel, {
 } from "@/models/dreamer-proposal";
 import DreamerRecordModel from "@/models/dreamer-record";
 import DreamerRunModel from "@/models/dreamer-run";
+import TaskModel from "@/models/task";
 import type {
   DreamerOwnerFilter,
   DreamerViewer,
@@ -177,6 +178,13 @@ class DreamerService {
       error: "Stopped",
     });
     if (!stopped) throw new ApiError(409, "The run has already ended");
+    // A Miner waiting on its batches sleeps until the next poll: woken now,
+    // it deletes them instead of letting them run on.
+    await TaskModel.wakePending({
+      taskType: "dreamer_run_v2",
+      key: "runId",
+      value: run.id,
+    });
     return this.getRun(params);
   }
 

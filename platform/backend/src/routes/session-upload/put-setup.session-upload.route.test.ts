@@ -4,8 +4,6 @@ import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import {
   bearer,
   signedInDevice,
-  sessionBody,
-  sessionFile,
   sessionUploadApp,
   sha256,
 } from "./session-upload.test-helpers";

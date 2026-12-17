@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import db, { schema } from "@/database";
-import { DreamerRunModel } from "@/models";
+import { DreamerRunModel, TaskModel } from "@/models";
 import { DreamerLostClaim } from "@/models/dreamer-write";
 import { describe, expect, test } from "@/test";
 import { useDreamerTestApp } from "@/test/dreamer-route-app";
@@ -32,6 +32,24 @@ describe("POST /api/dreamer/runs/:id/stop", () => {
       .from(schema.dreamerRunsTable)
       .where(eq(schema.dreamerRunsTable.id, id));
     expect(row).toMatchObject({ state: null, claimToken: null });
+  });
+
+  test("wakes the run's task that sleeps until its next poll", async () => {
+    const id = await ctx.makeRun("running");
+    const later = new Date(Date.now() + 10 * 60_000);
+    const task = await TaskModel.create({
+      taskType: "dreamer_run_v2",
+      payload: { runId: id },
+      scheduledFor: later,
+    });
+
+    expect((await stop(ctx.member, id)).statusCode).toBe(200);
+
+    const [row] = await db
+      .select()
+      .from(schema.tasksTable)
+      .where(eq(schema.tasksTable.id, task.id));
+    expect(row.scheduledFor.getTime()).toBeLessThan(later.getTime());
   });
 
   test("a run that ended is not stopped", async () => {

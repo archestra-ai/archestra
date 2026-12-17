@@ -217,17 +217,10 @@ describe("PUT /api/dreamer/settings", () => {
   });
 
   test("refuses a team of one person", async () => {
-    const response = await put(
-      ctx.member,
-      body({
-        thresholds: {
-          minPrompts: 2,
-          minMinutes: 1,
-          insightSessions: 2,
-          teamPeople: 1,
-        },
-      }),
-    );
+    const payload = body();
+    payload.thresholds.teamPeople = 1;
+
+    const response = await put(ctx.member, payload);
 
     expect(response.statusCode).toBe(400);
   });

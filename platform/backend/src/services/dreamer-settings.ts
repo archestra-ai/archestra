@@ -33,7 +33,7 @@ export async function getDreamerSettings(
     runModelId: row?.runModelId ?? null,
     grouperModelId: row?.grouperModelId ?? null,
     minerBatch: row?.minerBatch ?? false,
-    thresholds: storedThresholds(row?.thresholds),
+    thresholds: storedThresholds(row?.thresholds, defaults),
     defaultThresholds: defaults,
     updatedAt: row?.updatedAt ?? null,
   };
@@ -195,8 +195,9 @@ export async function coreThresholds(
  */
 function storedThresholds(
   stored: Partial<DreamerThresholds> | undefined,
+  defaults = pipelineThresholds(),
 ): DreamerThresholds {
-  const t = { ...pipelineThresholds(), ...stored };
+  const t = { ...defaults, ...stored };
   return {
     minPrompts: t.minPrompts,
     minMinutes: t.minMinutes,

@@ -82,10 +82,16 @@ pub fn run(args: InstallArgs) -> Result<ExitCode, InstallError> {
         }
         None => update::archestra_url(&home).ok_or(InstallError::UrlRequired)?,
     };
-    update::save_archestra_url(&home, &url).map_err(|source| InstallError::SaveUrl {
-        path: layout::archestra_url_path(&home),
-        source,
-    })?;
+    // Only an address that the person gave is saved: it is the one this
+    // program came from, and automatic updates trust it
+    // ([`update::trusted_source`]). Without --url (an install that an update
+    // started) the current context could be one that a link made current.
+    if named {
+        update::save_archestra_url(&home, &url).map_err(|source| InstallError::SaveUrl {
+            path: layout::archestra_url_path(&home),
+            source,
+        })?;
+    }
     let first_install = !layout::program_path(&home).is_file();
     let started = autostart::start(&layout::bridge_config_path(&home), first_install)?;
     shell_path::put_the_program_on_the_path(&home);

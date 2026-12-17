@@ -317,7 +317,10 @@ pub fn read(sources: &Sources<'_>) -> State {
                 .collect(),
         ),
         reach: reach(check),
-        apps: with_failed_run_of_all(apps(&listed, check, sources), sources.runs),
+        apps: with_shared_approval(
+            with_failed_run_of_all(apps(&listed, check, sources), sources.runs),
+            sources.runs,
+        ),
         bridge,
         updating: runs.updating(),
         switching: runs.switching(),
@@ -565,13 +568,20 @@ fn apps(listed: &[Listed], check: Option<&Check>, sources: &Sources<'_>) -> Vec<
 /// a connect that picks the apps.
 fn run_steps(runs: &Runs, app: &str) -> Vec<Step> {
     let board = runs.statuses();
-    let Some(tracked) = board.running(app).or_else(|| board.running(NO_APP)) else {
-        return failed_end(runs, app);
+    // A run of no single app has one approval for all clients: it shows
+    // once ([`with_shared_approval`]), not under each.
+    let (tracked, shared) = match board.running(app) {
+        Some(tracked) => (tracked, false),
+        None => match board.running(NO_APP) {
+            Some(tracked) => (tracked, true),
+            None => return failed_end(runs, app),
+        },
     };
     tracked
         .status()
         .rows_of(app)
         .into_iter()
+        .filter(|row| !(shared && row.label == super::status::APPROVAL_LABEL))
         .map(|row| Step {
             label: row.label,
             state: row.state,
@@ -580,6 +590,42 @@ fn run_steps(runs: &Runs, app: &str) -> Vec<Step> {
             part: row.part,
         })
         .collect()
+}
+
+/// The approval in the browser of a run of no single app, once: under the
+/// first client the menu lists, with the code to compare.
+fn with_shared_approval(mut apps: Vec<AppLine>, runs: &Runs) -> Vec<AppLine> {
+    let Some(tracked) = runs.statuses().running(NO_APP) else {
+        return apps;
+    };
+    let listed = apps.iter().position(|app| {
+        !matches!(
+            app.status,
+            AppStatus::Disabled | AppStatus::PageOnly | AppStatus::NotInstalled
+        )
+    });
+    let carrier = listed.or(if apps.is_empty() { None } else { Some(0) });
+    let Some(carrier) = carrier else {
+        return apps;
+    };
+    let approval: Vec<Step> = tracked
+        .status()
+        .rows_of(apps[carrier].id)
+        .into_iter()
+        .filter(|row| row.label == super::status::APPROVAL_LABEL)
+        .map(|row| Step {
+            label: row.label,
+            state: row.state,
+            sign: row.sign,
+            note: row.note,
+            part: row.part,
+        })
+        .collect();
+    let run = &mut apps[carrier].run;
+    let rest = std::mem::take(run);
+    *run = approval;
+    run.extend(rest);
+    apps
 }
 
 /// A run of no single app (Connect all, a sign-in, a switch) that failed
@@ -681,6 +727,41 @@ mod tests {
 
     use super::*;
     use crate::bridge::autostart::Status;
+
+    /// The approval of a run of no single app shows once, under the first
+    /// client listed, not under each client.
+    #[test]
+    fn a_shared_approval_shows_once() {
+        let runs = Runs::default();
+        runs.statuses().put(
+            NO_APP,
+            super::super::status::RunStatus::connect(None, "Acme AI"),
+        );
+        let approval = |steps: &[Step]| {
+            steps
+                .iter()
+                .filter(|step| step.label == super::super::status::APPROVAL_LABEL)
+                .count()
+        };
+        let line = |id: &'static str, status: AppStatus| AppLine {
+            id,
+            label: id,
+            status,
+            setup: None,
+            run: run_steps(&runs, id),
+            part_run: None,
+        };
+        let apps = with_shared_approval(
+            vec![
+                line("cursor", AppStatus::NotInstalled),
+                line("claude-code", AppStatus::NotConnected),
+                line("codex", AppStatus::NotConnected),
+            ],
+            &runs,
+        );
+        let counts: Vec<usize> = apps.iter().map(|app| approval(&app.run)).collect();
+        assert_eq!(counts, [0, 1, 0]);
+    }
 
     /// A run of a client that failed leaves its end under the client in the
     /// menu, until the next run: no notification says why any more.

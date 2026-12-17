@@ -513,7 +513,7 @@ pub fn remove_stale_downloads(home: &Path) {
     let earlier = format!("archestra-update{}", std::env::consts::EXE_SUFFIX);
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        let downloaded = name.starts_with(DOWNLOADED_PREFIX) || name == earlier;
+        let downloaded = is_download_name(&name) || name == earlier;
         let stale = entry
             .metadata()
             .and_then(|metadata| metadata.modified())
@@ -521,6 +521,30 @@ pub fn remove_stale_downloads(home: &Path) {
             .and_then(|at| at.elapsed().ok())
             .is_some_and(|age| age >= INSTALL_TIMEOUT);
         if downloaded && (stale || name == earlier) && !is_this_program(&entry.path()) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// The name of a program that an update downloaded: `archestra-update-`,
+/// the id of its process, and the suffix of a program of this system. No
+/// other file of the folder is one.
+fn is_download_name(name: &str) -> bool {
+    name.strip_prefix(DOWNLOADED_PREFIX)
+        .and_then(|rest| rest.strip_suffix(std::env::consts::EXE_SUFFIX))
+        .is_some_and(|pid| !pid.is_empty() && pid.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
+/// Removes every program that updates downloaded and the name of before,
+/// whatever their age: `archestra uninstall` takes the program away.
+pub fn remove_all_downloads(home: &Path) {
+    let Ok(entries) = std::fs::read_dir(layout::bin_dir(home)) else {
+        return;
+    };
+    let earlier = format!("archestra-update{}", std::env::consts::EXE_SUFFIX);
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if (is_download_name(&name) || name == earlier) && !is_this_program(&entry.path()) {
             let _ = std::fs::remove_file(entry.path());
         }
     }
@@ -730,10 +754,9 @@ async fn check(home: &Path) -> Result<Option<(String, Update)>, AutoUpdateError>
 /// The update runs with that address, so the program comes from the
 /// Archestra that was checked.
 pub fn trusted_source(home: &Path, base_url: &str) -> bool {
-    let same = |url: &str| {
-        crate::bridge::config::normalize_base_url(url)
-            == crate::bridge::config::normalize_base_url(base_url)
-    };
+    // Compared by origin, as the contexts store their addresses: the same
+    // deployment written another way (`https://Example.com:443/`) is the same.
+    let same = |url: &str| origin_of(url) == origin_of(base_url);
     let installed_from = std::fs::read_to_string(crate::layout::archestra_url_path(home))
         .is_ok_and(|saved| !saved.trim().is_empty() && same(saved.trim()));
     // A receipt is written once the person approved a connect in the
@@ -926,6 +949,22 @@ fn run_with(args: &UpdateArgs, report: &Report) -> Result<ExitCode, UpdateComman
     let _lock = UpdateLock::try_acquire(&home)
         .map_err(UpdateCommandError::Lock)?
         .ok_or(UpdateCommandError::Busy)?;
+    // A setup may have installed another program before the lock was
+    // taken: still an update of the one in place now? Only forward.
+    let now_installed = Own::installed(&home);
+    let served_now = ServedProgram {
+        version: update.version.clone(),
+        sha256: update.sha256.clone(),
+        auto_update: true,
+    };
+    if update_of(Some(served_now.clone()), now_installed.as_ref()).is_none() {
+        report.say(nothing_to_update(
+            Some(&served_now),
+            now_installed.as_ref(),
+            present,
+        ));
+        return Ok(ExitCode::SUCCESS);
+    }
     report.working(Step::Download);
     report.say(&downloading_message(&update));
     let downloaded =
@@ -997,11 +1036,15 @@ pub(crate) fn wait_at_most(
     limit: Duration,
 ) -> Option<std::process::ExitStatus> {
     let deadline = std::time::Instant::now() + limit;
+    // Short waits first: most tools end in milliseconds, and the menu of the
+    // tray icon waits for some of them.
+    let mut pause = Duration::from_millis(2);
     loop {
         match child.try_wait() {
             Ok(Some(status)) => return Some(status),
             Ok(None) if std::time::Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_millis(100));
+                std::thread::sleep(pause);
+                pause = (pause * 2).min(Duration::from_millis(100));
             }
             Ok(None) | Err(_) => {
                 let _ = child.kill();
@@ -1348,7 +1391,8 @@ mod tests {
         let stale = bin.join(format!("archestra-update-2{exe}"));
         let earlier = bin.join(format!("archestra-update{exe}"));
         let other = bin.join(format!("archestra{exe}"));
-        for file in [&fresh, &stale, &earlier, &other] {
+        let backup = bin.join("archestra-update-backup");
+        for file in [&fresh, &stale, &earlier, &other, &backup] {
             std::fs::write(file, b"program").expect("write");
         }
         let long_ago = std::time::SystemTime::now() - INSTALL_TIMEOUT - Duration::from_secs(60);
@@ -1357,7 +1401,14 @@ mod tests {
             .open(&stale)
             .and_then(|file| file.set_modified(long_ago))
             .expect("age");
+        std::fs::File::options()
+            .write(true)
+            .open(&backup)
+            .and_then(|file| file.set_modified(long_ago))
+            .expect("age");
         remove_stale_downloads(home.path());
+        // A file of another tool with a name like it stays.
+        assert!(backup.exists());
         assert!(fresh.exists(), "an install may run from it");
         assert!(!stale.exists());
         assert!(!earlier.exists());

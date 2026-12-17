@@ -232,6 +232,8 @@ enum ProgramRemoval {
 /// empty.
 fn remove_program(home: &Path) -> io::Result<ProgramRemoval> {
     let program = layout::program_path(home);
+    // What updates downloaded and left there goes with the program.
+    crate::update::remove_all_downloads(home);
     let folders = [layout::bin_dir(home), layout::archestra_dir(home)];
     #[cfg(windows)]
     if is_this_program(&program) {
@@ -419,6 +421,11 @@ mod tests {
         let home = tempfile::tempdir().expect("temp home");
         let program = layout::program_path(home.path());
         write(&program);
+        // A program that an update downloaded and left goes too.
+        write(&layout::bin_dir(home.path()).join(format!(
+            "archestra-update-4242{}",
+            std::env::consts::EXE_SUFFIX
+        )));
 
         assert_eq!(
             remove_program(home.path()).expect("remove"),

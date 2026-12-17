@@ -38,6 +38,13 @@ type Scope = {
   secret: string | undefined;
 };
 
+/**
+ * Issues a reference. Nothing issues one any more: the Disconnect dialog
+ * that handed it out with its cleanup prompt is gone, and the `archestra`
+ * app disconnects without an agent. The checks below stay until the Cursor
+ * hook that reads their answer is retired with them.
+ * @public — exported for the tests of those checks
+ */
 export function issueDisconnectReference(
   params: Scope & { now?: number },
 ): DisconnectReference {

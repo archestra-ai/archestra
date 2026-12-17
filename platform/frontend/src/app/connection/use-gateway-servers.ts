@@ -2,11 +2,7 @@
 
 import { useMemo } from "react";
 import { useProfile } from "@/lib/agent.query";
-import {
-  groupCatalogTools,
-  useAllCatalogTools,
-  useInternalMcpCatalog,
-} from "@/lib/mcp/internal-mcp-catalog.query";
+import { useInternalMcpCatalog } from "@/lib/mcp/internal-mcp-catalog.query";
 import { useMcpRegistryRowsByIds } from "@/lib/mcp/use-mcp-registry-rows-by-ids";
 
 /** One MCP server a gateway exposes, most tools first. */
@@ -21,18 +17,13 @@ export interface GatewayServer {
   icon: string | null;
   description: string | null;
   toolCount: number;
-  /** Tool names (prefix stripped); filled only with `withTools`. */
-  tools: { name: string; description: string | null }[];
 }
 
 /**
  * The MCP servers a gateway exposes. An "access all tools" gateway has no
  * tool list of its own, so every server in the org's catalog counts.
  */
-export function useGatewayServers(
-  gatewayId: string | undefined,
-  params?: { withTools?: boolean },
-) {
+export function useGatewayServers(gatewayId: string | undefined) {
   const profileQuery = useProfile(gatewayId);
   const gateway = profileQuery.data;
   const accessAll = gateway?.accessAllTools ?? false;
@@ -71,17 +62,10 @@ export function useGatewayServers(
     description: string | null;
     toolCount?: number;
   }> = accessAll ? (fullCatalog ?? NO_CATALOG) : toolCatalogRows.data;
-  const withTools = params?.withTools ?? false;
-  const { data: catalogTools } = useAllCatalogTools({
-    enabled: accessAll && withTools,
-  });
 
   const servers = useMemo<GatewayServer[]>(() => {
     const byId = new Map(catalog.map((c) => [c.id, c]));
     if (accessAll) {
-      const toolsByCatalog = withTools
-        ? groupCatalogTools(catalogTools)
-        : new Map();
       // An "access all tools" gateway covers the MCP registry, not apps.
       return catalog
         .filter((c) => c.serverType !== "app")
@@ -92,23 +76,15 @@ export function useGatewayServers(
           icon: c.icon,
           description: c.description,
           toolCount: c.toolCount ?? 0,
-          tools: (toolsByCatalog.get(c.id) ?? []).map(
-            (t: { name: string }) => ({
-              name: shortToolName(t.name),
-              description: null,
-            }),
-          ),
         }))
         .sort((a, b) => b.toolCount - a.toolCount);
     }
-    const groups = new Map<string | null, GatewayServer["tools"]>();
+    const counts = new Map<string | null, number>();
     for (const t of gateway?.tools ?? []) {
-      const list = groups.get(t.catalogId) ?? [];
-      list.push({ name: shortToolName(t.name), description: t.description });
-      groups.set(t.catalogId, list);
+      counts.set(t.catalogId, (counts.get(t.catalogId) ?? 0) + 1);
     }
-    return [...groups.entries()]
-      .map(([catalogId, tools]) => {
+    return [...counts.entries()]
+      .map(([catalogId, toolCount]) => {
         const item = catalogId ? byId.get(catalogId) : undefined;
         return {
           key: catalogId ?? "other",
@@ -116,12 +92,11 @@ export function useGatewayServers(
           catalogName: item?.name ?? nameFromPrefix(gateway?.tools, catalogId),
           icon: item?.iconUrl ?? item?.icon ?? null,
           description: item?.description ?? null,
-          toolCount: tools.length,
-          tools: withTools ? tools : [],
+          toolCount,
         };
       })
       .sort((a, b) => b.toolCount - a.toolCount);
-  }, [accessAll, gateway?.tools, catalog, catalogTools, withTools]);
+  }, [accessAll, gateway?.tools, catalog]);
 
   return { gateway, profileQuery, accessAll, servers };
 }
@@ -138,9 +113,4 @@ function nameFromPrefix(
   const i = tool?.name.indexOf("__") ?? -1;
   if (!tool || i <= 0) return null;
   return tool.name.charAt(0).toUpperCase() + tool.name.slice(1, i);
-}
-
-function shortToolName(name: string) {
-  const i = name.indexOf("__");
-  return i === -1 ? name : name.slice(i + 2);
 }

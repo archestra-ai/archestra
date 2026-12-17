@@ -1244,7 +1244,6 @@ export const RouteId = {
   RotateSkillShareLink: "rotateSkillShareLink",
 
   // Connection Setup Routes
-  GetClientConnectionInstaller: "getClientConnectionInstaller",
   StartClientConnection: "startClientConnection",
   PollClientConnection: "pollClientConnection",
   GetClientConnection: "getClientConnection",
@@ -1268,12 +1267,8 @@ export const RouteId = {
   GetDreamerDeviceWaitingProposals: "getDreamerDeviceWaitingProposals",
   PutDreamerDeviceApply: "putDreamerDeviceApply",
   PutDreamerDeviceUndo: "putDreamerDeviceUndo",
-  StartClientConnectionRun: "startClientConnectionRun",
-  TakeClientConnectionRun: "takeClientConnectionRun",
-  GetClientConnectionRun: "getClientConnectionRun",
   // Desktop devices: computers that run the tunnel client for desktop MCP servers
   GetDesktopDevices: "getDesktopDevices",
-  DeleteDesktopDevice: "deleteDesktopDevice",
   UpdateDesktopDeviceServer: "updateDesktopDeviceServer",
   RestartDesktopDeviceServer: "restartDesktopDeviceServer",
   TestDesktopDeviceServer: "testDesktopDeviceServer",
@@ -1314,16 +1309,14 @@ export const RouteId = {
   GetMfilesVafAddOnPackage: "getMfilesVafAddOnPackage",
   GetMfilesVafAddOnDistribution: "getMfilesVafAddOnDistribution",
   GetConnectionSetupScript: "getConnectionSetupScript",
-  CreateConnectionVirtualKey: "createConnectionVirtualKey",
-  CreateConnectionPassthroughKey: "createConnectionPassthroughKey",
   GetConnectionInstructions: "getConnectionInstructions",
   ReportCursorHookEvent: "reportCursorHookEvent",
   GetConnectionRuntime: "getConnectionRuntime",
   GetConnectionHealth: "getConnectionHealth",
   RenderStartupGuard: "renderStartupGuard",
   GetConnectedClients: "getConnectedClients",
-  DisconnectConnectedClient: "disconnectConnectedClient",
-  GetDisconnectReference: "getDisconnectReference",
+  GetConnectedDevices: "getConnectedDevices",
+  RevokeConnectedDevice: "revokeConnectedDevice",
 
   // MCP App Routes
   GetApps: "getApps",

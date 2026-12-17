@@ -138,14 +138,6 @@ export const CONNECT_SETUP_PARTS = [
 
 export type ConnectSetupPart = (typeof CONNECT_SETUP_PARTS)[number];
 
-/** Reads a comma-separated `exclude` value, dropping anything unknown. */
-export function parseConnectExclude(
-  value: string | null | undefined,
-): ConnectSetupPart[] {
-  const listed = new Set((value ?? "").split(","));
-  return CONNECT_SETUP_PARTS.filter((part) => listed.has(part));
-}
-
 /**
  * Apps with a setup installer: the installer and disconnect.md accept these,
  * and connect.md points them to the Connect page. The Connect page features
@@ -279,73 +271,6 @@ export function cursorDisconnectCommand(
   const script = "$HOME/.cursor/archestra/disconnect.cjs";
   return `if [ -f "${script}" ]; then node "${script}"${wait}; else printf '%s\\n' 'No local cleanup script remains.'; fi`;
 }
-
-/**
- * What a setup leaves on the user's machine, one short line each, as the
- * Connect page's disconnect dialogs list it. Kept in line with the
- * inventories in frontend/src/app/disconnect.md/route.ts.
- */
-export const INSTALLER_CLIENT_FOOTPRINT: Record<InstallerClientId, string[]> = {
-  "grok-build": [
-    "Managed model, MCP and native skills in ~/.archestra/grok/native/ (dedicated GROK_HOME)",
-    "Managed startup screen and grok function in your shell profile",
-    "Private restoration snapshot and disconnect script in ~/.archestra/grok/",
-  ],
-  "claude-code": [
-    "MCP server entry (claude mcp add, user scope)",
-    "Plugin and skills",
-    "~/.claude/settings.json (model routing)",
-    "Startup check in your shell profile",
-  ],
-  cursor: [
-    "~/.cursor/mcp.json (gateway, and web search and fetch tools)",
-    "~/.cursor/hooks.json (Guardrails hooks)",
-    "~/.cursor/permissions.json (MCP allowlist entries)",
-    "~/.cursor/archestra/ (Guardrails helper, web tools and cleanup script)",
-    "~/.cursor/skills/",
-    "Cursor settings: Web Search Tool and Web Fetch Tool switched off",
-    "Cursor's command-line agent: its sign-in to the gateway",
-  ],
-  codex: [
-    "~/.codex/config.toml (gateway, model provider, skills marketplace)",
-    "Plugins from the skills marketplace",
-    "Startup check in your shell profile",
-  ],
-  chatgpt: [
-    "~/.codex/config.toml (gateway, model provider, plugins)",
-    "Shared skills installed through the plugin marketplace",
-    "Startup check in your shell profile",
-  ],
-  pi: [
-    "arcpi launcher and connection checks on your user PATH",
-    "Private restoration snapshot (arcpi --disconnect)",
-    "Shared skills association (shared marketplace files are preserved)",
-    "~/.pi/agent/extensions/archestra-pi.js (native guardrails and model routing)",
-    "~/.pi/agent/mcp.json (gateway)",
-    "~/.archestra/pi/connection.json (model settings and access key)",
-  ],
-  "kimi-code": [
-    "~/.kimi-code/config.toml (model routing, permission mode and gateway tool rules)",
-    "~/.kimi-code/mcp.json (gateway)",
-    "~/.kimi-code/AGENTS.md (instructions block)",
-    "Skills in ~/.archestra/kimi-code/skills/",
-    "Startup check in your shell profile",
-  ],
-  "claude-desktop": ["A dedicated Claude Desktop profile"],
-  "copilot-cli": [
-    "MCP server entry (copilot mcp add)",
-    "~/.copilot/settings.json (skills marketplace)",
-    "Provider and model settings in ~/.copilot/providers.json and settings.json",
-    "Startup check in your shell profile",
-  ],
-  ...openCodeFamilyRecord((client) => [
-    `${client.configFile} (gateway and model routing)`,
-    `Skills folder in ~/.config/${client.dir}/skills/`,
-    "Routing plugin archestra-llm-proxy.js",
-    "~/.archestra state file",
-    "Startup check in your shell profile",
-  ]),
-};
 
 /**
  * The profile id the Claude Desktop installer writes:
@@ -486,15 +411,6 @@ export function signedInAgentId(oauthClientId: string): string {
 /** The OAuth client id behind {@link signedInAgentId}, or null. */
 export function oauthClientIdOf(agentId: string): string | null {
   return agentId.startsWith("oauth:") ? agentId.slice("oauth:".length) : null;
-}
-
-/** Whether revoking an agent signs it out of the gateway. */
-export function revokeSignsOut(agentId: string): boolean {
-  return (
-    agentId === "chatgpt" ||
-    isOAuthRecognisedClient(agentId) ||
-    oauthClientIdOf(agentId) !== null
-  );
 }
 
 /** A known agent's name; null for one known only from its sign-in. */

@@ -17,7 +17,6 @@ import {
   resolveDefaultBaseUrl,
 } from "@/app/connection/connection-base-urls.utils";
 import { AgentSelector } from "@/components/agent-selector";
-import { BetaBadge } from "@/components/beta-badge";
 import { CodeText } from "@/components/code-text";
 import { WithPermissions } from "@/components/roles/with-permissions";
 import {
@@ -34,7 +33,6 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { useAgentOptionsByIds } from "@/lib/agent-options.query";
 import config from "@/lib/config/config";
-import { useFeature } from "@/lib/config/config.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { useLlmProviderApiKeys } from "@/lib/llm-provider-api-keys.query";
 import {
@@ -93,9 +91,6 @@ export function ConnectionSettingsForm() {
   const [skillsEnabled, setSkillsEnabled] = useState(true);
   const [llmProxyEnabled, setLlmProxyEnabled] = useState(true);
   const [pluginsEnabled, setPluginsEnabled] = useState(true);
-  // BETA: the switch exists only where the deployment turned the app on.
-  const appBeta = useFeature("connectAppEnabled") === true;
-  const [appEnabled, setAppEnabled] = useState(true);
   const [runtimeHandoffEnabled, setRuntimeHandoffEnabled] = useState(true);
   const [runtimeHandoffInstructions, setRuntimeHandoffInstructions] =
     useState(defaultInstructions);
@@ -124,7 +119,6 @@ export function ConnectionSettingsForm() {
     setSkillsEnabled(organization.connectionSkillsEnabled);
     setLlmProxyEnabled(organization.connectionLlmProxyEnabled);
     setPluginsEnabled(organization.connectionPluginsEnabled);
-    setAppEnabled(organization.connectionAppEnabled ?? true);
     setRuntimeHandoffEnabled(
       organization.connectionRuntimeHandoffEnabled ?? true,
     );
@@ -190,7 +184,6 @@ export function ConnectionSettingsForm() {
   const serverSkillsEnabled = organization?.connectionSkillsEnabled ?? true;
   const serverLlmProxyEnabled = organization?.connectionLlmProxyEnabled ?? true;
   const serverPluginsEnabled = organization?.connectionPluginsEnabled ?? true;
-  const serverAppEnabled = organization?.connectionAppEnabled ?? true;
   const serverRuntimeHandoffEnabled =
     organization?.connectionRuntimeHandoffEnabled ?? true;
   const serverRuntimeHandoffInstructions = resolveRuntimeHandoffInstructions({
@@ -214,7 +207,6 @@ export function ConnectionSettingsForm() {
     runtimeHandoffEnabled !== serverRuntimeHandoffEnabled ||
     runtimeHandoffInstructions !== serverRuntimeHandoffInstructions ||
     pluginsEnabled !== serverPluginsEnabled ||
-    appEnabled !== serverAppEnabled ||
     baseUrlsDirty;
 
   // Collapse "all selected" back to null so future clients/providers are
@@ -254,9 +246,6 @@ export function ConnectionSettingsForm() {
       ...(pluginsEnabled !== serverPluginsEnabled
         ? { connectionPluginsEnabled: pluginsEnabled }
         : {}),
-      ...(appEnabled !== serverAppEnabled
-        ? { connectionAppEnabled: appEnabled }
-        : {}),
     });
   };
 
@@ -271,7 +260,6 @@ export function ConnectionSettingsForm() {
     setSkillsEnabled(serverSkillsEnabled);
     setLlmProxyEnabled(serverLlmProxyEnabled);
     setPluginsEnabled(serverPluginsEnabled);
-    setAppEnabled(serverAppEnabled);
     setRuntimeHandoffEnabled(serverRuntimeHandoffEnabled);
     setRuntimeHandoffInstructions(serverRuntimeHandoffInstructions);
   };
@@ -331,25 +319,6 @@ export function ConnectionSettingsForm() {
                   disabled={locked}
                 />
               </SettingRow>
-
-              {appBeta && (
-                <SettingRow
-                  title={
-                    <span className="flex items-center gap-2">
-                      <span>Connect with the {appName} app</span>
-                      <BetaBadge />
-                    </span>
-                  }
-                  description="Connect local agents with the CLI and desktop helper app"
-                >
-                  <Switch
-                    checked={appEnabled}
-                    onCheckedChange={setAppEnabled}
-                    disabled={locked}
-                    aria-label="Offer the desktop app on the Connect page"
-                  />
-                </SettingRow>
-              )}
 
               <SettingRow
                 title="Default client"

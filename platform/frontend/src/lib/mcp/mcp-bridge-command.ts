@@ -33,35 +33,28 @@ export function installCommand(baseUrl: string, windows: boolean): string {
 }
 
 /**
- * The command that installs the `archestra` CLI and adds this deployment to
- * it, so `archestra connect --host` on the Connect page finds it. Neither
- * form switches from another current context: `connect` does that.
+ * The command that installs the `archestra` CLI and signs it in to this
+ * deployment: {@link installCommand}, then `archestra login`, by the full
+ * path of the installed program (the terminal does not have the new PATH
+ * yet). The login opens the approval in the browser, then connects the
+ * agents on the computer. A computer that has the CLI runs the same command:
+ * the install brings the program up to date, and the login connects it.
  *
- * - `addsContext`: the program the deployment serves adds the deployment
- *   itself at `archestra install --url`, so the command is
- *   {@link installCommand} alone.
- * - Otherwise: {@link installCommand}, then `archestra context add`, by the
- *   full path of the installed program (the terminal does not have the new
- *   PATH yet). An address that is a context already only prints which one.
+ * - `--url` names this deployment for the login, whatever context is current.
  * - Windows PowerShell 5.1 has no `&&`: the parts go one after the other.
  */
-export function installCliCommand(
-  baseUrl: string,
-  windows: boolean,
-  addsContext: boolean,
-): string {
-  if (addsContext) return installCommand(baseUrl, windows);
+export function loginCommand(baseUrl: string, windows: boolean): string {
   const origin = deploymentAddress(baseUrl);
   if (windows) {
     return (
       `${installCommand(baseUrl, true)}; \`\n` +
       `  & "$env:USERPROFILE\\.archestra\\bin\\archestra.exe" \`\n` +
-      `    context add ${origin}`
+      `    login --url ${origin}`
     );
   }
   return (
     `${installCommand(baseUrl, false)} && \\\n` +
-    `  ~/.archestra/bin/archestra context add ${origin}`
+    `  ~/.archestra/bin/archestra login --url ${origin}`
   );
 }
 

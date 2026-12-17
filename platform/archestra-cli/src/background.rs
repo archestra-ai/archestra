@@ -124,6 +124,7 @@ fn auto_update_of(home: &Path) -> Option<update::AutoUpdate> {
         home: home.to_owned(),
         install: start_downloaded_program,
         interval: update::CHECK_INTERVAL,
+        retry_waits: &update::RETRY_WAITS,
     })
 }
 

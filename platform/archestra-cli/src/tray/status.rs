@@ -549,6 +549,39 @@ impl End {
         }
     }
 
+    /// An update that installed its program and failed after that, at the
+    /// start of `archestra` in the background: `reason`, as the run said it.
+    /// The program is updated, so the text does not say that the update did
+    /// not finish.
+    pub fn updated_with_failure(
+        product: &str,
+        version: Option<&str>,
+        reason: Option<String>,
+    ) -> Self {
+        let Self { title, .. } = Self::updated(product, version);
+        Self {
+            text: match &reason {
+                Some(reason) => format!("{title}. {reason}"),
+                None => format!("{title}."),
+            },
+            failed: true,
+            body: reason,
+            title,
+        }
+    }
+
+    /// Another update was in work, and installs the program: the tray icon
+    /// starts again from it at its next check.
+    pub fn updating_elsewhere(product: &str) -> Self {
+        let title = format!("{product} is updating");
+        Self {
+            text: format!("{title}."),
+            failed: false,
+            title,
+            body: None,
+        }
+    }
+
     /// An update that did not finish: `reason`, as the run said it.
     pub fn update_failed(reason: Option<String>) -> Self {
         let title = "The update did not finish".to_owned();

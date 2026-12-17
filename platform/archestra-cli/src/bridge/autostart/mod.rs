@@ -455,8 +455,21 @@ fn spawn_in_own_process_group(program: &Path, arguments: &[OsString]) -> io::Res
 /// rename: the file of a running program is not written. On Windows a
 /// running program cannot be replaced at all, so the caller stops the MCP
 /// bridge first, and the file of a tray icon that runs is moved aside.
+///
+/// A newer version there stays, as an update never installs an older one
+/// ([`crate::update::update_of`]): an older download that runs `archestra
+/// install` or `archestra bridge start` starts `archestra` in the
+/// background from the newer program.
 fn install_program(home: &Path, current_program: &Path) -> Result<PathBuf, AutostartError> {
     let program = layout::program_path(home);
+    if keeps_newer_program(
+        &program,
+        current_program,
+        crate::connect::plan::PROGRAM_VERSION,
+    ) {
+        tracing::info!("a newer archestra is installed: it stays");
+        return Ok(program);
+    }
     match crate::connect::install::replace_program(current_program, &program) {
         Ok(()) => Ok(program),
         Err(source) => Err(AutostartError::CopyProgram {
@@ -464,6 +477,18 @@ fn install_program(home: &Path, current_program: &Path) -> Result<PathBuf, Autos
             source,
         }),
     }
+}
+
+/// The program at `installed` is of a newer version than `own_version`, the
+/// version of `current_program`. Only asked when the two are other files: a
+/// program that runs from `~/.archestra/bin` replaces nothing.
+fn keeps_newer_program(installed: &Path, current_program: &Path, own_version: &str) -> bool {
+    if !installed.is_file() || crate::connect::install::same_file(installed, current_program) {
+        return false;
+    }
+    let own = crate::update::version_core(own_version);
+    let theirs = crate::connect::install::program_version(installed);
+    matches!((theirs, own), (Some(theirs), Some(own)) if theirs > own)
 }
 
 /// The program for an entry of the start at login: the copy in
@@ -558,6 +583,39 @@ mod tests {
         // The process that this program started ended, but an MCP bridge
         // runs: the one that the update started, or one that ran already.
         assert_eq!(start_check(true, Some(true)), StartCheck::Runs);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_older_program_does_not_replace_a_newer_installed_one() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = tempfile::tempdir().expect("temp home");
+        let installed = layout::program_path(home.path());
+        fs::create_dir_all(installed.parent().expect("bin")).expect("mkdir");
+        let write = |version: &str| {
+            fs::write(
+                &installed,
+                format!("#!/bin/sh\necho 'archestra {version}'\n"),
+            )
+            .expect("program");
+            fs::set_permissions(&installed, fs::Permissions::from_mode(0o755)).expect("mode");
+        };
+        let downloaded = home.path().join("archestra");
+        fs::write(&downloaded, b"program").expect("write");
+
+        write("0.3.1");
+        assert!(keeps_newer_program(&installed, &downloaded, "0.3.0"));
+        assert!(keeps_newer_program(&installed, &downloaded, "0.3.0-dev"));
+        // The same version or an older one there is replaced, as before.
+        write("0.3.0");
+        assert!(!keeps_newer_program(&installed, &downloaded, "0.3.0"));
+        assert!(!keeps_newer_program(&installed, &downloaded, "0.3.1"));
+        // A program from before `--version` is older.
+        fs::write(&installed, "#!/bin/sh\nexit 2\n").expect("program");
+        assert!(!keeps_newer_program(&installed, &downloaded, "0.3.0"));
+        // The program that runs from there replaces nothing.
+        write("0.9.0");
+        assert!(!keeps_newer_program(&installed, &installed, "0.3.0"));
     }
 
     #[test]

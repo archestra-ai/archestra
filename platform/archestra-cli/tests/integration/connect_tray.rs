@@ -1063,10 +1063,31 @@ fn the_check_asks_the_deployment_what_it_offers_and_serves() {
     served["programVersion"] = json!("9.9.9");
     served["programSha256"] = json!("a".repeat(64));
     world.mock.set_manifest(served);
+    // The installed program names no version (`--version`): it is from
+    // before it, so every program that names one is newer.
+    let found = snapshot::check(&home, &world.mock.base_url).update;
     assert_eq!(
-        snapshot::check(&home, &world.mock.base_url).update,
-        Some(Some("9.9.9".to_owned()))
+        found.as_ref().and_then(|update| update.version.as_deref()),
+        Some("9.9.9")
     );
+    assert_eq!(found.map(|update| update.sha256), Some("a".repeat(64)));
+
+    // An installed program of a newer version stays: what an older one is
+    // served is no update.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::write(&program, "#!/bin/sh\necho 'archestra 99.0.0'\n").expect("program");
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("mode");
+        assert_eq!(snapshot::check(&home, &world.mock.base_url).update, None);
+        std::fs::write(&program, "#!/bin/sh\necho 'archestra 9.9.9'\n").expect("program");
+        // The same version with other bytes is another build: an update.
+        assert!(
+            snapshot::check(&home, &world.mock.base_url)
+                .update
+                .is_some()
+        );
+    }
 
     // An Archestra from before the command answers: it is there, and its
     // Connect page sets up each app.

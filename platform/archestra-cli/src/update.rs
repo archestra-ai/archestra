@@ -1,11 +1,27 @@
 //! The update of the `archestra` program from the Archestra that it comes
 //! from.
 //!
-//! Archestra says which program it serves for this computer, with the
-//! SHA-256 of its file (`GET /api/archestra-cli/<target>/info`, no sign-in).
-//! Another checksum than the one of the program that runs is an update:
-//! [`update_of`]. The checksum decides, not the version, so the computer also
-//! follows an Archestra that went back to an older program.
+//! Archestra says which program it serves for this computer, with its
+//! version and the SHA-256 of its file (`GET /api/archestra-cli/<target>/info`,
+//! no sign-in). [`update_of`] decides, for every path that updates the
+//! program (the MCP bridge, `archestra` in the background, the tray icon and
+//! `archestra update`):
+//!
+//! - a newer version is an update;
+//! - the same version with another SHA-256 is an update (another build of
+//!   it, such as each build of a developer);
+//! - an older version is never one, and neither is a program whose version
+//!   Archestra does not name.
+//!
+//! The program only moves forward. A computer knows several Archestras, of
+//! several versions, and one program serves them all: a newer program reads
+//! what an older one wrote on this computer and talks to every older
+//! Archestra (see "Compatibility" in the README). An older program could do
+//! neither, so no update installs one.
+//!
+//! One update runs at a time on a computer ([`UpdateLock`]): the tray icon
+//! and `archestra` in the background both look for updates, and the one
+//! that comes second leaves it to the first.
 //!
 //! The update has two parts that are kept apart:
 //!
@@ -38,19 +54,21 @@
 //!
 //! [`auto_update_loop`] does them in `archestra` in the background
 //! ([`crate::background`]), with or without the MCP bridge, when Archestra
-//! allows it and no tool call is in work. How it starts the downloaded
-//! program is the part of each OS:
+//! allows it (every Archestra does) and no tool call is in work. How it
+//! starts the downloaded program is the part of each OS:
 //! [`crate::bridge::autostart::start_downloaded_program`].
 //!
 //! - macOS: a release is signed, so each build is the same application to
 //!   the privacy settings of macOS, and an update keeps the permissions that
 //!   the MCP servers got.
-//! - `archestra` in the background tries one program two times at most, and
-//!   the second time only after a new start ([`MAX_TRIES`]). So an install
-//!   that ended midway gets one more try at the next login, and a program
-//!   that cannot install itself is not started again at each check.
+//! - An update that did not finish is never left behind: each updater tries
+//!   the same program again on a schedule ([`RETRY_WAITS`]: after 1, 5 and
+//!   15 minutes, then every hour), with no new start needed. So an install
+//!   that ended midway is finished at a later check, and a program that
+//!   cannot install itself is not started again at each check.
 
 use std::ffi::OsString;
+use std::fs::{File, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -63,6 +81,8 @@ use crate::bridge::config::{self, Config};
 use crate::bridge::control_plane::{self, ControlPlaneError, ServedProgram};
 use crate::bridge::{Update, files};
 use crate::connect::config as connect_config;
+use crate::connect::manifest;
+use crate::connect::plan::PROGRAM_VERSION;
 use crate::connect::remote::origin_of;
 use crate::contexts::{self, ContextError};
 use crate::{layout, program};
@@ -78,6 +98,42 @@ const IDLE_CHECK_INTERVAL: Duration = Duration::from_secs(2);
 /// After this long with tool calls in work, the update goes on: one tool
 /// call is never in work for longer than two minutes.
 const IDLE_WAIT_MAX: Duration = Duration::from_secs(10 * 60);
+/// The waits before the next try of a program whose update did not finish,
+/// by the number of tries so far: after the first, the second, the third,
+/// and every later one. Every updater follows them: `archestra` in the
+/// background, the update of the tray icon, and its start again from the
+/// new program. None waits for a new start, so an update is never left
+/// behind until the next login.
+pub const RETRY_WAITS: [Duration; 4] = [
+    Duration::from_secs(60),
+    Duration::from_secs(5 * 60),
+    Duration::from_secs(15 * 60),
+    Duration::from_secs(60 * 60),
+];
+/// The longest `archestra update` waits for the downloaded program to
+/// install itself. One that hangs (a system tool that does not answer) is
+/// stopped, so the lock of the update and the tray icon are free again.
+const INSTALL_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+
+/// The wait before the next try, after `tries` tries, by `waits`
+/// ([`RETRY_WAITS`]). No try yet: no wait.
+pub fn retry_wait(tries: u32, waits: &[Duration]) -> Duration {
+    let Some(last) = waits.len().checked_sub(1) else {
+        return Duration::ZERO;
+    };
+    match usize::try_from(tries) {
+        Ok(0) => Duration::ZERO,
+        Ok(tries) => waits[(tries - 1).min(last)],
+        Err(_) => waits[last],
+    }
+}
+
+/// The next try is due: `tries` tries so far, the last one `elapsed` ago.
+/// `None`: the time of the last try is not known, or the clock went back
+/// since; the try is due then, so a changed clock never holds an update.
+pub fn retry_due(tries: u32, elapsed: Option<Duration>, waits: &[Duration]) -> bool {
+    tries == 0 || elapsed.is_none_or(|elapsed| elapsed >= retry_wait(tries, waits))
+}
 
 /// The options of `archestra update`.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -246,17 +302,119 @@ pub async fn served_program(
     control_plane::served_program_info(http, base_url, &program::target()).await
 }
 
-/// The update that Archestra shows: it serves a program with another
-/// checksum than `own_sha256`. `None`: the same program, no program for this
-/// computer, or the checksum of this program is not known.
-pub fn update_of(served: Option<ServedProgram>, own_sha256: Option<&str>) -> Option<Update> {
+/// A program on this computer, as an update weighs it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Own {
+    /// `major.minor.patch`. `None`: the program does not say it, as one from
+    /// before `--version`, which is older than every program that names one.
+    pub version: Option<(u64, u64, u64)>,
+    /// The SHA-256 of its file, in lower-case hex.
+    pub sha256: String,
+}
+
+impl Own {
+    /// The program that runs. `None`: its file cannot be read.
+    pub fn this_program() -> Option<Self> {
+        Some(Self {
+            version: version_core(PROGRAM_VERSION),
+            sha256: program::own_sha256()?.to_owned(),
+        })
+    }
+
+    /// The program in `~/.archestra/bin`. `None`: there is none. Its version
+    /// is that of this program when it is this program, else what it says
+    /// for `--version`, asked once for each file.
+    pub fn installed(home: &Path) -> Option<Self> {
+        let path = layout::program_path(home);
+        let sha256 = program::file_sha256(&path).ok()?;
+        if program::own_sha256().is_some_and(|own| own.eq_ignore_ascii_case(&sha256)) {
+            return Some(Self {
+                version: version_core(PROGRAM_VERSION),
+                sha256,
+            });
+        }
+        type Asked = (String, Option<(u64, u64, u64)>);
+        static ASKED: std::sync::Mutex<Option<Asked>> = std::sync::Mutex::new(None);
+        let mut asked = ASKED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let version = match asked.as_ref() {
+            Some((asked_sha256, version)) if *asked_sha256 == sha256 => *version,
+            _ => {
+                let version = crate::connect::install::program_version(&path);
+                *asked = Some((sha256.clone(), version));
+                version
+            }
+        };
+        Some(Self { version, sha256 })
+    }
+}
+
+/// `major.minor.patch` of a version of the program, without a `v` before it
+/// and without what follows a `-` or a `+`: a build of a developer
+/// (`0.3.0-dev`) is of the version it is built from. `None`: no version.
+pub fn version_core(text: &str) -> Option<(u64, u64, u64)> {
+    let text = text.trim();
+    let text = text.strip_prefix('v').unwrap_or(text);
+    let core = text.split(['-', '+']).next()?;
+    manifest::version(core)
+}
+
+/// The update that Archestra serves for `own`, by the rule of this module:
+/// a newer version, or the same version with another SHA-256. `None`: the
+/// same program, an older one, one whose version Archestra does not name,
+/// no program for this computer, or `own` is not known.
+pub fn update_of(served: Option<ServedProgram>, own: Option<&Own>) -> Option<Update> {
     let served = served?;
-    let own_sha256 = own_sha256?;
-    (!served.sha256.eq_ignore_ascii_case(own_sha256)).then_some(Update {
+    let own = own?;
+    if served.sha256.eq_ignore_ascii_case(&own.sha256) {
+        return None;
+    }
+    let theirs = version_core(served.version.as_deref()?)?;
+    // A program that names no version is from before `--version`: older.
+    let not_older = own.version.is_none_or(|own| theirs >= own);
+    not_older.then_some(Update {
         version: served.version,
         sha256: served.sha256,
         auto: served.auto_update,
     })
+}
+
+/// One update at a time on this computer: the one that holds this lock
+/// downloads the program and starts its install. The OS frees it when the
+/// process ends, in any way.
+#[derive(Debug)]
+pub struct UpdateLock {
+    _file: File,
+}
+
+impl UpdateLock {
+    /// Takes the lock. `None`: another update is in work.
+    pub fn try_acquire(home: &Path) -> io::Result<Option<Self>> {
+        let path = lock_path(home);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&path)?;
+        match file.try_lock() {
+            Ok(()) => Ok(Some(Self { _file: file })),
+            Err(TryLockError::WouldBlock) => Ok(None),
+            Err(TryLockError::Error(error)) => Err(error),
+        }
+    }
+}
+
+/// The exit code of `archestra update` when another update is in work: that
+/// one installs the program, so the tray icon says nothing of this one.
+pub const BUSY_EXIT_CODE: u8 = 3;
+
+/// The file of [`UpdateLock`]. `archestra uninstall` deletes it.
+pub fn lock_path(home: &Path) -> PathBuf {
+    layout::archestra_dir(home).join("update.lock")
 }
 
 /// The arguments that make a downloaded program install itself.
@@ -319,15 +477,11 @@ pub fn remove_downloaded_program(home: &Path) {
     }
 }
 
-/// How many times `archestra` in the background tries one program by
-/// itself. The second try is for an install that ended midway: it comes only
-/// after a new start, for example at the next login.
-const MAX_TRIES: u32 = 2;
-
 /// The last program that `archestra` in the background tried to install by
-/// itself, as `<SHA-256> <number of tries>`. A program that Archestra still
-/// serves after [`MAX_TRIES`] tries is not tried again: without this, a
-/// program that cannot install itself would be started again at each check.
+/// itself, as `<SHA-256> <number of tries>`; the time of the file is the
+/// time of the last try. A program that Archestra still serves is tried
+/// again on the schedule of [`RETRY_WAITS`]: without the record, a program
+/// that cannot install itself would be started again at each check.
 pub fn tried_path(home: &Path) -> PathBuf {
     layout::archestra_dir(home).join("update-tried")
 }
@@ -346,6 +500,17 @@ fn tries_of(home: &Path, sha256: &str) -> u32 {
             .unwrap_or(1),
         _ => 0,
     }
+}
+
+/// `archestra` in the background may try this program now: never tried,
+/// or the wait after its last try ([`RETRY_WAITS`]) is over.
+fn try_due(home: &Path, sha256: &str, waits: &[Duration]) -> bool {
+    let tries = tries_of(home, sha256);
+    let elapsed = std::fs::metadata(tried_path(home))
+        .and_then(|metadata| metadata.modified())
+        .ok()
+        .and_then(|at| std::time::SystemTime::now().duration_since(at).ok());
+    retry_due(tries, elapsed, waits)
 }
 
 fn record_try(home: &Path, sha256: &str) -> io::Result<()> {
@@ -370,6 +535,9 @@ pub struct AutoUpdate {
     /// The time between two checks, before the jitter: [`CHECK_INTERVAL`];
     /// tests use a short one.
     pub interval: Duration,
+    /// The waits before the next try of a program that did not install:
+    /// [`RETRY_WAITS`]; tests use short ones.
+    pub retry_waits: &'static [Duration],
 }
 
 /// A wait of about `wait`: from 75% to 125% of it, by `chance` (from 0 to
@@ -391,33 +559,38 @@ pub async fn auto_update_loop(auto_update: Option<&AutoUpdate>, in_flight: &Atom
         return std::future::pending().await;
     };
     let home = auto_update.home.as_path();
-    // The program that this run tried already: the next try of the same
-    // program is for a new start.
-    let mut tried_in_this_run: Option<String> = None;
+    // The lock of the update whose program installs itself now, which ends
+    // this process: held until then, so no other update starts meanwhile.
+    let mut installing: Option<UpdateLock> = None;
     loop {
         match check(home).await {
             Ok(Some(update)) => {
-                let wanted = update.auto
-                    && !tried_in_this_run
-                        .as_deref()
-                        .is_some_and(|tried| tried.eq_ignore_ascii_case(&update.sha256))
-                    && tries_of(home, &update.sha256) < MAX_TRIES;
+                // A program that did not install is tried again on the
+                // schedule, in this run: no new start is needed.
+                let wanted = update.auto && try_due(home, &update.sha256, auto_update.retry_waits);
                 if wanted {
                     wait_until_idle(in_flight).await;
-                    // A download that fails is tried again at the next
-                    // check: it is not a try of the program.
-                    match download(home, &update).await {
-                        Ok(downloaded) => {
-                            tried_in_this_run = Some(update.sha256.clone());
-                            match install(auto_update, &update, &downloaded) {
-                                Ok(()) => info!(
-                                    version = update.version.as_deref().unwrap_or("unknown"),
-                                    "the new program installs itself; this archestra ends soon"
-                                ),
-                                Err(error) => warn!(%error, "the update of the program failed"),
-                            }
-                        }
-                        Err(error) => warn!(%error, "the update of the program failed"),
+                    match UpdateLock::try_acquire(home) {
+                        // The tray icon or `archestra update` updates now.
+                        Ok(None) => info!("another update is in work"),
+                        Err(error) => warn!(%error, "cannot take the lock of the update"),
+                        // A download that fails is tried again at the next
+                        // check: it is not a try of the program.
+                        Ok(Some(lock)) => match download(home, &update).await {
+                            Ok(downloaded) => match install(auto_update, &update, &downloaded) {
+                                Ok(()) => {
+                                    installing = Some(lock);
+                                    info!(
+                                        version = update.version.as_deref().unwrap_or("unknown"),
+                                        "the new program installs itself; this archestra ends soon"
+                                    );
+                                }
+                                Err(error) => {
+                                    warn!(%error, "the update of the program failed");
+                                }
+                            },
+                            Err(error) => warn!(%error, "the update of the program failed"),
+                        },
                     }
                 }
             }
@@ -425,6 +598,9 @@ pub async fn auto_update_loop(auto_update: Option<&AutoUpdate>, in_flight: &Atom
             Err(error) => warn!(%error, "cannot ask Archestra for its program"),
         }
         tokio::time::sleep(jittered(auto_update.interval, fastrand::f64())).await;
+        // An install takes seconds: one that did not end this process by
+        // now does not hold back the next update.
+        drop(installing.take());
     }
 }
 
@@ -438,7 +614,7 @@ async fn check(home: &Path) -> Result<Option<Update>, AutoUpdateError> {
     let served = served_program(&http, &base_url)
         .await
         .map_err(AutoUpdateError::Ask)?;
-    Ok(update_of(served, program::own_sha256()))
+    Ok(update_of(served, Own::this_program().as_ref()))
 }
 
 async fn wait_until_idle(in_flight: &AtomicUsize) {
@@ -511,14 +687,33 @@ pub enum UpdateCommandError {
         "the downloaded program did not install itself ({0}); the program on this device did not change"
     )]
     Install(std::process::ExitStatus),
+    /// The downloaded program put itself in place, and failed after that:
+    /// at the start of `archestra` in the background.
+    #[error(
+        "the new program is installed, but it did not start archestra in the background again ({0}); run `archestra install` to start it"
+    )]
+    NotStartedAgain(std::process::ExitStatus),
+    /// The downloaded program did not end in time, and was stopped.
+    #[error(
+        "the downloaded program did not finish installing itself within {} minutes and was stopped; the next check tries again",
+        .0.as_secs() / 60
+    )]
+    InstallTimedOut(Duration),
+    #[error(
+        "another update of the program is in work on this device; it installs the same program, so there is nothing to do"
+    )]
+    Busy,
+    #[error("cannot take the lock of the update: {0}")]
+    Lock(#[source] io::Error),
 }
 
 impl UpdateCommandError {
     /// The exit code: 2 when the command line names no Archestra this
-    /// program knows.
+    /// program knows, [`BUSY_EXIT_CODE`] when another update is in work.
     pub fn exit_code(&self) -> ExitCode {
         match self {
             Self::Context(error) => ExitCode::from(error.exit().code()),
+            Self::Busy => ExitCode::from(BUSY_EXIT_CODE),
             _ => ExitCode::FAILURE,
         }
     }
@@ -556,12 +751,13 @@ fn run_with(args: &UpdateArgs, report: &Report) -> Result<ExitCode, UpdateComman
         .map_err(UpdateCommandError::Ask)?;
     // The program in `~/.archestra/bin/` is the one that runs in the
     // background, also when this command runs from another copy.
-    let installed = program::file_sha256(&layout::program_path(&home)).ok();
-    let update = update_of(served, installed.as_deref());
+    let installed = Own::installed(&home);
+    let nothing = nothing_to_update(served.as_ref(), installed.as_ref());
+    let update = update_of(served, installed.as_ref());
     report.done(Step::Check);
     report.found(update.as_ref());
     let Some(update) = update else {
-        report.say(up_to_date_message(installed.is_some()));
+        report.say(nothing);
         return Ok(ExitCode::SUCCESS);
     };
     if args.check {
@@ -569,6 +765,10 @@ fn run_with(args: &UpdateArgs, report: &Report) -> Result<ExitCode, UpdateComman
         return Ok(ExitCode::SUCCESS);
     }
 
+    // Held until the downloaded program installed itself.
+    let _lock = UpdateLock::try_acquire(&home)
+        .map_err(UpdateCommandError::Lock)?
+        .ok_or(UpdateCommandError::Busy)?;
     report.working(Step::Download);
     report.say(&downloading_message(&update));
     let downloaded =
@@ -583,15 +783,26 @@ fn run_with(args: &UpdateArgs, report: &Report) -> Result<ExitCode, UpdateComman
         // prints goes to the error stream, as lines for a person.
         command.stdout(io::stderr());
     }
-    let status = command
-        .status()
+    let child = command
+        .spawn()
         .map_err(|source| UpdateCommandError::Start {
             path: downloaded.clone(),
             source,
         })?;
+    let status = wait_at_most(child, INSTALL_TIMEOUT);
     remove_downloaded_program(&home);
+    let Some(status) = status else {
+        return Err(UpdateCommandError::InstallTimedOut(INSTALL_TIMEOUT));
+    };
     if !status.success() {
-        return Err(UpdateCommandError::Install(status));
+        // `archestra install` copies the program first, then starts
+        // `archestra` in the background from it: a failure of the start
+        // leaves the new program in place.
+        return Err(if installed_is(&home, &update.sha256) {
+            UpdateCommandError::NotStartedAgain(status)
+        } else {
+            UpdateCommandError::Install(status)
+        });
     }
     report.done(Step::Install);
     report.say(&updated_message(&update));
@@ -612,11 +823,59 @@ fn asked(home: &Path, args: &UpdateArgs) -> Result<String, UpdateCommandError> {
     archestra_url(home).ok_or(UpdateCommandError::NotSetUp)
 }
 
-fn up_to_date_message(installed: bool) -> &'static str {
-    if installed {
-        "The program on this device is the one that Archestra serves: nothing to update."
-    } else {
-        "Archestra serves no program for this device, or the program is not in ~/.archestra/bin: nothing to update."
+/// Waits for `child` to end, at most `limit`. `None`: it did not, or its
+/// end cannot be known; it is stopped then, so a hung install never holds
+/// the lock of the update.
+fn wait_at_most(
+    mut child: std::process::Child,
+    limit: Duration,
+) -> Option<std::process::ExitStatus> {
+    let deadline = std::time::Instant::now() + limit;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Some(status),
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            Ok(None) | Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+}
+
+/// The program in `~/.archestra/bin` is the one of this SHA-256.
+fn installed_is(home: &Path, sha256: &str) -> bool {
+    crate::program::file_sha256(&layout::program_path(home))
+        .is_ok_and(|installed| installed.eq_ignore_ascii_case(sha256))
+}
+
+/// Why [`update_of`] found no update, in the words `archestra update` says:
+/// each case its own, so the message never claims more than it knows. An
+/// Archestra from before the program route (1.6.0-rc.1) names no program.
+fn nothing_to_update(served: Option<&ServedProgram>, installed: Option<&Own>) -> &'static str {
+    let Some(served) = served else {
+        return "Archestra names no program for this device: nothing to update.";
+    };
+    let Some(installed) = installed else {
+        return "The program is not in ~/.archestra/bin: nothing to update.";
+    };
+    if served.sha256.eq_ignore_ascii_case(&installed.sha256) {
+        return "The program on this device is the one that Archestra serves: nothing to update.";
+    }
+    match (
+        served.version.as_deref().and_then(version_core),
+        installed.version,
+    ) {
+        (None, _) => {
+            "Archestra serves another program and names no version for it, and only a newer version is installed: nothing to update."
+        }
+        (Some(theirs), Some(own)) if theirs < own => {
+            "The program on this device is newer than the one that Archestra serves, and works with it: nothing to update."
+        }
+        _ => "The program on this device is the one that Archestra serves: nothing to update.",
     }
 }
 
@@ -648,34 +907,152 @@ mod tests {
     use super::*;
 
     fn served(sha256: &str, auto_update: bool) -> ServedProgram {
+        served_as(Some("0.2.0"), sha256, auto_update)
+    }
+
+    fn served_as(version: Option<&str>, sha256: &str, auto_update: bool) -> ServedProgram {
         ServedProgram {
-            version: Some("0.2.0".to_owned()),
+            version: version.map(str::to_owned),
             sha256: sha256.to_owned(),
             auto_update,
         }
     }
 
+    fn own(version: Option<&str>, sha256: &str) -> Own {
+        Own {
+            version: version.and_then(version_core),
+            sha256: sha256.to_owned(),
+        }
+    }
+
+    /// The version that Archestra serves, as an update of `own`: its
+    /// version, or `None` for no update.
+    fn update_to(theirs: Option<&str>, own_version: Option<&str>) -> Option<Option<String>> {
+        update_of(
+            Some(served_as(theirs, "bb", true)),
+            Some(&own(own_version, "aa")),
+        )
+        .map(|update| update.version)
+    }
+
     #[test]
-    fn another_checksum_is_an_update_and_the_same_one_is_not() {
+    fn another_checksum_of_the_same_version_is_an_update_and_the_same_one_is_not() {
         assert_eq!(
-            update_of(Some(served("bb", true)), Some("aa")),
+            update_of(Some(served("bb", true)), Some(&own(Some("0.2.0"), "aa"))),
             Some(Update {
                 version: Some("0.2.0".to_owned()),
                 sha256: "bb".to_owned(),
                 auto: true,
             })
         );
-        assert_eq!(update_of(Some(served("AA", true)), Some("aa")), None);
-        // Archestra has no program for this computer, or the checksum of
-        // this program is not known: no update.
-        assert_eq!(update_of(None, Some("aa")), None);
+        assert_eq!(
+            update_of(Some(served("AA", true)), Some(&own(Some("0.2.0"), "aa"))),
+            None
+        );
+        // Archestra has no program for this computer, or the program on
+        // this computer is not known: no update.
+        assert_eq!(update_of(None, Some(&own(Some("0.2.0"), "aa"))), None);
         assert_eq!(update_of(Some(served("bb", true)), None), None);
         // Archestra does not let the program update itself: the update is
-        // still shown.
+        // still found.
         assert_eq!(
-            update_of(Some(served("bb", false)), Some("aa")).map(|update| update.auto),
+            update_of(Some(served("bb", false)), Some(&own(Some("0.2.0"), "aa")))
+                .map(|update| update.auto),
             Some(false)
         );
+    }
+
+    #[test]
+    fn the_program_only_moves_forward() {
+        let to = |version: &str| Some(Some(version.to_owned()));
+        // A newer version, by each part of it, and with numbers past 9.
+        assert_eq!(update_to(Some("0.2.1"), Some("0.2.0")), to("0.2.1"));
+        assert_eq!(update_to(Some("0.3.0"), Some("0.2.9")), to("0.3.0"));
+        assert_eq!(update_to(Some("1.0.0"), Some("0.9.9")), to("1.0.0"));
+        assert_eq!(update_to(Some("0.10.0"), Some("0.9.0")), to("0.10.0"));
+        // Never an older one: a computer that went to a newer program keeps
+        // it at an Archestra that serves an older one.
+        assert_eq!(update_to(Some("0.2.0"), Some("0.2.1")), None);
+        assert_eq!(update_to(Some("0.9.9"), Some("1.0.0")), None);
+        assert_eq!(update_to(Some("0.9.0"), Some("0.10.0")), None);
+        // A build of a developer is of the version it is built from: each
+        // build of it is an update of the program of that version, and of
+        // an older one.
+        assert_eq!(update_to(Some("0.3.0-dev"), Some("0.3.0")), to("0.3.0-dev"));
+        assert_eq!(update_to(Some("0.3.0-dev"), Some("0.2.7")), to("0.3.0-dev"));
+        assert_eq!(update_to(Some("0.2.7-dev"), Some("0.3.0")), None);
+        // A version that Archestra does not name, or that is no version:
+        // whether it is older is not known, so it is no update.
+        assert_eq!(update_to(None, Some("0.2.0")), None);
+        assert_eq!(update_to(Some("next"), Some("0.2.0")), None);
+        // A program on this computer that names no version is from before
+        // `--version`: every program that names one is newer.
+        assert_eq!(update_to(Some("0.1.2"), None), to("0.1.2"));
+    }
+
+    #[test]
+    fn a_version_has_its_core_only() {
+        assert_eq!(version_core("0.3.0"), Some((0, 3, 0)));
+        assert_eq!(version_core(" v0.3.0 "), Some((0, 3, 0)));
+        assert_eq!(version_core("0.3.0-dev"), Some((0, 3, 0)));
+        assert_eq!(version_core("0.3.0+build.7"), Some((0, 3, 0)));
+        assert_eq!(version_core("0.3"), None);
+        assert_eq!(version_core("dev"), None);
+        assert_eq!(version_core(""), None);
+        // This program has a version that the rule reads.
+        assert!(version_core(PROGRAM_VERSION).is_some());
+    }
+
+    #[test]
+    fn the_installed_program_that_runs_is_of_this_version() {
+        let home = tempfile::tempdir().expect("temp home");
+        assert_eq!(Own::installed(home.path()), None);
+        let path = layout::program_path(home.path());
+        std::fs::create_dir_all(path.parent().expect("bin")).expect("mkdir");
+        let this = std::env::current_exe().expect("this program");
+        std::fs::copy(&this, &path).expect("copy");
+        assert_eq!(Own::installed(home.path()), Own::this_program());
+    }
+
+    #[test]
+    fn one_update_at_a_time() {
+        let home = tempfile::tempdir().expect("temp home");
+        let first = UpdateLock::try_acquire(home.path()).expect("lock");
+        assert!(first.is_some());
+        assert!(
+            UpdateLock::try_acquire(home.path())
+                .expect("lock")
+                .is_none()
+        );
+        drop(first);
+        assert!(
+            UpdateLock::try_acquire(home.path())
+                .expect("lock")
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn archestra_update_says_why_there_is_nothing_to_update() {
+        let installed = own(Some("0.3.0"), "aa");
+        let said = |served: Option<ServedProgram>, installed: Option<&Own>| {
+            nothing_to_update(served.as_ref(), installed)
+        };
+        // An Archestra from before the program route names none.
+        assert!(said(None, Some(&installed)).starts_with("Archestra names no program"));
+        assert!(said(Some(served("bb", true)), None).starts_with("The program is not in"));
+        assert!(
+            said(Some(served_as(Some("0.3.0"), "aa", true)), Some(&installed))
+                .contains("is the one that Archestra serves")
+        );
+        assert!(
+            said(Some(served_as(Some("0.2.0"), "bb", true)), Some(&installed))
+                .contains("newer than the one that Archestra serves")
+        );
+        // Another program of no version: not the one that it serves.
+        let unnamed = said(Some(served_as(None, "bb", true)), Some(&installed));
+        assert!(unnamed.contains("names no version"), "{unnamed}");
+        assert!(!unnamed.contains("is the one that Archestra serves"));
     }
 
     #[test]
@@ -701,13 +1078,53 @@ mod tests {
         assert_eq!(tries_of(home.path(), "aa"), 1);
         assert_eq!(tries_of(home.path(), "AA"), 1);
         record_try(home.path(), "aa").expect("record");
-        assert_eq!(tries_of(home.path(), "aa"), MAX_TRIES);
+        assert_eq!(tries_of(home.path(), "aa"), 2);
         // Another program starts at no tries, and takes the place of the
         // one before.
         assert_eq!(tries_of(home.path(), "bb"), 0);
         record_try(home.path(), "bb").expect("record");
         assert_eq!(tries_of(home.path(), "bb"), 1);
         assert_eq!(tries_of(home.path(), "aa"), 0);
+    }
+
+    /// An update that did not finish is tried again after 1, 5 and 15
+    /// minutes, then every hour: never at each check, and never only at the
+    /// next start.
+    #[test]
+    fn an_update_that_did_not_finish_is_tried_again_on_a_schedule() {
+        let minutes = |minutes: u64| Duration::from_secs(minutes * 60);
+        let waits = &RETRY_WAITS;
+        assert_eq!(retry_wait(0, waits), Duration::ZERO);
+        assert_eq!(retry_wait(1, waits), minutes(1));
+        assert_eq!(retry_wait(2, waits), minutes(5));
+        assert_eq!(retry_wait(3, waits), minutes(15));
+        assert_eq!(retry_wait(4, waits), minutes(60));
+        assert_eq!(retry_wait(1000, waits), minutes(60));
+        assert_eq!(retry_wait(u32::MAX, waits), minutes(60));
+        // Never tried: due at once.
+        assert!(retry_due(0, Some(Duration::ZERO), waits));
+        // Tried twice: due after five minutes, not before.
+        assert!(!retry_due(2, Some(minutes(4)), waits));
+        assert!(retry_due(2, Some(minutes(5)), waits));
+        // A time that is not known, or a clock that went back, holds
+        // nothing.
+        assert!(retry_due(3, None, waits));
+        // With no waits at all: always due.
+        assert!(retry_due(9, Some(Duration::ZERO), &[]));
+    }
+
+    #[test]
+    fn archestra_in_the_background_tries_a_program_again_after_its_wait() {
+        let home = tempfile::tempdir().expect("temp home");
+        let long = &[Duration::from_secs(3600)];
+        let none = &[Duration::ZERO];
+        assert!(try_due(home.path(), "aa", long));
+        record_try(home.path(), "aa").expect("record");
+        // Just tried: not again before its wait.
+        assert!(!try_due(home.path(), "aa", long));
+        assert!(try_due(home.path(), "aa", none));
+        // Another program is never held by the tries of this one.
+        assert!(try_due(home.path(), "bb", long));
     }
 
     #[test]
@@ -771,7 +1188,6 @@ mod tests {
             "Updated the program to version 0.2.0."
         );
         assert_eq!(updated_message(&update(None)), "Updated the program.");
-        assert!(up_to_date_message(true).contains("nothing to update"));
         assert_eq!(
             available_message(&update(Some("0.2.0"))),
             "Archestra serves version 0.2.0. Run `archestra update` to install it."

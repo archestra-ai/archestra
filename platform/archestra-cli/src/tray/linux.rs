@@ -479,6 +479,10 @@ async fn serve(
     if args.after_setup {
         notify(&shared, actions::set_up_notice(home));
     }
+    // The first start of a new program: an update finished by itself.
+    if super::instance::updated_at_start() {
+        notify(&shared, actions::updated_notice(home));
+    }
     // One "Start at login" for everything: a tray icon of before left the
     // MCP bridge with a switch of its own.
     actions::keep_bridge_login(home, shared.login.is_on(), &OsBridge, &shared.runs);
@@ -643,7 +647,8 @@ fn listen(mut listener: Listener, events: UnboundedSender<Event>) {
 /// switch of the context, and then about every minute, or sooner after no
 /// answer, each wait with its jitter ([`snapshot::check_wait`]), and
 /// starts again from a program that an update installed meanwhile
-/// ([`super::instance::restart_for_installed`]). The badge
+/// ([`super::instance::restart_for_installed`]), or installs the update
+/// that the check found ([`actions::update_due`]). The badge
 /// of the icon follows the network.
 /// The connected apps are asked whether they are signed in at the start,
 /// after a switch, and every ten minutes: that runs their commands.
@@ -664,15 +669,24 @@ fn check_now_and_then(shared: Arc<Shared>, woken: Receiver<()>) {
                     After::Nothing
                 });
             }
-            *lock(&shared.check) = check;
+            let running = super::instance::at_start(&shared.home);
             // An update installed another program while the tray icon ran:
-            // it starts again from it, when no run or dialog is open.
-            if super::instance::restart_for_installed(
-                &shared.home,
-                super::instance::at_start(&shared.home),
-                shared.runs.quiet(),
-            ) {
+            // it starts again from it once the tray icon is ready (no run,
+            // dialog or open menu holds it).
+            let ready = shared.runs.quiet();
+            let restarting = super::instance::restart_for_installed(&shared.home, running, ready);
+            // Else the program that the check found is installed now, by
+            // itself: the menu has no line that updates.
+            let update = !restarting
+                && actions::update_due(&shared.home, check.as_ref(), running, &shared.runs);
+            shared.runs.note_pending(
+                !ready && actions::update_pending(&shared.home, check.as_ref(), running),
+            );
+            *lock(&shared.check) = check;
+            if restarting {
                 let _ = shared.events.send(Event::Restart);
+            } else if update {
+                work(&shared, actions::update_by_itself);
             }
             if asked_apps.is_none_or(|at| at.elapsed() >= snapshot::ASK_APPS_INTERVAL) {
                 shared.ask_apps();

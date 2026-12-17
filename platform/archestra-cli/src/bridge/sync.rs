@@ -16,7 +16,7 @@ use tracing::{debug, info, warn};
 use crate::bridge::config::{Config, ConfigError, ControlPlaneConfig};
 use crate::bridge::control_plane::{ControlPlane, ControlPlaneError};
 use crate::bridge::state::{BridgeState, SyncState, Update};
-use crate::update::update_of;
+use crate::update::{Own, update_of};
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum SyncError {
@@ -60,7 +60,7 @@ pub(crate) async fn sync(
     let fresh =
         Config::from_catalog_items(sign_in.clone(), &metadata.catalog_items, SystemTime::now());
     let synced_at = fresh.last_sync();
-    let update = update_of(metadata.program, crate::program::own_sha256());
+    let update = update_of(metadata.program, Own::this_program().as_ref());
     // A file that is missing or not valid is not up to date: the sync
     // writes it again.
     let current = Config::load(config_path).ok().flatten();

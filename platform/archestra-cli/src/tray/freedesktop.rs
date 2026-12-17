@@ -876,9 +876,7 @@ mod tests {
                 },
             ],
             bridge: Bridge::Stopped,
-            update: None,
             updating: false,
-            checking: false,
             switching: false,
             busy: false,
             at_login: true,
@@ -1043,8 +1041,12 @@ mod tests {
                 "    11 Stopped [enabled=false]",
                 "    12 Start []",
                 "  13  [type=separator]",
-                "  14 Check for updates []",
-                "  15 Start at login [toggle-type=checkmark toggle-state=1]",
+                "  14 Start at login [toggle-type=checkmark toggle-state=1]",
+                concat!(
+                    "  15 Version ",
+                    env!("CARGO_PKG_VERSION"),
+                    " [enabled=false]"
+                ),
                 "  16 Quit []",
             ]
         );
@@ -1403,7 +1405,7 @@ mod tests {
 
         let mut changed = state();
         changed.apps.remove(0);
-        changed.update = Some(Some("0.3.1".to_owned()));
+        changed.updating = true;
         let after = layout(&model::menu(&changed), &mut ids);
         let find = |action: &Action| {
             fn walk<'n>(node: &'n Node, action: &Action) -> Option<&'n Node> {
@@ -1418,13 +1420,19 @@ mod tests {
         assert_eq!(find(&Action::Quit), Some(quit));
         // The line of Claude Code is gone, and its id is no other item.
         assert!(after.find(8).is_none());
-        // The update is a new item with a new id.
-        assert!(find(&Action::Update).is_some_and(|id| id > quit));
+        // The line of the update that runs is a new item with a new id.
+        assert!(
+            after
+                .children
+                .iter()
+                .find(|node| node.label == "Updating")
+                .is_some_and(|node| node.id > quit)
+        );
 
         // A switch keeps its id when it turns off.
         changed.at_login = false;
         let after = layout(&model::menu(&changed), &mut ids);
-        let switch = after.find(15).expect("the start at login");
+        let switch = after.find(14).expect("the start at login");
         assert_eq!(switch.action, Some(Action::AtLogin { on: true }));
         assert_eq!(switch.toggle, Some(Toggle::Check(false)));
     }
@@ -1454,7 +1462,7 @@ mod tests {
         let label = after.find(app.id).expect("the same line").label.clone();
         assert!(label.contains("Connecting"), "{label}");
         assert!(new.contains(&(app.id, vec![("label", Property::Text(label))])));
-        assert!(new.contains(&(15, vec![("toggle-state", Property::Number(0))])));
+        assert!(new.contains(&(14, vec![("toggle-state", Property::Number(0))])));
         // Items that the layout brings are not among them.
         assert!(new.iter().all(|(id, _)| before.find(*id).is_some()));
         assert_eq!(lost, Vec::new());

@@ -19,6 +19,7 @@ import {
   normalizeOpenAiContentParts,
   parseDataUrl,
   parseJsonObject,
+  REASONING_EFFORT_THINKING_BUDGET_TOKENS,
   stringifyTextContent,
 } from "./openai-translator-utils";
 
@@ -300,11 +301,7 @@ function openaiEffortToGeminiThinkingConfig(
   const level = effort as GeminiThinkingLevel;
   const family = geminiFamily(modelId);
   if (family?.startsWith("gemini-2.5-")) {
-    return {
-      thinkingBudget: { minimal: 1024, low: 1024, medium: 8192, high: 24576 }[
-        level
-      ],
-    };
+    return { thinkingBudget: REASONING_EFFORT_THINKING_BUDGET_TOKENS[level] };
   }
   const thinkingLevel =
     level === "minimal" &&

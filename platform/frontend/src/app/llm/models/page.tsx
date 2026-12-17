@@ -6,7 +6,6 @@ import {
 } from "@archestra/shared";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
-  ArrowLeftRight,
   Boxes,
   Brain,
   CircleDollarSign,
@@ -17,7 +16,6 @@ import {
   Plus,
   RefreshCw,
   Scale,
-  Server,
   Trash2,
   UserRoundCheck,
   Users,
@@ -106,6 +104,7 @@ import { useModelStatistics } from "@/lib/statistics.query";
 import { formatContextLength } from "@/lib/utils/format-context-length";
 import { formatThousands } from "@/lib/utils/format-thousands";
 import { EditModelDialog } from "./_parts/edit-model-dialog";
+import { ModelSourceCell, ModelSourceIcon } from "./_parts/model-source-cell";
 import { UnpricedModelBadge } from "./_parts/unpriced-model-badge";
 import {
   canFilterFreeModelsForApiKey,
@@ -113,8 +112,6 @@ import {
   isUnpricedModel,
   type ModelsPageModelTypeFilter,
   type ModelsPagePricingFilter,
-  OBSERVED_MODEL_SOURCE_DESCRIPTION,
-  OBSERVED_MODEL_SOURCE_LABEL,
   resolveDisplayContextLength,
   resolveDisplayOutputLength,
 } from "./models-page-utils";
@@ -354,8 +351,12 @@ export default function ModelsPage() {
       {
         accessorKey: "modelId",
         header: "Model ID",
-        cell: ({ row }) => {
+        cell: ({ row, table }) => {
           const { modelId, provider, isFree, description } = row.original;
+          // A narrow table drops the Source column; the source then folds
+          // into this cell as an icon, so it is never lost.
+          const isSourceColumnHidden =
+            table.getColumn("apiKeys")?.getIsVisible() === false;
           const isLatestAlias = isOpenRouterLatestAlias(provider, modelId);
           // The provider icon sits inline before the model ID (as the knowledge
           // connectors table does) rather than in its own column, saving the
@@ -375,6 +376,12 @@ export default function ModelsPage() {
               <div className="min-w-0 space-y-2">
                 <span className="flex items-center gap-2 font-mono text-sm">
                   <span className="truncate">{modelId}</span>
+                  {isSourceColumnHidden && (
+                    <ModelSourceIcon
+                      apiKeys={row.original.apiKeys}
+                      discoveredViaLlmProxy={row.original.discoveredViaLlmProxy}
+                    />
+                  )}
                   <LabelTags labels={row.original.labels} />
                 </span>
                 {description && description !== modelId && (
@@ -451,53 +458,16 @@ export default function ModelsPage() {
       },
       {
         accessorKey: "apiKeys",
-        size: 160,
+        // Wide enough for a typical key name and its "+N" on one line; the
+        // model ID beside it absorbs the rest of the width.
+        size: 208,
         header: "Source",
-        cell: ({ row }) => {
-          const apiKeys = row.original.apiKeys;
-          if (apiKeys.length === 0) {
-            if (row.original.discoveredViaLlmProxy) {
-              return (
-                <TooltipProvider>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      {/* Bounded like the API-key badges beside it: this
-                          label is the longest thing the column ever renders,
-                          and unbounded it spilled over the next column. */}
-                      <Badge
-                        variant="secondary"
-                        className="text-xs gap-1 max-w-full"
-                      >
-                        <ArrowLeftRight className="h-3 w-3 shrink-0" />
-                        <span className="truncate">
-                          {OBSERVED_MODEL_SOURCE_LABEL}
-                        </span>
-                      </Badge>
-                    </TooltipTrigger>
-                    <TooltipContent className="max-w-xs">
-                      <p>{OBSERVED_MODEL_SOURCE_DESCRIPTION}</p>
-                    </TooltipContent>
-                  </Tooltip>
-                </TooltipProvider>
-              );
-            }
-            return <span className="text-sm text-muted-foreground">-</span>;
-          }
-          return (
-            <div className="flex flex-wrap gap-1">
-              {apiKeys.map((apiKey) => (
-                <Badge
-                  key={apiKey.id}
-                  variant={apiKey.isSystem ? "secondary" : "outline"}
-                  className="text-xs gap-1 max-w-full"
-                >
-                  {apiKey.isSystem && <Server className="h-3 w-3 shrink-0" />}
-                  <span className="truncate">{apiKey.name}</span>
-                </Badge>
-              ))}
-            </div>
-          );
-        },
+        cell: ({ row }) => (
+          <ModelSourceCell
+            apiKeys={row.original.apiKeys}
+            discoveredViaLlmProxy={row.original.discoveredViaLlmProxy}
+          />
+        ),
       },
       {
         id: "pricingInputOutput",

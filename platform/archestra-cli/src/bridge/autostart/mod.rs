@@ -217,54 +217,42 @@ fn run_tool_within<S: AsRef<OsStr>>(
         .stderr(Stdio::piped())
         .spawn()?;
     let deadline = std::time::Instant::now() + limit;
-    // Read on threads: a tool that writes much must not block on a full
-    // pipe while this waits for its end. Its answer is collected within the
-    // same time: a process that the tool started may keep a pipe open.
-    let read = |pipe: Option<Box<dyn io::Read + Send>>| {
-        let (sender, text) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let mut bytes = Vec::new();
-            if let Some(mut pipe) = pipe {
-                let _ = io::Read::read_to_end(&mut pipe, &mut bytes);
-            }
-            let _ = sender.send(bytes);
-        });
-        text
+    // Read within the time of a tool, with no thread: a tool that writes
+    // much must not block on a full pipe, and a process that it started
+    // may keep a pipe open after the tool ended.
+    let timed_out = |what: &str| {
+        io::Error::new(
+            io::ErrorKind::TimedOut,
+            format!("{tool} did not {what} in {} seconds", limit.as_secs()),
+        )
     };
-    let stdout = read(
-        child
-            .stdout
-            .take()
-            .map(|pipe| Box::new(pipe) as Box<dyn io::Read + Send>),
-    );
-    let stderr = read(
-        child
-            .stderr
-            .take()
-            .map(|pipe| Box::new(pipe) as Box<dyn io::Read + Send>),
+    let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
+        return Err(io::Error::other(format!("{tool} has no output")));
+    };
+    let Some(mut texts) = crate::pipes::read_all_until(
+        &[
+            std::os::fd::OwnedFd::from(stdout),
+            std::os::fd::OwnedFd::from(stderr),
+        ],
+        deadline,
+        1024 * 1024,
+    ) else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(timed_out("close its output"));
+    };
+    let (stderr, stdout) = (
+        texts.pop().unwrap_or_default(),
+        texts.pop().unwrap_or_default(),
     );
     // A system tool that hangs (launchctl, systemctl, systemd-run) never
     // holds a start, or the lock of an update, for good.
-    let Some(status) = crate::update::wait_at_most(child, limit) else {
-        return Err(io::Error::new(
-            io::ErrorKind::TimedOut,
-            format!("{tool} did not answer in {} seconds", limit.as_secs()),
-        ));
+    let Some(status) = crate::update::wait_at_most(
+        child,
+        deadline.saturating_duration_since(std::time::Instant::now()),
+    ) else {
+        return Err(timed_out("answer"));
     };
-    let collect = |text: std::sync::mpsc::Receiver<Vec<u8>>| {
-        text.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
-            .map_err(|_| {
-                io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    format!(
-                        "{tool} did not close its output in {} seconds",
-                        limit.as_secs()
-                    ),
-                )
-            })
-    };
-    let stdout = collect(stdout)?;
-    let stderr = collect(stderr)?;
     Ok(CommandOutput {
         success: status.success(),
         stdout: String::from_utf8_lossy(&stdout).into_owned(),

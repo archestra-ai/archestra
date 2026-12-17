@@ -915,13 +915,14 @@ impl RunStatus {
         self.update.as_ref()?.found_sha256.clone()
     }
 
-    /// The update got to its install: its download was right. Only such a
+    /// The update got to its install: its download was right, and its
+    /// install step began. Only such a
     /// run is a try of the program; a failed download, or one that never
     /// started, is not.
     pub fn reached_install(&self) -> bool {
         self.update
             .as_ref()
-            .is_some_and(|update| update.download == StepState::Done)
+            .is_some_and(|update| update.install != StepState::Waiting)
     }
 
     /// Why a step of the update failed, as the run said it.

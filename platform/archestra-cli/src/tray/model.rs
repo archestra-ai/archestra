@@ -1111,6 +1111,18 @@ fn clients_entries(state: &State) -> Vec<Entry> {
             Some(line) => {
                 entries.push(line);
                 entries.extend(notes(&app.run));
+                // A connected client that waits for its sign-in has the line
+                // that the texts of the tray point to.
+                if app.status == AppStatus::Connected
+                    && app.setup.as_ref().is_some_and(|setup| setup.sign_in_needed)
+                    && !in_work(state)
+                {
+                    entries.push(item(
+                        SIGN_IN_ITEM.to_owned(),
+                        Action::SignIn { app: app.id },
+                        Mark::None,
+                    ));
+                }
             }
             None => alone.extend(notes(&app.run)),
         }
@@ -2251,6 +2263,40 @@ mod tests {
         );
     }
 
+    /// The texts of the tray say "Sign in to the MCP gateway in the menu"
+    /// for a client that waits for its sign-in: the line is under it, and
+    /// not while a run is in work.
+    #[test]
+    fn a_client_that_waits_for_its_sign_in_has_the_line_of_it() {
+        let mut waiting = app("codex", "Codex", AppStatus::Connected);
+        waiting.setup = Some(Setup {
+            sign_in_needed: true,
+            ..Setup::default()
+        });
+        let state = State {
+            apps: vec![waiting],
+            ..state()
+        };
+        let lines = clients(&state);
+        let at = lines
+            .iter()
+            .position(|line| line.contains("Codex"))
+            .expect("the line of Codex");
+        assert_eq!(
+            lines[at + 1],
+            format!("{SIGN_IN_ITEM} -> SignIn {{ app: \"codex\" }}")
+        );
+        let busy = State {
+            busy: true,
+            ..state.clone()
+        };
+        assert!(
+            !clients(&busy)
+                .iter()
+                .any(|line| line.contains(SIGN_IN_ITEM))
+        );
+    }
+
     #[test]
     fn the_line_of_a_client_says_what_its_sign_stands_for_when_the_pointer_rests_on_it() {
         let help_of = |app: AppLine| {
@@ -2259,8 +2305,9 @@ mod tests {
                 apps: vec![app],
                 ..state()
             };
+            // The line of the client: the line of a sign-in may follow it.
             match &clients_menu(&state)[..] {
-                [Entry::Stated { help, .. } | Entry::Item { help, .. }] => {
+                [Entry::Stated { help, .. } | Entry::Item { help, .. }, ..] => {
                     help.clone().expect("help")
                 }
                 other => panic!("{other:?}"),

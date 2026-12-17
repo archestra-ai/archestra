@@ -116,6 +116,7 @@ pub fn install_from(home: &Path, current: &Path, own_version: &str) -> io::Resul
         update::hand_the_lock(&mut command, update::version_core(own_version));
         crate::bridge::process_tree::share_console(&mut command);
         let child = command.spawn()?;
+        let _ends_with_this = update::end_with_this_process(&child);
         let Some(status) = update::wait_at_most(child, update::INSTALL_TIMEOUT) else {
             return Err(io::Error::other(
                 "archestra did not finish installing itself in time and was stopped",
@@ -277,17 +278,20 @@ pub(crate) fn probe_version_within(program: &Path, wait: Duration) -> Probe {
         Err(_) => return Probe::Unknown,
     };
     let deadline = Instant::now() + wait;
-    // Read on a thread of its own: a process that the program started may
-    // keep the pipe open after the program ended, and the answer is
-    // collected within the same wait.
-    let (sender, answer) = std::sync::mpsc::channel();
-    if let Some(mut stdout) = child.stdout.take() {
-        std::thread::spawn(move || {
-            let mut bytes = Vec::new();
-            let _ = io::Read::read_to_end(&mut stdout, &mut bytes);
-            let _ = sender.send(bytes);
-        });
-    }
+    // Read within the wait, with no thread: a process that the program
+    // started may keep the pipe open after the program ended.
+    let read = match child.stdout.take() {
+        Some(stdout) => crate::pipes::read_all_until(&[stdout], deadline, 64 * 1024),
+        None => Some(vec![Vec::new()]),
+    };
+    let stdout = match read {
+        Some(mut texts) => texts.pop().unwrap_or_default(),
+        None => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Probe::Unknown;
+        }
+    };
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
@@ -300,9 +304,6 @@ pub(crate) fn probe_version_within(program: &Path, wait: Duration) -> Probe {
                 return Probe::Unknown;
             }
         }
-    };
-    let Ok(stdout) = answer.recv_timeout(deadline.saturating_duration_since(Instant::now())) else {
-        return Probe::Unknown;
     };
     let output = std::process::Output {
         status,

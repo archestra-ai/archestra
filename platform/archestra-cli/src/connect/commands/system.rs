@@ -385,6 +385,7 @@ fn install_downloaded(
     // At most the time an install may take: one that hangs is stopped, so
     // it never holds the lock of the update for good.
     let child = command.spawn()?;
+    let _ends_with_this = update::end_with_this_process(&child);
     let Some(status) = update::wait_at_most(child, update::INSTALL_TIMEOUT) else {
         return Err(io::Error::other(
             "the downloaded program did not finish installing itself in time and was stopped",

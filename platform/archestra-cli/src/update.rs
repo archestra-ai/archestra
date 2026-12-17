@@ -406,6 +406,22 @@ pub fn update_of(served: Option<ServedProgram>, own: Option<&Own>) -> Option<Upd
     })
 }
 
+/// `archestra` in the background may run, and updates by itself: an update
+/// from elsewhere leaves the install to it, as an install would stop it,
+/// maybe in the middle of a tool call. Any doubt counts as running: a
+/// status that cannot be read, or a lock of the MCP bridge that cannot be.
+pub fn background_runs(home: &Path) -> bool {
+    // Where the MCP bridge holds a lock of its own (Linux, Windows), a lock
+    // that cannot be read counts too: the status reads it as not running.
+    #[cfg(any(target_os = "linux", windows))]
+    let lock_held = crate::bridge::instance::is_running(home).unwrap_or(true);
+    #[cfg(not(any(target_os = "linux", windows)))]
+    let lock_held = false;
+    archestra_url(home).is_some()
+        && (lock_held
+            || crate::bridge::autostart::status_at(home).map_or(true, |status| status.running))
+}
+
 /// The downloaded program goes only forward: it says its own version, and
 /// that version is not older than the installed program's. Archestra names
 /// the version of its program apart from the file it serves, so the file
@@ -691,6 +707,28 @@ fn is_at(file: &File, path: &Path) -> bool {
 /// start, to their process id: that process holds [`UpdateLock`] until the
 /// program ends, so the install does not wait for it.
 pub const LOCK_HELD_VAR: &str = "ARCHESTRA_UPDATE_LOCK_HELD";
+
+/// The program `child`, which installs itself for this process under the
+/// lock of the update that this process holds, ends with this process
+/// (Windows): a lock there belongs to its process, so the install never
+/// goes on without it. The programs that the install starts are not in
+/// the job: `archestra` in the background lives on. Held for the wait.
+#[cfg(windows)]
+pub fn end_with_this_process(
+    child: &std::process::Child,
+) -> Option<std::os::windows::io::OwnedHandle> {
+    use std::os::windows::io::AsRawHandle;
+    crate::bridge::process_tree::program_only_job(child.as_raw_handle())
+        .map_err(|error| warn!(%error, "the install does not end with this process"))
+        .ok()
+}
+
+/// On Unix the install holds the open file of the lock itself
+/// ([`hand_the_lock`]).
+#[cfg(not(windows))]
+pub fn end_with_this_process(_child: &std::process::Child) -> Option<std::convert::Infallible> {
+    None
+}
 
 /// The value of [`LOCK_HELD_VAR`] for a program that this process starts.
 pub fn lock_held_here() -> String {
@@ -1282,6 +1320,13 @@ fn run_with(args: &UpdateArgs, report: &Report) -> Result<ExitCode, UpdateComman
         );
         return Ok(ExitCode::SUCCESS);
     }
+    // `archestra` in the background may have started during the download:
+    // it installs the program itself, once no tool call runs.
+    if args.auto && background_runs(&home) {
+        remove_downloaded_program(&home);
+        report.say("archestra in the background installs the update itself.");
+        return Ok(ExitCode::from(BUSY_EXIT_CODE));
+    }
     report.working(Step::Install);
     let installer = match goes_forward(&home, &downloaded) {
         Ok(version) => version,
@@ -1312,6 +1357,7 @@ fn run_with(args: &UpdateArgs, report: &Report) -> Result<ExitCode, UpdateComman
             });
         }
     };
+    let _ends_with_this = end_with_this_process(&child);
     let status = wait_at_most(child, INSTALL_TIMEOUT);
     remove_downloaded_program(&home);
     let Some(status) = status else {

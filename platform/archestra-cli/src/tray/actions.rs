@@ -1913,8 +1913,7 @@ pub fn update_due(
 /// the middle of a tool call, and it updates by itself if it runs.
 #[cfg(not(test))]
 fn background_updates(home: &Path) -> bool {
-    crate::update::archestra_url(home).is_some()
-        && crate::bridge::autostart::status_at(home).map_or(true, |status| status.running)
+    crate::update::background_runs(home)
 }
 
 /// In the tests nothing runs in the background.

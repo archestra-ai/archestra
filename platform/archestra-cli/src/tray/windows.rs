@@ -1259,8 +1259,6 @@ struct Colours {
     field_border: COLORREF,
     field_line: COLORREF,
     accent: COLORREF,
-    /// A text that says what is wrong.
-    error: COLORREF,
 }
 
 /// A background: its colour, and the brush that paints it.
@@ -1284,7 +1282,6 @@ impl Colours {
             field_border: colour(palette.field_border),
             field_line: colour(palette.field_line),
             accent: colour(theme::accent(look)),
-            error: colour(palette.error),
         }
     }
 

@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
+import { useAppName } from "@/lib/hooks/use-app-name";
 import {
   type DreamerProposal,
   useApplyDreamerProposal,
@@ -47,6 +48,7 @@ export function ApplyProposal({ proposal }: { proposal: DreamerProposal }) {
 function ApplyOnComputer({ proposal }: { proposal: DreamerProposal }) {
   const applyProposal = useApplyDreamerProposal();
   const undoProposal = useUndoDreamerProposal();
+  const appName = useAppName();
   const { apply } = proposal;
 
   const undoButton = (label: string) => (
@@ -112,7 +114,7 @@ function ApplyOnComputer({ proposal }: { proposal: DreamerProposal }) {
       <p className="flex items-center gap-2 text-sm text-muted-foreground">
         <Loader2 className="size-4 animate-spin" />
         <span>
-          Undoing. Waiting for the Archestra tray icon on your computer.
+          Undoing. Waiting for the {appName} tray icon on your computer.
         </span>
       </p>
     );
@@ -122,7 +124,7 @@ function ApplyOnComputer({ proposal }: { proposal: DreamerProposal }) {
     return (
       <p className="flex items-center gap-2 text-sm text-muted-foreground">
         <Loader2 className="size-4 animate-spin" />
-        <span>Waiting for the Archestra tray icon on your computer.</span>
+        <span>Waiting for the {appName} tray icon on your computer.</span>
       </p>
     );
   }

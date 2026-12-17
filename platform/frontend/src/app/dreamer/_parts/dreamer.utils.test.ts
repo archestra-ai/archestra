@@ -4,6 +4,7 @@ import {
   proposalDiff,
   pullRequestLabel,
   runStatusLabel,
+  setupHandoffPrompt,
 } from "./dreamer.utils";
 
 describe("proposalDiff", () => {
@@ -42,6 +43,54 @@ describe("proposalDiff", () => {
       path: "setup",
       lines: [{ kind: "add", text: "Add a hook" }],
     });
+  });
+});
+
+describe("setupHandoffPrompt", () => {
+  it("says where, why and what, and to stop when the change no longer fits", () => {
+    const prompt = setupHandoffPrompt({
+      appName: "Archestra",
+      pageUrl: "https://archestra.example/dreamer/proposals/p1",
+      proposal: proposal({
+        changeKind: "setup",
+        repo: "github.com/acme/api",
+        target: ".gitignore",
+        body: {
+          lesson: "Sessions committed local settings.",
+          to: { scope: "team", path: ".gitignore" },
+          edits: [
+            { old: "", new: ".claude/settings.local.json\n" },
+            { old: "*.log", new: "*.log\n*.tmp" },
+          ],
+        },
+      }),
+    });
+
+    expect(prompt).toBe(
+      [
+        "Archestra Dreamer proposes a setup change. Make it in .gitignore in the repository github.com/acme/api (work in a checkout of it).",
+        "",
+        "Why: Sessions committed local settings.",
+        "",
+        "Add:",
+        "```",
+        ".claude/settings.local.json",
+        "```",
+        "",
+        "Replace:",
+        "```",
+        "*.log",
+        "```",
+        "with:",
+        "```",
+        "*.log\n*.tmp",
+        "```",
+        "",
+        "Read the file first and fit the change into it as it is now: keep what is there, and in a settings file merge it into the JSON. If it is already there or no longer fits, tell me instead of changing anything. Then say what you changed.",
+        "",
+        "The proposal: https://archestra.example/dreamer/proposals/p1",
+      ].join("\n"),
+    );
   });
 });
 
@@ -93,7 +142,8 @@ describe("pullRequestLabel", () => {
 // === internal ===
 
 function proposal(
-  fields: Pick<DreamerProposal, "changeKind" | "target" | "body">,
+  fields: Pick<DreamerProposal, "changeKind" | "target" | "body"> &
+    Partial<Pick<DreamerProposal, "repo">>,
 ): DreamerProposal {
   return {
     id: "p-1",

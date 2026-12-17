@@ -21,6 +21,7 @@ import {
   useUndoDreamerProposal,
 } from "./dreamer.query";
 import { pullRequestLabel } from "./dreamer.utils";
+import { SetupHandoff } from "./setup-handoff";
 
 /**
  * Under a change a Sink can apply. A shared one: a button that opens its pull
@@ -28,9 +29,13 @@ import { pullRequestLabel } from "./dreamer.utils";
  * button to try again. Without a Sink (none applies it, it is labeled bad, or a newer proposal
  * supersedes it) there is no button, only an apply made before. A personal
  * change to a file in the person's home folder: a button that has the
- * person's computer apply it.
+ * person's computer apply it. A setup change: a button with the prompt that
+ * hands it to the person's coding agent.
  */
 export function ApplyProposal({ proposal }: { proposal: DreamerProposal }) {
+  if (proposal.changeKind === "setup") {
+    return <SetupHandoff proposal={proposal} />;
+  }
   if (
     proposal.sink === "archestra_cli" ||
     proposal.apply?.sink === "archestra_cli"

@@ -569,6 +569,9 @@ fn check_now_and_then(shared: Arc<Shared>, woken: Receiver<()>) {
                 });
             }
             *lock(&shared.check) = check;
+            // What an earlier version left of an old setup, and that keeps
+            // an app from starting, goes.
+            super::sweep_leftovers(&shared.home, shared.runs.quiet());
             // An update installed another program while the tray icon ran:
             // it starts again from it, when no run or dialog is open.
             if super::instance::restart_for_installed(
@@ -922,15 +925,19 @@ fn line_of(
             action,
             mark,
             icon,
+            help,
         } => {
             let item = titled(mtm, label);
+            if let Some(help) = help {
+                item.setToolTip(Some(&NSString::from_str(help)));
+            }
             if let Some(picture) = icon.and_then(line_picture) {
                 item.setImage(Some(&picture));
             }
             match action {
                 Some(action) => {
-                    if let Some(help) = model::help(action) {
-                        item.setToolTip(Some(&NSString::from_str(&help)));
+                    if let Some(of_action) = model::help(action).filter(|_| help.is_none()) {
+                        item.setToolTip(Some(&NSString::from_str(&of_action)));
                     }
                     actions.push(action.clone());
                     item.setTag(actions.len() as isize);
@@ -944,7 +951,11 @@ fn line_of(
                     }
                     item.setEnabled(true);
                 }
-                None => item.setEnabled(false),
+                // A line with no action is disabled ("Log out" during a
+                // run), but not one with a sign (a host during a run): a
+                // disabled line has a faint picture, and the sign is its
+                // colour.
+                None => item.setEnabled(!model::draws_disabled(None, *icon)),
             }
             if *mark == Mark::Check(true) {
                 item.setState(objc2_app_kit::NSControlStateValueOn);
@@ -1023,12 +1034,19 @@ fn line_of(
             item.setEnabled(true);
             item
         }
-        Entry::Stated { label, sign } => {
-            // Not disabled, which would make the sign faint: a line
-            // with no action, its text in the secondary colour.
+        Entry::Stated { label, icon, help } => {
+            // Not disabled, which would make the picture faint: a line
+            // with no action. A detail (a server of the MCP bridge) has
+            // its text in the secondary colour; the line of an app is a
+            // line of the menu as the others are.
             let item = titled(mtm, label);
-            item.setAttributedTitle(Some(&coloured(label, &NSColor::secondaryLabelColor())));
-            if let Some(picture) = line_picture(Icon::sign(*sign)) {
+            if let Some(help) = help {
+                item.setToolTip(Some(&NSString::from_str(help)));
+            }
+            if icon.app.is_none() {
+                item.setAttributedTitle(Some(&coloured(label, &NSColor::secondaryLabelColor())));
+            }
+            if let Some(picture) = line_picture(*icon) {
                 item.setImage(Some(&picture));
             }
             item.setEnabled(true);

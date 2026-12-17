@@ -10,7 +10,7 @@ use super::descriptor::Permissions;
 use crate::connect::command::{CommandRunner, SystemRunner};
 use crate::connect::removal::{self, RemovalError, Removed, RevokeWait};
 use crate::connect::tool_prefix::{self, PrefixChange, Synced};
-use crate::connect::{AppSpec, Engine, Environment, Options, Part, Quiet, apps, receipt};
+use crate::connect::{AppSpec, Engine, Environment, Options, Part, Quiet, apps, leftover, receipt};
 
 /// The app's setup as its receipt holds it.
 pub struct ReceiptConnection {
@@ -132,5 +132,9 @@ impl Connection for ReceiptConnection {
             .ok()
             .flatten()
             .is_some_and(|receipt| removal::proxy_is_bedrock(&receipt.undo))
+    }
+
+    fn sweep_leftovers(&mut self) {
+        leftover::sweep(&self.engine(), &self.app);
     }
 }

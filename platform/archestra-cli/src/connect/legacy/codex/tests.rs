@@ -1229,3 +1229,207 @@ fn a_marketplace_of_plugins_only_belongs_to_the_plugins_part() {
     let lines = described(&home, &found(Os::Unix, &env));
     assert!(lines.contains(&"plugins codex.marketplace codex marketplace acme-skills".to_owned()));
 }
+
+/// The root block as the installer left it where it wrote the block over
+/// its own lines of before: the `# original:` lines hold what it set.
+fn over_its_own(config: &str) -> String {
+    let start = "# >>> archestra:codex-direct:root >>>\n";
+    let written = config.replace(
+        start,
+        &format!(
+            "{start}# original: web_search = \"disabled\"\n# original: model_catalog_json = \"archestra-direct-model-catalog.json\"\n"
+        ),
+    );
+    assert_ne!(written, config, "{config}");
+    written
+}
+
+/// Put back, `model_catalog_json` would name the model list that the same
+/// disconnect deletes, and Codex would end with "Error loading
+/// configuration" at each start.
+#[test]
+fn lines_the_installer_wrote_over_its_own_do_not_come_back() {
+    let home = Home::new();
+    home.write(".codex/config.toml", USER_CONFIG);
+    Old::all().install(&home);
+    home.write(
+        ".codex/config.toml",
+        &over_its_own(&home.read(".codex/config.toml")),
+    );
+    let env = Environment::new(home.path());
+    let setup = found(Os::Unix, &env);
+    let direct: Vec<String> = described(&home, &setup)
+        .into_iter()
+        .filter(|line| line.contains(".direct."))
+        .collect();
+    assert_eq!(
+        direct,
+        [
+            "proxy codex.earlier.direct.0 toml .codex/config.toml web_search",
+            "proxy codex.earlier.direct.1 toml .codex/config.toml model_catalog_json",
+            "proxy codex.earlier.direct.2 toml .codex/config.toml features.code_mode_host",
+            "proxy codex.earlier.direct.catalog file .codex/archestra-direct-model-catalog.json",
+        ]
+    );
+    disconnect(&env, &setup);
+    let config = home.read(".codex/config.toml");
+    assert_eq!(toml_value(&config), toml_value(USER_CONFIG), "{config}");
+    assert!(!config.contains("codex-direct:root >>>"), "{config}");
+    assert!(
+        !home
+            .file(".codex/archestra-direct-model-catalog.json")
+            .exists()
+    );
+}
+
+/// The user's own line is above the installer's: it comes back. The
+/// installer wrote the whole path of its model list at first.
+#[test]
+fn the_users_line_comes_back_from_under_the_installers_own() {
+    let text = "# >>> archestra:codex-direct:root >>>\n# original: web_search = \"live\"\n\n# >>> archestra:codex-direct:root >>>\n# original: web_search = \"disabled\"\n# original: model_catalog_json = 'C:\\Users\\a\\.codex\\archestra-direct-model-catalog.json'\nweb_search = \"disabled\"\nmodel_catalog_json = \"archestra-direct-model-catalog.json\"\n# <<< archestra:codex-direct:root <<<\n";
+    let blocks = direct_blocks(text);
+    let [block] = blocks.as_slice() else {
+        panic!("{blocks:?}");
+    };
+    let web_search = keys(&["web_search"]);
+    let catalog = keys(&["model_catalog_json"]);
+    assert_eq!(
+        block.earlier(&web_search, Some(&json!("disabled"))),
+        Some(&json!("live"))
+    );
+    assert_eq!(
+        block.earlier(
+            &catalog,
+            Some(&json!("archestra-direct-model-catalog.json"))
+        ),
+        None
+    );
+    // The installer's own line stays out when the person changed the key
+    // since.
+    assert_eq!(
+        block.earlier(&web_search, Some(&json!("cached"))),
+        Some(&json!("live"))
+    );
+    let none = direct_blocks(&text.replace("# original: web_search = \"live\"\n", ""));
+    assert_eq!(none[0].earlier(&web_search, Some(&json!("cached"))), None);
+    // A model list of the user's own comes back, and so does a line that
+    // holds what the block sets when no line names the installer's list.
+    let own = "# >>> archestra:codex-direct:root >>>\n# original: web_search = \"disabled\"\n# original: model_catalog_json = \"my-models.json\"\nweb_search = \"disabled\"\nmodel_catalog_json = \"archestra-direct-model-catalog.json\"\n# <<< archestra:codex-direct:root <<<\n";
+    let blocks = direct_blocks(own);
+    assert_eq!(
+        blocks[0].earlier(&web_search, Some(&json!("disabled"))),
+        Some(&json!("disabled"))
+    );
+    assert_eq!(
+        blocks[0].earlier(
+            &catalog,
+            Some(&json!("archestra-direct-model-catalog.json"))
+        ),
+        Some(&json!("my-models.json"))
+    );
+}
+
+/// `config.toml` as a version from before left it when it took the old
+/// setup over: the installer is gone, its model list too, and the root
+/// block still names the list.
+fn left_behind(home: &Home) -> String {
+    let user = "model = \"gpt-5.1-codex\"\napproval_policy = \"on-request\"\n";
+    let rest = "\n[mcp_servers.archestra]\nurl = \"https://archestra.example.com/v1/mcp/prod-gateway\"\nrequired = true\n\n[features]\nhooks = true\n";
+    let block = "\n# >>> archestra:codex-direct:root >>>\n# original: web_search = \"disabled\"\n# original: model_catalog_json = \"archestra-direct-model-catalog.json\"\nweb_search = \"disabled\"\nmodel_catalog_json = \"archestra-direct-model-catalog.json\"\n# <<< archestra:codex-direct:root <<<\n";
+    home.write(".codex/config.toml", &format!("{user}{block}{rest}"));
+    format!("{user}{rest}")
+}
+
+fn engine<'e>(env: &'e Environment, progress: &'e Recorder) -> Engine<'e> {
+    Engine {
+        env,
+        runner: &NoCodex,
+        progress,
+        options: Options {
+            timings: Timings::default(),
+            ..Options::default()
+        },
+    }
+}
+
+fn codex() -> AppSpec {
+    AppSpec {
+        client_id: CLIENT_ID.to_owned(),
+        command: "codex".to_owned(),
+    }
+}
+
+#[test]
+fn a_block_whose_model_list_is_gone_is_a_leftover() {
+    use crate::connect::legacy::leftover_on;
+    let home = Home::new();
+    left_behind(&home);
+    let env = Environment::new(home.path());
+    // No setup from before is found: its startup check is gone.
+    assert_eq!(super::find(Os::Unix, &env), None);
+    let entries = leftover_on(Os::Unix, CLIENT_ID, &env);
+    let setup = LegacySetup {
+        origins: Vec::new(),
+        entries,
+    };
+    assert_eq!(
+        described(&home, &setup),
+        [
+            "proxy codex.earlier.direct.0 toml .codex/config.toml web_search",
+            "proxy codex.earlier.direct.1 toml .codex/config.toml model_catalog_json",
+        ]
+    );
+    assert_holds_no_value(&setup);
+    // The same with a receipt: it has no entry for the block.
+    let receipt = crate::connect::receipt::receipt_path(home.path(), CLIENT_ID);
+    std::fs::create_dir_all(receipt.parent().expect("parent")).expect("folder");
+    std::fs::write(&receipt, "{}").expect("receipt");
+    assert_eq!(leftover_on(Os::Unix, CLIENT_ID, &env).len(), 2);
+    assert!(leftover_on(Os::Unix, "claude-code", &env).is_empty());
+
+    // The model list is there: Codex starts, and an installer in WSL can
+    // keep the list for a file that Windows shares.
+    home.write(".codex/archestra-direct-model-catalog.json", "{}");
+    assert!(leftover_on(Os::Unix, CLIENT_ID, &env).is_empty());
+    std::fs::remove_file(home.file(".codex/archestra-direct-model-catalog.json")).expect("remove");
+    // The installer is still here: its startup check builds the list.
+    home.write(".archestra/codex-startup-guard.sh", "#!/bin/bash\n");
+    assert!(leftover_on(Os::Unix, CLIENT_ID, &env).is_empty());
+}
+
+#[test]
+fn a_run_on_the_app_takes_the_leftover_out_first() {
+    let home = Home::new();
+    let user = left_behind(&home);
+    let env = Environment::new(home.path());
+    let progress = Recorder::default();
+    let engine = engine(&env, &progress);
+    drop(engine.open(codex()).expect("open"));
+    assert_eq!(home.read(".codex/config.toml"), user);
+    // Nothing is left to do, and nothing else changed.
+    drop(engine.open(codex()).expect("open"));
+    assert_eq!(home.read(".codex/config.toml"), user);
+}
+
+#[test]
+fn a_launch_takes_the_leftover_out_and_skips_when_a_run_holds_the_app() {
+    use crate::connect::leftover::{Swept, sweep};
+    let home = Home::new();
+    let env = Environment::new(home.path());
+    let progress = Recorder::default();
+    let engine = engine(&env, &progress);
+    assert_eq!(sweep(&engine, &codex()), Swept::Nothing);
+    // Another run holds the app: the launch does not wait for it.
+    let session = engine.open(codex()).expect("open");
+    let user = left_behind(&home);
+    let broken = home.read(".codex/config.toml");
+    assert_eq!(sweep(&engine, &codex()), Swept::Skipped);
+    assert_eq!(home.read(".codex/config.toml"), broken);
+    drop(session);
+
+    assert_eq!(sweep(&engine, &codex()), Swept::Changed);
+    assert_eq!(home.read(".codex/config.toml"), user);
+    assert_eq!(sweep(&engine, &codex()), Swept::Nothing);
+    // The lock folders of the sweep are gone with it.
+    assert!(!home.file(".archestra/connect").exists());
+}

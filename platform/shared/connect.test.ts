@@ -173,7 +173,7 @@ describe("connect constants", () => {
   });
 
   it("gives Codex a plan revision, a program version and the paths its plan changes", () => {
-    expect(CONNECTION_SETUP_REVISION.codex).toBe(2);
+    expect(CONNECTION_SETUP_REVISION.codex).toBe(3);
     expect(CONNECT_APP_MIN_PROGRAM_VERSION.codex).toBe("0.3.0");
     expect(CONNECT_APP_QUITS.codex).toBe(false);
     expect(

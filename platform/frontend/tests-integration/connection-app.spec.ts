@@ -472,6 +472,27 @@ test("the signed-in page starts with the reader's devices, and one Revoke ends a
     contentType: "image/png",
   });
 
+  // One more computer: the card with the app opens under the devices, and
+  // the button that opened it stays where it is.
+  const another = devices.getByRole("button", {
+    name: "Connect another device",
+  });
+  const at = await another.boundingBox();
+  await another.click();
+  const card = page.getByRole("region", { name: "The Archestra app" });
+  await expect(card.getByRole("link", { name: GET_THE_APP })).toBeVisible();
+  await expect(
+    card.getByRole("link", { name: "Connect this computer" }),
+  ).toBeVisible();
+  const close = devices.getByRole("button", { name: "Close" });
+  expect(await close.boundingBox()).toEqual(at);
+  await testInfo.attach("another-device", {
+    body: await page.screenshot({ fullPage: true }),
+    contentType: "image/png",
+  });
+  await close.click();
+  await expect(card).toHaveCount(0);
+
   await row.getByRole("button", { name: "Revoke work-laptop" }).click();
   const dialog = page.getByRole("dialog", { name: "Revoke device" });
   await expect(dialog).toContainText(

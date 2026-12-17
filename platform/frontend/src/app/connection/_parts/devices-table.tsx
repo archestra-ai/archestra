@@ -43,11 +43,13 @@ import type { ApprovedComputer } from "./sign-in-approval";
  *   the devices load, so nothing under it moves when they arrive.
  * - `connecting`: the computer whose sign-in the person just approved. It
  *   has a row at once, before its app has signed in.
+ * - `action`: shown beside the title, also with no device to list.
  */
 export function DevicesTable({
   reserve = false,
   connecting = null,
   lastColumn = "sm:w-60",
+  action = null,
 }: {
   reserve?: boolean;
   connecting?: ApprovedComputer | null;
@@ -57,6 +59,8 @@ export function DevicesTable({
    * active" stand in one line.
    */
   lastColumn?: string;
+  /** What stands at the right of the title: the way to one more device. */
+  action?: React.ReactNode;
 }) {
   const appName = useAppName();
   const listed = useConnectedDevices().data;
@@ -70,15 +74,25 @@ export function DevicesTable({
     null,
   );
 
+  const title = (
+    <div className="flex min-h-8 items-center justify-between gap-3">
+      <SectionTitle id="connect-devices-title">Your devices</SectionTitle>
+      {action}
+    </div>
+  );
   const rows = devices.data ?? [];
   if (!devices.isLoadingError && rows.length === 0 && !awaited) {
-    if (!(reserve && devices.isPending)) return null;
-    return (
-      <section aria-labelledby="connect-devices-title" aria-busy>
-        <SectionTitle id="connect-devices-title">Your devices</SectionTitle>
-        <Skeleton className="mt-3 h-[7.75rem] rounded-2xl" />
-      </section>
-    );
+    if (reserve && devices.isPending)
+      return (
+        <section aria-labelledby="connect-devices-title" aria-busy>
+          {title}
+          <Skeleton className="mt-3 h-[7.75rem] rounded-2xl" />
+        </section>
+      );
+    // No device to list: the action still has its place.
+    return action ? (
+      <section aria-labelledby="connect-devices-title">{title}</section>
+    ) : null;
   }
 
   const updateNotice =
@@ -87,7 +101,7 @@ export function DevicesTable({
 
   return (
     <section aria-labelledby="connect-devices-title">
-      <SectionTitle id="connect-devices-title">Your devices</SectionTitle>
+      {title}
       {devices.isLoadingError ? (
         <QueryLoadError
           className="mt-3"

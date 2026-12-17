@@ -418,6 +418,50 @@ describe("ConnectPage (no connect request)", () => {
     expect(cells[1]).toHaveTextContent("Needs a step");
   });
 
+  it("offers the app for one more computer on the signed-in page, under the devices", async () => {
+    mockApp({ manifest: appManifest() });
+    mockConnected({ appSignedIn: true, clients: [] });
+    mockDevices(["work-laptop"]);
+    vi.mocked(useSearchParams).mockReturnValue(
+      new URLSearchParams() as ReturnType<typeof useSearchParams>,
+    );
+    mockOrganization({});
+    render(<ConnectionPage />);
+
+    // The signed-in page has no card with the app until the reader asks.
+    expect(
+      screen.queryByRole("region", { name: "The Archestra app" }),
+    ).not.toBeInTheDocument();
+    const devices = screen.getByRole("region", { name: "Your devices" });
+    await userEvent.click(
+      within(devices).getByRole("button", { name: "Connect another device" }),
+    );
+
+    // The same card as before the first sign-in: the download, the CLI, and
+    // the link for a computer that has the app.
+    const card = screen.getByRole("region", { name: "The Archestra app" });
+    expect(
+      within(card).getByRole("link", { name: "Get the Archestra app" }),
+    ).toHaveAttribute("href", "/api/archestra-cli/darwin-arm64/app");
+    expect(
+      within(card).getByRole("link", { name: "Connect this computer" }),
+    ).toBeVisible();
+    expect(
+      within(card).getByRole("button", { name: "CLI installation" }),
+    ).toBeVisible();
+    // The devices stay over it.
+    expect(
+      devices.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    await userEvent.click(
+      within(devices).getByRole("button", { name: "Close" }),
+    );
+    expect(
+      screen.queryByRole("region", { name: "The Archestra app" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("says on each tile how its part is connected, once the app is signed in", () => {
     vi.mocked(useHasPermissions).mockReturnValue({
       data: true,

@@ -124,16 +124,27 @@ ENV_FILE="$PLATFORM_DIR/.env"
 
 env_value() {
   local line
-  # As dotenv takes an assignment: `export ` before the name may be there,
-  # and spaces around `=`.
-  line="$(grep -E "^[[:space:]]*(export[[:space:]]+)?$1[[:space:]]*=" "$ENV_FILE" 2>/dev/null | tail -n 1 || true)"
+  line="$(grep "^$1=" "$ENV_FILE" 2>/dev/null | tail -n 1 || true)"
   line="${line#*=}"
-  # As dotenv reads it: a quoted value up to its closing quote, else the
-  # text before a comment, without the spaces around it.
+  line="${line%\"}"
+  line="${line#\"}"
+  printf '%s' "$line"
+}
+
+# The value of $1 in .env as the backend's dotenv reads it: `export ` before
+# the name may be there, `=` or `:` with spaces around it, a value in
+# double, single or back quotes up to its closing quote, else the text
+# before a comment without the spaces around it. Only for the settings the
+# backend reads: what this script and heavy-lane.ts share stays env_value.
+dotenv_value() {
+  local line
+  line="$(grep -E "^[[:space:]]*(export[[:space:]]+)?$1[[:space:]]*[=:]" "$ENV_FILE" 2>/dev/null | tail -n 1 || true)"
+  line="${line#*[=:]}"
   line="${line#"${line%%[![:space:]]*}"}"
   case "$line" in
     \"*) line="${line#\"}"; line="${line%%\"*}" ;;
     \'*) line="${line#\'}"; line="${line%%\'*}" ;;
+    \`*) line="${line#\`}"; line="${line%%\`*}" ;;
     *)
       line="${line%%#*}"
       line="${line%"${line##*[![:space:]]}"}"
@@ -148,7 +159,7 @@ effective_value() {
   if [ -n "${!1+set}" ]; then
     printf '%s' "${!1}"
   else
-    env_value "$1"
+    dotenv_value "$1"
   fi
 }
 
@@ -320,7 +331,7 @@ internal_api_url() {
 lite_kubeconfig() {
   # Set and empty: none, and the one kept is forgotten.
   if [ -n "${ARCHESTRA_DEV_LITE_KUBECONFIG+set}" ] && [ -z "$ARCHESTRA_DEV_LITE_KUBECONFIG" ]; then
-    rm -f "$STATE_DIR/kubeconfig"
+    rm -f "$STATE_DIR/kubeconfig-path"
     return
   fi
   local given="${ARCHESTRA_DEV_LITE_KUBECONFIG:-${ARCHESTRA_ORCHESTRATOR_KUBECONFIG:-}}"
@@ -329,10 +340,12 @@ lite_kubeconfig() {
       /*) ;;
       *) given="$PWD/$given" ;;
     esac
-    printf '%s\n' "$given" > "$STATE_DIR/kubeconfig"
+    # The path only, in a file of its own name: a kubeconfig the developer
+    # keeps in the state folder is never written over.
+    printf '%s\n' "$given" > "$STATE_DIR/kubeconfig-path"
     printf '%s' "$given"
-  elif [ -f "$STATE_DIR/kubeconfig" ]; then
-    cat "$STATE_DIR/kubeconfig"
+  elif [ -f "$STATE_DIR/kubeconfig-path" ]; then
+    cat "$STATE_DIR/kubeconfig-path"
   fi
 }
 
@@ -1424,7 +1437,7 @@ cmd_down() {
   done
   tmx kill-server 2>/dev/null || true
   # The kubeconfig kept for reloads too: the next `up` starts from none.
-  rm -f "$KEYCLOAK_REQUESTED_FILE" "$PAUSED_FILE" "$IDLE_FILE" "$SERVERS_FILE" "$STATE_DIR/kubeconfig"
+  rm -f "$KEYCLOAK_REQUESTED_FILE" "$PAUSED_FILE" "$IDLE_FILE" "$SERVERS_FILE" "$STATE_DIR/kubeconfig-path"
   # Never an external database's server: PGDATA is this stack's own.
   if [ -s "$PGDATA/PG_VERSION" ] && pg_ctl -D "$PGDATA" status >/dev/null 2>&1; then
     log "stopping postgres"

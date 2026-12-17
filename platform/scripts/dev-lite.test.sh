@@ -257,6 +257,12 @@ check "a given kubeconfig that does not exist turns it off" grep -q "ARCHESTRA_O
 check "and e2e skips what needs it" grep -q " off$" <<<"$out"
 check "a kubeconfig in .env alone is not the stack's" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=false" <<<"$(kube_start dotenv eval 'ENV_FILE=$STATE_DIR/kube.env; printf "ARCHESTRA_ORCHESTRATOR_KUBECONFIG=%s\n" "$given_kubeconfig" > "$ENV_FILE"')"
 check "an orchestrator turned off by hand stays off" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=false" <<<"$(kube_start off export ARCHESTRA_DEV_LITE_KUBECONFIG="$given_kubeconfig" ARCHESTRA_ORCHESTRATOR_ENABLED=false)"
+off_in_dotenv() { kube_start "dotenv-off-$1" eval 'ENV_FILE=$STATE_DIR/off.env; printf "%s\n" "'"$2"'" > "$ENV_FILE"; export ARCHESTRA_DEV_LITE_KUBECONFIG='"$given_kubeconfig"; }
+check "an off switch in .env stays off" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=false" <<<"$(off_in_dotenv plain 'ARCHESTRA_ORCHESTRATOR_ENABLED=false')"
+check "also written as KEY: value" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=false" <<<"$(off_in_dotenv colon 'ARCHESTRA_ORCHESTRATOR_ENABLED: false')"
+check "also in back quotes" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=false" <<<"$(off_in_dotenv backtick 'ARCHESTRA_ORCHESTRATOR_ENABLED=\`false\`')"
+in_state_kubeconfig() { (STATE_DIR="$ARCHESTRA_DEV_LITE_STATE_DIR/kube-own"; mkdir -p "$STATE_DIR"; printf 'apiVersion: v1\n' > "$STATE_DIR/kubeconfig"; ARCHESTRA_DEV_LITE_KUBECONFIG="$STATE_DIR/kubeconfig" lite_kubeconfig >/dev/null; cat "$STATE_DIR/kubeconfig"); }
+check "a kubeconfig kept in the state folder is not written over" grep -qx "apiVersion: v1" <<<"$(in_state_kubeconfig)"
 check "an empty kubeconfig forgets the one kept" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=false" <<<"$(kube_start given export ARCHESTRA_DEV_LITE_KUBECONFIG=)"
 check "in the dev VM the lite backend runs without Kubernetes" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=false" <<<"$(shared backend_start lazy)"
 # What the backend's start command runs, and what the idle watcher runs.

@@ -412,6 +412,9 @@ pub struct Runs {
     /// ([`update_due`]): its SHA-256, the tries so far and when the last one
     /// started. The next try waits by [`crate::update::RETRY_WAITS`].
     tried_update: Mutex<Option<(String, u32, Instant)>>,
+    /// The program of the update that [`update_due`] let start: a try of it
+    /// counts once the run got to its install.
+    due_update: Mutex<Option<String>>,
     /// A window of the tray icon that lives on the thread of the GUI is
     /// open (the hosts window of macOS): it holds the start again.
     window_open: AtomicBool,
@@ -508,22 +511,34 @@ impl Runs {
     /// not install it and whose wait ([`crate::update::RETRY_WAITS`]) is
     /// over. `false`: not yet; a later check tries again.
     fn try_of_update(&self, sha256: &str, now: Instant) -> bool {
+        let tried = self
+            .tried_update
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match tried.as_ref() {
+            Some((program, tries, at)) if program.eq_ignore_ascii_case(sha256) => {
+                crate::update::retry_due(
+                    *tries,
+                    now.checked_duration_since(*at),
+                    &crate::update::RETRY_WAITS,
+                )
+            }
+            _ => true,
+        }
+    }
+
+    /// The update to the program of `sha256` got to its install at `now`:
+    /// a try, which the next waits after ([`crate::update::RETRY_WAITS`]).
+    fn record_try_of_update(&self, sha256: &str, now: Instant) {
         let mut tried = self
             .tried_update
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let tries = match tried.as_ref() {
-            Some((program, tries, at)) if program.eq_ignore_ascii_case(sha256) => {
-                let elapsed = now.checked_duration_since(*at);
-                if !crate::update::retry_due(*tries, elapsed, &crate::update::RETRY_WAITS) {
-                    return false;
-                }
-                *tries
-            }
+            Some((program, tries, _)) if program.eq_ignore_ascii_case(sha256) => *tries,
             _ => 0,
         };
         *tried = Some((sha256.to_owned(), tries.saturating_add(1), now));
-        true
     }
 
     /// A window of the tray icon on the thread of the GUI opened or closed.
@@ -906,7 +921,7 @@ fn sign_out(context: &Context, seams: &Seams<'_>) {
     let product = product_of(context);
     let cancel = Cancel::default();
     let Some(_running) = seams.runs.begin(Job::Clients, cancel.clone()) else {
-        return seams.desktop.notify(Notice::warning(BUSY.to_owned()));
+        return busy(seams);
     };
     let ran = run(seams, &["logout", "--context", &context.name], &cancel);
     if ran.succeeded() {
@@ -1379,10 +1394,13 @@ fn failure(tracked: &Tracked) -> Option<String> {
     tracked.status().failure().map(|text| plain(&text))
 }
 
-/// Another run is in work: a notice in the log says so. The menu shows the
-/// steps of a run of the app.
+/// Another run is in work: what the person started (a click, a link from a
+/// page) did not start. A dialog with OK says so, as no menu line shows
+/// it; the menu shows the steps of the run that is in work.
 fn busy(seams: &Seams<'_>) {
-    seams.desktop.notify(Notice::warning(BUSY.to_owned()));
+    let notice = Notice::warning(BUSY.to_owned());
+    log_notice(&notice);
+    seams.desktop.tell(&notice.text);
 }
 
 /// The app's sign-in to the MCP gateway is done, or its setup has none, as
@@ -1767,7 +1785,7 @@ fn bridge(job: Job, fallback: &str, cancel: Cancel, seams: &Seams<'_>) {
         "stop"
     };
     let Some(_running) = seams.runs.begin(job, cancel.clone()) else {
-        return seams.desktop.notify(Notice::warning(BUSY.to_owned()));
+        return busy(seams);
     };
     let ran = run(seams, &["bridge", command], &cancel);
     if !ran.succeeded() && !cancel.asked() {
@@ -1819,7 +1837,14 @@ pub fn update_due(
     if background_updates(home) {
         return false;
     }
-    runs.try_of_update(&update.sha256, Instant::now())
+    if !runs.try_of_update(&update.sha256, Instant::now()) {
+        return false;
+    }
+    *runs
+        .due_update
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = Some(update.sha256.clone());
+    true
 }
 
 /// `archestra` in the background runs and updates by itself.
@@ -1886,6 +1911,20 @@ fn install_update(tracked: &Arc<Tracked>, seams: &Seams<'_>) -> After {
         &Cancel::default(),
         tracked,
     );
+    // A try of the program only once its download was right and its install
+    // began: a failed download, or a run another update held, is tried again
+    // at the next check, as `archestra` in the background does.
+    let due = seams
+        .runs
+        .due_update
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take();
+    if let Some(sha256) = due
+        && tracked.status().reached_install()
+    {
+        seams.runs.record_try_of_update(&sha256, Instant::now());
+    }
     // `archestra` in the background took the update first: it installs the
     // program, and the next check starts the tray icon again from it.
     if ran.code == Some(i32::from(crate::update::BUSY_EXIT_CODE)) {
@@ -2149,7 +2188,7 @@ fn add_context(
     // The run and what follows it hold the switch: no other run writes the
     // contexts in between.
     let Some(_running) = seams.runs.begin(Job::Switch, Cancel::default()) else {
-        seams.desktop.notify(Notice::warning(BUSY.to_owned()));
+        busy(seams);
         return None;
     };
     let before = contexts::load(home).ready().ok();
@@ -2264,7 +2303,7 @@ fn rename(name: &str, seams: &Seams<'_>) {
         }
         let renamed = {
             let Some(_running) = seams.runs.begin(Job::Contexts, Cancel::default()) else {
-                return seams.desktop.notify(Notice::warning(BUSY.to_owned()));
+                return busy(seams);
             };
             contexts::rename(home, &context.name, new_name)
         };
@@ -2297,7 +2336,7 @@ fn rename(name: &str, seams: &Seams<'_>) {
 fn remove(name: &str, seams: &Seams<'_>) {
     let home = seams.env.home();
     if !seams.runs.idle() {
-        return seams.desktop.notify(Notice::warning(BUSY.to_owned()));
+        return busy(seams);
     }
     let listed = match contexts::list(home) {
         Ok(listed) => listed,
@@ -2333,7 +2372,7 @@ fn remove(name: &str, seams: &Seams<'_>) {
         }
     }
     let Some(_running) = seams.runs.begin(Job::Contexts, Cancel::default()) else {
-        return seams.desktop.notify(Notice::warning(BUSY.to_owned()));
+        return busy(seams);
     };
     // The lines of the removal are about the deployment that goes: they
     // name its product, which this computer forgets with it.
@@ -3254,7 +3293,7 @@ mod tests {
                 &Action::Connect { app: "claude-code" },
                 &test.seams(&program, &second),
             );
-            assert_eq!(second.texts(), [BUSY]);
+            assert_eq!(*second.told.lock().unwrap(), [BUSY]);
             assert!(second.windows.lock().unwrap().is_empty());
             // Another run that waits for it says so.
             let third = Person::default();
@@ -3262,7 +3301,7 @@ mod tests {
                 "archestra://connect?url=https%3A%2F%2Facme.example.com",
                 &test.seams(&program, &third),
             );
-            assert_eq!(third.texts(), [BUSY]);
+            assert_eq!(*third.told.lock().unwrap(), [BUSY]);
 
             perform(
                 &Action::Cancel { app: "claude-code" },
@@ -3747,7 +3786,7 @@ mod tests {
                 &Action::Connect { app: "claude-code" },
                 &test.seams(&program, &second),
             );
-            assert_eq!(second.texts(), [BUSY]);
+            assert_eq!(*second.told.lock().unwrap(), [BUSY]);
             perform(
                 &Action::Cancel { app: "claude-code" },
                 &test.seams(&program, &person),
@@ -4971,7 +5010,7 @@ mod tests {
             },
             &seams,
         );
-        assert_eq!(person.texts(), [BUSY, BUSY]);
+        assert_eq!(*person.told.lock().unwrap(), [BUSY, BUSY]);
         assert!(program.runs().is_empty());
         assert_eq!(names_of(home.path()), ["acme", "staging"]);
     }
@@ -5055,6 +5094,9 @@ mod tests {
     #[test]
     fn nothing_drawn_for_a_named_product_says_archestra() {
         let home = home();
+        // The Archestra of the tests is the one this program came from.
+        crate::update::save_archestra_url(home.path(), "https://acme.example.com")
+            .expect("save the address");
         let mut contexts = contexts::load(home.path()).ready().expect("contexts");
         for context in &mut contexts.contexts {
             context.app_name = Some("Acme AI".to_owned());
@@ -5511,9 +5553,13 @@ mod tests {
         assert!(!update_due(home.path(), Some(&found), &installed, &runs));
         crate::update::save_archestra_url(home.path(), "https://acme.example.com")
             .expect("save the address");
-        // Then the program: one that did not install is not tried again at
-        // each check, but on the schedule of the retries.
+        // Then the program. A run that never got to its install (a failed
+        // download) is no try: the next check tries again.
         assert!(update_due(home.path(), Some(&found), &installed, &runs));
+        assert!(update_due(home.path(), Some(&found), &installed, &runs));
+        // One that got to its install and failed is tried again on the
+        // schedule of the retries, not at each check.
+        runs.record_try_of_update("bb", Instant::now());
         assert!(!update_due(home.path(), Some(&found), &installed, &runs));
         // Another program that Archestra serves later is tried at once.
         assert!(update_due(
@@ -5532,18 +5578,25 @@ mod tests {
         let runs = Runs::default();
         let start = Instant::now();
         let at = |minutes: u64| start + Duration::from_secs(minutes * 60);
+        // A try counts once its install began.
+        let tried = |minutes: u64| runs.record_try_of_update("bb", at(minutes));
         assert!(runs.try_of_update("bb", at(0)));
+        tried(0);
         assert!(!runs.try_of_update("bb", at(0)));
         // The second try after a minute: the next check.
         assert!(runs.try_of_update("BB", at(1)));
+        tried(1);
         // The third after five more minutes, the fourth after fifteen.
         assert!(!runs.try_of_update("bb", at(5)));
         assert!(runs.try_of_update("bb", at(6)));
+        tried(6);
         assert!(!runs.try_of_update("bb", at(20)));
         assert!(runs.try_of_update("bb", at(21)));
+        tried(21);
         // Then every hour, for as long as Archestra serves it.
         assert!(!runs.try_of_update("bb", at(80)));
         assert!(runs.try_of_update("bb", at(81)));
+        tried(81);
         assert!(runs.try_of_update("bb", at(141)));
         // Another program starts its own schedule.
         assert!(runs.try_of_update("cc", at(141)));
@@ -5557,17 +5610,17 @@ mod tests {
         let home = home();
         let acme = "https://acme.example.com";
         assert!(!crate::update::trusted_source(home.path(), acme));
-        // A connect of an app approved in the browser leaves its receipt.
+        // A receipt says only what the deployment itself reported.
         write_receipt(home.path(), "claude-code", acme, "setup-1");
+        assert!(!crate::update::trusted_source(home.path(), acme));
+        // The Archestra this program was installed from, by origin.
+        crate::update::save_archestra_url(home.path(), "https://ACME.example.com:443/")
+            .expect("save");
         assert!(crate::update::trusted_source(home.path(), acme));
         assert!(!crate::update::trusted_source(
             home.path(),
             "https://other.example.com"
         ));
-        // The Archestra this program was installed from.
-        let other = tempfile::tempdir().expect("home");
-        crate::update::save_archestra_url(other.path(), acme).expect("save");
-        assert!(crate::update::trusted_source(other.path(), acme));
     }
 
     /// The Cancel of the MCP bridge stops its start, and no connect that

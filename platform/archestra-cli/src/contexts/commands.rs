@@ -378,6 +378,12 @@ pub fn take_download(
         Ok(file) => file,
         Err(reason) => return refused(terminal, reason),
     };
+    // The person downloaded the program from this Archestra and started it:
+    // it is the one the program came from, which automatic updates trust
+    // ([`crate::update::trusted_source`]). A link never brings this file.
+    if let Err(error) = crate::update::save_archestra_url(home, &file.base_url) {
+        tracing::warn!(%error, "the address of the download is not saved");
+    }
     // A file that cannot be written: the command says why it cannot go on.
     let Loaded::Ready(mut contexts) = load(home) else {
         return;

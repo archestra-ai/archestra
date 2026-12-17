@@ -153,11 +153,22 @@ pub fn check(home: &Path, base_url: &str) -> Check {
             ..unreachable
         },
         // It answered, and needs a newer program: what it offers is not
-        // known until the update.
-        Err(ManifestError::NewerFormat { .. }) => Check {
-            reachable: true,
-            ..unreachable
-        },
+        // known until the update. The program it serves comes from its own
+        // route, which every Archestra from 1.6.0 on has, so the tray icon
+        // gets the update that reads the new format.
+        Err(ManifestError::NewerFormat { .. }) => {
+            let served = crate::bridge::http_client().ok().and_then(|http| {
+                runtime
+                    .block_on(update::served_program(&http, base_url))
+                    .ok()
+                    .flatten()
+            });
+            Check {
+                reachable: true,
+                update: update::update_of(served, update::Own::installed(home).as_ref()),
+                ..unreachable
+            }
+        }
     }
 }
 

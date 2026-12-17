@@ -1124,6 +1124,28 @@ fn the_check_asks_the_deployment_what_it_offers_and_serves() {
     let check = snapshot::check(&home, &format!("http://{address}"));
     assert!(!check.reachable);
     assert_eq!(check.offered, None);
+
+    // A manifest of a newer format: what the deployment offers is not
+    // known, but the program it serves comes from its own route, so the
+    // tray icon gets the update that reads the new format.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::write(&program, "#!/bin/sh\necho 'archestra 0.0.1'\n").expect("program");
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("mode");
+        let mut newer = manifest();
+        newer["format"] = json!(99);
+        newer["programVersion"] = json!("9.9.9");
+        newer["programSha256"] = json!("b".repeat(64));
+        world.mock.set_manifest(newer);
+        let check = snapshot::check(&home, &world.mock.base_url);
+        assert!(check.reachable);
+        assert_eq!(check.offered, None);
+        assert_eq!(
+            check.update.map(|update| update.sha256),
+            Some("b".repeat(64))
+        );
+    }
 }
 
 /// An icon of a deployment: the one that the deployment's own tests write

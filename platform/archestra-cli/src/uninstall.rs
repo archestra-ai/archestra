@@ -41,6 +41,9 @@ use crate::{layout, shell_path};
 pub enum UninstallError {
     #[error("cannot find the home folder")]
     NoHome,
+    /// An update of the program is in work: nothing was removed.
+    #[error("{0}: nothing was removed. Run `archestra uninstall` again when it ends.")]
+    Updating(String),
     #[error(
         "An app is still connected to Archestra (see above), and only this program can disconnect it.\nNothing else was removed. Run `archestra uninstall` again after that is solved."
     )]
@@ -62,6 +65,12 @@ pub enum UninstallError {
 /// Runs `archestra uninstall`. Nothing to remove is a success.
 pub fn run() -> Result<ExitCode, UninstallError> {
     let home = std::env::home_dir().ok_or(UninstallError::NoHome)?;
+    // An install that runs now would put the program or `archestra` in the
+    // background back after this removed them: this waits for it, and holds
+    // the lock until the end, so no update starts meanwhile.
+    let _update_lock =
+        crate::update::UpdateLock::for_install(&home, crate::update::INSTALL_TIMEOUT)
+            .map_err(UninstallError::Updating)?;
     if !disconnect_apps(&home) {
         return Err(UninstallError::Apps);
     }

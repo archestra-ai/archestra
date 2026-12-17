@@ -903,6 +903,15 @@ impl RunStatus {
         self.update.as_ref()?.found.clone()
     }
 
+    /// The update got to its install: its download was right. Only such a
+    /// run is a try of the program; a failed download, or one that never
+    /// started, is not.
+    pub fn reached_install(&self) -> bool {
+        self.update
+            .as_ref()
+            .is_some_and(|update| update.download == StepState::Done)
+    }
+
     /// Why a step of the update failed, as the run said it.
     pub fn update_failure(&self) -> Option<String> {
         let update = self.update.as_ref()?;

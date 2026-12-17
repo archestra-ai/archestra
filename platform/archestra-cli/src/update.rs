@@ -697,6 +697,12 @@ pub async fn auto_update_loop(auto_update: Option<&AutoUpdate>, in_flight: &Atom
                         // The tray icon or `archestra update` updates now.
                         Ok(None) => info!("another update is in work"),
                         Err(error) => warn!(%error, "cannot take the lock of the update"),
+                        // The wait for tool calls may have been long: the
+                        // current context may be another one now, or no
+                        // longer chosen. The next check looks again.
+                        Ok(Some(_)) if !still_the_source(home, &base_url) => {
+                            info!("the Archestra of the update changed meanwhile");
+                        }
                         // A download that fails is tried again at the next
                         // check: it is not a try of the program.
                         Ok(Some(lock)) => match download(home, &base_url, &update).await {
@@ -747,10 +753,12 @@ async fn check(home: &Path) -> Result<Option<(String, Update)>, AutoUpdateError>
 
 /// An update that no person asked for (of the tray icon, of `archestra` in
 /// the background) comes only from an Archestra that the person chose: the one this program was installed from
-/// (`~/.archestra/url`, which `archestra install` and the MCP bridge of a
-/// connected deployment write, and a link never does), the connected
+/// (`~/.archestra/url`, which `archestra install --url`, the setup of a
+/// download from the context file beside it, and the MCP bridge of a
+/// connected deployment write, and a link never does), or the connected
 /// deployment of a computer linked to it (its sign-in was approved in the
-/// browser), or one an app was connected to (its connect was approved).
+/// browser). An approval that the deployment itself reports is no consent
+/// of this computer: a receipt does not count.
 /// The update runs with that address, so the program comes from the
 /// Archestra that was checked.
 pub fn trusted_source(home: &Path, base_url: &str) -> bool {
@@ -759,24 +767,12 @@ pub fn trusted_source(home: &Path, base_url: &str) -> bool {
     let same = |url: &str| origin_of(url) == origin_of(base_url);
     let installed_from = std::fs::read_to_string(crate::layout::archestra_url_path(home))
         .is_ok_and(|saved| !saved.trim().is_empty() && same(saved.trim()));
-    // A receipt is written once the person approved a connect in the
-    // browser: a setup by a double-click has no bridge and no saved
-    // address, but has these.
-    let approved = || {
-        crate::connect::apps::APPS.iter().any(|app| {
-            crate::connect::receipt::load(home, app.id)
-                .ok()
-                .flatten()
-                .is_some_and(|receipt| same(&receipt.base_url))
-        })
-    };
     installed_from
         || crate::contexts::load(home)
             .ready()
             .ok()
             .and_then(|contexts| contexts.connected().cloned())
             .is_some_and(|context| context.is_linked(home) && same(&context.base_url))
-        || approved()
 }
 
 async fn wait_until_idle(in_flight: &AtomicUsize) {
@@ -798,6 +794,13 @@ enum AutoUpdateError {
     RecordTry { path: PathBuf, source: io::Error },
     #[error("cannot start the downloaded program {path}: {source}")]
     Start { path: PathBuf, source: io::Error },
+}
+
+/// `base_url` is still the Archestra that the program updates from, and a
+/// chosen one.
+fn still_the_source(home: &Path, base_url: &str) -> bool {
+    archestra_url(home).is_some_and(|now| origin_of(&now) == origin_of(base_url))
+        && trusted_source(home, base_url)
 }
 
 /// Downloads the program from `base_url`, the Archestra that the check

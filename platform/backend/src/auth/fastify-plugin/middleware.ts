@@ -218,8 +218,6 @@ export class Authnz {
       // validated in-route (HTTP Basic), or the org publishes it anonymously
       url === SKILL_MARKETPLACE_STATIC_PATH ||
       url.startsWith(`${SKILL_MARKETPLACE_STATIC_PATH}/`) ||
-      // Public bootstrap endpoints have their own rate limits and polling proof.
-      (isGetOrHead && url === "/api/client-connections/installer") ||
       // The `archestra` program's grant, plan, refresh, setups, reissue,
       // result and revoke calls carry a ticket, the device code, a legacy setup token or
       // the CLI grant's connect token in the body instead.

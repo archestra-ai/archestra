@@ -20,7 +20,6 @@ import type { Transaction } from "@/database";
 import logger from "@/logging";
 import ConnectionSetupModel from "@/models/connection-setup";
 import type { SetupScriptContext } from "@/services/agent-connection-setup";
-import { CLIENT_CONNECTION_INSTALLER } from "@/services/agent-connection-setup/bootstrap/client-connection-installer";
 import {
   CONNECT_PLAN_BUILDERS,
   type ConnectPlanBuilder,
@@ -63,23 +62,6 @@ import {
 import { getPublicRequestOrigin } from "../request-origin";
 
 const routes: FastifyPluginAsyncZod = async (app) => {
-  app.get(
-    "/api/client-connections/installer",
-    {
-      schema: {
-        operationId: RouteId.GetClientConnectionInstaller,
-        tags: ["Connection Setups"],
-        description:
-          "Public, credential-free Node.js client connection installer.",
-      },
-    },
-    async (_request, reply) =>
-      reply
-        .header("Cache-Control", "no-store")
-        .type("text/javascript")
-        .send(CLIENT_CONNECTION_INSTALLER),
-  );
-
   app.post(
     "/api/client-connections",
     {

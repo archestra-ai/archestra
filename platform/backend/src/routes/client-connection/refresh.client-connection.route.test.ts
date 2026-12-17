@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { CONNECTION_SETUP_REVISION } from "@archestra/shared/connect";
 import { eq } from "drizzle-orm";
 import { vi } from "vitest";
@@ -520,7 +519,6 @@ describe("POST /api/client-connections/refresh", () => {
       .where(eq(schema.oauthAccessTokensTable.id, id));
   }
 });
-
 
 const testBuilder: ConnectPlanBuilder = ({ plan }) => ({
   ...plan,

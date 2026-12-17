@@ -649,7 +649,6 @@ export const requiredEndpointPermissionsMap: Partial<
   // Connection setup: resource-level checks (mcpGateway/llmProxy read access,
   // skill admin) are conditional on what the setup includes and enforced in
   // the route handler. The script GET is public (token-authenticated).
-  [RouteId.GetClientConnectionInstaller]: {},
   [RouteId.StartClientConnection]: {},
   [RouteId.PollClientConnection]: {},
   // Any signed-in user may review a request and approve their own setup.
@@ -716,11 +715,9 @@ export const requiredEndpointPermissionsMap: Partial<
   // Provisions a personal virtual key for the manual /connection flow. The
   // llmVirtualKey:create check is enforced in the handler (mirrors the
   // virtual-key branch of CreateConnectionSetup).
-  [RouteId.CreateConnectionVirtualKey]: {},
   // Provisions a personal passthrough key for the manual /connection flow
   // (X-Archestra-Virtual-Key attribution). llmVirtualKey:create + llmProxy read
   // access are enforced in the handler.
-  [RouteId.CreateConnectionPassthroughKey]: {},
   // A signed-in member lists only their own connected clients.
   [RouteId.GetConnectedClients]: {},
   [RouteId.GetConnectedDevices]: {},

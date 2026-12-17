@@ -2,22 +2,14 @@ import { createHash } from "node:crypto";
 import {
   RouteId,
   STARTUP_GUARD_FORMAT_VERSION,
-  SupportedProvidersSchema,
   VIRTUAL_KEY_HEADER,
 } from "@archestra/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { isRateLimited } from "@/agents/utils";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
-import { userHasPermission } from "@/auth";
 import { CacheKey } from "@/cache-manager";
-import {
-  AgentModel,
-  ConnectionSetupModel,
-  OrganizationModel,
-  TeamModel,
-  VirtualApiKeyModel,
-} from "@/models";
+import { AgentModel, ConnectionSetupModel } from "@/models";
 import {
   buildSetupCommand,
   proxyBaseUrlToOrigin,
@@ -38,15 +30,8 @@ import {
   loadManagedRuntimeCatalog,
 } from "@/services/connection-runtime";
 import {
-  ensureConnectionPassthroughKey,
-  ensureConnectionVirtualKey,
-  readVirtualKeyValue,
-} from "@/services/connection-setup";
-import {
-  assertConnectLlmProxyEnabled,
   CreateConnectionSetupBodySchema,
   createConnectionSetup,
-  requireLlmProxyAccess,
 } from "@/services/connection-setup-create";
 import {
   CursorHookRequestSchema,
@@ -95,31 +80,6 @@ const CreateConnectionSetupResponseSchema = z.object({
       clientType: ConnectionSetupClientIdSchema,
     }),
   ),
-});
-
-const CreateConnectionVirtualKeyBodySchema = z.object({
-  provider: SupportedProvidersSchema,
-});
-
-const CreateConnectionVirtualKeyResponseSchema = z.object({
-  /** Raw virtual key value, returned exactly once for the user to paste. */
-  value: z.string(),
-  /** Display name of the key (for revocation guidance). */
-  name: z.string(),
-  /** Present when the bound Anthropic key has no (confirmable) credit. */
-  creditWarning: ConnectionCreditWarningSchema.optional(),
-});
-
-const CreateConnectionPassthroughKeyBodySchema = z.object({
-  /** LLM proxy the passthrough key is scoped to (added to its allowed list). */
-  llmProxyId: z.string().uuid(),
-});
-
-const CreateConnectionPassthroughKeyResponseSchema = z.object({
-  /** Raw passthrough key value, returned exactly once for the user to paste. */
-  value: z.string(),
-  /** Display name of the key (for revocation guidance). */
-  name: z.string(),
 });
 
 const ConnectionHealthRefSchema = z.string().min(1).max(256);
@@ -425,128 +385,6 @@ const connectionSetupRoutes: FastifyPluginAsyncZod = async (fastify) => {
           clientType,
         })),
       });
-    },
-  );
-
-  fastify.post(
-    "/api/connection-setups/virtual-key",
-    {
-      schema: {
-        operationId: RouteId.CreateConnectionVirtualKey,
-        description:
-          "Provision (or reuse) the caller's personal connection virtual key " +
-          "for a provider and return its value once. Backs the manual " +
-          "/connection flow's virtual-key option; mirrors the auto-provisioning " +
-          "done by the one-command setup. Requires llmVirtualKey:create.",
-        tags: ["Connection Setups"],
-        body: CreateConnectionVirtualKeyBodySchema,
-        response: constructResponseSchema(
-          CreateConnectionVirtualKeyResponseSchema,
-        ),
-      },
-    },
-    async ({ body, organizationId, user }, reply) => {
-      const { provider } = body;
-
-      // Same gate as the virtual-key branch of CreateConnectionSetup: minting a
-      // key requires the dedicated create permission.
-      const canCreateVirtualKey = await userHasPermission(
-        user.id,
-        organizationId,
-        "llmVirtualKey",
-        "create",
-      );
-      if (!canCreateVirtualKey) {
-        throw new ApiError(
-          403,
-          "You need llmVirtualKey:create permission to use a virtual key. Use your own provider key instead.",
-        );
-      }
-
-      const organization = await OrganizationModel.getById(organizationId);
-      if (!organization) {
-        throw new ApiError(404, "Organization not found");
-      }
-      assertConnectLlmProxyEnabled(organization);
-
-      const { virtualApiKeyId, creditWarning } =
-        await ensureConnectionVirtualKey({
-          organizationId,
-          userId: user.id,
-          userEmail: user.email,
-          userTeamIds: await TeamModel.getUserTeamIds(user.id),
-          provider,
-        });
-
-      const value = await readVirtualKeyValue(virtualApiKeyId);
-      const virtualKey = await VirtualApiKeyModel.findById(virtualApiKeyId);
-      if (!value || !virtualKey) {
-        throw new ApiError(500, "Failed to provision a virtual key");
-      }
-
-      return reply.send({ value, name: virtualKey.name, creditWarning });
-    },
-  );
-
-  fastify.post(
-    "/api/connection-setups/passthrough-key",
-    {
-      schema: {
-        operationId: RouteId.CreateConnectionPassthroughKey,
-        description:
-          "Provision (or reuse) the caller's personal passthrough virtual key " +
-          "scoped to an LLM proxy and return its value once. Backs the manual " +
-          "/connection flow's X-Archestra-Virtual-Key attribution step for " +
-          "Claude Code and Claude Desktop. Requires llmVirtualKey:create.",
-        tags: ["Connection Setups"],
-        body: CreateConnectionPassthroughKeyBodySchema,
-        response: constructResponseSchema(
-          CreateConnectionPassthroughKeyResponseSchema,
-        ),
-      },
-    },
-    async ({ organizationId, user }, reply) => {
-      // body.llmProxyId is accepted for client compatibility but ignored —
-      // there is a single org-wide LLM Proxy now.
-
-      // Same gate as the virtual-key route: minting a key requires the
-      // dedicated create permission.
-      const canCreateVirtualKey = await userHasPermission(
-        user.id,
-        organizationId,
-        "llmVirtualKey",
-        "create",
-      );
-      if (!canCreateVirtualKey) {
-        throw new ApiError(
-          403,
-          "You need llmVirtualKey:create permission to create a passthrough key.",
-        );
-      }
-
-      const organization = await OrganizationModel.getById(organizationId);
-      if (!organization) {
-        throw new ApiError(404, "Organization not found");
-      }
-      assertConnectLlmProxyEnabled(organization);
-
-      // We're generating a connection for the LLM Proxy, so the caller must be
-      // able to reach it.
-      await requireLlmProxyAccess({ organizationId, userId: user.id });
-
-      const virtualApiKeyId = await ensureConnectionPassthroughKey({
-        organizationId,
-        userId: user.id,
-        userEmail: user.email,
-      });
-
-      const value = await readVirtualKeyValue(virtualApiKeyId);
-      const virtualKey = await VirtualApiKeyModel.findById(virtualApiKeyId);
-      if (!value || !virtualKey) {
-        throw new ApiError(500, "Failed to provision a passthrough key");
-      }
-
-      return reply.send({ value, name: virtualKey.name });
     },
   );
 

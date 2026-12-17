@@ -183,6 +183,53 @@ describe("an environment's own connection of a battery", () => {
     );
   });
 
+  test("an audience lookup, which names no call, is refused rather than answered with another environment's credential when several environments connect it and the organization does not", async () => {
+    config.codeRuntime.enabled = true;
+    const inExplore = (
+      await InternalMcpCatalogModel.findWithEnvironment(organizationId)
+    ).find(
+      (catalog) =>
+        catalog.environmentId === exploreId && catalog.name === "github",
+    );
+    await connect(inLaunch);
+    await connect(inExplore?.id ?? "");
+    for (const [environment, key] of [
+      [launchId, "launch-token"],
+      [exploreId, "explore-token"],
+    ] as const) {
+      await credential(key);
+      await openappaBatteriesService.setCredentialBinding({
+        userId,
+        organizationId,
+        variable: GITHUB_TOKEN,
+        key,
+        environment,
+      });
+    }
+    // A consult about a call still reads its own environment's credential.
+    expect(
+      await consultValue(`mcp/github.${exploreId}/get_file_contents`),
+    ).toBe("explore-token-value");
+    expect(await consultValue(`mcp/github.${launchId}/get_file_contents`)).toBe(
+      "launch-token-value",
+    );
+    const [owner] = await OpenAppaBatteryInstallModel.list(organizationId);
+    const run = vi.spyOn(sandboxRuntimeService, "runCommand");
+    run.mockClear();
+    const outcome = await openappaHelperBridge.consult({
+      installId: owner.id,
+      externalName: "github",
+      request: JSON.stringify({
+        version: 1,
+        kind: "audience",
+        name: "github",
+        artifact: { selector: "repo/acme/app/collaborators" },
+      }),
+    });
+    expect(outcome).toMatchObject({ kind: "failed", cause: "credential" });
+    expect(run).not.toHaveBeenCalled();
+  });
+
   test("leaves with the last server it was bound to there, and its saved credential stays", async () => {
     await connect(inLaunch);
     await credential("launch-token");

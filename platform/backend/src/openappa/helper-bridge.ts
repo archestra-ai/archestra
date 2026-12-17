@@ -474,7 +474,7 @@ const HELPER_DEADLINE_MS = HELPER_EXEC_TIMEOUT_SECONDS * 1000 + 500;
  * credential is unbound: the lookup is refused rather than answered with
  * another environment's credential.
  */
-export function consultConnection(params: {
+function consultConnection(params: {
   request: string;
   kind: string | undefined;
   /** The variables the deployment reads. */

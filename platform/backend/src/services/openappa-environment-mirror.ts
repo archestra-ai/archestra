@@ -17,6 +17,7 @@ import {
   resolveEnvironmentFolders,
 } from "@/openappa/environment-folders";
 import { environmentKey } from "@/openappa/environment-key";
+import { levelAccess } from "@/services/guardrails-policy";
 import { policyDiff } from "@/services/guardrails-policy-proposal";
 import {
   checkFolderWrite,
@@ -556,27 +557,51 @@ export async function previewEnvironmentFolders(params: {
   for (const key of folders.keys())
     if (key.endsWith("\u0000before"))
       nameOf.set(key, live.get(key.slice(0, -"\u0000before".length)) ?? key);
-  const documents = [...write.documents].map(([path, after]) => {
-    const was = before.get(path) ?? null;
-    const shown = repositoryPath(source, path);
-    return {
-      path: shown,
-      change:
-        was === null
-          ? ("added" as const)
-          : after === null
-            ? ("removed" as const)
-            : ("changed" as const),
-      before: was ?? "",
-      after: after ?? "",
-      diff: policyDiff({ before: was ?? "", after: after ?? "", path: shown })
-        .diff,
-      kind: path.endsWith(`/${ENVIRONMENT_MANIFEST_FILE}`)
-        ? ("manifest" as const)
-        : ("policy" as const),
-      environment: environmentOfFolder(path, folders, nameOf),
-    };
+  // A folder's texts are its environment's policy: shown to who may read
+  // that one. The other folders' changes stay named, one line each.
+  const keyOf = (path: string) => {
+    for (const [key, folder] of folders)
+      if (path.startsWith(`${folder}/`)) return key.split("\u0000")[0] ?? key;
+    return null;
+  };
+  const keys = [
+    ...new Set([...folders.keys()].map((key) => key.split("\u0000")[0] ?? key)),
+  ].filter((key) => key !== NEW_ENVIRONMENT_KEY);
+  const access = await levelAccess({
+    organizationId,
+    userId: params.userId,
+    environmentIds: keys,
   });
+  const readsAll = keys.every((key) => access.readable(key));
+  const shows = (path: string) => {
+    const key = keyOf(path);
+    // A file in no environment's folder is shown to who reads them all.
+    if (key === null) return readsAll;
+    return key === NEW_ENVIRONMENT_KEY || access.readable(key);
+  };
+  const documents = [...write.documents]
+    .filter(([path]) => shows(path))
+    .map(([path, after]) => {
+      const was = before.get(path) ?? null;
+      const shown = repositoryPath(source, path);
+      return {
+        path: shown,
+        change:
+          was === null
+            ? ("added" as const)
+            : after === null
+              ? ("removed" as const)
+              : ("changed" as const),
+        before: was ?? "",
+        after: after ?? "",
+        diff: policyDiff({ before: was ?? "", after: after ?? "", path: shown })
+          .diff,
+        kind: path.endsWith(`/${ENVIRONMENT_MANIFEST_FILE}`)
+          ? ("manifest" as const)
+          : ("policy" as const),
+        environment: environmentOfFolder(path, folders, nameOf),
+      };
+    });
   return {
     ...nothing,
     outcome: "moves",

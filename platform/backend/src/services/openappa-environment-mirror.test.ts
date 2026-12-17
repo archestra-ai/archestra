@@ -40,6 +40,10 @@ import {
 import { updateDefaultEnvironment } from "@/services/organization-settings";
 import { expect, test } from "@/test";
 import { setupTestCacheManager } from "@/test/cache-manager";
+import {
+  createRestrictedEnvironment,
+  grantEnvironmentUse,
+} from "@/test/environments";
 import { FakeGitlab } from "@/test/fake-gitlab";
 import { useMswServer } from "@/test/msw";
 import {
@@ -672,6 +676,86 @@ function commitOnHead(
 }
 
 /** Launch and Explore, each with a payments_api server of four tools. */
+test("the folders' preview shows an environment's files only to who may read that environment's policy: anyone else gets what the change does, one line each", async ({
+  makeOrganization,
+  makeAdmin,
+  makeUser,
+  makeMember,
+  makeCustomRole,
+}) => {
+  config.openappa.enabled = true;
+  const organizationId = (await makeOrganization()).id;
+  const admin = await makeAdmin({ email: "admin@example.com" });
+  await makeMember(admin.id, organizationId, { role: "admin" });
+  const vault = await createRestrictedEnvironment({
+    organizationId,
+    data: { name: "Vault" },
+  });
+  const repo = repository();
+  servePolicyRepository(server, repo, { template: true });
+  const pulls = servePolicyPullRequests(server, repo);
+  await connectPolicyApp(server, { organizationId });
+  await syncAppaGithubPolicy(organizationId);
+  await checkAppaPullRequestsSoon(organizationId);
+  expect(pulls.merges).toHaveLength(1);
+  commitOnHead(repo, {
+    "environments/vault/mcp/payments_api.toml": SERVER_FILE,
+  });
+  await syncAppaGithubPolicy(organizationId);
+
+  // Pat reads the Guardrails policy and the environments, but not Vault.
+  const pat = await makeUser({ email: "pat@example.com" });
+  const role = await makeCustomRole(organizationId, {
+    permission: { guardrailsPolicy: ["read"], environment: ["read"] },
+  });
+  await makeMember(pat.id, organizationId, { role: role.role });
+  const removes = `Removes environments/vault: the Vault environment was deleted in ${archestraMcpBranding.appName}.`;
+  const inVault = (preview: { documents: Array<{ path: string }> }) =>
+    preview.documents
+      .map((document) => document.path)
+      .filter((path) => path.startsWith("environments/vault/"));
+  for (const change of [{}, { name: "Strongroom" }]) {
+    const hidden = await previewEnvironmentFolders({
+      organizationId,
+      userId: pat.id,
+      environmentId: vault.id,
+      ...change,
+    });
+    expect(hidden.outcome).toBe("moves");
+    expect(hidden.changes.length).toBeGreaterThan(0);
+    expect(hidden.documents).toEqual([]);
+  }
+  const hidden = await previewEnvironmentFolders({
+    organizationId,
+    userId: pat.id,
+    environmentId: vault.id,
+  });
+  expect(hidden.changes).toContain(removes);
+  expect(JSON.stringify(hidden)).not.toContain("refund_payment");
+
+  // With access to Vault, its files are shown, as they are to the admin.
+  const shown = await previewEnvironmentFolders({
+    organizationId,
+    userId: admin.id,
+    environmentId: vault.id,
+  });
+  expect(inVault(shown)).toContain("environments/vault/mcp/payments_api.toml");
+  await grantEnvironmentUse({
+    organizationId,
+    environmentId: vault.id,
+    userId: pat.id,
+  });
+  expect(
+    inVault(
+      await previewEnvironmentFolders({
+        organizationId,
+        userId: pat.id,
+        environmentId: vault.id,
+      }),
+    ),
+  ).toEqual(inVault(shown));
+});
+
 async function environmentsWithServers(organizationId: string) {
   const launch = await EnvironmentModel.create({
     organizationId,

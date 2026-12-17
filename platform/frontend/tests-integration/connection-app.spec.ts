@@ -472,7 +472,7 @@ test("the signed-in page starts with the reader's devices, and one Revoke ends a
     contentType: "image/png",
   });
 
-  // One more computer: the card with the app opens under the devices, and
+  // One more computer: the card with the app opens over the devices, and
   // the button that opened it stays where it is.
   const another = devices.getByRole("button", {
     name: "Connect another device",
@@ -486,6 +486,9 @@ test("the signed-in page starts with the reader's devices, and one Revoke ends a
   ).toBeVisible();
   const close = devices.getByRole("button", { name: "Close" });
   expect(await close.boundingBox()).toEqual(at);
+  expect((await card.boundingBox())?.y).toBeLessThan(
+    (await devices.getByRole("table").boundingBox())?.y ?? 0,
+  );
   await testInfo.attach("another-device", {
     body: await page.screenshot({ fullPage: true }),
     contentType: "image/png",

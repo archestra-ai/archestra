@@ -418,7 +418,7 @@ describe("ConnectPage (no connect request)", () => {
     expect(cells[1]).toHaveTextContent("Needs a step");
   });
 
-  it("offers the app for one more computer on the signed-in page, under the devices", async () => {
+  it("offers the app for one more computer on the signed-in page, over the devices", async () => {
     mockApp({ manifest: appManifest() });
     mockConnected({ appSignedIn: true, clients: [] });
     mockDevices(["work-laptop"]);
@@ -449,9 +449,10 @@ describe("ConnectPage (no connect request)", () => {
     expect(
       within(card).getByRole("button", { name: "CLI installation" }),
     ).toBeVisible();
-    // The devices stay over it.
+    // It stands over the devices, under their title.
     expect(
-      devices.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING,
+      card.compareDocumentPosition(within(devices).getByRole("table")) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
 
     await userEvent.click(

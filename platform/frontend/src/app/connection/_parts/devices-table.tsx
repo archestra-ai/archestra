@@ -44,12 +44,14 @@ import type { ApprovedComputer } from "./sign-in-approval";
  * - `connecting`: the computer whose sign-in the person just approved. It
  *   has a row at once, before its app has signed in.
  * - `action`: shown beside the title, also with no device to list.
+ * - `above`: what the action opens, between the title and the devices.
  */
 export function DevicesTable({
   reserve = false,
   connecting = null,
   lastColumn = "sm:w-60",
   action = null,
+  above = null,
 }: {
   reserve?: boolean;
   connecting?: ApprovedComputer | null;
@@ -61,6 +63,8 @@ export function DevicesTable({
   lastColumn?: string;
   /** What stands at the right of the title: the way to one more device. */
   action?: React.ReactNode;
+  /** What stands between the title and the devices. */
+  above?: React.ReactNode;
 }) {
   const appName = useAppName();
   const listed = useConnectedDevices().data;
@@ -75,10 +79,13 @@ export function DevicesTable({
   );
 
   const title = (
-    <div className="flex min-h-8 items-center justify-between gap-3">
-      <SectionTitle id="connect-devices-title">Your devices</SectionTitle>
-      {action}
-    </div>
+    <>
+      <div className="flex min-h-8 items-center justify-between gap-3">
+        <SectionTitle id="connect-devices-title">Your devices</SectionTitle>
+        {action}
+      </div>
+      {above && <div className="mt-3">{above}</div>}
+    </>
   );
   const rows = devices.data ?? [];
   if (!devices.isLoadingError && rows.length === 0 && !awaited) {

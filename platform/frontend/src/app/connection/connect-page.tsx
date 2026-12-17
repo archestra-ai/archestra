@@ -9,8 +9,9 @@
 // organization has ready for the agents. Once it is signed in: first the
 // computers the app is signed in on, each with its Revoke, then the same
 // tiles, each with how its part is connected, and the person's agents. A
-// tile opens what it holds. "Connect another device" beside the devices
-// opens the card with the app again, for one more computer.
+// tile opens what it holds. "Connect another device" beside the title of the
+// devices opens the card with the app again, between that title and the
+// devices, for one more computer.
 //
 // The app opens the page with its sign-in request. Such a page is the one
 // from before the sign-in until the person approves the request, whatever
@@ -110,41 +111,41 @@ export function ConnectPage() {
         <div className="mt-8 space-y-10">
           {/* The computers first: the app's sign-in on each is what the
               rest of the page comes from. */}
-          <div className="space-y-4">
-            <DevicesTable
-              reserve
-              connecting={approved}
-              lastColumn={lastActiveColumn(overview.guardrails !== null)}
-              action={
-                // One more computer: the card with the app opens under the
-                // devices, so this button stays where it is.
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  aria-expanded={adding}
-                  onClick={() => setAdding(!adding)}
+          <DevicesTable
+            reserve
+            connecting={approved}
+            lastColumn={lastActiveColumn(overview.guardrails !== null)}
+            action={
+              // One more computer: the card with the app opens under this
+              // button, over the devices, so the button stays where it is.
+              <Button
+                variant="ghost"
+                size="sm"
+                aria-expanded={adding}
+                onClick={() => setAdding(!adding)}
+              >
+                {adding ? <X /> : <Plus />}
+                <OneOf
+                  inline
+                  shown={adding ? 1 : 0}
+                  className="justify-items-start"
                 >
-                  {adding ? <X /> : <Plus />}
-                  <OneOf
-                    inline
-                    shown={adding ? 1 : 0}
-                    className="justify-items-start"
-                  >
-                    <span>Connect another device</span>
-                    <span>Close</span>
-                  </OneOf>
-                </Button>
-              }
-            />
-            {adding && (
-              <AppHero
-                overview={overview}
-                appName={appName}
-                signInRequest={null}
-                onApproved={onApproved}
-              />
-            )}
-          </div>
+                  <span>Connect another device</span>
+                  <span>Close</span>
+                </OneOf>
+              </Button>
+            }
+            above={
+              adding && (
+                <AppHero
+                  overview={overview}
+                  appName={appName}
+                  signInRequest={null}
+                  onApproved={onApproved}
+                />
+              )
+            }
+          />
           <ReadyTiles
             overview={overview}
             connected

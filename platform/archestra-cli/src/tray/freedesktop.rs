@@ -228,6 +228,9 @@ pub fn layout(entries: &[Entry], ids: &mut Ids) -> Node {
 }
 
 fn children(entries: &[Entry], parent: &str, ids: &mut Ids) -> Vec<Node> {
+    // These menus draw no second line under an item: it is a line of its
+    // own.
+    let entries = &super::model::subtitle_lines(entries);
     let mut used: HashMap<String, usize> = HashMap::new();
     let mut key = |key: String| {
         let count = used.entry(key.clone()).or_default();

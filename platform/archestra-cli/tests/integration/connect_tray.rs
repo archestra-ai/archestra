@@ -930,6 +930,7 @@ fn the_disconnect_of_a_deployment_takes_its_clients_off_and_its_connect_brings_t
         menu[0],
         Entry::Item {
             label: "staging · Disconnected".to_owned(),
+            subtitle: None,
             action: Some(Action::UseContext {
                 name: "staging".to_owned()
             }),

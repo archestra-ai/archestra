@@ -4538,9 +4538,15 @@ mod tests {
                         let behind = entries
                             .iter()
                             .map(|entry| match entry {
-                                model::Entry::Item { label, action, .. } => {
-                                    format!("{label} -> {action:?}")
-                                }
+                                model::Entry::Item {
+                                    label,
+                                    subtitle,
+                                    action,
+                                    ..
+                                } => match subtitle {
+                                    Some(subtitle) => format!("{label} ({subtitle}) -> {action:?}"),
+                                    None => format!("{label} -> {action:?}"),
+                                },
                                 other => format!("{other:?}"),
                             })
                             .collect();
@@ -4553,7 +4559,16 @@ mod tests {
                 })
                 .expect("the line of staging")
         };
+        // A failed check ends the run as well, so the test fails and does
+        // not wait for ever.
+        struct CancelOnDrop<'r>(&'r Runs);
+        impl Drop for CancelOnDrop<'_> {
+            fn drop(&mut self) {
+                self.0.cancel(super::super::status::NO_APP);
+            }
+        }
         std::thread::scope(|scope| {
+            let _ends = CancelOnDrop(&test.runs);
             let worker = scope.spawn(|| {
                 perform(
                     &Action::UseContext {
@@ -4587,7 +4602,7 @@ mod tests {
                 (
                     "staging · Connecting".to_owned(),
                     vec![
-                        "Approve with code ABCD-1234 -> Some(OpenApprovalPage)".to_owned(),
+                        "Approve connection in the browser (Your connection code ABCD-1234) -> Some(OpenApprovalPage)".to_owned(),
                         cancel(),
                     ]
                 )

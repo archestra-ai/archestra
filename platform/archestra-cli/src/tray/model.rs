@@ -427,8 +427,12 @@ pub enum Entry {
     Separator,
     Item {
         label: String,
-        /// `None`: the click does nothing (a host, "Log in" and "Log out"
-        /// while a run is in work). Such a line is drawn disabled, but for
+        /// A second line under the label, in a smaller, secondary text:
+        /// macOS draws it under the label (the subtitle of the item); a menu
+        /// with no such line shows it as a line of its own under the item
+        /// ([`subtitle_lines`]).
+        subtitle: Option<String>,
+        /// `None`: the click does nothing (a host while a run is in work). Such a line is drawn disabled, but for
         /// one whose picture is a sign ([`draws_disabled`]).
         action: Option<Action>,
         mark: Mark,
@@ -849,12 +853,13 @@ fn host_entry(context: &ContextLine, state: &State) -> Entry {
     {
         let mut entries: Vec<Entry> = code
             .iter()
-            .map(|code| {
-                item(
-                    format!("Approve with code {code}"),
-                    Action::OpenApprovalPage,
-                    Mark::None,
-                )
+            .map(|code| Entry::Item {
+                label: APPROVE_CONNECTION.to_owned(),
+                subtitle: Some(format!("Your connection code {code}")),
+                action: Some(Action::OpenApprovalPage),
+                mark: Mark::None,
+                icon: None,
+                help: None,
             })
             .collect();
         entries.push(item(
@@ -881,6 +886,7 @@ fn host_entry(context: &ContextLine, state: &State) -> Entry {
         (false, ..) => format!("{} · {words}", context.shown()),
     };
     Entry::Item {
+        subtitle: None,
         label,
         action: (!in_work(state)).then_some(action),
         mark: Mark::None,
@@ -896,6 +902,26 @@ fn host_entry(context: &ContextLine, state: &State) -> Entry {
         }),
     }
 }
+
+/// `entries` for a menu that draws no second line under an item: the
+/// subtitle of each item is a line of its own under it, with no action.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn subtitle_lines(entries: &[Entry]) -> Vec<Entry> {
+    entries
+        .iter()
+        .flat_map(|entry| match entry {
+            Entry::Item {
+                subtitle: Some(line),
+                ..
+            } => vec![entry.clone(), Entry::Note(line.clone())],
+            _ => vec![entry.clone()],
+        })
+        .collect()
+}
+
+/// The line that opens the approval page of a connect that waits for it
+/// again, with the code to compare under it.
+const APPROVE_CONNECTION: &str = "Approve connection in the browser";
 
 /// What a click on a host does, in the words of the hosts window: it
 /// connects a host that is not connected, and one that is connected with no
@@ -1141,6 +1167,7 @@ fn choose_entries(state: &State) -> Vec<Entry> {
         .map(|part| {
             let on = !state.chosen_off.contains(&part);
             Entry::Item {
+                subtitle: None,
                 label: chosen_label(part).to_owned(),
                 action: (!in_work(state)).then_some(Action::ChooseParts {
                     part: part.name(),
@@ -1185,6 +1212,7 @@ fn app_line(app: &AppLine, signs: bool) -> Option<Entry> {
         && crate::connect::apps::find(app.id).is_some_and(|known| known.command.is_some());
     Some(if opens {
         Entry::Item {
+            subtitle: None,
             label,
             action: Some(Action::Open { app: app.id }),
             mark: Mark::None,
@@ -1484,6 +1512,7 @@ pub const LOCAL_MCPS: &str = "Local MCPs";
 
 fn item(label: String, action: Action, mark: Mark) -> Entry {
     Entry::Item {
+        subtitle: None,
         label,
         action: Some(action),
         mark,
@@ -1558,6 +1587,7 @@ mod tests {
                 Entry::Separator => lines.push(format!("{indent}---")),
                 Entry::Item {
                     label,
+                    subtitle,
                     action,
                     mark,
                     icon,
@@ -1588,6 +1618,8 @@ mod tests {
                         })
                         .unwrap_or_default();
                     lines.push(format!("{indent}{icon}{label}{mark}{action}"));
+                    // The second line, under the label.
+                    lines.extend(subtitle.as_ref().map(|line| format!("{indent}  {line}")));
                 }
                 Entry::Submenu {
                     label,
@@ -1777,10 +1809,11 @@ mod tests {
         };
         let lines = drawn(&menu(&connecting(Some("ABCD-1234"), false)));
         assert_eq!(
-            lines[..3],
+            lines[..4],
             [
                 "acme.example.com · Connecting >",
-                "    Approve with code ABCD-1234 -> OpenApprovalPage",
+                "    Approve connection in the browser -> OpenApprovalPage",
+                "      Your connection code ABCD-1234",
                 "    Cancel -> Cancel { app: \"\" }",
             ]
         );
@@ -2481,6 +2514,7 @@ mod tests {
             clients_menu(&signed),
             [
                 Entry::Item {
+                    subtitle: None,
                     label: "Claude Code".to_owned(),
                     action: Some(Action::Open { app: "claude-code" }),
                     mark: Mark::None,
@@ -2499,6 +2533,7 @@ mod tests {
                     help: Some("Connecting".to_owned()),
                 },
                 Entry::Item {
+                    subtitle: None,
                     label: "Cancel".to_owned(),
                     action: Some(Action::Cancel { app: "codex" }),
                     mark: Mark::None,

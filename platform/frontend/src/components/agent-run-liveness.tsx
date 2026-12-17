@@ -37,25 +37,24 @@ export function AgentRunLiveness({
       role="status"
       variant={presentation.needsAttention ? "warning" : "neutral"}
       className={cn("shrink-0", className)}
-      action={
-        Number.isNaN(deadline.getTime()) ? (
-          <span>{presentation.deadlineLabel}</span>
+    >
+      <Icon aria-hidden />
+      {/* A status line, not an action: the deadline stays on the title's
+          row, so the notice keeps to one compact row on a phone. */}
+      <span className="flex items-baseline justify-between gap-x-3">
+        <span className="font-medium">{presentation.title}</span>
+        {Number.isNaN(deadline.getTime()) ? (
+          <span className="shrink-0">{presentation.deadlineLabel}</span>
         ) : (
           <time
             dateTime={deadline.toISOString()}
             title={`Hard deadline: ${deadline.toLocaleString()}`}
-            className="tabular-nums"
+            className="shrink-0 tabular-nums"
           >
             {presentation.deadlineLabel}
           </time>
-        )
-      }
-    >
-      <Icon aria-hidden />
-      {/* Title over detail as one block, so the icon and the deadline centre
-          on the pair rather than the detail wrapping the deadline onto a row
-          of its own. */}
-      <span className="font-medium">{presentation.title}</span>
+        )}
+      </span>
       <InlineNoticeText className="hidden @3xl:block">
         {presentation.detail}
       </InlineNoticeText>

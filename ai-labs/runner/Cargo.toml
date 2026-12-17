@@ -39,4 +39,4 @@ tokio-util = "0.7"
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
-walkdir = "2"
+walkdir = "3"

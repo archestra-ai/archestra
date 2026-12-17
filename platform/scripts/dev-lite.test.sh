@@ -7,8 +7,9 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export ARCHESTRA_DEV_LITE_STATE_DIR
-# A kubeconfig the developer exported must not decide the checks.
-unset ARCHESTRA_DEV_LITE_KUBECONFIG
+# Settings the developer exported must not decide the checks.
+unset ARCHESTRA_DEV_LITE_KUBECONFIG ARCHESTRA_INTERNAL_API_BASE_URL ARCHESTRA_ORCHESTRATOR_KUBECONFIG \
+  ARCHESTRA_ORCHESTRATOR_ENABLED
 ARCHESTRA_DEV_LITE_STATE_DIR="$(mktemp -d)"
 trap 'rm -rf "$ARCHESTRA_DEV_LITE_STATE_DIR"' EXIT
 # The checkout's own .env gives a stack its ports and database (the dev VM
@@ -215,6 +216,9 @@ copied_env_start() { (ENV_FILE="$ARCHESTRA_DEV_LITE_STATE_DIR/copied.env"; print
 check "and on its own former API port, not the one of a copied .env" grep -q "ARCHESTRA_INTERNAL_API_BASE_URL=http://127.0.0.1:23000" <<<"$(copied_env_start http://127.0.0.1:9000)"
 check "a host named there stays, with the stack's port" grep -q "ARCHESTRA_INTERNAL_API_BASE_URL=http://host.docker.internal:23000/api" <<<"$(copied_env_start http://host.docker.internal:9000/api)"
 check "with no URL in .env it is the loopback address" grep -q "ARCHESTRA_INTERNAL_API_BASE_URL=http://127.0.0.1:23000" <<<"$(copied_env_start "")"
+check "a URL with a query goes to the backend as one word" grep -qF 'ARCHESTRA_INTERNAL_API_BASE_URL=http://host.docker.internal:23000/api\?a=1\&b=2' <<<"$(copied_env_start 'http://host.docker.internal:9000/api?a=1&b=2')"
+check "an exported URL wins over .env, as in the backend" grep -q "ARCHESTRA_INTERNAL_API_BASE_URL=http://host.docker.internal:23000" <<<"$(ARCHESTRA_INTERNAL_API_BASE_URL=http://host.docker.internal:9000 copied_env_start http://127.0.0.1:9000)"
+check "a single-quoted URL in .env keeps its host" grep -q "ARCHESTRA_INTERNAL_API_BASE_URL=http://host.docker.internal:23000" <<<"$(copied_env_start "'http://host.docker.internal:9000'")"
 # --- several stacks on one machine (the dev VM) ---------------------------
 shared() { (on_shared_machine() { return 0; }; "$@"); }
 check "in the dev VM the dev server starts on demand" gives lazy shared outside default_frontend_mode
@@ -247,6 +251,12 @@ check "a given kubeconfig that does not exist turns it off" grep -q "ARCHESTRA_O
 # the kubeconfig that `up` wrote to .env decides.
 kubeconfig_in_env() { (ENV_FILE="$ARCHESTRA_DEV_LITE_STATE_DIR/kube.env"; printf 'ARCHESTRA_ORCHESTRATOR_KUBECONFIG=%s\n' "$given_kubeconfig" > "$ENV_FILE"; unset ARCHESTRA_DEV_LITE_KUBECONFIG; backend_start lazy); }
 check "a reload keeps the kubeconfig that up wrote to .env" fails grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED" <<<"$(kubeconfig_in_env)"
+# The switch follows what the backend reads: an off switch in .env stays
+# off, and an exported kubeconfig wins over the placeholder in .env.
+enabled_off_in_env() { (ENV_FILE="$ARCHESTRA_DEV_LITE_STATE_DIR/off.env"; printf 'ARCHESTRA_ORCHESTRATOR_KUBECONFIG=%s\nARCHESTRA_ORCHESTRATOR_ENABLED=false\n' "$given_kubeconfig" > "$ENV_FILE"; backend_start lazy >/dev/null; cat "$BACKEND_KUBERNETES_FILE"); }
+check "an orchestrator turned off in .env is off for e2e too" grep -qx off <<<"$(enabled_off_in_env)"
+exported_kubeconfig() { (ENV_FILE="$ARCHESTRA_DEV_LITE_STATE_DIR/exported.env"; printf 'ARCHESTRA_ORCHESTRATOR_KUBECONFIG=/no/such/placeholder\n' > "$ENV_FILE"; export ARCHESTRA_ORCHESTRATOR_KUBECONFIG="$given_kubeconfig"; backend_start lazy >/dev/null; cat "$BACKEND_KUBERNETES_FILE"); }
+check "an exported kubeconfig wins over the placeholder in .env" grep -qx on <<<"$(exported_kubeconfig)"
 check "in the dev VM the lite backend runs without Kubernetes" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=false" <<<"$(shared backend_start lazy)"
 # What the backend's start command runs, and what the idle watcher runs.
 lazy_frontend() {

@@ -125,9 +125,21 @@ env_value() {
   local line
   line="$(grep "^$1=" "$ENV_FILE" 2>/dev/null | tail -n 1 || true)"
   line="${line#*=}"
-  line="${line%\"}"
-  line="${line#\"}"
+  case "$line" in
+    \"*\") line="${line#\"}"; line="${line%\"}" ;;
+    \'*\') line="${line#\'}"; line="${line%\'}" ;;
+  esac
   printf '%s' "$line"
+}
+
+# The value the backend reads for $1: the environment wins over .env, as
+# dotenv does not replace a variable that is set.
+effective_value() {
+  if [ -n "${!1+set}" ]; then
+    printf '%s' "${!1}"
+  else
+    env_value "$1"
+  fi
 }
 
 # What tells this stack from another on the same machine comes from the
@@ -273,7 +285,7 @@ database_url() {
 # the loopback address.
 internal_api_url() {
   local url
-  url="$(env_value ARCHESTRA_INTERNAL_API_BASE_URL)"
+  url="$(effective_value ARCHESTRA_INTERNAL_API_BASE_URL)"
   if [[ "$url" =~ ^([a-z]+://)([^/:]+|\[[^]]+\])(:[0-9]+)?(/.*)?$ ]]; then
     printf '%s%s:%s%s' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "$BACKEND_PORT" "${BASH_REMATCH[4]}"
   else
@@ -671,7 +683,7 @@ start_backend() {
   # (the API's former port): a .env copied from another checkout names 9000,
   # which another stack may hold. Each stack gets its own port; a host named
   # there (host.docker.internal, for containers) stays.
-  local serves=built frontend_env="ARCHESTRA_PORT=$FRONTEND_PORT ARCHESTRA_DEPRECATED_API_PORT=$BACKEND_PORT ARCHESTRA_INTERNAL_API_BASE_URL=$(internal_api_url)"
+  local serves=built frontend_env="ARCHESTRA_PORT=$FRONTEND_PORT ARCHESTRA_DEPRECATED_API_PORT=$BACKEND_PORT ARCHESTRA_INTERNAL_API_BASE_URL=$(printf '%q' "$(internal_api_url)")"
   if dev_server_mode "$(frontend_mode)"; then
     serves=dev
     frontend_env="$frontend_env ARCHESTRA_FRONTEND_DEV_SERVER_URL=http://127.0.0.1:$VITE_PORT"
@@ -686,7 +698,10 @@ start_backend() {
   if ! on_shared_machine && [ -n "${ARCHESTRA_DEV_LITE_KUBECONFIG:-}" ]; then
     remember_kubeconfig
   fi
-  if on_shared_machine || [ ! -f "$(env_value ARCHESTRA_ORCHESTRATOR_KUBECONFIG)" ]; then
+  # The backend reads them as it does: the environment, else .env. A switch
+  # that is off already stays off.
+  if on_shared_machine || [ "$(effective_value ARCHESTRA_ORCHESTRATOR_ENABLED)" = false ] \
+    || [ ! -f "$(effective_value ARCHESTRA_ORCHESTRATOR_KUBECONFIG)" ]; then
     frontend_env="$frontend_env ARCHESTRA_ORCHESTRATOR_ENABLED=false"
     echo off > "$BACKEND_KUBERNETES_FILE"
   else

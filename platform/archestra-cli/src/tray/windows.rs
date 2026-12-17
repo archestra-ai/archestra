@@ -924,21 +924,37 @@ fn build_menu(
                 action,
                 mark,
                 icon,
+                help,
             } => {
                 let id = match action {
                     Some(action) => {
                         actions.push(action.clone());
                         actions.len()
                     }
+                    // A line with no action and a help text: an id that is
+                    // no action's, by which the menu says that the
+                    // selection rests on the line.
+                    None if help.is_some() => STATED_IDS + stated.len(),
                     None => 0,
                 };
+                if let Some(help) = help {
+                    stated.push((id as u32, help.replace('\n', "\r\n")));
+                }
                 let checked = if *mark == Mark::Check(true) {
                     MF_CHECKED
                 } else {
                     0
                 };
-                // A line with no action (a host during a run) is greyed.
-                let greyed = if action.is_none() { MF_GRAYED } else { 0 };
+                // A line with no action is greyed ("Log out" during a
+                // run), but not one with a sign (a host during a run):
+                // Windows 11 draws the bitmap of a greyed line in grey, and
+                // the sign is its colour. With no id, a click on it closes
+                // the menu and does nothing.
+                let greyed = if model::draws_disabled(action.as_ref(), *icon) {
+                    MF_GRAYED
+                } else {
+                    0
+                };
                 append(MF_STRING | checked | greyed, id, Some(&menu_text(label)));
                 if let Some(icon) = icon {
                     icons.set_on_last(menu, *icon);

@@ -295,6 +295,7 @@ pub fn read(sources: &Sources<'_>) -> State {
                 account: Account::NotOffered,
                 chosen_off: Vec::new(),
                 signs: sources.signs,
+                host_run: None,
             };
         }
     };
@@ -341,6 +342,7 @@ pub fn read(sources: &Sources<'_>) -> State {
         ),
         chosen_off: crate::connect::choice::off(home),
         signs: sources.signs,
+        host_run: runs.host(),
     }
 }
 
@@ -427,8 +429,8 @@ pub fn face(home: &Path, check: Option<&Check>, leaving: Option<&str>) -> Face {
 }
 
 /// The hosts window now: each host with its state, as the menu has it
-/// ([`super::model::hosts_view`]). It reads the contexts only, so the window
-/// can follow them every few seconds.
+/// ([`super::model::hosts_view`]). It reads the contexts and the login of
+/// this computer only, so the window can follow them every few seconds.
 pub fn hosts(home: &Path, check: Option<&Check>, runs: &Runs) -> super::model::HostsView {
     let state = match contexts::list(home) {
         Ok(listed) => {
@@ -438,6 +440,12 @@ pub fn hosts(home: &Path, check: Option<&Check>, runs: &Runs) -> super::model::H
             State {
                 busy: !runs.idle(),
                 switching: runs.switching(),
+                account: account(
+                    home,
+                    current.map(|current| current.base_url.as_str()),
+                    check,
+                ),
+                host_run: runs.host(),
                 ..blank(
                     PRODUCT.to_owned(),
                     reach(check),
@@ -480,6 +488,7 @@ fn blank(product: String, reach: Reach, contexts: Vec<ContextLine>) -> State {
         account: Account::NotOffered,
         chosen_off: Vec::new(),
         signs: false,
+        host_run: None,
     }
 }
 
@@ -953,9 +962,18 @@ mod tests {
         let account = |check: Option<&Check>| {
             read_with(home.path(), stopped, check, &Runs::default()).account
         };
+        // The hosts window says the same of the current host as the menu.
+        let host = |check: &Check| {
+            let view = hosts(home.path(), Some(check), &Runs::default());
+            (view.hosts[0].sign, view.hosts[0].state)
+        };
         assert_eq!(account(None), Account::NotOffered);
         assert_eq!(account(Some(&check(false))), Account::NotOffered);
         assert_eq!(account(Some(&check(true))), Account::SignedOut);
+        assert_eq!(
+            host(&check(true)),
+            (Sign::Reached, super::super::model::SIGNED_OUT)
+        );
         // A sign-in to another deployment is not this one's.
         crate::grant::sign_in_for_tests(
             home.path(),
@@ -968,6 +986,7 @@ mod tests {
             account(None),
             Account::SignedIn("ada@example.com".to_owned())
         );
+        assert_eq!(host(&check(true)), (Sign::On, "Logged in"));
     }
 
     #[test]

@@ -910,15 +910,19 @@ fn line_of(
             action,
             mark,
             icon,
+            help,
         } => {
             let item = titled(mtm, label);
+            if let Some(help) = help {
+                item.setToolTip(Some(&NSString::from_str(help)));
+            }
             if let Some(picture) = icon.and_then(line_picture) {
                 item.setImage(Some(&picture));
             }
             match action {
                 Some(action) => {
-                    if let Some(help) = model::help(action) {
-                        item.setToolTip(Some(&NSString::from_str(&help)));
+                    if let Some(of_action) = model::help(action).filter(|_| help.is_none()) {
+                        item.setToolTip(Some(&NSString::from_str(&of_action)));
                     }
                     actions.push(action.clone());
                     item.setTag(actions.len() as isize);
@@ -932,7 +936,11 @@ fn line_of(
                     }
                     item.setEnabled(true);
                 }
-                None => item.setEnabled(false),
+                // A line with no action is disabled ("Log out" during a
+                // run), but not one with a sign (a host during a run): a
+                // disabled line has a faint picture, and the sign is its
+                // colour.
+                None => item.setEnabled(!model::draws_disabled(None, *icon)),
             }
             if *mark == Mark::Check(true) {
                 item.setState(objc2_app_kit::NSControlStateValueOn);

@@ -70,6 +70,17 @@ pub struct State {
     pub account: Account,
     /// The parts chosen off for every app ("Choose what to connect").
     pub chosen_off: Vec<crate::connect::plan::Part>,
+    /// The host that a run in work connects, disconnects or removes: its
+    /// address, and what the run does to it.
+    pub host_run: Option<(String, HostRun)>,
+}
+
+/// What a run in work does to a host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostRun {
+    Connecting,
+    /// A disconnect, or the removal of the host.
+    Disconnecting,
 }
 
 /// The sign-in of this computer to the current deployment.
@@ -116,6 +127,10 @@ pub enum Sign {
     On,
     /// Not connected, stopped, not started: a grey ring.
     Off,
+    /// It answers, and this computer is signed out of it: a green ring.
+    /// Nothing failed, so it is no sign of alarm; it is not the green dot
+    /// either, which says that all of it is on.
+    Reached,
     /// In work: a blue dot.
     Working,
     /// It needs the person: an amber dot with an exclamation mark.
@@ -389,11 +404,18 @@ pub enum Entry {
     Separator,
     Item {
         label: String,
-        /// `None`: the click does nothing (a host while a run is in work).
+        /// `None`: the click does nothing (a host, "Log in" and "Log out"
+        /// while a run is in work). Such a line is drawn disabled, but for
+        /// one whose picture is a sign ([`draws_disabled`]).
         action: Option<Action>,
         mark: Mark,
         /// The picture before the label: the sign of a host.
         icon: Option<Icon>,
+        /// What the picture stands for, in words, when the pointer rests
+        /// on the line, on a desktop whose menu shows such a text: the
+        /// state of a host. Without it the text is the one of the action
+        /// ([`help`]).
+        help: Option<String>,
     },
     /// A line that opens more lines. `detail` shows at its right edge;
     /// `icon` is the picture before the label.
@@ -668,12 +690,7 @@ pub fn overview(state: &State) -> Overview {
         }
         (_, Some(current)) => current,
     };
-    let (sign, words) = match health(state) {
-        Health::Connected => (Sign::On, "Connected"),
-        Health::Connecting => (Sign::Working, "Connecting"),
-        Health::NotConnected => (Sign::Off, "Disconnected"),
-        Health::Failed => (Sign::Failed, "Can't reach"),
-    };
+    let (sign, words) = host_state(current, state);
     let (clients_sign, clients_words) = clients_state(&state.apps);
     let apps = state
         .apps
@@ -809,11 +826,13 @@ fn not_set_up(state: &State) -> Vec<Entry> {
 pub const MANAGE_HOSTS: &str = "Manage hosts";
 
 /// The line of a host. A click connects the host, or disconnects the
-/// connected one; both ask first. Its sign says its state: the connected
-/// host has the sign of the connection, as the badge does, and an
-/// Archestra that does not answer is said in words too, because the red
-/// sign alone does not say why. While a run is in work, the line does
-/// nothing.
+/// connected one; both ask first. Its sign says its state ([`host_state`]).
+/// Three states are said in words too, because their sign alone does not
+/// tell them: an Archestra that does not answer (the red sign does not say
+/// why), and a host that a run connects or disconnects (both have the sign
+/// of work). While a run is in work the line does nothing; with a sign it
+/// is not drawn disabled then, because a disabled line has its sign in
+/// grey, and the sign is its colour.
 fn host_entry(context: &ContextLine, state: &State) -> Entry {
     let name = context.name.clone();
     let action = if context.connected {
@@ -824,31 +843,75 @@ fn host_entry(context: &ContextLine, state: &State) -> Entry {
         Action::UseContext { name }
     };
     let (sign, words) = host_state(context, state);
-    let label = match (state.signs, sign) {
-        (true, Sign::Failed) => format!("Can't reach {}", context.shown()),
-        (true, _) => context.shown(),
-        (false, _) => format!("{} · {words}", context.shown()),
+    let label = match (state.signs, sign, host_run(context, state)) {
+        (true, _, Some(HostRun::Connecting)) => format!("Connecting to {}", context.shown()),
+        (true, _, Some(HostRun::Disconnecting)) => {
+            format!("Disconnecting from {}", context.shown())
+        }
+        (true, Sign::Failed, None) => format!("Can't reach {}", context.shown()),
+        (true, ..) => context.shown(),
+        (false, ..) => format!("{} · {words}", context.shown()),
     };
     Entry::Item {
         label,
         action: (!in_work(state)).then_some(action),
         mark: Mark::None,
         icon: state.signs.then_some(Icon::sign(sign)),
+        // The sign alone does not say which state it is: the words say it
+        // when the pointer rests on the line.
+        help: state.signs.then(|| words.to_owned()),
     }
 }
 
-/// The state of a host: its sign, and the same in words. The connected
-/// host says what the badge says: whether its Archestra answers, and not
-/// only that it is connected.
+/// Whether a desktop draws an item disabled: one with no action, so that
+/// it does not look as if a click did something. A line whose picture is a
+/// sign (a host during a run) is not: a disabled line has a grey picture,
+/// and the sign is its colour. A line with a pictogram ("Log out" during a
+/// run) is, as a line with no picture is.
+pub fn draws_disabled(action: Option<&Action>, icon: Option<Icon>) -> bool {
+    action.is_none() && !icon.is_some_and(|icon| icon.sign.is_some())
+}
+
+/// The words before the name of a host in its line, on a menu with
+/// pictures: what [`host_entry`] says in words. A desktop that names a
+/// line by the name of its host takes them off.
+pub const HOST_PREFIXES: [&str; 3] = ["Can't reach ", "Connecting to ", "Disconnecting from "];
+
+/// The state of a host whose Archestra answers while this computer is
+/// signed out of it.
+pub const SIGNED_OUT: &str = "Signed out";
+
+/// What a run in work does to the host of `context`, if one does.
+fn host_run(context: &ContextLine, state: &State) -> Option<HostRun> {
+    state
+        .host_run
+        .as_ref()
+        .and_then(|(base_url, run)| (*base_url == context.base_url).then_some(*run))
+}
+
+/// The state of a host: its sign, and the same in words. Each state is
+/// its own: a run that connects or disconnects the host, then, for the
+/// connected host, whether its Archestra answers, and whether this
+/// computer is logged in to it. A host that answers and that this computer
+/// is signed out of is not "Logged in", and it did not fail: it has a sign
+/// of its own.
 pub fn host_state(context: &ContextLine, state: &State) -> (Sign, &'static str) {
+    match host_run(context, state) {
+        Some(HostRun::Connecting) => return (Sign::Working, "Connecting"),
+        Some(HostRun::Disconnecting) => return (Sign::Working, "Disconnecting"),
+        None => {}
+    }
     match (context.connected, context.current) {
         (false, _) => (Sign::Off, "Disconnected"),
         (true, false) => (Sign::On, "Connected"),
-        (true, true) => match health(state) {
-            Health::Connected => (Sign::On, "Connected"),
-            Health::Connecting => (Sign::Working, "Connecting"),
-            Health::Failed => (Sign::Failed, "Can't reach"),
-            Health::NotConnected => (Sign::Off, "Disconnected"),
+        (true, true) => match (health(state), &state.account) {
+            (Health::Connected, Account::SignedIn(_)) => (Sign::On, "Logged in"),
+            (Health::Connected, Account::SignedOut) => (Sign::Reached, SIGNED_OUT),
+            // The host offers no login: connected is all it can be.
+            (Health::Connected, Account::NotOffered) => (Sign::On, "Connected"),
+            (Health::Connecting, _) => (Sign::Working, "Connecting"),
+            (Health::Failed, _) => (Sign::Failed, "Can't reach"),
+            (Health::NotConnected, _) => (Sign::Off, "Disconnected"),
         },
     }
 }
@@ -933,6 +996,7 @@ fn account_entries(state: &State) -> Vec<Entry> {
         action: (!waits).then_some(action),
         mark: Mark::None,
         icon: Some(Icon::glyph(glyph)),
+        help: None,
     };
     match &state.account {
         Account::NotOffered => Vec::new(),
@@ -947,6 +1011,7 @@ fn account_entries(state: &State) -> Vec<Entry> {
                 action: None,
                 mark: Mark::None,
                 icon: Some(Icon::glyph(Glyph::Account)),
+                help: None,
             },
             line(LOG_OUT, Action::SignOutAccount, Glyph::LogOut),
             Entry::Separator,
@@ -1027,6 +1092,7 @@ fn choose_entries(state: &State) -> Vec<Entry> {
                 }),
                 mark: Mark::Check(on),
                 icon: None,
+                help: None,
             }
         })
         .collect()
@@ -1350,6 +1416,7 @@ fn item(label: String, action: Action, mark: Mark) -> Entry {
         action: Some(action),
         mark,
         icon: None,
+        help: None,
     }
 }
 
@@ -1400,6 +1467,7 @@ mod tests {
             upload: false,
             account: Account::NotOffered,
             chosen_off: Vec::new(),
+            host_run: None,
             signs: false,
         }
     }
@@ -1422,6 +1490,7 @@ mod tests {
                     action,
                     mark,
                     icon,
+                    ..
                 } => {
                     let mark = match mark {
                         Mark::None => "",
@@ -2245,6 +2314,195 @@ mod tests {
         let mut found = Vec::new();
         actions(&menu(&none), &mut found);
         assert_eq!(found[0], Action::ManageHosts);
+    }
+
+    /// Each state of a host is its own, in its sign and in its words:
+    /// disconnected, connecting, connected (its Archestra answers and this
+    /// computer is logged out), logged in, disconnecting, and an Archestra
+    /// that does not answer. A host that this computer is logged out of
+    /// does not look logged in.
+    #[test]
+    fn a_host_says_whether_it_is_connected_or_logged_in() {
+        let host = |state: &State| {
+            let Contexts::Ready(contexts) = &state.contexts else {
+                panic!("contexts");
+            };
+            host_state(&contexts[0], state)
+        };
+        let account = |account: Account| State { account, ..state() };
+        let signed_in = || account(Account::SignedIn("ada@example.com".to_owned()));
+        assert_eq!(host(&signed_in()), (Sign::On, "Logged in"));
+        assert_eq!(
+            host(&account(Account::SignedOut)),
+            (Sign::Reached, SIGNED_OUT)
+        );
+        // A host with no login to offer: connected is all it can be.
+        assert_eq!(host(&account(Account::NotOffered)), (Sign::On, "Connected"));
+        // Whether the Archestra answers comes before the login.
+        let reach = |reach: Reach| State {
+            reach,
+            ..signed_in()
+        };
+        assert_eq!(host(&reach(Reach::Unknown)), (Sign::Working, "Connecting"));
+        assert_eq!(
+            host(&reach(Reach::Unreachable)),
+            (Sign::Failed, "Can't reach")
+        );
+        let mut disconnected = signed_in();
+        let Contexts::Ready(contexts) = &mut disconnected.contexts else {
+            panic!("contexts");
+        };
+        contexts[0].connected = false;
+        assert_eq!(host(&disconnected), (Sign::Off, "Disconnected"));
+
+        // A run that connects or disconnects the host says so, whatever
+        // the host was before. A run on another host does not.
+        let run = |run: HostRun, state: State| State {
+            host_run: Some(("https://acme.example.com".to_owned(), run)),
+            switching: true,
+            busy: true,
+            ..state
+        };
+        assert_eq!(
+            host(&run(HostRun::Disconnecting, signed_in())),
+            (Sign::Working, "Disconnecting")
+        );
+        assert_eq!(
+            host(&run(HostRun::Connecting, disconnected.clone())),
+            (Sign::Working, "Connecting")
+        );
+        let other = State {
+            host_run: Some(("https://other.example.com".to_owned(), HostRun::Connecting)),
+            ..signed_in()
+        };
+        assert_eq!(host(&other), (Sign::On, "Logged in"));
+
+        // The menu with pictures: the sign, and the two runs in words too,
+        // because both have the sign of work. The line does nothing during
+        // a run, and keeps its sign.
+        let first = |state: State| {
+            drawn(&menu(&State {
+                signs: true,
+                ..state
+            }))[0]
+                .clone()
+        };
+        let disconnect = " -> DisconnectContext { name: \"acme.example.com\" }";
+        assert_eq!(
+            first(signed_in()),
+            format!("[On] acme.example.com{disconnect}")
+        );
+        assert_eq!(
+            first(account(Account::SignedOut)),
+            format!("[Reached] acme.example.com{disconnect}")
+        );
+        assert_eq!(
+            first(run(HostRun::Disconnecting, signed_in())),
+            "[Working] Disconnecting from acme.example.com"
+        );
+        assert_eq!(
+            first(run(HostRun::Connecting, disconnected.clone())),
+            "[Working] Connecting to acme.example.com"
+        );
+        // The menu with no pictures says each state in words.
+        let worded = |state: State| drawn(&menu(&state))[0].clone();
+        assert_eq!(
+            worded(signed_in()),
+            format!("acme.example.com · Logged in{disconnect}")
+        );
+        assert_eq!(
+            worded(account(Account::SignedOut)),
+            format!("acme.example.com · Signed out{disconnect}")
+        );
+        assert_eq!(
+            worded(run(HostRun::Disconnecting, signed_in())),
+            "acme.example.com · Disconnecting"
+        );
+        // With pictures the sign does not say which state it is: the line
+        // says it in words when the pointer rests on it. With no pictures
+        // the label has the words.
+        let help = |state: State| match &menu(&state)[0] {
+            Entry::Item { help, .. } => help.clone(),
+            other => panic!("{other:?}"),
+        };
+        let pictured = |state: State| State {
+            signs: true,
+            ..state
+        };
+        assert_eq!(
+            help(pictured(account(Account::SignedOut))).as_deref(),
+            Some("Signed out")
+        );
+        assert_eq!(help(pictured(signed_in())).as_deref(), Some("Logged in"));
+        assert_eq!(
+            help(pictured(disconnected.clone())).as_deref(),
+            Some("Disconnected")
+        );
+        assert_eq!(
+            help(pictured(run(HostRun::Disconnecting, signed_in()))).as_deref(),
+            Some("Disconnecting")
+        );
+        assert_eq!(help(account(Account::SignedOut)), None);
+
+        // The hosts window and `archestra status` say the same.
+        let row = |state: &State| {
+            let view = hosts_view(state);
+            (view.hosts[0].sign, view.hosts[0].state)
+        };
+        assert_eq!(row(&signed_in()), (Sign::On, "Logged in"));
+        assert_eq!(
+            row(&account(Account::SignedOut)),
+            (Sign::Reached, SIGNED_OUT)
+        );
+        assert_eq!(
+            row(&run(HostRun::Disconnecting, signed_in())),
+            (Sign::Working, "Disconnecting")
+        );
+        let deployment = |state: &State| {
+            let line = overview(state).deployment.expect("deployment");
+            (line.sign, line.state)
+        };
+        assert_eq!(deployment(&signed_in()), (Sign::On, "Logged in".to_owned()));
+        assert_eq!(
+            deployment(&account(Account::SignedOut)),
+            (Sign::Reached, SIGNED_OUT.to_owned())
+        );
+    }
+
+    /// During a run "Log out" does nothing, and is drawn disabled so that
+    /// it does not look as if a click did something. Only a line whose
+    /// picture is a sign keeps its colour then: the host.
+    #[test]
+    fn a_line_that_does_nothing_is_drawn_disabled_unless_its_picture_is_a_sign() {
+        let busy = State {
+            account: Account::SignedIn("ada@example.com".to_owned()),
+            busy: true,
+            signs: true,
+            ..state()
+        };
+        let disabled = |label: &str| {
+            let entries = menu(&busy);
+            let (action, icon) = entries
+                .iter()
+                .find_map(|entry| match entry {
+                    Entry::Item {
+                        label: of,
+                        action,
+                        icon,
+                        ..
+                    } if of == label => Some((action.clone(), *icon)),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("no line {label}"));
+            assert_eq!(action, None, "{label}");
+            draws_disabled(action.as_ref(), icon)
+        };
+        assert!(disabled(LOG_OUT));
+        assert!(disabled("ada@example.com"));
+        assert!(!disabled("acme.example.com"));
+        // A line with an action is never disabled.
+        assert!(!draws_disabled(Some(&Action::SignOutAccount), None));
+        assert!(draws_disabled(None, None));
     }
 
     /// The hosts window: each host with its sign and state, its address,

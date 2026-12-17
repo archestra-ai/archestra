@@ -959,6 +959,7 @@ fn the_disconnect_of_a_deployment_takes_its_clients_off_and_its_connect_brings_t
             }),
             mark: model::Mark::None,
             icon: None,
+            help: None,
         }
     );
     assert_eq!(model::health(&state), model::Health::NotConnected);

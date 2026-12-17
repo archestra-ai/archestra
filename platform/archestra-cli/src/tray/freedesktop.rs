@@ -247,16 +247,20 @@ fn children(entries: &[Entry], parent: &str, ids: &mut Ids) -> Vec<Node> {
                 node.separator = true;
                 node
             }
+            // The menu of these desktops shows no text for a line that the
+            // pointer rests on: the help of the line is not drawn.
             Entry::Item {
                 label,
                 action,
                 mark,
                 icon,
+                ..
             } => {
                 // A host keeps its id when it connects or disconnects, and
                 // during a run, when it has no action: it is named by the
                 // name that its line shows, which stays when its state
-                // changes ("prod · Connected", "Can't reach prod").
+                // changes ("prod · Connected", "Can't reach prod",
+                // "Connecting to prod").
                 let host = match action {
                     None
                     | Some(
@@ -267,7 +271,12 @@ fn children(entries: &[Entry], parent: &str, ids: &mut Ids) -> Vec<Node> {
                         let named = label
                             .split_once(" · ")
                             .map_or(label.as_str(), |(name, _)| name);
-                        Some(named.strip_prefix("Can't reach ").unwrap_or(named))
+                        Some(
+                            super::model::HOST_PREFIXES
+                                .iter()
+                                .find_map(|prefix| named.strip_prefix(prefix))
+                                .unwrap_or(named),
+                        )
                     }
                     Some(_) => None,
                 };
@@ -284,8 +293,11 @@ fn children(entries: &[Entry], parent: &str, ids: &mut Ids) -> Vec<Node> {
                     Mark::None => None,
                 };
                 node.icon = *icon;
-                // A line with no action (a host during a run) is greyed.
-                node.enabled = action.is_some();
+                // A line with no action is greyed ("Log out" during a
+                // run), but not one with a sign (a host during a run): a
+                // desktop draws the picture of a disabled line in grey,
+                // and the sign is its colour.
+                node.enabled = !super::model::draws_disabled(action.as_ref(), *icon);
                 node
             }
             Entry::Submenu {
@@ -892,6 +904,7 @@ mod tests {
             upload: false,
             account: Account::NotOffered,
             chosen_off: Vec::new(),
+            host_run: None,
             signs: false,
         }
     }
@@ -1226,12 +1239,13 @@ mod tests {
             sign: Some(Sign::Off),
             ..Icon::app("codex")
         };
-        // The hosts do nothing during the run: greyed, with their sign.
+        // The hosts do nothing during the run, and are not greyed: their
+        // sign keeps its colour.
         assert_eq!(
             found,
             [
-                ("prod", Icon::sign(Sign::On), false),
-                ("my__staging", Icon::sign(Sign::Off), false),
+                ("prod", Icon::sign(Sign::On), true),
+                ("my__staging", Icon::sign(Sign::Off), true),
                 // An app's line says its state only: nothing to click,
                 // and not greyed, in a run too.
                 ("Claude Code", working, true),
@@ -1246,6 +1260,7 @@ mod tests {
         for sign in [
             Sign::On,
             Sign::Off,
+            Sign::Reached,
             Sign::Working,
             Sign::Needs,
             Sign::Failed,

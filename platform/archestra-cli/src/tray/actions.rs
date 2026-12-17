@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use super::instance::RunningProgram;
-use super::model::{self, Action, AppStatus, PRODUCT, PROFILE_SOURCE, PartRun, branded};
+use super::model::{self, Action, AppStatus, HostRun, PRODUCT, PROFILE_SOURCE, PartRun, branded};
 use super::snapshot::Check;
 use super::status::{self, Board, End, Found, NO_APP, RunStatus, Tracked};
 use crate::connect::apps::{self, APPS, App};
@@ -411,11 +411,15 @@ pub struct Runs {
     working: std::sync::atomic::AtomicUsize,
     /// The list of the hosts is open ([`Runs::open_hosts`]).
     hosts_open: AtomicBool,
-    /// The deployments that runs take off this computer, each with the
-    /// number of its guard ([`Runs::leaving`]).
-    leaving: Mutex<Vec<(u64, String)>>,
-    /// The number of the next guard of [`Runs::leaving`].
-    next_leaving: std::sync::atomic::AtomicU64,
+    /// The hosts that runs connect or take off this computer, each with
+    /// the number of its guard ([`Runs::host`], [`Runs::leaving`]).
+    hosts: Mutex<Vec<(u64, String, HostRun)>>,
+    /// The clients that a run over several of them works on now, each with
+    /// the number of its guard: the run has no job of one client
+    /// ([`Runs::app`]).
+    apps: Mutex<Vec<(u64, &'static str, AppStatus)>>,
+    /// The number of the next guard of the two lists.
+    next_mark: std::sync::atomic::AtomicU64,
 }
 
 /// The list of the hosts, open while it lives.
@@ -433,13 +437,24 @@ impl Runs {
     /// What a run in work does to the line of an app. A run that the
     /// person cancelled takes back what it did: its line has no Cancel.
     pub fn app(&self, id: &str) -> Option<AppStatus> {
-        let (status, key) = self.lock().iter().find_map(|(job, _)| match *job {
+        let job = self.lock().iter().find_map(|(job, _)| match *job {
             Job::Connect(None) => Some((AppStatus::Connecting, NO_APP)),
             Job::Connect(Some(app)) if app == id => Some((AppStatus::Connecting, app)),
             Job::Disconnect(app) if app == id => Some((AppStatus::Disconnecting, app)),
             Job::SignIn(app) if app == id => Some((AppStatus::SigningIn, app)),
             _ => None,
-        })?;
+        });
+        let Some((status, key)) = job else {
+            // A run over several clients that has no status of its own: the
+            // tray's own connect, and "Log out".
+            return self
+                .apps
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .iter()
+                .rev()
+                .find_map(|(_, app, status)| (*app == id).then(|| status.clone()));
+        };
         let cancelling = self
             .statuses
             .running(key)
@@ -520,22 +535,57 @@ impl Runs {
     /// removes. The icon shows it as not connected from the click on: the
     /// run marks it disconnected only at its end, once its clients are off.
     pub fn leaving(&self) -> Option<String> {
-        self.leaving
+        self.hosts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .rev()
+            .find_map(|(_, base_url, run)| {
+                (*run == HostRun::Disconnecting).then(|| base_url.clone())
+            })
+    }
+
+    /// The host that a run in work connects, disconnects or removes: its
+    /// address, and what the run does to it. Its line says so until the run
+    /// ends.
+    pub fn host(&self) -> Option<(String, HostRun)> {
+        self.hosts
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .last()
-            .map(|(_, base_url)| base_url.clone())
+            .map(|(_, base_url, run)| (base_url.clone(), *run))
     }
 
     /// The deployment of `base_url` is leaving until the guard is dropped.
     /// Each guard takes back only its own entry.
-    fn leave(&self, base_url: &str) -> Leaving<'_> {
-        let number = self.next_leaving.fetch_add(1, Ordering::SeqCst);
-        self.leaving
+    fn leave(&self, base_url: &str) -> Marked<'_> {
+        self.mark_host(base_url, HostRun::Disconnecting)
+    }
+
+    /// A run connects the deployment of `base_url` until the guard is
+    /// dropped.
+    fn join(&self, base_url: &str) -> Marked<'_> {
+        self.mark_host(base_url, HostRun::Connecting)
+    }
+
+    fn mark_host(&self, base_url: &str, run: HostRun) -> Marked<'_> {
+        let number = self.next_mark.fetch_add(1, Ordering::SeqCst);
+        self.hosts
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .push((number, base_url.to_owned()));
-        Leaving { runs: self, number }
+            .push((number, base_url.to_owned(), run));
+        Marked { runs: self, number }
+    }
+
+    /// A run over several clients works on the client `app` until the guard
+    /// is dropped: its line says `status` meanwhile.
+    fn mark_app(&self, app: &'static str, status: AppStatus) -> Marked<'_> {
+        let number = self.next_mark.fetch_add(1, Ordering::SeqCst);
+        self.apps
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((number, app, status));
+        Marked { runs: self, number }
     }
 
     /// No run, and no work of the menu with a dialog that the person may be
@@ -593,19 +643,25 @@ impl Runs {
     }
 }
 
-/// A deployment that a run takes off, in [`Runs`] until it is dropped.
-struct Leaving<'r> {
+/// A host or a client that a run works on, in [`Runs`] until it is
+/// dropped.
+struct Marked<'r> {
     runs: &'r Runs,
     number: u64,
 }
 
-impl Drop for Leaving<'_> {
+impl Drop for Marked<'_> {
     fn drop(&mut self) {
         self.runs
-            .leaving
+            .hosts
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .retain(|(number, _)| *number != self.number);
+            .retain(|(number, ..)| *number != self.number);
+        self.runs
+            .apps
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|(number, ..)| *number != self.number);
     }
 }
 
@@ -812,6 +868,16 @@ fn sign_out(context: &Context, seams: &Seams<'_>) {
     let Some(_running) = seams.runs.begin(Job::Clients, cancel.clone()) else {
         return seams.desktop.notify(Notice::warning(BUSY.to_owned()));
     };
+    // The run takes off the clients of the login: each one's line says so
+    // until the run ends.
+    let _leaving: Vec<Marked<'_>> = crate::connect::commands::apps_of_grant(
+        seams.env.home(),
+        &crate::connect::remote::origin_of(&context.base_url),
+    )
+    .iter()
+    .filter_map(|id| apps::find(id))
+    .map(|app| seams.runs.mark_app(app.id, AppStatus::Disconnecting))
+    .collect();
     let ran = run(seams, &["logout", "--context", &context.name], &cancel);
     if ran.succeeded() {
         seams
@@ -942,6 +1008,8 @@ pub fn auto_connect(check: &Check, memory: &AutoConnect, seams: &Seams<'_>) -> b
     // that the person disconnected.
     let mut ran = None;
     for id in &waiting {
+        // The line of the client says the connect while it runs.
+        let _connecting = seams.runs.mark_app(id, AppStatus::Connecting);
         let one = run(
             seams,
             &[
@@ -1564,8 +1632,12 @@ fn operate(operation: &Operation<'_>, said: Option<Said>, seams: &Seams<'_>) -> 
         return false;
     };
     // A disconnect shows on the icon at once, not at the end of the run.
-    let _leaving =
-        matches!(operation, Operation::Disconnect(_)).then(|| seams.runs.leave(&context.base_url));
+    // The line of the host says what the run does to it meanwhile.
+    let _host = match operation {
+        Operation::Disconnect(_) => Some(seams.runs.leave(&context.base_url)),
+        Operation::Connect(_) => Some(seams.runs.join(&context.base_url)),
+        Operation::ConnectAll(_) | Operation::SignIn(_) => None,
+    };
     let tracked = seams.runs.statuses().put(
         NO_APP,
         RunStatus::operation(&operation.doing(&name, &product), &product),
@@ -3318,6 +3390,14 @@ mod tests {
                 test.runs.leaving().as_deref(),
                 Some("https://acme.example.com")
             );
+            // The line of the host says the disconnect meanwhile.
+            assert_eq!(
+                test.runs.host(),
+                Some((
+                    "https://acme.example.com".to_owned(),
+                    HostRun::Disconnecting
+                ))
+            );
             go_on.send(()).expect("the run ends");
             assert_eq!(worker.join().expect("the worker"), After::Nothing);
         });
@@ -3326,6 +3406,119 @@ mod tests {
             ["context disconnect acme --events --cancel-on-stdin"]
         );
         assert_eq!(test.runs.leaving(), None);
+        assert_eq!(test.runs.host(), None);
+    }
+
+    /// The line of a host says "connecting" from the start of its connect
+    /// to its end. The icon does not show it as leaving.
+    #[test]
+    fn a_connect_of_the_deployment_is_connecting_while_it_runs() {
+        let home = home();
+        let test = Test::new(home.path());
+        let (started, wait) = std::sync::mpsc::channel();
+        let (go_on, held) = std::sync::mpsc::channel::<()>();
+        let program = Scripted::new(home.path()).then(move |_, _| {
+            started.send(()).expect("started");
+            held.recv().expect("the test goes on");
+            said(0, &[])
+        });
+        let person = Person::default();
+        std::thread::scope(|scope| {
+            let worker = scope.spawn(|| {
+                perform(
+                    &Action::UseContext {
+                        name: "staging".to_owned(),
+                    },
+                    &test.seams(&program, &person),
+                )
+            });
+            wait.recv().expect("the run started");
+            assert_eq!(
+                test.runs.host(),
+                Some((
+                    "https://staging.example.com".to_owned(),
+                    HostRun::Connecting
+                ))
+            );
+            assert_eq!(test.runs.leaving(), None);
+            go_on.send(()).expect("the run ends");
+            assert_eq!(worker.join().expect("the worker"), After::Nothing);
+        });
+        assert_eq!(
+            program.runs(),
+            ["context use staging --events --cancel-on-stdin"]
+        );
+        assert_eq!(test.runs.host(), None);
+    }
+
+    /// "Log out" takes off the clients of the login: the line of each says
+    /// "disconnecting" while the run works. A client with a setup of its
+    /// own stays as it is, and so does its line.
+    #[test]
+    fn log_out_says_that_the_clients_of_the_login_disconnect() {
+        let home = home();
+        write_receipt(home.path(), "codex", "https://acme.example.com", "setup-1");
+        let mut of_login = receipt::load(home.path(), "codex")
+            .expect("a receipt")
+            .expect("a receipt");
+        of_login.revoke_token = crate::grant::marker("setup-1");
+        of_login.save(home.path()).expect("a receipt");
+        write_receipt(
+            home.path(),
+            "claude-code",
+            "https://acme.example.com",
+            "setup-2",
+        );
+        let test = Test::new(home.path());
+        let (started, wait) = std::sync::mpsc::channel();
+        let (go_on, held) = std::sync::mpsc::channel::<()>();
+        let program = Scripted::new(home.path()).then(move |_, _| {
+            started.send(()).expect("started");
+            held.recv().expect("the test goes on");
+            said(0, &[])
+        });
+        let person = Person::default();
+        std::thread::scope(|scope| {
+            let worker =
+                scope.spawn(|| perform(&Action::SignOutAccount, &test.seams(&program, &person)));
+            wait.recv().expect("the run started");
+            assert_eq!(test.runs.app("codex"), Some(AppStatus::Disconnecting));
+            assert_eq!(test.runs.app("claude-code"), None);
+            go_on.send(()).expect("the run ends");
+            worker.join().expect("the worker");
+        });
+        assert_eq!(program.runs(), ["logout --context acme"]);
+        assert_eq!(test.runs.app("codex"), None);
+    }
+
+    /// The tray icon connects the clients that wait one after the other:
+    /// the line of the one in work says "connecting".
+    #[test]
+    fn an_auto_connect_says_which_client_it_connects() {
+        let home = home();
+        with_claude_code(home.path());
+        crate::grant::sign_in_for_tests(home.path(), "https://acme.example.com", "ada@example.com");
+        let test = Test::new(home.path());
+        let (started, wait) = std::sync::mpsc::channel();
+        let (go_on, held) = std::sync::mpsc::channel::<()>();
+        let program = Scripted::new(home.path()).then(move |_, _| {
+            started.send(()).expect("started");
+            held.recv().expect("the test goes on");
+            said(0, &[])
+        });
+        let person = Person::default();
+        let check = signing_in_check();
+        let memory = AutoConnect::default();
+        std::thread::scope(|scope| {
+            let worker =
+                scope.spawn(|| auto_connect(&check, &memory, &test.seams(&program, &person)));
+            wait.recv().expect("the run started");
+            assert_eq!(test.runs.app("claude-code"), Some(AppStatus::Connecting));
+            assert_eq!(test.runs.app("codex"), None);
+            go_on.send(()).expect("the run ends");
+            assert!(worker.join().expect("the worker"));
+        });
+        assert_eq!(test.runs.app("claude-code"), None);
     }
 
     /// Cancel of a disconnect asks the run to put the app back, and waits:

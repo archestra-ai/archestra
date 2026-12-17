@@ -126,6 +126,7 @@ fn sign(sign: Sign, colours: bool) -> String {
     let (character, colour) = match sign {
         Sign::On => ('●', "32"),
         Sign::Off => ('○', "2"),
+        Sign::Reached => ('○', "32"),
         Sign::Working => ('◐', "34"),
         Sign::Needs => ('!', "33"),
         Sign::Failed => ('✕', "31"),

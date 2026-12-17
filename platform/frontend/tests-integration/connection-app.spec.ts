@@ -282,3 +282,45 @@ test("the app's sign-in is approved in the main card, with no setup options", as
   ).toBeVisible();
   await expect(approval).toHaveCount(0);
 });
+
+test("a page opened for a sign-in request says nothing of what is signed in already", async ({
+  page,
+  mswControl,
+}, testInfo) => {
+  await mswControl.registerMany([
+    {
+      method: "get",
+      url: "/api/archestra-cli/connect-manifest",
+      body: MANIFEST,
+    },
+    // Another computer of the reader is signed in, with an agent.
+    { method: "get", url: "/api/connected-clients", body: SIGNED_IN },
+    // The request this page was opened for is gone.
+    {
+      method: "get",
+      url: "/api/client-connections/sign-in-gone",
+      status: 410,
+      body: { error: { message: "This request expired.", type: "gone" } },
+    },
+  ]);
+  await page.goto("/connection?platform=macos&connectRequest=sign-in-gone");
+
+  await expect(
+    page.getByRole("heading", { name: "This sign-in request expired" }),
+  ).toBeVisible();
+  // The page from before the sign-in: no agents, and tiles with no state.
+  await expect(
+    page.getByRole("region", { name: /^Your local agents/ }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("region", { name: "What your agents get" }),
+  ).toHaveCount(0);
+  const ready = page.getByRole("region", { name: "Ready for you now" });
+  await expect(ready).toBeVisible();
+  await expect(ready).not.toContainText("Connected");
+  await expect(ready).not.toContainText("Not connected");
+  await testInfo.attach("expired-request-while-signed-in", {
+    body: await page.screenshot({ fullPage: true }),
+    contentType: "image/png",
+  });
+});

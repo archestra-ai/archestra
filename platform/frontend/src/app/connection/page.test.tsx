@@ -606,16 +606,42 @@ describe("ConnectPage (the app's sign-in request)", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("asks for the approval even while another computer's app is signed in", async () => {
+  it("is the page from before the sign-in while it asks for the approval, whatever else is signed in", async () => {
     mockConnected({ appSignedIn: true, clients: [] });
     render(<ConnectionPage />);
 
-    // The request is answered above the agents.
     expect(
       await screen.findByRole("button", { name: "Approve sign-in" }),
     ).toBeVisible();
+    expectNoSignedInState();
+  });
+
+  it("stays that page for a request that expired", async () => {
+    mockConnected({ appSignedIn: true, clients: [] });
+    api.use(
+      http.get(`${origin}/api/client-connections/request-1`, () =>
+        HttpResponse.json({ error: { message: "gone" } }, { status: 410 }),
+      ),
+    );
+    render(<ConnectionPage />);
+
     expect(
-      screen.getByRole("region", { name: "Your local agents" }),
+      await screen.findByRole("heading", {
+        name: "This sign-in request expired",
+      }),
     ).toBeVisible();
+    expectNoSignedInState();
   });
 });
+
+/** No agents, and tiles that say what is ready, not what is connected. */
+function expectNoSignedInState() {
+  expect(
+    screen.queryByRole("region", { name: "Your local agents" }),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("region", { name: "What your agents get" }),
+  ).not.toBeInTheDocument();
+  expect(screen.queryByText("Connected")).not.toBeInTheDocument();
+  expect(screen.queryByText("Not connected")).not.toBeInTheDocument();
+}

@@ -5,11 +5,16 @@
 // agents it finds there by itself, so the page has one action, "Get the app",
 // and no per-agent setup.
 //
-// Before the app signs in: the card with that action (the approval of the
-// app's sign-in when the app opened the page for it), and what the
+// Before the app signs in: the card with that action, and what the
 // organization has ready for the agents. Once it is signed in: the same
 // tiles, each with how its part is connected, and the person's agents. A
 // tile opens what it holds.
+//
+// The app opens the page with its sign-in request. Such a page is the one
+// from before the sign-in until the person approves the request, whatever
+// their other computers are signed in to: the card asks for the approval, or
+// says why the request cannot be approved, and nothing on the page speaks of
+// connected agents.
 
 import { requiredPagePermissionsMap } from "@archestra/shared/access-control";
 import { ChartColumn, Settings } from "lucide-react";
@@ -31,8 +36,6 @@ export function ConnectPage() {
   usePageTitle("Connect");
   const appName = useAppName();
   const overview = useConnectOverview();
-  // The app opens the page with its sign-in request: the main card asks to
-  // approve it.
   const signInRequest = useSearchParams().get("connectRequest");
   // Same access as the Usage page it links to.
   const { data: canSeeStatistics } = useHasPermissions(
@@ -40,9 +43,8 @@ export function ConnectPage() {
   );
   // The person approved it here: the app signs in a moment later.
   const [approved, setApproved] = useState(false);
-  const signedIn = overview.appSignedIn || approved;
-  // A request waits for its answer, whatever else is signed in.
   const pendingRequest = approved ? null : signInRequest;
+  const signedIn = !pendingRequest && (overview.appSignedIn || approved);
   // What the reader opened from a tile or from an agent.
   const [browse, setBrowse] = useState<Browse | null>(null);
 
@@ -77,18 +79,7 @@ export function ConnectPage() {
       {overview.loading ? (
         <LoadingState />
       ) : signedIn ? (
-        // The app is signed in: what the agents get, with how each part is
-        // connected, then the agents. A request of another computer's app
-        // is answered above them.
         <div className="mt-8 space-y-10">
-          {pendingRequest && (
-            <AppHero
-              overview={overview}
-              appName={appName}
-              signInRequest={pendingRequest}
-              onApproved={() => setApproved(true)}
-            />
-          )}
           <ReadyTiles
             overview={overview}
             connected

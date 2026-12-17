@@ -53,6 +53,18 @@ A request runs even when its model lacks a price for some of the tokens it uses.
 
 Audio calls, and Azure image calls and file uploads, have no price. Archestra does not estimate them: they record no cost and do not count toward spend. Instead, a hard spend limit that covers them refuses the request. A forwarded provider call, such as creating a batch, has no model to match, so any hard spend limit refuses it.
 
+### Block Unpriced Models
+
+To refuse requests instead of estimating, turn on **Settings → LLM → Block unpriced models** (off by default). The LLM proxy then rejects requests to a model with no input or output price with `403 Forbidden`, before they reach the provider. To allow the model again, set its price under **Models**; `0` works for a free model.
+
+Not blocked:
+
+- Ollama models, which are priced at `$0` until you set a price.
+- OpenRouter's routers (`openrouter/` models), charged at the cost OpenRouter reports.
+- Media calls (images, audio, file uploads).
+
+Model pools skip unpriced members. A pool with no priced member is refused.
+
 ## Recompute Past Costs After a Price Change
 
 A new price applies to new requests at once. To correct requests already recorded at a wrong or `$0` price, recompute them when you save the price, and [Usage](/docs/insights/usage) and [Limits](/docs/llm-proxy/cost-controls/limits) show what they should have cost.

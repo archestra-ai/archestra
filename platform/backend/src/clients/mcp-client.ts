@@ -7184,7 +7184,14 @@ async function callWhileServerAnswers<T>(params: {
       // An error reply (a server that does not implement ping) still proves
       // the server answers; only silence or a lost connection ends the call.
       if (!pings.signal.aborted && !isErrorReply(error, client)) {
-        serverStopped.abort(new McpServerStoppedError("not_answering"));
+        // A connection that closes under the ping fails the ping as well as
+        // the call, and the ping can fail first: say the connection closed,
+        // not that the server went silent.
+        serverStopped.abort(
+          new McpServerStoppedError(
+            client.transport ? "not_answering" : "connection_closed",
+          ),
+        );
         return;
       }
     }

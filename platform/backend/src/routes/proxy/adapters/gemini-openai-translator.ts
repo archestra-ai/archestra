@@ -275,10 +275,15 @@ export function openaiToGemini(req: OpenAiRequest): {
   };
 }
 
-// OpenAI compatibility uses different effort semantics from internal Chat's
-// depth selector: low stays low on Gemini 3, and 2.5 uses token budgets.
-// https://ai.google.dev/gemini-api/docs/openai#thinking
-function openaiEffortToGeminiThinkingConfig(
+/**
+ * The Gemini `thinkingConfig` for an OpenAI `reasoning_effort`; a model's
+ * default effort is sent the same way.
+ *
+ * OpenAI compatibility uses different effort semantics from internal Chat's
+ * depth selector: low stays low on Gemini 3, and 2.5 uses token budgets.
+ * https://ai.google.dev/gemini-api/docs/openai#thinking
+ */
+export function openaiEffortToGeminiThinkingConfig(
   modelId: string,
   effort: OpenAiRequest["reasoning_effort"],
 ):

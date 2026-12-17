@@ -550,6 +550,28 @@ class FollowUpTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("not a stable X.Y.0 tag", result.stderr)
 
+    def test_rc_notes_prepend_the_unstable_warning_once(self):
+        tag = "platform-v1.6.0-rc.3"
+        world = lambda body: {pages("releases"): [[{"id": 9, "tag_name": tag, "draft": True, "body": body}]]}
+        fake = FakeGitHub(self, world("### Features\n\n* new"))
+        result = fake.run("rc-notes", "--tag", tag)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        [(method, path, body)] = fake.writes()
+        self.assertEqual((method, path, body["tag_name"]), ("PATCH", api("releases/9"), tag))
+        self.assertTrue(body["body"].startswith(stable_line.RC_NOTES_MARKER))
+        self.assertIn("This is a release candidate. It's unstable.", body["body"])
+        self.assertIn(f"https://github.com/{REPO}/releases", body["body"])
+        self.assertTrue(body["body"].endswith("### Features\n\n* new"))
+
+        again = FakeGitHub(self, world(body["body"]))
+        self.assertEqual(again.run("rc-notes", "--tag", tag).returncode, 0)
+        self.assertEqual(again.writes(), [])
+
+    def test_rc_notes_only_for_release_candidates(self):
+        result = FakeGitHub(self, {}).run("rc-notes", "--tag", "platform-v1.5.1")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("not a release candidate tag", result.stderr)
+
     def test_clear_release_as_only_when_it_forced_the_published_version(self):
         config = contents(stable_line.CONFIG_PATH, "release/1.5")
         pinned = stable_line.stable_config(CONFIG.read_text(), "1.5.0")

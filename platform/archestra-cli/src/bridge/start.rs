@@ -6,10 +6,9 @@
 //! `archestra` in the background ([`crate::background`]), which runs the MCP
 //! bridge: the command in the terminal ends. Like `archestra install`, it
 //! copies the program to `~/.archestra/bin/` and puts it on the `PATH` of
-//! the user ([`crate::shell_path`]) at each start. The first start on a
-//! computer also adds `archestra` to the start at login; a later start keeps
-//! what `archestra enable-auto-start` and `archestra
-//! disable-auto-start` set. See [`super::autostart`] for each OS.
+//! the user ([`crate::shell_path`]) at each start. Nothing starts at login:
+//! `archestra` runs in the background until the user logs out, and the start
+//! at login of an older program goes. See [`super::autostart`] for each OS.
 //!
 //! With `--foreground` the MCP bridge runs in this terminal instead. With
 //! `--background` (the start at login of an older program) this process
@@ -123,12 +122,9 @@ pub fn run(args: StartArgs) -> Result<ExitCode, StartError> {
             )
         }
     };
-    // The first start of this context: the sign-in below writes the file.
-    let first_start = !config_path.is_file();
     // The config file of a context: `archestra` in the background follows
     // the contexts, so the OS entries name the config file of before
-    // contexts, and a later context does not put the program into the start
-    // at login again.
+    // contexts.
     let of_a_context = target.as_ref().map(|(home, _)| home.clone());
 
     // Sign in (first run) and sync the config file from Archestra.
@@ -156,12 +152,7 @@ pub fn run(args: StartArgs) -> Result<ExitCode, StartError> {
     // `archestra` in the background, which runs it.
     if !args.foreground {
         let home = of_a_context.clone().or_else(std::env::home_dir);
-        if in_the_background(
-            &config_path,
-            first_start,
-            home.as_deref(),
-            of_a_context.is_some(),
-        ) {
+        if in_the_background(&config_path, home.as_deref(), of_a_context.is_some()) {
             return Ok(ExitCode::SUCCESS);
         }
     }
@@ -188,7 +179,6 @@ pub fn run(args: StartArgs) -> Result<ExitCode, StartError> {
 /// bridge in this terminal, so the user is not left with nothing.
 fn in_the_background(
     config_path: &std::path::Path,
-    first_start: bool,
     home: Option<&std::path::Path>,
     of_a_context: bool,
 ) -> bool {
@@ -211,16 +201,15 @@ fn in_the_background(
     // `archestra` in the background follows the contexts when the OS runs
     // it with the config file of before contexts.
     let followed = layout::bridge_config_path(home);
-    let (entry_config, first_start) = if of_a_context {
-        (followed.as_path(), first_start && config_path == followed)
+    let entry_config = if of_a_context {
+        followed.as_path()
     } else {
-        (config_path, first_start)
+        config_path
     };
-    let add_to_login = first_start || !layout::program_path(home).is_file();
-    match super::autostart::start(entry_config, add_to_login) {
-        Ok(started) => {
+    match super::autostart::start_at(home, entry_config) {
+        Ok(()) => {
             crate::shell_path::put_the_program_on_the_path(home);
-            println!("{}", super::autostart::started_message(started));
+            println!("{}", super::autostart::started_message());
             true
         }
         Err(error) => {
@@ -249,7 +238,7 @@ async fn run_bridge(mut bridge: Bridge, shutdown: Shutdown) -> ExitCode {
 
 /// The log file of `archestra` in the background on Windows and Linux: the
 /// log file of the MCP bridge. launchd writes the output of the job to the
-/// log file; the start at login of the other systems does not, so the
+/// log file; the background start of the other systems does not, so the
 /// program sends its own stdout and stderr there. The stderr lines of the MCP servers go there as well.
 /// Without it the program writes to the stderr it has.
 ///

@@ -124,7 +124,7 @@ FROM dhi.io/python:3.12.16-alpine3.23-dev@sha256:347f5b1e1b1aab0ac984a0a84e2e367
 # refresh-os-packages.yml moves this date every week. A new value changes the
 # cache key of every RUN below, so the package installs resolve against the
 # distribution's current index instead of a cached layer's old versions.
-ARG OS_PACKAGES_REFRESHED=2026-12-15
+ARG OS_PACKAGES_REFRESHED=2026-12-17
 
 # Install runtime dependencies only (npm copied from node-builder stage to avoid Alpine CVE)
 RUN apk add --no-cache \

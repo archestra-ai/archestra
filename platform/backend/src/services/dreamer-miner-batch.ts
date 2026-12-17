@@ -65,8 +65,13 @@ export async function startMinerBatch(params: {
   if (sessions.length === 0) return null;
   if (!(await getDreamerSettings(organizationId)).minerBatch) return null;
   const miner = await resolveMinerModel(organizationId);
-  const client = clientOf(miner);
-  if (miner.provider !== "openrouter" || !client) return null;
+  // Only an OpenRouter API key sends batches; a ChatGPT subscription (or any
+  // other key) leaves its sessions to the Miner's own calls.
+  if (miner.provider !== "openrouter" || miner.route.kind !== "direct") {
+    return null;
+  }
+  const client = await clientOfKey(miner.keyId);
+  if (!client) return null;
   let variant: Awaited<ReturnType<OpenRouterBatchClient["batchVariant"]>>;
   try {
     variant = await client.batchVariant(miner.modelName);
@@ -86,7 +91,7 @@ export async function startMinerBatch(params: {
     account: client.account,
     model: miner.modelName,
     names: variant.names,
-    maxTokens: miner.maxOutputTokens ?? null,
+    maxTokens: miner.route.maxOutputTokens ?? null,
     price: variant.price,
     resubmitted: false,
     requests: {},

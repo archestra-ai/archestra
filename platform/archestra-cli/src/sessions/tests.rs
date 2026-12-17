@@ -566,7 +566,8 @@ async fn what_an_older_review_left_out_moves_to_the_skip_list_once() {
     fs::write(home.store_path().join("items/skip.json"), text).unwrap();
     store
         .save_state(&store::StoreState {
-            excluded_projects: vec!["sales".to_owned(), "~/notes".to_owned()],
+            // The older review named sessions with no folder by "".
+            excluded_projects: vec!["sales".to_owned(), String::new(), "~/notes".to_owned()],
             ..store::StoreState::default()
         })
         .unwrap();

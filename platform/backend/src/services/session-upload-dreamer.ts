@@ -9,9 +9,6 @@ import {
   readClaudeCodeSession,
   sessionPieces,
 } from "@archestra/dreamer-rs";
-import type { SupportedProvider } from "@archestra/shared";
-import { createDirectLLMModel } from "@/clients/llm-client";
-import { resolveApiKeyFromChatApiKey } from "@/knowledge-base/kb-llm-client";
 import CodingSessionModel from "@/models/coding-session";
 import {
   type DreamerPiece,
@@ -20,12 +17,16 @@ import {
   dreamerPromptHash,
 } from "@/models/dreamer-evidence";
 import type { DreamerRunLease } from "@/models/dreamer-write";
-import { type DreamerPrompt, dreamerChatTurn } from "@/services/dreamer-llm";
+import {
+  type DreamerModel,
+  type DreamerPrompt,
+  dreamerChatTurn,
+  dreamerModel,
+} from "@/services/dreamer-llm";
 import {
   coreThresholds,
   resolveDreamerModel,
 } from "@/services/dreamer-settings";
-import type { VertexAiSettings } from "@/types";
 import type {
   DreamerEntryIdFloor,
   DreamerProblem,
@@ -36,10 +37,6 @@ import type {
   CodingSessionMinerCheckpoint,
   CodingSessionMinerState,
 } from "@/types/session-upload";
-import {
-  defaultMaxOutputTokens,
-  resolveModelOutputBudget,
-} from "@/utils/llm-resolution";
 
 /**
  * The Miner: the dreamer's review of an uploaded coding session, with the
@@ -651,39 +648,20 @@ function toProblem(problem: CoreRecord["problems"][number]): DreamerProblem {
 
 /**
  * The Miner's LLM key and model of the dreamer settings (else the
- * organization's defaults), with its output budget. Throws
+ * organization's defaults), and how to reach it (`dreamerModel`). Throws
  * `MinerModelError` when there is none.
  */
-export async function resolveMinerModel(organizationId: string): Promise<{
-  keyId: string;
-  provider: SupportedProvider;
-  apiKey: string | undefined;
-  baseUrl: string | null;
-  vertexAiSettings: VertexAiSettings | null;
-  modelName: string;
-  maxOutputTokens: number | undefined;
-}> {
+export async function resolveMinerModel(
+  organizationId: string,
+): Promise<DreamerModel & { keyId: string }> {
   const chosen = await resolveDreamerModel(organizationId, "miner");
   if (!chosen) throw new MinerModelError(NO_MODEL);
-  const { keyId, model } = chosen;
-  const resolved = await resolveApiKeyFromChatApiKey(keyId);
-  if (!resolved) throw new MinerModelError(NO_MODEL);
-  return {
-    keyId,
-    provider: resolved.provider,
-    apiKey: resolved.apiKey ?? undefined,
-    baseUrl: resolved.baseUrl,
-    vertexAiSettings: resolved.vertexAiSettings,
-    modelName: model.modelId,
-    maxOutputTokens: defaultMaxOutputTokens(
-      resolved.provider,
-      await resolveModelOutputBudget({
-        provider: resolved.provider,
-        modelName: model.modelId,
-        chatApiKeyId: keyId,
-      }),
-    ),
-  };
+  const model = await dreamerModel({
+    keyId: chosen.keyId,
+    modelName: chosen.model.modelId,
+  });
+  if (!model) throw new MinerModelError(NO_MODEL);
+  return { ...model, keyId: chosen.keyId };
 }
 
 /**
@@ -692,25 +670,13 @@ export async function resolveMinerModel(organizationId: string): Promise<{
  */
 export async function resolveMiner(organizationId: string): Promise<MinerAsk> {
   const miner = await resolveMinerModel(organizationId);
-  const llm = createDirectLLMModel({
-    provider: miner.provider,
-    apiKey: miner.apiKey,
-    modelName: miner.modelName,
-    baseUrl: miner.baseUrl,
-    chatApiKeyId: miner.keyId,
-    vertexAiSettings: miner.vertexAiSettings,
-  });
   return async ({ prompt, signal }) => {
     const turn = await dreamerChatTurn({
+      ...miner,
       source: "dreamer:miner",
-      provider: miner.provider,
-      model: llm,
-      modelName: miner.modelName,
-      baseUrl: miner.baseUrl,
       system: prompt.system,
       messages: [{ role: "user", content: prompt.user }],
       promptCache: "system",
-      maxOutputTokens: miner.maxOutputTokens,
       abortSignal: AbortSignal.any([
         signal,
         AbortSignal.timeout(CALL_TIMEOUT_MS),

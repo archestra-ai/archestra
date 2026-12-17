@@ -1,3 +1,4 @@
+import { createOpenAI } from "@ai-sdk/openai";
 import { jsonSchema, type ModelMessage, tool } from "ai";
 import { asc, eq } from "drizzle-orm";
 import { HttpResponse, http } from "msw";
@@ -6,10 +7,13 @@ import { createDirectLLMModel } from "@/clients/llm-client";
 import db, { schema } from "@/database";
 import { InteractionModel, ModelModel } from "@/models";
 import { useMswServer } from "@/test/msw";
+import { codexStreamResponse } from "@/test/openai-codex-backend";
 import { dreamerChatTurn } from "./dreamer-llm";
 
 const BASE_URL = "https://llm.test/v1";
 const MODEL = "dreamer-model";
+const CODEX_URL = "https://codex.test/backend-api/codex";
+const CODEX_MODEL = "gpt-5";
 const SECRET = "what the person did in the session";
 const server = useMswServer();
 
@@ -178,6 +182,137 @@ describe("dreamerChatTurn", () => {
       second.attemptId,
     ]);
     expect(rows.every(({ failed }) => failed === false)).toBe(true);
+  });
+
+  test("a ChatGPT subscription turn streams to the Codex backend; its tool call and encrypted reasoning go back on the next turn, uncached", async () => {
+    const codex = serveCodex(
+      () =>
+        codexStreamResponse({
+          model: CODEX_MODEL,
+          output: [
+            { type: "reasoning", id: "rs_1", encryptedContent: "sealed" },
+            {
+              type: "function_call",
+              id: "fc_1",
+              callId: "call-1",
+              name: "read_file",
+              arguments: '{"path":"a.md"}',
+            },
+          ],
+        }),
+      () =>
+        codexStreamResponse({
+          model: CODEX_MODEL,
+          output: [{ type: "message", id: "msg_1", text: "done" }],
+        }),
+    );
+    const tools = {
+      read_file: tool({
+        inputSchema: jsonSchema<{ path: string }>({
+          type: "object",
+          properties: { path: { type: "string" } },
+          required: ["path"],
+        }),
+      }),
+    };
+
+    const first = await dreamerChatTurn({
+      ...codexTurnParams([userMessage()]),
+      tools,
+      promptCache: "conversation",
+    });
+    expect(first).toMatchObject({
+      finishReason: "tool_calls",
+      toolCalls: [
+        {
+          toolCallId: "call-1",
+          toolName: "read_file",
+          input: { path: "a.md" },
+        },
+      ],
+    });
+    const second = await dreamerChatTurn({
+      ...codexTurnParams([
+        userMessage(),
+        ...first.providerMeta,
+        {
+          role: "tool",
+          content: [
+            {
+              type: "tool-result",
+              toolCallId: "call-1",
+              toolName: "read_file",
+              output: { type: "text", value: "file text" },
+            },
+          ],
+        },
+      ]),
+      tools,
+      promptCache: "conversation",
+    });
+
+    expect(second.content).toBe("done");
+    for (const body of codex.bodies) {
+      expect(body).toMatchObject({
+        model: CODEX_MODEL,
+        stream: true,
+        store: false,
+        include: ["reasoning.encrypted_content"],
+        prompt_cache_key: "session-1",
+      });
+      expect(body).not.toHaveProperty("max_output_tokens");
+      expect(body.input[0]).toMatchObject({ role: "developer" });
+      expect(JSON.stringify(body)).not.toContain("cache_control");
+    }
+    // Nothing is stored on the backend: the next turn carries the reasoning
+    // and the call themselves, never a reference to them.
+    const sent = codex.bodies[1].input;
+    expect(sent.map(({ type }) => type)).not.toContain("item_reference");
+    expect(sent).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: "reasoning",
+          encrypted_content: "sealed",
+        }),
+        expect.objectContaining({ type: "function_call", call_id: "call-1" }),
+        expect.objectContaining({
+          type: "function_call_output",
+          call_id: "call-1",
+        }),
+      ]),
+    );
+    const rows = await dreamerRows();
+    expect(rows.map(({ id }) => id)).toEqual([
+      first.attemptId,
+      second.attemptId,
+    ]);
+    expect(rows[1]).toMatchObject({
+      failed: false,
+      inputTokens: 10,
+      outputTokens: 5,
+    });
+  });
+
+  test("a Codex backend 429 is retried as a new attempt, with its status on the failed row", async () => {
+    const codex = serveCodex(
+      () =>
+        HttpResponse.json({ error: { message: "slow down" } }, { status: 429 }),
+      () =>
+        codexStreamResponse({
+          model: CODEX_MODEL,
+          output: [{ type: "message", id: "msg_1", text: "answer" }],
+        }),
+    );
+
+    const turn = await dreamerChatTurn(codexTurnParams([userMessage()]));
+
+    expect(turn.content).toBe("answer");
+    expect(codex.bodies).toHaveLength(2);
+    const rows = await dreamerRows();
+    expect(rows.map(({ failed }) => failed)).toEqual([true, false]);
+    expect(rows[0].response).toEqual({
+      error: "The model provider answered with HTTP 429.",
+    });
   });
 
   test.each([
@@ -462,12 +597,52 @@ function turnParams(
       baseUrl: BASE_URL,
     }),
     modelName: route.modelName,
-    baseUrl: BASE_URL,
+    route: {
+      kind: "direct" as const,
+      baseUrl: BASE_URL,
+      maxOutputTokens: undefined,
+    },
     system: "system",
-    maxOutputTokens: undefined,
     abortSignal: new AbortController().signal,
     messages,
   };
+}
+
+/**
+ * A turn on a ChatGPT subscription's route. The subscription's own fetch
+ * (tokens, ChatGPT headers) is the Miner's test's; this is the turn.
+ */
+function codexTurnParams(messages: ModelMessage[]) {
+  return {
+    source: "dreamer:run" as const,
+    provider: "openai" as const,
+    model: createOpenAI({ apiKey: "test-key", baseURL: CODEX_URL }).responses(
+      CODEX_MODEL,
+    ),
+    modelName: CODEX_MODEL,
+    route: { kind: "chatgpt" as const, session: "session-1" },
+    system: "system",
+    abortSignal: new AbortController().signal,
+    messages,
+  };
+}
+
+type CodexBody = Record<string, unknown> & {
+  input: Array<Record<string, unknown>>;
+};
+
+/** The Codex backend, giving the answers in order, one per request. */
+function serveCodex(...answers: Array<() => Response>) {
+  const bodies: CodexBody[] = [];
+  server.use(
+    http.post(`${CODEX_URL}/responses`, async ({ request }) => {
+      bodies.push((await request.json()) as CodexBody);
+      const answer = answers[bodies.length - 1];
+      if (!answer) throw new Error("an unexpected Codex request");
+      return answer();
+    }),
+  );
+  return { bodies };
 }
 
 async function dreamerRows() {

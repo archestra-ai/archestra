@@ -30,11 +30,7 @@ import { SystemPromptEditor } from "@/components/system-prompt-editor";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DialogClose } from "@/components/ui/dialog";
-import {
-  InlineNotice,
-  InlineNoticeBody,
-  InlineNoticeText,
-} from "@/components/ui/inline-notice";
+import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { Input } from "@/components/ui/input";
 import { Kbd } from "@/components/ui/kbd";
 import {
@@ -153,27 +149,30 @@ export function AgentSettingsView({
         }}
       >
         {notice && (
-          <InlineNotice variant="error" role="alert">
-            <AlertTriangle />
-            <InlineNoticeBody>
-              <span className="font-medium">{notice.title}</span>
-              <InlineNoticeText>{notice.message}</InlineNoticeText>
-            </InlineNoticeBody>
-            <div className="ml-auto flex items-center gap-1">
-              {notice.onRetry && (
-                <Button variant="outline" size="xs" onClick={notice.onRetry}>
-                  Try again
+          <InlineNotice
+            variant="error"
+            role="alert"
+            action={
+              <>
+                {notice.onRetry && (
+                  <Button variant="outline" size="xs" onClick={notice.onRetry}>
+                    Try again
+                  </Button>
+                )}
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label="Dismiss"
+                  onClick={onDismissNotice}
+                >
+                  <XIcon />
                 </Button>
-              )}
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                aria-label="Dismiss"
-                onClick={onDismissNotice}
-              >
-                <XIcon />
-              </Button>
-            </div>
+              </>
+            }
+          >
+            <AlertTriangle />
+            <span className="font-medium">{notice.title}</span>
+            <InlineNoticeText>{notice.message}</InlineNoticeText>
           </InlineNotice>
         )}
 
@@ -186,28 +185,32 @@ export function AgentSettingsView({
             maxHeight={260}
           />
           {instructionsDirty ? (
-            <InlineNotice role="status">
+            <InlineNotice
+              role="status"
+              action={
+                <>
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    onClick={onDiscardInstructions}
+                    disabled={isSavingInstructions}
+                  >
+                    Discard
+                  </Button>
+                  <Button
+                    size="xs"
+                    onClick={onSaveInstructions}
+                    disabled={isSavingInstructions}
+                  >
+                    <span>{isSavingInstructions ? "Saving…" : "Save"}</span>
+                  </Button>
+                </>
+              }
+            >
               <AlertTriangle />
               <span className="font-medium">
                 Unsaved changes to instructions
               </span>
-              <div className="ml-auto flex items-center gap-1">
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  onClick={onDiscardInstructions}
-                  disabled={isSavingInstructions}
-                >
-                  Discard
-                </Button>
-                <Button
-                  size="xs"
-                  onClick={onSaveInstructions}
-                  disabled={isSavingInstructions}
-                >
-                  <span>{isSavingInstructions ? "Saving…" : "Save"}</span>
-                </Button>
-              </div>
             </InlineNotice>
           ) : instructionsJustSaved ? (
             <p className="flex items-center gap-1.5 text-xs text-muted-foreground">

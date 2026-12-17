@@ -162,7 +162,6 @@ import {
   createDirectLLMModel,
   createLLMModel,
   createLLMModelForAgent,
-  OLLAMA_THINK_EXPLICIT_HEADER,
 } from "./llm-client";
 
 describe("buildProxyBaseUrl", () => {
@@ -872,12 +871,8 @@ describe("createDirectLLMModel", () => {
   // asserting on the provider-options bag alone passed while the wire was wrong.
   describe("ollama-native think reconciliation", () => {
     // Boundary test: drive the REAL ollama-ai-provider-v2 and assert on the body
-    // it actually builds. The previous version of these tests hand-wrote the
-    // request body, so it could not see that the package strips unknown keys
-    // from `providerOptions.ollama.options` — the explicit-thinking marker used
-    // to ride there, never survived the parse, and `think` was dropped on every
-    // setting. The marker is a header now precisely because headers bypass that
-    // Zod parse; a hand-written body would once again prove nothing.
+    // it actually builds; a hand-written body could not see what the package
+    // emits or strips.
     const wireBodyFor = async (
       configured: ConfiguredParameters | null,
     ): Promise<Record<string, unknown>> => {
@@ -907,7 +902,6 @@ describe("createDirectLLMModel", () => {
         prompt: "hi",
         maxRetries: 0,
         ...(turn ? { providerOptions: turn.providerOptions } : {}),
-        ...(turn?.headers ? { headers: turn.headers } : {}),
       }).catch(() => {});
 
       if (!sent) {
@@ -924,45 +918,10 @@ describe("createDirectLLMModel", () => {
       expect(body).not.toHaveProperty("think");
     });
 
-    it("sends think:false when an admin explicitly turned thinking off", async () => {
+    it("omits think even when the model has a default reasoning effort", async () => {
+      // The proxy the request goes through writes the default as `think`.
       const body = await wireBodyFor({ reasoning_effort: "none" });
-      expect(body.think).toBe(false);
-    });
-
-    it("sends think:true when an admin explicitly turned thinking on", async () => {
-      const body = await wireBodyFor({ reasoning_effort: "medium" });
-      expect(body.think).toBe(true);
-    });
-
-    it("never leaks the internal marker header upstream", async () => {
-      let sentHeaders: Record<string, string> | undefined;
-      const mockFetch = vi.fn(
-        async (_input: unknown, init: RequestInit | undefined) => {
-          sentHeaders = init?.headers as Record<string, string>;
-          return new Response("upstream stub", { status: 500 });
-        },
-      );
-      vi.stubGlobal("fetch", mockFetch);
-
-      const turn = buildOllamaNativeProviderOptions({
-        configured: { reasoning_effort: "none" },
-      });
-      const model = createDirectLLMModel({
-        provider: "ollama-native",
-        apiKey: undefined,
-        modelName: "qwen3:4b",
-        baseUrl: "http://localhost:11434",
-      });
-      await generateText({
-        model,
-        prompt: "hi",
-        maxRetries: 0,
-        providerOptions: turn?.providerOptions,
-        headers: turn?.headers,
-      }).catch(() => {});
-
-      const keys = Object.keys(sentHeaders ?? {}).map((k) => k.toLowerCase());
-      expect(keys).not.toContain(OLLAMA_THINK_EXPLICIT_HEADER);
+      expect(body).not.toHaveProperty("think");
     });
 
     it("keeps the configured sampling options on the wire", async () => {

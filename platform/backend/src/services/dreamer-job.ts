@@ -8,10 +8,8 @@ import {
   lanesReconcile,
   recordEntries,
 } from "@archestra/dreamer-rs";
-import { createDirectLLMModel } from "@/clients/llm-client";
 import { embedBatchRaw } from "@/knowledge-base/embedder";
 import { EmbeddingModelNotConfigured } from "@/knowledge-base/errors";
-import { resolveApiKeyFromChatApiKey } from "@/knowledge-base/kb-llm-client";
 import logger from "@/logging";
 import CodingSessionModel from "@/models/coding-session";
 import {
@@ -34,7 +32,12 @@ import {
   runCuratorStage,
 } from "@/services/dreamer-curator";
 import type { CuratorChatParams } from "@/services/dreamer-curator-agent";
-import { type DreamerPrompt, dreamerChatTurn } from "@/services/dreamer-llm";
+import {
+  type DreamerModel,
+  type DreamerPrompt,
+  dreamerChatTurn,
+  dreamerModel,
+} from "@/services/dreamer-llm";
 import {
   advanceMinerBatch,
   deleteOrphanMinerBatches,
@@ -66,10 +69,6 @@ import type {
   DreamerPromptHash,
   DreamerRunStage,
 } from "@/types/dreamer";
-import {
-  defaultMaxOutputTokens,
-  resolveModelOutputBudget,
-} from "@/utils/llm-resolution";
 
 /**
  * The dreamer job: one run over each person's newest uploaded sessions (all,
@@ -1243,40 +1242,19 @@ async function resolveChat(
 ): Promise<CuratorChatParams> {
   const chosen = await resolveDreamerModel(organizationId, step);
   if (!chosen) throw new DreamerRunError(NO_MODEL);
-  const { keyId, model } = chosen;
-  const resolved = await resolveApiKeyFromChatApiKey(keyId);
-  if (!resolved) throw new DreamerRunError(NO_MODEL);
-  let llm: ReturnType<typeof createDirectLLMModel>;
+  let model: DreamerModel | null;
   try {
-    llm = createDirectLLMModel({
-      provider: resolved.provider,
-      apiKey: resolved.apiKey ?? undefined,
-      modelName: model.modelId,
-      baseUrl: resolved.baseUrl,
-      chatApiKeyId: keyId,
-      vertexAiSettings: resolved.vertexAiSettings,
+    model = await dreamerModel({
+      keyId: chosen.keyId,
+      modelName: chosen.model.modelId,
     });
   } catch (error) {
     throw new DreamerRunError(
       error instanceof Error ? error.message : NO_MODEL,
     );
   }
-  const maxOutputTokens = defaultMaxOutputTokens(
-    resolved.provider,
-    await resolveModelOutputBudget({
-      provider: resolved.provider,
-      modelName: model.modelId,
-      chatApiKeyId: keyId,
-    }),
-  );
-  return {
-    source: "dreamer:run",
-    provider: resolved.provider,
-    model: llm,
-    modelName: model.modelId,
-    baseUrl: resolved.baseUrl,
-    maxOutputTokens,
-  };
+  if (!model) throw new DreamerRunError(NO_MODEL);
+  return { ...model, source: "dreamer:run" };
 }
 
 /**

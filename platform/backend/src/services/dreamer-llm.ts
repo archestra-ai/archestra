@@ -1,39 +1,121 @@
+import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
+import { createOpenAI } from "@ai-sdk/openai";
 import type { SupportedProvider } from "@archestra/shared";
 import {
   APICallError,
   generateText,
   type ModelMessage,
+  streamText,
   type ToolChoice,
   type ToolSet,
 } from "ai";
 import { z } from "zod";
 import { isAnthropicNativeEndpoint } from "@/clients/anthropic-endpoint";
-import type { LLMModel } from "@/clients/llm-client";
+import { createDirectLLMModel, type LLMModel } from "@/clients/llm-client";
+import config from "@/config";
 import {
   calculateKbCost,
   getProviderChatInteractionType,
 } from "@/knowledge-base/kb-interaction";
+import { resolveApiKeyFromChatApiKey } from "@/knowledge-base/kb-llm-client";
 import logger from "@/logging";
-import { InteractionModel } from "@/models";
+import { InteractionModel, LlmProviderApiKeyModel } from "@/models";
 import { metrics } from "@/observability";
 import { startActiveLlmSpan } from "@/observability/tracing/llm";
 import { applyPromptCacheBreakpoints } from "@/routes/chat/normalization/apply-prompt-cache";
+import { getSecretValueForLlmProviderApiKey } from "@/secrets-manager";
+import {
+  decodeOpenAiCodexCredential,
+  type OpenAiCodexCredential,
+} from "@/services/openai-codex-credentials";
+import { createOpenAiCodexFetch } from "@/services/openai-codex-token";
 import type { InteractionRequest, InteractionResponse } from "@/types";
+import {
+  defaultMaxOutputTokens,
+  resolveModelOutputBudget,
+} from "@/utils/llm-resolution";
 import { uuidv7 } from "@/utils/uuid";
 
 type DreamerSource = "dreamer:miner" | "dreamer:run";
 
-export interface DreamerModelParams {
-  source: DreamerSource;
+/** The model of a dreamer step (Miner, Grouper, Curator) and how it is reached. */
+export interface DreamerModel {
   provider: SupportedProvider;
   model: LLMModel;
   modelName: string;
-  /** The key's base URL: an Anthropic-compatible gateway takes no cache markers. */
-  baseUrl: string | null;
+  route: DreamerRoute;
+}
+
+/**
+ * - `direct`: the key's provider, at the key's base URL (an
+ *   Anthropic-compatible gateway takes no cache markers).
+ * - `chatgpt`: a ChatGPT subscription's Codex backend, as the LLM proxy calls
+ *   it. It takes only streamed calls with `store: false`, refuses
+ *   `max_output_tokens`, and takes no cache markers; the calls of one step
+ *   share `session` as their prompt cache key.
+ */
+export type DreamerRoute =
+  | {
+      kind: "direct";
+      baseUrl: string | null;
+      maxOutputTokens: number | undefined;
+    }
+  | { kind: "chatgpt"; session: string };
+
+export interface DreamerModelParams extends DreamerModel {
+  source: DreamerSource;
   system: string;
-  maxOutputTokens: number | undefined;
   abortSignal: AbortSignal;
+}
+
+/**
+ * The model of an LLM key, for the dreamer's own calls. A ChatGPT
+ * subscription key calls the Codex backend, as the LLM proxy does; any other
+ * key calls its provider. Null when the key is gone. Throws when the key
+ * cannot make calls from here (`createDirectLLMModel`).
+ */
+export async function dreamerModel(params: {
+  keyId: string;
+  modelName: string;
+}): Promise<DreamerModel | null> {
+  const { keyId, modelName } = params;
+  const credential = await chatgptCredential(keyId);
+  if (credential) {
+    const session = randomUUID();
+    return {
+      provider: "openai",
+      model: chatgptModel({ credential, keyId, modelName, session }),
+      modelName,
+      route: { kind: "chatgpt", session },
+    };
+  }
+  const resolved = await resolveApiKeyFromChatApiKey(keyId);
+  if (!resolved) return null;
+  return {
+    provider: resolved.provider,
+    model: createDirectLLMModel({
+      provider: resolved.provider,
+      apiKey: resolved.apiKey ?? undefined,
+      modelName,
+      baseUrl: resolved.baseUrl,
+      chatApiKeyId: keyId,
+      vertexAiSettings: resolved.vertexAiSettings,
+    }),
+    modelName,
+    route: {
+      kind: "direct",
+      baseUrl: resolved.baseUrl,
+      maxOutputTokens: defaultMaxOutputTokens(
+        resolved.provider,
+        await resolveModelOutputBudget({
+          provider: resolved.provider,
+          modelName,
+          chatApiKeyId: keyId,
+        }),
+      ),
+    },
+  };
 }
 
 export interface DreamerTurnInput {
@@ -221,7 +303,13 @@ export async function storeDreamerAttempt(
   }
 }
 
-type ProviderResult = Awaited<ReturnType<typeof generateText<ToolSet>>>;
+type GenerateResult = Awaited<ReturnType<typeof generateText<ToolSet>>>;
+
+/** What a turn reads of the provider's answer, streamed or not. */
+type ProviderResult = Pick<
+  GenerateResult,
+  "text" | "toolCalls" | "finishReason" | "usage" | "providerMetadata"
+> & { response: Pick<GenerateResult["response"], "messages"> };
 
 type DreamerFinishReason = "stop" | "tool_calls" | "length" | "content_filter";
 
@@ -249,15 +337,7 @@ async function callProvider(
     suppressContent: true,
     callback: async (): Promise<AttemptOutcome> => {
       try {
-        const result = await generateText({
-          model: params.model,
-          messages: withPromptCache(params),
-          tools: params.tools,
-          toolChoice: params.toolChoice,
-          maxOutputTokens: params.maxOutputTokens,
-          abortSignal: params.abortSignal,
-          maxRetries: 0,
-        });
+        const result = await providerTurn(params);
         const { inputTokens, outputTokens } = usageOf(result);
         // Cached input has prices of its own: the buckets go apart.
         const cache = cacheUsageOf(result);
@@ -295,6 +375,120 @@ async function callProvider(
   });
 }
 
+async function providerTurn(
+  params: DreamerModelParams & DreamerTurnInput,
+): Promise<ProviderResult> {
+  const { route } = params;
+  switch (route.kind) {
+    case "direct":
+      return generateText({
+        model: params.model,
+        messages: withPromptCache(params, route.baseUrl),
+        tools: params.tools,
+        toolChoice: params.toolChoice,
+        maxOutputTokens: route.maxOutputTokens,
+        abortSignal: params.abortSignal,
+        maxRetries: 0,
+      });
+    case "chatgpt":
+      return chatgptTurn(params, route.session);
+  }
+}
+
+/**
+ * One turn on the Codex backend: streamed, `store: false`, with the system
+ * prompt as a developer message, as Codex sends it, and no cache markers (its
+ * cache is keyed by `promptCacheKey`). Nothing is stored, so reasoning comes
+ * back encrypted and goes out again with the turn's messages.
+ */
+async function chatgptTurn(
+  params: DreamerModelParams & DreamerTurnInput,
+  session: string,
+): Promise<ProviderResult> {
+  // The stream reports its error here; the result's promises reject with a
+  // generic one that would hide the status code the retry reads.
+  let failure: unknown;
+  const result = streamText({
+    model: params.model,
+    messages: [{ role: "system", content: params.system }, ...params.messages],
+    tools: params.tools,
+    toolChoice: params.toolChoice,
+    abortSignal: params.abortSignal,
+    maxRetries: 0,
+    providerOptions: {
+      openai: {
+        store: false,
+        systemMessageMode: "developer",
+        include: ["reasoning.encrypted_content"],
+        promptCacheKey: session,
+      },
+    },
+    onError: ({ error }) => {
+      failure = error;
+    },
+  });
+  let answer: ProviderResult;
+  try {
+    const [text, toolCalls, finishReason, usage, providerMetadata, response] =
+      await Promise.all([
+        result.text,
+        result.toolCalls,
+        result.finishReason,
+        result.usage,
+        result.providerMetadata,
+        result.response,
+      ]);
+    answer = {
+      text,
+      toolCalls,
+      finishReason,
+      usage,
+      providerMetadata,
+      response: { messages: response.messages },
+    };
+  } catch (error) {
+    throw failure ?? error;
+  }
+  if (failure !== undefined) throw failure;
+  return answer;
+}
+
+/**
+ * The ChatGPT subscription an LLM key holds, else null.
+ * `resolveApiKeyFromChatApiKey` gives no key for one: its callers send the key
+ * to the provider as it is.
+ */
+async function chatgptCredential(
+  keyId: string,
+): Promise<OpenAiCodexCredential | null> {
+  const key = await LlmProviderApiKeyModel.findById(keyId);
+  if (key?.provider !== "openai" || !key.secretId) return null;
+  const value = await getSecretValueForLlmProviderApiKey(key.secretId);
+  return decodeOpenAiCodexCredential(value);
+}
+
+/**
+ * A model on the Codex backend of a ChatGPT subscription, with the fetch the
+ * LLM proxy uses: it swaps in a fresh access token and the ChatGPT headers.
+ */
+function chatgptModel(params: {
+  credential: OpenAiCodexCredential;
+  keyId: string;
+  modelName: string;
+  session: string;
+}): LLMModel {
+  return createOpenAI({
+    // The fetch sends the access token; the client still needs a key.
+    apiKey: "chatgpt-oauth",
+    baseURL: config.llm.openai.codex.apiBaseUrl,
+    fetch: createOpenAiCodexFetch({
+      credential: params.credential,
+      providerApiKeyId: params.keyId,
+      sessionId: params.session,
+    }),
+  }).responses(params.modelName);
+}
+
 /**
  * The turn's messages behind the system prompt; with `promptCache`, with
  * cache breakpoints where the provider needs explicit ones (Anthropic,
@@ -303,11 +497,9 @@ async function callProvider(
  * markers, so they never pile up past the provider's cap.
  */
 function withPromptCache(
-  params: Pick<
-    DreamerModelParams,
-    "provider" | "modelName" | "baseUrl" | "system"
-  > &
+  params: Pick<DreamerModelParams, "provider" | "modelName" | "system"> &
     DreamerTurnInput,
+  baseUrl: string | null,
 ): ModelMessage[] {
   const system: ModelMessage = { role: "system", content: params.system };
   const marked = (messages: ModelMessage[]) =>
@@ -318,7 +510,7 @@ function withPromptCache(
       anthropicNativeEndpoint: isAnthropicNativeEndpoint({
         provider: params.provider,
         model: params.modelName,
-        baseUrl: params.baseUrl,
+        baseUrl,
       }),
       oneHourTtl: false,
     });

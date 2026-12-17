@@ -1316,7 +1316,18 @@ export function InternalMCPCatalog() {
             // The shell stays: a refused or failed request must not take the
             // search box and filters with it, or nobody could undo it.
             isPageError ? (
-              <InlineNotice variant="error">
+              <InlineNotice
+                variant="error"
+                action={
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void refetchPage()}
+                  >
+                    Try again
+                  </Button>
+                }
+              >
                 <AlertTriangle />
                 <span className="font-medium">
                   MCP servers could not be loaded
@@ -1324,14 +1335,6 @@ export function InternalMCPCatalog() {
                 <InlineNoticeText>
                   Change the filters or try again.
                 </InlineNoticeText>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="ml-auto"
-                  onClick={() => void refetchPage()}
-                >
-                  Try again
-                </Button>
               </InlineNotice>
             ) : null
           ) : selectedFacet ? (

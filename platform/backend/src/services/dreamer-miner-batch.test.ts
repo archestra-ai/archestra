@@ -18,11 +18,13 @@ import {
   signedInDevice,
 } from "@/routes/session-upload/session-upload.test-helpers";
 import { secretManager } from "@/secrets-manager";
+import { encodeOpenAiCodexCredential } from "@/services/openai-codex-credentials";
 import { TaskInterruptedByShutdownError } from "@/task-queue/task-interrupted-error";
 import { TaskQueueService } from "@/task-queue/task-queue";
 import { TaskReschedule } from "@/task-queue/task-reschedule";
 import { describe, expect, test } from "@/test";
 import { useMswServer } from "@/test/msw";
+import { codexStreamResponse } from "@/test/openai-codex-backend";
 import { enqueueDreamerRun } from "./dreamer";
 import { handleDreamerRun } from "./dreamer-job";
 import {
@@ -35,6 +37,7 @@ import { getDreamerSettings } from "./dreamer-settings";
 const BASE_URL = "https://openrouter.test/api/v1";
 const MINER_MODEL = "acme/miner-model";
 const RUN_MODEL = "acme/run-model";
+const CODEX_MODEL = "gpt-5";
 const PRICE = { prompt: 0.000001, completion: 0.000002 };
 const USAGE = { prompt_tokens: 100, completion_tokens: 20 };
 /** The cost a batch reports per request, when its results give none. */
@@ -406,7 +409,7 @@ type Fixtures = {
   makeLlmProviderApiKey: (
     organizationId: string,
     secretId: string | null,
-    overrides: { provider: "openrouter"; baseUrl: string },
+    overrides: { provider: "openrouter" | "openai"; baseUrl: string },
   ) => Promise<{ id: string }>;
 };
 
@@ -964,6 +967,82 @@ describe("the Miner in batches", () => {
     expect(
       openRouter.chat.filter((model) => model === MINER_MODEL),
     ).toHaveLength(3);
+    expect(await minerRows()).toHaveLength(3);
+    expect(await recordedSessions()).toEqual(SESSIONS);
+    expect(await runRow(runId)).toMatchObject({
+      status: "done",
+      sessionsSucceeded: 3,
+    });
+  });
+  test("a Miner on a ChatGPT subscription sends no batch: it calls the Codex backend directly", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const world = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    const subscription = await makeSecret({
+      secret: {
+        apiKey: encodeOpenAiCodexCredential({
+          refreshToken: "refresh-token",
+          accessToken: "access-token",
+          accessTokenExpiresAtMs: Date.now() + 3_600_000,
+          accountId: "account-1",
+        }),
+      },
+    });
+    const key = await makeLlmProviderApiKey(
+      world.organization.id,
+      subscription.id,
+      { provider: "openai", baseUrl: "https://api.openai.test/v1" },
+    );
+    const model = await ModelModel.create({
+      provider: "openai",
+      modelId: CODEX_MODEL,
+      externalId: `openai/${CODEX_MODEL}`,
+      inputModalities: ["text"],
+      outputModalities: ["text"],
+      outputLength: 4096,
+    });
+    await LlmProviderApiKeyModelLinkModel.linkModelsToApiKey(key.id, [
+      model.id,
+    ]);
+    await DreamerSettingsModel.put({
+      organizationId: world.organization.id,
+      minerLlmApiKeyId: key.id,
+      minerModelId: model.id,
+      runLlmApiKeyId: null,
+      runModelId: null,
+      grouperModelId: null,
+      minerBatch: true,
+      thresholds: (await getDreamerSettings(world.organization.id))
+        .defaultThresholds,
+    });
+    const openRouter = fakeOpenRouter({});
+    let codexCalls = 0;
+    server.use(
+      http.post(`${config.llm.openai.codex.apiBaseUrl}/responses`, () => {
+        codexCalls++;
+        return codexStreamResponse({
+          model: CODEX_MODEL,
+          output: [{ type: "message", id: "msg_1", text: MINED }],
+        });
+      }),
+    );
+    const runId = await world.createRun();
+
+    await step(runId);
+
+    expect(openRouter.posts).toBe(0);
+    expect(openRouter.chat.filter((name) => name === MINER_MODEL)).toHaveLength(
+      0,
+    );
+    expect(codexCalls).toBe(3);
     expect(await minerRows()).toHaveLength(3);
     expect(await recordedSessions()).toEqual(SESSIONS);
     expect(await runRow(runId)).toMatchObject({

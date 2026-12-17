@@ -1655,7 +1655,7 @@ export function LlmProviderApiKeyForm({
                       </p>
                     </div>
                   ) : (
-                    <InlineNotice className="flex-col items-start gap-y-2">
+                    <InlineNotice>
                       <span className="font-medium">
                         Not enabled on this server
                       </span>

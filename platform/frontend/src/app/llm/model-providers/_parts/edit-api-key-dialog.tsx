@@ -21,11 +21,7 @@ import {
 import { ResourceAccessSection } from "@/components/resource-access-section";
 import { StandardFormDialog } from "@/components/standard-dialog";
 import { Button } from "@/components/ui/button";
-import {
-  InlineNotice,
-  InlineNoticeBody,
-  InlineNoticeText,
-} from "@/components/ui/inline-notice";
+import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { DialogCancelButton } from "@/components/unsaved-changes-guard";
 import { useFeature } from "@/lib/config/config.query";
 import { useModelProviderCatalog } from "@/lib/integration-overrides";
@@ -262,15 +258,13 @@ export function EditApiKeyDialog({
             <>
               <InlineNotice variant="neutral">
                 <Info />
-                <InlineNoticeBody>
-                  <span className="font-medium">
-                    Configured through environment variables
-                  </span>
-                  <InlineNoticeText>
-                    Change this key's credentials in the deployment's
-                    environment. Here you choose who can reach it.
-                  </InlineNoticeText>
-                </InlineNoticeBody>
+                <span className="font-medium">
+                  Configured through environment variables
+                </span>
+                <InlineNoticeText>
+                  Change this key's credentials in the deployment's environment.
+                  Here you choose who can reach it.
+                </InlineNoticeText>
               </InlineNotice>
               {accessSection}
             </>

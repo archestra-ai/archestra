@@ -743,8 +743,11 @@ function chatParams() {
       baseUrl: BASE_URL,
     }),
     modelName: MODEL,
-    baseUrl: BASE_URL,
-    maxOutputTokens: undefined,
+    route: {
+      kind: "direct" as const,
+      baseUrl: BASE_URL,
+      maxOutputTokens: undefined,
+    },
   };
 }
 

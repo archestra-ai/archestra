@@ -24,7 +24,7 @@ const NOTHING_TO_DO = {
 async function replayMigrationData() {
   const statements = fs
     .readFileSync(
-      path.join(__dirname, "../database/migrations/0696_wonderful_selene.sql"),
+      path.join(__dirname, "../database/migrations/0700_wonderful_selene.sql"),
       "utf-8",
     )
     .split("--> statement-breakpoint")

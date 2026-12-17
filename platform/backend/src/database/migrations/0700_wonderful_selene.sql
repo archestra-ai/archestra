@@ -1,0 +1,152 @@
+-- drizzle-migration-linter: allow-breaking
+-- drizzle-migration-linter: reason=The tombstone foreign keys are on dreamer_tombstones, which this migration creates empty; the dreamer_settings foreign keys are on grouper_model_id and github_app_config_id, which it adds as nullable with no default, so every existing row holds null. The dreamer_miner_batches foreign keys are on that table, which this migration creates empty. No constraint has existing rows to validate. ON DELETE CASCADE is intended: deleting an organization or a person removes their tombstones, and deleting an organization or an LLM API key removes the Miner batches only it could delete. The data steps delete dreamer_records of tombstoned pieces (privacy-skipped or owner-deleted), whose insight and lesson links cascade by design; every other column is additive and nullable or has a constant default.
+CREATE TABLE "dreamer_miner_batches" (
+	"batch_id" text PRIMARY KEY NOT NULL,
+	"organization_id" text NOT NULL,
+	"run_id" uuid,
+	"llm_api_key_id" uuid NOT NULL,
+	"created_at" timestamp DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE "dreamer_tombstones" (
+	"organization_id" text NOT NULL,
+	"user_id" text NOT NULL,
+	"piece_key" text NOT NULL,
+	"reason" text NOT NULL,
+	"created_at" timestamp DEFAULT now() NOT NULL,
+	CONSTRAINT "dreamer_tombstones_organization_id_user_id_piece_key_pk" PRIMARY KEY("organization_id","user_id","piece_key")
+);
+--> statement-breakpoint
+ALTER TABLE "dreamer_labels" ADD COLUMN "scope" text;--> statement-breakpoint
+ALTER TABLE "dreamer_labels" ADD COLUMN "canonical_repo" text;--> statement-breakpoint
+ALTER TABLE "dreamer_labels" ADD COLUMN "piece_keys" jsonb;--> statement-breakpoint
+ALTER TABLE "dreamer_proposals" ADD COLUMN "citations" jsonb;--> statement-breakpoint
+ALTER TABLE "dreamer_proposals" ADD COLUMN "fingerprint" text;--> statement-breakpoint
+ALTER TABLE "dreamer_proposals" ADD COLUMN "intent_key" text;--> statement-breakpoint
+ALTER TABLE "dreamer_records" ADD COLUMN "friction" integer;--> statement-breakpoint
+ALTER TABLE "dreamer_records" ADD COLUMN "entry_id_floor" jsonb;--> statement-breakpoint
+ALTER TABLE "dreamer_runs" ADD COLUMN "claim_token" text;--> statement-breakpoint
+ALTER TABLE "dreamer_runs" ADD COLUMN "sessions_succeeded" integer;--> statement-breakpoint
+ALTER TABLE "dreamer_runs" ADD COLUMN "sessions_skipped" integer;--> statement-breakpoint
+ALTER TABLE "dreamer_runs" ADD COLUMN "sessions_failed" integer;--> statement-breakpoint
+ALTER TABLE "dreamer_runs" ADD COLUMN "stage_tokens" jsonb;--> statement-breakpoint
+ALTER TABLE "dreamer_settings" ADD COLUMN "grouper_model_id" uuid;--> statement-breakpoint
+ALTER TABLE "dreamer_settings" ADD COLUMN "github_app_config_id" uuid;--> statement-breakpoint
+ALTER TABLE "dreamer_settings" ADD COLUMN "repo_allowlist" text[];--> statement-breakpoint
+ALTER TABLE "dreamer_settings" ADD COLUMN "miner_batch" boolean DEFAULT false NOT NULL;--> statement-breakpoint
+ALTER TABLE "dreamer_miner_batches" ADD CONSTRAINT "dreamer_miner_batches_organization_id_organization_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "dreamer_miner_batches" ADD CONSTRAINT "dreamer_miner_batches_run_id_dreamer_runs_id_fk" FOREIGN KEY ("run_id") REFERENCES "public"."dreamer_runs"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "dreamer_miner_batches" ADD CONSTRAINT "dreamer_miner_batches_llm_api_key_id_chat_api_keys_id_fk" FOREIGN KEY ("llm_api_key_id") REFERENCES "public"."chat_api_keys"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "dreamer_tombstones" ADD CONSTRAINT "dreamer_tombstones_organization_id_organization_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "dreamer_tombstones" ADD CONSTRAINT "dreamer_tombstones_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+CREATE INDEX "dreamer_miner_batches_org_idx" ON "dreamer_miner_batches" USING btree ("organization_id");--> statement-breakpoint
+ALTER TABLE "dreamer_settings" ADD CONSTRAINT "dreamer_settings_grouper_model_id_models_id_fk" FOREIGN KEY ("grouper_model_id") REFERENCES "public"."models"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "dreamer_settings" ADD CONSTRAINT "dreamer_settings_github_app_config_id_credential_definitions_id_fk" FOREIGN KEY ("github_app_config_id") REFERENCES "public"."credential_definitions"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+-- A deleted record tombstones its piece, so evidence an owner removed (also
+-- through a v1 worker) never comes back; a re-mine replacing the record opts
+-- out with SET LOCAL dreamer.supersede = 'on'. A delete cascading from the
+-- person or the organization leaves nothing to tombstone.
+CREATE FUNCTION "dreamer_records_tombstone"() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF current_setting('dreamer.supersede', true) IS DISTINCT FROM 'on' THEN
+    INSERT INTO "dreamer_tombstones" ("organization_id", "user_id", "piece_key", "reason")
+    SELECT OLD."organization_id", OLD."user_id", OLD."session_id", 'deleted'
+    WHERE EXISTS (SELECT 1 FROM "user" u WHERE u."id" = OLD."user_id")
+      AND EXISTS (SELECT 1 FROM "organization" o WHERE o."id" = OLD."organization_id")
+    ON CONFLICT DO NOTHING;
+  END IF;
+  RETURN NULL;
+END;
+$$;--> statement-breakpoint
+CREATE TRIGGER "dreamer_records_tombstone" AFTER DELETE ON "dreamer_records" FOR EACH ROW EXECUTE FUNCTION "dreamer_records_tombstone"();--> statement-breakpoint
+-- Evidence reconcile, the same steps as reconcileDreamerEvidence
+-- (models/dreamer-evidence.ts). 1: a piece the miner state has a record for
+-- but dreamer_records has not was deleted by its owner.
+INSERT INTO "dreamer_tombstones" ("organization_id", "user_id", "piece_key", "reason")
+SELECT DISTINCT cs."organization_id", cs."user_id", piece.key, 'deleted'
+FROM "coding_sessions" cs
+CROSS JOIN LATERAL jsonb_each(
+  CASE WHEN jsonb_typeof(cs."miner_state" -> 'pieces') = 'object'
+    THEN cs."miner_state" -> 'pieces' ELSE '{}'::jsonb END
+) AS piece
+WHERE jsonb_typeof(piece.value -> 'record') = 'object'
+  AND NOT EXISTS (
+    SELECT 1 FROM "dreamer_records" r
+    WHERE r."organization_id" = cs."organization_id"
+      AND r."user_id" = cs."user_id"
+      AND r."session_id" = piece.key
+  )
+ON CONFLICT DO NOTHING;--> statement-breakpoint
+-- 2: a piece the Miner skipped as private.
+INSERT INTO "dreamer_tombstones" ("organization_id", "user_id", "piece_key", "reason")
+SELECT DISTINCT cs."organization_id", cs."user_id", piece.key, 'skipped'
+FROM "coding_sessions" cs
+CROSS JOIN LATERAL jsonb_each(
+  CASE WHEN jsonb_typeof(cs."miner_state" -> 'pieces') = 'object'
+    THEN cs."miner_state" -> 'pieces' ELSE '{}'::jsonb END
+) AS piece
+WHERE jsonb_typeof(piece.value -> 'skipped') = 'string'
+ON CONFLICT DO NOTHING;--> statement-breakpoint
+-- 3: no record of a tombstoned piece stays; its links cascade.
+DELETE FROM "dreamer_records" r
+USING "dreamer_tombstones" t
+WHERE t."organization_id" = r."organization_id"
+  AND t."user_id" = r."user_id"
+  AND t."piece_key" = r."session_id";--> statement-breakpoint
+-- 4: snapshot every proposal's citations from its lessons' entries and
+-- insights; [] when no record is left. The repo expression is
+-- canonicalRepoSql (services/dreamer-canonical-repo.ts) as of this migration.
+UPDATE "dreamer_proposals" p
+SET "citations" = coalesce((
+  SELECT jsonb_agg(jsonb_build_object(
+    'pieceKey', r."session_id",
+    'userId', r."user_id",
+    'canonicalRepo', (
+      select case
+        when s.host <> ''
+          and cardinality(s.segs) >= 2
+          and not ('.' = any(s.segs) or '..' = any(s.segs))
+        then lower(s.host || '/' || array_to_string(s.segs, '/'))
+      end
+      from (
+        select m.parts[1] as host,
+          array_remove(string_to_array(regexp_replace(regexp_replace(
+            coalesce(m.parts[2], ''), '/+$', ''), '[.]git$', ''), '/'), '') as segs
+        from (
+          select case
+            when t.v ~ '[[:space:]]' then null
+            when t.v ~ '^[A-Za-z][A-Za-z0-9+.-]*://' then case
+              when t.v ~* '^file://' then null
+              else regexp_match(t.v, '^[A-Za-z][A-Za-z0-9+.-]*://(?:[^/]*@)?([^/:@]*)(?::[0-9]*)?(?:/(.*))?$')
+            end
+            else regexp_match(t.v, '^(?:[^/:]*@)?([^/:@]{2,}):(.*)$')
+          end as parts
+          from (select btrim(r."repo", ' ' || chr(9) || chr(10) || chr(13)) as v) t
+        ) m
+      ) s
+    ),
+    'day', r."day"::text,
+    'contentHash', null::text
+  ) ORDER BY r."user_id", r."session_id")
+  FROM "dreamer_records" r
+  WHERE r."id" IN (
+    SELECT le."record_id" FROM "dreamer_proposal_lessons" pl
+    JOIN "dreamer_lesson_entries" le ON le."lesson_id" = pl."lesson_id"
+    WHERE pl."proposal_id" = p."id"
+    UNION
+    SELECT ie."record_id" FROM "dreamer_proposal_lessons" pl
+    JOIN "dreamer_lesson_insights" li ON li."lesson_id" = pl."lesson_id"
+    JOIN "dreamer_insight_entries" ie ON ie."insight_id" = li."insight_id"
+    WHERE pl."proposal_id" = p."id"
+  )
+), '[]'::jsonb)
+WHERE p."citations" IS NULL;--> statement-breakpoint
+-- 5: an insight label keeps the pieces its insight cites.
+UPDATE "dreamer_labels" l
+SET "piece_keys" = coalesce((
+  SELECT jsonb_agg(DISTINCT r."session_id" ORDER BY r."session_id")
+  FROM "dreamer_insight_entries" ie
+  JOIN "dreamer_records" r ON r."id" = ie."record_id"
+  WHERE ie."insight_id" = l."target_id"
+), '[]'::jsonb)
+WHERE l."target_type" = 'insight' AND l."piece_keys" IS NULL;

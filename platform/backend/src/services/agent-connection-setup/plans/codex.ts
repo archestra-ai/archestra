@@ -362,31 +362,7 @@ function toolsSteps(
     },
     // A sign-in that Codex keeps for the gateway goes before the helper's
     // token, and Codex stops when it runs out: the helper is the only one.
-    // On Linux, with no keyring, `codex mcp logout` fails even when Codex
-    // holds no sign-in, and Codex keeps its sign-in in a file: there the
-    // step clears that file only, which works with or without a keyring.
-    ...(helper
-      ? [
-          {
-            id: "codex.mcp.own-sign-in",
-            part: "tools",
-            type: "command",
-            argv: [
-              "codex",
-              ...(ctx.platform === "linux"
-                ? ["-c", "mcp_oauth_credentials_store=file"]
-                : []),
-              "mcp",
-              "logout",
-              mcp.serverName,
-            ],
-            onFailure: {
-              warn: `Codex could not clear its own sign-in to "${mcp.serverName}". If Codex asks you to sign in, run codex mcp logout ${mcp.serverName}.`,
-            },
-            undo: {},
-          } satisfies ConnectStep,
-        ]
-      : []),
+    ...(helper ? ownSignInSteps(ctx, mcp) : []),
     {
       id: "codex.mcp.notice",
       part: "tools",
@@ -395,6 +371,54 @@ function toolsSteps(
       text: CODEX_HELPER_APPROVALS_NOTICE,
     },
   ];
+}
+
+/**
+ * Codex keeps its sign-in in the keyring, or in a file when there is none.
+ * `codex mcp logout` clears both, but fails on a Linux computer with no
+ * keyring even when Codex holds no sign-in: there the file store alone is
+ * cleared by a second step, and the first one's warning is all that shows.
+ */
+function ownSignInSteps(
+  ctx: SetupScriptContext,
+  mcp: SetupScriptMcpSection,
+): ConnectStep[] {
+  const name = mcp.serverName;
+  const steps: ConnectStep[] = [
+    {
+      id: "codex.mcp.own-sign-in",
+      part: "tools",
+      type: "command",
+      argv: ["codex", "mcp", "logout", name],
+      onFailure: {
+        warn:
+          ctx.platform === "linux"
+            ? `Codex found no keyring to clear a sign-in to "${name}" from. A sign-in it keeps in a file is cleared next.`
+            : `Codex could not clear its own sign-in to "${name}". If Codex asks you to sign in, run codex mcp logout ${name}.`,
+      },
+      undo: {},
+    },
+  ];
+  if (ctx.platform === "linux") {
+    steps.push({
+      id: "codex.mcp.own-sign-in.file",
+      part: "tools",
+      type: "command",
+      argv: [
+        "codex",
+        "-c",
+        "mcp_oauth_credentials_store=file",
+        "mcp",
+        "logout",
+        name,
+      ],
+      onFailure: {
+        warn: `Codex could not clear its own sign-in to "${name}". If Codex asks you to sign in, run codex -c mcp_oauth_credentials_store=file mcp logout ${name}.`,
+      },
+      undo: {},
+    });
+  }
+  return steps;
 }
 
 function proxySteps(proxy: SetupScriptProxySection): ConnectStep[] {

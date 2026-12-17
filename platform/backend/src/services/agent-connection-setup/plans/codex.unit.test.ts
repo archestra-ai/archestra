@@ -340,13 +340,21 @@ describe("buildCodexPlan", () => {
     expect(cleared.part).toBe("tools");
     expect(cleared.undo).toEqual({});
     expect(cleared.onFailure?.warn).toContain("codex mcp logout prod_gateway");
-    // On Linux a computer with no keyring keeps the sign-in in a file, and
-    // `codex mcp logout` there fails when it reaches for the keyring: the
-    // step clears the file only.
+    expect(ids).not.toContain("codex.mcp.own-sign-in.file");
+    // On Linux a desktop with a keyring keeps the sign-in there, and a
+    // computer with no keyring keeps it in a file, where `codex mcp logout`
+    // fails as it reaches for the keyring: a second step clears the file.
     const linux = plan(context({ platform: "linux" }), {
       appVersion: "0.177.1",
     });
-    expect(step(linux, "codex.mcp.own-sign-in", "command").argv).toEqual([
+    const linuxIds = linux.steps.map((s) => s.id);
+    expect(linuxIds.indexOf("codex.mcp.own-sign-in.file")).toBe(
+      linuxIds.indexOf("codex.mcp.own-sign-in") + 1,
+    );
+    const keyring = step(linux, "codex.mcp.own-sign-in", "command");
+    expect(keyring.argv).toEqual(["codex", "mcp", "logout", "prod_gateway"]);
+    expect(keyring.onFailure?.warn).toContain("cleared next");
+    expect(step(linux, "codex.mcp.own-sign-in.file", "command").argv).toEqual([
       "codex",
       "-c",
       "mcp_oauth_credentials_store=file",

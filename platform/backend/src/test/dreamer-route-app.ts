@@ -19,6 +19,7 @@ import type {
   DreamerRecordInput,
   DreamerRunStatus,
   DreamerScope,
+  DreamerSkipReason,
 } from "@/types/dreamer";
 import { authenticatedRouteApp, USER_HEADER } from "./authenticated-route-app";
 import { overrideConfig } from "./config";
@@ -62,6 +63,8 @@ export interface DreamerTestApp {
     insightIds: string[];
     changeKind?: DreamerLessonChangeKind;
     entries?: EntryRef[];
+    /** Why a `none` lesson got no change, and its category. */
+    whyNone?: { reason: string; category: DreamerSkipReason | null };
   }): Promise<string>;
   /**
    * A proposal as the job writes it. Without `citations` it is one from
@@ -192,6 +195,8 @@ export function useDreamerTestApp(): DreamerTestApp {
           text: "Check the runner image first",
           changeKind: params.changeKind ?? "rule",
           scope: params.scope,
+          whyNone: params.whyNone?.reason ?? null,
+          whyNoneCategory: params.whyNone?.category ?? null,
         })
         .returning({ id: schema.dreamerLessonsTable.id });
       if (params.insightIds.length > 0) {

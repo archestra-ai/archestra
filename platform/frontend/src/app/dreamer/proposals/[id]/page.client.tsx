@@ -4,7 +4,6 @@ import Link from "@/components/link";
 import { LoadingState } from "@/components/loading";
 import { PageLayout } from "@/components/page-layout";
 import { QueryLoadError } from "@/components/query-load-error";
-import { Badge } from "@/components/ui/badge";
 import { notFound, useSearchParams } from "@/lib/navigation";
 import { ChangeDiff } from "../../_parts/change-diff";
 import { DreamerCard, DreamerSection } from "../../_parts/dreamer-ui";
@@ -15,11 +14,7 @@ import {
   useDreamerProposals,
   useDreamerRuns,
 } from "../../_parts/dreamer.query";
-import {
-  CHANGE_KIND_LABELS,
-  proposalTitle,
-  SKIP_REASON_LABELS,
-} from "../../_parts/dreamer.utils";
+import { CHANGE_KIND_LABELS, proposalTitle } from "../../_parts/dreamer.utils";
 import { EntriesTable } from "../../_parts/entries-table";
 import { itemHeader } from "../../_parts/item-header";
 import { RatingCard } from "../../_parts/rating-card";
@@ -127,16 +122,6 @@ function LessonChain({
       <div className="flex flex-col gap-1">
         <span className="text-xs text-muted-foreground">Lesson</span>
         <p>{lesson.text}</p>
-        {lesson.whyNone ? (
-          <p className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-            {lesson.whyNoneCategory ? (
-              <Badge variant="secondary">
-                {SKIP_REASON_LABELS[lesson.whyNoneCategory]}
-              </Badge>
-            ) : null}
-            <span>{lesson.whyNone}</span>
-          </p>
-        ) : null}
       </div>
       <div className="flex flex-col gap-1">
         <span className="text-xs text-muted-foreground">

@@ -344,6 +344,102 @@ fn finishing_without_an_outcome_for_every_insight_is_refused() {
 }
 
 #[test]
+fn an_incomplete_finish_on_the_last_turn_is_taken_without_the_entries_that_cannot_stand() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("relay.sock");
+    let relay = serve(
+        UnixListener::bind(&socket).unwrap(),
+        vec![json!({
+            "content": "",
+            "toolCalls": [{"id": "call-1", "name": "finish_curation", "arguments": {"skipped": [
+                {"insight_id": "i-unknown", "category": "not_actionable", "detail": "no such insight"}
+            ]}}],
+            "usage": {"inputTokens": 20, "outputTokens": 5}
+        })],
+    );
+    let mut last = input(&socket, dir.path(), "abcdef0");
+    let object = last.as_object_mut().unwrap();
+    object.remove("repo_root");
+    object.insert("max_turns".into(), json!(1));
+
+    let output = run_agent(&last);
+    relay.join().unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let printed: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(printed["skipped"], json!([]));
+}
+
+/// The frames of a run whose summary fails as `failed_summary` answers each of its calls: one
+/// over-threshold turn, the failed summary, another over-threshold turn, then the finish.
+fn frames_after_a_failed_summary(failed_summary: Vec<Value>) -> Vec<String> {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("repo");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(root.join("README.md"), "run tests with make test-db\n").unwrap();
+    git(&root, &["init", "-q"]);
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "-q", "-m", "init"]);
+    let commit = git(&root, &["rev-parse", "HEAD"]);
+    let socket = dir.path().join("relay.sock");
+    let read = |id: &str| {
+        json!({
+            "content": "",
+            "toolCalls": [{"id": id, "name": "read_file", "arguments": {"path": "README.md"}}],
+            "usage": {"inputTokens": 300_000, "outputTokens": 5}
+        })
+    };
+    let mut replies = vec![read("call-1")];
+    replies.extend(failed_summary);
+    replies.extend([
+        read("call-2"),
+        json!({
+            "content": "",
+            "toolCalls": [{"id": "call-3", "name": "finish_curation", "arguments": {"skipped": [{"insight_id": "i-1", "category": "not_actionable", "detail": "vague"}]}}],
+            "usage": {"inputTokens": 300_000, "outputTokens": 5}
+        }),
+    ]);
+    let relay = serve(UnixListener::bind(&socket).unwrap(), replies);
+
+    let output = run_agent(&input(&socket, &root, &commit));
+    let requests = relay.join().unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    names(&requests, "purpose")
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn a_failed_compaction_holds_the_next_one_back_for_some_turns() {
+    // The summary and nitpicker's retry of it from a transcript: both fail. Still over the
+    // threshold on the next turn, but no summary is asked for.
+    let failed = json!({"error": "the model call failed"});
+    assert_eq!(
+        frames_after_a_failed_summary(vec![failed.clone(), failed]),
+        ["agent", "compaction", "compaction", "agent", "agent"]
+    );
+}
+
+#[test]
+fn a_summary_nitpicker_refuses_is_a_failed_one_too() {
+    // Answered, but never with a `<summary>`: nitpicker corrects it twice, then tries a
+    // transcript the same way.
+    let untagged = json!({"content": "no tag here", "toolCalls": [], "usage": {"inputTokens": 30, "outputTokens": 10}});
+    let frames = frames_after_a_failed_summary(vec![untagged; 6]);
+    assert_eq!(frames.iter().filter(|f| *f == "compaction").count(), 6);
+    assert_eq!(frames.last().map(String::as_str), Some("agent"));
+    assert_eq!(frames.len(), 9);
+}
+
+#[test]
 fn host_error_fails_the_run_without_stdout() {
     let dir = tempfile::tempdir().unwrap();
     let socket = dir.path().join("relay.sock");

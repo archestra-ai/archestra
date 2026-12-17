@@ -4,6 +4,7 @@ import { Lightbulb } from "lucide-react";
 import { LoadingState } from "@/components/loading";
 import { PageLayout } from "@/components/page-layout";
 import { QueryLoadError } from "@/components/query-load-error";
+import { Badge } from "@/components/ui/badge";
 import { DataTable } from "@/components/ui/data-table";
 import { notFound, useRouter, useSearchParams } from "@/lib/navigation";
 import { DreamerCard, DreamerSection } from "../../_parts/dreamer-ui";
@@ -12,7 +13,7 @@ import {
   useDreamerInsights,
   useDreamerRuns,
 } from "../../_parts/dreamer.query";
-import { entrySources } from "../../_parts/dreamer.utils";
+import { entrySources, SKIP_REASON_LABELS } from "../../_parts/dreamer.utils";
 import { EntriesTable } from "../../_parts/entries-table";
 import { itemHeader } from "../../_parts/item-header";
 import {
@@ -69,8 +70,18 @@ export function InsightPage({ id }: { id: string }) {
     >
       <div className="flex flex-col gap-6">
         <DreamerSection label="Insight">
-          <DreamerCard className="p-4">
+          <DreamerCard className="flex flex-col gap-2 p-4">
             <p>{data.what}</p>
+            {data.noChange ? (
+              <p className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+                {data.noChange.category ? (
+                  <Badge variant="secondary">
+                    {SKIP_REASON_LABELS[data.noChange.category]}
+                  </Badge>
+                ) : null}
+                <span>{data.noChange.reason}</span>
+              </p>
+            ) : null}
           </DreamerCard>
         </DreamerSection>
         <DreamerSection label="Rating">

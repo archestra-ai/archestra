@@ -135,6 +135,17 @@ export async function dreamerChatTurn(
   }
 }
 
+/**
+ * A model call's log row could not be written: the call happened (and may be
+ * billed) but is not accounted for, so it is never taken as the model failing.
+ */
+export class DreamerStoreFailed extends Error {
+  constructor(cause: unknown) {
+    super("The log row of a model call could not be written", { cause });
+    this.name = "DreamerStoreFailed";
+  }
+}
+
 /** The provider ended an answer with an error, or for a reason it did not say. */
 class DreamerModelStopped extends Error {
   constructor(readonly finishReason: string) {
@@ -200,7 +211,7 @@ export async function storeDreamerAttempt(
       await InteractionModel.record(row);
       return;
     } catch (error) {
-      if (write >= MAX_STORE_WRITES) throw error;
+      if (write >= MAX_STORE_WRITES) throw new DreamerStoreFailed(error);
       logger.warn(
         { attemptId, error: error instanceof Error ? error.message : error },
         "[dreamer] Retrying the write of a model call's log row",

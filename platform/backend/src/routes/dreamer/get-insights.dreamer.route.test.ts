@@ -183,6 +183,43 @@ describe("GET /api/dreamer/insights", () => {
     expect(proposalIds(await read(ctx.carol))).toEqual([team, personal].sort());
   });
 
+  test("an insight's page says why the last run that curated it proposed no change, until one proposes a change", async () => {
+    await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
+    const entries = [
+      { recordId: await ctx.recordId(ctx.alice, "s1"), entryId: "t0" },
+    ];
+    const first = await ctx.makeRun();
+    const insightId = await ctx.makeInsight({ runId: first, entries });
+    await ctx.makeLesson({
+      runId: first,
+      scope: "personal",
+      insightIds: [insightId],
+      changeKind: "none",
+      whyNone: { reason: "A recurring task", category: "no_matching_sink" },
+    });
+    const read = async () => {
+      const response = await get(
+        ctx.carol,
+        `/api/dreamer/insights/${insightId}`,
+      );
+      expect(response.statusCode, response.body).toBe(200);
+      return response.json();
+    };
+
+    expect((await read()).noChange).toEqual({
+      reason: "A recurring task",
+      category: "no_matching_sink",
+    });
+
+    await ctx.makeLesson({
+      runId: await ctx.makeRun(),
+      scope: "personal",
+      insightIds: [insightId],
+      changeKind: "rule",
+    });
+    expect((await read()).noChange).toBeNull();
+  });
+
   test("a run lists the insights it touched", async () => {
     await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
     const record = await ctx.recordId(ctx.alice, "s1");

@@ -15,7 +15,8 @@ use dreamer_core::sink::{
 use dreamer_core::{CanonicalRepo, sha256_hex};
 use dreamer_curator_agent::ipc::{
     self, BearerToken, ChatTurnReply, ChatTurnRequest, HostToolName, HostToolRequest,
-    ResolveTargetArgs, ResolveTargetResult, SubmitProposalArgs, SubmitProposalResult, WireUsage,
+    ResolveTargetArgs, ResolveTargetResult, SubmitProposalArgs, SubmitProposalResult, TurnPurpose,
+    WireUsage,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -425,7 +426,11 @@ impl<L: Llm> Relay<L> {
                     messages: request.messages,
                     tools: request.tools,
                     tool_choice: request.tool_choice,
-                    cache: PromptCache::Conversation,
+                    // A summary is never read back: only an agent turn is the next one's prefix.
+                    cache: match request.purpose {
+                        TurnPurpose::Agent => PromptCache::Conversation,
+                        TurnPurpose::Compaction => PromptCache::System,
+                    },
                 },
             )
             .await;

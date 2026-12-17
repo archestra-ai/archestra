@@ -115,7 +115,13 @@ pub async fn run(input: CuratorInput) -> Result<CuratorOutput, CuratorError> {
         input.token.clone(),
     ));
     let result = Arc::new(Mutex::new(None));
-    let tools = build_tools(checkout.as_ref(), &link, insight_ids, Arc::clone(&result));
+    let tools = build_tools(
+        checkout.as_ref(),
+        &link,
+        insight_ids,
+        input.max_turns.get(),
+        Arc::clone(&result),
+    );
     let brief = Brief {
         canonical_repo: input.canonical_repo.as_deref(),
         commit_sha: input.commit_sha.as_deref(),

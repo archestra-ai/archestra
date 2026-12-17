@@ -3,6 +3,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use nitpicker_agent::llm::{Completion, CompletionResponse, FinishReason, LLMClient, TokenUsage};
@@ -52,6 +53,60 @@ pub struct HostLink {
     /// A host failure seen by a tool. Tool errors go back to the model, so the next model turn
     /// is where the run stops.
     fatal: Mutex<Option<String>>,
+    /// Agent turns the model answered: nitpicker makes one model call per turn.
+    agent_turns: AtomicUsize,
+    compaction: Mutex<CompactionBackoff>,
+}
+
+/// Agent turns a failed summary holds the next one back, doubling with each failure.
+const COMPACTION_BACKOFF_TURNS: usize = 4;
+const MAX_COMPACTION_BACKOFF_SHIFT: u32 = 4;
+
+/// nitpicker asks for a summary before every turn while the history stays over its threshold, so
+/// a summary that keeps failing would be paid for on every turn. After a failure the next one goes
+/// only some agent turns later.
+///
+/// A summary failed when the agent turn after it still carries the conversation: compaction
+/// replaces it with user messages alone. That also covers answers the relay passed on but
+/// nitpicker refused (no `<summary>`). It reads the frames alone, so a restarted agent that the
+/// host answers from its store holds back the same summaries.
+#[derive(Default)]
+struct CompactionBackoff {
+    /// The agent turn of the last failure; `None` once a summary succeeded.
+    failed_at: Option<usize>,
+    failures: u32,
+    /// The agent turn a summary was last asked for at, until the next agent turn tells how it went.
+    attempted_at: Option<usize>,
+}
+
+impl CompactionBackoff {
+    fn holds(&self, agent_turns: usize) -> bool {
+        match self.failed_at {
+            // nitpicker's own retry of an attempt (from a rendered transcript) still goes.
+            Some(at) if agent_turns > at => {
+                let shift = self
+                    .failures
+                    .saturating_sub(1)
+                    .min(MAX_COMPACTION_BACKOFF_SHIFT);
+                agent_turns < at + (COMPACTION_BACKOFF_TURNS << shift)
+            }
+            _ => false,
+        }
+    }
+
+    /// The agent turn after a summary was asked for: `compacted` when its history holds no answer.
+    fn settle(&mut self, compacted: bool) {
+        let Some(at) = self.attempted_at.take() else {
+            return;
+        };
+        match compacted {
+            true => *self = Self::default(),
+            false => {
+                self.failures += 1;
+                self.failed_at = Some(at);
+            }
+        }
+    }
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -74,7 +129,14 @@ impl HostLink {
             token,
             pending_calls: Mutex::new(HashMap::new()),
             fatal: Mutex::new(None),
+            agent_turns: AtomicUsize::new(0),
+            compaction: Mutex::new(CompactionBackoff::default()),
         }
+    }
+
+    /// The agent turns the model has answered so far.
+    pub fn agent_turns(&self) -> usize {
+        self.agent_turns.load(Ordering::SeqCst)
     }
 
     pub fn fatal(&self) -> Option<String> {
@@ -172,12 +234,27 @@ impl LLMClient for RelayClient {
             tools: completion.tools.iter().map(wire_tool).collect(),
             tool_choice: completion.tool_choice.as_ref().map(wire_tool_choice),
         };
-        let reply: ChatTurnReply = self.link.exchange(&request).await?;
-        let response = completion_response(reply)?;
         // A summary makes no tool calls, and the agent turn's calls may still be pending.
         if purpose == TurnPurpose::Compaction {
-            return Ok(response);
+            {
+                let turns = self.link.agent_turns();
+                let mut backoff = lock(&self.link.compaction);
+                if backoff.holds(turns) {
+                    eyre::bail!("the summary is held back after a failed one");
+                }
+                backoff.attempted_at = Some(turns);
+            }
+            let reply: ChatTurnReply = self.link.exchange(&request).await?;
+            return Ok(completion_response(reply)?);
         }
+        let compacted = !completion
+            .history
+            .iter()
+            .any(|message| matches!(message, Message::Assistant { .. }));
+        lock(&self.link.compaction).settle(compacted);
+        let reply: ChatTurnReply = self.link.exchange(&request).await?;
+        let response = completion_response(reply)?;
+        self.link.agent_turns.fetch_add(1, Ordering::SeqCst);
         let mut pending = lock(&self.link.pending_calls);
         pending.clear();
         for call in response.tool_calls().unwrap_or_default() {

@@ -703,6 +703,7 @@ async fn curate<L: Llm>(
             "corpus_stats": corpus_stats,
             "budgets": budgets,
             "insights": insights,
+            "context_window_tokens": config.curator_context_window,
         }),
     );
     let finish = |failure: Option<String>, skipped| {

@@ -258,14 +258,22 @@ class DreamerService {
     const viewer = params.caller;
     const row = await DreamerInsightModel.findById({ viewer, id: params.id });
     if (!row) throw new ApiError(404, "Insight not found");
-    const [[insight], proposalRows] = await Promise.all([
+    const [[insight], proposalRows, newest] = await Promise.all([
       this.insightDetails({ viewer, rows: [row] }),
       DreamerProposalModel.findAll({ viewer, insightId: row.id }),
+      DreamerLessonModel.findNewestOfInsight({
+        organizationId: viewer.organizationId,
+        insightId: row.id,
+      }),
     ]);
     const [counted] = await this.insightsWithCounts(viewer, [insight]);
     return {
       ...counted,
       proposals: await this.withLabels(viewer, "proposal", proposalRows),
+      noChange:
+        newest?.changeKind === "none" && newest.whyNone !== null
+          ? { reason: newest.whyNone, category: newest.whyNoneCategory }
+          : null,
     };
   }
 

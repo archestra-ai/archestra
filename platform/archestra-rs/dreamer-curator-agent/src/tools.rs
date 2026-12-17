@@ -72,6 +72,7 @@ pub fn build_tools(
     checkout: Option<&Checkout>,
     link: &Arc<HostLink>,
     known_insights: BTreeSet<InsightId>,
+    max_turns: usize,
     result: Arc<Mutex<Option<CuratorOutput>>>,
 ) -> ToolMap {
     let covered = Arc::new(Mutex::new(BTreeSet::new()));
@@ -84,6 +85,8 @@ pub fn build_tools(
             covered: Arc::clone(&covered),
         }),
         Arc::new(FinishTool {
+            link: Arc::clone(link),
+            max_turns,
             known_insights,
             covered,
             result,
@@ -871,44 +874,56 @@ fn target_schema() -> Value {
 }
 
 struct FinishTool {
+    link: Arc<HostLink>,
+    /// The agent's last turn: a list it gives then has no turn left to be completed in.
+    max_turns: usize,
     known_insights: BTreeSet<InsightId>,
     covered: Arc<Mutex<BTreeSet<InsightId>>>,
     result: Arc<Mutex<Option<CuratorOutput>>>,
 }
 
 impl FinishTool {
-    /// Every insight ends with exactly one outcome: an accepted proposal, or one skip entry.
-    fn check(&self, output: &CuratorOutput) -> eyre::Result<()> {
+    /// Every insight ends with exactly one outcome: an accepted proposal, or one skip entry. The
+    /// last turn has no turn left to fix the list in, so it is taken as it can stand: entries that
+    /// cannot are dropped, and the host records an insight left without an outcome with no category.
+    fn settle(&self, output: CuratorOutput) -> eyre::Result<CuratorOutput> {
+        let last_turn = self.link.agent_turns() >= self.max_turns;
         let covered = self.covered.lock().unwrap_or_else(|p| p.into_inner());
         let mut seen = BTreeSet::new();
-        for skipped in &output.skipped {
+        let mut kept = Vec::with_capacity(output.skipped.len());
+        for skipped in output.skipped {
             let id = &skipped.insight_id;
-            if !self.known_insights.contains(id) {
-                eyre::bail!("unknown insight id {:?}", id.0);
-            }
-            if covered.contains(id) {
-                eyre::bail!(
+            let problem = if !self.known_insights.contains(id) {
+                format!("unknown insight id {:?}", id.0)
+            } else if covered.contains(id) {
+                format!(
                     "insight {:?} has an accepted proposal; do not list it",
                     id.0
-                );
-            }
-            if !seen.insert(id) {
-                eyre::bail!("insight id {:?} is listed twice", id.0);
+                )
+            } else if seen.contains(id) {
+                format!("insight id {:?} is listed twice", id.0)
+            } else {
+                seen.insert(id.clone());
+                kept.push(skipped);
+                continue;
+            };
+            if !last_turn {
+                eyre::bail!(problem);
             }
         }
         let missing: Vec<&str> = self
             .known_insights
             .iter()
-            .filter(|id| !covered.contains(*id) && !seen.contains(id))
+            .filter(|id| !covered.contains(*id) && !seen.contains(*id))
             .map(|id| id.0.as_str())
             .collect();
-        match missing.is_empty() {
-            true => Ok(()),
-            false => eyre::bail!(
+        if !missing.is_empty() && !last_turn {
+            eyre::bail!(
                 "these insights have no accepted proposal and are not listed in skipped: {}",
                 missing.join(", ")
-            ),
+            );
         }
+        Ok(CuratorOutput { skipped: kept })
     }
 }
 
@@ -949,8 +964,7 @@ impl Tool for FinishTool {
     }
 
     fn call(&self, args: Value, _work_dir: PathBuf) -> ToolFuture {
-        let parsed = parse_args::<CuratorOutput>(args)
-            .and_then(|output| self.check(&output).map(|()| output));
+        let parsed = parse_args::<CuratorOutput>(args).and_then(|output| self.settle(output));
         let result = Arc::clone(&self.result);
         Box::pin(async move {
             let output = parsed?;
@@ -1010,6 +1024,7 @@ mod tests {
             Some(&checkout),
             &link,
             BTreeSet::new(),
+            5,
             Arc::new(Mutex::new(None)),
         );
         (dir, checkout, tools)
@@ -1239,7 +1254,7 @@ mod tests {
             PathBuf::from("/nonexistent.sock"),
             serde_json::from_value::<BearerToken>(json!("t")).unwrap(),
         ));
-        let tools = build_tools(None, &link, BTreeSet::new(), Arc::new(Mutex::new(None)));
+        let tools = build_tools(None, &link, BTreeSet::new(), 5, Arc::new(Mutex::new(None)));
         let names: BTreeSet<&str> = tools.keys().map(String::as_str).collect();
         assert_eq!(
             names,

@@ -49,6 +49,7 @@ import {
   type CuratorChatParams,
   resolveCuratorAgentBinary,
   runCuratorAgent,
+  sortedKeys,
 } from "./dreamer-curator-agent";
 import type {
   CompactionFailure,
@@ -286,7 +287,9 @@ async function revalidateScopes(
       if (stands) kept.push(item);
     }
     // A dismissal is derived from its label alone: it stands while its
-    // repository's feedback still derives it.
+    // repository's feedback still derives it. Compared with sorted keys: the
+    // restored one went through jsonb, which keeps no key order.
+    const same = (d: DismissedIntent) => JSON.stringify(sortedKeys(d));
     const standing = new Set<string>();
     const insightsNow = new Set<string>();
     const sources = unique(
@@ -294,11 +297,11 @@ async function revalidateScopes(
     );
     for (const sourceRepo of sources) {
       const now = dismissalsOn(await feedback.get(sourceRepo), sourceRepo);
-      for (const d of now.dismissals) standing.add(JSON.stringify(d));
+      for (const d of now.dismissals) standing.add(same(d));
       for (const id of now.insights) insightsNow.add(id);
     }
     const dismissals = scope.context.dismissals.filter((d) =>
-      standing.has(JSON.stringify(d)),
+      standing.has(same(d)),
     );
     const dismissedInsights = scope.input.dismissed_insight_keys.filter((id) =>
       insightsNow.has(id),
@@ -1352,7 +1355,7 @@ class ScopeHost implements CuratorHostTools, CuratorTurnStore {
     const kept = scope.turns[ordinal];
     if (kept?.hash === request) {
       return "failed" in kept
-        ? { kind: "failed", reason: kept.failed }
+        ? { kind: "failed", reason: kept.failed, usage: null }
         : { kind: "answered", turn: kept.turn };
     }
     if (kept) {
@@ -1380,24 +1383,30 @@ class ScopeHost implements CuratorHostTools, CuratorTurnStore {
   ): Promise<void> {
     const { scope } = this.params;
     scope.turns.length = ordinal;
+    // A summary the provider answered is billed whether or not it is taken.
+    let usage: CuratorTurnRecord["usage"] | null;
     switch (stored.kind) {
       case "failed":
         scope.turns.push({ hash: request, failed: stored.reason });
+        usage = stored.usage;
         break;
       case "answered":
         scope.turns.push({ hash: request, turn: stored.turn });
-        try {
-          await DreamerRunModel.addTokens({
-            ...this.lease(),
-            stage: "curator",
-            usage: stored.turn.usage,
-            call: true,
-          });
-        } catch (error) {
-          this.lost ??= error;
-          throw error;
-        }
+        usage = stored.turn.usage;
         break;
+    }
+    if (usage) {
+      try {
+        await DreamerRunModel.addTokens({
+          ...this.lease(),
+          stage: "curator",
+          usage,
+          call: true,
+        });
+      } catch (error) {
+        this.lost ??= error;
+        throw error;
+      }
     }
     await this.persist();
   }

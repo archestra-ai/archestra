@@ -3,7 +3,7 @@ import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { asc, eq } from "drizzle-orm";
+import { asc, eq, sql } from "drizzle-orm";
 import { delay, HttpResponse, http } from "msw";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { createDirectLLMModel } from "@/clients/llm-client";
@@ -381,6 +381,7 @@ describe("startCuratorRelay, turn by turn", () => {
     expect(stored.get(1)?.turn).toEqual({
       kind: "failed",
       reason: "model_failed",
+      usage: null,
     });
 
     // Started again, the agent gets every turn back, the failed summary
@@ -455,6 +456,82 @@ describe("startCuratorRelay, turn by turn", () => {
       expect(relay.failure()).toBeUndefined();
     } finally {
       await relay.close();
+    }
+  });
+
+  test("a summary cut at its output limit is kept failed with what the provider billed for it", async () => {
+    serveAnswers(() => summaryAnswer("<summary>cut", "length"));
+    const stored: StoredTurn[] = [];
+    const relay = await startCuratorRelay({
+      chat: chatParams(),
+      hostTools: stubHostTools(),
+      turns: {
+        replay: () => undefined,
+        admit: async () => {},
+        record: async (_, __, turn) => {
+          stored.push(turn);
+        },
+      },
+      abortSignal: new AbortController().signal,
+    });
+    try {
+      const reply = await sendFrame(relay.socketPath, {
+        token: relay.token,
+        purpose: "compaction",
+        messages: [{ role: "user", content: "summarize" }],
+        tools: [],
+      });
+
+      expect(reply).toHaveProperty("error");
+      expect(relay.failure()).toBeUndefined();
+      expect(stored).toEqual([
+        {
+          kind: "failed",
+          reason: "truncated",
+          usage: expect.objectContaining({ inputTokens: 10, outputTokens: 5 }),
+        },
+      ]);
+    } finally {
+      await relay.close();
+    }
+  });
+
+  test("a summary whose log row cannot be written fails the run as not kept, not as a failed summary", async () => {
+    serveAnswers(() => summaryAnswer("<summary>read</summary>", "stop"));
+    await db.execute(sql`
+      create function dreamer_test_refuse_row() returns trigger
+      language plpgsql as $$ begin raise exception 'refused'; end $$
+    `);
+    await db.execute(sql`
+      create trigger dreamer_test_refuse_row before insert on interactions
+      for each row execute function dreamer_test_refuse_row()
+    `);
+    const relay = await startCuratorRelay({
+      chat: chatParams(),
+      hostTools: stubHostTools(),
+      turns: {
+        replay: () => undefined,
+        admit: async () => {},
+        record: async () => {},
+      },
+      abortSignal: new AbortController().signal,
+    });
+    try {
+      const reply = await sendFrame(relay.socketPath, {
+        token: relay.token,
+        purpose: "compaction",
+        messages: [{ role: "user", content: "summarize" }],
+        tools: [],
+      });
+
+      expect(reply).toHaveProperty("error");
+      expect(relay.failure()).toMatchObject({ kind: "store_failed" });
+    } finally {
+      await relay.close();
+      await db.execute(
+        sql`drop trigger dreamer_test_refuse_row on interactions`,
+      );
+      await db.execute(sql`drop function dreamer_test_refuse_row()`);
     }
   });
 
@@ -539,7 +616,6 @@ describe("startCuratorRelay, turn by turn", () => {
       try {
         const reply = await sendFrame(relay.socketPath, {
           token: relay.token,
-          purpose: "agent",
           hostTool: "resolve_target",
           toolCallId: "call-1",
           args: {
@@ -719,6 +795,24 @@ function call(id: string, name: string, args: unknown) {
     type: "function",
     function: { name, arguments: JSON.stringify(args) },
   };
+}
+
+/** A summary call's answer: `content`, ended for `finishReason`. */
+function summaryAnswer(content: string, finishReason: string) {
+  return HttpResponse.json({
+    id: "chatcmpl-test",
+    object: "chat.completion",
+    created: 0,
+    model: MODEL,
+    choices: [
+      {
+        index: 0,
+        message: { role: "assistant", content },
+        finish_reason: finishReason,
+      },
+    ],
+    usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+  });
 }
 
 function toolCalls(calls: Array<ReturnType<typeof call>>) {

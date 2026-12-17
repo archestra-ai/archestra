@@ -492,6 +492,17 @@ export type DreamerProposal = z.infer<typeof DreamerProposalSchema>;
 export const DreamerInsightDetailSchema = DreamerInsightSummarySchema.extend({
   entries: z.array(DreamerEntrySchema),
   proposals: z.array(DreamerProposalSchema),
+  /**
+   * Why the last run that curated it proposed no change; null when it
+   * proposed one, or no run curated it yet.
+   */
+  noChange: z
+    .object({
+      reason: z.string(),
+      /** The curator's category of `reason`; null when it gave none. */
+      category: DreamerSkipReasonSchema.nullable(),
+    })
+    .nullable(),
 });
 export type DreamerInsightDetail = z.infer<typeof DreamerInsightDetailSchema>;
 

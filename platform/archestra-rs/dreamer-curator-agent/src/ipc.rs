@@ -133,18 +133,6 @@ impl SkipReason {
         Self::InsufficientAudience,
         Self::Dismissed,
     ];
-
-    /// Never called: a new reason fails to compile here until it is added to [`Self::ALL`].
-    #[allow(dead_code)]
-    const fn listed(self) {
-        match self {
-            Self::AlreadyCovered
-            | Self::NoMatchingSink
-            | Self::NotActionable
-            | Self::InsufficientAudience
-            | Self::Dismissed => {}
-        }
-    }
 }
 
 // ---------------------------------------------------------------------------------------------

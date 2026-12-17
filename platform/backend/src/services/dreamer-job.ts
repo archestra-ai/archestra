@@ -271,8 +271,8 @@ class DreamerJob {
     // (and not scrubbed with it) never reaches a model.
     if (state && state.stage !== "miner") await checkpoint(state);
     if (!state) {
-      // A run saved by the job before lanes restarts its Grouper: its
-      // sessions were mined already.
+      // A run an earlier version stopped mid-stage restarts its Grouper:
+      // its sessions were mined already.
       const legacy = isLegacyState(params.saved);
       // Evidence retracted since the last run (also by an older worker)
       // leaves before anything is read or mined.
@@ -842,8 +842,12 @@ export async function handleLegacyDreamerRun(
 
 const dreamerJob = new DreamerJob();
 
-/** 1: the Grouper of one call list (`grouper`, `insightIds`); 2: lanes. */
-const STATE_VERSION = 2;
+/**
+ * 1: the Grouper of one call list (`grouper`, `insightIds`); 2: lanes;
+ * 3: evidence versions cover each entry's prompts. A run stopped mid-stage
+ * by an earlier version starts over from its records, not from its state.
+ */
+const STATE_VERSION = 3;
 /** Starts over after a retraction scrubbed the run, before it gives up. */
 const MAX_RESTARTS = 3;
 /** How often an ended run's task tries again to delete orphaned batches. */
@@ -980,7 +984,7 @@ type JobState = GrouperStage | CuratorStage;
  * `recordId:entryId:contentHash`; one of a run of version 1 has no hash.
  */
 type DoneState = {
-  version: 1 | typeof STATE_VERSION;
+  version: 1 | 2 | typeof STATE_VERSION;
   stage: "done";
   seen: string[];
 };
@@ -1309,16 +1313,19 @@ function isJobState(state: unknown): state is JobState {
   );
 }
 
-/** A state the job saved before lanes, mid-run. */
+/** A state an earlier version of the job saved mid-run. */
 function isLegacyState(state: unknown): boolean {
   const s = state as { version?: unknown; stage?: unknown } | null;
-  return s?.version === 1 && (s.stage === "grouper" || s.stage === "curator");
+  return (
+    (s?.version === 1 || s?.version === 2) &&
+    (s.stage === "grouper" || s.stage === "curator")
+  );
 }
 
 function isDoneState(state: unknown): state is DoneState {
   const s = state as Partial<DoneState> | null;
   return (
-    (s?.version === 1 || s?.version === STATE_VERSION) &&
+    (s?.version === 1 || s?.version === 2 || s?.version === STATE_VERSION) &&
     s.stage === "done" &&
     Array.isArray(s.seen)
   );

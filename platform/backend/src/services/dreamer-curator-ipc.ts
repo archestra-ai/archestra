@@ -210,7 +210,12 @@ export interface CuratorTurnRecord {
  */
 export type StoredTurn =
   | { kind: "answered"; turn: CuratorTurnRecord }
-  | { kind: "failed"; reason: CompactionFailure };
+  | {
+      kind: "failed";
+      reason: CompactionFailure;
+      /** What the provider billed for an answer that was not taken; null when none came. */
+      usage: ChatTurnReply["usage"] | null;
+    };
 
 export type CompactionFailure = "model_failed" | "truncated" | "unstorable";
 

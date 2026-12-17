@@ -35,7 +35,11 @@ import {
   type WireTool,
   type WireToolChoice,
 } from "./dreamer-curator-ipc";
-import { type DreamerModelParams, dreamerChatTurn } from "./dreamer-llm";
+import {
+  type DreamerModelParams,
+  DreamerStoreFailed,
+  dreamerChatTurn,
+} from "./dreamer-llm";
 import { DreamerRunError } from "./dreamer-run-support";
 
 /** `config.dreamer.curatorIsolation`. */
@@ -327,11 +331,18 @@ export async function startCuratorRelay(params: {
     }
     // A failed summary is kept, so an agent started again goes on uncompacted
     // from the same turn; the scope goes on either way.
-    const compactionFailed = async (reason: CompactionFailure) => {
+    const compactionFailed = async (
+      reason: CompactionFailure,
+      usage: CuratorTurnRecord["usage"] | null,
+    ) => {
       // A call cut short by the run ending is not the model's failure.
       if (params.abortSignal.aborted) return errorReply("the run has ended");
       try {
-        await params.turns?.record(ordinal, hash, { kind: "failed", reason });
+        await params.turns?.record(ordinal, hash, {
+          kind: "failed",
+          reason,
+          usage,
+        });
       } catch (error) {
         fail({ kind: "store_failed", cause: error });
         return errorReply("the turn was not kept");
@@ -347,23 +358,28 @@ export async function startCuratorRelay(params: {
         params.abortSignal,
       );
     } catch (error) {
+      // A call the run could not log is the run's failure, whatever the model did.
+      if (error instanceof DreamerStoreFailed) {
+        fail({ kind: "store_failed", cause: error });
+        return errorReply("the turn was not kept");
+      }
       if (error instanceof ProtocolError) {
         fail({ kind: "protocol", detail: error.message });
         return errorReply(error.message);
       }
       if (error instanceof TruncatedTurn) {
-        if (compaction) return compactionFailed("truncated");
+        if (compaction) return compactionFailed("truncated", error.usage);
         fail({ kind: "truncated" });
         return errorReply("the model's answer was cut short");
       }
-      if (compaction) return compactionFailed("model_failed");
+      if (compaction) return compactionFailed("model_failed", null);
       fail({ kind: "model_failed", cause: error });
       return errorReply("the model call failed");
     }
     // The run keeps every turn, and no store takes a NUL or half a
     // surrogate pair: such an answer ends this scope, not the run.
     if (holdsUnstorable(turn)) {
-      if (compaction) return compactionFailed("unstorable");
+      if (compaction) return compactionFailed("unstorable", turn.usage);
       fail({
         kind: "protocol",
         detail: "the model's turn holds a NUL or a lone surrogate",
@@ -520,7 +536,7 @@ function requestHash(request: ChatTurnRequest): string {
  * sorted keys: a store that does not keep key order (jsonb) then gives a
  * resumed agent the same text, so its conversation hashes the same.
  */
-function sortedKeys<T>(value: T): T {
+export function sortedKeys<T>(value: T): T {
   if (Array.isArray(value)) return value.map(sortedKeys) as T;
   if (value === null || typeof value !== "object") return value;
   return Object.fromEntries(
@@ -604,7 +620,11 @@ async function serveConnection(
 }
 
 /** An answer that hit the output limit: its tool calls are never run. */
-class TruncatedTurn extends Error {}
+class TruncatedTurn extends Error {
+  constructor(readonly usage: CuratorTurnRecord["usage"]) {
+    super("the model's answer was cut short");
+  }
+}
 
 async function relayChatTurn(
   request: ChatTurnRequest,
@@ -625,7 +645,7 @@ async function relayChatTurn(
     // has its own system prompt and is never read back.
     promptCache: request.purpose === "agent" ? "conversation" : "none",
   });
-  if (turn.finishReason === "length") throw new TruncatedTurn();
+  if (turn.finishReason === "length") throw new TruncatedTurn(turn.usage);
   const toolCalls = turn.toolCalls.map(({ toolCallId, toolName, input }) => {
     if (typeof input !== "object" || input === null || Array.isArray(input)) {
       throw new ProtocolError(`the model called ${toolName} without an object`);

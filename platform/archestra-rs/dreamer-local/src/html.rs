@@ -163,9 +163,15 @@ fn lcs_ops(old: &[&str], new: &[&str]) -> Vec<Op> {
 /// The lines one proposal edit contributes to the diff box.
 pub(crate) fn edit_lines(edit: &Value) -> Vec<(DiffKind, String)> {
     if let Some(r) = edit.get("replace") {
-        let old: Vec<&str> = text(r, "anchor").lines().collect();
-        let new: Vec<&str> = text(r, "with").lines().collect();
-        unified_diff(&old, &new, DIFF_CONTEXT)
+        let (anchor, with) = (text(r, "anchor"), text(r, "with"));
+        let old: Vec<&str> = anchor.lines().collect();
+        let new: Vec<&str> = with.lines().collect();
+        let mut lines = unified_diff(&old, &new, DIFF_CONTEXT);
+        // `lines` drops a final newline: an edit that only adds or removes one shows as one.
+        if lines.is_empty() && anchor != with {
+            lines.push((DiffKind::Hunk, "@@ only line endings change @@".to_owned()));
+        }
+        lines
     } else if let Some(a) = edit.get("append") {
         std::iter::once((DiffKind::Hunk, "@@ append @@".to_owned()))
             .chain(
@@ -932,6 +938,14 @@ mod tests {
         let lines = edit_lines(&json!({"append": {"text": "one\ntwo"}}));
         let kinds: Vec<DiffKind> = lines.iter().map(|(k, _)| *k).collect();
         assert_eq!(kinds, [DiffKind::Hunk, DiffKind::Add, DiffKind::Add]);
+    }
+
+    #[test]
+    fn an_edit_of_line_endings_alone_still_shows() {
+        let lines = edit_lines(&json!({"replace": {"anchor": "one", "with": "one\n"}}));
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].0, DiffKind::Hunk);
+        assert!(edit_lines(&json!({"replace": {"anchor": "one", "with": "one"}})).is_empty());
     }
 
     #[test]

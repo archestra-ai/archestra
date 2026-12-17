@@ -67,9 +67,13 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 
 /// A file name for a lane or a scope: its letters and digits (the rest as `-`) to read, and a
 /// digest of the whole name so two names that read alike (`a/b-c`, `a-b/c`) never share a file.
+/// Readable characters of a slug: with its digest it stays under the usual 255-byte file name limit.
+const SLUG_READABLE_CHARS: usize = 200;
+
 pub fn slug(name: &str) -> String {
     let readable: String = name
         .chars()
+        .take(SLUG_READABLE_CHARS)
         .map(|c| match c.is_ascii_alphanumeric() {
             true => c,
             false => '-',

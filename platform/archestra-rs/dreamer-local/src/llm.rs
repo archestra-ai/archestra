@@ -129,9 +129,12 @@ pub trait Llm: Send + Sync + 'static {
 pub struct ApiKey(String);
 
 impl ApiKey {
+    /// A key goes into a header and a child's environment: no whitespace, NUL or other control
+    /// character, which would break either.
     pub fn parse(raw: &str) -> Option<Self> {
         let key = raw.trim();
-        (!key.is_empty() && !key.contains(char::is_whitespace)).then(|| Self(key.to_owned()))
+        let clean = !key.contains(|c: char| c.is_whitespace() || c.is_control());
+        (!key.is_empty() && clean).then(|| Self(key.to_owned()))
     }
 
     pub fn expose(&self) -> &str {
@@ -619,6 +622,14 @@ mod tests {
     use dreamer_curator_agent::ipc::JsonObject;
 
     use super::*;
+
+    #[test]
+    fn a_key_with_a_control_character_is_refused() {
+        assert!(ApiKey::parse("  sk-or-v1-abc\n").is_some());
+        for raw in ["sk-or\0v1", "sk-or\u{1b}v1", "sk or", ""] {
+            assert!(ApiKey::parse(raw).is_none(), "{raw:?}");
+        }
+    }
 
     fn one_shot(model: &str) -> ChatRequest {
         ChatRequest::prompt(

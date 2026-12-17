@@ -102,6 +102,8 @@ export type DreamerInsightSummary = DreamerInsight & {
 type DreamerInsightDetail = DreamerInsightSummary & {
   entries: DreamerEntry[];
   proposals: DreamerProposal[];
+  /** Why the last run that curated it proposed no change; null when it proposed one, or none curated it yet. */
+  noChange: { reason: string; category: DreamerSkipReason | null } | null;
 };
 
 export type DreamerLesson = {

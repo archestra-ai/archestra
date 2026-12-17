@@ -3005,6 +3005,107 @@ describe("the Curator stage, resumed", () => {
     expect(resolved).toMatchObject({ status: "resolved" });
   });
 
+  test("a resumed scope whose dismissal still stands keeps its turns and its accepted proposal, and still holds the dismissed intent back", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const world = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    await threeSessions(world);
+    serveModel();
+    await world.run();
+    const [first] = await db.select().from(schema.dreamerProposalsTable);
+    await DreamerLabelModel.upsert({
+      organizationId: world.organization.id,
+      targetType: "proposal",
+      targetId: first.id,
+      label: "bad",
+      feedback: "Not how we release",
+      userId: world.alice.id,
+    });
+    await world.record({
+      user: world.bob,
+      sessionId: "dddd4444-0004",
+      day: daysAgo(13),
+      what: "The deploy login expired on Friday",
+    });
+    const { id } = await DreamerRunModel.create({
+      organizationId: world.organization.id,
+      startedByUserId: null,
+      pipelineVersion: "test",
+    });
+    // A skill edit (the dismissal holds back rules) is accepted, then the
+    // run stops; the dismissed rule is asked for once it is back.
+    const skill = { kind: "repo_skill", skill_path: ".agents/skills/deploy" };
+    const shutdown = new AbortController();
+    const model = serveModel(
+      (_, used) => {
+        if (used === MODEL && model.turns.length === 2) shutdown.abort();
+        return undefined;
+      },
+      ({ n, brief }) => {
+        switch (n) {
+          case 0:
+            return [resolve(brief, skill)];
+          case 1:
+            return [
+              submit(brief, {
+                change: "skill_edit",
+                target: skill,
+                edits: [
+                  {
+                    old: "Run `make deploy`.",
+                    new: "Run `make deploy-login`, then `make deploy`.",
+                  },
+                ],
+              }),
+            ];
+          case 2:
+            return [resolve(brief)];
+          default:
+            return [FINISH];
+        }
+      },
+    );
+    await expect(
+      handleDreamerRun(
+        { runId: id },
+        { taskId: "task", shutdownSignal: shutdown.signal },
+      ),
+    ).rejects.toBeInstanceOf(TaskInterruptedByShutdownError);
+
+    await handleDreamerRun({ runId: id }, { taskId: "task" });
+
+    expect(await runRow(id)).toMatchObject({ status: "done" });
+    // The turns before the stop are not asked for again.
+    expect(model.turns.map(({ n }) => n)).toEqual([0, 1, 2, 2, 3]);
+    expect(model.turns.at(-1)?.results).toEqual([
+      expect.objectContaining({ status: "resolved" }),
+      expect.objectContaining({ status: "accepted" }),
+      expect.objectContaining({ status: "abstain" }),
+    ]);
+    expect(String(model.turns.at(-1)?.results[2]?.reason)).toMatch(
+      /^ineligible\b.*dismissed/,
+    );
+    expect(
+      await db
+        .select()
+        .from(schema.dreamerProposalsTable)
+        .where(eq(schema.dreamerProposalsTable.runId, id)),
+    ).toEqual([
+      expect.objectContaining({
+        changeKind: "skill_edit",
+        target: ".agents/skills/deploy/SKILL.md",
+      }),
+    ]);
+  });
+
   test("a run stopped between resolving a target and proposing for it proposes against the same base", async ({
     makeOrganization,
     makeUser,
@@ -3096,6 +3197,65 @@ describe("the Curator stage, resumed", () => {
 
     expect(await runRow(id)).toMatchObject({ status: "done" });
     expect(model.grouper()).toHaveLength(grouperCalls);
+    expect(await db.select().from(schema.dreamerProposalsTable)).toHaveLength(
+      1,
+    );
+  });
+
+  test("a run an earlier version stopped while its Curator ran starts over from its records: its evidence versions are of another format", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const world = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    await threeSessions(world);
+    const { id } = await DreamerRunModel.create({
+      organizationId: world.organization.id,
+      startedByUserId: null,
+      pipelineVersion: "test",
+    });
+    const shutdown = new AbortController();
+    const model = serveModel((_, used) => {
+      if (used === MODEL) shutdown.abort();
+      return undefined;
+    });
+    await expect(
+      handleDreamerRun(
+        { runId: id },
+        { taskId: "task", shutdownSignal: shutdown.signal },
+      ),
+    ).rejects.toBeInstanceOf(TaskInterruptedByShutdownError);
+    // The state as version 2 left it: each record's evidence version was
+    // hashed without the entries' prompts.
+    const { state } = await runRow(id);
+    const saved = state as { evidence: Record<string, string> };
+    await db
+      .update(schema.dreamerRunsTable)
+      .set({
+        state: {
+          ...saved,
+          version: 2,
+          evidence: Object.fromEntries(
+            Object.keys(saved.evidence).map((recordId) => [
+              recordId,
+              `${recordId}:${"0".repeat(64)}`,
+            ]),
+          ),
+        },
+      })
+      .where(eq(schema.dreamerRunsTable.id, id));
+    const grouperCalls = model.grouper().length;
+
+    await handleDreamerRun({ runId: id }, { taskId: "task" });
+
+    expect(await runRow(id)).toMatchObject({ status: "done" });
+    expect(model.grouper().length).toBeGreaterThan(grouperCalls);
     expect(await db.select().from(schema.dreamerProposalsTable)).toHaveLength(
       1,
     );

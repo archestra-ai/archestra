@@ -14,6 +14,7 @@
  */
 import { HttpResponse, http } from "msw";
 import config from "@/config";
+import AgentModel from "@/models/agent";
 import EnvironmentModel from "@/models/environment";
 import InternalMcpCatalogModel from "@/models/internal-mcp-catalog";
 import OpenAppaGithubSyncModel from "@/models/openappa-github-sync";
@@ -2671,6 +2672,82 @@ test("an environment deleted while the pull request that carries a moved server'
   await remove();
   expect(await EnvironmentModel.findById(explore.id)).toBeNull();
 }, 60_000);
+
+test("an environment's delete moves every server and agent before it is refused for the pull requests still open: nothing is left behind in the environment, and the refusal names each pull request", async ({
+  makeOrganization,
+  makeAdmin,
+  makeMember,
+  makeAgent,
+}) => {
+  const organizationId = (await makeOrganization()).id;
+  const admin = await makeAdmin();
+  await makeMember(admin.id, organizationId, { role: "admin" });
+  const { pulls, launch, explore, catalogs } = await connected({
+    organizationId,
+    servers: ["explore"],
+    files: {
+      "mcp/payments_api.toml": null,
+      "environments/explore/mcp/payments_api.toml": EXPLORE_FILE,
+      "environments/explore/mcp/crm.toml": `[policy]\nversion = 2\n\n${rule("crm__find_contact")}`,
+    },
+  });
+  const crm = await InternalMcpCatalogModel.create(
+    {
+      name: "crm",
+      serverType: "remote",
+      serverUrl: "https://server.example.com/mcp",
+      scope: "org",
+      environmentId: explore.id,
+    },
+    { organizationId },
+  );
+  await ToolModel.createToolIfNotExists({
+    name: "crm__find_contact",
+    description: "tool",
+    parameters: {},
+    catalogId: crm.id,
+  });
+  const agent = await makeAgent({
+    organizationId,
+    name: "Triage",
+    agentType: "agent",
+    environmentId: explore.id,
+  });
+  server.use(
+    http.put(`${POLICY_REPOSITORY_API}/pulls/:number/merge`, () =>
+      HttpResponse.json(
+        { message: "Pull Request is not mergeable" },
+        { status: 405 },
+      ),
+    ),
+  );
+
+  const refused = await deleteEnvironmentAndReassign({
+    id: explore.id,
+    organizationId,
+    userId: admin.id,
+    targetEnvironmentId: launch.id,
+    reportStatus: () => {},
+  }).catch((error: unknown) => error);
+  const numbers = pulls.pulls
+    .filter((pull) => pull.title.startsWith("Guardrails for "))
+    .map((pull) => `#${pull.number}`);
+  expect(numbers).toHaveLength(2);
+  expect(refused).toMatchObject({ statusCode: 409 });
+  const { message } = refused as Error;
+  expect(message).toMatch(
+    /^(crm and payments_api|payments_api and crm) moved, and pull requests #\d+ and #\d+ carry their Guardrails rules along\. They stay in this environment's folder until those merge: delete the environment once they have\.$/,
+  );
+  for (const number of numbers) expect(message).toContain(number);
+  expect(await EnvironmentModel.findById(explore.id)).not.toBeNull();
+  for (const id of [catalogs.explore, crm.id])
+    expect(
+      await InternalMcpCatalogModel.findById(id, { expandSecrets: false }),
+    ).toMatchObject({ environmentId: launch.id });
+  expect(await AgentModel.findById(agent.id)).toMatchObject({
+    environmentId: launch.id,
+  });
+}, 120_000);
 
 test("servers moved out of an environment at once are each remembered: the delete waits for every pull request that carries rules out of its folder, not only the one noted last", async ({
   makeOrganization,

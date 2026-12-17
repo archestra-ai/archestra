@@ -119,6 +119,8 @@ export async function reassignEnvironmentDependents(params: {
 
   const audit = auditWriter(params);
   const to = params.targetEnvironmentId;
+  /** The servers whose rules a pull request still carries out of this environment's folder. */
+  const carried: Array<{ name: string; number: number }> = [];
 
   for (const entry of entries) {
     if (!entry.id) continue;
@@ -183,11 +185,13 @@ export async function reassignEnvironmentDependents(params: {
         // Under Git sync, rules a pull request carries stay in this
         // environment's folder until it merges, and the folder goes with
         // the environment.
+        // The rest still moves: the environment is kept until every such
+        // pull request has merged, and nothing is left behind in it.
         if (moved?.guardrailsRules?.state === "pending")
-          throw new ApiError(
-            409,
-            `${entry.name} moved, and pull request #${moved.guardrailsRules.pullRequest.number} carries its Guardrails rules along. They stay in this environment's folder until it merges: delete the environment once it has.`,
-          );
+          carried.push({
+            name: entry.name,
+            number: moved.guardrailsRules.pullRequest.number,
+          });
         break;
       }
       case "agent":
@@ -228,6 +232,21 @@ export async function reassignEnvironmentDependents(params: {
   for (const entry of skills) {
     await audit({ action: "skill.updated", resourceType: "skill", entry });
   }
+  const [first] = carried;
+  if (first)
+    throw new ApiError(
+      409,
+      carried.length === 1
+        ? `${first.name} moved, and pull request #${first.number} carries its Guardrails rules along. They stay in this environment's folder until it merges: delete the environment once it has.`
+        : `${listed(carried.map((each) => each.name))} moved, and pull requests ${listed(carried.map((each) => `#${each.number}`))} carry their Guardrails rules along. They stay in this environment's folder until those merge: delete the environment once they have.`,
+    );
+}
+
+/** Names in a sentence: "a", "a and b", "a, b and c". */
+function listed(names: readonly string[]): string {
+  return names.length < 2
+    ? names.join("")
+    : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 }
 
 // === Internal helpers ===

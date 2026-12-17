@@ -18,6 +18,7 @@ import { PoolSummary } from "@/components/credential-billing/model-pools-field";
 import {
   isSubscriptionKey,
   keysByProvider,
+  takesSeveralKeys,
   useKeyOwnerLabel,
   useModelIdsByKey,
 } from "@/components/credential-billing/provider-key-data";
@@ -74,8 +75,9 @@ import { cn } from "@/lib/utils/tailwind";
  * organization's shared providers, one picker that adds an auto router, a
  * model pool or a provider key, and what's added, in a block per kind. Rows
  * are read-only: each opens to show what's behind it, and changing one means
- * removing it and adding another. Saves the same fields the separate pickers
- * did.
+ * removing it and adding another. A provider whose keys are separate
+ * endpoints (Azure AI Foundry, vLLM, Ollama, …) can have several keys added.
+ * Saves the same fields the separate pickers did.
  */
 export function VirtualKeyAccessField(props: AccessProps) {
   const model = useAccess(props);
@@ -278,15 +280,23 @@ function ProvidersBlock({ model }: { model: AccessModel }) {
   );
 }
 
-/** "anthropic-prod · 14 models PRIMARY", or "2 keys" for several. */
+/**
+ * "anthropic-prod · 14 models PRIMARY", or "2 keys: A, B · 8 models" for
+ * several, counting the models they serve together.
+ */
 function ProviderMeta({ row }: { row: ProviderRow }) {
   const [only] = row.chosen;
-  if (row.chosen.length > 1)
+  if (row.chosen.length > 1) {
+    const served = servedModelIds(row.chosen);
     return (
       <span className="truncate">
-        {plural(row.chosen.length, "key", "keys")}
+        <span>{chosenSummary(row.chosen)}</span>
+        {served !== null && (
+          <span> · {plural(served.length, "model", "models")}</span>
+        )}
       </span>
     );
+  }
   if (!only) return null;
   return (
     <>
@@ -521,7 +531,10 @@ type KeyOption = {
 type ProviderRow = {
   provider: SupportedProvider;
   label: string;
-  /** The keys in the list (one, unless a starting value had several). */
+  /**
+   * The keys in the list: one, unless the provider takes several or a
+   * starting value had several.
+   */
   chosen: KeyOption[];
 };
 
@@ -537,8 +550,9 @@ type AccessModel = ReturnType<typeof useAccess>;
 /**
  * What's listed, what the picker can still add, and the actions. The picker
  * adds one key per provider; once a provider is listed its keys leave the
- * picker until its row is removed. With current and future providers it adds
- * no provider keys: every shared provider's primary key is already in.
+ * picker until its row is removed. A provider that takes several keys keeps
+ * its other keys in the picker. With current and future providers it adds no
+ * provider keys: every shared provider's primary key is already in.
  */
 function useAccess(props: AccessProps) {
   const {
@@ -612,12 +626,16 @@ function useAccess(props: AccessProps) {
 
   // Every key the picker can still add, by provider. A listed provider is
   // left out: one key per provider, and switching means removing it and
-  // adding the other.
+  // adding the other. A provider that takes several keys offers the ones not
+  // yet listed.
   const pickerProviders: PickerProvider[] = includeFutureProviders
     ? []
     : providers.flatMap((provider) => {
-        if (chosenKeys(provider).length > 0) return [];
-        const keys = (grouped.get(provider) ?? []).map(keyOption);
+        const chosenIds = new Set(chosenKeys(provider).map((key) => key.id));
+        if (chosenIds.size > 0 && !takesSeveralKeys(provider)) return [];
+        const keys = (grouped.get(provider) ?? [])
+          .filter((key) => !chosenIds.has(key.id))
+          .map(keyOption);
         return keys.length
           ? [{ provider, label: catalog.label(provider), keys }]
           : [];
@@ -928,6 +946,20 @@ function AccessPicker({ model }: { model: AccessModel }) {
 // ---------------------------------------------------------------------------
 // Small shared bits
 // ---------------------------------------------------------------------------
+
+/** "Archestra 1P", or "2 keys: Archestra 1P, Archestra 3P". */
+function chosenSummary(chosen: KeyOption[]): string {
+  const names = chosen.map((option) => option.name).join(", ");
+  return chosen.length > 1
+    ? `${plural(chosen.length, "key", "keys")}: ${names}`
+    : names;
+}
+
+/** The models the keys serve together; null while any of them loads. */
+function servedModelIds(chosen: KeyOption[]): string[] | null {
+  if (chosen.some((option) => option.modelIds === null)) return null;
+  return [...new Set(chosen.flatMap((option) => option.modelIds ?? []))];
+}
 
 function tierModelsOf(tiers: RouterTiers | undefined) {
   return (Object.keys(TIER_LABELS) as (keyof typeof TIER_LABELS)[]).flatMap(

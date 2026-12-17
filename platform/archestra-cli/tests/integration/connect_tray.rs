@@ -366,22 +366,15 @@ impl World {
             upload: false,
             signs: false,
         });
-        // The apps are behind the line of the clients.
-        let clients = model::menu(&state)
+        // The apps are lines of the menu itself, each with its logo.
+        model::menu(&state)
             .into_iter()
             .find_map(|entry| match entry {
-                Entry::Submenu { label, entries, .. } if label.starts_with("Clients · ") => {
-                    Some(entries)
-                }
-                _ => None,
-            })
-            .unwrap_or_default();
-        clients
-            .into_iter()
-            .find_map(|entry| match entry {
-                Entry::Item { label: line, .. } if line.starts_with(&format!("{label} · ")) => {
-                    Some(line)
-                }
+                Entry::Item {
+                    label: line,
+                    icon: Some(model::Icon { app: Some(_), .. }),
+                    ..
+                } if line.starts_with(&format!("{label} · ")) => Some(line),
                 _ => None,
             })
             .unwrap_or_default()
@@ -965,7 +958,10 @@ fn the_disconnect_of_a_deployment_takes_its_clients_off_and_its_connect_brings_t
     assert!(
         !menu.iter().any(|entry| matches!(
             entry,
-            Entry::Submenu { label, .. } if label.starts_with("Clients")
+            Entry::Item {
+                icon: Some(model::Icon { app: Some(_), .. }),
+                ..
+            }
         )),
         "no client has a line with no deployment"
     );

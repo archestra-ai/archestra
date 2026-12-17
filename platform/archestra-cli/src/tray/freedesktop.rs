@@ -271,10 +271,13 @@ fn children(entries: &[Entry], parent: &str, ids: &mut Ids) -> Vec<Node> {
                     }
                     Some(_) => None,
                 };
-                let name = match (host, action) {
-                    (Some(named), _) => format!("{parent}/host {named}"),
-                    (None, Some(action)) => format!("{parent}/{}", action_key(action)),
-                    (None, None) => unreachable!("a line with no action is a host"),
+                // A client is named by its app: its label has its state.
+                let app = icon.and_then(|icon| icon.app);
+                let name = match (app, host, action) {
+                    (Some(app), ..) => format!("{parent}/app {app}"),
+                    (None, Some(named), _) => format!("{parent}/host {named}"),
+                    (None, None, Some(action)) => format!("{parent}/{}", action_key(action)),
+                    (None, None, None) => unreachable!("a line with no action is a host"),
                 };
                 let mut node = Node::new(ids.of(key(name)));
                 node.label = label_text(label);
@@ -296,8 +299,8 @@ fn children(entries: &[Entry], parent: &str, ids: &mut Ids) -> Vec<Node> {
             } => {
                 // By place when its label says a state: the line of the
                 // connection keeps its id when the state changes. A label
-                // with a state after its name ("Clients · 1 connected")
-                // keeps its id by the name.
+                // with a state after its name ("Name · Working") keeps its
+                // id by the name.
                 let named = label
                     .split_once(" · ")
                     .map_or(label.as_str(), |(name, _)| name);
@@ -1036,9 +1039,9 @@ mod tests {
                 "  4  [type=separator]",
                 "  5 Connect all [enabled=false]",
                 "  6  [type=separator]",
-                "  7 Clients · Working [children-display=submenu]",
-                "    8 Claude Code · Connecting [enabled=false icon-data=claude-code]",
-                "    9 Codex · Not connected [enabled=false icon-data=codex]",
+                "  7 Claude Code · Connecting [enabled=false icon-data=claude-code]",
+                "  8 Codex · Not connected [enabled=false icon-data=codex]",
+                "  9  [type=separator]",
                 "  10 Local MCP bridge [children-display=submenu]",
                 "    11 Stopped [enabled=false]",
                 "    12 Start []",
@@ -1050,7 +1053,7 @@ mod tests {
         );
         // While a run is in work, the hosts do nothing, nor do the notes
         // and the lines of the apps; the hosts window opens all the same.
-        for id in [1, 2, 5, 8, 9, 11] {
+        for id in [1, 2, 5, 7, 8, 11] {
             assert_eq!(tree.find(id).and_then(|node| node.action.clone()), None);
         }
         assert_eq!(
@@ -1101,7 +1104,7 @@ mod tests {
                 "",
                 "Connect all",
                 "",
-                "Clients · 1 connected"
+                "Claude Code · Connected"
             ]
         );
 
@@ -1118,7 +1121,7 @@ mod tests {
     fn the_line_of_an_app_has_its_logo_in_every_state() {
         let mut ids = Ids::default();
         let before = layout(&model::menu(&state()), &mut ids);
-        let codex = before.find(9).expect("the line of Codex");
+        let codex = before.find(8).expect("the line of Codex");
         assert_eq!(codex.icon, Some(Icon::app("codex")));
         let png = menu_icon(Icon::app("codex")).expect("a logo");
         assert!(
@@ -1134,7 +1137,7 @@ mod tests {
         let after = layout(&model::menu(&changed), &mut ids);
         let Changes { changed, lost, .. } = changes(&before, &after);
         assert_eq!(
-            after.find(9).expect("the same line").icon,
+            after.find(8).expect("the same line").icon,
             Some(Icon::app("codex"))
         );
         assert!(
@@ -1417,7 +1420,7 @@ mod tests {
         assert_eq!(find(&start_bridge), Some(12));
         assert_eq!(find(&Action::Quit), Some(quit));
         // The line of Claude Code is gone, and its id is no other item.
-        assert!(after.find(8).is_none());
+        assert!(after.find(7).is_none());
         // The update is a new item with a new id.
         assert!(find(&Action::Update).is_some_and(|id| id > quit));
 
@@ -1448,7 +1451,6 @@ mod tests {
         let app = before
             .children
             .iter()
-            .flat_map(|node| &node.children)
             .find(|node| node.label.starts_with("Codex"))
             .expect("the line of the app");
         let label = after.find(app.id).expect("the same line").label.clone();
@@ -1474,12 +1476,12 @@ mod tests {
             .filter(|node| node.submenu)
             .map(|node| node.id)
             .collect();
-        assert_eq!(submenus, [7, 10]);
+        assert_eq!(submenus, [10]);
         assert_eq!(unread_submenus(&tree, 1), submenus);
         assert_eq!(unread_submenus(&tree, -1), Vec::<i32>::new());
         assert_eq!(unread_submenus(&tree, 0), Vec::<i32>::new());
-        // The apps are lines of the clients, with nothing behind them, as
-        // the hosts are lines of the top.
+        // The apps are lines of the top, with nothing behind them, as the
+        // hosts are.
         assert_eq!(unread_submenus(&tree, 2), Vec::<i32>::new());
     }
 

@@ -7,6 +7,8 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export ARCHESTRA_DEV_LITE_STATE_DIR
+# A kubeconfig the developer exported must not decide the checks.
+unset ARCHESTRA_DEV_LITE_KUBECONFIG
 ARCHESTRA_DEV_LITE_STATE_DIR="$(mktemp -d)"
 trap 'rm -rf "$ARCHESTRA_DEV_LITE_STATE_DIR"' EXIT
 # The checkout's own .env gives a stack its ports and database (the dev VM
@@ -223,9 +225,14 @@ check "a lazy frontend is served once the backend runs" test "$(ALIVE=backend; e
 check "without a cluster the lite backend runs without Kubernetes" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=false" <<<"$out"
 given_kubeconfig="$ARCHESTRA_DEV_LITE_STATE_DIR/given.kubeconfig"
 : > "$given_kubeconfig"
-out="$(ARCHESTRA_DEV_LITE_KUBECONFIG="$given_kubeconfig" backend_start lazy)"
-check "with a kubeconfig given the orchestrator stays on" fails grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED" <<<"$out"
-check "and the backend uses the kubeconfig that was checked, also on a reload" grep -q "ARCHESTRA_ORCHESTRATOR_KUBECONFIG=$given_kubeconfig" <<<"$out"
+# A kubeconfig given on reload or resume (no ensure_env) goes to .env first,
+# where the backend and `e2e` read it.
+given_on_reload() { (ENV_FILE="$ARCHESTRA_DEV_LITE_STATE_DIR/reload.env"; : > "$ENV_FILE"; export ARCHESTRA_DEV_LITE_KUBECONFIG="$1"; backend_start lazy >/dev/null; grep '^ARCHESTRA_ORCHESTRATOR_KUBECONFIG=' "$ENV_FILE"; backend_start lazy | grep -c "ARCHESTRA_ORCHESTRATOR_ENABLED=false"); }
+out="$(given_on_reload "$given_kubeconfig" || true)"
+check "with a kubeconfig given on a reload the orchestrator stays on" grep -qx "0" <<<"$out"
+check "and .env names it, for the backend and e2e" grep -qx "ARCHESTRA_ORCHESTRATOR_KUBECONFIG=$given_kubeconfig" <<<"$out"
+relative="$(cd "$ARCHESTRA_DEV_LITE_STATE_DIR" && given_on_reload given.kubeconfig || true)"
+check "a relative kubeconfig is written as an absolute path" grep -qx "ARCHESTRA_ORCHESTRATOR_KUBECONFIG=$given_kubeconfig" <<<"$relative"
 check "a given kubeconfig that does not exist turns it off" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=false" <<<"$(ARCHESTRA_DEV_LITE_KUBECONFIG=/no/such/kubeconfig backend_start lazy)"
 # reload and resume start the backend with no ARCHESTRA_DEV_LITE_KUBECONFIG:
 # the kubeconfig that `up` wrote to .env decides.

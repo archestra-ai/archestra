@@ -265,6 +265,17 @@ database_url() {
 
 # --- .env ------------------------------------------------------------------
 
+# Writes the kubeconfig of ARCHESTRA_DEV_LITE_KUBECONFIG to .env as an
+# absolute path: the backend runs in backend/, not in platform/.
+remember_kubeconfig() {
+  local given="$ARCHESTRA_DEV_LITE_KUBECONFIG"
+  case "$given" in
+    /*) ;;
+    *) given="$PWD/$given" ;;
+  esac
+  set_env_kv ARCHESTRA_ORCHESTRATOR_KUBECONFIG "$given"
+}
+
 set_env_kv() {
   local key="$1" value="$2" tmp
   tmp="$(mktemp "$ENV_FILE.XXXXXX")"
@@ -308,7 +319,11 @@ ensure_env() {
   # which has a cluster: there the lite backend is told in its own
   # environment only.
   if ! on_shared_machine; then
-    set_env_kv ARCHESTRA_ORCHESTRATOR_KUBECONFIG "${ARCHESTRA_DEV_LITE_KUBECONFIG:-$STATE_DIR/no-kubernetes.kubeconfig}"
+    if [ -n "${ARCHESTRA_DEV_LITE_KUBECONFIG:-}" ]; then
+      remember_kubeconfig
+    else
+      set_env_kv ARCHESTRA_ORCHESTRATOR_KUBECONFIG "$STATE_DIR/no-kubernetes.kubeconfig"
+    fi
     set_env_kv ARCHESTRA_ORCHESTRATOR_LOAD_KUBECONFIG_FROM_CURRENT_CLUSTER false
   fi
   email="${ARCHESTRA_DEV_AUTO_LOGIN_EMAIL-admin@example.com}"
@@ -644,19 +659,18 @@ start_backend() {
     serves=dev
     frontend_env="$frontend_env ARCHESTRA_FRONTEND_DEV_SERVER_URL=http://127.0.0.1:$VITE_PORT"
   fi
-  # The lite stack runs no Kubernetes workloads unless its kubeconfig is a
-  # file: one given now with ARCHESTRA_DEV_LITE_KUBECONFIG, or the one an
-  # earlier `up` wrote to .env (reload and resume read it there). A path that
-  # does not exist would make the backend wait for it. The process
-  # environment wins over .env, which the checkout's Tilt stack shares: the
-  # flag never goes there.
-  local kubeconfig="${ARCHESTRA_DEV_LITE_KUBECONFIG:-$(env_value ARCHESTRA_ORCHESTRATOR_KUBECONFIG)}"
-  if on_shared_machine || [ ! -f "$kubeconfig" ]; then
+  # The lite stack runs no Kubernetes workloads unless the kubeconfig in
+  # .env is a file. A kubeconfig given on this command (also a reload or a
+  # resume) goes to .env first, as an absolute path: the backend, which runs
+  # in backend/, and `e2e` read that same value. A path that does not exist
+  # would make the backend wait for it. The process environment wins over
+  # .env, which the checkout's Tilt stack shares: the off switch never goes
+  # there.
+  if ! on_shared_machine && [ -n "${ARCHESTRA_DEV_LITE_KUBECONFIG:-}" ]; then
+    remember_kubeconfig
+  fi
+  if on_shared_machine || [ ! -f "$(env_value ARCHESTRA_ORCHESTRATOR_KUBECONFIG)" ]; then
     frontend_env="$frontend_env ARCHESTRA_ORCHESTRATOR_ENABLED=false"
-  elif [ -n "${ARCHESTRA_DEV_LITE_KUBECONFIG:-}" ]; then
-    # Given on this command (a reload or a resume writes no .env): the
-    # backend uses the kubeconfig that was checked.
-    frontend_env="$frontend_env ARCHESTRA_ORCHESTRATOR_KUBECONFIG=$(printf '%q' "$ARCHESTRA_DEV_LITE_KUBECONFIG")"
   fi
   if [ "$(frontend_mode)" = lazy ]; then
     frontend_env="$frontend_env ARCHESTRA_FRONTEND_DEV_SERVER_START_COMMAND=$(printf '%q' "bash $(printf '%q' "$SCRIPT_DIR/dev-lite.sh") frontend start")"

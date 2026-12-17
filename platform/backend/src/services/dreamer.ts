@@ -164,22 +164,18 @@ class DreamerService {
 
   /**
    * Stop a queued or running run: it fails, and its worker, whose claim goes
-   * with it, stops at its next write or model call. Records the Miner wrote
-   * stay, so the next run reuses them.
+   * with it, stops at its next write or model call; its Miner batches are
+   * deleted at once (`DreamerRunModel.stop`). Records the Miner wrote stay,
+   * so the next run reuses them.
    */
   async stopRun(params: {
     caller: DreamerCaller;
     id: string;
   }): Promise<DreamerRun> {
     const run = await this.getRun(params);
-    const stopped = await DreamerRunModel.markFailed({
-      id: run.id,
-      error: "Stopped",
-    });
-    if (!stopped) throw new ApiError(409, "The run has already ended");
-    // Its own task may be asleep until the next batch poll, running, or gone:
-    // a task of its own deletes the run's Miner batches now.
-    await enqueueDreamerRun(run.id);
+    if (!(await DreamerRunModel.stop(run.id))) {
+      throw new ApiError(409, "The run has already ended");
+    }
     return this.getRun(params);
   }
 

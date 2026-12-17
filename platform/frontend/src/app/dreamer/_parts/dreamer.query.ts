@@ -228,11 +228,8 @@ export function useStartDreamerRun() {
       const { data, error } = await archestraApiClient.post<{
         200: DreamerRun;
       }>({ url: "/api/dreamer/runs", body: { sessions } });
-      if (error) {
-        // A run already in progress (409) is told in the same toast.
-        handleApiError(error);
-        throw toApiError(error);
-      }
+      // A run already in progress (409) is told in the same toast.
+      throwOnApiError(error);
       return data;
     },
     onSuccess: () => toast.success("Run started"),
@@ -249,10 +246,7 @@ export function useStopDreamerRun() {
       const { data, error } = await archestraApiClient.post<{
         200: DreamerRun;
       }>({ url: `/api/dreamer/runs/${id}/stop` });
-      if (error) {
-        handleApiError(error);
-        throw toApiError(error);
-      }
+      throwOnApiError(error);
       return data;
     },
     onSuccess: () => toast.success("Run stopped"),

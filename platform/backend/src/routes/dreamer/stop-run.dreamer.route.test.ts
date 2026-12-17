@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import db, { schema } from "@/database";
 import DreamerRunModel from "@/models/dreamer-run";
+import TaskModel from "@/models/task";
 import { DreamerLostClaim } from "@/models/dreamer-write";
 import { describe, expect, test } from "@/test";
 import { useDreamerTestApp } from "@/test/dreamer-route-app";
@@ -37,21 +38,36 @@ describe("POST /api/dreamer/runs/:id/stop", () => {
     expect(row).toMatchObject({ state: null, claimToken: null });
   });
 
-  test("queues a task of the run at once, which deletes its Miner batches", async () => {
+  const runTasks = () =>
+    db
+      .select()
+      .from(schema.tasksTable)
+      .where(eq(schema.tasksTable.taskType, "dreamer_run_v2"));
+
+  test("wakes the run's task asleep until its next batch poll", async () => {
+    const id = await ctx.makeRun("running");
+    const later = new Date(Date.now() + 10 * 60_000);
+    await TaskModel.create({
+      taskType: "dreamer_run_v2",
+      payload: { runId: id },
+      scheduledFor: later,
+    });
+
+    expect((await stop(ctx.member, id)).statusCode).toBe(200);
+
+    const tasks = await runTasks();
+    expect(tasks).toHaveLength(1);
+    expect(tasks[0].scheduledFor.getTime()).toBeLessThan(later.getTime());
+  });
+
+  test("queues a task of the run when none is pending, to delete its batches", async () => {
     const id = await ctx.makeRun("running");
 
     expect((await stop(ctx.member, id)).statusCode).toBe(200);
 
-    const tasks = await db
-      .select()
-      .from(schema.tasksTable)
-      .where(eq(schema.tasksTable.taskType, "dreamer_run_v2"));
+    const tasks = await runTasks();
     expect(tasks).toHaveLength(1);
-    expect(tasks[0]).toMatchObject({
-      payload: { runId: id },
-      status: "pending",
-    });
-    expect(tasks[0].scheduledFor.getTime()).toBeLessThanOrEqual(Date.now());
+    expect(tasks[0]).toMatchObject({ payload: { runId: id }, status: "pending" });
   });
 
   test("a run that ended is not stopped", async () => {

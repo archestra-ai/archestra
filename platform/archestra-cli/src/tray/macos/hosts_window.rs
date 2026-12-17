@@ -1,17 +1,16 @@
 //! The hosts window, laid out as a list of System Settings: the hosts in
 //! one rounded group, a hairline between two of them. A row has the sign
 //! of its host, its name over its state and its address, and on the right
-//! "Connect" or "Disconnect" and a "More" button with "Rename…" and
-//! "Remove" in its menu: the one action that changes a host for good is
-//! one click away from the others, not beside them. Under the group,
-//! "Add from profile…" on the left and "Done" on the right. With no host
-//! the group says so, and where a profile comes from. It draws
-//! [`HostsView`], which it reads again on the timer of the item while it
-//! is open, and after each run that one of its buttons started.
+//! a "More" button with "Rename…" and "Remove" in its menu. A host
+//! connects and disconnects from its line in the menu, not here. Under the
+//! group, where a new host comes from on the left and "Done" on the right.
+//! With no host the group says so. It draws [`HostsView`], which it reads
+//! again on the timer of the item while it is open, and after each run
+//! that one of its menus started.
 //!
 //! One window, made once and kept: closing it only hides it. It lives on
-//! the main thread, as all of AppKit; its buttons run their actions on a
-//! worker, as the lines of the menu do.
+//! the main thread, as all of AppKit; the lines of its menus run their
+//! actions on a worker, as the lines of the tray menu do.
 
 use std::cell::RefCell;
 use std::sync::Arc;
@@ -20,11 +19,11 @@ use objc2::rc::Retained;
 use objc2::runtime::NSObject;
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSBackingStoreType, NSBox, NSBoxType, NSButton, NSCellImagePosition, NSColor, NSControlSize,
-    NSFont, NSImage, NSImageSymbolConfiguration, NSImageView, NSLayoutAttribute,
-    NSLayoutConstraintOrientation, NSLineBreakMode, NSMenu, NSMenuItem, NSStackView,
-    NSStackViewGravity, NSTextAlignment, NSTextField, NSTitlePosition,
-    NSUserInterfaceLayoutOrientation, NSView, NSWindow, NSWindowStyleMask,
+    NSBackingStoreType, NSBox, NSBoxType, NSButton, NSColor, NSControlSize, NSFont, NSImage,
+    NSImageSymbolConfiguration, NSImageView, NSLayoutAttribute, NSLayoutConstraintOrientation,
+    NSLineBreakMode, NSMenu, NSMenuItem, NSStackView, NSStackViewGravity, NSTextAlignment,
+    NSTextField, NSTitlePosition, NSUserInterfaceLayoutOrientation, NSView, NSWindow,
+    NSWindowStyleMask,
 };
 use objc2_foundation::{NSEdgeInsets, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString};
 
@@ -46,13 +45,6 @@ const TEXT_LEFT: f64 = ROW_INSET_X + super::LINE_PICTURE + ROW_SPACING;
 const ROW_SPACING: f64 = 10.0;
 /// The corners of the group, as those of the panels of the upload window.
 const CORNER: f64 = 8.0;
-/// "Connect" and "Disconnect" have this width, so that they stand in a
-/// column.
-const TOGGLE_WIDTH: f64 = 92.0;
-/// The tag of "Done". The tag of any other button is its place in
-/// [`Open::actions`], and that of a "More" button its place in
-/// [`Open::menus`].
-const DONE: isize = -1;
 
 /// The window, once it was shown.
 struct Open {
@@ -60,8 +52,6 @@ struct Open {
     window: Retained<NSWindow>,
     /// What it shows now.
     view: Option<HostsView>,
-    /// The actions of its buttons, by their tags.
-    actions: Vec<Action>,
     /// "Rename…" and "Remove" of each row, by the tag of its "More"
     /// button.
     menus: Vec<[Action; 2]>,
@@ -89,10 +79,10 @@ define_class!(
     struct Target;
 
     impl Target {
-        /// A click on a button.
-        #[unsafe(method(pressed:))]
-        fn pressed(&self, sender: &NSButton) {
-            pressed(sender.tag());
+        /// A click on "Done".
+        #[unsafe(method(done:))]
+        fn done(&self, _sender: &NSButton) {
+            done();
         }
 
         /// A click on a "More" button: its menu opens under it.
@@ -156,7 +146,6 @@ pub(super) fn show(mtm: MainThreadMarker, shared: &Arc<Shared>) {
                     shared: Arc::clone(shared),
                     window: Retained::clone(&window),
                     view: None,
-                    actions: Vec::new(),
                     menus: Vec::new(),
                 });
             });
@@ -211,18 +200,17 @@ fn render(mtm: MainThreadMarker, shown: bool) {
     if before.as_ref() == Some(&view) {
         return;
     }
-    let mut tags = Tags::default();
-    let content = content(mtm, &view, &mut tags);
+    let mut menus = Vec::new();
+    let content = content(mtm, &view, &mut menus);
     OPEN.with_borrow_mut(|open| {
         if let Some(open) = open {
             open.view = Some(view);
-            open.actions = tags.actions;
-            open.menus = tags.menus;
+            open.menus = menus;
         }
     });
     let mut size = content.fittingSize();
     // Never narrower than a row with the margin on each side: the fitting
-    // size alone can leave out the margin on the right, and "Close" then
+    // size alone can leave out the margin on the right, and "Done" then
     // touches the edge of the window.
     size.width = size.width.max(WIDTH + 2.0 * MARGIN);
     window.setContentView(Some(&content));
@@ -233,24 +221,13 @@ fn render(mtm: MainThreadMarker, shown: bool) {
     window.setFrame_display(frame, true);
 }
 
-/// The actions of a window being laid out, by the tags that its buttons
-/// get.
-#[derive(Default)]
-struct Tags {
-    actions: Vec<Action>,
-    menus: Vec<[Action; 2]>,
-}
-
-impl Tags {
-    fn add(&mut self, action: &Action) -> isize {
-        self.actions.push(action.clone());
-        self.actions.len() as isize - 1
-    }
-}
-
 /// The note when the hosts cannot be read, the group of hosts, then the
-/// buttons of the window.
-fn content(mtm: MainThreadMarker, view: &HostsView, tags: &mut Tags) -> Retained<NSView> {
+/// footer. `menus` takes the actions of the "More" menu of each row.
+fn content(
+    mtm: MainThreadMarker,
+    view: &HostsView,
+    menus: &mut Vec<[Action; 2]>,
+) -> Retained<NSView> {
     let stack = vertical(mtm, 16.0);
     stack.setEdgeInsets(NSEdgeInsets {
         top: MARGIN,
@@ -265,12 +242,12 @@ fn content(mtm: MainThreadMarker, view: &HostsView, tags: &mut Tags) -> Retained
             let rows: Vec<Retained<NSView>> = view
                 .hosts
                 .iter()
-                .map(|host| host_row(mtm, host, view.busy, tags))
+                .map(|host| host_row(mtm, host, view.busy, menus))
                 .collect();
             stack.addArrangedSubview(&group(mtm, &rows));
         }
     }
-    stack.addArrangedSubview(&footer(mtm, view.busy, tags));
+    stack.addArrangedSubview(&footer(mtm, !view.empty));
     Retained::into_super(stack)
 }
 
@@ -337,13 +314,12 @@ fn hairline(mtm: MainThreadMarker) -> Retained<NSView> {
 }
 
 /// The row of a host: its sign, its name over its state and its address,
-/// and on the right "Connect" or "Disconnect" and "More". While a run is in
-/// work its buttons do nothing.
+/// and "More" on the right. While a run is in work "More" does nothing.
 fn host_row(
     mtm: MainThreadMarker,
     host: &HostRow,
     busy: bool,
-    tags: &mut Tags,
+    menus: &mut Vec<[Action; 2]>,
 ) -> Retained<NSView> {
     let row = NSStackView::new(mtm);
     row.setOrientation(NSUserInterfaceLayoutOrientation::Horizontal);
@@ -376,8 +352,8 @@ fn host_row(
     let names = vertical(mtm, 2.0);
     names.addArrangedSubview(&name);
     names.addArrangedSubview(&detail);
-    // The texts give way to the buttons: a long address shortens in its
-    // middle, a long name at its end.
+    // The texts give way to "More": a long address shortens in its middle,
+    // a long name at its end.
     for view in [&*name, &*detail] {
         view.setContentCompressionResistancePriority_forOrientation(
             1.0,
@@ -389,17 +365,9 @@ fn host_row(
         NSLayoutConstraintOrientation::Horizontal,
     );
     row.addView_inGravity(&names, NSStackViewGravity::Leading);
-    let (toggle, toggle_action) = &host.toggle;
-    let toggle = button(mtm, toggle, Some(tags.add(toggle_action)), !busy);
-    toggle
-        .widthAnchor()
-        .constraintGreaterThanOrEqualToConstant(TOGGLE_WIDTH)
-        .setActive(true);
-    row.addView_inGravity(&toggle, NSStackViewGravity::Trailing);
-    tags.menus.push([host.rename.clone(), host.remove.clone()]);
-    let more = more_button(mtm, tags.menus.len() as isize - 1, &host.shown, !busy);
+    menus.push([host.rename.clone(), host.remove.clone()]);
+    let more = more_button(mtm, menus.len() as isize - 1, &host.shown, !busy);
     row.addView_inGravity(&more, NSStackViewGravity::Trailing);
-    row.setCustomSpacing_afterView(4.0, &toggle);
     full_width(&row, WIDTH);
     Retained::into_super(row)
 }
@@ -460,34 +428,38 @@ fn problem(mtm: MainThreadMarker, note: &str) -> Retained<NSView> {
     Retained::into_super(row)
 }
 
-/// "Add from profile…" on the left, "Done" on the right: Esc presses it.
-fn footer(mtm: MainThreadMarker, busy: bool, tags: &mut Tags) -> Retained<NSView> {
+/// Where a new host comes from on the left (`note`: the empty group does
+/// not say it already), "Done" on the right: Esc presses it.
+fn footer(mtm: MainThreadMarker, note: bool) -> Retained<NSView> {
     let row = NSStackView::new(mtm);
     row.setOrientation(NSUserInterfaceLayoutOrientation::Horizontal);
     row.setSpacing(12.0);
-    let add = button(
-        mtm,
-        &format!("{}…", model::ADD_FROM_PROFILE),
-        Some(tags.add(&Action::AddContext)),
-        !busy,
-    );
-    if let Some(plus) = symbol("plus", 12.0, "Add") {
-        add.setImage(Some(&plus));
-        add.setImagePosition(NSCellImagePosition::ImageLeading);
+    if note {
+        let note = label(
+            mtm,
+            model::NEW_HOST_NOTE,
+            &NSFont::systemFontOfSize(NSFont::smallSystemFontSize()),
+            Some(&NSColor::secondaryLabelColor()),
+        );
+        row.addView_inGravity(&note, NSStackViewGravity::Leading);
     }
-    if let Some(help) = model::help(&Action::AddContext) {
-        add.setToolTip(Some(&NSString::from_str(&help)));
-    }
-    row.addView_inGravity(&add, NSStackViewGravity::Leading);
-    let done = button(mtm, "Done", None, true);
+    let target = target(mtm);
+    // SAFETY: `done:` is a method of the target that takes the button; a
+    // thread-local keeps the target for the life of the process.
+    let done = unsafe {
+        NSButton::buttonWithTitle_target_action(
+            &NSString::from_str("Done"),
+            Some(&target),
+            Some(sel!(done:)),
+            mtm,
+        )
+    };
     done.setKeyEquivalent(&NSString::from_str("\u{1b}"));
+    done.setControlSize(NSControlSize::Large);
     done.widthAnchor()
         .constraintGreaterThanOrEqualToConstant(80.0)
         .setActive(true);
     row.addView_inGravity(&done, NSStackViewGravity::Trailing);
-    for control in [&add, &done] {
-        control.setControlSize(NSControlSize::Large);
-    }
     full_width(&row, WIDTH);
     Retained::into_super(row)
 }
@@ -533,35 +505,6 @@ fn symbol(name: &str, points: f64, description: &str) -> Option<Retained<NSImage
     )?;
     let size = NSImageSymbolConfiguration::configurationWithPointSize_weight(points, 0.0);
     image.imageWithSymbolConfiguration(&size).or(Some(image))
-}
-
-/// A button whose click runs the action with the tag `tag` (`None`:
-/// "Done").
-fn button(
-    mtm: MainThreadMarker,
-    title: &str,
-    tag: Option<isize>,
-    enabled: bool,
-) -> Retained<NSButton> {
-    let target = target(mtm);
-    // SAFETY: `pressed:` is a method of the target that takes the button;
-    // a thread-local keeps the target for the life of the process.
-    let control = unsafe {
-        NSButton::buttonWithTitle_target_action(
-            &NSString::from_str(title),
-            Some(&target),
-            Some(sel!(pressed:)),
-            mtm,
-        )
-    };
-    match tag {
-        Some(tag) => {
-            control.setTag(tag);
-            control.setEnabled(enabled);
-        }
-        None => control.setTag(DONE),
-    }
-    control
 }
 
 /// The "More" button of the row with the menu `menu`: a borderless
@@ -686,25 +629,11 @@ fn chose(tag: isize) {
     work(&shared, move |seams| actions::perform(&action, seams));
 }
 
-/// A click on a button of the window.
-fn pressed(tag: isize) {
-    let Some((shared, window, action)) = OPEN.with_borrow(|open| {
-        let open = open.as_ref()?;
-        let action = match tag {
-            DONE => None,
-            tag => Some(open.actions.get(usize::try_from(tag).ok()?)?.clone()),
-        };
-        Some((
-            Arc::clone(&open.shared),
-            Retained::clone(&open.window),
-            action,
-        ))
-    }) else {
-        return;
-    };
-    match action {
-        None => window.close(),
-        // The window stays: it shows the host as it changes.
-        Some(action) => work(&shared, move |seams| actions::perform(&action, seams)),
+/// A click on "Done": the window hides.
+fn done() {
+    if let Some(window) =
+        OPEN.with_borrow(|open| open.as_ref().map(|open| Retained::clone(&open.window)))
+    {
+        window.close();
     }
 }

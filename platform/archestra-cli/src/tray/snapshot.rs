@@ -1336,7 +1336,7 @@ mod tests {
             account(None),
             Account::SignedIn("ada@example.com".to_owned())
         );
-        assert_eq!(host(&check(true)), (Sign::On, "Logged in"));
+        assert_eq!(host(&check(true)), (Sign::On, "Connected"));
     }
 
     #[test]

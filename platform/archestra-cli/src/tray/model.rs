@@ -969,9 +969,9 @@ pub fn draws_disabled(action: Option<&Action>, icon: Option<Icon>) -> bool {
 /// line by the name of its host takes them off.
 pub const HOST_PREFIXES: [&str; 3] = ["Can't reach ", "Connecting to ", "Disconnecting from "];
 
-/// The state of a host whose Archestra answers while this computer is
-/// signed out of it.
-pub const SIGNED_OUT: &str = "Signed out";
+/// The state of a host whose Archestra answers while this computer has no
+/// credential for it: a click connects it.
+pub const SIGNED_OUT: &str = "Not connected";
 
 /// What a run in work does to the host of `context`, if one does.
 fn host_run(context: &ContextLine, state: &State) -> Option<HostRun> {
@@ -997,12 +997,12 @@ pub fn host_state(context: &ContextLine, state: &State) -> (Sign, &'static str) 
         (false, _) => (Sign::Off, "Disconnected"),
         (true, false) => (Sign::On, "Connected"),
         (true, true) => match (health(state), &state.account) {
-            (Health::Connected, Account::SignedIn(_)) => (Sign::On, "Logged in"),
+            (Health::Connected, Account::SignedIn(_)) => (Sign::On, "Connected"),
             (Health::Connected, Account::SignedOut) => (Sign::Reached, SIGNED_OUT),
             // The host offers no login: connected is all it can be.
             (Health::Connected, Account::NotOffered) => (Sign::On, "Connected"),
-            // "Log in" waits for the browser: the person has a step to do.
-            (Health::Connected, Account::LoggingIn { .. }) => (Sign::Needs, "Logging in"),
+            // The connect waits for the approval in the browser.
+            (Health::Connected, Account::LoggingIn { .. }) => (Sign::Working, "Connecting"),
             (Health::Connecting, _) => (Sign::Working, "Connecting"),
             (Health::Failed, _) => (Sign::Failed, "Can't reach"),
             (Health::NotConnected, _) => (Sign::Off, "Disconnected"),
@@ -1473,8 +1473,11 @@ pub fn hosts_view(state: &State) -> HostsView {
 
 /// The empty state of the hosts window: its title, and what to do.
 pub const NO_HOSTS: &str = "No hosts yet";
-pub const NO_HOSTS_HINT: &str =
-    "Download a profile from the Connect page of the deployment's web app, then add it here.";
+pub const NO_HOSTS_HINT: &str = "Connect a host on its Connect page, and it shows here.";
+
+/// The note of the hosts window under its hosts: where a new one comes
+/// from.
+pub const NEW_HOST_NOTE: &str = "Connect a new host on its Connect page.";
 
 /// Where a person gets the profile of a deployment, as the path of the
 /// clicks. It names no product: the deployment to add has no name here
@@ -2930,7 +2933,7 @@ mod tests {
         };
         let account = |account: Account| State { account, ..state() };
         let signed_in = || account(Account::SignedIn("ada@example.com".to_owned()));
-        assert_eq!(host(&signed_in()), (Sign::On, "Logged in"));
+        assert_eq!(host(&signed_in()), (Sign::On, "Connected"));
         assert_eq!(
             host(&account(Account::SignedOut)),
             (Sign::Reached, SIGNED_OUT)
@@ -2974,7 +2977,7 @@ mod tests {
             host_run: Some(("https://other.example.com".to_owned(), HostRun::Connecting)),
             ..signed_in()
         };
-        assert_eq!(host(&other), (Sign::On, "Logged in"));
+        assert_eq!(host(&other), (Sign::On, "Connected"));
 
         // The menu with pictures: the sign, and the two runs in words too,
         // because both have the sign of work. The line does nothing during
@@ -3007,11 +3010,11 @@ mod tests {
         let worded = |state: State| drawn(&menu(&state))[0].clone();
         assert_eq!(
             worded(signed_in()),
-            format!("acme.example.com · Logged in{disconnect}")
+            format!("acme.example.com · Connected{disconnect}")
         );
         assert_eq!(
             worded(account(Account::SignedOut)),
-            format!("acme.example.com · Signed out{disconnect}")
+            format!("acme.example.com · Not connected{disconnect}")
         );
         assert_eq!(
             worded(run(HostRun::Disconnecting, signed_in())),
@@ -3030,9 +3033,9 @@ mod tests {
         };
         assert_eq!(
             help(pictured(account(Account::SignedOut))).as_deref(),
-            Some("Signed out")
+            Some("Not connected")
         );
-        assert_eq!(help(pictured(signed_in())).as_deref(), Some("Logged in"));
+        assert_eq!(help(pictured(signed_in())).as_deref(), Some("Connected"));
         assert_eq!(
             help(pictured(disconnected.clone())).as_deref(),
             Some("Disconnected")
@@ -3048,7 +3051,7 @@ mod tests {
             let view = hosts_view(state);
             (view.hosts[0].sign, view.hosts[0].state)
         };
-        assert_eq!(row(&signed_in()), (Sign::On, "Logged in"));
+        assert_eq!(row(&signed_in()), (Sign::On, "Connected"));
         assert_eq!(
             row(&account(Account::SignedOut)),
             (Sign::Reached, SIGNED_OUT)
@@ -3061,7 +3064,7 @@ mod tests {
             let line = overview(state).deployment.expect("deployment");
             (line.sign, line.state)
         };
-        assert_eq!(deployment(&signed_in()), (Sign::On, "Logged in".to_owned()));
+        assert_eq!(deployment(&signed_in()), (Sign::On, "Connected".to_owned()));
         assert_eq!(
             deployment(&account(Account::SignedOut)),
             (Sign::Reached, SIGNED_OUT.to_owned())

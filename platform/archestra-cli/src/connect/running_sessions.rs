@@ -57,7 +57,10 @@ pub struct Watch {
 impl Watch {
     /// Before the run: `file` is Claude Code's `settings.json`.
     pub fn of(file: PathBuf) -> Self {
-        let before = read(&file).map_or_else(Vec::new, |document| set_in(&document));
+        let before = read(&file)
+            .ok()
+            .flatten()
+            .map_or_else(Vec::new, |document| set_in(&document));
         Self { file, before }
     }
 
@@ -65,9 +68,30 @@ impl Watch {
     /// written as the empty text, kept for `wait`, and removed again.
     /// Nothing waits when the run removed none. A file that cannot be read
     /// or written stays as the run left it: the open sessions then keep the
-    /// proxy until they start again, as before this step.
+    /// proxy until they start again, as before this step. A settings file
+    /// that is a symbolic link is written through it, as the run writes it.
     pub fn settle(self, wait: Duration) -> Vec<&'static str> {
-        let after = read(&self.file);
+        let file = match files::real_path(&self.file) {
+            Ok(file) => file,
+            Err(_) => {
+                tracing::warn!(
+                    file = %self.file.display(),
+                    "the link of Claude Code's settings names no file: the open sessions keep the LLM proxy until they start again"
+                );
+                return Vec::new();
+            }
+        };
+        let after = match read(&file) {
+            Ok(after) => after,
+            Err(error) => {
+                tracing::warn!(
+                    %error,
+                    file = %file.display(),
+                    "the open Claude Code sessions keep the LLM proxy until they start again"
+                );
+                return Vec::new();
+            }
+        };
         let gone: Vec<&'static str> = match &after {
             Some(document) => self
                 .before
@@ -86,7 +110,7 @@ impl Watch {
             .as_ref()
             .is_some_and(|document| document.get(&[ENV.to_owned()]).is_some());
         let blank = Value::String(String::new());
-        let written = edit(&self.file, after, |mut document| {
+        let written = edit(&file, after, |mut document| {
             for key in &gone {
                 document = document.set(&at(key), &blank).ok()?;
             }
@@ -95,39 +119,42 @@ impl Watch {
         if let Err(error) = written {
             tracing::warn!(
                 %error,
-                file = %self.file.display(),
+                file = %file.display(),
                 "the open Claude Code sessions keep the LLM proxy until they start again"
             );
             return Vec::new();
         }
         std::thread::sleep(wait);
         // Only what is still the empty text: a value that the person or
-        // another run wrote meanwhile stays.
-        let removed = edit(&self.file, read(&self.file), |mut document| {
-            for key in &gone {
-                if document.get(&at(key)) == Some(&blank) {
-                    document = document.remove(&at(key)).ok()?;
+        // another run wrote meanwhile stays. A file that cannot be read now
+        // (an editor saved it half done) is left as it is.
+        let removed = read(&file).and_then(|current| {
+            edit(&file, current, |mut document| {
+                for key in &gone {
+                    if document.get(&at(key)) == Some(&blank) {
+                        document = document.remove(&at(key)).ok()?;
+                    }
                 }
-            }
-            let env = [ENV.to_owned()];
-            let env_is_empty = document
-                .get(&env)
-                .and_then(Value::as_object)
-                .is_some_and(serde_json::Map::is_empty);
-            if !env_was_there && env_is_empty {
-                document = document.remove(&env).ok()?;
-            }
-            Some(document)
+                let env = [ENV.to_owned()];
+                let env_is_empty = document
+                    .get(&env)
+                    .and_then(Value::as_object)
+                    .is_some_and(serde_json::Map::is_empty);
+                if !env_was_there && env_is_empty {
+                    document = document.remove(&env).ok()?;
+                }
+                Some(document)
+            })
         });
         match removed {
             Ok(document) if !file_was_there && document.is_empty_object() => {
                 // The run had removed the file: it is gone again.
-                let _ = std::fs::remove_file(&self.file);
+                let _ = std::fs::remove_file(&file);
             }
             Ok(_) => {}
             Err(error) => tracing::warn!(
                 %error,
-                file = %self.file.display(),
+                file = %file.display(),
                 "an empty variable stays in Claude Code's settings"
             ),
         }
@@ -139,9 +166,17 @@ fn at(key: &str) -> [String; 2] {
     [ENV.to_owned(), key.to_owned()]
 }
 
-/// The file as a document. `None`: no file, or one that is not JSON.
-fn read(file: &Path) -> Option<Document> {
-    Document::parse(&std::fs::read(file).ok()?).ok()
+/// The file as a document; `None` for no file. A file that cannot be read,
+/// or that is not a JSON object, is an error: no edit replaces it.
+fn read(file: &Path) -> std::io::Result<Option<Document>> {
+    let bytes = match std::fs::read(file) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    Document::parse(&bytes)
+        .map(Some)
+        .map_err(|_| std::io::Error::other("the file is not a JSON object"))
 }
 
 /// The variables of [`KEYS`] that the document sets to a text that is not
@@ -311,5 +346,66 @@ mod tests {
             watch.settle(Duration::from_millis(400));
         });
         assert_eq!(std::fs::read_to_string(&file).expect("read"), own);
+    }
+
+    /// A file that an editor left half saved while the file waited is not
+    /// replaced: the person's text stays as it is.
+    #[test]
+    fn a_file_that_is_not_json_meanwhile_stays() {
+        let (_dir, file) = settings(
+            r#"{"model":"opus","env":{"ANTHROPIC_BASE_URL":"https://a.example.com/v1/anthropic"}}"#,
+        );
+        let watch = Watch::of(file.clone());
+        std::fs::write(&file, r#"{"model":"opus"}"#).expect("the run");
+        let half = r#"{"model":"opus","#;
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(Duration::from_millis(120));
+                std::fs::write(&file, half).expect("the editor");
+            });
+            watch.settle(Duration::from_millis(400));
+        });
+        assert_eq!(std::fs::read_to_string(&file).expect("read"), half);
+    }
+
+    /// A settings file that is not JSON after the run is not written.
+    #[test]
+    fn a_file_that_is_not_json_after_the_run_is_not_written() {
+        let (_dir, file) =
+            settings(r#"{"env":{"ANTHROPIC_BASE_URL":"https://a.example.com/v1/anthropic"}}"#);
+        let watch = Watch::of(file.clone());
+        std::fs::write(&file, "not json").expect("the run");
+        assert!(watch.settle(Duration::from_millis(10)).is_empty());
+        assert_eq!(std::fs::read_to_string(&file).expect("read"), "not json");
+    }
+
+    /// A settings file that is a link (dotfiles) stays a link: the writes
+    /// go to the file it names.
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_settings_file_stays_a_link() {
+        let dir = tempfile::tempdir().expect("dir");
+        let target = dir.path().join("dotfiles-settings.json");
+        let link = dir.path().join("settings.json");
+        std::fs::write(
+            &target,
+            r#"{"model":"opus","env":{"ANTHROPIC_BASE_URL":"https://a.example.com/v1/anthropic"}}"#,
+        )
+        .expect("target");
+        std::os::unix::fs::symlink(&target, &link).expect("link");
+        let watch = Watch::of(link.clone());
+        let left = "{\n  \"model\": \"opus\"\n}\n";
+        std::fs::write(&target, left).expect("the run");
+
+        let (gone, seen) = settle_and_see(watch, &link);
+        assert_eq!(gone, ["ANTHROPIC_BASE_URL"]);
+        assert_eq!(seen.expect("between")["env"]["ANTHROPIC_BASE_URL"], "");
+        assert!(
+            std::fs::symlink_metadata(&link)
+                .expect("link")
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(std::fs::read_to_string(&target).expect("read"), left);
     }
 }

@@ -14,6 +14,7 @@ import {
   withDraftHelperSources,
 } from "@/openappa/draft-helper-sources";
 import {
+  ENVIRONMENTS_FOLDER,
   ENVIRONMENT_VALIDATIONS_FOLDER,
   resolveEnvironmentFolders,
 } from "@/openappa/environment-folders";
@@ -1128,7 +1129,65 @@ function assertCurrentCollection(
       "The validation source changed; reload before running",
     );
 }
-export async function getOpenAppaPolicyTestRuns(organizationId: string) {
+/**
+ * The run history as a caller reads it. Someone who may read the Guardrails
+ * policy and not change it sees a validation's results only where they may
+ * read its environment's policy, as in the collection. A run with none of
+ * its results left is left out, and what a run says of the whole policy is
+ * withheld from them, since it may quote a document they may not read.
+ */
+export async function readableOpenAppaPolicyTestRuns(
+  organizationId: string,
+  userId: string,
+) {
+  const runs = await getOpenAppaPolicyTestRuns(organizationId);
+  if (
+    runs.length === 0 ||
+    (await userHasPermission(
+      userId,
+      organizationId,
+      "guardrailsPolicy",
+      "update",
+    ))
+  )
+    return runs;
+  const { environments } = await getOpenAppaPolicyTests(organizationId, userId);
+  const named = environments.filter(
+    ({ environment }) => environment !== DEFAULT_ENVIRONMENT_KEY,
+  );
+  const access = await levelAccess({
+    organizationId,
+    userId,
+    environmentIds: named.map(({ environment }) => environment),
+  });
+  // A result in a named environment's folder is that environment's. One
+  // under `environments/` in no folder kept now was a deleted
+  // environment's, which no one reads.
+  const shown = (path: string) => {
+    const owner = named.find(({ folder }) => path.startsWith(`${folder}/`));
+    if (owner) return access.readable(owner.environment);
+    return !path.split("/").includes(ENVIRONMENTS_FOLDER);
+  };
+  if (runs.every((run) => run.files.every((file) => shown(file.path))))
+    return runs;
+  return runs.flatMap((run) => {
+    const files = run.files.filter((file) => shown(file.path));
+    if (files.length === run.files.length) return [run];
+    if (files.length === 0) return [];
+    return [
+      {
+        ...run,
+        files,
+        validation: { ...run.validation, errors: [], warnings: [] },
+        ...(run.executionError === undefined
+          ? {}
+          : { executionError: "The run did not finish." }),
+      },
+    ];
+  });
+}
+
+async function getOpenAppaPolicyTestRuns(organizationId: string) {
   enabled();
   const rows = await OpenAppaPolicyTestsModel.listRuns(organizationId);
   return rows.map((row) => {

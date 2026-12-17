@@ -6,7 +6,7 @@ import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import logger from "@/logging";
 import {
-  getOpenAppaPolicyTestRuns,
+  readableOpenAppaPolicyTestRuns,
   readableOpenAppaPolicyTests,
   inspectOpenAppaPolicyTests,
   type PolicyTestProgressEvent,
@@ -141,7 +141,12 @@ const routes: FastifyPluginAsyncZod = async (app) => {
       },
     },
     async (request, reply) =>
-      reply.send(await getOpenAppaPolicyTestRuns(request.organizationId)),
+      reply.send(
+        await readableOpenAppaPolicyTestRuns(
+          request.organizationId,
+          request.user.id,
+        ),
+      ),
   );
   app.post(
     "/api/openappa/policy-tests/preview",

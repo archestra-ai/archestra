@@ -101,6 +101,33 @@ describe("policy test authorization", () => {
         runsIn: body.runsIn.map((placed) => placed.path).sort(),
       };
     };
+    // Both are run, so the run history holds a result for each.
+    const ran = await ctx.app.inject({
+      method: "POST",
+      url: "/api/openappa/policy-tests/run",
+      payload: {
+        files: [
+          { path: "read.appa", content: "mcp/files/read {}\nexpect allow" },
+          { path: own, content: "mcp/payments_api/refund {}\nexpect deny" },
+        ],
+        sourceVersion: save.json().version,
+      },
+    });
+    expect(ran.statusCode, ran.body).toBe(200);
+    const history = async () => {
+      const response = await ctx.app.inject({
+        method: "GET",
+        url: "/api/openappa/policy-tests/runs",
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      return {
+        paths: (response.json() as Array<{ files: { path: string }[] }>).map(
+          (run) => run.files.map((file) => file.path).sort(),
+        ),
+        text: response.body,
+      };
+    };
+    expect((await history()).paths).toEqual([[own, "read.appa"]]);
     const all = await read();
     expect(all).toMatchObject({
       files: [own, "read.appa"],
@@ -121,6 +148,11 @@ describe("policy test authorization", () => {
       environments: ["Default"],
       runsIn: ["read.appa"],
     });
+    // The run history holds no result of Launch's validation for them.
+    const scoped = await history();
+    expect(scoped.paths).toEqual([["read.appa"]]);
+    expect(scoped.text).not.toContain(launch.id);
+    expect(scoped.text).not.toContain("payments_api");
 
     // With read access to Launch, its validations are theirs to read.
     const policy = await ResourcePermissionPolicyModel.find({
@@ -139,6 +171,7 @@ describe("policy test authorization", () => {
       ],
     });
     expect(await read()).toEqual(all);
+    expect((await history()).paths).toEqual([[own, "read.appa"]]);
 
     // Saving replaces the whole collection, so whoever may save reads all.
     const editor = await makeUser();

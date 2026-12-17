@@ -4,7 +4,7 @@
 //! FileDescription) where they would show `archestra.exe`. The manifest
 //! gives the dialogs of the tray icon the controls of the system and the
 //! scale of each screen, and has Windows make no console window for a
-//! start with no terminal (a link, a double-click, the start at login); a
+//! start with no terminal (a link, a double-click, the Start menu); a
 //! run in a terminal sees no change. The program is signed after the
 //! build, so the resources are inside the signature. Other systems get
 //! nothing.

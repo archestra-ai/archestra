@@ -88,6 +88,7 @@ import config, {
   parseTrustProxy,
   parseVirtualKeyDefaultExpiration,
   resolveAllowedOrigins,
+  resolveAuthCookiePrefix,
   validateShutdownPodGrace,
 } from "./config";
 
@@ -876,6 +877,65 @@ describe("parseBodyLimit", () => {
     test("should return default value for space between number and unit", () => {
       expect(parseBodyLimit("50 MB", DEFAULT_VALUE)).toBe(DEFAULT_VALUE);
     });
+  });
+});
+
+describe("resolveAuthCookiePrefix", () => {
+  // Browsers ignore the port of a cookie, so two local stacks on one host
+  // need cookie names of their own.
+  test("a development run on another port names its cookies with the port", () => {
+    expect(
+      resolveAuthCookiePrefix({
+        configured: undefined,
+        port: 47610,
+        production: false,
+      }),
+    ).toBe("archestra_47610");
+    expect(
+      resolveAuthCookiePrefix({
+        configured: undefined,
+        port: 41733,
+        production: false,
+      }),
+    ).toBe("archestra_41733");
+  });
+
+  test("the default port keeps the default prefix", () => {
+    expect(
+      resolveAuthCookiePrefix({
+        configured: undefined,
+        port: 3000,
+        production: false,
+      }),
+    ).toBe("archestra");
+  });
+
+  // A new name would sign every person out once at the upgrade.
+  test("a production run keeps the default prefix on every port", () => {
+    expect(
+      resolveAuthCookiePrefix({
+        configured: "  ",
+        port: 8080,
+        production: true,
+      }),
+    ).toBe("archestra");
+  });
+
+  test("ARCHESTRA_AUTH_COOKIE_PREFIX wins", () => {
+    expect(
+      resolveAuthCookiePrefix({
+        configured: " staging ",
+        port: 47610,
+        production: false,
+      }),
+    ).toBe("staging");
+    expect(
+      resolveAuthCookiePrefix({
+        configured: "staging",
+        port: 3000,
+        production: true,
+      }),
+    ).toBe("staging");
   });
 });
 

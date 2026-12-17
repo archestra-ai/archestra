@@ -91,13 +91,6 @@ fn one_line(name: &str) -> String {
     }
 }
 
-/// The name of a deployment's product as the value of `Name=` in a desktop
-/// entry.
-#[cfg(any(target_os = "linux", test))]
-pub(crate) fn entry_name(name: &str) -> String {
-    entry_text(&one_line(name))
-}
-
 /// Writes the entry of this user for the program that the tray icon starts
 /// from, with the name and the icon of the current deployment. A failure
 /// is only a line in the log: the tray icon runs without it.
@@ -313,8 +306,8 @@ fn write_if_other(path: &Path, content: &[u8]) -> io::Result<bool> {
 
 // ---- macOS -----------------------------------------------------------------
 
-/// The folder of the app in `~/Applications`. Its name stays: the start at
-/// login and LaunchServices know the app by its path.
+/// The folder of the app in `~/Applications`. Its name stays:
+/// LaunchServices knows the app by its path.
 #[cfg(any(target_os = "macos", test))]
 pub(crate) const APP: &str = "Archestra.app";
 
@@ -368,18 +361,6 @@ pub(crate) fn app_of_program(program: &Path) -> Option<&Path> {
         .extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case("app"));
     (macos.file_name()? == "MacOS" && contents.file_name()? == "Contents" && is_app).then_some(app)
-}
-
-/// The program that the tray icon runs from on macOS: the one of the app
-/// when it is there, so that the tray icon is the app that macOS gives
-/// the links to; else the one that [`super::program_to_start`] names.
-#[cfg(target_os = "macos")]
-pub(crate) fn tray_program(home: &Path) -> PathBuf {
-    let program = app_program(&app_path(home));
-    if program.is_file() {
-        return program;
-    }
-    super::program_to_start(home)
 }
 
 /// A text as the content of an element of a property list.

@@ -3298,7 +3298,7 @@ mod tests {
                 r#"{"event":"app","app":"claude-code","label":"Claude Code","state":"started","parts":[]}"#,
                 r#"{"event":"signIn","app":"claude-code","state":"skipped","detail":"Sign in when you first use it."}"#,
                 r#"{"event":"app","app":"claude-code","state":"connected"}"#,
-                r#"{"event":"app","app":"cursor","state":"unchanged","text":"Cursor needs your approval again: connect it from Clients."}"#,
+                r#"{"event":"app","app":"cursor","state":"unchanged","text":"Cursor needs your approval again: connect it on the Connect page."}"#,
             ],
         );
         assert!(status.view().can_cancel);
@@ -3311,7 +3311,7 @@ mod tests {
         assert_eq!(
             end.body.as_deref(),
             Some(
-                "Acme AI now uses it. Cursor needs your approval again: connect it from Clients. Claude Code needs a sign-in: use Sign in to the MCP gateway in the menu of the Acme AI icon, or sign in when you first use it."
+                "Acme AI now uses it. Cursor needs your approval again: connect it on the Connect page. Claude Code needs a sign-in: use Sign in to the MCP gateway in the menu of the Acme AI icon, or sign in when you first use it."
             )
         );
         assert!(end.text.starts_with("Added staging. Acme AI now uses it. "));

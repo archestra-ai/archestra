@@ -219,16 +219,14 @@ HTTPS is required except on loopback addresses for local development.
 From `platform/`:
 
 ```sh
-pnpm --dir backend exec vitest run src/routes/client-connection/decision.client-connection.route.test.ts src/services/agent-connection-setup/bootstrap/client-connection-installer.unit.test.ts
-pnpm --dir frontend exec vitest run src/app/connection/client-connection-approval.test.tsx src/app/connection/connect-command-panel.test.tsx
+pnpm --dir backend exec vitest run src/routes/client-connection src/services/agent-connection-setup/bootstrap/client-connection-installer.unit.test.ts
+pnpm --dir frontend exec vitest run src/app/connection
 ```
 
-For a real run, use Tilt, fetch the installer from the local frontend, and run it
-inside a disposable container or VM. Use Chrome to approve or deny the printed URL.
-Check the generated client configuration and complete native MCP OAuth. Do not run
-setup against a developer's personal client configuration as a test fixture.
+For a real run, use the `archestra` app against a local stack, and approve or deny
+its request in Chrome. Do not run setup against a developer's personal client
+configuration as a test fixture.
 
-Test the signed-out redirect, matching code requirement, mismatched client/OS,
-denial, expired request, duplicate decision, transient polling failures, and
-single-use script download. Check the original connection page still works without
-`connectRequest` in its URL.
+Test the signed-out redirect, matching code requirement, denial, expired request,
+duplicate decision and transient polling failures. Check the Connect page still
+works without `connectRequest` in its URL.

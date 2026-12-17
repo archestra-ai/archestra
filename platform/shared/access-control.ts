@@ -648,7 +648,7 @@ export const requiredEndpointPermissionsMap: Partial<
 
   // Connection setup: resource-level checks (mcpGateway/llmProxy read access,
   // skill admin) are conditional on what the setup includes and enforced in
-  // the route handler. The script GET is public (token-authenticated).
+  // the route handler.
   [RouteId.StartClientConnection]: {},
   [RouteId.PollClientConnection]: {},
   // Any signed-in user may review a request and approve their own setup.
@@ -671,9 +671,6 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.PutCodingSession]: {},
   [RouteId.PutCodingSessionFile]: {},
   [RouteId.PutAgentSetup]: {},
-  // Connect runs: any signed-in user makes and reads their own (the service
-  // answers another user's as unknown); the program's take is public, as a
-  // run id lets it name the page's click and nothing more.
   // Desktop devices. The tunnel client's own calls are public: sign-in start and
   // poll carry a polling proof, the program download and its install scripts
   // are not secret, and the tunnel endpoints authenticate with the device key.
@@ -712,12 +709,6 @@ export const requiredEndpointPermissionsMap: Partial<
   // never a known 404. Reads nothing protected — the answer is the same for
   // every caller — so any authenticated member may ask.
   [RouteId.GetMfilesVafAddOnDistribution]: {},
-  // Provisions a personal virtual key for the manual /connection flow. The
-  // llmVirtualKey:create check is enforced in the handler (mirrors the
-  // virtual-key branch of CreateConnectionSetup).
-  // Provisions a personal passthrough key for the manual /connection flow
-  // (X-Archestra-Virtual-Key attribution). llmVirtualKey:create + llmProxy read
-  // access are enforced in the handler.
   // A signed-in member lists only their own connected clients.
   [RouteId.GetConnectedClients]: {},
   [RouteId.GetConnectedDevices]: {},

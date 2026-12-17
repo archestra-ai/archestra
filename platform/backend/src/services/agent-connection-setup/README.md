@@ -65,7 +65,7 @@ guard/              startup guard renderers
   startup-guard.windows.ts  PowerShell guard
   clients/                  per-client descriptors: binary, paths, disconnect steps
 payloads/           files the scripts write to disk (handoff helpers, OpenCode plugin)
-bootstrap/          the Node.js installer served by the client-connection routes
+bootstrap/          the Node.js installer: kept, not served; to be ported to the app
 desktop/            Claude Desktop extension bundle and its installer
 ```
 

@@ -22,9 +22,10 @@ pub const PLAN_FORMAT: u64 = 1;
 pub(crate) const PROGRAM_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The step types that this program carries out.
-const STEP_TYPES: [&str; 12] = [
+const STEP_TYPES: [&str; 13] = [
     "fileWrite",
     "jsonSet",
+    "jsonSetProgramCommand",
     "jsonRemove",
     "jsonListAdd",
     "jsonStringLines",
@@ -133,6 +134,7 @@ impl Part {
 pub enum Action {
     FileWrite(FileWrite),
     JsonSet(JsonSet),
+    JsonSetProgramCommand(JsonSetProgramCommand),
     JsonRemove(JsonRemove),
     JsonListAdd(JsonListAdd),
     JsonStringLines(JsonStringLines),
@@ -201,6 +203,44 @@ pub struct JsonSet {
     /// disconnect takes it away with the value.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub app_keys: Vec<Vec<String>>,
+}
+
+/// Sets the value at a key path of a JSON object file to the command line
+/// that runs this program (`~/.archestra/bin/archestra`) with `args`,
+/// quoted for the system shell: `/bin/sh`, or `cmd` on Windows. An app runs
+/// it for a short-lived credential of the CLI grant.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JsonSetProgramCommand {
+    pub file: PathRef,
+    pub at: Vec<String>,
+    pub args: Vec<String>,
+    /// The value is this object with the command line at its key: one step
+    /// writes the whole entry, as two steps cannot change one place.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub within: Option<Within>,
+}
+
+/// An object around the command line of [`JsonSetProgramCommand`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Within {
+    pub value: serde_json::Map<String, serde_json::Value>,
+    pub key: String,
+}
+
+impl JsonSetProgramCommand {
+    /// The value the step writes, with the command line `line`.
+    pub fn value(&self, line: String) -> serde_json::Value {
+        match &self.within {
+            Some(within) => {
+                let mut object = within.value.clone();
+                object.insert(within.key.clone(), serde_json::Value::String(line));
+                serde_json::Value::Object(object)
+            }
+            None => serde_json::Value::String(line),
+        }
+    }
 }
 
 /// Removes a key, when it is there and `when` matches: of a JSON file
@@ -719,6 +759,7 @@ impl Place {
         let key = |at: &[String]| at.iter().cloned().map(Segment::Key).collect();
         match action {
             Action::JsonSet(JsonSet { file, at, .. })
+            | Action::JsonSetProgramCommand(JsonSetProgramCommand { file, at, .. })
             | Action::TomlSet(JsonSet { file, at, .. })
             | Action::JsonListAdd(JsonListAdd { file, at, .. })
             | Action::JsonStringLines(JsonStringLines { file, at, .. }) => vec![Self::Json {
@@ -849,6 +890,28 @@ impl Step {
             Action::JsonSet(JsonSet { at, .. })
             | Action::JsonListAdd(JsonListAdd { at, .. })
             | Action::JsonStringLines(JsonStringLines { at, .. }) => check_at(at),
+            Action::JsonSetProgramCommand(set) => {
+                check_at(&set.at)?;
+                if set.args.is_empty() {
+                    return Err("it runs the program with no arguments".to_owned());
+                }
+                if set.args.iter().any(|arg| {
+                    arg.is_empty() || arg.chars().any(|c| c.is_control() || c == '"' || c == '%')
+                }) {
+                    return Err(
+                        "an argument of its command is empty or cannot be quoted for every shell"
+                            .to_owned(),
+                    );
+                }
+                if set.within.as_ref().is_some_and(|within| {
+                    within.key.is_empty() || within.value.contains_key(&within.key)
+                }) {
+                    return Err(
+                        "the key of its command is empty or already in its value".to_owned()
+                    );
+                }
+                Ok(())
+            }
             Action::TomlSet(set) => {
                 check_at(&set.at)?;
                 if set.value.is_null() {
@@ -912,6 +975,7 @@ impl Action {
         match self {
             Self::FileWrite(step) => visit(&step.path),
             Self::JsonSet(step) | Self::TomlSet(step) => visit(&step.file),
+            Self::JsonSetProgramCommand(step) => visit(&step.file),
             Self::JsonRemove(step) | Self::TomlRemove(step) => visit(&step.file),
             Self::JsonListAdd(step) => visit(&step.file),
             Self::JsonStringLines(step) => visit(&step.file),

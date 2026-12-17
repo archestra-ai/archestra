@@ -388,7 +388,7 @@ export function GithubAppPermissionsStep({
   if (!grants)
     return (
       <InlineNotice variant="warning">
-        <InlineNoticeText className="flex-1">
+        <InlineNoticeText>
           {error ??
             "This needs a GitHub App: connect the policy repository through one first."}
         </InlineNoticeText>

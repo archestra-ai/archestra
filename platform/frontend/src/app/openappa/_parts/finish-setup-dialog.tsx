@@ -844,16 +844,14 @@ function PullRequestsStep({
           <span className="font-medium">
             {`Could not open the ${changeRequestShort} for the servers' folder`}
           </span>
-          <InlineNoticeText className="flex-1">
-            {include.error}
-          </InlineNoticeText>
+          <InlineNoticeText>{include.error}</InlineNoticeText>
         </InlineNotice>
       ) : null}
       {syncFailure ? (
         <InlineNotice variant="error">
           <AlertTriangle aria-hidden />
           <span className="font-medium">Could not sync</span>
-          <InlineNoticeText className="flex-1">{syncFailure}</InlineNoticeText>
+          <InlineNoticeText>{syncFailure}</InlineNoticeText>
         </InlineNotice>
       ) : null}
     </>

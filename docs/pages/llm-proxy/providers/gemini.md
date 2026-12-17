@@ -113,6 +113,18 @@ For non-GKE environments, Vertex AI supports several authentication methods thro
 
 See the [Vertex AI authentication guide](https://cloud.google.com/vertex-ai/docs/authentication) for detailed setup instructions for each environment.
 
+### Several Google Cloud Projects
+
+A keyless Gemini connection can use its own project instead of the deployment's. Under **Advanced**, set any of:
+
+- **Project ID** and **Location**: where its requests run.
+- **Workload identity provider**: sign in through Workload Identity Federation instead of the deployment's credentials.
+- **Service account**: one to impersonate after that sign-in (optional).
+
+Empty fields fall back to the deployment's settings. **Test & Create** makes a real call, so an identity without Vertex AI access in the project is refused.
+
+Workload Identity Federation exchanges the OIDC token in [`ARCHESTRA_GEMINI_VERTEX_AI_WORKLOAD_IDENTITY_TOKEN_FILE`](/docs/admin/deployment/configuration#ARCHESTRA_GEMINI_VERTEX_AI_WORKLOAD_IDENTITY_TOKEN_FILE), such as a Kubernetes projected service account token. Grant `roles/aiplatform.user` in the project to the federated principal, or to the service account it impersonates. See [Workload Identity Federation with Kubernetes](https://cloud.google.com/iam/docs/workload-identity-federation-with-kubernetes).
+
 ## Prompt Caching
 
 Cache a long system prompt or tool list once, and every request that references it bills its input at Gemini's cached rate.

@@ -9,6 +9,7 @@ import { z } from "zod";
 import { serviceAccountUserId } from "@/auth/service-account-user-id";
 import { LlmProviderApiKeyModel, ModelModel, ModelPoolModel } from "@/models";
 import type { ModelInfo } from "@/routes/chat/model-fetchers/types";
+import { githubCopilotCatalogModelId } from "@/services/github-copilot-model";
 import { assertSubscriptionCredentialForProvider } from "@/services/subscription-credential-guard";
 import { ApiError } from "@/types";
 import {
@@ -100,9 +101,13 @@ export async function resolveProxyModelsApiKey(params: {
     );
   }
 
-  // Match inference: context-window hints are not distinct catalog models.
+  // Match inference: context-window hints are not distinct catalog models,
+  // and a Copilot Claude id is checked under its catalog spelling.
   const requestedModel = params.requestedModel
-    ? stripClaudeContextVariantSuffix(params.requestedModel)
+    ? githubCopilotCatalogModelId(
+        provider,
+        stripClaudeContextVariantSuffix(params.requestedModel),
+      )
     : undefined;
   const agent = requestedModel ? await resolveAgent(agentId) : undefined;
   const assertModelAccess = async (authenticatedUserId?: string) => {

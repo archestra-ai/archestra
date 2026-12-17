@@ -361,7 +361,26 @@ function RootPolicySource({
     );
   return (
     <div className="overflow-hidden rounded-b-lg border bg-background">
-      <InlineNotice variant="neutral">
+      <InlineNotice
+        variant="neutral"
+        action={
+          <>
+            {editUrl && (
+              <Button asChild size="xs" variant="outline">
+                <a href={editUrl} target="_blank" rel="noopener noreferrer">
+                  <span>Edit in repository</span>
+                  <ExternalLink aria-hidden />
+                </a>
+              </Button>
+            )}
+            {!managed && canUpdate && (
+              <OpenAppaChatButton size="xs" variant="outline">
+                <span>Change in chat</span>
+              </OpenAppaChatButton>
+            )}
+          </>
+        }
+      >
         <LockKeyhole aria-hidden />
         <span className="font-medium">Read-only source</span>
         <InlineNoticeText>
@@ -371,19 +390,6 @@ function RootPolicySource({
               ? "Change this policy with the configuration agent in chat."
               : "Ask an administrator to change this policy."}
         </InlineNoticeText>
-        {editUrl && (
-          <Button asChild size="xs" variant="outline" className="ml-auto">
-            <a href={editUrl} target="_blank" rel="noopener noreferrer">
-              <span>Edit in repository</span>
-              <ExternalLink aria-hidden />
-            </a>
-          </Button>
-        )}
-        {!managed && canUpdate && (
-          <OpenAppaChatButton size="xs" variant="outline" className="ml-auto">
-            <span>Change in chat</span>
-          </OpenAppaChatButton>
-        )}
       </InlineNotice>
       <AnnotatedEditor
         content={policy.data.content}
@@ -453,7 +459,16 @@ function EnvironmentPolicySource({
   const followed = followedPolicy(builtIn);
   return (
     <div className="overflow-hidden rounded-b-lg border bg-background">
-      <InlineNotice variant="neutral">
+      <InlineNotice
+        variant="neutral"
+        action={
+          !managed && environment.canUpdate ? (
+            <OpenAppaChatButton size="xs" variant="outline">
+              <span>Change in chat</span>
+            </OpenAppaChatButton>
+          ) : null
+        }
+      >
         <LockKeyhole aria-hidden />
         <span className="font-medium">Read-only source</span>
         <InlineNoticeText>
@@ -463,11 +478,6 @@ function EnvironmentPolicySource({
               ? "Change these rules with the configuration agent in chat."
               : "Ask an administrator to change these rules."}
         </InlineNoticeText>
-        {!managed && environment.canUpdate && (
-          <OpenAppaChatButton size="xs" variant="outline" className="ml-auto">
-            <span>Change in chat</span>
-          </OpenAppaChatButton>
-        )}
       </InlineNotice>
       {rules.data.content.trim() === "" ? (
         <div className="flex h-[min(50vh,560px)] flex-col items-center justify-center gap-3 bg-muted/30 px-4 text-center text-sm text-muted-foreground">

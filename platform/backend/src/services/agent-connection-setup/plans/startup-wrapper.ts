@@ -1,20 +1,17 @@
-import { CLAUDE_CODE_GUARD_CLIENT } from "../guard/clients/claude-code";
 import { CODEX_GUARD_CLIENT } from "../guard/clients/codex";
 
 /**
- * The shell function that starts an app (Claude Code, Codex) with the
- * `archestra` startup check. A `profileBlock` step of the plan writes it
- * between the markers `# >>> archestra <block> >>>` and `# <<< … <<<`, as
- * `# >>> archestra claude-code-startup-check >>>`.
+ * The shell function that starts Codex with the `archestra` startup check.
+ * A `profileBlock` step of the plan writes it between the markers
+ * `# >>> archestra <block> >>>` and `# <<< … <<<`, as
+ * `# >>> archestra codex-startup-check >>>`. The program's Claude Code plan
+ * has none: a computer connected before takes its block off.
  *
  * The function asks `archestra startup-check run` which arguments to add,
  * then starts the app itself. Whatever the program does (missing, older,
  * crashed, garbage on stdout), the app starts with the user's arguments and
  * the exit status is the app's.
  */
-
-/** The name of the profile block (its markers). */
-export const CLAUDE_CODE_STARTUP_BLOCK = "claude-code-startup-check";
 
 /** The name of Codex's profile block (its markers). */
 export const CODEX_STARTUP_BLOCK = "codex-startup-check";
@@ -24,7 +21,7 @@ export type StartupWrapperShell = "bash" | "zsh" | "powershell";
 /** What the function text says and runs for one app. */
 interface StartupWrapperApp {
   /** The app's id, as `archestra startup-check run <id>` takes it. */
-  appId: "claude-code" | "codex";
+  appId: "codex";
   /** The app's command, and the name of the function. */
   binary: string;
   /** The app's name in the comment at the top. */
@@ -32,10 +29,6 @@ interface StartupWrapperApp {
   /** First arguments that start the app with no check. */
   utility: readonly string[];
 }
-
-/** First arguments that start a utility of Claude Code: no check. */
-export const CLAUDE_CODE_UTILITY_SUBCOMMANDS: readonly string[] =
-  CLAUDE_CODE_GUARD_CLIENT.utilitySubcommands;
 
 /** First arguments for which the managed instructions are not passed. */
 export const STARTUP_PROMPT_SKIP_SUBCOMMANDS: readonly string[] = [
@@ -72,18 +65,6 @@ export const STARTUP_PROMPT_SKIP_SUBCOMMANDS: readonly string[] = [
   "help",
 ];
 
-/** Options (as `flag` or `flag=value`) that already set a system prompt. */
-export const STARTUP_PROMPT_SKIP_FLAGS: readonly string[] = [
-  "--system-prompt",
-  "--system-prompt-file",
-  "--append-system-prompt",
-  "--append-system-prompt-file",
-  "--help",
-  "-h",
-  "--version",
-  "-v",
-];
-
 /** First arguments that start a utility of Codex: no check. */
 export const CODEX_UTILITY_SUBCOMMANDS: readonly string[] =
   CODEX_GUARD_CLIENT.utilitySubcommands;
@@ -95,21 +76,6 @@ export const CODEX_HELP_AND_VERSION: readonly string[] = [
   "--version",
   "-V",
 ];
-
-const HELP_AND_VERSION = ["--help", "-h", "--version", "-v"];
-
-/** The text between the markers, for one shell. */
-export function claudeCodeStartupWrapper(shell: StartupWrapperShell): string {
-  return startupWrapper(
-    {
-      appId: "claude-code",
-      binary: CLAUDE_CODE_GUARD_CLIENT.binary,
-      label: CLAUDE_CODE_GUARD_CLIENT.label,
-      utility: [...CLAUDE_CODE_UTILITY_SUBCOMMANDS, ...HELP_AND_VERSION],
-    },
-    shell,
-  );
-}
 
 /** Codex's text between the markers, for one shell. */
 export function codexStartupWrapper(shell: StartupWrapperShell): string {

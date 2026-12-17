@@ -10,15 +10,17 @@ import {
   recordEntries,
   systemPrompt,
 } from "@archestra/dreamer-rs";
-import { createDirectLLMModel } from "@/clients/llm-client";
-import { resolveApiKeyFromChatApiKey } from "@/knowledge-base/kb-llm-client";
 import logger from "@/logging";
 import CodingSessionModel from "@/models/coding-session";
 import DreamerInsightModel from "@/models/dreamer-insight";
 import DreamerRecordModel from "@/models/dreamer-record";
 import DreamerRunModel from "@/models/dreamer-run";
 import DreamerSetupModel from "@/models/dreamer-setup";
-import { dreamerGenerateText } from "@/services/dreamer-llm";
+import {
+  type DreamerModel,
+  dreamerGenerateText,
+  dreamerModel,
+} from "@/services/dreamer-llm";
 import {
   coreThresholds,
   resolveDreamerModel,
@@ -36,10 +38,6 @@ import {
   DreamerChangeKindSchema,
   type DreamerScope,
 } from "@/types/dreamer";
-import {
-  defaultMaxOutputTokens,
-  resolveModelOutputBudget,
-} from "@/utils/llm-resolution";
 
 /**
  * The dreamer job: one run over each person's newest uploaded sessions (all,
@@ -627,42 +625,27 @@ class Calls {
 async function resolveModel(organizationId: string): Promise<Ask> {
   const chosen = await resolveDreamerModel(organizationId, "run");
   if (!chosen) throw new DreamerRunError(NO_MODEL);
-  const { keyId, model } = chosen;
-  const resolved = await resolveApiKeyFromChatApiKey(keyId);
-  if (!resolved) throw new DreamerRunError(NO_MODEL);
-  let llm: ReturnType<typeof createDirectLLMModel>;
+  let llm: DreamerModel | null;
   try {
-    llm = createDirectLLMModel({
-      provider: resolved.provider,
-      apiKey: resolved.apiKey ?? undefined,
-      modelName: model.modelId,
-      baseUrl: resolved.baseUrl,
-      chatApiKeyId: keyId,
+    llm = await dreamerModel({
+      keyId: chosen.keyId,
+      modelName: chosen.model.modelId,
     });
   } catch (error) {
     throw new DreamerRunError(
       error instanceof Error ? error.message : NO_MODEL,
     );
   }
-  const maxOutputTokens = defaultMaxOutputTokens(
-    resolved.provider,
-    await resolveModelOutputBudget({
-      provider: resolved.provider,
-      modelName: model.modelId,
-      chatApiKeyId: keyId,
-    }),
-  );
+  if (!llm) throw new DreamerRunError(NO_MODEL);
+  const model = llm;
   const system = systemPrompt();
   // No temperature: the prototype ran `claude -p` with the model's default.
   return ({ prompt, signal }) =>
     dreamerGenerateText({
       source: "dreamer:run",
-      provider: resolved.provider,
-      model: llm,
-      modelName: model.modelId,
+      model,
       system,
       prompt,
-      maxOutputTokens,
       abortSignal: AbortSignal.any([
         signal,
         AbortSignal.timeout(CALL_TIMEOUT_MS),

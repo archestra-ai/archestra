@@ -3,11 +3,7 @@ import {
   GIT_REPOSITORY_NOT_FOUND_CODE,
 } from "@archestra/shared";
 import { AlertTriangle } from "lucide-react";
-import {
-  InlineNotice,
-  InlineNoticeBody,
-  InlineNoticeText,
-} from "@/components/ui/inline-notice";
+import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 
 /** A scan that could not read its repository, as the import queries report it. */
 export interface RepositoryReadFailure {
@@ -47,12 +43,10 @@ export function RepositoryReadNotice({
       ? "The host’s request limit is used up. Try again later."
       : failure.message;
   return (
-    <InlineNotice variant="error" className="items-start">
-      <AlertTriangle className="mt-0.5" />
-      <InlineNoticeBody>
-        <span className="font-medium">{title}</span>
-        <InlineNoticeText>{text}</InlineNoticeText>
-      </InlineNoticeBody>
+    <InlineNotice variant="error">
+      <AlertTriangle />
+      <span className="font-medium">{title}</span>
+      <InlineNoticeText>{text}</InlineNoticeText>
     </InlineNotice>
   );
 }

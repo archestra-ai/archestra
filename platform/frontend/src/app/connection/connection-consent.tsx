@@ -17,6 +17,7 @@ import { ConnectionFlow } from "./connection-flow";
 import { getConnectableProviders } from "./connection-flow.utils";
 import { ProgramRequestFlow } from "./program-request-flow";
 import { shownRequestApps } from "./program-request.utils";
+import { SignInApproval } from "./sign-in-approval";
 
 export function ConnectionConsent() {
   const appName = useAppName();
@@ -44,7 +45,11 @@ export function ConnectionConsent() {
   const appsLabel =
     requestedClient?.label ??
     (programApps.length > 1 ? "your apps" : "your app");
-  const approvalDocumentTitle = `Connect ${appsLabel}`;
+  // `archestra login`: the page approves the program's sign-in alone.
+  const signIn = programRequest && request.data?.signIn === true;
+  const approvalDocumentTitle = signIn
+    ? `Sign in to ${appName}`
+    : `Connect ${appsLabel}`;
   usePageTitle(approvalDocumentTitle);
   const { data: defaultMcpGateway } = useDefaultMcpGateway();
   const organizationQuery = useOrganization(true, { fresh: true });
@@ -91,7 +96,9 @@ export function ConnectionConsent() {
     <PageLayout
       title={
         <span className="text-lg sm:text-2xl">
-          {`Connect ${appsLabel} to ${appName}`}
+          {signIn
+            ? approvalDocumentTitle
+            : `Connect ${appsLabel} to ${appName}`}
         </span>
       }
       documentTitle={approvalDocumentTitle}
@@ -107,7 +114,14 @@ export function ConnectionConsent() {
           onRetry={() => void organizationQuery.refetch()}
         />
       ) : null}
-      {organization && connectRequest && programRequest && (
+      {connectRequest && signIn && (
+        <section className="mb-6 max-w-2xl">
+          <div className="overflow-hidden rounded-xl border bg-card">
+            <SignInApproval requestId={connectRequest} />
+          </div>
+        </section>
+      )}
+      {organization && connectRequest && programRequest && !signIn && (
         <div aria-busy={organizationQuery.isFetching}>
           <ProgramRequestFlow
             requestId={connectRequest}

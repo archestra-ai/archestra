@@ -4,7 +4,7 @@
 # Go toolchain is sourced from Docker's hardened golang image because Alpine's
 # community repo lags upstream Go patch releases. Stays binary-compatible since
 # both images share the Alpine 3.23 base.
-FROM dhi.io/golang:1.26.12-alpine3.23@sha256:8cb690c39660c9f12efbe7ab062c42c58a1f0b5afed1e638eab557ebb786eafa AS go-bin
+FROM dhi.io/golang:1.27.5-alpine3.23@sha256:463bf70c684e049303816eff854e743af30bed18a65694b26e6631151d39e716 AS go-bin
 
 FROM ghcr.io/astral-sh/uv:0.9.30@sha256:538e0b39736e7feae937a65983e49d2ab75e1559d35041f9878b7b7e51de91e4 AS uv-bin
 
@@ -124,7 +124,7 @@ FROM dhi.io/python:3.12.16-alpine3.23-dev@sha256:347f5b1e1b1aab0ac984a0a84e2e367
 # refresh-os-packages.yml moves this date every week. A new value changes the
 # cache key of every RUN below, so the package installs resolve against the
 # distribution's current index instead of a cached layer's old versions.
-ARG OS_PACKAGES_REFRESHED=2026-12-15
+ARG OS_PACKAGES_REFRESHED=2026-12-17
 
 # Install runtime dependencies only (npm copied from node-builder stage to avoid Alpine CVE)
 RUN apk add --no-cache \

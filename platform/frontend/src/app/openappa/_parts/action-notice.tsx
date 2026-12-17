@@ -2,11 +2,7 @@
 
 import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
-import {
-  InlineNotice,
-  InlineNoticeBody,
-  InlineNoticeText,
-} from "@/components/ui/inline-notice";
+import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 
 /**
  * The blue notice for what Guardrails waits on, with the one button that
@@ -27,24 +23,24 @@ export function ActionNotice({
   action?: { label: string; onClick: () => void };
 }) {
   return (
-    <InlineNotice variant="info" className="gap-x-3">
+    <InlineNotice
+      variant="info"
+      action={
+        action ? (
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            onClick={action.onClick}
+          >
+            <span>{action.label}</span>
+          </Button>
+        ) : null
+      }
+    >
       {icon}
-      <InlineNoticeBody>
-        <span className="font-medium">{title}</span>
-        <InlineNoticeText>{text}</InlineNoticeText>
-      </InlineNoticeBody>
-      {action ? (
-        <Button
-          type="button"
-          size="xs"
-          variant="outline"
-          className="ml-auto"
-          data-slot="inline-notice-action"
-          onClick={action.onClick}
-        >
-          <span>{action.label}</span>
-        </Button>
-      ) : null}
+      <span className="font-medium">{title}</span>
+      <InlineNoticeText>{text}</InlineNoticeText>
     </InlineNotice>
   );
 }

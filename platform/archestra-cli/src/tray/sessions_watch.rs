@@ -1,4 +1,4 @@
-//! The offer of the review of the Claude Code sessions: once for each
+//! The first upload of the Claude Code sessions: once for each
 //! context ([`crate::sessions::take_offer`]). The check looks for the
 //! session files, so it runs on a thread of its own: at the start, every
 //! few minutes, and after each action of the menu, which may have added a
@@ -20,7 +20,7 @@ pub struct Watch {
 
 impl Watch {
     /// Starts the checks. `offer` runs on the thread of the checks when the
-    /// review is to be offered.
+    /// upload is to be opened.
     pub fn start(home: &Path, offer: impl Fn() + Send + 'static) -> Arc<Self> {
         let (wake, woken) = mpsc::channel();
         let home = home.to_owned();

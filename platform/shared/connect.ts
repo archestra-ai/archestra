@@ -116,6 +116,30 @@ export const ConnectStepSchema = z.discriminatedUnion("type", [
   }),
   z.strictObject({
     ...StepBase,
+    /**
+     * Sets the value at `at` to a command line that runs this program with
+     * `args`: the program's own path, quoted for the system shell (`/bin/sh`,
+     * or `cmd` on Windows), then each argument quoted. An app runs it to get a
+     * short-lived credential. Undone like `jsonSet`. Only a program that
+     * holds a CLI grant gets this step.
+     *
+     * With `within`, the value at `at` is the object `within.value` with the
+     * command line at its key `within.key`: one step writes the whole entry,
+     * because two steps cannot change one place.
+     */
+    type: z.literal("jsonSetProgramCommand"),
+    file: ConnectPathRefSchema,
+    at: KeyPathSchema,
+    args: z.array(z.string().min(1)).min(1),
+    within: z
+      .strictObject({
+        value: z.record(z.string(), z.unknown()),
+        key: z.string().min(1),
+      })
+      .optional(),
+  }),
+  z.strictObject({
+    ...StepBase,
     type: z.literal("jsonRemove"),
     ...JsonRemoveFields,
     /** The removed value was an earlier setup's own: disconnect leaves it out. */
@@ -296,9 +320,9 @@ export const ConnectPlanSchema = z
     steps: z.array(ConnectStepSchema),
     ending: ConnectEndingSchema,
     /**
-     * The setup's token, the only secret the receipt keeps: it revokes the
-     * setup, reports its result and gets its fresh plan, and nothing else.
-     * A fresh plan carries a new one, and the one before it stops working.
+     * The CLI grant's connect access token. It reports this setup's result,
+     * refreshes its plan and revokes the grant. The long-lived refresh token
+     * stays in the CLI's own credential store, never in agent configuration.
      */
     revokeToken: z.string(),
   })
@@ -401,6 +425,13 @@ export const ConnectManifestSchema = z.object({
    * the program reads it as false, and every connect there is a first one.
    */
   setupRefresh: z.boolean(),
+  /**
+   * This deployment redeems an approval for the CLI grant
+   * (`POST /api/client-connections/grant`), so the program signs in with
+   * one credential. Optional: a deployment of before has no such field, and
+   * a program of before ignores it.
+   */
+  cliGrant: z.boolean().optional(),
   /**
    * The brand icon of this deployment, which the tray icon shows in place
    * of the program's own: the SHA-256, in hex, of the file that
@@ -547,9 +578,9 @@ export function connectContextFileName(origin: string): string {
  * number shows "Update available", so a rollback stays silent. 0: no plan yet.
  */
 export const CONNECTION_SETUP_REVISION: Record<InstallerClientId, number> = {
-  "claude-code": 1,
+  "claude-code": 2,
   cursor: 0,
-  codex: 1,
+  codex: 2,
   chatgpt: 0,
   "claude-desktop": 0,
   "copilot-cli": 0,

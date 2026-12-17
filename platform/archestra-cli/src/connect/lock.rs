@@ -12,6 +12,9 @@
 //!   or in any other way, cannot remove its lock: the next run sees that the
 //!   process of the owner file is gone and takes the lock at once, with no
 //!   wait for the folder to go stale.
+//! - The grant lock (`~/.archestra/grants/<key>.lock`) names its holder the
+//!   same way ([`OwnedLock`]), but nothing refreshes it: a holder that waits
+//!   on the credential store of the system loses it once it is stale.
 
 use std::fs;
 use std::io;
@@ -214,10 +217,46 @@ pub(crate) fn touch(path: &Path, time: SystemTime) -> io::Result<()> {
     }
 }
 
-/// The lock of one app for a whole run, kept fresh by a thread.
-pub(crate) struct AppLock {
+/// A lock whose holder names itself in `<lock>.owner` (its process id): a
+/// holder that has ended gives the lock up at once, with no wait for the
+/// folder to go stale. A holder that lives keeps it until it is stale.
+pub(crate) struct OwnedLock {
     lock: Option<DirLock>,
     owner: PathBuf,
+}
+
+impl OwnedLock {
+    pub fn acquire(path: &Path, wait: Duration, stale: Duration) -> Result<Self, LockError> {
+        let owner = owner_path(path);
+        let lock = DirLock::acquire_with(path, wait, stale, None, Some(&owner))?;
+        // Whole or not there: a run that reads half a process id could take
+        // the lock of a holder that lives.
+        let named = crate::bridge::files::replace_file(&owner, |temporary| {
+            fs::write(temporary, std::process::id().to_string())
+        });
+        if let Err(error) = named {
+            tracing::debug!(%error, "the holder of the lock is not named");
+        }
+        Ok(Self {
+            lock: Some(lock),
+            owner,
+        })
+    }
+}
+
+impl Drop for OwnedLock {
+    fn drop(&mut self) {
+        // Before the folder, so that the file never names the next holder.
+        if owner_of(&self.owner) == Some(std::process::id()) {
+            let _ = fs::remove_file(&self.owner);
+        }
+        drop(self.lock.take());
+    }
+}
+
+/// The lock of one app for a whole run, kept fresh by a thread.
+pub(crate) struct AppLock {
+    lock: Option<OwnedLock>,
     stop: Option<mpsc::Sender<()>>,
     refresher: Option<JoinHandle<()>>,
 }
@@ -229,16 +268,7 @@ impl AppLock {
         stale: Duration,
         refresh: Duration,
     ) -> Result<Self, LockError> {
-        let owner = owner_path(path);
-        let lock = DirLock::acquire_with(path, wait, stale, None, Some(&owner))?;
-        // Whole or not there: a run that reads half a process id could take
-        // the lock of a holder that lives.
-        let named = crate::bridge::files::replace_file(&owner, |temporary| {
-            fs::write(temporary, std::process::id().to_string())
-        });
-        if let Err(error) = named {
-            tracing::debug!(%error, "the holder of the app lock is not named");
-        }
+        let lock = OwnedLock::acquire(path, wait, stale)?;
         let (stop, stopped) = mpsc::channel::<()>();
         let folder = path.to_path_buf();
         let refresher = std::thread::spawn(move || {
@@ -248,7 +278,6 @@ impl AppLock {
         });
         Ok(Self {
             lock: Some(lock),
-            owner,
             stop: Some(stop),
             refresher: Some(refresher),
         })
@@ -260,10 +289,6 @@ impl Drop for AppLock {
         drop(self.stop.take());
         if let Some(refresher) = self.refresher.take() {
             let _ = refresher.join();
-        }
-        // Before the folder, so that the file never names the next holder.
-        if owner_of(&self.owner) == Some(std::process::id()) {
-            let _ = fs::remove_file(&self.owner);
         }
         drop(self.lock.take());
     }
@@ -442,6 +467,31 @@ mod tests {
         .expect("a stale lock is taken");
         assert_eq!(owner_of(&owner), Some(std::process::id()));
         drop(lock);
+        assert!(!owner.exists());
+    }
+
+    /// The grant's lock: a holder that was ended (a token helper killed
+    /// while the Keychain asked) gives it up at once; one that lives and
+    /// waits is never refreshed, so its lock goes stale.
+    #[test]
+    fn an_owned_lock_of_an_ended_holder_is_taken_at_once_and_a_live_one_goes_stale() {
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join("grants").join("abc.lock");
+        let owner = owner_path(&path);
+        fs::create_dir_all(&path).expect("the lock of the run before");
+        fs::write(&owner, ended_process().to_string()).expect("its owner");
+        let started = Instant::now();
+        let lock = OwnedLock::acquire(&path, Duration::from_millis(200), LONG)
+            .expect("the lock of an ended holder is taken");
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert_eq!(owner_of(&owner), Some(std::process::id()));
+
+        // Held by a process that lives (this one): busy, and not refreshed.
+        touch(&path, SystemTime::now() - Duration::from_secs(30)).expect("age");
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(is_stale(&path, Duration::from_secs(20)));
+        drop(lock);
+        assert!(!path.exists());
         assert!(!owner.exists());
     }
 }

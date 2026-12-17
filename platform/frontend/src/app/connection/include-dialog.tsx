@@ -319,18 +319,21 @@ function PluginsSection({
           </RadioGroup>
 
           {mode === "only" && picked.length === 0 && (
-            <InlineNotice variant="neutral">
+            <InlineNotice
+              variant="neutral"
+              action={
+                <Button
+                  size="xs"
+                  variant="outline"
+                  onClick={() => setPaneOpen(true)}
+                >
+                  Pick plugins
+                </Button>
+              }
+            >
               <Info />
               <span className="font-medium">No plugins picked</span>
               <InlineNoticeText>Plugins are off.</InlineNoticeText>
-              <Button
-                size="xs"
-                variant="outline"
-                className="ml-auto"
-                onClick={() => setPaneOpen(true)}
-              >
-                Pick plugins
-              </Button>
             </InlineNotice>
           )}
 

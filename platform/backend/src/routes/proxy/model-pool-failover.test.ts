@@ -784,6 +784,36 @@ describe("openThroughModelPool", () => {
     expect(events).toEqual(["admit", "settle", "admit"]);
   });
 
+  test("an unpriced member is passed over, and refuses the pool when no member is left", async () => {
+    const opened: string[] = [];
+    const run = (unpricedKeys: string[]) =>
+      openThroughModelPool({
+        plan,
+        attempt: {},
+        prepareAttempt: async (member) => {
+          if (unpricedKeys.includes(member.providerApiKeyId))
+            throw new ApiError(403, "unpriced", "model_unpriced");
+        },
+        transportFor: async (member) => transport(member.providerApiKeyId),
+        open: async (t) => {
+          const key = (await t.execute({})) as string;
+          opened.push(key);
+          return "answer";
+        },
+        isRetryable: () => false,
+        shouldContinue: () => true,
+        prepareFailedAttempt: async () => async () => {},
+      });
+
+    await expect(run([keyA])).resolves.toBe("answer");
+    expect(opened).toEqual([keyB]);
+    await expect(run([keyA, keyB])).rejects.toMatchObject({
+      statusCode: 403,
+      internalCode: "model_unpriced",
+    });
+    expect(opened).toEqual([keyB]);
+  });
+
   test("a hide between selection and dispatch skips the member without recording an outage", async () => {
     const attempt: UpstreamAttempt = {};
     const recorded: UpstreamAttempt[] = [];

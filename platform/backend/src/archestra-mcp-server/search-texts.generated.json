@@ -936,8 +936,8 @@
     "searchText": "update edit existing usage limit quota, change limit value, rate limit requests tokens token cost budget, MCP server calls, tool calls, per model, reset cleanup interval hourly daily weekly monthly, hard block or soft enforcement, reason note, per-user spending cap"
   },
   "update_llm_model": {
-    "definitionHash": "adf043bd861ff833cc7fb5d6510a5ff9dae4c81a1cbea40d8f428d6b18aa1230",
-    "searchText": "edit LLM model settings, custom prices per million tokens, cache read write pricing, long context pricing, context length, output length, input output modalities, embedding dimensions, Ollama generation parameters temperature top_p top_k seed stop reasoning effort, hide model, labels"
+    "definitionHash": "71397b2646e3a2415eab46bcf4d1e62b12cc7a70d427449e4dc49b2290ab8b2e",
+    "searchText": "edit LLM model settings, custom prices per million tokens, cache read write pricing, long context pricing, context length, output length, input output modalities, embedding dimensions, default reasoning effort thinking level for requests that set none, Ollama generation parameters temperature top_p top_k seed stop, hide model, labels"
   },
   "update_llm_provider_key": {
     "definitionHash": "c4dfa63b253bbf0fcaa3af88b2a937c1058b99ada24785870fbdc8323116d50d",
@@ -976,8 +976,8 @@
     "searchText": "edit update scheduled task schedule trigger, change cron expression, timezone, recurring agent run prompt message template, enable disable pause resume schedule, rename, reassign agent or project, modify automation timing"
   },
   "update_security_settings": {
-    "definitionHash": "eb575d975874bc4ae4715415dc4e881dbc3fad1805aa91d1cb6d9861107d4b4d",
-    "searchText": "change security settings, default tool guardrails, chat file uploads, built-in browser Playwright toggle"
+    "definitionHash": "cefc27a4ea3a7a3584ede34b5d2d5e0e8b8c10b08d7d53b4fe7ee791716d975e",
+    "searchText": "change security settings, default tool guardrails, chat file uploads, built-in browser Playwright toggle, unauthenticated LLM proxy requests, keep media in logs, block unpriced models without price, new apps disabled locked by default"
   },
   "update_service_account": {
     "definitionHash": "f82566e4823e2b2de291ac9f433aa3fb2c7cae695119f38a482b4fd8f730aab9",

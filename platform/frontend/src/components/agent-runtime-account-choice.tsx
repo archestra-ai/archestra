@@ -72,18 +72,21 @@ export function AgentRuntimeAccountChoice({
   if (!savingChoice && storedChoice !== formKey) setFormKey(storedChoice);
   if (!account.data) {
     return account.isError ? (
-      <InlineNotice variant="error">
+      <InlineNotice
+        variant="error"
+        action={
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            onClick={() => void account.refetch()}
+          >
+            Retry
+          </Button>
+        }
+      >
         <AlertTriangle />
         <span className="font-medium">Can&apos;t load your account</span>
-        <Button
-          type="button"
-          size="xs"
-          variant="outline"
-          className="ml-auto shrink-0"
-          onClick={() => void account.refetch()}
-        >
-          Retry
-        </Button>
       </InlineNotice>
     ) : (
       <output aria-label="Loading your account" className="grid gap-2.5">

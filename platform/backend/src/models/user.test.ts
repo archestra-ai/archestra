@@ -9,6 +9,7 @@ import db, { schema, withDbTransaction } from "@/database";
 import { beforeEach, describe, expect, test } from "@/test";
 import McpServerModel from "./mcp-server";
 import MemberModel from "./member";
+import ResourcePermissionPolicyModel from "./resource-permission-policy";
 import SecretModel from "./secret";
 import SkillModel from "./skill";
 import UserModel from "./user";
@@ -244,6 +245,51 @@ describe("UserModel.delete", () => {
 
     expect(deleted).toBe(false);
   });
+
+  for (const inTransaction of [false, true])
+    test(`takes the user's grants out of every organization's policies${inTransaction ? " inside a transaction" : ""}`, async ({
+      makeAgent,
+      makeMember,
+      makeOrganization,
+      makeUser,
+    }) => {
+      const organization = await makeOrganization();
+      const otherOrganization = await makeOrganization();
+      const owner = await makeUser();
+      const deleted = await makeUser();
+      const colleague = await makeUser();
+      for (const org of [organization, otherOrganization]) {
+        await makeMember(owner.id, org.id);
+        await makeMember(colleague.id, org.id);
+      }
+      const agents = await Promise.all(
+        [organization, otherOrganization].map((org) =>
+          makeAgent({
+            organizationId: org.id,
+            authorId: owner.id,
+            agentType: "agent",
+            access: { users: [deleted.id, colleague.id] },
+          }),
+        ),
+      );
+
+      if (inTransaction)
+        await withDbTransaction(async (tx) => {
+          expect(await UserModel.delete(deleted.id, tx)).toBe(true);
+        });
+      else expect(await UserModel.delete(deleted.id)).toBe(true);
+
+      for (const agent of agents) {
+        const policy = await ResourcePermissionPolicyModel.find({
+          organizationId: agent.organizationId,
+          resource: "agent",
+          scope: agent.id,
+        });
+        expect(policy?.grants.map((grant) => grant.subject.id).sort()).toEqual(
+          [owner.id, colleague.id].sort(),
+        );
+      }
+    });
 });
 
 /**

@@ -283,6 +283,7 @@ async function syncApiKeyModels(
       provider: apiKey.provider,
       azureEntraIdEnabled: isAzureOpenAiEntraIdEnabled(),
       anthropicKeylessAuthEnabled: isAnthropicKeylessAuthEnabled(),
+      geminiVertexAiEnabled: isVertexAiEnabled(),
     })
   ) {
     if (apiKey.secretId) {

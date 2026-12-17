@@ -34982,6 +34982,7 @@ export type GetArchestraCliConnectManifestResponses = {
         resultFields: Array<'parts' | 'signIn'>;
         startFields: Array<'exclude'>;
         setupRefresh: boolean;
+        cliGrant?: boolean;
         icon: {
             sha256: string;
             darkSha256: string | null;
@@ -46615,6 +46616,7 @@ export type GetBootstrapResponses = {
             allowChatFileUploads: boolean;
             allowUnauthenticatedLlmProxyRequests: boolean;
             keepMediaInLogs: boolean;
+            blockUnpricedModels: boolean;
             allowToolAutoAssignment: boolean;
             embeddingModel: string | null;
             embeddingDimensions: EmbeddingDimensions | null;
@@ -47054,6 +47056,12 @@ export type GetNewChatBootstrapResponses = {
                 clientId?: string;
                 subscriptionId?: string;
             } | null;
+            vertexAiSettings: {
+                project?: string;
+                location?: string;
+                workloadIdentityProvider?: string;
+                serviceAccount?: string;
+            } | null;
             isSystem: boolean;
             isPrimary: boolean;
             requiresReauthentication?: boolean;
@@ -47101,6 +47109,12 @@ export type GetNewChatBootstrapResponses = {
                 tenantId?: string;
                 clientId?: string;
                 subscriptionId?: string;
+            } | null;
+            vertexAiSettings: {
+                project?: string;
+                location?: string;
+                workloadIdentityProvider?: string;
+                serviceAccount?: string;
             } | null;
             isSystem: boolean;
             isPrimary: boolean;
@@ -47682,6 +47696,12 @@ export type GetConversationBootstrapResponses = {
                     clientId?: string;
                     subscriptionId?: string;
                 } | null;
+                vertexAiSettings: {
+                    project?: string;
+                    location?: string;
+                    workloadIdentityProvider?: string;
+                    serviceAccount?: string;
+                } | null;
                 isSystem: boolean;
                 isPrimary: boolean;
                 requiresReauthentication?: boolean;
@@ -47729,6 +47749,12 @@ export type GetConversationBootstrapResponses = {
                     tenantId?: string;
                     clientId?: string;
                     subscriptionId?: string;
+                } | null;
+                vertexAiSettings: {
+                    project?: string;
+                    location?: string;
+                    workloadIdentityProvider?: string;
+                    serviceAccount?: string;
                 } | null;
                 isSystem: boolean;
                 isPrimary: boolean;
@@ -56072,6 +56098,7 @@ export type StartClientConnectionData = {
         deviceName?: string;
         programVersion?: string;
         run?: string;
+        signIn?: boolean;
     };
     path?: never;
     query?: never;
@@ -56255,10 +56282,203 @@ export type PollClientConnectionResponses = {
 
 export type PollClientConnectionResponse = PollClientConnectionResponses[keyof PollClientConnectionResponses];
 
+export type RedeemClientConnectionGrantData = {
+    body: {
+        deviceCode: string;
+        token?: string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/client-connections/grant';
+};
+
+export type RedeemClientConnectionGrantErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type RedeemClientConnectionGrantError = RedeemClientConnectionGrantErrors[keyof RedeemClientConnectionGrantErrors];
+
+export type RedeemClientConnectionGrantResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        access_token: string;
+        token_type: 'Bearer';
+        expires_in: number;
+        expires_at: number;
+        refresh_token?: string;
+        scope: string;
+        account: {
+            email: string;
+            name: string;
+            organizationName: string | null;
+        };
+    };
+};
+
+export type RedeemClientConnectionGrantResponse = RedeemClientConnectionGrantResponses[keyof RedeemClientConnectionGrantResponses];
+
+export type GetClientConnectionAccountData = {
+    body: {
+        token: string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/client-connections/whoami';
+};
+
+export type GetClientConnectionAccountErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type GetClientConnectionAccountError = GetClientConnectionAccountErrors[keyof GetClientConnectionAccountErrors];
+
+export type GetClientConnectionAccountResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        account: {
+            email: string;
+            name: string;
+            organizationName: string | null;
+        };
+    };
+};
+
+export type GetClientConnectionAccountResponse = GetClientConnectionAccountResponses[keyof GetClientConnectionAccountResponses];
+
 export type GetClientConnectionPlanData = {
     body: {
         ticket: string;
+        token?: string;
         programVersion?: string;
+        appVersion?: string;
     };
     path?: never;
     query?: never;
@@ -56369,6 +56589,23 @@ export type GetClientConnectionPlanResponses = {
                 at: Array<string>;
                 value: unknown;
                 ifAbsent?: boolean;
+            } | {
+                id: string;
+                say?: string;
+                part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                type: 'jsonSetProgramCommand';
+                file: {
+                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome';
+                    rel: string;
+                };
+                at: Array<string>;
+                args: Array<string>;
+                within?: {
+                    value: {
+                        [key: string]: unknown;
+                    };
+                    key: string;
+                };
             } | {
                 id: string;
                 say?: string;
@@ -56534,8 +56771,10 @@ export type GetClientConnectionPlanResponse = GetClientConnectionPlanResponses[k
 export type RefreshClientConnectionPlanData = {
     body: {
         token: string;
+        setupId?: string;
         run?: string;
         programVersion?: string;
+        appVersion?: string;
     };
     path?: never;
     query?: never;
@@ -56646,6 +56885,23 @@ export type RefreshClientConnectionPlanResponses = {
                 at: Array<string>;
                 value: unknown;
                 ifAbsent?: boolean;
+            } | {
+                id: string;
+                say?: string;
+                part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                type: 'jsonSetProgramCommand';
+                file: {
+                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome';
+                    rel: string;
+                };
+                at: Array<string>;
+                args: Array<string>;
+                within?: {
+                    value: {
+                        [key: string]: unknown;
+                    };
+                    key: string;
+                };
             } | {
                 id: string;
                 say?: string;
@@ -56809,6 +57065,111 @@ export type RefreshClientConnectionPlanResponses = {
 
 export type RefreshClientConnectionPlanResponse = RefreshClientConnectionPlanResponses[keyof RefreshClientConnectionPlanResponses];
 
+export type PrepareClientConnectionSetupsData = {
+    body: {
+        token: string;
+        clients: Array<{
+            clientId: 'claude-code' | 'cursor' | 'codex' | 'chatgpt' | 'claude-desktop' | 'copilot-cli' | 'opencode' | 'kilo' | 'pi' | 'kimi-code' | 'grok-build';
+            mode: 'new' | 'update' | 'current';
+            previousSetupId?: string;
+            exclude?: Array<'tools' | 'skills' | 'proxy' | 'plugins'>;
+        }>;
+        platform: 'macos' | 'linux' | 'windows';
+        deviceName?: string;
+        run?: string;
+        programVersion?: string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/client-connections/setups';
+};
+
+export type PrepareClientConnectionSetupsErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type PrepareClientConnectionSetupsError = PrepareClientConnectionSetupsErrors[keyof PrepareClientConnectionSetupsErrors];
+
+export type PrepareClientConnectionSetupsResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        setups: Array<{
+            clientId: 'claude-code' | 'cursor' | 'codex' | 'chatgpt' | 'claude-desktop' | 'copilot-cli' | 'opencode' | 'kilo' | 'pi' | 'kimi-code' | 'grok-build';
+            setupId: string;
+        }>;
+        refused: Array<{
+            clientId: 'claude-code' | 'cursor' | 'codex' | 'chatgpt' | 'claude-desktop' | 'copilot-cli' | 'opencode' | 'kilo' | 'pi' | 'kimi-code' | 'grok-build';
+            reason: string;
+        }>;
+    };
+};
+
+export type PrepareClientConnectionSetupsResponse = PrepareClientConnectionSetupsResponses[keyof PrepareClientConnectionSetupsResponses];
+
 export type ReissueClientConnectionTicketData = {
     body: {
         deviceCode: string;
@@ -56911,6 +57272,7 @@ export type ReportClientConnectionResultData = {
             at?: string;
         };
         token: string;
+        setupId?: string;
         outcome: 'applied' | 'failed' | 'disconnected';
     };
     path?: never;
@@ -56998,6 +57360,7 @@ export type ReportClientConnectionResultResponse = ReportClientConnectionResultR
 export type RevokeClientConnectionSetupData = {
     body: {
         token: string;
+        setupId?: string;
     };
     path?: never;
     query?: never;
@@ -57198,6 +57561,7 @@ export type GetClientConnectionResponses = {
             };
             revokedInArchestra: boolean;
         }>;
+        signIn: boolean;
     };
 };
 
@@ -57213,6 +57577,9 @@ export type DecideClientConnectionData = {
             clientId: 'claude-code' | 'cursor' | 'codex' | 'chatgpt' | 'claude-desktop' | 'copilot-cli' | 'opencode' | 'kilo' | 'pi' | 'kimi-code' | 'grok-build';
             setupId: string;
         }>;
+    } | {
+        decision: 'approve';
+        signIn: true;
     } | {
         decision: 'deny';
     };
@@ -59962,9 +60329,9 @@ export type ListUserLimitUsageData = {
          */
         environmentId?: string;
         /**
-         * Only users at or near their limit, on a custom limit, or with no limit.
+         * Only users at or near their limit, on a custom limit, on the organization's default user limit (`default`), or with no limit.
          */
-        status?: 'at' | 'near' | 'custom' | 'none';
+        status?: 'at' | 'near' | 'custom' | 'default' | 'none';
     };
     url: '/api/default-user-limits/users';
 };
@@ -60080,6 +60447,8 @@ export type ListUserLimitUsageResponses = {
             custom: number;
             none: number;
             organizationDefault: number;
+            organizationDefaultAt: number;
+            organizationDefaultNear: number;
             environmentDefault: number;
             flaggedCustom: number;
             spent: number;
@@ -60949,6 +61318,97 @@ export type GetDesktopDeviceServerLogResponses = {
 };
 
 export type GetDesktopDeviceServerLogResponse = GetDesktopDeviceServerLogResponses[keyof GetDesktopDeviceServerLogResponses];
+
+export type RegisterDesktopDeviceWithGrantData = {
+    body: {
+        token: string;
+        deviceName: string;
+        platform: 'macos' | 'linux' | 'windows';
+    };
+    path?: never;
+    query?: never;
+    url: '/api/desktop-devices/grant';
+};
+
+export type RegisterDesktopDeviceWithGrantErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type RegisterDesktopDeviceWithGrantError = RegisterDesktopDeviceWithGrantErrors[keyof RegisterDesktopDeviceWithGrantErrors];
+
+export type RegisterDesktopDeviceWithGrantResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        deviceKey: string;
+        tunnelId: string;
+    };
+};
+
+export type RegisterDesktopDeviceWithGrantResponse = RegisterDesktopDeviceWithGrantResponses[keyof RegisterDesktopDeviceWithGrantResponses];
 
 export type StartDesktopDeviceSignInData = {
     body: {
@@ -111934,7 +112394,7 @@ export type GetModelsWithApiKeysResponses = {
             stop?: Array<string>;
             num_ctx?: number;
             num_predict?: number;
-            reasoning_effort?: 'none' | 'low' | 'medium' | 'high';
+            reasoning_effort?: 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
         } | null;
         discoveredViaLlmProxy: boolean;
         lastSyncedAt: string;
@@ -111984,6 +112444,7 @@ export type GetModelsWithApiKeysResponses = {
         isFree: boolean;
         effectiveContextLength: number | null;
         embeddingClientImageCapable: boolean | null;
+        defaultReasoningEffortLevels: Array<'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'>;
     }>;
 };
 
@@ -112387,7 +112848,7 @@ export type UpdateModelData = {
             stop?: Array<string>;
             num_ctx?: number;
             num_predict?: number;
-            reasoning_effort?: 'none' | 'low' | 'medium' | 'high';
+            reasoning_effort?: 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
         } | null;
         teamIds?: unknown;
         labels?: Array<{
@@ -112528,7 +112989,7 @@ export type UpdateModelResponses = {
             stop?: Array<string>;
             num_ctx?: number;
             num_predict?: number;
-            reasoning_effort?: 'none' | 'low' | 'medium' | 'high';
+            reasoning_effort?: 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
         } | null;
         discoveredViaLlmProxy: boolean;
         lastSyncedAt: string;
@@ -113147,6 +113608,12 @@ export type GetLlmProviderApiKeysResponses = {
             clientId?: string;
             subscriptionId?: string;
         } | null;
+        vertexAiSettings: {
+            project?: string;
+            location?: string;
+            workloadIdentityProvider?: string;
+            serviceAccount?: string;
+        } | null;
         isSystem: boolean;
         isPrimary: boolean;
         requiresReauthentication?: boolean;
@@ -113197,6 +113664,15 @@ export type CreateLlmProviderApiKeyData = {
             tenantId?: string;
             clientId?: string;
             subscriptionId?: string;
+        } | null;
+        /**
+         * Gemini on Vertex AI only, for a connection without an API key: the Google Cloud project and Vertex AI location it uses, and the workload identity pool provider (and service account to impersonate) it signs in through with Workload Identity Federation. A value left out comes from the deployment's own Vertex AI settings.
+         */
+        vertexAiSettings?: {
+            project?: string;
+            location?: string;
+            workloadIdentityProvider?: string;
+            serviceAccount?: string;
         } | null;
         /**
          * Omitted or false: the key is yours alone (you own it and only you use it). True: a shared key with no owner, used by whoever its initialGrants reach. A service account cannot own a key, so it must send true.
@@ -113334,6 +113810,12 @@ export type CreateLlmProviderApiKeyResponses = {
             clientId?: string;
             subscriptionId?: string;
         } | null;
+        vertexAiSettings: {
+            project?: string;
+            location?: string;
+            workloadIdentityProvider?: string;
+            serviceAccount?: string;
+        } | null;
         isSystem: boolean;
         isPrimary: boolean;
         requiresReauthentication?: boolean;
@@ -113467,6 +113949,12 @@ export type GetAvailableLlmProviderApiKeysResponses = {
             tenantId?: string;
             clientId?: string;
             subscriptionId?: string;
+        } | null;
+        vertexAiSettings: {
+            project?: string;
+            location?: string;
+            workloadIdentityProvider?: string;
+            serviceAccount?: string;
         } | null;
         isSystem: boolean;
         isPrimary: boolean;
@@ -113689,6 +114177,12 @@ export type GetLlmProviderApiKeyResponses = {
             clientId?: string;
             subscriptionId?: string;
         } | null;
+        vertexAiSettings: {
+            project?: string;
+            location?: string;
+            workloadIdentityProvider?: string;
+            serviceAccount?: string;
+        } | null;
         isSystem: boolean;
         isPrimary: boolean;
         requiresReauthentication?: boolean;
@@ -113738,6 +114232,15 @@ export type UpdateLlmProviderApiKeyData = {
             tenantId?: string;
             clientId?: string;
             subscriptionId?: string;
+        } | null;
+        /**
+         * Gemini on Vertex AI only, for a connection without an API key: the Google Cloud project and Vertex AI location it uses, and the workload identity pool provider (and service account to impersonate) it signs in through with Workload Identity Federation. A value left out comes from the deployment's own Vertex AI settings.
+         */
+        vertexAiSettings?: {
+            project?: string;
+            location?: string;
+            workloadIdentityProvider?: string;
+            serviceAccount?: string;
         } | null;
         isPrimary?: boolean;
         awsAccessKeyId?: string;
@@ -113850,6 +114353,12 @@ export type UpdateLlmProviderApiKeyResponses = {
             tenantId?: string;
             clientId?: string;
             subscriptionId?: string;
+        } | null;
+        vertexAiSettings: {
+            project?: string;
+            location?: string;
+            workloadIdentityProvider?: string;
+            serviceAccount?: string;
         } | null;
         isSystem: boolean;
         isPrimary: boolean;
@@ -113985,6 +114494,12 @@ export type ReconnectLlmProviderApiKeyResponses = {
             tenantId?: string;
             clientId?: string;
             subscriptionId?: string;
+        } | null;
+        vertexAiSettings: {
+            project?: string;
+            location?: string;
+            workloadIdentityProvider?: string;
+            serviceAccount?: string;
         } | null;
         isSystem: boolean;
         isPrimary: boolean;
@@ -136024,6 +136539,7 @@ export type GetOrganizationResponses = {
         allowChatFileUploads: boolean;
         allowUnauthenticatedLlmProxyRequests: boolean;
         keepMediaInLogs: boolean;
+        blockUnpricedModels: boolean;
         allowToolAutoAssignment: boolean;
         embeddingModel: string | null;
         embeddingDimensions: EmbeddingDimensions | null;
@@ -136518,6 +137034,7 @@ export type UpdateAppearanceSettingsResponses = {
         allowChatFileUploads: boolean;
         allowUnauthenticatedLlmProxyRequests: boolean;
         keepMediaInLogs: boolean;
+        blockUnpricedModels: boolean;
         allowToolAutoAssignment: boolean;
         embeddingModel: string | null;
         embeddingDimensions: EmbeddingDimensions | null;
@@ -136672,6 +137189,10 @@ export type UpdateSecuritySettingsData = {
         allowChatFileUploads?: boolean;
         allowUnauthenticatedLlmProxyRequests?: boolean;
         keepMediaInLogs?: boolean;
+        /**
+         * Refuse LLM proxy requests to models with no price (the ones charged at the default estimate) with a 403, until an administrator sets the model's price.
+         */
+        blockUnpricedModels?: boolean;
         newAppsDisabledByDefault?: boolean;
         newAppsLockedByDefault?: boolean;
         allowToolAutoAssignment?: boolean;
@@ -136776,6 +137297,7 @@ export type UpdateSecuritySettingsResponses = {
         allowChatFileUploads: boolean;
         allowUnauthenticatedLlmProxyRequests: boolean;
         keepMediaInLogs: boolean;
+        blockUnpricedModels: boolean;
         allowToolAutoAssignment: boolean;
         embeddingModel: string | null;
         embeddingDimensions: EmbeddingDimensions | null;
@@ -137030,6 +137552,7 @@ export type UpdateMcpSettingsResponses = {
         allowChatFileUploads: boolean;
         allowUnauthenticatedLlmProxyRequests: boolean;
         keepMediaInLogs: boolean;
+        blockUnpricedModels: boolean;
         allowToolAutoAssignment: boolean;
         embeddingModel: string | null;
         embeddingDimensions: EmbeddingDimensions | null;
@@ -137283,6 +137806,7 @@ export type UpdateSkillsSettingsResponses = {
         allowChatFileUploads: boolean;
         allowUnauthenticatedLlmProxyRequests: boolean;
         keepMediaInLogs: boolean;
+        blockUnpricedModels: boolean;
         allowToolAutoAssignment: boolean;
         embeddingModel: string | null;
         embeddingDimensions: EmbeddingDimensions | null;
@@ -137960,6 +138484,7 @@ export type UpdateAgentSettingsResponses = {
         allowChatFileUploads: boolean;
         allowUnauthenticatedLlmProxyRequests: boolean;
         keepMediaInLogs: boolean;
+        blockUnpricedModels: boolean;
         allowToolAutoAssignment: boolean;
         embeddingModel: string | null;
         embeddingDimensions: EmbeddingDimensions | null;
@@ -138241,6 +138766,7 @@ export type UpdateConnectionSettingsResponses = {
         allowChatFileUploads: boolean;
         allowUnauthenticatedLlmProxyRequests: boolean;
         keepMediaInLogs: boolean;
+        blockUnpricedModels: boolean;
         allowToolAutoAssignment: boolean;
         embeddingModel: string | null;
         embeddingDimensions: EmbeddingDimensions | null;
@@ -138558,6 +139084,7 @@ export type UpdateIntegrationSettingsResponses = {
         allowChatFileUploads: boolean;
         allowUnauthenticatedLlmProxyRequests: boolean;
         keepMediaInLogs: boolean;
+        blockUnpricedModels: boolean;
         allowToolAutoAssignment: boolean;
         embeddingModel: string | null;
         embeddingDimensions: EmbeddingDimensions | null;
@@ -138821,6 +139348,7 @@ export type UpdateDefaultEnvironmentResponses = {
         allowChatFileUploads: boolean;
         allowUnauthenticatedLlmProxyRequests: boolean;
         keepMediaInLogs: boolean;
+        blockUnpricedModels: boolean;
         allowToolAutoAssignment: boolean;
         embeddingModel: string | null;
         embeddingDimensions: EmbeddingDimensions | null;
@@ -139084,6 +139612,7 @@ export type UpdateAuthSettingsResponses = {
         allowChatFileUploads: boolean;
         allowUnauthenticatedLlmProxyRequests: boolean;
         keepMediaInLogs: boolean;
+        blockUnpricedModels: boolean;
         allowToolAutoAssignment: boolean;
         embeddingModel: string | null;
         embeddingDimensions: EmbeddingDimensions | null;
@@ -139344,6 +139873,7 @@ export type UpdateKnowledgeSettingsResponses = {
         allowChatFileUploads: boolean;
         allowUnauthenticatedLlmProxyRequests: boolean;
         keepMediaInLogs: boolean;
+        blockUnpricedModels: boolean;
         allowToolAutoAssignment: boolean;
         embeddingModel: string | null;
         embeddingDimensions: EmbeddingDimensions | null;
@@ -139594,6 +140124,7 @@ export type DropEmbeddingConfigResponses = {
         allowChatFileUploads: boolean;
         allowUnauthenticatedLlmProxyRequests: boolean;
         keepMediaInLogs: boolean;
+        blockUnpricedModels: boolean;
         allowToolAutoAssignment: boolean;
         embeddingModel: string | null;
         embeddingDimensions: EmbeddingDimensions | null;
@@ -140206,6 +140737,7 @@ export type CompleteOnboardingResponses = {
         allowChatFileUploads: boolean;
         allowUnauthenticatedLlmProxyRequests: boolean;
         keepMediaInLogs: boolean;
+        blockUnpricedModels: boolean;
         allowToolAutoAssignment: boolean;
         embeddingModel: string | null;
         embeddingDimensions: EmbeddingDimensions | null;

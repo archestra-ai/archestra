@@ -11,11 +11,7 @@ import { Info, Settings2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import Link from "@/components/link";
 import { Button } from "@/components/ui/button";
-import {
-  InlineNotice,
-  InlineNoticeBody,
-  InlineNoticeText,
-} from "@/components/ui/inline-notice";
+import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import type { ModelWithApiKeys } from "@/lib/llm-models.query";
 
 const DISMISSED_MODEL_STORAGE_PREFIX =
@@ -90,42 +86,43 @@ export function EmbeddingModelImageSupportNotice({
   };
 
   return (
-    <InlineNotice role="note" variant="warning" className={className}>
-      <Info />
-      <InlineNoticeBody>
-        <code className="break-all font-medium">{modelKey}</code>
-        <InlineNoticeText>
-          Handles text only. Choose a multimodal embedding model to sync
-          supported image files.{" "}
-          <a
-            href={getDocsUrl(
-              DocsPage.PlatformKnowledgeSettings,
-              "image-embedding",
-            )}
-            target="_blank"
-            rel="noreferrer"
-            className="underline decoration-dotted underline-offset-4 hover:decoration-solid"
-          >
-            Learn more
-          </a>
-        </InlineNoticeText>
-      </InlineNoticeBody>
-      <div
-        data-slot="inline-notice-action"
-        className="ml-auto flex shrink-0 items-center gap-1"
-      >
-        {showSettingsLink && (
-          <Button variant="outline" size="xs" asChild>
-            <Link href="/settings/knowledge#embedding-configuration">
-              <Settings2 className="size-3.5" />
-              <span>Embedding settings</span>
-            </Link>
+    <InlineNotice
+      role="note"
+      variant="warning"
+      className={className}
+      action={
+        <>
+          {showSettingsLink && (
+            <Button variant="outline" size="xs" asChild>
+              <Link href="/settings/knowledge#embedding-configuration">
+                <Settings2 className="size-3.5" />
+                <span>Embedding settings</span>
+              </Link>
+            </Button>
+          )}
+          <Button variant="ghost" size="xs" onClick={handleDismiss}>
+            <span>Dismiss</span>
           </Button>
-        )}
-        <Button variant="ghost" size="xs" onClick={handleDismiss}>
-          <span>Dismiss</span>
-        </Button>
-      </div>
+        </>
+      }
+    >
+      <Info />
+      <code className="break-all font-medium">{modelKey}</code>
+      <InlineNoticeText>
+        Handles text only. Choose a multimodal embedding model to sync supported
+        image files.{" "}
+        <a
+          href={getDocsUrl(
+            DocsPage.PlatformKnowledgeSettings,
+            "image-embedding",
+          )}
+          target="_blank"
+          rel="noreferrer"
+          className="underline decoration-dotted underline-offset-4 hover:decoration-solid"
+        >
+          Learn more
+        </a>
+      </InlineNoticeText>
     </InlineNotice>
   );
 }

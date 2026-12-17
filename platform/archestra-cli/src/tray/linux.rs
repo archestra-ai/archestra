@@ -14,7 +14,7 @@
 
 mod desktop;
 mod menu;
-mod review_dialogs;
+mod upload_dialogs;
 
 use std::collections::HashSet;
 use std::future::Future;
@@ -201,7 +201,7 @@ enum Event {
     Changed,
     /// A new program is installed: the tray icon starts again from it.
     Restart,
-    /// The review of the Claude Code sessions is offered now.
+    /// The upload of the Claude Code sessions is offered now.
     OfferSessions,
     Quit,
 }
@@ -235,9 +235,11 @@ struct Shared {
     /// The menu of this desktop shows the logos of the apps
     /// ([`freedesktop::shows_logos`]).
     logos: bool,
-    /// Offers the review of the Claude Code sessions, once for each
-    /// context. `None` with no helper for dialogs: the review needs one.
+    /// Offers the upload of the Claude Code sessions, once for each
+    /// context. `None` with no helper for dialogs: the upload needs one.
     sessions: Option<Arc<Watch>>,
+    /// What the tray icon connected on its own lately.
+    auto: actions::AutoConnect,
 }
 
 impl Shared {
@@ -280,8 +282,8 @@ impl Shared {
             check: check.as_ref(),
             asked: &asked,
             at_login: self.login.is_on(),
-            // "Dreamer upload": the review is in the dialogs of the helper.
-            // With none, `archestra sessions review` in a terminal does it.
+            // "Upload sessions": its dialog is the dialogs of the helper.
+            // With none, `archestra sessions upload` in a terminal does it.
             upload: self.screen.has_helper(),
             // The signs are pictures as the logos are.
             signs: self.logos,
@@ -434,6 +436,7 @@ async fn serve(
         pixmaps: Mutex::new((brand::follow(home), desktop::icon_pixmaps(home))),
         logos,
         sessions,
+        auto: actions::AutoConnect::default(),
     });
     {
         let shared = Arc::clone(&shared);
@@ -651,6 +654,16 @@ fn check_now_and_then(shared: Arc<Shared>, woken: Receiver<()>) {
             let check = current_base_url(&shared.home)
                 .map(|base_url| snapshot::check(&shared.home, &base_url));
             let wait = snapshot::check_wait(check.as_ref(), fastrand::f64());
+            // A new app on this computer, signed in: it connects on its own.
+            if let Some(due) =
+                super::auto_connect_due(&shared.home, check.as_ref(), shared.runs.quiet())
+            {
+                let worker = Arc::clone(&shared);
+                work(&shared, move |seams| {
+                    actions::auto_connect(&due, &worker.auto, seams);
+                    After::Nothing
+                });
+            }
             *lock(&shared.check) = check;
             // An update installed another program while the tray icon ran:
             // it starts again from it, when no run or dialog is open.
@@ -707,7 +720,7 @@ fn work(shared: &Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'st
         // tray icon, after a run that put it there and after the switch.
         actions::keep_bridge_login(&shared.home, shared.login.is_on(), &OsBridge, &shared.runs);
         // A run may have changed a setup: the menu shows it as it is now,
-        // and a new context may offer the review of the sessions.
+        // and a new context may offer the upload of the sessions.
         shared.ask_apps();
         shared.changed();
         if let Some(sessions) = &shared.sessions {

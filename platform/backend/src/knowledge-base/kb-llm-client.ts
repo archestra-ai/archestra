@@ -17,7 +17,7 @@ import {
   OrganizationModel,
 } from "@/models";
 import { getSecretValueForLlmProviderApiKey } from "@/secrets-manager";
-import type { AzureIdentity } from "@/types";
+import type { AzureIdentity, VertexAiSettings } from "@/types";
 import { resolveModelOutputBudget } from "@/utils/llm-resolution";
 import {
   getEmbeddingClientAcceptedImageMimeTypes,
@@ -43,6 +43,8 @@ export interface EmbeddingConfig {
   baseUrl: string | null;
   /** Azure AI Foundry only: the identity a keyless connection signs in as. */
   azureIdentity?: AzureIdentity | null;
+  /** Gemini on Vertex AI only: the connection's own project, location and identity. */
+  vertexAiSettings?: VertexAiSettings | null;
   model: EmbeddingModel;
   dimensions: number;
   provider: SupportedProvider;
@@ -115,6 +117,7 @@ export async function resolveEmbeddingConfig(
     apiKey: resolved.apiKey,
     baseUrl: resolved.baseUrl,
     azureIdentity: resolved.azureIdentity,
+    vertexAiSettings: resolved.vertexAiSettings,
     model: org.embeddingModel,
     /**
      * TODO: Temporary transition. Prefer per-model dimensions. Fall back to the deprecated org-level
@@ -219,6 +222,7 @@ export async function resolveOcrConfig(
       modelName: org.ocrModel,
       baseUrl: resolved.baseUrl,
       chatApiKeyId: org.ocrChatApiKeyId,
+      vertexAiSettings: resolved.vertexAiSettings,
     }),
     maxOutputTokens: (
       await resolveModelOutputBudget({
@@ -261,6 +265,7 @@ export async function resolveApiKeyFromChatApiKey(
   apiKey: string | null;
   baseUrl: string | null;
   azureIdentity: AzureIdentity | null;
+  vertexAiSettings: VertexAiSettings | null;
   provider: SupportedProvider;
 } | null> {
   const chatApiKey = await LlmProviderApiKeyModel.findById(chatApiKeyId);
@@ -289,6 +294,7 @@ export async function resolveApiKeyFromChatApiKey(
       apiKey: null,
       baseUrl,
       azureIdentity: chatApiKey.azureIdentity,
+      vertexAiSettings: chatApiKey.vertexAiSettings,
       provider: chatApiKey.provider,
     };
   }
@@ -307,6 +313,7 @@ export async function resolveApiKeyFromChatApiKey(
     apiKey,
     baseUrl,
     azureIdentity: chatApiKey.azureIdentity,
+    vertexAiSettings: chatApiKey.vertexAiSettings,
     provider: chatApiKey.provider,
   };
 }
@@ -359,6 +366,7 @@ async function resolveRerankerConfigForOrganization(
       modelName,
       baseUrl: resolved.baseUrl,
       chatApiKeyId: org.rerankerChatApiKeyId,
+      vertexAiSettings: resolved.vertexAiSettings,
     }),
     modelName,
     provider: resolved.provider,

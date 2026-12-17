@@ -73,26 +73,30 @@ export function GuardrailsChangeProgress({
   return (
     <>
       {onItsWay ? (
-        <InlineNotice variant="info" className="gap-y-2">
+        <InlineNotice
+          variant="info"
+          action={
+            change ? (
+              <Button size="xs" variant="outline" onClick={() => setOpen(true)}>
+                Show progress
+              </Button>
+            ) : (
+              <Button size="xs" variant="outline" asChild>
+                <a href={pullRequest.url} target="_blank" rel="noreferrer">
+                  <span>Open pull request</span>
+                  <ExternalLink aria-hidden />
+                </a>
+              </Button>
+            )
+          }
+        >
           <GitPullRequest aria-hidden />
           <span className="font-medium">
             {change?.kind === "delete"
               ? `${server}'s Guardrails rules are being deleted`
               : "Guardrails rules are on their way"}
           </span>
-          <InlineNoticeText className="w-full">{sentence}</InlineNoticeText>
-          {change ? (
-            <Button size="sm" variant="outline" onClick={() => setOpen(true)}>
-              Show progress
-            </Button>
-          ) : (
-            <Button size="sm" variant="outline" asChild>
-              <a href={pullRequest.url} target="_blank" rel="noreferrer">
-                <span>Open pull request</span>
-                <ExternalLink aria-hidden />
-              </a>
-            </Button>
-          )}
+          <InlineNoticeText>{sentence}</InlineNoticeText>
         </InlineNotice>
       ) : null}
       {change ? (

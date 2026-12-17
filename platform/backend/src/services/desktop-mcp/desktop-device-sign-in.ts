@@ -41,6 +41,31 @@ class DesktopDeviceSignInService {
     return { setupCode, expiresAt: new Date(expiresAt).toISOString() };
   }
 
+  /**
+   * Registers the device of the `archestra` program that holds a CLI grant,
+   * with no approval: the grant is the person's approval. As an approved
+   * sign-in, it replaces an earlier device of the same user.
+   */
+  async registerForGrant(params: {
+    userId: string;
+    organizationId: string;
+    deviceName: string;
+    platform: ConnectionSetupPlatform;
+  }) {
+    const deviceKey = `${DESKTOP_DEVICE_KEY_PREFIX}${randomBytes(32).toString("base64url")}`;
+    const device = await DesktopDeviceModel.replaceForUser({
+      organizationId: params.organizationId,
+      userId: params.userId,
+      name: params.deviceName,
+      platform: params.platform,
+      keyHash: desktopTunnelService.hashDeviceKey(deviceKey),
+    });
+    return {
+      deviceKey,
+      tunnelId: desktopTunnelService.tunnelIdForDevice(device.id),
+    };
+  }
+
   async start(params: {
     deviceName: string;
     platform: ConnectionSetupPlatform;

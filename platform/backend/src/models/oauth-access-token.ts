@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
-import db, { schema } from "@/database";
+import db, { schema, type Transaction } from "@/database";
 import { PreparedQuery } from "@/database/prepared-query";
 
 class OAuthAccessTokenModel {
@@ -22,8 +22,10 @@ class OAuthAccessTokenModel {
     referenceId?: string | null;
     sessionId?: string | null;
     refreshId?: string | null;
+    grantId?: string | null;
+    tx?: Transaction;
   }) {
-    const [accessToken] = await db
+    const [accessToken] = await (params.tx ?? db)
       .insert(schema.oauthAccessTokensTable)
       .values({
         id: params.id ?? crypto.randomUUID(),
@@ -35,6 +37,7 @@ class OAuthAccessTokenModel {
         referenceId: params.referenceId ?? null,
         sessionId: params.sessionId ?? null,
         refreshId: params.refreshId ?? null,
+        authorizationCodeId: params.grantId ?? null,
         createdAt: new Date(),
       })
       .onConflictDoUpdate({
@@ -48,6 +51,7 @@ class OAuthAccessTokenModel {
           referenceId: params.referenceId ?? null,
           sessionId: params.sessionId ?? null,
           refreshId: params.refreshId ?? null,
+          authorizationCodeId: params.grantId ?? null,
           createdAt: new Date(),
         },
       })
@@ -76,6 +80,32 @@ class OAuthAccessTokenModel {
     const rows = await db
       .delete(schema.oauthAccessTokensTable)
       .where(inArray(schema.oauthAccessTokensTable.refreshId, refreshIds))
+      .returning({ id: schema.oauthAccessTokensTable.id });
+    return rows.length;
+  }
+
+  /** `false`: the access token of `tokenHash` is gone. */
+  static async existsByTokenHash(params: {
+    tokenHash: string;
+    tx: Transaction;
+  }): Promise<boolean> {
+    const rows = await params.tx
+      .select({ id: schema.oauthAccessTokensTable.id })
+      .from(schema.oauthAccessTokensTable)
+      .where(eq(schema.oauthAccessTokensTable.token, params.tokenHash));
+    return rows.length > 0;
+  }
+
+  /** Delete a CLI grant's parent and derived access tokens by stable lineage id. */
+  static async deleteByGrantId(params: {
+    grantId: string;
+    tx?: Transaction;
+  }): Promise<number> {
+    const rows = await (params.tx ?? db)
+      .delete(schema.oauthAccessTokensTable)
+      .where(
+        eq(schema.oauthAccessTokensTable.authorizationCodeId, params.grantId),
+      )
       .returning({ id: schema.oauthAccessTokensTable.id });
     return rows.length;
   }
@@ -211,6 +241,7 @@ class OAuthAccessTokenModel {
         userId: schema.oauthAccessTokensTable.userId,
         referenceId: schema.oauthAccessTokensTable.referenceId,
         refreshId: schema.oauthAccessTokensTable.refreshId,
+        grantId: schema.oauthAccessTokensTable.authorizationCodeId,
         expiresAt: schema.oauthAccessTokensTable.expiresAt,
         createdAt: schema.oauthAccessTokensTable.createdAt,
         scopes: schema.oauthAccessTokensTable.scopes,

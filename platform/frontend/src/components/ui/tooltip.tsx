@@ -82,42 +82,72 @@ export { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider };
 
 /**
  * Wrapped text leaves its box as wide as the max width allows, and
- * `text-balance` only evens out the lines inside it, so a two-line tooltip
+ * `text-balance` only evens out the lines inside it, so a multi-line tooltip
  * shows a band of empty space on its right. CSS cannot shrink a box to its
- * widest wrapped line, so this measures that line and sets the width to it.
- * Content laid out in blocks (lists, rows) measures as wide as the box and
- * is left alone.
+ * widest wrapped line, so this measures the inline content (text, icons,
+ * inline chips such as `kbd`) at any depth, including text inside `<p>` or
+ * list items, and sets the width to the furthest right edge it reaches.
+ * Content that already reaches the right edge (a right-aligned column, a
+ * `justify-between` row) measures as wide as the box and is left alone, and
+ * a width that would rewrap the content is undone.
  */
 function shrinkToWrappedText(node: HTMLElement) {
   node.style.width = "";
   const range = document.createRange();
   // Test DOMs have no layout to measure.
   if (typeof range.getClientRects !== "function") return;
-  // Radix repeats the content in a visually hidden `role="tooltip"` copy for
-  // screen readers; only the visible content counts.
-  const lines = Array.from(node.childNodes)
-    .filter(
-      (child) =>
-        !(child instanceof Element && child.getAttribute("role") === "tooltip"),
-    )
-    .flatMap((child) => {
-      range.selectNode(child);
-      return Array.from(range.getClientRects());
-    })
-    .filter((rect) => rect.width > 0);
-  if (lines.length < 2) return;
+  const rects = inlineRects(node, range);
+  if (rects.length < 2) return;
+  const box = node.getBoundingClientRect();
   // The opening zoom scales the box, and its client rects with it.
-  const scale = node.getBoundingClientRect().width / node.offsetWidth || 1;
-  const textWidth =
-    (Math.max(...lines.map((rect) => rect.right)) -
-      Math.min(...lines.map((rect) => rect.left))) /
-    scale;
+  const scale = box.width / node.offsetWidth || 1;
   const style = getComputedStyle(node);
-  const chrome =
-    Number.parseFloat(style.paddingLeft) +
-    Number.parseFloat(style.paddingRight) +
-    Number.parseFloat(style.borderLeftWidth) +
-    Number.parseFloat(style.borderRightWidth);
-  const width = Math.ceil(textWidth + chrome);
-  if (width < node.offsetWidth - 1) node.style.width = `${width}px`;
+  const contentLeft =
+    box.left +
+    (Number.parseFloat(style.borderLeftWidth) +
+      Number.parseFloat(style.paddingLeft)) *
+      scale;
+  const textWidth =
+    (Math.max(...rects.map((rect) => rect.right)) - contentLeft) / scale;
+  const width = Math.ceil(
+    textWidth +
+      Number.parseFloat(style.paddingLeft) +
+      Number.parseFloat(style.paddingRight) +
+      Number.parseFloat(style.borderLeftWidth) +
+      Number.parseFloat(style.borderRightWidth),
+  );
+  if (width >= node.offsetWidth - 1) return;
+  const height = node.offsetHeight;
+  node.style.width = `${width}px`;
+  // Rounding or a balanced rewrap can push a line over; keep the max width
+  // rather than add a line.
+  if (node.offsetHeight > height || node.scrollWidth > node.clientWidth) {
+    node.style.width = "";
+  }
+}
+
+/** The line boxes of every text node and inline element under `root`. */
+function inlineRects(root: HTMLElement, range: Range): DOMRect[] {
+  const rects: DOMRect[] = [];
+  const visit = (parent: Node) => {
+    for (const child of Array.from(parent.childNodes)) {
+      if (child.nodeType === Node.TEXT_NODE) {
+        range.selectNodeContents(child);
+        rects.push(...Array.from(range.getClientRects()));
+        continue;
+      }
+      if (!(child instanceof Element)) continue;
+      // Radix repeats the content in a visually hidden `role="tooltip"` copy
+      // for screen readers; only the visible content counts.
+      if (child.getAttribute("role") === "tooltip") continue;
+      const display = getComputedStyle(child).display;
+      if (display === "none") continue;
+      if (display.startsWith("inline") || child instanceof SVGElement) {
+        rects.push(...Array.from(child.getClientRects()));
+      }
+      if (!(child instanceof SVGElement)) visit(child);
+    }
+  };
+  visit(root);
+  return rects.filter((rect) => rect.width > 0);
 }

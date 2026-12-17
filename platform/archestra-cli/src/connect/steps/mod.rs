@@ -109,6 +109,12 @@ pub(crate) fn apply(
             )
             .map(|outcome| outcome.entries)
         }
+        Action::JsonSetProgramCommand(set) => {
+            let file = cx.path(&set.file)?;
+            let value = set.value(program_command_line(cx, &set.args));
+            set_key(step, cx, &file, &set.at, &value, false, false, record)
+                .map(|outcome| outcome.entries)
+        }
         Action::JsonRemove(remove) => json::remove(step, remove, cx, record),
         Action::JsonListAdd(list) => json::list_add(step, list, cx, record),
         Action::JsonStringLines(lines) => json::string_lines(step, lines, cx, record),
@@ -134,6 +140,37 @@ pub(crate) fn apply(
     }
 }
 
+/// The command line that runs this program with `args`, for the shell that
+/// an app runs a helper with: `/bin/sh`, or `cmd` on Windows.
+pub(crate) fn program_command_line(cx: &StepCx<'_>, args: &[String]) -> String {
+    let program = crate::layout::program_path(cx.env.home());
+    command_line(&program.to_string_lossy(), args, cfg!(windows))
+}
+
+/// `program` and `args`, each quoted where it needs it. `cmd` takes double
+/// quotes; a plan's arguments have none, and no `%` (checked with the plan).
+fn command_line(program: &str, args: &[String], windows: bool) -> String {
+    let quote = |word: &str| -> String {
+        let plain = !word.is_empty()
+            && word
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_./:=@+,".contains(c));
+        if plain {
+            return word.to_owned();
+        }
+        if windows {
+            format!("\"{word}\"")
+        } else {
+            format!("'{}'", word.replace('\'', "'\\''"))
+        }
+    };
+    std::iter::once(program)
+        .chain(args.iter().map(String::as_str))
+        .map(quote)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// `true` when the result of a step is still in place: the check of a
 /// commit (contract §8, step 7).
 pub(crate) fn holds(step: &Step, entries: &[JournalEntry], cx: &StepCx<'_>) -> bool {
@@ -141,9 +178,10 @@ pub(crate) fn holds(step: &Step, entries: &[JournalEntry], cx: &StepCx<'_>) -> b
         Action::FileWrite(write) => cx.path(&write.path).is_ok_and(|path| {
             std::fs::read(path).is_ok_and(|bytes| bytes == write.content.as_bytes())
         }),
-        Action::JsonSet(_) | Action::JsonListAdd(_) | Action::JsonStringLines(_) => {
-            json::holds(step, entries, cx)
-        }
+        Action::JsonSet(_)
+        | Action::JsonSetProgramCommand(_)
+        | Action::JsonListAdd(_)
+        | Action::JsonStringLines(_) => json::holds(step, entries, cx),
         Action::JsonRemove(remove) => json::removal_holds(remove, cx),
         // A command that failed with a warning made no change to check:
         // running it again would only fail and warn again.
@@ -164,5 +202,46 @@ pub(crate) fn holds(step: &Step, entries: &[JournalEntry], cx: &StepCx<'_>) -> b
         Action::TomlRemove(remove) => toml::removal_holds(remove, cx),
         Action::CodexMarketplace(marketplace) => super::codex_marketplace::holds(marketplace, cx),
         Action::Note(_) => true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::command_line;
+
+    fn args(words: &[&str]) -> Vec<String> {
+        words.iter().map(|word| (*word).to_owned()).collect()
+    }
+
+    #[test]
+    fn a_program_command_is_quoted_for_sh() {
+        assert_eq!(
+            command_line(
+                "/Users/ada lovelace/.archestra/bin/archestra",
+                &args(&["token", "--url", "https://a.example.com", "--for", "llm"]),
+                false,
+            ),
+            "'/Users/ada lovelace/.archestra/bin/archestra' token --url https://a.example.com --for llm"
+        );
+        assert_eq!(
+            command_line("/home/o'neil/archestra", &args(&["a b"]), false),
+            "'/home/o'\\''neil/archestra' 'a b'"
+        );
+    }
+
+    #[test]
+    fn a_program_command_is_quoted_for_cmd() {
+        assert_eq!(
+            command_line(
+                r"C:\Users\Ada\.archestra\bin\archestra.exe",
+                &args(&[
+                    "token",
+                    "--resource",
+                    "https://a.example.com/v1/mcp/x?y=1&z=2"
+                ]),
+                true,
+            ),
+            r#""C:\Users\Ada\.archestra\bin\archestra.exe" token --resource "https://a.example.com/v1/mcp/x?y=1&z=2""#
+        );
     }
 }

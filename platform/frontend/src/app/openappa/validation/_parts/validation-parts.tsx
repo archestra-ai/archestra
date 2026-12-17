@@ -107,17 +107,20 @@ export function ValidationRunNotices() {
   return (
     <div className="space-y-2">
       {history.isError && (
-        <InlineNotice variant="error">
+        <InlineNotice
+          variant="error"
+          action={
+            <Button
+              size="xs"
+              variant="outline"
+              onClick={() => history.refetch()}
+            >
+              Retry
+            </Button>
+          }
+        >
           <TriangleAlert />
           <span className="font-medium">Could not load run history</span>
-          <Button
-            size="xs"
-            variant="outline"
-            className="ml-auto"
-            onClick={() => history.refetch()}
-          >
-            Retry
-          </Button>
         </InlineNotice>
       )}
       {summary?.error && (

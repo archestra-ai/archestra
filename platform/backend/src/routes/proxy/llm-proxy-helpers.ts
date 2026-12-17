@@ -1,6 +1,7 @@
 import {
   priceBillingUsage,
   resolvePricingQuote,
+  servedBillingModel,
 } from "@/services/billable-usage";
 import { ThroughputError } from "@/services/llm-throughput";
 import type { AutoRoutingRequestContext } from "@/types/auto-routing";
@@ -430,6 +431,8 @@ export interface InteractionBaseline {
  */
 export async function calculateInteractionCosts(params: {
   actualModel: string;
+  /** The model the provider's reply names, which a router model resolves to. */
+  responseModel?: string;
   usage: UsageView;
   providerName: SupportedProvider;
   providerApiKeyId?: string;
@@ -452,14 +455,25 @@ export async function calculateInteractionCosts(params: {
       cacheReadSavings: undefined,
     };
   }
-  const billingUsage = await priceBillingUsage({
-    model: params.actualModel,
+  const pricing = {
     usage: params.usage,
     provider: params.providerName,
-    mode: "enforce",
     providerApiKeyId: params.providerApiKeyId,
     billingEndpoint: params.billingEndpoint,
     requestedModel: params.requestedModel,
+  };
+  const model = await servedBillingModel({
+    ...pricing,
+    model: params.actualModel,
+    responseModel: params.responseModel,
+  });
+  const billingUsage = await priceBillingUsage({
+    ...pricing,
+    model,
+    mode: "enforce",
+    ...(model === params.actualModel
+      ? {}
+      : { routedFrom: params.actualModel, requestedModel: undefined }),
   });
   const actualCost = Number(billingUsage.cost);
   const componentsCache = billingUsage.components.map(componentCacheCosts);

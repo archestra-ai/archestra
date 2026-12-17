@@ -2524,17 +2524,21 @@ export function ConnectCommandPanel({
               <InlineNoticeText>{approvalProblem}</InlineNoticeText>
             </InlineNotice>
           ) : connectRequest && failureMessage ? (
-            <InlineNotice variant="error" role="alert">
+            <InlineNotice
+              variant="error"
+              role="alert"
+              action={
+                <Button
+                  variant="outline"
+                  size="xs"
+                  onClick={() => runGeneration(inputsKey)}
+                >
+                  <span>Retry setup</span>
+                </Button>
+              }
+            >
               <TriangleAlert aria-hidden />
               <InlineNoticeText>{failureMessage}</InlineNoticeText>
-              <Button
-                variant="outline"
-                size="xs"
-                className="ml-auto"
-                onClick={() => runGeneration(inputsKey)}
-              >
-                <span>Retry setup</span>
-              </Button>
             </InlineNotice>
           ) : null}
           <div

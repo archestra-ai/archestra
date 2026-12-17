@@ -230,12 +230,20 @@ function ValidationCard() {
       }
     >
       {history.isError ? (
-        <InlineNotice variant="error">
+        <InlineNotice
+          variant="error"
+          action={
+            <Button
+              size="xs"
+              variant="outline"
+              onClick={() => history.refetch()}
+            >
+              <span>Retry</span>
+            </Button>
+          }
+        >
           <CircleX />
           <span className="font-medium">Could not load validation</span>
-          <Button size="xs" variant="outline" onClick={() => history.refetch()}>
-            <span>Retry</span>
-          </Button>
         </InlineNotice>
       ) : pending ? (
         <Skeleton className="h-32 w-full" />

@@ -16,11 +16,7 @@ import {
   DialogForm,
   DialogStickyFooter,
 } from "@/components/ui/dialog";
-import {
-  InlineNotice,
-  InlineNoticeBody,
-  InlineNoticeText,
-} from "@/components/ui/inline-notice";
+import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { SearchableSelect } from "@/components/ui/searchable-select";
@@ -394,30 +390,32 @@ export function BlobProviderDialog({
           </AdvancedSection>
 
           {failure && (
-            <InlineNotice variant="error" ref={noticeRef}>
+            <InlineNotice
+              variant="error"
+              ref={noticeRef}
+              action={
+                failure.connection && (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    disabled={saving}
+                    onClick={() => void submit(true)}
+                  >
+                    Save anyway
+                  </Button>
+                )
+              }
+            >
               <AlertTriangle />
-              <InlineNoticeBody>
-                <span className="font-medium">
-                  {failure.connection
-                    ? "Connection test failed"
-                    : "Couldn't save"}
-                </span>
-                <InlineNoticeText className="break-words">
-                  {failure.message}
-                </InlineNoticeText>
-              </InlineNoticeBody>
-              {failure.connection && (
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="outline"
-                  className="ml-auto"
-                  disabled={saving}
-                  onClick={() => void submit(true)}
-                >
-                  Save anyway
-                </Button>
-              )}
+              <span className="font-medium">
+                {failure.connection
+                  ? "Connection test failed"
+                  : "Couldn't save"}
+              </span>
+              <InlineNoticeText className="break-words">
+                {failure.message}
+              </InlineNoticeText>
             </InlineNotice>
           )}
         </DialogBody>

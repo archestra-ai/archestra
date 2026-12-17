@@ -214,7 +214,26 @@ function RootPolicySource({
     );
   return (
     <div className="overflow-hidden rounded-b-lg border bg-background">
-      <InlineNotice variant="neutral">
+      <InlineNotice
+        variant="neutral"
+        action={
+          <>
+            {editUrl && (
+              <Button asChild size="xs" variant="outline">
+                <a href={editUrl} target="_blank" rel="noopener noreferrer">
+                  <span>Edit in repository</span>
+                  <ExternalLink aria-hidden />
+                </a>
+              </Button>
+            )}
+            {!managed && canUpdate && (
+              <OpenAppaChatButton size="xs" variant="outline">
+                <span>Change in chat</span>
+              </OpenAppaChatButton>
+            )}
+          </>
+        }
+      >
         <LockKeyhole aria-hidden />
         <span className="font-medium">Read-only source</span>
         <InlineNoticeText>
@@ -224,19 +243,6 @@ function RootPolicySource({
               ? "Change this policy with the configuration agent in chat."
               : "Ask an administrator to change this policy."}
         </InlineNoticeText>
-        {editUrl && (
-          <Button asChild size="xs" variant="outline" className="ml-auto">
-            <a href={editUrl} target="_blank" rel="noopener noreferrer">
-              <span>Edit in repository</span>
-              <ExternalLink aria-hidden />
-            </a>
-          </Button>
-        )}
-        {!managed && canUpdate && (
-          <OpenAppaChatButton size="xs" variant="outline" className="ml-auto">
-            <span>Change in chat</span>
-          </OpenAppaChatButton>
-        )}
       </InlineNotice>
       <AnnotatedEditor
         content={policy.data.content}

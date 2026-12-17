@@ -810,7 +810,19 @@ function PermissionsEditor({
             </div>
           )}
           {refreshFailed && (
-            <InlineNotice variant="error">
+            <InlineNotice
+              variant="error"
+              action={
+                <Button
+                  type="button"
+                  variant="link"
+                  className="h-auto p-0"
+                  onClick={onRetry}
+                >
+                  <span>Retry</span>
+                </Button>
+              }
+            >
               <AlertCircle />
               <span className="font-medium">
                 Could not refresh permissions.
@@ -820,32 +832,27 @@ function PermissionsEditor({
                   ? "Your draft is preserved. Retry before saving."
                   : "Showing the last loaded permissions. Retry to see current access."}
               </InlineNoticeText>
-              <Button
-                type="button"
-                variant="link"
-                className="ml-auto h-auto p-0"
-                onClick={onRetry}
-              >
-                <span>Retry</span>
-              </Button>
             </InlineNotice>
           )}
           {changedElsewhere && !mutation.isPending && (
-            <InlineNotice>
+            <InlineNotice
+              action={
+                <Button
+                  type="button"
+                  variant="link"
+                  className="h-auto p-0"
+                  aria-label="Discard draft and reload"
+                  onClick={reset}
+                >
+                  <span>Reload</span>
+                </Button>
+              }
+            >
               <AlertTriangle />
               <span className="font-medium">Permissions changed.</span>
               <InlineNoticeText>
                 Someone else changed these permissions while you edited.
               </InlineNoticeText>
-              <Button
-                type="button"
-                variant="link"
-                className="ml-auto h-auto p-0"
-                aria-label="Discard draft and reload"
-                onClick={reset}
-              >
-                <span>Reload</span>
-              </Button>
             </InlineNotice>
           )}
 

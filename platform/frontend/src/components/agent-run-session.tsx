@@ -504,15 +504,17 @@ export function AgentRunChatSession({
               variant={run.state === "TASK_STATE_FAILED" ? "error" : "neutral"}
               role={run.state === "TASK_STATE_FAILED" ? "alert" : "status"}
               className="shrink-0"
+              action={
+                run.workspace.state !== "deleted" && (
+                  <WorkspaceRetention expiresAt={run.workspace.expiresAt} />
+                )
+              }
             >
               {workspaceNotice && (
                 <>
                   <Info aria-hidden />
                   <InlineNoticeText>{workspaceNotice}</InlineNoticeText>
                 </>
-              )}
-              {run.workspace.state !== "deleted" && (
-                <WorkspaceRetention expiresAt={run.workspace.expiresAt} />
               )}
             </InlineNotice>
           )}

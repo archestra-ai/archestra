@@ -538,54 +538,10 @@ export function McpServerIssueNotice({
     <>
       <InlineNotice
         variant={noticeVariant}
-        // Sized by the notice, not the viewport: a server page column can be
-        // narrow on a wide screen, and buttons beside the text then squeeze
-        // it into a sliver.
-        className={cn("@container", className)}
+        className={className}
         data-testid={`mcp-registry-attention-row-${item.name}`}
-      >
-        <CircleAlert aria-hidden />
-        <InlineNoticeText className="flex-1 space-y-0.5">
-          {!hideName && (
-            <Link
-              href={detailHref()}
-              className="font-medium underline-offset-2 hover:underline"
-            >
-              {item.name}
-            </Link>
-          )}
-          {explained.map((issue) => {
-            const guidance = describeMcpServerIssue(issue);
-            const kindIssues = relevant.filter(
-              (candidate) => candidate.kind === issue.kind,
-            );
-            const actionOwner = describeMcpIssueActionOwners({
-              issues: kindIssues,
-              servers,
-            });
-            const since = issue.since
-              ? formatRelativeTimeFromNow(issue.since, { neverLabel: "" })
-              : "";
-            const othersReauth = describeOtherConnectionsReauth(kindIssues);
-            if (othersReauth) return <p key={issue.kind}>{othersReauth}</p>;
-            return (
-              <p key={issue.kind}>
-                {guidance.what}
-                {since && ` Failing since ${since}.`}{" "}
-                {issue.audience === "you" && !issue.muted
-                  ? fixFor(issue, guidance)
-                  : issue.muted
-                    ? dismissedSentence(issue.mutedReason)
-                    : actionOwner.sentence}
-              </p>
-            );
-          })}
-        </InlineNoticeText>
-        <div
-          data-slot="inline-notice-action"
-          className="ml-auto flex flex-wrap items-center gap-1.5 @max-2xl:basis-full @max-2xl:ml-0"
-        >
-          {panelActions === "dismiss-only" ? (
+        action={
+          panelActions === "dismiss-only" ? (
             // Your own rejected token has one fix, signing in again; it
             // replaces Dismiss rather than sitting beside it.
             signInAction ? (
@@ -692,8 +648,47 @@ export function McpServerIssueNotice({
               )}
               {overflowMenu}
             </>
+          )
+        }
+      >
+        <CircleAlert aria-hidden />
+        <InlineNoticeText className="space-y-0.5">
+          {!hideName && (
+            <Link
+              href={detailHref()}
+              className="font-medium underline-offset-2 hover:underline"
+            >
+              {item.name}
+            </Link>
           )}
-        </div>
+          {explained.map((issue) => {
+            const guidance = describeMcpServerIssue(issue);
+            const kindIssues = relevant.filter(
+              (candidate) => candidate.kind === issue.kind,
+            );
+            const actionOwner = describeMcpIssueActionOwners({
+              issues: kindIssues,
+              servers,
+            });
+            const since = issue.since
+              ? formatRelativeTimeFromNow(issue.since, { neverLabel: "" })
+              : "";
+            const othersReauth = describeOtherConnectionsReauth(kindIssues);
+            if (othersReauth) return <p key={issue.kind}>{othersReauth}</p>;
+            return (
+              <p key={issue.kind}>
+                {guidance.what}
+                {since && ` Failing since ${since}.`}{" "}
+                {issue.audience === "you" && !issue.muted
+                  ? fixFor(issue, guidance)
+                  : issue.muted
+                    ? dismissedSentence(issue.mutedReason)
+                    : actionOwner.sentence}
+              </p>
+            );
+          })}
+        </InlineNoticeText>
+
         {disclosedDetail && (
           <InlineNoticeDetails>{disclosedDetail}</InlineNoticeDetails>
         )}

@@ -25,11 +25,7 @@ import {
 } from "@/components/settings-section";
 import { RuntimeCredentialDefinitionDialog } from "@/components/settings/runtime-credential-definition-dialog";
 import { FieldDescription } from "@/components/ui/field-description";
-import {
-  InlineNotice,
-  InlineNoticeBody,
-  InlineNoticeText,
-} from "@/components/ui/inline-notice";
+import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { Input } from "@/components/ui/input";
 import {
   InputGroup,
@@ -299,15 +295,13 @@ export function RuntimeSettingsNotice({
   ];
   return (
     <InlineNotice variant="info">
-      <LockKeyhole className="size-4 shrink-0" />
-      <InlineNoticeBody>
-        <span className="font-medium">Set by the {name} runtime</span>
-        <InlineNoticeText>
-          <span>{`Changing its ${listed(set, "or")} needs `}</span>
-          <code>agentRuntime:configure</code>
-          <span>{` on it. ${listed(own, "and")} stay this agent's own.`}</span>
-        </InlineNoticeText>
-      </InlineNoticeBody>
+      <LockKeyhole />
+      <span className="font-medium">Set by the {name} runtime</span>
+      <InlineNoticeText>
+        <span>{`Changing its ${listed(set, "or")} needs `}</span>
+        <code>agentRuntime:configure</code>
+        <span>{` on it. ${listed(own, "and")} stay this agent's own.`}</span>
+      </InlineNoticeText>
     </InlineNotice>
   );
 }

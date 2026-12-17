@@ -20,11 +20,7 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty";
-import {
-  InlineNotice,
-  InlineNoticeBody,
-  InlineNoticeText,
-} from "@/components/ui/inline-notice";
+import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import {
   type DesktopDevice,
   useDeleteDesktopDevice,
@@ -210,14 +206,12 @@ function DevicesTable({ onSetUp }: { onSetUp: () => void }) {
         {updateNotice && (
           <InlineNotice variant="info">
             <Info />
-            <InlineNoticeBody>
-              <span className="font-medium">{updateNotice.title}</span>
-              <InlineNoticeText>
-                <span>{updateNotice.text.before}</span>
-                <code className="font-mono">{updateNotice.text.command}</code>
-                <span>{updateNotice.text.after}</span>
-              </InlineNoticeText>
-            </InlineNoticeBody>
+            <span className="font-medium">{updateNotice.title}</span>
+            <InlineNoticeText>
+              <span>{updateNotice.text.before}</span>
+              <code className="font-mono">{updateNotice.text.command}</code>
+              <span>{updateNotice.text.after}</span>
+            </InlineNoticeText>
           </InlineNotice>
         )}
         <DataTable

@@ -626,7 +626,7 @@ class WorkflowPolicyTests(unittest.TestCase):
         self.assertEqual(tuple(sorted(row[2] for row in rows)), writer.FILES)
         self.assertTrue('        run: cargo build --release --locked --target "$TARGET"\n' in build)
         # The released program keeps the sign-in in the system's credential store.
-        self.assertTrue('          ARCHESTRA_CLI_RELEASE_BUILD: "1"\n' in build)
+        self.assertTrue('          ARCHESTRA_CLI_CREDENTIAL_STORE: keychain\n' in build)
         self.assertTrue('          cache: "false"\n' in build)
         self.assertTrue('      AWS_LC_SYS_PREBUILT_NASM: "1"\n' in build)
 

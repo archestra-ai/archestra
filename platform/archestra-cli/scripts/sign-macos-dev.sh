@@ -9,9 +9,8 @@
 #
 # Usage: sign-macos-dev.sh PROGRAM
 #
-# The certificate comes from Xcode: Settings > Accounts, add an Apple ID
-# (a free one gives a personal team), then Manage Certificates > + > Apple
-# Development. With none, the program stays as it is, and this says so.
+# The certificate comes from Xcode, once per Mac: README.md, "Sign dev
+# builds on macOS". With none, the program stays as it is, and this says so.
 # With several, the first that `security find-identity` lists signs, so the
 # team stays the same from build to build.
 set -eu
@@ -24,7 +23,7 @@ readonly IDENTIFIER="ai.archestra.cli.dev"
 identity="$(security find-identity -v -p codesigning 2>/dev/null \
   | awk '/"Apple Development: / { print $2; exit }')"
 if [ -z "$identity" ]; then
-  echo "sign-macos-dev.sh: no Apple Development certificate on this Mac, so $(basename "$program") keeps its sign-in in a file (add one in Xcode: Settings > Accounts > Manage Certificates)" >&2
+  echo "sign-macos-dev.sh: no Apple Development certificate on this Mac, so $(basename "$program") keeps its sign-in in a file. To keep it in the Keychain, set up the certificate once: platform/archestra-cli/README.md, \"Sign dev builds on macOS\"" >&2
   exit 0
 fi
 

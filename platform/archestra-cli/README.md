@@ -757,7 +757,18 @@ In the merge queue, `Archestra CLI Checks` runs clippy and the tests with and wi
 
 The tests run the client against a mock of the Archestra endpoints and two small MCP servers in `tests/fixtures/` that write, read and list files in a temporary folder (`python` on Windows). The tests of the start at login use a temp home folder and recorders in place of `launchctl`, `systemctl`, the registry and the background process: they never touch the real home folder, launchd, systemd or the registry. The Linux and Windows logic is plain Rust with these recorders, so `cargo test` on macOS runs it too; CI runs the tests on macOS, Linux and Windows.
 
-Where a build keeps the sign-in of `archestra login`: on Windows and Linux every build uses the Credential Manager or the Secret Service, which know no program. On macOS the Keychain keeps a program's items in the partition of its team, so only a program that a team signed is known across builds: the release (Developer ID), and a dev build signed with the Apple Development certificate of the Mac. `platform/dev/build-archestra-cli-dev.sh` signs with one when the Mac has it (`scripts/sign-macos-dev.sh`; Xcode makes it: Settings > Accounts > Manage Certificates); macOS asks once to allow it, not after each build. Any other build (a plain `cargo build`, the tests, a build with no such certificate) keeps the sign-in in its file in `~/.archestra/grants` (mode 0600) and never calls the Keychain, not even for a sign-in that a signed build kept there: it signs in again. `ARCHESTRA_CLI_CREDENTIAL_STORE=keychain` or `file` chooses the store for a run; the tests start the program with `file`.
+Where a build keeps the sign-in of `archestra login`: on Windows and Linux every build uses the Credential Manager or the Secret Service, which know no program. On macOS the Keychain keeps a program's items in the partition of its team, so only a program that a team signed is known across builds: the release (Developer ID), and a dev build signed with the Apple Development certificate of the Mac. `platform/dev/build-archestra-cli-dev.sh` signs with one when the Mac has it (`scripts/sign-macos-dev.sh`, see [Sign dev builds on macOS](#sign-dev-builds-on-macos)), and a rebuild reads the sign-in with no question. Any other build (a plain `cargo build`, the tests, a build with no such certificate) keeps the sign-in in its file in `~/.archestra/grants` (mode 0600) and never calls the Keychain, not even for a sign-in that a signed build kept there: it signs in again. `ARCHESTRA_CLI_CREDENTIAL_STORE=keychain` or `file` chooses the store for a run; the tests start the program with `file`.
+
+### Sign dev builds on macOS
+
+Once per Mac, so that dev builds keep the sign-in in the Keychain as the release does:
+
+1. Install Xcode from the App Store (the Command Line Tools alone have no account settings) and open it once.
+2. Xcode > Settings > Accounts > **+** > Apple ID, and sign in. Any Apple ID works: a free one gives a personal team. The Apple ID of the company's developer team works too.
+3. Select the team > **Manage Certificates…** > **+** > **Apple Development**, then Done.
+4. Check: `security find-identity -v -p codesigning` lists `Apple Development: <your name> (<id>)`.
+
+From then on `platform/dev/build-archestra-cli-dev.sh` (the Tilt resource `archestra-cli-build`) signs each build and says `signed archestra with Apple Development: …`. A plain `cargo build` is not signed: `sh scripts/sign-macos-dev.sh target/release/archestra` signs it. The certificate lasts a year; Xcode makes a new one the same way, and as the team stays the same, the Keychain still knows the builds.
 
 On Windows x86_64, `aws-lc-sys` needs NASM, or `AWS_LC_SYS_PREBUILT_NASM=1` for its prebuilt objects.
 

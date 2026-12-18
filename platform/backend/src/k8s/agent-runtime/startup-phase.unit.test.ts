@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   describeAgentRuntimeStartupProgress,
   isSameAgentRuntimeStartupProgress,
+  podHasNotStarted,
 } from "./startup-phase";
 
 describe("describeAgentRuntimeStartupProgress", () => {
@@ -272,6 +273,60 @@ describe("isSameAgentRuntimeStartupProgress", () => {
   it("always reports the first observation", () => {
     const progress = describeAgentRuntimeStartupProgress(null);
     expect(isSameAgentRuntimeStartupProgress(null, progress)).toBe(false);
+  });
+});
+
+describe("podHasNotStarted", () => {
+  it("is true while the pod still pulls its image", () => {
+    expect(
+      podHasNotStarted(
+        pod({
+          phase: "Pending",
+          initContainerStatuses: [
+            { state: { waiting: { reason: "PodInitializing" } } },
+          ],
+          containerStatuses: [
+            { state: { waiting: { reason: "PodInitializing" } } },
+          ],
+        }),
+      ),
+    ).toBe(true);
+  });
+
+  it("is false once any container has run: its files may need a clean stop", () => {
+    expect(
+      podHasNotStarted(
+        pod({
+          phase: "Pending",
+          initContainerStatuses: [
+            {
+              state: {
+                terminated: { exitCode: 0 } as k8s.V1ContainerStateTerminated,
+              },
+            },
+          ],
+          containerStatuses: [
+            { state: { waiting: { reason: "PodInitializing" } } },
+          ],
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      podHasNotStarted(
+        pod({
+          phase: "Pending",
+          containerStatuses: [
+            {
+              state: { waiting: { reason: "CrashLoopBackOff" } },
+              lastState: {
+                terminated: { exitCode: 1 } as k8s.V1ContainerStateTerminated,
+              },
+            },
+          ],
+        }),
+      ),
+    ).toBe(false);
+    expect(podHasNotStarted(pod({ phase: "Running" }))).toBe(false);
   });
 });
 

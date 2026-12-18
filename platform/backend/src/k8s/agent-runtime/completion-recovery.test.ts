@@ -1110,7 +1110,15 @@ test.for(["success", "worker-failure", "cancel"] as const)(
     const commands: string[] = [];
     let observations = 0;
     let recovering = true;
+    let suspended = false;
     server.use(
+      http.patch(sandboxUrl, async ({ request }) => {
+        const body = (await request.json()) as {
+          spec?: { operatingMode?: string };
+        };
+        if (body.spec?.operatingMode === "Suspended") suspended = true;
+        return HttpResponse.json({});
+      }),
       http.get(
         `${origin}/api/v1/namespaces/test/secrets/:name`,
         () => new HttpResponse(null, { status: 404 }),
@@ -1134,6 +1142,13 @@ test.for(["success", "worker-failure", "cancel"] as const)(
               once: true,
             }),
           );
+        } else if (observations === 3) {
+          // The follower reads the Sandbox once more to suspend a run that
+          // failed or was cancelled; this is not another lifecycle poll.
+          return HttpResponse.json({
+            metadata: { name: run.workloadName },
+            spec: {},
+          });
         } else {
           expect((await A2ATaskModel.findById(run.taskId))?.state).toBe(
             "TASK_STATE_WORKING",
@@ -1177,7 +1192,8 @@ test.for(["success", "worker-failure", "cancel"] as const)(
     if (outcome === "worker-failure")
       await expect(adoption).rejects.toThrow("turn exited with status 7");
     else await adoption;
-    expect(observations).toBe(2);
+    expect(observations).toBe(outcome === "success" ? 2 : 3);
+    expect(suspended).toBe(outcome !== "success");
     expect((await A2ATaskModel.findById(run.taskId))?.state).toBe(
       outcome === "success"
         ? "TASK_STATE_COMPLETED"

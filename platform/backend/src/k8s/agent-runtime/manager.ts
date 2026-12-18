@@ -130,6 +130,7 @@ import {
   describeAgentRuntimeStartupProgress,
   hasAgentRuntimeImagePullFailure,
   isSameAgentRuntimeStartupProgress,
+  podHasNotStarted,
 } from "./startup-phase";
 import { buildTmuxSteerCommand } from "./steering";
 import { withTranscriptRecoveryPod } from "./transcript-recovery";
@@ -236,6 +237,17 @@ class AgentRuntimeManager {
         return;
       }
       this.terminatingSandboxes.add(sandboxKey);
+      // The previous attempt's pod may still be pulling its image, which an
+      // ordinary delete waits out; this attempt reuses its name.
+      await this.forceDeleteUnstartedPods({
+        runtimeScope: withOwner.namespace,
+        workloadName: names.sandbox,
+      }).catch((error) => {
+        logger.warn(
+          { error, sandbox: names.sandbox },
+          "Could not remove a previous Agent run pod that had not started",
+        );
+      });
       if (Date.now() >= startupDeadline) {
         throw tagAgentRunFailure(
           new Error(
@@ -911,6 +923,7 @@ class AgentRuntimeManager {
     const pod = await this.findPod(session);
     if (pod?.status?.phase !== "Running" || !pod.metadata?.name) {
       await this.suspendWorkspace(session);
+      await this.forceDeleteUnstartedPods(session);
       return "suspended";
     }
     await this.execInPod({
@@ -949,6 +962,43 @@ class AgentRuntimeManager {
       },
       setHeaderOptions("Content-Type", PatchStrategy.MergePatch),
     );
+  }
+
+  /**
+   * Remove at once this workspace's pods that have not started a container.
+   *
+   * A pod still pulling its image runs nothing, so it has nothing to stop
+   * gracefully, yet an ordinary delete leaves it Terminating until the pull
+   * ends: minutes for a multi-GB image on a cold node. A retry of the run
+   * reuses the pod's name and waits for it all that time. The UID
+   * precondition keeps a newer pod under the same name safe.
+   */
+  async forceDeleteUnstartedPods(
+    session: Pick<AgentRunRecord, "runtimeScope" | "workloadName">,
+  ): Promise<void> {
+    const { coreApi } = this.requireClients();
+    const pods = await coreApi.listNamespacedPod({
+      namespace: session.runtimeScope,
+      labelSelector: `${AGENT_RUNTIME_WORKSPACE_LABEL}=${session.workloadName}`,
+    });
+    for (const pod of pods.items) {
+      const name = pod.metadata?.name;
+      if (!name || !podHasNotStarted(pod)) continue;
+      await coreApi
+        .deleteNamespacedPod({
+          name,
+          namespace: session.runtimeScope,
+          // In the body: with a body, the query's grace period is not used.
+          body: {
+            gracePeriodSeconds: 0,
+            preconditions: { uid: pod.metadata?.uid },
+          },
+        })
+        .catch((error) => {
+          if (!isK8sNotFoundError(error) && !isK8sConflictError(error))
+            throw error;
+        });
+    }
   }
 
   async getLastWorkspaceActivity(
@@ -1338,7 +1388,23 @@ class AgentRuntimeManager {
   async getStartupProgress(
     session: Pick<AgentRunRecord, "taskId" | "runtimeScope" | "workloadName">,
   ): Promise<AgentRuntimeStartupProgress & { resourceName: string | null }> {
-    const pod = await this.findPod(session);
+    const pods = await this.listWorkspacePods(session);
+    const pod =
+      pods.find((candidate) => !candidate.metadata?.deletionTimestamp) ?? null;
+    // Before this attempt's pod exists, a previous attempt's pod may still
+    // be stopping under the same name. "Waiting to be scheduled" would hide
+    // what the run is actually waiting for.
+    const stopping = pod
+      ? undefined
+      : pods.find((candidate) => candidate.metadata?.deletionTimestamp);
+    if (stopping) {
+      return {
+        phase: "queued",
+        message: "Waiting for the previous attempt's pod to stop",
+        detail: null,
+        resourceName: stopping.metadata?.name ?? null,
+      };
+    }
     return {
       ...describeAgentRuntimeStartupProgress(pod),
       resourceName: pod?.metadata?.name ?? null,
@@ -1355,17 +1421,22 @@ class AgentRuntimeManager {
   async findPod(
     session: Pick<AgentRunRecord, "taskId" | "runtimeScope" | "workloadName">,
   ): Promise<k8s.V1Pod | null> {
-    const clients = this.requireClients();
-    const pods = await clients.coreApi.listNamespacedPod({
+    return (
+      (await this.listWorkspacePods(session)).find(
+        (candidate) => !candidate.metadata?.deletionTimestamp,
+      ) ?? null
+    );
+  }
+
+  /** Every named pod of a workspace, those being deleted included. */
+  private async listWorkspacePods(
+    session: Pick<AgentRunRecord, "runtimeScope" | "workloadName">,
+  ): Promise<k8s.V1Pod[]> {
+    const pods = await this.requireClients().coreApi.listNamespacedPod({
       namespace: session.runtimeScope,
       labelSelector: `${AGENT_RUNTIME_WORKSPACE_LABEL}=${session.workloadName}`,
     });
-    return (
-      pods.items.find(
-        (candidate) =>
-          candidate.metadata?.name && !candidate.metadata.deletionTimestamp,
-      ) ?? null
-    );
+    return pods.items.filter((candidate) => candidate.metadata?.name);
   }
 
   /**
@@ -1712,6 +1783,15 @@ class AgentRuntimeManager {
         );
       }
     }
+    // The foreground delete above stops the pod gracefully, which for a pod
+    // still pulling its image lasts as long as the pull.
+    await this.forceDeleteUnstartedPods(session).catch((error) => {
+      errors.push(error);
+      logger.warn(
+        { error, sessionId: session.id },
+        "Failed to remove an Agent run pod that had not started",
+      );
+    });
     if (errors.length)
       throw new AggregateError(errors, "Saved file cleanup did not complete");
   }

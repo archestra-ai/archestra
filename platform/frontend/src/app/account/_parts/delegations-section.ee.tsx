@@ -179,7 +179,7 @@ export function DelegationsSection() {
   );
 }
 
-/** The workloads that can sign in as the account; the issuer on hover. */
+/** The workloads that can sign in as the account, by name; who exactly on hover. */
 function SignsInAs({ delegation }: { delegation: MyDelegation }) {
   if (delegation.federatedCredentials.length === 0) {
     return <span className="text-muted-foreground">Nobody</span>;
@@ -189,9 +189,13 @@ function SignsInAs({ delegation }: { delegation: MyDelegation }) {
       maxVisible={1}
       items={delegation.federatedCredentials.map((credential) => ({
         id: `${credential.issuer} ${credential.subject}`,
-        label: credential.subject,
-        mono: true,
-        hint: credential.issuer,
+        label: credential.name,
+        hint: (
+          <span className="flex flex-col gap-0.5">
+            <code>{credential.subject}</code>
+            <span className="opacity-70">{credential.issuer}</span>
+          </span>
+        ),
         href: `/settings/service-accounts/${delegation.serviceAccount.id}?tab=federated-credentials`,
       }))}
     />

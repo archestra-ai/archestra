@@ -23,8 +23,67 @@ permissions: {}
 #     which queues them per environment and never cancels one mid-flight
 
 jobs:
+  staging-inputs:
+    name: Check staging inputs
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read # Compare both ends of the push, including batched merges.
+    outputs:
+      deploy: ${{ steps.changes.outputs.deploy }}
+    steps:
+      # Decide before taking the build slot. A test-only push must never
+      # displace a pending application build. Manual dispatch always deploys.
+      - name: Check for changes to the images or chart
+        id: changes
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          # GitHub caps comparisons at 300 files. Build normally on a capped,
+          # unavailable or divergent comparison. Check both paths of a rename.
+          if [[ "$GITHUB_EVENT_NAME" == push ]] &&
+            gh api "repos/$GITHUB_REPOSITORY/compare/$BEFORE...$GITHUB_SHA" |
+            jq -e --arg before "$BEFORE" '
+              def affects_staging:
+                if startswith("platform/") then
+                  # Desktop binaries come from the release lock. Exclude only
+                  # files outside the images and the packaged Helm chart.
+                  . == "platform/desktop/release.lock.json" or
+                  (startswith("platform/desktop/") or
+                   startswith("platform/e2e-tests/") or
+                   startswith("platform/helm/archestra/tests/") or
+                   startswith("platform/benchmarks/") or
+                   startswith("platform/tools/docs-screenshots/") or
+                   . == "platform/AGENTS.md" or
+                   . == "platform/dev/RELEASE.md" or
+                   test("^platform/(backend|frontend|shared)/.*\\.test\\.tsx?\\z") | not)
+                else
+                  # Local actions and reusable workflows called by the
+                  # staging publish jobs. Skip release and test automation.
+                  test("^\\.github/actions/(build-docker-image|setup-docker-builder|dhi-login|docker-login|github-download-artifact|github-upload-artifact|setup-uv)/") or
+                  test("^\\.github/workflows/build-(native-multi-arch-image|agent-catalog-images|base-mcp-server-docker-image|p4-shim-docker-image|sandbox-base-docker-image)\\.yml\\z") or
+                  . == ".github/workflows/deploy-dev-platform-images.yml" or
+                  . == ".github/workflows/on-commits-to-main.yml" or
+                  . == ".github/scripts/agent-image-inputs.py" or
+                  . == ".github/scripts/reuse-unchanged-image.sh"
+                end;
+              .status == "ahead" and .merge_base_commit.sha == $before and
+              (.files | type == "array" and length > 0 and length < 300) and
+              all(.files[]; (.filename | affects_staging | not) and
+                (.status != "renamed" or (.previous_filename | affects_staging | not)))
+            ' >/dev/null; then
+            echo "No staging or demo changes in this push."
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          fi
+
   deploy-dev-platform-images:
     name: Build Platform Staging and MCP Server Base Images
+    needs: [staging-inputs]
+    if: needs.staging-inputs.outputs.deploy != 'false'
     # Let a running build finish. Cancelling it for every newer commit meant
     # that while merges kept landing, no build finished and staging got no
     # deploy at all. GitHub keeps only the newest waiting build, so a burst
@@ -121,7 +180,7 @@ jobs:
   # Publishes an exact-source cache of backend NAPI binaries on main so fresh
   # PR and merge-group runs can skip the much larger Cargo target restore.
   # On a miss, the existing Cargo cache and build remain the fallback.
-  # See backend-test-dependencies in on-pull-requests.yml for the consumer.
+  # Both codegen and backend-test-dependencies in on-pull-requests.yml use it.
   warm-backend-build-cache:
     name: Warm Backend Build Cache
     runs-on: ${{ vars.GCE_RUNNERS == 'on' && 'archestra-gce-8core-spot' || 'ubuntu-24.04-8core' }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch.

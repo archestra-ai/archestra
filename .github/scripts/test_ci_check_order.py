@@ -33,7 +33,7 @@ def check_scripts(job, pattern):
 
 
 class CheckOrderTests(unittest.TestCase):
-    def run_scripts(self, scripts, fail):
+    def run_scripts(self, scripts, fail, *, release=True):
         with tempfile.TemporaryDirectory() as directory:
             directory = Path(directory)
             calls = directory / "calls"
@@ -53,6 +53,7 @@ class CheckOrderTests(unittest.TestCase):
                 "PATH": f"{directory}:{os.environ['PATH']}",
                 "ARCHESTRA_TEST_CHECK_CALLS": str(calls),
                 "ARCHESTRA_TEST_CHECK_FAIL": fail,
+                "RELEASE": str(release).lower(),
             }
             status = 0
             for script in scripts:
@@ -64,6 +65,12 @@ class CheckOrderTests(unittest.TestCase):
                 if status:
                     break
             return status, [json.loads(line) for line in calls.read_text().splitlines()]
+
+    def test_ordinary_groups_check_all_packages_together(self):
+        scripts = check_scripts("platform-lint-and-unit-tests", r"pnpm check:white-label")
+        status, calls = self.run_scripts(scripts, "", release=False)
+        self.assertEqual(status, 0)
+        self.assertEqual(calls, [["pnpm", "exec", "turbo", "check:commit"], ["pnpm", "check:white-label"]])
 
     def test_backend_static_failure_does_not_start_frontend_tests(self):
         scripts = check_scripts(

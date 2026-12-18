@@ -40,7 +40,9 @@ Two release tracks: **RCs** publish from `main` (`1.5.0-rc.N`), **stable** relea
 
 GitHub Actions compares the merge group's base and head. A change to the platform version in `.github/release-please/.release-please-manifest.json` runs the full suite before the release PR merges, including RCs on `main` and stable versions on `release/X.Y`. A desktop-only package version bump in `platform/desktop/Cargo.toml` on `main` runs the desktop and CI script suites. Scheduled image builds still supply security scans.
 
-Ordinary PRs and backports skip automated tests. Builds, static checks and policy checks still apply. A successful merge can reach staging with a regression that the next release catches. For earlier feedback, run focused tests locally. Each existing stable branch uses its own copy of the workflows.
+Ordinary PRs and backports skip automated tests and the platform production build. The queue runs static checks, policy checks and code generation. Code generation can compile native dependencies on a cache miss. A successful merge can reach staging with a regression that the next release catches. For earlier feedback, run focused tests locally. Each existing stable branch uses its own copy of the workflows.
+
+On `main`, the staging workflow builds the platform images before deploying to staging and demo. It skips both steps for changes confined to excluded tests, desktop sources, screenshot tooling or unrelated CI files. The desktop release lock, Helm chart and image build recipes still trigger deployment. A manual dispatch or incomplete comparison runs the full deployment path.
 
 - **RC:** merging the release PR on `main` publishes `X.Y.0-rc.N`.
 - **Stable:** merging the release PR on `release/X.Y` publishes `X.Y.Z`.

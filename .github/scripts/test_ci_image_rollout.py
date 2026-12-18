@@ -2,12 +2,70 @@ import json
 import os
 import subprocess
 import tempfile
+import textwrap
 import time
 import unittest
 from pathlib import Path
 
 
 SCRIPTS = Path(__file__).parent
+
+
+class StagingInputsTests(unittest.TestCase):
+    def deploys(self, *paths, event="push", status="ahead", before="a", unavailable=False):
+        workflow = (SCRIPTS.parent / "workflows/on-commits-to-main.yml").read_text()
+        job = workflow.split("  staging-inputs:\n")[1].split("\n  deploy-dev-platform-images:")[0]
+        script = textwrap.dedent(job.split("        run: |\n")[1])
+        files = [p if isinstance(p, dict) else {"filename": p, "status": "modified"} for p in paths]
+        comparison = {"status": status, "merge_base_commit": {"sha": before}, "files": files}
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "output"
+            gh = Path(tmp) / "gh"
+            gh.write_text('#!/bin/sh\n[ "$*" = "api repos/org/project/compare/a...b" ] || exit 1\n'
+                          + ("exit 1\n" if unavailable else "cat\n"))
+            gh.chmod(0o755)
+            subprocess.run(["bash", "-eo", "pipefail", "-c", script], check=True, capture_output=True,
+                           input=json.dumps(comparison), text=True, env=os.environ | {
+                               "PATH": f"{tmp}:{os.environ['PATH']}", "GITHUB_REPOSITORY": "org/project",
+                               "BEFORE": "a", "GITHUB_SHA": "b", "GITHUB_EVENT_NAME": event,
+                               "GITHUB_OUTPUT": str(output),
+                           })
+            result = output.read_text().strip()
+            self.assertIn(result, ("deploy=false", "deploy=true"))
+            return result == "deploy=true"
+
+    def test_pushes_outside_the_image_and_chart_skip_staging(self):
+        self.assertFalse(self.deploys("platform/e2e-tests/suite.ts", "platform/desktop/src/main.rs",
+                                      "platform/tools/docs-screenshots/capture.ts", "platform/shared/foo.test.ts",
+                                      "platform/frontend/src/page.test.tsx", ".github/workflows/on-pull-requests.yml",
+                                      "platform/helm/archestra/tests/example_test.yaml", "platform/benchmarks/run.mjs",
+                                      "platform/dev/RELEASE.md", "platform/AGENTS.md", ".github/workflows/build-desktop.yml",
+                                      ".github/actions/run-e2e-tests/action.yml", ".github/actions/post-failure-alert/action.yml",
+                                      ".github/scripts/test_queue_job_inputs.py", "docs/README.md"))
+
+    def test_one_deployable_file_in_a_batch_is_enough(self):
+        for path in ("platform/backend/src/server.ts", "platform/frontend/src/page.tsx",
+                     "platform/desktop/release.lock.json", "platform/.dockerignore", "platform/Dockerfile",
+                     "platform/helm/archestra/values.yaml", "platform/docker_images/agent/Dockerfile",
+                     ".github/workflows/build-native-multi-arch-image.yml", ".github/actions/build-docker-image/action.yml",
+                     ".github/workflows/build-agent-catalog-images.yml", ".github/actions/setup-docker-builder/action.yml",
+                     ".github/scripts/reuse-unchanged-image.sh", ".github/workflows/on-commits-to-main.yml"):
+            with self.subTest(path=path):
+                self.assertTrue(self.deploys("platform/e2e-tests/test.ts", path))
+
+    def test_deleted_or_renamed_runtime_source_still_deploys(self):
+        self.assertTrue(self.deploys({"status": "removed", "filename": "platform/backend/src/old.ts"}))
+        self.assertTrue(self.deploys({"status": "renamed", "filename": "platform/backend/src/old.test.ts",
+                                      "previous_filename": "platform/backend/src/old.ts"}))
+
+    def test_manual_dispatch_and_incomplete_comparisons_build_normally(self):
+        path = "platform/e2e-tests/suite.ts"
+        self.assertTrue(self.deploys(path, event="workflow_dispatch"))
+        self.assertTrue(self.deploys(path, unavailable=True))
+        self.assertTrue(self.deploys(path, before="different"))
+        self.assertTrue(self.deploys(path, status="diverged"))
+        self.assertTrue(self.deploys())
+        self.assertTrue(self.deploys(*([path] * 300)))
 
 
 class ImageReuseTests(unittest.TestCase):

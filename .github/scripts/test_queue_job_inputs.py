@@ -134,7 +134,7 @@ class WorkflowPolicyTests(unittest.TestCase):
                         continue
                     for step in re.split(r"^      - name: ", section, flags=re.M)[1:]:
                         command = step.partition("        run: ")[2]
-                        if not re.search(r"--test\b|unittest|\.test\.sh|cargo test|turbo check:ci|pnpm .*test:", command):
+                        if not re.search(r"--test\b|unittest|\.test\.sh|cargo test|turbo check:ci|pnpm .*test:|pnpm build\b", command):
                             continue
                         name = step.splitlines()[0]
                         step_if = re.search(r"^        if: (.*)$", step, re.M)
@@ -163,6 +163,31 @@ for (const [event_name, platform, desktop] of [
       guard.replace(/^\$\{\{ (.*) \}\}$/, '$1').replace(/needs\.([\w-]+)/g, "needs['$1']"), context));
     assert.equal(runs, expected[family], `${job} on ${event_name} platform=${platform} desktop=${desktop}`);
   }
+}
+"""
+        subprocess.run(["node", "-e", program, json.dumps(conditions)], check=True)
+
+    def test_queue_builds_only_native_dependencies_on_cache_miss(self):
+        source = (ROOT / ".github/workflows/on-pull-requests.yml").read_text()
+        job = source.split("\n  platform-lint-and-unit-tests:\n")[1].split("\n  platform-rust-checks:")[0]
+        conditions = {}
+        for step in job.split("      - name: ")[1:]:
+            run = re.search(r"^        run: (pnpm (?:build|exec turbo build .*))$", step, re.M)
+            if run:
+                conditions[run.group(1)] = re.search(r"^        if: (.*)$", step, re.M).group(1)
+        program = r"""
+const assert = require('node:assert/strict');
+const vm = require('node:vm');
+const conditions = Object.entries(JSON.parse(process.argv[1]));
+for (const [platform, usable, expected] of [
+  ['false', 'true', []],
+  ['false', 'false', ['pnpm exec turbo build --filter="@backend^..."']],
+  ['true', '', ['pnpm build']],
+]) {
+  const context = {needs: {'changed-inputs': {outputs: {platform}}}, steps: {'native-cache': {outputs: {usable}}}};
+  const commands = conditions.filter(([, expr]) => vm.runInNewContext(
+    expr.replace(/\.(changed-inputs|native-cache)/g, "['$1']"), context)).map(([cmd]) => cmd);
+  assert.deepEqual(commands, expected);
 }
 """
         subprocess.run(["node", "-e", program, json.dumps(conditions)], check=True)

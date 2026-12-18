@@ -34,20 +34,6 @@ jobs:
     outputs:
       previous_image: ${{ steps.previous-main-image.outputs.previous-image || steps.deployed-platform-image.outputs.previous-image }}
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 1
-
-      # gcloud for GKE credentials only; images live on GHCR.
-      - name: Authenticate to Google Cloud
-        uses: archestra-ai/.github/actions/google-auth@v1.50.0
-        with:
-          service_account: ${{ secrets.DEVELOPMENT_GCP_DEPLOY_SERVICE_ACCOUNT_NAME || vars.DEVELOPMENT_GCP_DEPLOY_SERVICE_ACCOUNT_NAME }}
-          workload_identity_provider: ${{ secrets.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER || vars.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER }}
-          setup_gcloud: "true"
-
       # The previous main image already contains older static chunks. Fall back
       # to the deployed image when that commit did not publish an image.
       - name: Check previous main image
@@ -61,6 +47,22 @@ jobs:
           if [ "$PREVIOUS_SHA" != "$IMAGE_VERSION" ] && docker buildx imagetools inspect "$candidate" >/dev/null 2>&1; then
             echo "previous-image=$candidate" >> "$GITHUB_OUTPUT"
           fi
+
+      # Only the cluster fallback needs a checkout and Google credentials.
+      - name: Checkout repository
+        if: ${{ steps.previous-main-image.outputs.previous-image == '' }}
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Authenticate to Google Cloud
+        if: ${{ steps.previous-main-image.outputs.previous-image == '' }}
+        uses: archestra-ai/.github/actions/google-auth@v1.50.0
+        with:
+          service_account: ${{ secrets.DEVELOPMENT_GCP_DEPLOY_SERVICE_ACCOUNT_NAME || vars.DEVELOPMENT_GCP_DEPLOY_SERVICE_ACCOUNT_NAME }}
+          workload_identity_provider: ${{ secrets.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER || vars.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER }}
+          setup_gcloud: "true"
 
       - name: Install gke-gcloud-auth-plugin
         if: ${{ steps.previous-main-image.outputs.previous-image == '' }}

@@ -192,13 +192,8 @@ jobs:
           targets: ${{ matrix.target }}
           cache: "false"
 
-      # ARCHESTRA_CLI_CREDENTIAL_STORE=keychain: this program keeps the
-      # sign-in of `archestra login` in the Keychain, the Credential Manager
-      # or the Secret Service. A build without it (a checkout, the tests,
-      # Tilt) keeps it in a file and never calls them.
       - name: Build release binary
         env:
-          ARCHESTRA_CLI_CREDENTIAL_STORE: keychain
           CC_x86_64_unknown_linux_musl: musl-gcc
           CC_aarch64_unknown_linux_musl: musl-gcc
         run: cargo build --release --locked --target "$TARGET"

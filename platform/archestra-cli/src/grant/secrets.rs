@@ -1,22 +1,22 @@
 //! The refresh token of a CLI grant, in the credential store of the system:
 //! the Keychain on macOS, the Credential Manager on Windows and the Secret
 //! Service on Linux, each under the service `ai.archestra.cli` and the
-//! origin of the deployment as the account.
+//! origin of the deployment as the account. Where the system store does not
+//! serve, the grant's own file of mode 0600 keeps it ([`Store::File`]):
 //!
-//! `ARCHESTRA_CLI_CREDENTIAL_STORE` (`keychain` or `file`) chooses between
-//! that store and the grant's own file of mode 0600 ([`Store::File`]):
+//! - A Linux with no Secret Service (WSL, SSH, a server with no desktop).
+//! - On macOS, a program that no team signed: a plain `cargo build`, a
+//!   test. The Keychain knows such a program by the bytes of one build, so
+//!   it would ask the person again after each build, or find no keychain
+//!   under the home folder of a test. The release, signed with the
+//!   Developer ID, uses the Keychain. A program that no team signed never
+//!   calls it, not even for a sign-in that a signed one kept there: it
+//!   signs in again, in the file.
+//! - `ARCHESTRA_CLI_CREDENTIAL_STORE=file` when the program runs. `keychain`
+//!   chooses the system store, also for a program with no certificate.
 //!
-//! - When the program is built, it is the store of the build. The release
-//!   workflow builds with `keychain`. Any other build (`cargo build`, the
-//!   tests, the dev build of Tilt) keeps every sign-in in the file and never
-//!   calls the system store, not even for a sign-in that a release build
-//!   kept there: macOS would ask the person about a program it does not
-//!   know, or find no keychain under the home folder of a test.
-//! - When the program runs, it chooses the store of a new sign-in in place
-//!   of the build's: `file` in a release build, `keychain` in a local one.
-//!
-//! A Linux with no Secret Service (WSL, SSH, a server with no desktop) keeps
-//! it in the file whatever the choice.
+//! The Credential Manager and the Secret Service know no program, so every
+//! build uses them alike.
 
 use thiserror::Error;
 
@@ -50,10 +50,10 @@ pub struct SecretError(pub String);
 
 /// The store this computer uses for a new sign-in.
 pub fn preferred() -> Store {
-    if cfg!(test) || choice() == Store::File {
+    if cfg!(test) {
         return Store::File;
     }
-    if os::available() {
+    if new_sign_in_in_system_store(chosen(), os::knows_this_program()) && os::available() {
         Store::System
     } else {
         Store::File
@@ -61,7 +61,7 @@ pub fn preferred() -> Store {
 }
 
 /// The secret of `account` in the system store. `None`: there is none, or
-/// this build does not use the system store (the sign-in is then signed
+/// this program does not use the system store (the sign-in is then signed
 /// out, and the next `archestra login` keeps it in the file).
 pub fn read(account: &str) -> Result<Option<String>, SecretError> {
     if !system_store_used() {
@@ -75,15 +75,15 @@ pub fn read(account: &str) -> Result<Option<String>, SecretError> {
 pub fn write(account: &str, secret: &str) -> Result<(), SecretError> {
     if !system_store_used() {
         return Err(SecretError(
-            "this build keeps the sign-in in a file".to_owned(),
+            "this program keeps the sign-in in a file".to_owned(),
         ));
     }
     os::write(account, secret)
 }
 
 /// Removes the secret of `account` from the system store. One that is not
-/// there is removed already. A build that does not use the system store
-/// leaves it as it is: it is the release build's.
+/// there is removed already. A program that does not use the system store
+/// leaves it as it is: it is a signed program's.
 pub fn delete(account: &str) -> Result<(), SecretError> {
     if !system_store_used() {
         return Ok(());
@@ -91,33 +91,36 @@ pub fn delete(account: &str) -> Result<(), SecretError> {
     os::delete(account)
 }
 
-/// `ARCHESTRA_CLI_CREDENTIAL_STORE`, when the program was built and when it
-/// runs.
-const CHOICE: &str = "ARCHESTRA_CLI_CREDENTIAL_STORE";
-
-/// The store of this build: [`Store::System`] only for a build with
-/// `ARCHESTRA_CLI_CREDENTIAL_STORE=keychain`.
-const BUILT_FOR: Store = match option_env!("ARCHESTRA_CLI_CREDENTIAL_STORE") {
-    // A slice pattern: a constant cannot compare `str`s.
-    Some(value) if matches!(value.as_bytes(), b"keychain") => Store::System,
-    _ => Store::File,
-};
-
-/// The store of a new sign-in: the one chosen for this run, else the one of
-/// the build.
-fn choice() -> Store {
-    match std::env::var(CHOICE).as_deref() {
-        Ok("keychain") => Store::System,
-        Ok("file") => Store::File,
-        _ => BUILT_FOR,
+/// The store chosen for this run: `ARCHESTRA_CLI_CREDENTIAL_STORE`,
+/// `keychain` or `file`.
+fn chosen() -> Option<Store> {
+    match std::env::var("ARCHESTRA_CLI_CREDENTIAL_STORE").as_deref() {
+        Ok("keychain") => Some(Store::System),
+        Ok("file") => Some(Store::File),
+        _ => None,
     }
 }
 
-/// Whether this program calls the system store at all: a build for it, or a
-/// run that chose it. A local build that did not choose it leaves a sign-in
-/// of a release build there as it is, and signs in again in the file.
+/// Whether this program calls the system store at all.
 fn system_store_used() -> bool {
-    BUILT_FOR == Store::System || choice() == Store::System
+    calls_system_store(chosen(), os::knows_this_program())
+}
+
+/// Whether a new sign-in goes to the system store: the store chosen for the
+/// run, else the system store when it knows this program across builds.
+fn new_sign_in_in_system_store(chosen: Option<Store>, knows_this_program: bool) -> bool {
+    match chosen {
+        Some(store) => store == Store::System,
+        None => knows_this_program,
+    }
+}
+
+/// Whether a run calls the system store at all. A program that the store
+/// knows across builds always does: `file` keeps its next sign-in out of
+/// the store, and it still reads the one it kept there. Another program does
+/// only when the run chose `keychain`.
+fn calls_system_store(chosen: Option<Store>, knows_this_program: bool) -> bool {
+    chosen == Some(Store::System) || knows_this_program
 }
 
 #[cfg(target_os = "macos")]
@@ -129,6 +132,9 @@ const SYSTEM_LABEL: &str = "Secret Service of the desktop";
 
 #[cfg(target_os = "macos")]
 mod os {
+    use std::sync::OnceLock;
+
+    use security_framework::os::macos::code_signing::{Flags, SecCode, SecRequirement};
     use security_framework::passwords::{
         delete_generic_password, get_generic_password, set_generic_password,
     };
@@ -137,9 +143,30 @@ mod os {
 
     /// `errSecItemNotFound`.
     const NOT_FOUND: i32 = -25300;
+    /// A signature with a certificate that Apple issued to a team: the
+    /// Developer ID of the release, or an Apple Development certificate.
+    /// An ad-hoc or self-signed signature has no team.
+    const SIGNED_BY_A_TEAM: &str = "anchor apple generic";
 
     pub fn available() -> bool {
         true
+    }
+
+    /// Whether this program is signed by a team. The Keychain lets a program
+    /// read an item without asking only from the partition that the item
+    /// was kept in: `teamid:<team>` for a program signed by a team, the same
+    /// after each build and update; `cdhash:<hash>` for any other, the
+    /// bytes of that one build.
+    pub fn knows_this_program() -> bool {
+        static SIGNED: OnceLock<bool> = OnceLock::new();
+        *SIGNED.get_or_init(|| {
+            let Ok(requirement) = SIGNED_BY_A_TEAM.parse::<SecRequirement>() else {
+                return false;
+            };
+            SecCode::for_self(Flags::NONE)
+                .and_then(|code| code.check_validity(Flags::NONE, &requirement))
+                .is_ok()
+        })
     }
 
     pub fn read(account: &str) -> Result<Option<String>, SecretError> {
@@ -179,6 +206,11 @@ mod os {
     use super::{SERVICE, SecretError};
 
     pub fn available() -> bool {
+        true
+    }
+
+    /// The Credential Manager gives every program of the user its items.
+    pub fn knows_this_program() -> bool {
         true
     }
 
@@ -290,6 +322,11 @@ mod os {
 
     /// `(session, parameters, value, content type)`.
     type Secret = (OwnedObjectPath, Vec<u8>, Vec<u8>, String);
+
+    /// The Secret Service gives every program of the user its items.
+    pub fn knows_this_program() -> bool {
+        true
+    }
 
     pub fn available() -> bool {
         on_own_runtime(CALL_WAIT, async {
@@ -522,6 +559,10 @@ mod os {
         false
     }
 
+    pub fn knows_this_program() -> bool {
+        false
+    }
+
     pub fn read(_: &str) -> Result<Option<String>, SecretError> {
         Ok(None)
     }
@@ -532,5 +573,32 @@ mod os {
 
     pub fn delete(_: &str) -> Result<(), SecretError> {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod choice_tests {
+    use super::{Store, calls_system_store, new_sign_in_in_system_store};
+
+    /// The release (signed by the team), on any system: as before.
+    #[test]
+    fn a_program_the_store_knows_keeps_sign_ins_there_unless_the_run_chose_the_file() {
+        assert!(new_sign_in_in_system_store(None, true));
+        assert!(calls_system_store(None, true));
+        // `file`: the next sign-in goes to the file, and the one in the
+        // store is still read.
+        assert!(!new_sign_in_in_system_store(Some(Store::File), true));
+        assert!(calls_system_store(Some(Store::File), true));
+    }
+
+    /// A build that no team signed, on macOS: the file, and no call to the
+    /// Keychain, unless the run chose it.
+    #[test]
+    fn a_program_the_store_does_not_know_never_calls_it_unless_the_run_chose_it() {
+        assert!(!new_sign_in_in_system_store(None, false));
+        assert!(!calls_system_store(None, false));
+        assert!(!calls_system_store(Some(Store::File), false));
+        assert!(new_sign_in_in_system_store(Some(Store::System), false));
+        assert!(calls_system_store(Some(Store::System), false));
     }
 }

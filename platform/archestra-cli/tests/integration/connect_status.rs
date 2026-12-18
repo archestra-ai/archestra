@@ -906,6 +906,7 @@ fn a_cancelled_run_ends_its_sign_in() {
             "--events",
         ])
         .env_clear()
+        .envs(crate::harness::FILE_CREDENTIAL_STORE)
         .env("HOME", &home)
         .env("PATH", &path)
         .env("CLAUDE_STUB_LOGIN", "wait")

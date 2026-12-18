@@ -640,9 +640,9 @@ Actions:
   show <id>         Show one change in full: the lines it takes out and
                     puts in.
   apply <id>        Write the change to your files here, and mark the
-                    proposal applied in Archestra. It stops, and changes
-                    nothing, when your file no longer has the text the
-                    change replaces.
+                    proposal applied in Archestra. When your file does not
+                    have the text the change replaces, the new text goes
+                    at its end. A CLAUDE.md you do not have is made.
 
 An id may be its first characters, as `list` shows them: 3f2a9c1e.
 

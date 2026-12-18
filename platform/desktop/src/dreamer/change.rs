@@ -88,12 +88,6 @@ pub(crate) enum ChangeError {
     Exists(String),
     #[error("{0} does not exist, so there is nothing to change.")]
     Missing(String),
-    #[error("{target} no longer has the text that edit {number} replaces: {start}")]
-    TextGone {
-        target: String,
-        number: usize,
-        start: String,
-    },
     #[error("archestra could not read {path}: {reason}")]
     Read { path: String, reason: String },
 }
@@ -115,12 +109,17 @@ pub(crate) fn plan(home: &Path, proposal: &Proposal) -> Result<Vec<Write>, Chang
     let base = match current {
         Some(_) if new_skill => return Err(ChangeError::Exists(proposal.target.clone())),
         Some(text) => text,
-        // A rule file a person does not have yet starts empty, when the
-        // change only adds to it.
-        None if new_skill || proposal.edits.iter().all(|edit| edit.old.is_empty()) => String::new(),
+        // A rule file a person does not have starts empty. A skill does not:
+        // a few changed lines of one are no skill.
+        None if new_skill
+            || proposal.change_kind == "rule"
+            || proposal.edits.iter().all(|edit| edit.old.is_empty()) =>
+        {
+            String::new()
+        }
         None => return Err(ChangeError::Missing(proposal.target.clone())),
     };
-    let text = apply_edits(&proposal.target, &base, &proposal.edits)?;
+    let text = apply_edits(&base, &proposal.edits);
     let mut writes = vec![Write {
         path: path.clone(),
         text,
@@ -166,31 +165,47 @@ pub(crate) fn home_path(home: &Path, target: &str) -> Result<PathBuf, ChangeErro
     Ok(path)
 }
 
-/// The text with each edit applied in order. An edit whose text is not in
-/// the file stops the apply: the person's file changed since the proposal.
-fn apply_edits(target: &str, text: &str, edits: &[Edit]) -> Result<String, ChangeError> {
+/// The text with each edit applied in order. An edit whose `old` text is not
+/// in the file adds what is new in it at the end, unless the file has that
+/// already.
+fn apply_edits(text: &str, edits: &[Edit]) -> String {
     let mut text = text.to_owned();
-    for (index, edit) in edits.iter().enumerate() {
+    for edit in edits {
         if edit.old.is_empty() {
             text = with_at_end(&text, &edit.new);
-            continue;
+        } else if text.contains(&edit.old) {
+            text = text.replacen(&edit.old, &edit.new, 1);
+        } else {
+            let added = added_lines(edit);
+            if !text.contains(added.trim()) {
+                text = with_at_end(&text, added);
+            }
         }
-        if !text.contains(&edit.old) {
-            return Err(ChangeError::TextGone {
-                target: target.to_owned(),
-                number: index + 1,
-                start: edit
-                    .old
-                    .lines()
-                    .next()
-                    .unwrap_or_default()
-                    .trim()
-                    .to_owned(),
-            });
-        }
-        text = text.replacen(&edit.old, &edit.new, 1);
     }
-    Ok(text)
+    text
+}
+
+/// The lines an edit adds before or after its `old` text, when it keeps that
+/// text whole: `old` only says where they go. Else all of `new`. A heading
+/// stays with the lines added under it.
+fn added_lines(edit: &Edit) -> &str {
+    let old = edit.old.trim_end_matches('\n');
+    let last = old.lines().last().unwrap_or_default();
+    if last.trim_start().starts_with('#') {
+        return &edit.new;
+    }
+    let after = edit
+        .new
+        .strip_prefix(old)
+        .filter(|rest| rest.is_empty() || rest.starts_with('\n'));
+    let before = edit
+        .new
+        .trim_end_matches('\n')
+        .strip_suffix(old)
+        .filter(|rest| rest.ends_with('\n'));
+    after
+        .or(before)
+        .map_or(edit.new.as_str(), |rest| rest.trim_matches('\n'))
 }
 
 /// `added` after the text, on a line of its own.
@@ -262,36 +277,59 @@ mod tests {
     }
 
     #[test]
-    fn a_rule_file_that_is_not_there_starts_empty_only_when_the_change_adds() {
+    fn a_rule_file_that_is_not_there_starts_empty() {
         let home = tempfile::tempdir().unwrap();
         let adds = proposal("rule", "~/.claude/CLAUDE.md", &[("", "- Ask.\n")]);
         assert_eq!(plan(home.path(), &adds).unwrap()[0].text, "- Ask.\n");
 
-        let replaces = proposal("rule", "~/.claude/CLAUDE.md", &[("- Old.", "- New.")]);
+        let replaces = proposal(
+            "rule",
+            "~/.claude/CLAUDE.md",
+            &[("- Old.", "- Old.\n- New.\n\n## Push\n\n- Ask.")],
+        );
         assert_eq!(
-            plan(home.path(), &replaces),
-            Err(ChangeError::Missing("~/.claude/CLAUDE.md".into()))
+            plan(home.path(), &replaces).unwrap()[0].text,
+            "- New.\n\n## Push\n\n- Ask.\n"
         );
     }
 
     #[test]
-    fn an_edit_whose_text_is_gone_stops_the_apply() {
+    fn a_skill_that_is_not_there_is_not_edited() {
         let home = tempfile::tempdir().unwrap();
-        fs::create_dir_all(home.path().join(".claude")).unwrap();
-        fs::write(home.path().join(".claude/CLAUDE.md"), "- Something else.\n").unwrap();
-        let change = proposal(
-            "rule",
-            "~/.claude/CLAUDE.md",
-            &[("", "- Added.\n"), ("- Be brief.\n- More.", "- New.")],
-        );
+        let target = "~/.claude/skills/push/SKILL.md";
         assert_eq!(
-            plan(home.path(), &change),
-            Err(ChangeError::TextGone {
-                target: "~/.claude/CLAUDE.md".into(),
-                number: 2,
-                start: "- Be brief.".into(),
-            })
+            plan(
+                home.path(),
+                &proposal("skill_edit", target, &[("Old.", "New.")])
+            ),
+            Err(ChangeError::Missing(target.into()))
         );
+    }
+
+    #[test]
+    fn an_edit_whose_text_is_gone_adds_what_is_new_at_the_end() {
+        let file = "- Mine.\n";
+        for (old, new, want) in [
+            // The old text only says where the new lines go.
+            ("- A.", "- A.\n- B.", "- Mine.\n- B.\n"),
+            ("- A.\n", "- A.\n- B.\n", "- Mine.\n- B.\n"),
+            ("- A.", "- B.\n- A.", "- Mine.\n- B.\n"),
+            // The old text is written anew.
+            ("- A.", "- A, but better.", "- Mine.\n- A, but better.\n"),
+            ("- A", "- A and B.", "- Mine.\n- A and B.\n"),
+            // A heading stays with its lines.
+            ("## Push", "## Push\n- B.", "- Mine.\n## Push\n- B.\n"),
+            // The file has the new text already.
+            ("- A.", "- A.\n- Mine.", "- Mine.\n"),
+            // The old text is only taken out.
+            ("- A.", "", "- Mine.\n"),
+        ] {
+            let edit = Edit {
+                old: old.into(),
+                new: new.into(),
+            };
+            assert_eq!(apply_edits(file, &[edit]), want, "{old:?} -> {new:?}");
+        }
     }
 
     #[test]

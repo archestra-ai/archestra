@@ -383,7 +383,7 @@ describe("GET /api/dreamer/proposals", () => {
     ).toEqual([laterProposal]);
   });
 
-  test("a person's filter keeps the proposals that cite them; shared keeps the team's", async () => {
+  test("mine keeps the caller's own proposals, shared the team's, a person's filter those that cite them", async () => {
     await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
     await ctx.send(ctx.bob, [{ sessionId: "s2" }]);
     const alices = await ctx.recordId(ctx.alice, "s1");
@@ -426,7 +426,10 @@ describe("GET /api/dreamer/proposals", () => {
 
     expect(
       ids(await get(ctx.alice, "/api/dreamer/proposals?owner=mine")),
-    ).toEqual([alone, together].sort());
+    ).toEqual([alone]);
+    expect(
+      ids(await get(ctx.bob, "/api/dreamer/proposals?owner=mine")),
+    ).toEqual([]);
     expect(
       ids(await get(ctx.carol, `/api/dreamer/proposals?owner=${ctx.bob.id}`)),
     ).toEqual([together]);
@@ -530,7 +533,7 @@ describe("GET /api/dreamer/proposals", () => {
       ],
     });
     expect(
-      ids(await get(ctx.bob, "/api/dreamer/proposals?owner=mine")),
+      ids(await get(ctx.carol, `/api/dreamer/proposals?owner=${ctx.bob.id}`)),
     ).toEqual([id]);
 
     // A tombstone alone (as an older worker leaves it) already takes it out.
@@ -542,7 +545,7 @@ describe("GET /api/dreamer/proposals", () => {
     });
 
     expect(
-      ids(await get(ctx.bob, "/api/dreamer/proposals?owner=mine")),
+      ids(await get(ctx.carol, `/api/dreamer/proposals?owner=${ctx.bob.id}`)),
     ).toEqual([]);
     expect((await get(ctx.carol, "/api/dreamer/proposals")).json()).toEqual([
       expect.objectContaining({ id, scope: "team", peopleCount: 1 }),

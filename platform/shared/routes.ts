@@ -1276,8 +1276,10 @@ export const RouteId = {
   PutCodingSession: "putCodingSession",
   PutCodingSessionFile: "putCodingSessionFile",
   PutAgentSetup: "putAgentSetup",
-  // Personal Dreamer proposals the `archestra` program applies
+  // Dreamer proposals the `archestra` program shows and applies
   GetDreamerDeviceProposals: "getDreamerDeviceProposals",
+  GetDreamerDeviceTeamProposals: "getDreamerDeviceTeamProposals",
+  PutDreamerDevicePullRequest: "putDreamerDevicePullRequest",
   GetDreamerDeviceWaitingProposals: "getDreamerDeviceWaitingProposals",
   PutDreamerDeviceApply: "putDreamerDeviceApply",
   PutDreamerDeviceUndo: "putDreamerDeviceUndo",

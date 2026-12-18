@@ -8,14 +8,16 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-/// A proposal as `GET /api/dreamer-device/proposals` gives it.
+/// A proposal as `GET /api/dreamer-device/proposals` gives it, or a team one
+/// as `GET /api/dreamer-device/proposals/team` does.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Proposal {
     pub id: String,
     /// `rule`, `skill_edit` or `new_skill`.
     pub change_kind: String,
-    /// A path in the home folder, such as `~/.claude/CLAUDE.md`.
+    /// A path in the home folder, such as `~/.claude/CLAUDE.md`; of a team
+    /// proposal, one in `repo`.
     pub target: String,
     pub why: String,
     pub edits: Vec<Edit>,
@@ -27,6 +29,12 @@ pub(crate) struct Proposal {
     /// The proposal's page.
     pub url: String,
     pub apply: Option<Apply>,
+    /// The repo a team proposal changes, as `host/owner/repo`.
+    #[serde(default)]
+    pub repo: Option<String>,
+    /// How many people a team proposal comes from.
+    #[serde(default)]
+    pub people_count: Option<u32>,
 }
 
 impl Proposal {
@@ -36,6 +44,11 @@ impl Proposal {
         self.apply
             .as_ref()
             .is_some_and(|apply| apply.state == "running")
+    }
+
+    /// The pull request of a team proposal, once it is open.
+    pub fn pull_request(&self) -> Option<&str> {
+        self.apply.as_ref()?.url.as_deref()
     }
 
     /// Its Undo button on the page was clicked, and it waits for this
@@ -66,6 +79,9 @@ pub(crate) struct Reference {
 pub(crate) struct Apply {
     pub state: String,
     pub error: Option<String>,
+    /// The pull request of a team proposal.
+    #[serde(default)]
+    pub url: Option<String>,
     /// When it last changed: a new click on Apply changes it.
     #[serde(default)]
     pub updated_at: String,
@@ -231,6 +247,8 @@ mod tests {
             corpus_pieces: 12,
             url: "https://archestra.example/dreamer/proposals/3f2a9c1e".into(),
             apply: None,
+            repo: None,
+            people_count: None,
         }
     }
 

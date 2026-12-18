@@ -28,6 +28,8 @@ import {
   DreamerRepoAccessSchema,
   DreamerRecordSummarySchema,
   DreamerRunSchema,
+  DreamerTrajectorySchema,
+  DreamerTrajectorySummarySchema,
   DreamerSettingsSchema,
   ListDreamerRecordsQuerySchema,
   ListDreamerRunItemsQuerySchema,
@@ -292,6 +294,52 @@ const dreamerRoutes: FastifyPluginAsyncZod = async (fastify) => {
     async (request, reply) =>
       reply.send(
         await dreamerService.getRun({
+          caller: callerOf(request),
+          id: request.params.id,
+        }),
+      ),
+  );
+
+  fastify.get(
+    "/api/dreamer/runs/:id/trajectories",
+    {
+      schema: {
+        operationId: RouteId.GetDreamerRunTrajectories,
+        hide: true,
+        description:
+          "List the curator trajectories of a dreamer run, one per scope; dreamer admins only.",
+        tags: ["Dreamer"],
+        params: IdParamsSchema,
+        response: constructResponseSchema(
+          z.array(DreamerTrajectorySummarySchema),
+        ),
+      },
+    },
+    async (request, reply) =>
+      reply.send(
+        await dreamerService.listTrajectories({
+          caller: callerOf(request),
+          runId: request.params.id,
+        }),
+      ),
+  );
+
+  fastify.get(
+    "/api/dreamer/trajectories/:id",
+    {
+      schema: {
+        operationId: RouteId.GetDreamerTrajectory,
+        hide: true,
+        description:
+          "Get a curator trajectory with its turns; dreamer admins only.",
+        tags: ["Dreamer"],
+        params: IdParamsSchema,
+        response: constructResponseSchema(DreamerTrajectorySchema),
+      },
+    },
+    async (request, reply) =>
+      reply.send(
+        await dreamerService.getTrajectory({
           caller: callerOf(request),
           id: request.params.id,
         }),

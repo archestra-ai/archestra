@@ -179,6 +179,12 @@ export function pullRequestLabel(url: string): string {
   return match ? `${match[1]}#${match[2]}` : url;
 }
 
+/** A run's curator trajectories page, open on one scope when given. */
+export function trajectoriesHref(runId: string, scopeKey?: string): string {
+  const base = `/dreamer/runs/${runId}/trajectories`;
+  return scopeKey ? `${base}?scope=${encodeURIComponent(scopeKey)}` : base;
+}
+
 // === The owner filter ===
 
 /**

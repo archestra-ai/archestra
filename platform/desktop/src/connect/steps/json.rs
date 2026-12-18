@@ -35,7 +35,9 @@ pub(crate) struct SetOutcome {
 
 /// Sets `value` at `at` in `file` (the `jsonSet` step, and the marketplace's
 /// `autoUpdate`). With `require_parent` a missing parent object is no
-/// change rather than created.
+/// change rather than created. `earlier`: the value in place is what an
+/// earlier setup wrote, which a disconnect removes rather than puts back,
+/// though no receipt keeps it.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn set_key(
     step: &Step,
@@ -45,6 +47,7 @@ pub(crate) fn set_key(
     value: &Value,
     if_absent: bool,
     require_parent: bool,
+    earlier: &dyn Fn(&Value) -> bool,
     record: &mut Record<'_>,
 ) -> Result<SetOutcome, StepError> {
     let json_error = StepError::json(file);
@@ -109,6 +112,11 @@ pub(crate) fn set_key(
                     created_file: old.created_file,
                     created_dirs: old.created_dirs.clone(),
                     blank: old.blank.clone(),
+                    ..before.clone()
+                },
+                // A rollback still puts it back exactly (`before`).
+                None if current.is_some_and(earlier) => JsonKey {
+                    replaced: Prior::of(None),
                     ..before.clone()
                 },
                 None => before.clone(),
@@ -396,9 +404,16 @@ pub(super) fn list_add(
                 created_dirs: created.to_vec(),
                 blank: blank_of(document, snapshot),
             };
+            // What an earlier setup that no receipt keeps added is the
+            // setup's too, where its part has such a setup in place.
+            let earlier = cx.earlier.found(step.part);
             let owned: Vec<String> = values
                 .iter()
-                .filter(|value| added.contains(value) || old_owned.contains(value))
+                .filter(|value| {
+                    added.contains(value)
+                        || old_owned.contains(value)
+                        || (earlier && current.as_ref().is_some_and(|items| items.contains(value)))
+                })
                 .cloned()
                 .collect();
             let entry = match old.filter(|_| !created_list) {
@@ -609,6 +624,18 @@ fn read(cx: &StepCx<'_>, file: &PathRef) -> Option<(PathBuf, Document)> {
     let path = cx.paths.path(file).ok()?;
     let document = read_document(&path)?;
     Some((path, document))
+}
+
+/// The value at `at`, when no entry of the old receipt keeps the key.
+pub(super) fn unkept_value(cx: &StepCx<'_>, file: &PathRef, at: &[String]) -> Option<Value> {
+    let (path, document) = read(cx, file)?;
+    if cx
+        .old_entry(&Target::Json("jsonKey", path, at.to_vec()))
+        .is_some()
+    {
+        return None;
+    }
+    document.get(at).cloned()
 }
 
 /// `true` when the key exists in the file.

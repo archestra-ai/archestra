@@ -43,6 +43,7 @@ import {
 } from "@/models/dreamer-feedback";
 import DreamerRecordModel from "@/models/dreamer-record";
 import DreamerRunModel from "@/models/dreamer-run";
+import DreamerTrajectoryModel from "@/models/dreamer-trajectory";
 import type { DreamerRunLease } from "@/models/dreamer-write";
 import ModelModel from "@/models/model";
 import type { TaskClaim } from "@/types";
@@ -64,6 +65,7 @@ import {
   sortedKeys,
 } from "./dreamer-curator-agent";
 import type {
+  AskedTurn,
   CompactionFailure,
   CuratorHostTools,
   CuratorOutput,
@@ -1390,6 +1392,37 @@ async function curateScope(params: {
   }
 }
 
+/**
+ * The scope's trajectory, with every record the run's state quotes as its
+ * sources: its turns may quote any of them. Null when none can be kept.
+ */
+async function openTrajectory(
+  run: CuratorRun,
+  state: CuratorStageState,
+  scope: ScopeProgress,
+): Promise<string | null> {
+  try {
+    return await DreamerTrajectoryModel.open({
+      lease: { id: run.runId, claim: run.claim, task: run.task },
+      scopeKey: scope.key,
+      recordIds: unique([
+        ...Object.keys(state.evidence),
+        ...curatorDependencies(state.curator),
+      ]),
+    });
+  } catch (error) {
+    logger.warn(
+      {
+        runId: run.runId,
+        scope: scope.key,
+        errorName: error instanceof Error ? error.name : typeof error,
+      },
+      "[dreamer] The curator keeps no trajectory of the scope",
+    );
+    return null;
+  }
+}
+
 async function runScopeAgent(
   params: Parameters<typeof curateScope>[0],
   repo: { root: string; commitSha: string; index: CheckoutIndexJson } | null,
@@ -1399,7 +1432,15 @@ async function runScopeAgent(
   if (scope.contextWindow === undefined) {
     scope.contextWindow = await contextWindowOf(params.chat);
   }
-  const host = new ScopeHost({ run, state, scope, repo, save, ledgerWrites });
+  const host = new ScopeHost({
+    run,
+    state,
+    scope,
+    trajectoryId: await openTrajectory(run, state, scope),
+    repo,
+    save,
+    ledgerWrites,
+  });
   // Rebuilt on every attempt from the run's state: the brief names only
   // `/evidence`, never this directory, so a resumed scope replays its turns.
   const scoped = new Set(scope.insights);
@@ -1549,6 +1590,8 @@ async function smallText(file: string): Promise<string | undefined> {
 class ScopeHost implements CuratorHostTools, CuratorTurnStore {
   /** The write that failed for a lost claim; it ends the attempt. */
   lost: unknown = undefined;
+  /** Null once the trajectory's logging stopped. */
+  private trajectoryId: string | null;
   private readonly facts = new Set<string>();
   private readonly documented = new Set<string>();
   private readonly frozen: FrozenTarget[] = [];
@@ -1562,6 +1605,8 @@ class ScopeHost implements CuratorHostTools, CuratorTurnStore {
       run: CuratorRun;
       state: CuratorStageState;
       scope: ScopeProgress;
+      /** The scope's trajectory, null when none is kept. */
+      trajectoryId: string | null;
       repo: {
         root: string;
         commitSha: string;
@@ -1570,7 +1615,9 @@ class ScopeHost implements CuratorHostTools, CuratorTurnStore {
       save: () => Promise<void>;
       ledgerWrites: { last: Promise<unknown> };
     },
-  ) {}
+  ) {
+    this.trajectoryId = params.trajectoryId;
+  }
 
   replay(ordinal: number, request: string): StoredTurn | undefined {
     const { scope } = this.params;
@@ -1602,6 +1649,7 @@ class ScopeHost implements CuratorHostTools, CuratorTurnStore {
     ordinal: number,
     request: string,
     stored: StoredTurn,
+    asked: AskedTurn,
   ): Promise<void> {
     const { scope } = this.params;
     scope.turns.length = ordinal;
@@ -1631,6 +1679,46 @@ class ScopeHost implements CuratorHostTools, CuratorTurnStore {
       }
     }
     await this.persist();
+    await this.log(ordinal, stored, asked);
+  }
+
+  /**
+   * Append the kept turn to the scope's trajectory. The trajectory is for
+   * debugging: a failed write ends the logging, never the scope.
+   */
+  private async log(
+    ordinal: number,
+    stored: StoredTurn,
+    asked: AskedTurn,
+  ): Promise<void> {
+    if (this.trajectoryId === null) return;
+    try {
+      await DreamerTrajectoryModel.appendTurn({
+        trajectoryId: this.trajectoryId,
+        ordinal,
+        purpose: asked.purpose,
+        input: asked.input,
+        output:
+          stored.kind === "answered"
+            ? {
+                kind: "answered",
+                content: stored.turn.content,
+                toolCalls: stored.turn.toolCalls,
+                usage: stored.turn.usage,
+              }
+            : { kind: "failed", reason: stored.reason },
+      });
+    } catch (error) {
+      this.trajectoryId = null;
+      logger.warn(
+        {
+          runId: this.params.run.runId,
+          scope: this.params.scope.key,
+          errorName: error instanceof Error ? error.name : typeof error,
+        },
+        "[dreamer] The curator stops logging the scope's trajectory",
+      );
+    }
   }
 
   async resolveTarget(

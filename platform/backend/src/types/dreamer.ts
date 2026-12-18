@@ -692,3 +692,37 @@ export type DreamerTombstoneReason = "deleted" | "skipped";
 export type DreamerStageTokens = Partial<
   Record<DreamerRunStage, { input: number; output: number }>
 >;
+
+// === Curator trajectories ===
+
+/** What a curator model turn was for. */
+export type DreamerCuratorTurnPurpose = "agent" | "compaction";
+
+/**
+ * The messages a turn added after the agent's last answer: the brief of the
+ * first turn, then each turn's tool results.
+ */
+export type DreamerCuratorTurnInput = Array<
+  | { role: "user"; content: string }
+  | {
+      role: "tool";
+      toolCallId: string;
+      name: string;
+      content: string;
+      isError: boolean;
+    }
+>;
+
+/** A turn's answer as a trajectory keeps it: the reasoning stays with the provider's turn, not here. */
+export type DreamerCuratorTurnOutput =
+  | {
+      kind: "answered";
+      content: string;
+      toolCalls: Array<{
+        id: string;
+        name: string;
+        arguments: Record<string, unknown>;
+      }>;
+      usage: { inputTokens: number; outputTokens: number };
+    }
+  | { kind: "failed"; reason: string };

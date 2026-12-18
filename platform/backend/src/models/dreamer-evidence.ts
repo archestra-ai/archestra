@@ -40,8 +40,8 @@ import { idArrayCondition } from "./id-array-condition";
  *   from its session): no tombstone, and proposal snapshots stay as written.
  * - `retract` removes a piece for good: a tombstone, the record, the piece in
  *   every proposal snapshot (a proposal left with none is deleted with its
- *   labels) and every label, and the state of every unfinished run
- *   that quotes the record. The tombstone keeps the hashes of the prompts
+ *   labels) and every label, the state of every unfinished run
+ *   that quotes the record, and every curator trajectory that may quote it. The tombstone keeps the hashes of the prompts
  *   withdrawn (`DreamerPromptHash`). What a tombstone withdraws is one rule
  *   (`dreamerWithdrawnSql`) that publication, every read of evidence,
  *   retraction, the run-start reconcile and the migration apply alike: a
@@ -358,8 +358,8 @@ async function saveMinerState(
 /**
  * Take back everything of the person before their user row is deleted, on
  * the caller's executor (the deletion's transaction): their records, their
- * pieces in every proposal snapshot and label, and the unfinished
- * runs that quote them. Tombstones need no help: they cascade with the user.
+ * pieces in every proposal snapshot and label, the unfinished
+ * runs that quote them, and every curator trajectory that may quote them. Tombstones need no help: they cascade with the user.
  */
 export async function retractDreamerUser(
   executor: Transaction,
@@ -408,6 +408,11 @@ export async function retractDreamerUser(
       cites: () => sql`true`,
     });
   }
+  await purgeTrajectories(executor, {
+    where: sql`true`,
+    userId,
+    cites: () => sql`true`,
+  });
 }
 
 /**
@@ -1293,6 +1298,28 @@ async function stripPieces(
 }
 
 /**
+ * Delete the curator trajectories (as `x`) that `where` keeps and whose
+ * sources hold a piece `cites` keeps (with `userId`, only that person's): a
+ * trajectory quotes its pieces anywhere in its turns, so it goes whole.
+ */
+async function purgeTrajectories(
+  executor: Executor,
+  params: { where: SQL; userId?: string; cites: (element: SQL) => SQL },
+): Promise<void> {
+  const { userId } = params;
+  const matches = (element: SQL) =>
+    userId === undefined
+      ? params.cites(element)
+      : sql`(${element} ->> 'userId' = ${userId} and ${params.cites(element)})`;
+  await executor.execute(sql`
+    delete from dreamer_curator_trajectories x
+    where ${params.where}
+      and exists (
+        select 1 from jsonb_array_elements(x.sources) as m(e)
+        where ${matches(sql`m.e`)})`);
+}
+
+/**
  * Where `enforceWithdrawals` looks: an organization, or one person's session
  * in it (a retraction's).
  */
@@ -1323,7 +1350,8 @@ function inWithdrawalScope(
  *    every unfinished run of the organization that quotes one;
  * 3. every snapshot piece a tombstone withdraws leaves the proposals and
  *    labels of the organization, a cut superseded since (no record left to
- *    be found by) too.
+ *    be found by) too, and every curator trajectory whose sources hold one
+ *    is deleted.
  * The caller holds the organization's run lock and its unfinished runs (see
  * the lock order of `dreamerEvidence`).
  */
@@ -1400,6 +1428,11 @@ async function enforceWithdrawals(
       cites,
     });
   }
+  await purgeTrajectories(tx, {
+    where: sql`x.organization_id = ${organizationId}`,
+    userId: scope.userId,
+    cites,
+  });
   return { records: ids.length, snapshotted, snapshots };
 }
 

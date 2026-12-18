@@ -15,6 +15,7 @@ import {
   startCuratorRelay,
 } from "./dreamer-curator-agent";
 import type {
+  AskedTurn,
   CuratorHostTools,
   CuratorScopeInput,
   CuratorTurnStore,
@@ -472,15 +473,18 @@ describe("startCuratorRelay, turn by turn", () => {
       () => HttpResponse.json({ error: { message: "no" } }, { status: 400 }),
       () => toolCalls([call("call-2", "finish_curation", { skipped: [] })]),
     );
-    const stored = new Map<number, { hash: string; turn: StoredTurn }>();
+    const stored = new Map<
+      number,
+      { hash: string; turn: StoredTurn; asked: AskedTurn }
+    >();
     const store: CuratorTurnStore = {
       replay: (ordinal, hash) => {
         const kept = stored.get(ordinal);
         return kept?.hash === hash ? kept.turn : undefined;
       },
       admit: async () => {},
-      record: async (ordinal, hash, turn) => {
-        stored.set(ordinal, { hash, turn });
+      record: async (ordinal, hash, turn, asked) => {
+        stored.set(ordinal, { hash, turn, asked });
       },
     };
     const opening = [
@@ -552,6 +556,24 @@ describe("startCuratorRelay, turn by turn", () => {
       toolCalls: [{ id: "call-2", name: "finish_curation" }],
     });
     expect([...stored.keys()]).toEqual([0, 1, 2]);
+    // Each turn is kept with what it added after the last answer; a summary
+    // with none, since its input is the history itself.
+    expect([...stored.values()].map(({ asked }) => asked)).toEqual([
+      { purpose: "agent", input: [{ role: "user", content: "the brief" }] },
+      { purpose: "compaction", input: null },
+      {
+        purpose: "agent",
+        input: [
+          {
+            role: "tool",
+            toolCallId: "call-1",
+            name: "read_file",
+            content: "# app",
+            isError: false,
+          },
+        ],
+      },
+    ]);
     expect(stored.get(1)?.turn).toEqual({
       kind: "failed",
       reason: "model_failed",

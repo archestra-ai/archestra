@@ -141,6 +141,10 @@ export { default as desktopDevicesTable } from "./desktop-device";
 export { default as desktopDeviceServersTable } from "./desktop-device-server";
 export { default as desktopMcpRequestsTable } from "./desktop-mcp-request";
 export { default as dreamerAppliesTable } from "./dreamer-apply";
+export {
+  dreamerCuratorTrajectoriesTable,
+  dreamerCuratorTurnsTable,
+} from "./dreamer-curator-trajectory";
 export { default as dreamerInsightsTable } from "./dreamer-insight";
 export { default as dreamerInsightEntriesTable } from "./dreamer-insight-entry";
 export { default as dreamerLabelsTable } from "./dreamer-label";

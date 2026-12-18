@@ -12,6 +12,10 @@ import {
 import { canTranslateConverseRequest } from "../adapters/openai-bedrock-translator";
 import { PROXY_API_PREFIX, PROXY_BODY_LIMIT } from "../common";
 import { handleLLMProxy } from "../llm-proxy-handler";
+import {
+  bedrockEmbeddingsRoutes,
+  serveNativeEmbeddingInvoke,
+} from "./bedrock-embeddings";
 
 // Zod strips unknown keys on known Converse shapes. Detect native-only
 // behavior before that validation, without changing the native request schema.
@@ -77,6 +81,7 @@ function converseTranslation(
 
 const bedrockProxyRoutes: FastifyPluginAsyncZod = async (fastify) => {
   const BEDROCK_PREFIX = `${PROXY_API_PREFIX}/bedrock`;
+  await fastify.register(bedrockEmbeddingsRoutes);
   const CONVERSE_SUFFIX = "/converse";
   const CONVERSE_STREAM_SUFFIX = "/converse-stream";
   const INVOKE_SUFFIX = "/invoke";
@@ -464,6 +469,9 @@ const bedrockProxyRoutes: FastifyPluginAsyncZod = async (fastify) => {
     `${BEDROCK_PREFIX}/model/:modelId${INVOKE_SUFFIX}`,
     {
       bodyLimit: PROXY_BODY_LIMIT,
+      // An embedding model takes its own family's body, served before the
+      // Messages schema applies.
+      preValidation: serveNativeEmbeddingInvoke,
       schema: {
         operationId: RouteId.BedrockInvokeWithDefaultAgentAndModel,
         description:
@@ -499,6 +507,9 @@ const bedrockProxyRoutes: FastifyPluginAsyncZod = async (fastify) => {
     `${BEDROCK_PREFIX}/:agentId/model/:modelId${INVOKE_SUFFIX}`,
     {
       bodyLimit: PROXY_BODY_LIMIT,
+      // An embedding model takes its own family's body, served before the
+      // Messages schema applies.
+      preValidation: serveNativeEmbeddingInvoke,
       schema: {
         operationId: RouteId.BedrockInvokeWithAgentAndModel,
         description:

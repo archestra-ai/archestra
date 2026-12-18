@@ -9,6 +9,7 @@
     "src/routes/proxy/routes/archestra.ts",
     "src/routes/proxy/routes/azure-files.ts",
     "src/routes/proxy/routes/azure.ts",
+    "src/routes/proxy/routes/bedrock-embeddings.ts",
     "src/routes/proxy/routes/bedrock-openai.ts",
     "src/routes/proxy/routes/bedrock.ts",
     "src/routes/proxy/routes/cerebras.ts",

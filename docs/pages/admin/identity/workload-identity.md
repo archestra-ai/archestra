@@ -218,7 +218,7 @@ What to know:
 - The credential's **Agents** count opens the agents it admitted, by `sub` and `nickname`. Removing an agent revokes its tokens; it is listed again the next time it signs in.
 - Exactly one credential must admit a grant. Two credentials that admit agents of one provider must be told apart: each needs a claim condition on a claim they share, with a different value.
 - Deleting the credential, or changing its provider or conditions, forgets its agents and revokes their tokens. So does changing the provider's issuer or keys.
-- An agent can manage providers, credentials, and agents with the [built-in tools](/docs/reference/archestra-mcp-server/organization), from `list_workload_identity_providers` to `remove_workload_agent`. Provider tools need `identityProvider` access; credential tools need the same access to the account or client as its tab does.
+- An agent can manage providers, credentials, and agents with the [built-in tools](/docs/reference/archestra-mcp-server/organization), from [`list_workload_identity_providers`](/docs/reference/archestra-mcp-server#list_workload_identity_providers) to [`remove_workload_agent`](/docs/reference/archestra-mcp-server#remove_workload_agent). Provider tools need `identityProvider` access; credential tools need the same access to the account or client as its tab does.
 
 A refused grant answers `400`, and `error_description` says who must act:
 

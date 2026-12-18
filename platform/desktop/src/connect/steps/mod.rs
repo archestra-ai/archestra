@@ -14,6 +14,7 @@ mod profile_block;
 pub(crate) mod toml;
 
 use super::command::{CommandEnv, CommandRunner};
+use super::earlier::Earlier;
 use super::edit::{EditCx, StepError};
 use super::journal::JournalEntry;
 use super::paths::{Environment, PathError, Paths};
@@ -38,6 +39,8 @@ pub(crate) struct StepCx<'a> {
     pub app: &'a AppSpec,
     /// The old receipt's entries (or those of an adopted setup).
     pub old: &'a [UndoEntry],
+    /// What names the setup, and where an earlier one is in place.
+    pub earlier: &'a Earlier,
 }
 
 impl StepCx<'_> {
@@ -105,6 +108,7 @@ pub(crate) fn apply(
                 &set.value,
                 set.if_absent,
                 false,
+                &|current| cx.earlier.owns(step.part, current, current == &set.value),
                 record,
             )
             .map(|outcome| outcome.entries)
@@ -112,8 +116,21 @@ pub(crate) fn apply(
         Action::JsonSetProgramCommand(set) => {
             let file = cx.path(&set.file)?;
             let value = set.value(program_command_line(cx, &set.args));
-            set_key(step, cx, &file, &set.at, &value, false, false, record)
-                .map(|outcome| outcome.entries)
+            set_key(
+                step,
+                cx,
+                &file,
+                &set.at,
+                &value,
+                false,
+                false,
+                &|current| {
+                    set.is_earlier_setup(current)
+                        || cx.earlier.owns(step.part, current, current == &value)
+                },
+                record,
+            )
+            .map(|outcome| outcome.entries)
         }
         Action::JsonRemove(remove) => json::remove(step, remove, cx, record),
         Action::JsonListAdd(list) => json::list_add(step, list, cx, record),
@@ -137,6 +154,29 @@ pub(crate) fn apply(
             });
             Ok(Vec::new())
         }
+    }
+}
+
+/// An earlier setup's value is in place where `step` writes, and no
+/// receipt keeps it: a value that names the setup, or the marketplace
+/// registered with the plan's own source.
+pub(crate) fn earlier_setup_in_place(step: &Step, cx: &StepCx<'_>) -> bool {
+    match &step.action {
+        Action::JsonSet(set) => json::unkept_value(cx, &set.file, &set.at)
+            .is_some_and(|current| cx.earlier.names_setup(&current)),
+        Action::JsonSetProgramCommand(set) => json::unkept_value(cx, &set.file, &set.at)
+            .is_some_and(|current| {
+                set.is_earlier_setup(&current) || cx.earlier.names_setup(&current)
+            }),
+        Action::TomlSet(set) => toml::unkept_value(cx, &set.file, &set.at)
+            .is_some_and(|current| cx.earlier.names_setup(&current)),
+        Action::ClaudeCodeMarketplace(marketplace) => {
+            super::marketplace::unkept_and_matching(marketplace, cx)
+        }
+        Action::CodexMarketplace(marketplace) => {
+            super::codex_marketplace::unkept_and_matching(marketplace, cx)
+        }
+        _ => false,
     }
 }
 

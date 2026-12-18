@@ -2,6 +2,7 @@
 //! `connect --part` turns it on again, and a part that is off here stays off
 //! through a fresh approval.
 
+use archestra_desktop::connect::commands::PartsArgs;
 use archestra_desktop::connect::plan::Part;
 use archestra_desktop::connect::receipt::{PART_DONE, PartStatus, receipt_path};
 
@@ -220,5 +221,88 @@ fn a_launch_check_asked_for_with_another_part_goes_to_the_approval() {
             .contains("the approved setup has no LLM proxy, so it stays off"),
         "{}",
         person.text()
+    );
+}
+
+/// `archestra parts off <part>`, as the tray icon runs it.
+fn parts_off(world: &World, part: Part) -> (Exit, Person) {
+    let env = world.computer.env(false);
+    let progress = Recorder::default();
+    let mut person = Person::away();
+    let machine = Machine::default();
+    let mut host = Host {
+        env: &env,
+        runner: &SystemRunner,
+        progress: &progress,
+        terminal: &mut person,
+        system: &machine,
+        options: Options::default(),
+    };
+    let exit = commands::parts(
+        &PartsArgs {
+            set: Some((part, false)),
+            url: Some(world.mock.base_url.clone()),
+            context: None,
+            host: None,
+            grant_only: true,
+        },
+        &mut host,
+    );
+    (exit, person)
+}
+
+/// The receipt no longer keeps what the setup wrote for `part`: it was
+/// written by an earlier setup whose receipt is gone.
+fn forget_part(world: &World, part: Part) {
+    let mut receipt = world.receipt().expect("connected");
+    receipt.undo.retain(|entry| entry.part != Some(part));
+    std::fs::write(
+        receipt_path(&world.computer.home(), "claude-code"),
+        serde_json::to_string(&receipt).expect("the receipt as JSON"),
+    )
+    .expect("the receipt is written");
+}
+
+/// A part turned off takes out what an earlier setup wrote for it, though
+/// no receipt keeps it: the gateway and its tool rules go.
+#[test]
+fn a_part_turned_off_takes_out_what_no_receipt_keeps() {
+    let world = kept();
+    forget_part(&world, Part::Tools);
+    let (exit, person) = parts_off(&world, Part::Tools);
+    assert_eq!(exit, Exit::Done, "{}\n{:?}", person.text(), person.warned);
+    let (claude_json, settings) = world.computer.claude_files();
+    let servers = &world.computer.json(&claude_json)["mcpServers"];
+    assert_eq!(servers.get("prod_gateway"), None, "{servers}");
+    let allow = world.computer.json(&settings)["permissions"]["allow"].clone();
+    assert!(
+        !allow.to_string().contains("mcp__prod_gateway__"),
+        "{allow}"
+    );
+    let receipt = world.receipt().expect("still connected");
+    assert!(receipt.off.contains(&Part::Tools), "{:?}", receipt.off);
+    assert!(!shown(&world, Part::Tools) && shown(&world, Part::Proxy));
+}
+
+/// A deployment that gives no fresh plan: the part comes off as the
+/// receipt has it.
+#[test]
+fn with_no_fresh_plan_a_part_turned_off_comes_off_the_receipt() {
+    let world = World::new().connected();
+    let (exit, person) = parts_off(&world, Part::Proxy);
+    assert_eq!(exit, Exit::Done, "{}\n{:?}", person.text(), person.warned);
+    let receipt = world.receipt().expect("still connected");
+    assert!(
+        receipt
+            .undo
+            .iter()
+            .all(|entry| entry.part != Some(Part::Proxy)),
+        "{:?}",
+        receipt.undo
+    );
+    let (_, settings) = world.computer.claude_files();
+    assert_eq!(
+        world.computer.json(&settings)["env"]["ANTHROPIC_BASE_URL"],
+        "https://llm.internal.example"
     );
 }

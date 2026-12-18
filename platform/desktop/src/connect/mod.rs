@@ -50,6 +50,7 @@ mod codex_marketplace;
 pub mod command;
 pub mod commands;
 pub mod config;
+mod earlier;
 mod edit;
 pub mod events;
 pub(crate) mod files;

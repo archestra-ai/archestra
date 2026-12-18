@@ -102,7 +102,11 @@ pub(crate) fn apply(
         restore,
     };
     let entry = MarketplaceEntry {
-        was_present: old.map_or(state == State::Matching, |old| old.was_present),
+        // Registered by an earlier setup that no receipt keeps: the setup's.
+        was_present: old.map_or(
+            state == State::Matching && !cx.earlier.found(step.part),
+            |old| old.was_present,
+        ),
         restore: None,
         ..before.clone()
     };
@@ -193,6 +197,7 @@ pub(crate) fn apply(
             &Value::Bool(true),
             true,
             true,
+            &|_| false,
             &mut |more| {
                 let mut all = first.clone();
                 all.extend_from_slice(more);
@@ -498,6 +503,21 @@ fn plugins_of(settings: &Value, name: &str) -> serde_json::Map<String, Value> {
         .filter(|(reference, _)| reference.ends_with(&suffix))
         .map(|(reference, value)| (reference.clone(), value.clone()))
         .collect()
+}
+
+/// The marketplace is registered with the plan's own source, and no entry
+/// of the old receipt keeps it: an earlier setup registered it.
+pub(crate) fn unkept_and_matching(marketplace: &Marketplace, cx: &StepCx<'_>) -> bool {
+    let Ok(config_dir) = config_dir(cx) else {
+        return false;
+    };
+    cx.old_entry(&Target::Marketplace(marketplace.name.clone()))
+        .is_none()
+        && decide(
+            read_settings(&settings_path(&config_dir)).as_ref(),
+            &marketplace.name,
+            &marketplace.clone_url,
+        ) == State::Matching
 }
 
 fn read_settings(settings: &Path) -> Option<Value> {

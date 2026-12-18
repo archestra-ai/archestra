@@ -51,7 +51,11 @@ pub(super) fn apply(
     };
     // For a disconnect: the result was there before the first setup.
     let entry = CommandEntry {
-        was_present: old.map_or(present_before.unwrap_or(false), |old| old.was_present),
+        // An earlier setup's plugin, which no receipt keeps, is the setup's.
+        was_present: old.map_or(
+            present_before.unwrap_or(false) && !cx.earlier.found(step.part),
+            |old| old.was_present,
+        ),
         ..before.clone()
     };
     let entries = vec![journal_entry(

@@ -317,15 +317,36 @@ pub fn parts(args: &PartsArgs, host: &mut Host<'_>) -> Exit {
                 host,
             )
         } else {
-            disconnect(
-                &DisconnectArgs {
-                    app: Some(id),
-                    yes: true,
-                    parts: vec![part],
-                    ..DisconnectArgs::default()
-                },
-                host,
-            )
+            // The setup's fresh plan with the part off: what the setup has
+            // of the part goes, and what an earlier setup left of it that
+            // no receipt keeps goes too. Never an approval: with no fresh
+            // plan, the receipt's part comes off as it is.
+            if keeps_setups(&home, &origin) {
+                let _ = connect(
+                    &ConnectArgs {
+                        app: Some(id.clone()),
+                        url: Some(origin.clone()),
+                        yes: true,
+                        grant_only: true,
+                        no_open: true,
+                        ..ConnectArgs::default()
+                    },
+                    host,
+                );
+            }
+            if has_part(&home, &id, part) {
+                disconnect(
+                    &DisconnectArgs {
+                        app: Some(id),
+                        yes: true,
+                        parts: vec![part],
+                        ..DisconnectArgs::default()
+                    },
+                    host,
+                )
+            } else {
+                Exit::Done
+            }
         };
         if changed != Exit::Done {
             exit = Exit::Failed;
@@ -337,6 +358,25 @@ pub fn parts(args: &PartsArgs, host: &mut Host<'_>) -> Exit {
         if on { "on" } else { "off" }
     ));
     exit
+}
+
+/// The deployment of `origin` gives a connected app its setup's fresh plan
+/// with no approval.
+fn keeps_setups(home: &Path, origin: &str) -> bool {
+    contexts::load(home).ready().is_ok_and(|contexts| {
+        contexts
+            .contexts
+            .iter()
+            .any(|context| origin_of(&context.base_url) == origin && context.setup_refresh)
+    })
+}
+
+/// The receipt of the app still has changes of `part`.
+fn has_part(home: &Path, id: &str, part: Part) -> bool {
+    receipt::load(home, id)
+        .ok()
+        .flatten()
+        .is_some_and(|receipt| receipt.undo.iter().any(|entry| entry.part == Some(part)))
 }
 
 /// `part` is on again: no app keeps it off on this computer, of any

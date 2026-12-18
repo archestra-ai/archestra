@@ -231,6 +231,22 @@ pub fn answers(base_url: &str) -> bool {
     )
 }
 
+/// Whether the Archestra at `base_url` gives this computer a credential
+/// (`archestra login`), as its manifest says. `None`: it did not answer.
+/// One from before the credential, or before the command, gives none.
+pub fn offers_credential(base_url: &str) -> Option<bool> {
+    let remote = Remote::with_timeouts(base_url, CONNECT_TIMEOUT, REQUEST_TIMEOUT).ok()?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .ok()?;
+    match runtime.block_on(manifest::fetch(&remote)) {
+        Ok(manifest) => Some(manifest.cli_grant),
+        Err(ManifestError::Remote(_)) => None,
+        Err(_) => Some(false),
+    }
+}
+
 /// Takes the brand of the deployment from its manifest: the product name
 /// into its context, and its icon into the folder of the context
 /// ([`super::brand`]). The tray icon reads both again by itself.
@@ -1209,7 +1225,7 @@ mod tests {
         let needed = Setup {
             steps: vec![
                 Step::of("Tools", "Connected", Sign::On).for_part("tools"),
-                Step::of("Sign-in to the MCP gateway", "Needed", Sign::Needs),
+                Step::of("Connection to the MCP gateway", "Needed", Sign::Needs),
             ],
             sign_in_needed: true,
             needs_person: true,
@@ -1336,7 +1352,7 @@ mod tests {
             account(None),
             Account::SignedIn("ada@example.com".to_owned())
         );
-        assert_eq!(host(&check(true)), (Sign::On, "Logged in"));
+        assert_eq!(host(&check(true)), (Sign::On, "Connected"));
     }
 
     #[test]

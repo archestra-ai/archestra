@@ -970,7 +970,7 @@ fn a_named_app_that_is_connected_runs_as_an_update_and_revokes_what_it_replaced(
     );
     assert!(
         person.has_line(
-            "  Sign-in to the MCP gateway: Needed. To sign in: Start claude, run /mcp, pick \"prod_gateway\" and sign in."
+            "  Connection to the MCP gateway: Needed. To connect: Start claude, run /mcp, pick \"prod_gateway\" and sign in."
         ),
         "{text}"
     );
@@ -1014,7 +1014,7 @@ fn a_run_with_no_person_opens_the_approval_page_and_signs_in_with_no_terminal() 
     // A sign-out that went well says nothing more.
     assert!(person.warned.is_empty(), "{:?}", person.warned);
     assert!(
-        person.has_line("  Sign-in to the MCP gateway: Signed in"),
+        person.has_line("  Connection to the MCP gateway: Connected"),
         "{text}"
     );
     assert!(!text.contains("--sign-in"), "{text}");
@@ -1974,7 +1974,7 @@ fn the_real_program_installs_itself_connects_and_disconnects() {
         "{out}"
     );
     assert!(
-        out.contains("  Sign-in to the MCP gateway: Signed in"),
+        out.contains("  Connection to the MCP gateway: Connected"),
         "{out}"
     );
     assert!(world.receipt().is_some());

@@ -19,6 +19,9 @@ pub struct Badge {
     pub mark: bool,
     /// A ring, with nothing in it: "off" is not told by the colour alone.
     pub hollow: bool,
+    /// The ring has a gap at the top right, as a spinner: work in
+    /// progress, told by its shape and not by the colour alone.
+    pub arc: bool,
 }
 
 const GREEN: [u8; 3] = [0x2d, 0xb5, 0x4e];
@@ -39,6 +42,7 @@ pub fn badge(health: Health) -> Badge {
         colour,
         mark,
         hollow: false,
+        arc: false,
     }
 }
 
@@ -50,7 +54,7 @@ pub fn sign_badge(sign: Sign) -> Option<Badge> {
         Sign::On => (GREEN, false, false),
         Sign::Off => (GREY, false, true),
         Sign::Reached => (GREEN, false, true),
-        Sign::Working => (BLUE, false, false),
+        Sign::Working => (BLUE, false, true),
         Sign::Needs => (AMBER, true, false),
         Sign::Failed => (RED, true, false),
         Sign::Missing => return None,
@@ -59,6 +63,7 @@ pub fn sign_badge(sign: Sign) -> Option<Badge> {
         colour,
         mark,
         hollow,
+        arc: sign == Sign::Working,
     })
 }
 
@@ -159,7 +164,9 @@ fn paint(rgba: &mut [u8], size: usize, badge: Badge, place: Place) {
                 if distance <= ring {
                     clear += 1.0;
                 }
-                if distance <= radius && distance > inner {
+                // A spinner leaves the quarter at the top right open.
+                let gap = badge.arc && at_x > 0.0 && at_y < 0.0;
+                if distance <= radius && distance > inner && !gap {
                     dot += 1.0;
                     if badge.mark && in_mark(at_x / radius, at_y / radius) {
                         mark += 1.0;
@@ -413,6 +420,36 @@ mod tests {
         }
         // Nothing to draw for a thing that is not there.
         assert!(sign_image(16, Sign::Missing).iter().all(|byte| *byte == 0));
+    }
+
+    /// Work in progress is a spinner: a blue ring open at the top right,
+    /// where every other ring is closed.
+    #[test]
+    fn work_in_progress_is_a_ring_with_a_gap() {
+        for size in [16, 24, 32, 48] {
+            let radius = size as f32 * ALONE;
+            let on_ring = radius * (1.0 - RING / 2.0);
+            let middle = size as f32 / 2.0;
+            // On the line of the ring, at 45° in each quarter.
+            let at = |dx: f32, dy: f32| {
+                let step = on_ring * std::f32::consts::FRAC_1_SQRT_2;
+                (
+                    (middle + dx * step).floor() as usize,
+                    (middle + dy * step).floor() as usize,
+                )
+            };
+            let working = sign_image(size, Sign::Working);
+            let (x, y) = at(1.0, -1.0);
+            assert_eq!(pixel(&working, size, x, y)[3], 0, "{size}: the gap");
+            for (dx, dy) in [(-1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+                let (x, y) = at(dx, dy);
+                assert!(pixel(&working, size, x, y)[3] > 0x80, "{size}: the ring");
+            }
+            // A ring that is no spinner is closed.
+            let off = sign_image(size, Sign::Off);
+            let (x, y) = at(1.0, -1.0);
+            assert!(pixel(&off, size, x, y)[3] > 0x80, "{size}: closed");
+        }
     }
 
     /// The sign on a logo is the badge of the tray icon; a logo of a thing

@@ -884,10 +884,32 @@ fn stays_open(entry: &Entry) -> bool {
     )
 }
 
+/// The second line of an item, under its label: the subtitle of the item
+/// (macOS 14.4 and later), else a second line of its title, smaller and in
+/// the secondary colour.
+fn set_subtitle(item: &NSMenuItem, label: &str, subtitle: &str) {
+    if item.respondsToSelector(sel!(setSubtitle:)) {
+        item.setSubtitle(Some(&NSString::from_str(subtitle)));
+        return;
+    }
+    let string = objc2_foundation::NSMutableAttributedString::new();
+    append(&string, label, &NSColor::labelColor(), None);
+    append(
+        &string,
+        &format!("\n{subtitle}"),
+        &NSColor::secondaryLabelColor(),
+        None,
+    );
+    item.setAttributedTitle(Some(&string));
+}
+
 /// Gives `to` what `from` shows and does. Its submenu stays.
 fn copy_line(from: &NSMenuItem, to: &NSMenuItem) {
     to.setTitle(&from.title());
     to.setAttributedTitle(from.attributedTitle().as_deref());
+    if to.respondsToSelector(sel!(setSubtitle:)) {
+        to.setSubtitle(from.subtitle().as_deref());
+    }
     to.setImage(from.image().as_deref());
     to.setToolTip(from.toolTip().as_deref());
     to.setTag(from.tag());
@@ -919,12 +941,16 @@ fn line_of(
         }
         Entry::Item {
             label,
+            subtitle,
             action,
             mark,
             icon,
             help,
         } => {
             let item = titled(mtm, label);
+            if let Some(subtitle) = subtitle {
+                set_subtitle(&item, label, subtitle);
+            }
             if let Some(help) = help {
                 item.setToolTip(Some(&NSString::from_str(help)));
             }

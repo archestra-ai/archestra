@@ -572,12 +572,12 @@ fn status_lines(
         });
         lines.push(if logged_in {
             format!(
-                "This computer is not signed in to {}. The upload signs it in with your archestra login.",
+                "This computer is not connected to {}. The upload connects it with the credential it has.",
                 context.name
             )
         } else {
             format!(
-                "This computer is not signed in to {}. The upload signs it in: you approve it in the browser.",
+                "This computer is not connected to {}. The upload connects it: you approve it in the browser.",
                 context.name
             )
         });

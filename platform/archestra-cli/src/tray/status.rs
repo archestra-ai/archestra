@@ -23,7 +23,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use serde_json::Value;
 
-use super::model::{SIGN_IN_ITEM, Sign, Step as MenuStep, branded};
+use super::model::{Sign, Step as MenuStep, branded};
 use crate::connect::receipt::{PART_DONE, PART_NEEDS_STEP, PART_OFF, SIGN_IN_FAILED};
 use crate::connect::status::{AppStatus as Setup, SIGN_IN_LABEL};
 use crate::contexts::sentence;
@@ -32,8 +32,9 @@ use crate::contexts::sentence;
 pub const APPROVAL_LABEL: &str = "Approval in the browser";
 /// The title while the approval waits for the person.
 const APPROVE_TITLE: &str = "Approve in your browser";
-/// The title while the sign-in waits for the person in the browser.
-const SIGN_IN_TITLE: &str = "Sign in to the MCP gateway";
+/// The title while the connection of an app to the MCP gateway waits for
+/// the person in the browser.
+const SIGN_IN_TITLE: &str = "Connect to the MCP gateway";
 /// The title of a run that takes itself back after Cancel.
 const CANCELLING: &str = "Putting back what was changed";
 /// The end of a cancelled run that put everything back.
@@ -135,13 +136,13 @@ impl StepState {
             Self::Failed(_) => "Failed",
             Self::NeedsStep(_) if step == Step::SignIn => "Needed",
             Self::NeedsStep(_) => "Needs a step",
-            Self::SignedOut => "Signed out",
+            Self::SignedOut => "Disconnected",
             Self::Off => "Off",
             Self::Done => match (step, kind) {
                 (Step::Approval, _) => "Approved",
                 (Step::Part, Kind::Disconnect) => "Disconnected",
                 (Step::Part, _) => "Connected",
-                (Step::SignIn, _) => "Signed in",
+                (Step::SignIn, _) => "Connected",
                 (Step::Update(UpdateStep::Check), _) => "Checked",
                 (Step::Update(UpdateStep::Download), _) => "Downloaded",
                 (Step::Update(UpdateStep::Install), _) => "Installed",
@@ -311,17 +312,26 @@ impl End {
                 None,
             ),
             ([], needing) => (
-                format!("{} {} a sign-in", sentence(needing), needs(needing)),
-                Some(set_up_and_sign_in(product, needing)),
+                format!(
+                    "{} {} to finish connecting",
+                    sentence(needing),
+                    needs(needing)
+                ),
+                Some(set_up_and_sign_in(needing)),
             ),
             (apps, needing) => (
-                format!("{} {} a sign-in", sentence(needing), needs(needing)),
+                format!(
+                    "{} {} to finish connecting",
+                    sentence(needing),
+                    needs(needing)
+                ),
                 Some(format!(
-                    "{} {} connected to {product}. {} {} set up. To sign {} in, use {SIGN_IN_ITEM} in the menu of the {product} icon.",
+                    "{} {} connected to {product}. {} {} set up, and {} connecting when you first use {}.",
                     sentence(apps),
                     is(apps),
                     sentence(needing),
                     is(needing),
+                    finishes(needing),
                     it(needing),
                 )),
             ),
@@ -370,7 +380,7 @@ impl End {
     /// finished.
     pub fn signed_in(app: &str, product: &str) -> Self {
         Self {
-            text: format!("{app} is signed in to the MCP gateway."),
+            text: format!("{app} is connected to the MCP gateway."),
             failed: false,
             title: format!("{app} is connected to {product}"),
             body: None,
@@ -379,9 +389,9 @@ impl End {
 
     /// The sign-in of an app that is set up did not finish: `reason`, else
     /// the person cancelled it.
-    pub fn sign_in_not_finished(app: &str, product: &str, reason: Option<&str>) -> Self {
-        let again = format!("{app} stays set up: try again with {SIGN_IN_ITEM} in the menu.");
-        let next = set_up_and_sign_in(product, &[app]);
+    pub fn sign_in_not_finished(app: &str, reason: Option<&str>) -> Self {
+        let again = format!("{app} stays set up, and finishes connecting when you first use it.");
+        let next = set_up_and_sign_in(&[app]);
         let (text, body) = match reason {
             Some(reason) => (format!("{reason} {again}"), format!("{reason} {next}")),
             None => (format!("Cancelled. {again}"), next),
@@ -389,7 +399,7 @@ impl End {
         Self {
             text,
             failed: reason.is_some(),
-            title: format!("{app} needs a sign-in"),
+            title: format!("{app} needs to finish connecting"),
             body: Some(body),
         }
     }
@@ -483,10 +493,9 @@ impl End {
         if !needing.is_empty() {
             let needing: Vec<&str> = needing.iter().map(String::as_str).collect();
             body.push(format!(
-                "{} {} a sign-in: use {SIGN_IN_ITEM} in the menu of the {} icon, or sign in when you first use {}.",
+                "{} {} connecting when you first use {}.",
                 clients(&needing),
-                needs(&needing),
-                status.product,
+                finishes(&needing),
                 it(&needing),
             ));
         }
@@ -629,18 +638,23 @@ fn it(apps: &[&str]) -> &'static str {
     if apps.len() == 1 { "it" } else { "them" }
 }
 
-/// The body of an app that is set up and waits for its sign-in: what the
-/// person does next, and where.
-fn set_up_and_sign_in(product: &str, apps: &[&str]) -> String {
-    let set_up = if apps.len() == 1 {
-        "It is set up."
+/// "finishes" for one app, "finish" for several.
+fn finishes(apps: &[&str]) -> &'static str {
+    if apps.len() == 1 {
+        "finishes"
     } else {
-        "They are set up."
-    };
-    format!(
-        "{set_up} To sign {} in, use {SIGN_IN_ITEM} in the menu of the {product} icon.",
-        it(apps)
-    )
+        "finish"
+    }
+}
+
+/// The body of an app that is set up and waits for its connection to the
+/// MCP gateway: what comes next.
+fn set_up_and_sign_in(apps: &[&str]) -> String {
+    if apps.len() == 1 {
+        "It is set up, and finishes connecting when you first use it.".to_owned()
+    } else {
+        "They are set up, and finish connecting when you first use them.".to_owned()
+    }
 }
 
 /// The title of a connect that set nothing up. With no app known yet:
@@ -861,7 +875,7 @@ impl RunStatus {
             if sign_in.status.is_done() {
                 StepState::Done
             } else if sign_in.status.state == SIGN_IN_FAILED {
-                StepState::Failed("The sign-in did not finish.".to_owned())
+                StepState::Failed("The connection to the MCP gateway did not finish.".to_owned())
             } else {
                 // The body says what to do.
                 StepState::NeedsStep(String::new())
@@ -1177,18 +1191,19 @@ impl RunStatus {
             }
             "signIn" => {
                 let detail = field("detail");
-                let state = match state {
-                    "waiting" => StepState::Working,
-                    "done" => StepState::Done,
-                    "skipped" => StepState::NeedsStep(detail.unwrap_or_default()),
-                    "signing_out" => StepState::SigningOut,
-                    "signed_out" => StepState::SignedOut,
-                    "sign_out_failed" => StepState::Failed(detail.unwrap_or_default()),
-                    // `failed`, and the states of a later program.
-                    _ => StepState::Failed(
-                        detail.unwrap_or("The sign-in did not finish.".to_owned()),
-                    ),
-                };
+                let state =
+                    match state {
+                        "waiting" => StepState::Working,
+                        "done" => StepState::Done,
+                        "skipped" => StepState::NeedsStep(detail.unwrap_or_default()),
+                        "signing_out" => StepState::SigningOut,
+                        "signed_out" => StepState::SignedOut,
+                        "sign_out_failed" => StepState::Failed(detail.unwrap_or_default()),
+                        // `failed`, and the states of a later program.
+                        _ => StepState::Failed(detail.unwrap_or(
+                            "The connection to the MCP gateway did not finish.".to_owned(),
+                        )),
+                    };
                 let app = field("app").unwrap_or_default();
                 self.steps_of(&app, None).sign_in = Some(state);
             }
@@ -1675,6 +1690,15 @@ impl RunStatus {
         })
     }
 
+    /// The approval page of the approval that waits for the person, as the
+    /// run said it. `None`: no approval waits, or the run did not say it.
+    pub fn waiting_page(&self) -> Option<String> {
+        self.approval
+            .as_ref()
+            .filter(|approval| self.is_running() && approval.state == StepState::Working)
+            .and_then(|approval| approval.url.clone())
+    }
+
     /// The code to compare with the browser while the approval waits for
     /// the person, as the run said it. `None`: no approval waits, or the
     /// run did not say its code yet.
@@ -1722,7 +1746,7 @@ impl RunStatus {
             (Kind::Connect | Kind::Operation, Some(approval), _) => self.approve(approval, &name),
             (Kind::Connect | Kind::SignIn | Kind::Operation, _, Some(app)) => Words::with_body(
                 SIGN_IN_TITLE,
-                format!("Finish the sign-in of {app} in the browser tab that opened."),
+                format!("Finish connecting {app} in the browser tab that opened."),
             ),
             (Kind::Operation, ..) => {
                 let title = self.doing.clone().unwrap_or(name);
@@ -1854,9 +1878,10 @@ pub fn connect_end(product: &str, connected: &[&str], sign_in_needed: &[&str]) -
     }
     if !sign_in_needed.is_empty() {
         parts.push(format!(
-            "{} {} set up. Sign-in needed: use {SIGN_IN_ITEM} in the menu.",
+            "{} {} set up, and {} connecting when first used.",
             sentence(sign_in_needed),
-            is(sign_in_needed)
+            is(sign_in_needed),
+            finishes(sign_in_needed)
         ));
     }
     parts.join(" ")
@@ -2054,14 +2079,14 @@ mod tests {
             ),
             (S::Part, K::Connect, &needs, false, "Needs a step"),
             (S::Part, K::Setup, &needs, false, "Needs a step"),
-            (S::SignIn, K::Connect, &StepState::Done, false, "Signed in"),
-            (S::SignIn, K::Setup, &StepState::Done, false, "Signed in"),
+            (S::SignIn, K::Connect, &StepState::Done, false, "Connected"),
+            (S::SignIn, K::Setup, &StepState::Done, false, "Connected"),
             (
                 S::SignIn,
                 K::Disconnect,
                 &StepState::SignedOut,
                 false,
-                "Signed out",
+                "Disconnected",
             ),
             (S::SignIn, K::Connect, &needs, false, "Needed"),
             (
@@ -2176,7 +2201,7 @@ mod tests {
                 "Skills | Waiting",
                 "Plugins | Waiting",
                 "Launch check | Waiting",
-                "Sign-in to the MCP gateway | Waiting",
+                "Connection to the MCP gateway | Waiting",
             ]
         );
         assert_eq!(
@@ -2201,8 +2226,8 @@ mod tests {
         assert_eq!(
             words(&view),
             owned(
-                "Sign in to the MCP gateway",
-                Some("Finish the sign-in of Claude Code in the browser tab that opened."),
+                "Connect to the MCP gateway",
+                Some("Finish connecting Claude Code in the browser tab that opened."),
                 None
             )
         );
@@ -2211,7 +2236,7 @@ mod tests {
             [
                 "Plugins | Needs a step | Could not install plugin — run 'claude plugin install acme-tools@acme-skills'.",
                 "Launch check | Connected",
-                "Sign-in to the MCP gateway | Waiting for you",
+                "Connection to the MCP gateway | Waiting for you",
             ]
         );
 
@@ -2230,7 +2255,7 @@ mod tests {
             words(&view),
             owned("Claude Code is connected to Acme AI", None, None)
         );
-        assert_eq!(rows(&view)[6], "Sign-in to the MCP gateway | Signed in");
+        assert_eq!(rows(&view)[6], "Connection to the MCP gateway | Connected");
         assert!(!view.running);
         // The lines of the run, as a terminal shows them.
         assert_eq!(
@@ -2276,7 +2301,7 @@ mod tests {
         let sign_in_run =
             RunStatus::setup(CLAUDE, "Acme AI", &setup(Some(SIGN_IN_NEEDED))).signing_in();
         let disconnect = || RunStatus::disconnect(CLAUDE, "Acme AI");
-        let setup_body = "It is set up. To sign it in, use Sign in to the MCP gateway in the menu of the Acme AI icon.";
+        let setup_body = "It is set up, and finishes connecting when you first use it.";
         let table: Vec<(Shown, Wanted)> = vec![
             // Connect, approval waits, code known.
             (
@@ -2324,8 +2349,8 @@ mod tests {
                     .view(),
                 ),
                 (
-                    "Sign in to the MCP gateway",
-                    Some("Finish the sign-in of Claude Code in the browser tab that opened."),
+                    "Connect to the MCP gateway",
+                    Some("Finish connecting Claude Code in the browser tab that opened."),
                     None,
                 ),
             ),
@@ -2338,8 +2363,8 @@ mod tests {
                     .view(),
                 ),
                 (
-                    "Sign in to the MCP gateway",
-                    Some("Finish the sign-in of Claude Code in the browser tab that opened."),
+                    "Connect to the MCP gateway",
+                    Some("Finish connecting Claude Code in the browser tab that opened."),
                     None,
                 ),
             ),
@@ -2373,11 +2398,19 @@ mod tests {
                     End::connect("Acme AI", &[], &["Claude Code"]),
                     false,
                 ),
-                ("Claude Code needs a sign-in", Some(setup_body), None),
+                (
+                    "Claude Code needs to finish connecting",
+                    Some(setup_body),
+                    None,
+                ),
             ),
             (
                 words(&RunStatus::setup(CLAUDE, "Acme AI", &setup(Some(SIGN_IN_NEEDED))).view()),
-                ("Claude Code needs a sign-in", Some(setup_body), None),
+                (
+                    "Claude Code needs to finish connecting",
+                    Some(setup_body),
+                    None,
+                ),
             ),
             // Connect failed, not approved, expired, cancelled: the reason
             // without what the title says.
@@ -2525,9 +2558,9 @@ mod tests {
         assert_eq!(
             (end.title.as_str(), end.body.as_deref()),
             (
-                "Claude Code and Cursor need a sign-in",
+                "Claude Code and Cursor need to finish connecting",
                 Some(
-                    "Codex is connected to Acme AI. Claude Code and Cursor are set up. To sign them in, use Sign in to the MCP gateway in the menu of the Acme AI icon."
+                    "Codex is connected to Acme AI. Claude Code and Cursor are set up, and finish connecting when you first use them."
                 )
             )
         );
@@ -2614,29 +2647,25 @@ mod tests {
             (
                 "Claude Code is connected to Acme AI",
                 None,
-                "Claude Code is signed in to the MCP gateway."
+                "Claude Code is connected to the MCP gateway."
             )
         );
-        let not = End::sign_in_not_finished(
-            "Claude Code",
-            "Acme AI",
-            Some("The sign-in did not finish."),
-        );
+        let not = End::sign_in_not_finished("Claude Code", Some("The sign-in did not finish."));
         assert_eq!(
             (not.title.as_str(), not.body.as_deref(), not.failed),
             (
-                "Claude Code needs a sign-in",
+                "Claude Code needs to finish connecting",
                 Some(
-                    "The sign-in did not finish. It is set up. To sign it in, use Sign in to the MCP gateway in the menu of the Acme AI icon."
+                    "The sign-in did not finish. It is set up, and finishes connecting when you first use it."
                 ),
                 true
             )
         );
         assert_eq!(
             not.text,
-            "The sign-in did not finish. Claude Code stays set up: try again with Sign in to the MCP gateway in the menu."
+            "The sign-in did not finish. Claude Code stays set up, and finishes connecting when you first use it."
         );
-        let cancelled = End::sign_in_not_finished("Claude Code", "Acme AI", None);
+        let cancelled = End::sign_in_not_finished("Claude Code", None);
         assert_eq!(
             (
                 cancelled.body.as_deref(),
@@ -2644,11 +2673,9 @@ mod tests {
                 cancelled.text.as_str()
             ),
             (
-                Some(
-                    "It is set up. To sign it in, use Sign in to the MCP gateway in the menu of the Acme AI icon."
-                ),
+                Some("It is set up, and finishes connecting when you first use it."),
                 false,
-                "Cancelled. Claude Code stays set up: try again with Sign in to the MCP gateway in the menu."
+                "Cancelled. Claude Code stays set up, and finishes connecting when you first use it."
             )
         );
         // The browser did not open, and the program sent no code.
@@ -2795,9 +2822,8 @@ mod tests {
         assert_eq!(
             status.prompt(),
             Some(Prompt {
-                title: "Sign in to the MCP gateway".to_owned(),
-                body: "Finish the sign-in of Claude Code in the browser tab that opened."
-                    .to_owned(),
+                title: "Connect to the MCP gateway".to_owned(),
+                body: "Finish connecting Claude Code in the browser tab that opened.".to_owned(),
             })
         );
         status.finish(End::connect_cancelled(&["Claude Code"], false, None), true);
@@ -2955,10 +2981,10 @@ mod tests {
         );
         status.finish(End::connect("Archestra", &[], &["Claude Code"]), false);
         let view = status.view();
-        assert_eq!(view.title, "Claude Code needs a sign-in");
+        assert_eq!(view.title, "Claude Code needs to finish connecting");
         assert_eq!(
             rows(&view)[2],
-            "Sign-in to the MCP gateway | Failed | The browser was closed."
+            "Connection to the MCP gateway | Failed | The browser was closed."
         );
 
         // The sign-in from the menu: the same rows, the sign-in again.
@@ -2971,13 +2997,13 @@ mod tests {
         );
         let view = status.view();
         assert_eq!(status.kind(), Kind::SignIn);
-        assert_eq!(view.title, "Sign in to the MCP gateway");
+        assert_eq!(view.title, "Connect to the MCP gateway");
         assert_eq!(
             rows(&view),
             [
                 "Approval in the browser | Approved",
                 "Tools | Connected",
-                "Sign-in to the MCP gateway | Waiting for you",
+                "Connection to the MCP gateway | Waiting for you",
             ]
         );
         assert!(
@@ -2993,12 +3019,12 @@ mod tests {
         );
         let reason = failed.sign_in_failure("claude-code");
         failed.finish(
-            End::sign_in_not_finished("Claude Code", "Archestra", reason.as_deref()),
+            End::sign_in_not_finished("Claude Code", reason.as_deref()),
             false,
         );
         assert_eq!(
             rows(&failed.view())[2],
-            "Sign-in to the MCP gateway | Failed"
+            "Connection to the MCP gateway | Failed"
         );
     }
 
@@ -3020,7 +3046,7 @@ mod tests {
             [
                 "Approval in the browser | Approved",
                 "Skills | Waiting",
-                "Sign-in to the MCP gateway | Waiting"
+                "Connection to the MCP gateway | Waiting"
             ]
         );
         let status = applied(
@@ -3032,20 +3058,20 @@ mod tests {
             view.title, "Connecting Claude Code",
             "the browser is not asked yet"
         );
-        assert_eq!(rows(&view)[2], "Sign-in to the MCP gateway | Working");
+        assert_eq!(rows(&view)[2], "Connection to the MCP gateway | Working");
         assert_eq!(status.prompt(), None);
         let status = applied(
             status,
             &[r#"{"event":"signIn","app":"claude-code","state":"waiting"}"#],
         );
-        assert_eq!(status.view().title, "Sign in to the MCP gateway");
+        assert_eq!(status.view().title, "Connect to the MCP gateway");
         let status = applied(
             status,
             &[r#"{"event":"signIn","app":"claude-code","state":"done"}"#],
         );
         assert_eq!(
             rows(&status.view())[2],
-            "Sign-in to the MCP gateway | Signed in"
+            "Connection to the MCP gateway | Connected"
         );
 
         // A disconnect clears the sign-in first: its row comes first.
@@ -3061,7 +3087,7 @@ mod tests {
         assert_eq!(
             rows(&view),
             [
-                "Sign-in to the MCP gateway | Working",
+                "Connection to the MCP gateway | Working",
                 "Tools | Waiting",
                 "LLM proxy | Waiting"
             ]
@@ -3088,7 +3114,7 @@ mod tests {
         assert_eq!(
             rows(&view),
             [
-                "Sign-in to the MCP gateway | Signed out",
+                "Connection to the MCP gateway | Disconnected",
                 "Tools | Disconnected",
                 "LLM proxy | Disconnected"
             ]
@@ -3104,13 +3130,16 @@ mod tests {
         );
         assert_eq!(
             rows(&failed.view()),
-            ["Sign-in to the MCP gateway | Failed | The sign-in of Codex could not be cleared."]
+            ["Connection to the MCP gateway | Failed | The sign-in of Codex could not be cleared."]
         );
         let bare = applied(
             RunStatus::disconnect(("codex", "Codex"), "Acme AI"),
             &[r#"{"event":"signIn","app":"codex","state":"sign_out_failed"}"#],
         );
-        assert_eq!(rows(&bare.view()), ["Sign-in to the MCP gateway | Failed"]);
+        assert_eq!(
+            rows(&bare.view()),
+            ["Connection to the MCP gateway | Failed"]
+        );
         // In the order of the program: the app, then its sign-out. The note
         // at the end of the disconnect is no warning: the row says why.
         let mut real = applied(
@@ -3133,7 +3162,7 @@ mod tests {
         assert_eq!(
             rows(&view),
             [
-                "Sign-in to the MCP gateway | Failed | archestra did not find claude.",
+                "Connection to the MCP gateway | Failed | archestra did not find claude.",
                 "Tools | Disconnected"
             ]
         );
@@ -3170,7 +3199,7 @@ mod tests {
             [
                 "Approval in the browser | Approved",
                 "Tools | Connected",
-                "Sign-in to the MCP gateway | Signed in"
+                "Connection to the MCP gateway | Connected"
             ]
         );
         // A state of a later program is a failure.
@@ -3180,7 +3209,9 @@ mod tests {
         );
         assert_eq!(
             rows(&later.view()),
-            ["Sign-in to the MCP gateway | Failed | The sign-in did not finish."]
+            [
+                "Connection to the MCP gateway | Failed | The connection to the MCP gateway did not finish."
+            ]
         );
         // An announced sign-in that never started did not start.
         let mut stopped = applied(
@@ -3194,7 +3225,7 @@ mod tests {
         stopped.finish(End::connect_cancelled(&["Claude Code"], false, None), true);
         assert_eq!(
             rows(&stopped.view())[2],
-            "Sign-in to the MCP gateway | Not started"
+            "Connection to the MCP gateway | Not started"
         );
     }
 
@@ -3210,7 +3241,7 @@ mod tests {
         );
         assert_eq!(
             rows(&status.view())[2],
-            "Sign-in to the MCP gateway | Waiting"
+            "Connection to the MCP gateway | Waiting"
         );
         let status = applied(
             status,
@@ -3268,7 +3299,7 @@ mod tests {
             rows(&off.view()),
             [
                 "Claude Code | ",
-                "  Sign-in to the MCP gateway | Signed out",
+                "  Connection to the MCP gateway | Disconnected",
                 "  Tools | Disconnected",
             ]
         );
@@ -3287,7 +3318,7 @@ mod tests {
             [
                 "Claude Code | ",
                 "  Tools | Connected",
-                "  Sign-in to the MCP gateway | Signed in",
+                "  Connection to the MCP gateway | Connected",
             ]
         );
         // Codex needs an approval: its row comes with the request, the
@@ -3359,7 +3390,7 @@ mod tests {
                 "Approval in the browser | Failed",
                 "Claude Code | Connected",
                 "  Tools | Connected",
-                "  Sign-in to the MCP gateway | Signed in",
+                "  Connection to the MCP gateway | Connected",
                 "Codex | Not changed | Codex was not connected.",
                 "Cursor | Failed",
             ]
@@ -3389,7 +3420,7 @@ mod tests {
         assert_eq!(
             end.body.as_deref(),
             Some(
-                "Acme AI now uses it. Cursor needs your approval again: connect it on the Connect page. Claude Code needs a sign-in: use Sign in to the MCP gateway in the menu of the Acme AI icon, or sign in when you first use it."
+                "Acme AI now uses it. Cursor needs your approval again: connect it on the Connect page. Claude Code finishes connecting when you first use it."
             )
         );
         assert!(end.text.starts_with("Added staging. Acme AI now uses it. "));
@@ -3491,10 +3522,8 @@ mod tests {
         assert_eq!(
             words(&view),
             owned(
-                "Claude Code needs a sign-in",
-                Some(
-                    "It is set up. To sign it in, use Sign in to the MCP gateway in the menu of the Acme AI icon."
-                ),
+                "Claude Code needs to finish connecting",
+                Some("It is set up, and finishes connecting when you first use it."),
                 None
             )
         );
@@ -3504,7 +3533,7 @@ mod tests {
             [
                 "Tools | Connected",
                 "Plugins | Needs a step | Run 'claude plugin install x'.",
-                "Sign-in to the MCP gateway | Needed",
+                "Connection to the MCP gateway | Needed",
             ]
         );
         assert!(!view.running);
@@ -3514,7 +3543,7 @@ mod tests {
             [
                 MenuStep::of("Tools", "Connected", Sign::On).for_part("tools"),
                 MenuStep::of("Plugins", "Needs a step", Sign::Needs).for_part("plugins"),
-                MenuStep::of("Sign-in to the MCP gateway", "Needed", Sign::Needs),
+                MenuStep::of("Connection to the MCP gateway", "Needed", Sign::Needs),
             ]
         );
 
@@ -3525,11 +3554,11 @@ mod tests {
             words(&view),
             owned("Claude Code is connected to Acme AI", None, None)
         );
-        assert_eq!(rows(&view)[2], "Sign-in to the MCP gateway | Signed in");
+        assert_eq!(rows(&view)[2], "Connection to the MCP gateway | Connected");
         let failed = RunStatus::setup(CLAUDE, "Acme AI", &setup(Some(SIGN_IN_FAILED)));
         assert_eq!(
             rows(&failed.view())[2],
-            "Sign-in to the MCP gateway | Failed | The sign-in did not finish."
+            "Connection to the MCP gateway | Failed | The connection to the MCP gateway did not finish."
         );
         // No sign-in: connected.
         let none = RunStatus::setup(CLAUDE, "Acme AI", &setup(None)).view();
@@ -3541,7 +3570,7 @@ mod tests {
     fn the_end_names_the_apps_that_are_connected_and_those_that_wait_for_a_sign_in() {
         assert_eq!(
             connect_end("Acme AI", &["Codex", "Cursor"], &["Claude Code"]),
-            "Codex and Cursor are connected to Acme AI. Claude Code is set up. Sign-in needed: use Sign in to the MCP gateway in the menu."
+            "Codex and Cursor are connected to Acme AI. Claude Code is set up, and finishes connecting when first used."
         );
         let end = End::connect("Acme AI", &["Codex", "Cursor"], &["Claude Code"]);
         assert!(end.failed);

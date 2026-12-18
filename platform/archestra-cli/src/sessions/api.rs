@@ -35,11 +35,11 @@ pub enum ApiError {
     #[error("archestra could not start its network client: {0}")]
     Client(String),
     /// This computer has no device key of the context.
-    #[error("this computer is not signed in to {0}.")]
+    #[error("this computer is not connected to {0}.")]
     NotSignedIn(String),
     /// Archestra refused the device key: a sign-in on another computer
     /// replaced it, or the device was removed.
-    #[error("{0} did not accept the sign-in of this computer.")]
+    #[error("{0} did not accept the connection of this computer.")]
     Refused(String),
     /// No answer, or an answer that a later try can change (a 5xx).
     #[error("{base_url} did not answer: {reason}")]

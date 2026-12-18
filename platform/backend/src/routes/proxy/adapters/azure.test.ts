@@ -222,7 +222,7 @@ describe("azureAdapterFactory", () => {
       try {
         const client = azureAdapterFactory.createClient(apiKey, {
           baseUrl: "https://my-resource.services.ai.azure.com/openai/v1",
-          azureChatBackingModel: "DeepSeek-R1",
+          azureBackingModel: "DeepSeek-R1",
           source: "api",
         });
         const request = {

@@ -60,12 +60,18 @@ export const McpExecutedAsSchema = z.discriminatedUnion("kind", [
     .object({
       kind: z.literal("personal"),
       /**
-       * Owner of the personal connection the call ran through — always the
-       * caller themselves. Null once the owning user is deleted (the
-       * connection row's owner is cleared).
+       * Owner of the personal connection the call ran through: the caller
+       * themselves, or the person a service account acts on behalf of. Null
+       * once the owning user is deleted (the connection row's owner is
+       * cleared).
        */
       ownerUserId: z.string().nullable(),
       ownerName: z.string().nullable(),
+      /** The service account that made the call on the owner's behalf. */
+      viaServiceAccount: z
+        .object({ id: z.string(), name: z.string().nullable() })
+        .strict()
+        .optional(),
     })
     .strict(),
   z

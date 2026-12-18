@@ -66,10 +66,15 @@ import { oauthTokenRateLimiter } from "@/services/oauth-token-rate-limit";
 // SPDX-SnippetBegin
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+import type { FederationRequestContext } from "@/services/workload-identity/federated-token";
 import {
   authenticateOauthClientAssertion,
   type FederatedOauthClient,
 } from "@/services/workload-identity/oauth-client-assertion";
+import {
+  exchangeWorkloadAuthorizationGrant,
+  isWorkloadAuthorizationGrant,
+} from "@/services/workload-identity/workload-authorization-grant";
 import { ApiError, constructResponseSchema } from "@/types";
 import {
   isLoopbackRedirectUri,
@@ -558,6 +563,24 @@ const authRoutes: FastifyPluginAsyncZod = async (fastify) => {
         }
       }
 
+      // SPDX-SnippetBegin
+      // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+      // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+      // A Workload Authorization Grant is told from an ID-JAG by its `typ`
+      // header, before any client is looked for: it comes with none.
+      if (
+        body?.grant_type === OAUTH_GRANT_TYPE.JwtBearer &&
+        isWorkloadAuthorizationGrant(body.assertion)
+      ) {
+        const result = await exchangeWorkloadAuthorizationGrant({
+          assertion: body.assertion as string,
+          resource: optionalString(body.resource),
+          scope: optionalString(body.scope),
+          request: federationRequestContext(request),
+        });
+        return reply.status(result.statusCode).send(result.body);
+      }
+      // SPDX-SnippetEnd
       if (body?.grant_type === OAUTH_GRANT_TYPE.TokenExchange) {
         const result = await exchangeArchestraCliToken({
           clientId: optionalString(body.client_id),
@@ -1431,19 +1454,11 @@ async function authenticateOauthClientAssertionGrant(params: {
           "Authenticate with either client_secret or client_assertion, not both",
       },
     };
-  const { request } = params;
   const result = await authenticateOauthClientAssertion({
     clientId: params.clientId,
     clientAssertionType: optionalString(params.body.client_assertion_type),
     clientAssertion: optionalString(params.body.client_assertion) ?? "",
-    request: {
-      method: request.method,
-      path: "/api/auth/oauth2/token",
-      route: request.routeOptions.url ?? null,
-      requestId: request.id,
-      sourceIp: request.ip || null,
-      userAgent: (request.headers["user-agent"] as string | undefined) ?? null,
-    },
+    request: federationRequestContext(params.request),
   });
   if (!result.ok)
     return {
@@ -1457,6 +1472,20 @@ async function authenticateOauthClientAssertionGrant(params: {
       client: result.client,
       federatedCredentialId: result.federatedCredentialId,
     },
+  };
+}
+
+/** Where a token endpoint request came from, for the audit log. */
+function federationRequestContext(
+  request: FastifyRequest,
+): FederationRequestContext {
+  return {
+    method: request.method,
+    path: "/api/auth/oauth2/token",
+    route: request.routeOptions.url ?? null,
+    requestId: request.id,
+    sourceIp: request.ip || null,
+    userAgent: (request.headers["user-agent"] as string | undefined) ?? null,
   };
 }
 

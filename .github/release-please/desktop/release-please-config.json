@@ -9,10 +9,13 @@
       "include-component-in-tag": true,
       "include-v-in-tag": true,
       "bump-minor-pre-major": true,
+      "bump-patch-for-minor-pre-major": true,
       "skip-github-release": true,
-      "pull-request-title-pattern": "chore(${component}): release ${version}",
+      "pull-request-title-pattern": "chore(archestra-desktop): release ${version}",
       "changelog-path": "CHANGELOG.md",
       "exclude-paths": [
+        "platform/desktop/AGENTS.md",
+        "platform/desktop/README.md",
         "platform/desktop/release.lock.json",
         "platform/desktop/tests"
       ],

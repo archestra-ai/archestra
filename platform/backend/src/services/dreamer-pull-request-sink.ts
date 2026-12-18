@@ -1,7 +1,16 @@
+import { z } from "zod";
 import config from "@/config";
-import { gitClient, resolveGitCredentialAccess } from "@/git-hosts/git-access";
+import {
+  type GitAccess,
+  gitClient,
+  resolveGitCredentialAccess,
+} from "@/git-hosts/git-access";
 import { GitHostError, type GitHostClient } from "@/git-hosts/git-host-client";
 import DreamerSettingsModel from "@/models/dreamer-settings";
+import {
+  type DreamerPullRequestState,
+  DreamerPullRequestStateSchema,
+} from "@/types/dreamer";
 import {
   acceptsPullRequest,
   applyEdits,
@@ -26,7 +35,7 @@ import {
  * credential. The edits are applied to the file on the default branch (an
  * edit whose text is no longer there adds its new text at the end, named in
  * the description). It finishes once the pull request is open: reviewing
- * and merging it is the repo's.
+ * and merging it is the repo's, and `check` reads how that went.
  */
 export const dreamerPullRequestSink: DreamerSink = {
   id: "pull_request",
@@ -34,27 +43,7 @@ export const dreamerPullRequestSink: DreamerSink = {
   accepts: acceptsPullRequest,
 
   async apply({ organizationId, proposal }) {
-    const settings = await DreamerSettingsModel.find(organizationId);
-    if (!settings?.githubAppConfigId) {
-      throw new DreamerSinkError(
-        "No GitHub App or GitHub token is chosen. Choose one under Repository access in the Dreamer settings.",
-      );
-    }
-    const repo = canonicalOf(proposal.repo);
-    if (!repo || !settings.repoAllowlist?.includes(repo)) {
-      throw new DreamerSinkError(
-        `Add ${repo ?? "the repository"} to the repositories under Repository access in the Dreamer settings, then try again.`,
-      );
-    }
-    const access = await resolveGitCredentialAccess({
-      organizationId,
-      credentialId: settings.githubAppConfigId,
-    });
-    if (access.host.provider !== "github") {
-      throw new DreamerSinkError(
-        "The credential under Repository access is not a GitHub one.",
-      );
-    }
+    const access = await githubAccess({ organizationId, repo: proposal.repo });
     return openPullRequest({
       client: gitClient(access),
       repo: hostRepoOf({
@@ -64,12 +53,89 @@ export const dreamerPullRequestSink: DreamerSink = {
       proposal,
     });
   },
+
+  async check({ organizationId, url, ref }) {
+    const { repo: path, number } = PullRequestRefSchema.parse(ref);
+    const hostRepo = `${new URL(url).hostname}/${path}`;
+    const access = await githubAccess({ organizationId, repo: hostRepo });
+    const client = gitClient(access);
+    const repo = hostRepoOf({
+      repo: hostRepo,
+      hostname: new URL(access.host.webUrl).hostname,
+    });
+    const pull = await client.json<{ state: string; merged: boolean }>(
+      `${client.repoApi(repo)}/pulls/${number}`,
+      { signal: AbortSignal.timeout(CHECK_TIMEOUT_MS) },
+    );
+    const state = pull.merged
+      ? "merged"
+      : pull.state === "closed"
+        ? "closed"
+        : "open";
+    return {
+      state: "done",
+      url,
+      ref: { repo: path, number, state } satisfies PullRequestRef,
+    };
+  },
 };
+
+/** Where the pull request of an apply was when last checked, from its `ref`. */
+export function pullRequestStateOf(
+  ref: Record<string, unknown> | null,
+): DreamerPullRequestState | null {
+  return PullRequestRefSchema.safeParse(ref).data?.state ?? null;
+}
 
 // === internal ===
 
+/** What the Sink keeps of a pull request. One kept without a state was just opened. */
+const PullRequestRefSchema = z.object({
+  /** `owner/repo` on the host. */
+  repo: z.string(),
+  number: z.number().int(),
+  state: DreamerPullRequestStateSchema.default("open"),
+});
+type PullRequestRef = z.infer<typeof PullRequestRefSchema>;
+
+/** A page waits for the check, so it gives up soon. */
+const CHECK_TIMEOUT_MS = 5_000;
+
 /** The largest file the Sink changes. */
 const MAX_FILE_BYTES = 1024 * 1024;
+
+/**
+ * The GitHub credential the Dreamer settings name for repository access, for
+ * a repo (`host/owner/repo`) they list.
+ */
+async function githubAccess(params: {
+  organizationId: string;
+  repo: string | null;
+}): Promise<GitAccess> {
+  const { organizationId } = params;
+  const settings = await DreamerSettingsModel.find(organizationId);
+  if (!settings?.githubAppConfigId) {
+    throw new DreamerSinkError(
+      "No GitHub App or GitHub token is chosen. Choose one under Repository access in the Dreamer settings.",
+    );
+  }
+  const repo = canonicalOf(params.repo);
+  if (!repo || !settings.repoAllowlist?.includes(repo)) {
+    throw new DreamerSinkError(
+      `Add ${repo ?? "the repository"} to the repositories under Repository access in the Dreamer settings, then try again.`,
+    );
+  }
+  const access = await resolveGitCredentialAccess({
+    organizationId,
+    credentialId: settings.githubAppConfigId,
+  });
+  if (access.host.provider !== "github") {
+    throw new DreamerSinkError(
+      "The credential under Repository access is not a GitHub one.",
+    );
+  }
+  return access;
+}
 
 /**
  * One commit on `dreamer/<proposal id>` from the default branch, and a pull
@@ -212,6 +278,10 @@ function opened(params: {
   return {
     state: "done",
     url: params.pull.html_url,
-    ref: { repo: params.repo, number: params.pull.number },
+    ref: {
+      repo: params.repo,
+      number: params.pull.number,
+      state: "open",
+    } satisfies PullRequestRef,
   };
 }

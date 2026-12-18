@@ -21,13 +21,17 @@ import DreamerProposalModel, {
 } from "@/models/dreamer-proposal";
 import DreamerRecordModel from "@/models/dreamer-record";
 import DreamerRunModel from "@/models/dreamer-run";
+import DreamerTrajectoryModel from "@/models/dreamer-trajectory";
 import type {
   DreamerOwnerFilter,
   DreamerViewer,
 } from "@/models/dreamer-visibility";
 import { canonicalRepoOf } from "@/services/dreamer-canonical-repo";
 import { acceptsOnDevice } from "@/services/dreamer-device-change";
-import { dreamerPullRequestSink } from "@/services/dreamer-pull-request-sink";
+import {
+  dreamerPullRequestSink,
+  pullRequestStateOf,
+} from "@/services/dreamer-pull-request-sink";
 import {
   type DreamerSink,
   DreamerSinkError,
@@ -42,6 +46,7 @@ import { ApiError } from "@/types";
 import type {
   DreamerApply,
   DreamerDeviceProposal,
+  DreamerDeviceTeamProposal,
   DreamerEntry,
   DreamerInsight,
   DreamerInsightDetail,
@@ -57,9 +62,12 @@ import type {
   DreamerRecord,
   DreamerRecordInput,
   DreamerRun,
+  DreamerTrajectory,
+  DreamerTrajectorySummary,
   DreamerSinkId,
   PutDreamerDeviceApplyBody,
 } from "@/types/dreamer";
+import { mapWithConcurrency } from "@/utils/concurrency";
 
 /** Who is calling: every dreamer operation is scoped to both. */
 type DreamerCaller = DreamerViewer;
@@ -266,6 +274,31 @@ class DreamerService {
     });
     if (!run) throw new ApiError(404, "Run not found");
     return withStarterName(params.caller, run);
+  }
+
+  /** A run's curator trajectories; dreamer admins only, as they quote sessions. */
+  async listTrajectories(params: {
+    caller: DreamerCaller;
+    runId: string;
+  }): Promise<DreamerTrajectorySummary[]> {
+    requireAdmin(params.caller);
+    return DreamerTrajectoryModel.findForRun({
+      organizationId: params.caller.organizationId,
+      runId: params.runId,
+    });
+  }
+
+  async getTrajectory(params: {
+    caller: DreamerCaller;
+    id: string;
+  }): Promise<DreamerTrajectory> {
+    requireAdmin(params.caller);
+    const trajectory = await DreamerTrajectoryModel.findById({
+      organizationId: params.caller.organizationId,
+      id: params.id,
+    });
+    if (!trajectory) throw new ApiError(404, "Trajectory not found");
+    return trajectory;
   }
 
   async listInsights(params: {
@@ -607,6 +640,46 @@ class DreamerService {
   }
 
   /**
+   * The team's proposals the `archestra` program shows (`archestra dreamer
+   * list --team`): those the proposals page lists under Team, less the
+   * dismissed ones.
+   */
+  async listDeviceTeamProposals(params: {
+    caller: DreamerCaller;
+  }): Promise<DreamerDeviceTeamProposal[]> {
+    const proposals = await this.listProposals({
+      caller: params.caller,
+      owner: "shared",
+    });
+    return proposals
+      .filter((proposal) => proposal.label?.label !== "bad")
+      .map((proposal) => ({
+        ...toDeviceProposal(proposal),
+        repo: canonicalRepoOf(proposal.repo),
+        peopleCount: proposal.peopleCount,
+      }));
+  }
+
+  /**
+   * Open the pull request of a team proposal for the `archestra` program
+   * (`archestra dreamer apply`), as Apply on its page does. A personal one is
+   * not found: the program writes it to the person's files itself.
+   */
+  async openDevicePullRequest(params: {
+    caller: DreamerCaller;
+    id: string;
+  }): Promise<DreamerApply> {
+    const row = await DreamerProposalModel.findById({
+      viewer: params.caller,
+      id: params.id,
+    });
+    if (row?.scope !== "team") {
+      throw new ApiError(404, "No team proposal has this id.");
+    }
+    return this.applyProposal(params);
+  }
+
+  /**
    * The caller's personal proposals whose Apply or Undo button was clicked
    * and that wait for their computer, as soon as there is one, or none once
    * `timeoutMs` (held at most the MCP bridge's poll wait, below the load
@@ -739,7 +812,7 @@ class DreamerService {
       DreamerApplyModel.findForProposals({
         organizationId: viewer.organizationId,
         proposalIds: rows.map((row) => row.id),
-      }),
+      }).then(checkApplies),
     ]);
     const sinks = labelled.map((proposal) =>
       proposal.label?.label === "bad"
@@ -972,6 +1045,12 @@ const DEVICE_SINK = "archestra_cli" satisfies DreamerSinkId;
 /** An apply still running with no link after this long stopped inside its Sink. */
 const APPLY_STALE_AFTER_MS = 10 * 60_000;
 
+/** A pull request is checked again on its host after this long, when it is shown. */
+const APPLY_CHECK_AFTER_MS = 30_000;
+
+/** How many applies one request checks at once. */
+const APPLY_CHECK_CONCURRENCY = 8;
+
 function sinkFor(proposal: DreamerSinkProposal): DreamerSink | null {
   return DREAMER_SINKS.find((sink) => sink.accepts(proposal)) ?? null;
 }
@@ -1077,11 +1156,52 @@ async function saveResult(
   });
 }
 
+/**
+ * The applies, with the ones whose pull request can still change checked on
+ * its host. A merged one stays merged. A check that fails keeps what is known.
+ */
+async function checkApplies(
+  rows: DreamerApplyRow[],
+): Promise<DreamerApplyRow[]> {
+  const claimed = await DreamerApplyModel.claimChecks({
+    ids: rows
+      .filter(
+        (row) =>
+          row.state === "done" &&
+          row.url !== null &&
+          pullRequestStateOf(row.ref) !== "merged" &&
+          DREAMER_SINKS.some((sink) => sink.id === row.sink && sink.check),
+      )
+      .map((row) => row.id),
+    staleBefore: new Date(Date.now() - APPLY_CHECK_AFTER_MS),
+  });
+  const checked = new Map<string, DreamerApplyRow>();
+  await mapWithConcurrency(claimed, APPLY_CHECK_CONCURRENCY, async (row) => {
+    const sink = DREAMER_SINKS.find((item) => item.id === row.sink);
+    if (!sink?.check || row.url === null) return;
+    try {
+      const result = await sink.check({
+        organizationId: row.organizationId,
+        url: row.url,
+        ref: row.ref,
+      });
+      checked.set(row.id, await saveResult(row.id, result));
+    } catch (error) {
+      logger.warn(
+        { err: error, applyId: row.id },
+        "Could not check a dreamer apply",
+      );
+    }
+  });
+  return rows.map((row) => checked.get(row.id) ?? row);
+}
+
 function toDreamerApply(row: DreamerApplyRow): DreamerApply {
   return {
     sink: row.sink,
     state: row.state,
     url: row.url,
+    pullRequestState: pullRequestStateOf(row.ref),
     error: row.error,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -1239,6 +1359,12 @@ function toEntry(
     };
   }
   return null;
+}
+
+function requireAdmin(caller: DreamerCaller): void {
+  if (!caller.admin) {
+    throw new ApiError(403, "Only a dreamer admin reads curator trajectories");
+  }
 }
 
 /**

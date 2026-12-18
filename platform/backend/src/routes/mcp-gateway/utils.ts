@@ -2260,6 +2260,8 @@ async function validateMcpClientAccessToken(params: {
     id: string;
     clientId: string | null;
     referenceId: string | null;
+    boundGatewayId: string | null;
+    workloadAgentId: string | null;
     scopes: string[] | null;
   };
   profileId: string;
@@ -2267,6 +2269,27 @@ async function validateMcpClientAccessToken(params: {
   requiredScope: "mcp" | "a2a";
 }): Promise<GatewayAuthOutcome> {
   const { accessToken, profileId, organizationId, requiredScope } = params;
+
+  // SPDX-SnippetBegin
+  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+  // A token issued for one gateway (a Workload Authorization Grant names it
+  // as its resource) is no token at any other, whatever the client allows.
+  if (accessToken.boundGatewayId && accessToken.boundGatewayId !== profileId) {
+    return { result: null, reason: "no_gateway_access" };
+  }
+  // A token issued to an agent a federated credential admitted is valid only
+  // while that agent is still known: forgetting the agent, or deleting or
+  // narrowing its credential or provider, revokes it at once.
+  if (
+    accessToken.workloadAgentId &&
+    !(await OauthClientFederatedCredentialModel.agentExists(
+      accessToken.workloadAgentId,
+    ))
+  ) {
+    return { result: null, reason: "invalid_token" };
+  }
+  // SPDX-SnippetEnd
 
   // Require the mcp scope (parallels the llm:proxy scope check on the LLM path).
   const legacyA2a =
@@ -3674,6 +3697,7 @@ import {
   OAUTH_CLIENT_REFERENCE_PREFIX,
 } from "@archestra/shared/oauth";
 import ManagedOauthClientModel from "@/models/managed-oauth-client";
+import OauthClientFederatedCredentialModel from "@/models/oauth-client-federated-credential";
 
 /**
  * The SDK builds a schema validator for every server, and the gateway builds a

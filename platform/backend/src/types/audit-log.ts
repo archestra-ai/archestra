@@ -108,6 +108,9 @@ export const AuditEventNameSchema = z.enum([
   "identityProvider.created",
   "identityProvider.updated",
   "identityProvider.deleted",
+  "workloadIdentityProvider.created",
+  "workloadIdentityProvider.updated",
+  "workloadIdentityProvider.deleted",
   "internalMcpCatalog.created",
   "internalMcpCatalog.updated",
   "internalMcpCatalog.deleted",
@@ -157,6 +160,8 @@ export const AuditEventNameSchema = z.enum([
   "oauthClientFederatedCredential.created",
   "oauthClientFederatedCredential.updated",
   "oauthClientFederatedCredential.deleted",
+  // An agent the credential admitted was forgotten, revoking its tokens.
+  "oauthClientFederatedCredential.agent_removed",
   "llmProviderApiKey.created",
   "llmProviderApiKey.updated",
   "llmProviderApiKey.deleted",
@@ -199,6 +204,8 @@ export const AuditEventNameSchema = z.enum([
   // refused attempt (outcome says which). Written by the public token
   // endpoint, not a route hook.
   "serviceAccount.token_exchanged",
+  "serviceAccount.delegation_approved",
+  "serviceAccount.delegation_revoked",
   "serviceAccountFederatedCredential.created",
   "serviceAccountFederatedCredential.updated",
   "serviceAccountFederatedCredential.deleted",

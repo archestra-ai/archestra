@@ -262,15 +262,23 @@ function AppliedStatus({ proposal }: { proposal: DreamerProposal }) {
     return <span className="text-destructive">Failed</span>;
   }
   return (
-    <a
-      href={apply.url}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="inline-flex min-w-0 items-center gap-1 underline-offset-4 hover:underline"
-    >
-      <span className="truncate">{pullRequestLabel(apply.url)}</span>
-      <ExternalLink className="size-3.5 shrink-0" />
-    </a>
+    <>
+      <a
+        href={apply.url}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="inline-flex min-w-0 items-center gap-1 underline-offset-4 hover:underline"
+      >
+        <span className="truncate">{pullRequestLabel(apply.url)}</span>
+        <ExternalLink className="size-3.5 shrink-0" />
+      </a>
+      {apply.pullRequestState === "merged" ? (
+        <span className="text-muted-foreground">Merged</span>
+      ) : null}
+      {apply.pullRequestState === "closed" ? (
+        <span className="text-muted-foreground">Closed</span>
+      ) : null}
+    </>
   );
 }
 

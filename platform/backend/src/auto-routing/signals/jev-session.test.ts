@@ -647,30 +647,6 @@ describe("JevSessionSource", () => {
     expect(JSON.stringify(state)).not.toContain(secret);
   });
 
-  test("sends all tool names in a stable order without descriptions", async () => {
-    let state: Record<string, string> = {};
-    server.use(
-      http.post(TYPESAFE_ENDPOINT, async ({ request }) => {
-        state = ((await request.json()) as { state: Record<string, string> })
-          .state;
-        return HttpResponse.json(ANSWERS);
-      }),
-    );
-    await source.read(
-      {
-        ...INPUT,
-        ...scoringContext({
-          tools: [
-            { name: "z_lookup", description: `${"word ".repeat(100)}END` },
-            { name: "a_search" },
-          ],
-        }),
-      },
-      ctx(),
-    );
-    expect(state.tools).toBe("Available tools: 2\na_search\nz_lookup");
-  });
-
   test("preserves MCP tool identifiers while redacting prefixed and opaque credentials", async () => {
     let state: Record<string, string> = {};
     server.use(

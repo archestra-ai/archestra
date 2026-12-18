@@ -41,6 +41,19 @@ export const OAUTH_GRANT_TYPE = {
 export type OAuthGrantType =
   (typeof OAUTH_GRANT_TYPE)[keyof typeof OAUTH_GRANT_TYPE];
 
+/**
+ * Workload Authorization Grant (draft-carleton-workload-authz-grant): a JWT
+ * authorization grant a platform signs for one of its agents.
+ */
+export const WORKLOAD_AUTHORIZATION_GRANT = {
+  /** `typ` header of the grant. */
+  JwtType: "oauth-wag+jwt",
+  /** Its entry in `authorization_grant_profiles_supported`. */
+  GrantProfile: "urn:ietf:params:oauth:grant-profile:wag",
+  /** Its RFC 8693 token type, as a workload identity provider issues it. */
+  TokenType: "urn:ietf:params:oauth:token-type:wag",
+} as const;
+
 export const OAUTH_CLIENT_ASSERTION_TYPE = {
   JwtBearer: "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
 } as const;

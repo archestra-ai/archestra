@@ -163,7 +163,7 @@ jobs:
 
       # The rules each release applies when it attests these statements.
       - name: Validate the VEX document
-        uses: archestra-ai/.github/actions/validate-vex@v1.48.0
+        uses: archestra-ai/.github/actions/validate-vex@v1.50.0
 
   migration-kit-checks:
     name: Migration Kit Checks
@@ -476,7 +476,7 @@ jobs:
       # download against its pinned manifest and picks the right platform
       # (Linux runners and the mac mini).
       - name: Install cargo-deny
-        uses: taiki-e/install-action@v2.90.14
+        uses: taiki-e/install-action@v2.90.19
         with:
           tool: cargo-deny@0.20.2
 
@@ -776,13 +776,16 @@ jobs:
           base-sha: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
           lockfiles: platform/desktop/Cargo.lock
 
-      # The pinned toolchain of platform/rust-toolchain.toml. No Cargo cache:
-      # only default-branch runs may save one, and none builds this workspace.
+      # The pinned toolchain of platform/rust-toolchain.toml, and the Cargo
+      # dependencies that warm-desktop-check-caches.yml saves from main for
+      # each system (same shared key and toolchain order). Runs here only
+      # restore it.
       - name: Install pinned Rust toolchain
         uses: $/.github/actions/setup-rust-build
         with:
           workspaces: platform/desktop
-          cache: "false"
+          shared-key: desktop-checks
+          toolchain-before-cache: "true"
 
       # The pinned toolchain has the minimal profile: no clippy.
       - name: Install clippy
@@ -806,7 +809,12 @@ jobs:
       - name: Rust tests
         run: cargo test --locked
 
+      # On Linux only: the dev commands serve the backend's parity tests and
+      # the clean-image check, which run on Linux, and clippy above compiles
+      # them on every system. A second full suite on macOS and Windows cost
+      # three to four minutes of the queue's longest job.
       - name: Rust tests with the dev commands
+        if: runner.os == 'Linux'
         run: cargo test --locked --features dev-commands
 
   # The archestra program on a Linux computer with no Node and no Python,
@@ -1522,7 +1530,7 @@ jobs:
       # variable (it has actions_variables:write).
       - name: Generate token for the kill switch
         id: generate-token
-        uses: archestra-ai/.github/actions/github-app-token@v1.48.0
+        uses: archestra-ai/.github/actions/github-app-token@v1.50.0
         with:
           app-id: ${{ secrets.ARCHESTRA_RELEASE_FREEZE_CHECKER_GITHUB_APP_ID }}
           private-key: ${{ secrets.ARCHESTRA_RELEASE_FREEZE_CHECKER_GITHUB_APP_PRIVATE_KEY }}

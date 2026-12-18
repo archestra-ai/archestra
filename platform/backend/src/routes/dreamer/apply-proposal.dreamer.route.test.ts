@@ -356,6 +356,57 @@ describe("POST /api/dreamer/proposals/:id/apply", () => {
     expect(github.pullAuthorizations).toEqual(["Bearer ghp_org"]);
   });
 
+  test("a proposal says when its pull request was closed or merged", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      await chooseGithubApp();
+      const id = await propose({
+        target: "AGENTS.md",
+        edits: [{ old: "", new: "- Ask before pushing.\n" }],
+      });
+      expect((await apply(ctx.member, id)).json()).toMatchObject({
+        state: "done",
+        pullRequestState: "open",
+      });
+      const shownLater = async () => {
+        vi.setSystemTime(Date.now() + 60_000);
+        return (await getProposal(ctx.member, id)).apply;
+      };
+      const url = "https://github.com/archestra-ai/archestra/pull/7";
+
+      github.pullState = { state: "closed", merged: false };
+      expect(await shownLater()).toMatchObject({ pullRequestState: "closed" });
+
+      // Reopened, then GitHub does not answer: what was known stays.
+      github.pullState = { state: "open", merged: false };
+      expect(await shownLater()).toMatchObject({ pullRequestState: "open" });
+      github.pullState = null;
+      expect(await shownLater()).toMatchObject({
+        state: "done",
+        url,
+        pullRequestState: "open",
+        error: null,
+      });
+
+      github.pullState = { state: "closed", merged: true };
+      expect(await shownLater()).toMatchObject({
+        state: "done",
+        url,
+        pullRequestState: "merged",
+      });
+      const listed = await ctx.app.inject({
+        method: "GET",
+        url: "/api/dreamer/proposals",
+        headers: ctx.as(ctx.member),
+      });
+      expect(listed.json()).toMatchObject([
+        { id, apply: { pullRequestState: "merged" } },
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test("a failure is kept with its reason and tried again on the next click", async () => {
     const id = await propose({
       target: "AGENTS.md",
@@ -384,6 +435,11 @@ class FakeGithub {
   written: Array<{ path: string; content: string }> = [];
   pulls: Array<{ title: string; body: string; head: string; base: string }> =
     [];
+  /** Where every pull request is now; null when GitHub fails to say. */
+  pullState: { state: string; merged: boolean } | null = {
+    state: "open",
+    merged: false,
+  };
   /** The Authorization header each new pull request came with. */
   pullAuthorizations: string[] = [];
 
@@ -431,6 +487,11 @@ class FakeGithub {
             : [],
         ),
       );
+    }
+    if (/^GET \/pulls\/\d+$/.test(route)) {
+      return this.pullState
+        ? json(this.pullState)
+        : json({ message: "Server Error" }, 500);
     }
     if (route === "POST /git/trees") {
       this.written.push(

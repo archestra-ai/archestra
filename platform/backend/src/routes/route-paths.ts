@@ -50,6 +50,16 @@ export const SPIFFE_ISSUER_PATH = "/api/agent-identity/spiffe";
 export const SPIFFE_DISCOVERY_PATH = `${SPIFFE_ISSUER_PATH}/.well-known/openid-configuration`;
 export const SPIFFE_JWKS_PATH = `${SPIFFE_ISSUER_PATH}/keys`;
 export const SPIFFE_BUNDLE_PATH = `${SPIFFE_ISSUER_PATH}/bundle`;
+/**
+ * Archestra's issuers of agents' Workload Authorization Grants, one per
+ * organization below this path, each with its own public metadata and keys.
+ */
+export const WORKLOAD_GRANT_ISSUER_PATH = "/api/agent-identity/wag";
+/**
+ * RFC 8414 puts an issuer's metadata between the host and the issuer's path,
+ * so this is where a client that knows only the issuer looks first.
+ */
+export const WORKLOAD_GRANT_ISSUER_METADATA_PATH = `/.well-known/oauth-authorization-server${WORKLOAD_GRANT_ISSUER_PATH}`;
 export const WELL_KNOWN_ACME_PREFIX = "/.well-known/acme-challenge/";
 export const MCP_GATEWAY_PREFIX = "/v1/mcp";
 export const PROXY_API_PREFIX = "/v1";

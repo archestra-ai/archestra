@@ -196,7 +196,7 @@ jobs:
       # and release branches may write it).
       - name: Choose build cache registry
         id: build-cache
-        uses: archestra-ai/.github/actions/ci-build-cache@v1.48.1
+        uses: archestra-ai/.github/actions/ci-build-cache@v1.50.0
         with:
           registry: us-docker.pkg.dev/friendly-path-465518-r6/ci-build-cache
           fallback: ${{ env.PLATFORM_IMAGE_REGISTRY }}

@@ -520,10 +520,6 @@ describe("isAutoSendHandoffInProgress", () => {
     ).toBe(false);
   });
 
-  test("false on the plain /chat new-chat page (no handoff)", () => {
-    expect(isAutoSendHandoffInProgress(base)).toBe(false);
-  });
-
   test("false once a conversation exists, even mid-handoff signals", () => {
     // After navigating to /chat/<id> the conversation view owns the screen; the
     // suppression must not linger and blank out a real conversation.

@@ -1341,17 +1341,33 @@ export async function purgeWithdrawnTrajectories(
 ): Promise<number> {
   return purgeTrajectories(executor, {
     where: sql`true`,
-    cites: (element) => sql`(
-      not exists (select 1 from "user" pu where pu.id = ${element} ->> 'userId')
-      or ${dreamerWithdrawnSql({
-        organizationId: sql`x.organization_id`,
-        userId: sql`${element} ->> 'userId'`,
-        pieceKey: sql`${element} ->> 'pieceKey'`,
-        promptHashes: dreamerSnapshotHashesSql(
-          sql`${element} -> 'promptHashes'`,
-        ),
-      })})`,
+    cites: (element) => withdrawnSourceSql(sql`x.organization_id`, element),
   });
+}
+
+/**
+ * Whether the trajectory's `sources` hold a piece a tombstone withdraws or
+ * whose person is gone: such a trajectory is never read, even before the
+ * sweep deletes it.
+ */
+export function trajectoryWithdrawnSql(columns: {
+  organizationId: SQL;
+  sources: SQL;
+}): SQL {
+  return sql`exists (
+    select 1 from jsonb_array_elements(${columns.sources}) as w(e)
+    where ${withdrawnSourceSql(columns.organizationId, sql`w.e`)})`;
+}
+
+function withdrawnSourceSql(organizationId: SQL, element: SQL): SQL {
+  return sql`(
+    not exists (select 1 from "user" pu where pu.id = ${element} ->> 'userId')
+    or ${dreamerWithdrawnSql({
+      organizationId,
+      userId: sql`${element} ->> 'userId'`,
+      pieceKey: sql`${element} ->> 'pieceKey'`,
+      promptHashes: dreamerSnapshotHashesSql(sql`${element} -> 'promptHashes'`),
+    })})`;
 }
 
 /**

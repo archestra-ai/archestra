@@ -24,6 +24,8 @@ Code sandboxes and Agent Runtime now run as plain pods, without Dagger or the Ag
 - **External Dagger engine** (`ARCHESTRA_CODE_RUNTIME_DAGGER_RUNNER_HOST`, `archestra.codeRuntime.dagger.runnerHost`). The chart refuses to render while either is set. Remove them, and shut down your engine after the upgrade.
 - **Agent Sandbox controller.** [Agent Runtime](/docs/agents/runtime) no longer uses it. Runs started on v1.5 end at the upgrade; let them finish first. After the upgrade, uninstall the controller and its CRDs; see [After You Upgrade](#after-you-upgrade).
 
+- **Tools in the maintained Agent images.** The catalog images (Claude Code, Codex, OpenCode and the others) no longer include Rust, PostgreSQL, Playwright with Chromium, shot-scraper, FFmpeg or Nitpicker. That makes them about half the size, so a run's first start on a node waits far less for the image. An Agent that needs one of these tools can install it under its home directory, which persists with the workspace, or run an image [built on the maintained one](/docs/agents/runtime/custom-images#add-a-toolchain).
+
 - **Team member roles.** A team no longer has Admin and Member roles. Who can edit or delete a team is set in its [**Permissions** tab](/docs/admin/access-control#team-roles). The upgrade gives each former team admin **Can edit** on that team, so they keep what they could do. The API endpoint that changed a team member's role and the `update_team_member_role` tool are gone, and the `role` field is gone from team members and Team Sync group links; requests that still send it are accepted and the field is ignored. A Team Sync group linked as Admin now only adds members: give those people access in the team's **Permissions** tab.
 
 ### Renamed

@@ -103,27 +103,19 @@ describe("run_tool", () => {
     expect(mcpClient.executeToolCallForOwner).not.toHaveBeenCalled();
   });
 
-  test("prevents run_tool from invoking itself by full name", async () => {
-    const result = await executeArchestraTool(
-      TOOL_RUN_TOOL_FULL_NAME,
-      { tool_name: TOOL_RUN_TOOL_FULL_NAME },
-      mockContext,
-    );
+  test.each([TOOL_RUN_TOOL_FULL_NAME, "run_tool"])(
+    "prevents run_tool from invoking itself as %s",
+    async (toolName) => {
+      const result = await executeArchestraTool(
+        TOOL_RUN_TOOL_FULL_NAME,
+        { tool_name: toolName },
+        mockContext,
+      );
 
-    expect(result.isError).toBe(true);
-    expect(mcpClient.executeToolCallForOwner).not.toHaveBeenCalled();
-  });
-
-  test("prevents run_tool from invoking itself by short name", async () => {
-    const result = await executeArchestraTool(
-      TOOL_RUN_TOOL_FULL_NAME,
-      { tool_name: "run_tool" },
-      mockContext,
-    );
-
-    expect(result.isError).toBe(true);
-    expect(mcpClient.executeToolCallForOwner).not.toHaveBeenCalled();
-  });
+      expect(result.isError).toBe(true);
+      expect(mcpClient.executeToolCallForOwner).not.toHaveBeenCalled();
+    },
+  );
 
   test("recognizes a decorated remedy control only from the platform catalog", async ({
     makeInternalMcpCatalog,
@@ -155,41 +147,24 @@ describe("run_tool", () => {
     expect(mcpClient.executeToolCallForOwner).not.toHaveBeenCalled();
   });
 
-  test("dispatches built-in tools by short name", async ({
-    seedAndAssignArchestraTools,
-  }) => {
-    await seedAndAssignArchestraTools(testAgent.id);
-    const result = await executeArchestraTool(
-      TOOL_RUN_TOOL_FULL_NAME,
-      { tool_name: "whoami" },
-      mockContext,
-    );
+  test.for(["whoami", TOOL_WHOAMI_FULL_NAME])(
+    "dispatches built-in tools named %s",
+    async (toolName, { seedAndAssignArchestraTools }) => {
+      await seedAndAssignArchestraTools(testAgent.id);
+      const result = await executeArchestraTool(
+        TOOL_RUN_TOOL_FULL_NAME,
+        { tool_name: toolName },
+        mockContext,
+      );
 
-    expect(result.isError).toBe(false);
-    expect(result.structuredContent).toEqual({
-      agentId: testAgent.id,
-      agentName: testAgent.name,
-    });
-    expect(mcpClient.executeToolCallForOwner).not.toHaveBeenCalled();
-  });
-
-  test("dispatches built-in tools by full name", async ({
-    seedAndAssignArchestraTools,
-  }) => {
-    await seedAndAssignArchestraTools(testAgent.id);
-    const result = await executeArchestraTool(
-      TOOL_RUN_TOOL_FULL_NAME,
-      { tool_name: TOOL_WHOAMI_FULL_NAME },
-      mockContext,
-    );
-
-    expect(result.isError).toBe(false);
-    expect(result.structuredContent).toEqual({
-      agentId: testAgent.id,
-      agentName: testAgent.name,
-    });
-    expect(mcpClient.executeToolCallForOwner).not.toHaveBeenCalled();
-  });
+      expect(result.isError).toBe(false);
+      expect(result.structuredContent).toEqual({
+        agentId: testAgent.id,
+        agentName: testAgent.name,
+      });
+      expect(mcpClient.executeToolCallForOwner).not.toHaveBeenCalled();
+    },
+  );
 
   test("returns target built-in tool validation errors", async ({
     seedAndAssignArchestraTools,

@@ -21,6 +21,7 @@ import type {
   OAuthConfig,
   UserConfig,
   UserConfigFieldDefault,
+  WorkloadGrantMcpAuthConfig,
 } from "@/types";
 import environmentsTable from "./environment";
 import mcpPresetEntriesTable from "./mcp-preset-entry";
@@ -122,6 +123,11 @@ const internalMcpCatalogTable = softDeletablePgTable(
     ).$type<EnterpriseManagedCredentialConfig>(),
     // AWS IAM (SigV4) sign-in for remote servers behind an AWS service
     awsIamConfig: jsonb("aws_iam_config").$type<AwsIamMcpAuthConfig>(),
+    // Workload Authorization Grant sign-in for remote servers whose
+    // authorization server trusts this organization's grant issuer
+    workloadGrantConfig: jsonb(
+      "workload_grant_config",
+    ).$type<WorkloadGrantMcpAuthConfig>(),
     /** Catalog item icon: emoji character or base64-encoded image data URL */
     icon: text("icon"),
     organizationId: text("organization_id"),

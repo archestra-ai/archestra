@@ -74,7 +74,7 @@ describe("POST /api/workload-identity/token", () => {
   let serviceAccountId: string;
   let credentialId: string;
 
-  beforeEach(async ({ makeOrganization }) => {
+  beforeEach(async ({ makeOrganization, makeWorkloadIdentityProvider }) => {
     issuerRequests = [];
     discoveredIssuer = ISSUER;
     publicJwk = issuerJwk;
@@ -93,7 +93,9 @@ describe("POST /api/workload-identity/token", () => {
         organizationId,
         serviceAccountId,
         name: "infra main",
-        issuer: ISSUER,
+        provider: await makeWorkloadIdentityProvider(organizationId, {
+          issuer: ISSUER,
+        }),
         audience: AUDIENCE,
         subject: SUBJECT,
         claimConditions: {

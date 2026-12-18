@@ -288,7 +288,7 @@ describe("GET /api/dreamer/insights", () => {
     );
   });
 
-  test("a person's filter keeps the insights with an entry of theirs; shared keeps the team's", async () => {
+  test("mine keeps the caller's own insights, shared the team's, a person's filter those with an entry of theirs", async () => {
     await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
     await ctx.send(ctx.bob, [{ sessionId: "s2" }]);
     const s1 = await ctx.recordId(ctx.alice, "s1");
@@ -311,7 +311,8 @@ describe("GET /api/dreamer/insights", () => {
         .map((item: { id: string }) => item.id)
         .sort();
 
-    expect(await idsFor(ctx.alice, "mine")).toEqual([alone, together].sort());
+    expect(await idsFor(ctx.alice, "mine")).toEqual([alone]);
+    expect(await idsFor(ctx.bob, "mine")).toEqual([]);
     expect(await idsFor(ctx.carol, ctx.bob.id)).toEqual([together]);
     expect(await idsFor(ctx.carol, "mine")).toEqual([]);
     expect(await idsFor(ctx.carol, "shared")).toEqual([together]);

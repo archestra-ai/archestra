@@ -10,10 +10,9 @@ import type {
  * A Sink applies a Dreamer proposal somewhere: a pull request in a repo, and
  * later a person's own files or a coding agent. Dreamer does not know how;
  * it asks each Sink whether it accepts the proposal, and the first that does
- * applies it. A Sink finishes in `apply` (done or failed, with a link) or
- * works in the background (running, with a link); then `check` reads where
- * it is later. The pull request Sink finishes in `apply`, so nothing calls
- * `check` yet.
+ * applies it. A Sink finishes in `apply` (done or failed, with a link).
+ * What it made can change after that, as a pull request is merged; `check`
+ * reads where it is later.
  */
 export interface DreamerSink {
   readonly id: DreamerSinkId;
@@ -25,9 +24,10 @@ export interface DreamerSink {
     userId: string;
     proposal: DreamerSinkProposal;
   }): Promise<DreamerSinkResult>;
-  /** Where a running apply is now, from what `apply` returned in `ref`. */
+  /** Where a done apply is now, from the `url` and `ref` `apply` returned. */
   check?(params: {
     organizationId: string;
+    url: string;
     ref: Record<string, unknown> | null;
   }): Promise<DreamerSinkResult>;
 }

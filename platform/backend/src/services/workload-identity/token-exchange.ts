@@ -129,11 +129,13 @@ export async function exchangeWorkloadIdentityToken(params: {
 
   // Only an issuer this account's trust policies name exactly is ever
   // contacted, so a token cannot steer the server to a URL of its choosing.
-  const credentials =
-    await ServiceAccountFederatedCredentialModel.findForIssuer({
+  const candidates = await ServiceAccountFederatedCredentialModel.findForIssuer(
+    {
       serviceAccountId: account.id,
       issuer: unverified.issuer,
-    });
+    },
+  );
+  const credentials = candidates.map(({ credential }) => credential);
   if (credentials.length === 0) {
     await audit({
       outcome: "denied",
@@ -143,9 +145,11 @@ export async function exchangeWorkloadIdentityToken(params: {
     return refuse(400, "invalid_grant", UNTRUSTED_MESSAGE);
   }
 
+  // An organization has one provider per issuer, so every credential found
+  // names the same one.
   const verified = await verifyIssuerToken({
     token: body.subject_token,
-    issuer: unverified.issuer,
+    provider: candidates[0].provider,
   });
   if (!verified.ok) {
     await audit({

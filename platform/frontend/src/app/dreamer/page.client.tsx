@@ -1,11 +1,12 @@
 "use client";
 
-import { ChevronDown, Loader2, Play, Square } from "lucide-react";
+import { ChevronDown, Loader2, Play, Route, Square } from "lucide-react";
 import {
   CollectionFilters,
   FilterBar,
   FilterSelect,
 } from "@/components/filter-bar";
+import Link from "@/components/link";
 import { PageLayout } from "@/components/page-layout";
 import { QueryLoadError } from "@/components/query-load-error";
 import { Button } from "@/components/ui/button";
@@ -29,6 +30,7 @@ import {
   parseOwnerFilter,
   runLabel,
   runStatusLabel,
+  trajectoriesHref,
 } from "./_parts/dreamer.utils";
 import { InsightsTab } from "./_parts/insights-tab";
 import { ProposalsTab } from "./_parts/proposals-tab";
@@ -62,6 +64,8 @@ export default function DreamerPage() {
     owner !== OWNER_ALL ||
     (tab === "proposals" ? pickedRunId !== undefined : runId !== latestRunId);
   const clearFilters = () => setFilters({ owner: null, run: null });
+  // With Up for review picked there is no run: the latest one is offered.
+  const trajectoryRunId = admin ? (runId ?? latestRunId) : undefined;
   // A person to pick is offered only to a dreamer admin; a record is never
   // the team's, so the records tab has no Team.
   const ownerItems = [
@@ -98,7 +102,7 @@ export default function DreamerPage() {
 
   return (
     <PageLayout
-      title="Dreamer"
+      title="Nocturne"
       description="Rules, skills and setup changes found in the sessions people sent."
       tabs={TABS.map(({ id, label }) => ({
         label,
@@ -159,7 +163,19 @@ export default function DreamerPage() {
     >
       {runTab && (
         <CollectionFilters>
-          <FilterBar leading>
+          <FilterBar
+            leading
+            actions={
+              trajectoryRunId && (
+                <Button asChild size="sm" variant="ghost">
+                  <Link href={trajectoriesHref(trajectoryRunId)}>
+                    <Route className="size-4" />
+                    <span>Trajectories</span>
+                  </Link>
+                </Button>
+              )
+            }
+          >
             <FilterSelect
               value={runId ?? runFilterDefault ?? ""}
               inactiveValue={runFilterDefault ?? ""}

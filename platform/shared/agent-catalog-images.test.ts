@@ -3,6 +3,7 @@ import {
   AGENT_CATALOG_IMAGE_REGISTRY,
   followAgentCatalogImage,
   getAgentCatalogImages,
+  maintainedImageTagConflict,
   pinReleaseImage,
   resolveAgentCatalogId,
   workspaceFollowsImage,
@@ -259,5 +260,33 @@ describe("workspaceFollowsImage", () => {
         catalogImages,
       }),
     ).toBe(false);
+  });
+});
+
+describe("maintainedImageTagConflict", () => {
+  const catalogImages = getAgentCatalogImages({
+    registry: AGENT_CATALOG_IMAGE_REGISTRY,
+    tag: "1.6.0-rc.3",
+  });
+
+  test("explains that a hand-typed tag of a maintained image runs as this release", () => {
+    expect(
+      maintainedImageTagConflict({
+        image: `${AGENT_CATALOG_IMAGE_REGISTRY}/agent-opencode:1.6.0-rc.1`,
+        catalogImages,
+      }),
+    ).toBe(
+      `Every tag of ${AGENT_CATALOG_IMAGE_REGISTRY}/agent-opencode runs as this deployment's release, ${AGENT_CATALOG_IMAGE_REGISTRY}/agent-opencode:1.6.0-rc.3. To run a different build, pin it by digest: ${AGENT_CATALOG_IMAGE_REGISTRY}/agent-opencode@sha256:<digest>.`,
+    );
+  });
+
+  test("has nothing to say about images that launch as saved", () => {
+    for (const image of [
+      catalogImages.opencode,
+      `${catalogImages.opencode}@sha256:${"a".repeat(64)}`,
+      `${AGENT_CATALOG_IMAGE_REGISTRY}/agent-opencode@sha256:${"b".repeat(64)}`,
+      "registry.example.test/my-agent:1.0.0",
+    ])
+      expect(maintainedImageTagConflict({ image, catalogImages })).toBeNull();
   });
 });

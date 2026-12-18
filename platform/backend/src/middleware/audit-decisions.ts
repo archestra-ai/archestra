@@ -51,6 +51,7 @@ import TeamModel from "@/models/team";
 import UserLimitUsageResetModel from "@/models/user-limit-usage-reset";
 import UserTokenModel from "@/models/user-token";
 import VirtualApiKeyModel from "@/models/virtual-api-key";
+import WorkloadIdentityProviderModel from "@/models/workload-identity-provider";
 
 /**
  * The structural contract every audited table's model must satisfy.
@@ -1175,9 +1176,23 @@ export const AUDIT_DECISIONS = {
     audited: true,
     model: ServiceAccountFederatedCredentialModel,
   },
+  serviceAccountDelegationsTable: {
+    audited: false,
+    reason:
+      "Child of a service account: proposing, approving and revoking are audited on the account",
+  },
   oauthClientFederatedCredentialsTable: {
     audited: true,
     model: OauthClientFederatedCredentialModel,
+  },
+  workloadIdentityProvidersTable: {
+    audited: true,
+    model: WorkloadIdentityProviderModel,
+  },
+  oauthClientWorkloadAgentsTable: {
+    audited: false,
+    reason:
+      "written by the token endpoint as agents exchange grants; each exchange and each removal is audited on the federated credential",
   },
   serviceAccountTokensTable: {
     audited: false,

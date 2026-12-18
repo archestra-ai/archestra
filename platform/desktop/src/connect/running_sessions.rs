@@ -112,10 +112,28 @@ impl Watch {
             .as_ref()
             .is_some_and(|document| document.get(&[ENV.to_owned()]).is_some());
         let blank = Value::String(String::new());
+        // Only a variable that is still gone when the file is written: a
+        // value that the person or another run wrote since the run stays,
+        // and is not removed after the wait either.
+        let mut blanked: Vec<&'static str> = Vec::new();
         let written = edit(&file, |current| {
-            let mut document = current.unwrap_or_else(Document::empty);
+            blanked.clear();
+            // A file that was there after the run and is gone now was
+            // deleted since: it stays deleted. Only a file that the run
+            // removed is made again, for the moment of the wait.
+            let mut document = match current {
+                Some(document) => document,
+                None if file_was_there => return Ok(Change::Keep),
+                None => Document::empty(),
+            };
             for key in &gone {
-                document = document.set(&at(key), &blank).map_err(not_json)?;
+                if document.get(&at(key)).is_none() {
+                    document = document.set(&at(key), &blank).map_err(not_json)?;
+                    blanked.push(*key);
+                }
+            }
+            if blanked.is_empty() {
+                return Ok(Change::Keep);
             }
             Ok(Change::Write(Box::new(document)))
         });
@@ -127,6 +145,9 @@ impl Watch {
             );
             return Vec::new();
         }
+        if blanked.is_empty() {
+            return blanked;
+        }
         std::thread::sleep(wait);
         // Only what is still the empty text: a value that the person or
         // another run wrote meanwhile stays. A file that cannot be read now
@@ -136,7 +157,7 @@ impl Watch {
                 return Ok(Change::Keep);
             };
             let mut changed = false;
-            for key in &gone {
+            for key in &blanked {
                 if document.get(&at(key)) == Some(&blank) {
                     document = document.remove(&at(key)).map_err(not_json)?;
                     changed = true;
@@ -166,7 +187,7 @@ impl Watch {
                 "an empty variable stays in Claude Code's settings"
             );
         }
-        gone
+        blanked
     }
 }
 

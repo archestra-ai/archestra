@@ -49,8 +49,16 @@ class ReleasePleaseConfigTests(unittest.TestCase):
     def test_the_release_pull_request_releases_the_tag_the_build_publishes(self):
         self.assertEqual(f"{self.package['component']}-v", version.TAG_PREFIX)
         self.assertTrue(self.package["include-component-in-tag"] and self.package["include-v-in-tag"])
-        # The Release Gate reads the project and the version from this title.
-        self.assertEqual(self.package["pull-request-title-pattern"], "chore(${component}): release ${version}")
+        # The scope is written out: release-please puts a space before
+        # ${component} ("release${component}"), which would make the title
+        # "chore( archestra-desktop): ...". build-desktop.yml finds the merged
+        # release pull request by this title.
+        self.assertEqual(self.package["pull-request-title-pattern"],
+                         f"chore({self.package['component']}): release ${{version}}")
+        workflow = (ROOT / ".github/workflows/build-desktop.yml").read_text()
+        self.assertIn('"chore(archestra-desktop): release ${VERSION}"', workflow.replace('\\"', '"'))
+        # Below 1.0 a feature raises the patch and a breaking change the minor.
+        self.assertTrue(self.package["bump-minor-pre-major"] and self.package["bump-patch-for-minor-pre-major"])
         # build-desktop.yml creates the tag and the release, not release-please.
         self.assertTrue(self.package["skip-github-release"])
         self.assertEqual(self.package["release-type"], "rust")

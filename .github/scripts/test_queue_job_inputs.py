@@ -58,13 +58,19 @@ class ClassificationTests(unittest.TestCase):
                          {"backend", "frontend", "platform_rust", "desktop"})
         self.assertEqual(runs("ai-labs/runner/src/main.rs"), {"ai_labs"})
         self.assertEqual(runs(".agents/skills/archestra-dev-bench-analysis/bin/render-triage.mjs"), {"ai_labs"})
-        # Not read by the backend or frontend suites, but not on their skip
-        # lists either: an unknown path for them still runs them.
-        self.assertEqual(runs("platform/desktop/src/main.rs"), {"backend", "frontend", "desktop"})
+        # The backend's connect-setup tests build and run the program and
+        # read its fixtures; the frontend never reads platform/desktop.
+        self.assertEqual(runs("platform/desktop/src/main.rs"), {"backend", "desktop"})
         # The program builds against dreamer-core, so core-only changes run its checks.
         self.assertIn("desktop", runs("platform/archestra-rs/dreamer-core/src/lib.rs"))
         # The release lock changes the platform image, not the program's build.
-        self.assertEqual(runs("platform/desktop/release.lock.json"), {"backend", "frontend"})
+        self.assertEqual(runs("platform/desktop/release.lock.json"), {"backend"})
+        # The desktop release PR: its manifest is read by release-please only;
+        # its Cargo.toml runs the desktop checks.
+        self.assertEqual(runs(".github/release-please/desktop/.release-please-manifest.json"), set())
+        self.assertEqual(runs(".github/release-please/desktop/.release-please-manifest.json",
+                              "platform/desktop/CHANGELOG.md", "platform/desktop/Cargo.toml",
+                              "platform/desktop/Cargo.lock"), {"backend", "desktop"})
 
     def test_shared_ci_plumbing_runs_every_family(self):
         for path in (".github/workflows/on-pull-requests.yml", ".github/actions/setup-env/action.yml",

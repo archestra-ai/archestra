@@ -1289,6 +1289,7 @@ const AUTH_METHOD_LABEL: Record<McpCatalogFormValues["authMethod"], string> = {
   enterprise_managed: "Identity provider exchange",
   idp_jwt: "Identity provider JWT",
   aws_iam: "AWS IAM (SigV4)",
+  workload_grant: "Workload Authorization Grant",
 };
 
 function _OverviewField({

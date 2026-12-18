@@ -216,7 +216,8 @@ const DreamerTrajectoryModel = {
           .orderBy(asc(turns.id));
         const tokens = (field: "inputTokens" | "outputTokens") =>
           rows.reduce(
-            (sum, { output }) => sum + (output.usage?.[field] ?? 0),
+            (sum, { output }) =>
+              sum + ("usage" in output ? output.usage[field] : 0),
             0,
           );
         return {

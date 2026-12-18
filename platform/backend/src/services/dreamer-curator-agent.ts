@@ -8,7 +8,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type * as Wire from "@archestra/dreamer-rs/wire";
-import type { DreamerCuratorTurnInput } from "@archestra/shared/dreamer";
+import type {
+  DreamerCuratorFailedTurn,
+  DreamerCuratorTurnInput,
+} from "@archestra/shared/dreamer";
 import {
   type JSONSchema7,
   jsonSchema,
@@ -23,7 +26,6 @@ import { holdsLoneSurrogate } from "@/utils/lone-surrogates";
 import {
   type AskedTurn,
   ChatTurnRequestSchema,
-  type CompactionFailure,
   type CuratorHostTools,
   CuratorOutputSchema,
   type CuratorTurnRecord,
@@ -332,16 +334,11 @@ export async function startCuratorRelay(params: {
     const asked = askedOf(request);
     // A failed summary is kept, so an agent started again goes on uncompacted
     // from the same turn; the scope goes on either way.
-    const compactionFailed = async (reason: CompactionFailure) => {
+    const compactionFailed = async (failed: DreamerCuratorFailedTurn) => {
       // A call cut short by the run ending is not the model's failure.
       if (params.abortSignal.aborted) return errorReply("the run has ended");
       try {
-        await params.turns?.record(
-          ordinal,
-          hash,
-          { kind: "failed", reason },
-          asked,
-        );
+        await params.turns?.record(ordinal, hash, failed, asked);
       } catch (error) {
         fail({ kind: "store_failed", cause: error });
         return errorReply("the turn was not kept");
@@ -371,18 +368,32 @@ export async function startCuratorRelay(params: {
         return errorReply(error.message);
       }
       if (error instanceof TruncatedTurn) {
-        if (compaction) return compactionFailed("truncated");
+        if (compaction) {
+          return compactionFailed({
+            kind: "failed",
+            reason: "truncated",
+            usage: error.usage,
+          });
+        }
         fail({ kind: "truncated" });
         return errorReply("the model's answer was cut short");
       }
-      if (compaction) return compactionFailed("model_failed");
+      if (compaction) {
+        return compactionFailed({ kind: "failed", reason: "model_failed" });
+      }
       fail({ kind: "model_failed", cause: error });
       return errorReply("the model call failed");
     }
     // The run keeps every turn, and no store takes a NUL or half a
     // surrogate pair: such an answer ends this scope, not the run.
     if (holdsUnstorable(turn)) {
-      if (compaction) return compactionFailed("unstorable");
+      if (compaction) {
+        return compactionFailed({
+          kind: "failed",
+          reason: "unstorable",
+          usage: turn.usage,
+        });
+      }
       fail({
         kind: "protocol",
         detail: "the model's turn holds a NUL or a lone surrogate",
@@ -651,7 +662,8 @@ async function serveConnection(
 
 /** An answer that hit the output limit: its tool calls are never run. */
 class TruncatedTurn extends Error {
-  constructor() {
+  /** What the provider billed for the cut answer. */
+  constructor(readonly usage: CuratorTurnRecord["usage"]) {
     super("the model's answer was cut short");
   }
 }
@@ -676,7 +688,7 @@ async function relayChatTurn(
     abortSignal,
     cache: request.cache,
   });
-  if (turn.finishReason === "length") throw new TruncatedTurn();
+  if (turn.finishReason === "length") throw new TruncatedTurn(turn.usage);
   const toolCalls = turn.toolCalls.map(({ toolCallId, toolName, input }) => {
     if (typeof input !== "object" || input === null || Array.isArray(input)) {
       throw new ProtocolError(`the model called ${toolName} without an object`);

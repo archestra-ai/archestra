@@ -2,6 +2,7 @@ import type * as Wire from "@archestra/dreamer-rs/wire";
 import {
   DreamerChangeKindSchema,
   type DreamerCuratorCompactionFailure,
+  type DreamerCuratorFailedTurn,
   DreamerCuratorSkippedSchema,
   type DreamerCuratorTurnInput,
   type DreamerCuratorTurnPurpose,
@@ -144,7 +145,12 @@ export interface CuratorTurnRecord {
  */
 export type StoredTurn =
   | { kind: "answered"; turn: CuratorTurnRecord }
-  | { kind: "failed"; reason: CompactionFailure };
+  | DreamerCuratorFailedTurn;
+
+/** A kept turn as an agent started again gets it: a failed summary fails again. */
+export type ReplayedTurn =
+  | { kind: "answered"; turn: CuratorTurnRecord }
+  | { kind: "failed" };
 
 export type CompactionFailure = DreamerCuratorCompactionFailure;
 
@@ -157,7 +163,7 @@ export type CompactionFailure = DreamerCuratorCompactionFailure;
  * different conversation at an ordinal is not answered from the store.
  */
 export interface CuratorTurnStore {
-  replay(ordinal: number, request: string): StoredTurn | undefined;
+  replay(ordinal: number, request: string): ReplayedTurn | undefined;
   /** Resolves once the turn is kept; the agent gets it only then. */
   record(
     ordinal: number,

@@ -12,6 +12,7 @@ import type {
   CuratorHostTools,
   CuratorTurnStore,
   HostToolCall,
+  ReplayedTurn,
   StoredTurn,
 } from "../../../dreamer-curator-ipc";
 import { dreamerCore } from "../../core";
@@ -72,12 +73,12 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
     this.trajectoryId = params.trajectoryId;
   }
 
-  replay(ordinal: number, request: string): StoredTurn | undefined {
+  replay(ordinal: number, request: string): ReplayedTurn | undefined {
     const { scope } = this.params;
     const kept = scope.turns[ordinal];
     if (kept?.hash === request) {
       return "failed" in kept
-        ? { kind: "failed", reason: kept.failed }
+        ? { kind: "failed" }
         : { kind: "answered", turn: kept.turn };
     }
     if (kept) {
@@ -117,10 +118,7 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
     );
   }
 
-  /**
-   * Append the kept turn to the scope's trajectory. Its billed usage, when
-   * it failed, is the run's per-attempt accounting, not the turn's.
-   */
+  /** Append the kept turn to the scope's trajectory. */
   private async log(
     ordinal: number,
     stored: StoredTurn,
@@ -135,7 +133,7 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
         output:
           stored.kind === "answered"
             ? { kind: "answered", ...replyOf(stored.turn) }
-            : { kind: "failed", reason: stored.reason },
+            : stored,
       }),
     );
   }

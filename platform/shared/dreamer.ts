@@ -595,6 +595,22 @@ const DreamerCuratorUsageSchema = z.object({
   outputTokens: z.number(),
 });
 
+/**
+ * A summary turn that failed. One the provider answered was billed, and keeps
+ * what it billed, so a trajectory's tokens add up to the run's.
+ */
+export const DreamerCuratorFailedTurnSchema = z.discriminatedUnion("reason", [
+  z.object({ kind: z.literal("failed"), reason: z.literal("model_failed") }),
+  z.object({
+    kind: z.literal("failed"),
+    reason: DreamerCuratorCompactionFailureSchema.exclude(["model_failed"]),
+    usage: DreamerCuratorUsageSchema,
+  }),
+]);
+export type DreamerCuratorFailedTurn = z.infer<
+  typeof DreamerCuratorFailedTurnSchema
+>;
+
 /** A turn's answer as a trajectory keeps it: the reasoning stays with the provider's turn, not here. */
 export const DreamerCuratorTurnOutputSchema = z.discriminatedUnion("kind", [
   z.object({
@@ -609,15 +625,7 @@ export const DreamerCuratorTurnOutputSchema = z.discriminatedUnion("kind", [
     ),
     usage: DreamerCuratorUsageSchema,
   }),
-  z.object({
-    kind: z.literal("failed"),
-    reason: DreamerCuratorCompactionFailureSchema,
-    /**
-     * What the provider billed for the call, where a turn kept it. Absent
-     * when the run accounted for it alone, per provider attempt.
-     */
-    usage: DreamerCuratorUsageSchema.nullable().optional(),
-  }),
+  DreamerCuratorFailedTurnSchema,
 ]);
 export type DreamerCuratorTurnOutput = z.infer<
   typeof DreamerCuratorTurnOutputSchema

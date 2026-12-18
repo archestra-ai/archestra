@@ -20,6 +20,7 @@ import { dreamerPromptHash } from "@/models/dreamer-evidence";
 import DreamerLabelModel from "@/models/dreamer-label";
 import DreamerRunModel from "@/models/dreamer-run";
 import DreamerSettingsModel from "@/models/dreamer-settings";
+import DreamerTrajectoryModel from "@/models/dreamer-trajectory";
 import { dreamerTransaction } from "@/models/dreamer-write";
 import TaskModel from "@/models/task";
 import {
@@ -1452,6 +1453,90 @@ describe("handleDreamerRun", () => {
     const proposals = await db.select().from(schema.dreamerProposalsTable);
     expect(proposals).toHaveLength(1);
     expect(proposals[0]).toMatchObject({ target: "AGENTS.md", sessionsN: 3 });
+  });
+
+  test("a summary cut at its output limit counts in the scope's trajectory as the run counted it", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const world = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    await threeSessions(world);
+    let brief: AgentBrief | undefined;
+    let agentTurns = 0;
+    server.use(
+      http.post(`${BASE_URL}/chat/completions`, async ({ request }) => {
+        const body = (await request.json()) as ProviderRequest & {
+          tools?: unknown[];
+        };
+        if (body.model === GROUPER_MODEL) return completion(GROUPED);
+        if (!body.tools?.length) {
+          const cut = (await completion("<summary>Proposed").json()) as {
+            choices: Array<{ finish_reason: string }>;
+          };
+          cut.choices[0].finish_reason = "length";
+          return HttpResponse.json(cut);
+        }
+        const turn = agentTurn(body);
+        brief ??= turn.brief;
+        agentTurns += 1;
+        switch (agentTurns) {
+          case 1:
+            return toolCalls(0, [resolve(brief)]);
+          case 2: {
+            // Past the compaction threshold: the agent summarizes next.
+            const answer = (await toolCalls(1, [
+              ruleProposal(brief),
+            ]).json()) as Record<string, unknown>;
+            return HttpResponse.json({
+              ...answer,
+              usage: {
+                prompt_tokens: 300_000,
+                completion_tokens: 5,
+                total_tokens: 300_005,
+              },
+            });
+          }
+          default:
+            return toolCalls(2, [FINISH]);
+        }
+      }),
+    );
+
+    const id = await world.run();
+
+    const row = await runRow(id);
+    expect(row).toMatchObject({ status: "done" });
+    const [trajectory] = await DreamerTrajectoryModel.findForRun({
+      organizationId: world.organization.id,
+      runId: id,
+    });
+    const kept = await DreamerTrajectoryModel.findById({
+      organizationId: world.organization.id,
+      id: trajectory.id,
+    });
+    // The cut summaries are kept failed, the scope going on uncompacted.
+    expect(
+      kept?.turns
+        .filter(({ purpose }) => purpose === "compaction")
+        .map(({ output }) => output),
+    ).toContainEqual(
+      expect.objectContaining({ kind: "failed", reason: "truncated" }),
+    );
+    expect({
+      input: trajectory.inputTokens,
+      output: trajectory.outputTokens,
+    }).toEqual(row.stageTokens?.curator);
+    expect(kept).toMatchObject({
+      inputTokens: trajectory.inputTokens,
+      outputTokens: trajectory.outputTokens,
+    });
   });
 
   test("a run whose piece is retracted while it curates starts again without it, and ends done", async ({

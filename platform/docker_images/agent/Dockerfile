@@ -4,20 +4,6 @@ FROM dhi.io/uv:0.13.9@sha256:923818bf3ed45deb3030c1fa0b2a46b354c812560185c51a94c
 # The uv release Hermes locks its environment with.
 FROM dhi.io/uv:0.12.3@sha256:6eb8ea7c3ff90b389a4d1e3c41ee66d8daa204fc6609df65b0ef21e3ba29dd57 AS uv-hermes
 
-# One Rust toolchain both builds the review engine and ships in the runtime, so
-# projects with native code (Archestra's addons included) compile in place.
-FROM rust:1.97.1-bookworm@sha256:0e2bcaef56d041a486784e54104a81aebe0da44bd03019bd70bc0401e42e4a97 AS rust
-
-# Build the review engine once for each native architecture. Skills supply the
-# review procedure and configuration; the runtime needs only this executable.
-FROM rust AS nitpicker-build
-RUN apt-get update -qq \
- && apt-get install -y --no-install-recommends pkg-config libssl-dev \
- && rm -rf /var/lib/apt/lists/* \
- && cargo install --git https://github.com/arsenyinfo/nitpicker.git \
-      --rev bdd883e16d2b9ef7d2dce2a9f9a502f9d265a1b6 \
-      nitpicker --locked --features otel
-
 # Upstream gh 2.103.2 and 2.103.3 embed x/net 0.60.0 (CVE-2026-78661).
 # Rebuild the existing CLI release with the fixed module until upstream ships it.
 # Docker's hardened Go image has no curl or gzip: BuildKit fetches and checks the
@@ -50,7 +36,17 @@ ARG TARGETARCH
 ARG OS_PACKAGES_REFRESHED=2026-12-17
 # DHI's apt mirror can serve a stale archive after its signed index changes.
 # Request fresh packages while retaining apt's index and archive verification.
+# Every catalog image is pulled onto a node before its first run, so bytes
+# nobody reads in a pod cost start-up time. Packages installed below leave out
+# manuals, translations and documentation; copyright notices stay.
 RUN printf '%s\n' 'Acquire::http::No-Cache "true";' > /etc/apt/apt.conf.d/99dhi-no-cache \
+ && printf '%s\n' \
+      'path-exclude=/usr/share/man/*' \
+      'path-exclude=/usr/share/locale/*' \
+      'path-include=/usr/share/locale/locale.alias' \
+      'path-exclude=/usr/share/doc/*' \
+      'path-include=/usr/share/doc/*/copyright' \
+      > /etc/dpkg/dpkg.cfg.d/90-agent-image-excludes \
  && mkdir -p /usr/local/bin && ln -s /usr/bin/node /usr/local/bin/node
 
 # Require fixed apt, OpenSSL and Cyrus SASL packages and refresh cached apt layers.
@@ -61,8 +57,6 @@ RUN printf '%s\n' 'Acquire::http::No-Cache "true";' > /etc/apt/apt.conf.d/99dhi-
 # CVE-2026-84786, CVE-2026-107493 and CVE-2026-107496 are fixed in Debian's
 # 3.5.10-1~deb13u1 (trixie-security). Upgrade every binary of the openssl
 # source package to it, and let the version checks below enforce the floor.
-# FFmpeg resolves to Debian's 7:7.1.6-0+deb13u1 (trixie-security), newer than
-# DHI's 7.1.5 builds; the floor below keeps a cached layer from holding 7.1.5.
 # git pulls in liberror-perl, which the base ships as +dhi1: upgrade it to
 # DHI's +dhi2 for CVE-2026-119252.
 # The base also ships perl +dhi5 (CVE-2026-151128, CVE-2026-151129) and krb5
@@ -70,7 +64,7 @@ RUN printf '%s\n' 'Acquire::http::No-Cache "true";' > /etc/apt/apt.conf.d/99dhi-
 # those source packages, whichever ones the base carries.
 RUN apt-get update -qq \
  && apt-get install -y --no-upgrade --no-install-recommends \
-      apt libapt-pkg7.0 build-essential ca-certificates curl ffmpeg fonts-dejavu-core git jq less \
+      apt libapt-pkg7.0 build-essential ca-certificates curl git jq less \
       libsasl2-2 libsasl2-modules-db \
       openssh-client pkg-config procps python3 python3-venv ripgrep tmux ncurses-term gzip hostname bsdutils \
  && apt-get install -y --no-install-recommends \
@@ -87,12 +81,6 @@ RUN apt-get update -qq \
       dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge '2.1.28+dfsg1-9' || exit 1; \
     done \
  && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' liberror-perl)" ge '0.17030-1+deb13u0+dhi2' \
- && dpkg-query -W -f='${source:Package} ${Version}\n' | awk '$1 == "ffmpeg" { print $2 }' | sort -u > /tmp/ffmpeg-versions \
- && test -s /tmp/ffmpeg-versions \
- && while read -r version; do \
-      dpkg --compare-versions "$version" ge '7:7.1.6-0+deb13u1' || exit 1; \
-    done < /tmp/ffmpeg-versions \
- && rm /tmp/ffmpeg-versions \
  && dpkg-query -W -f='${source:Package} ${Version}\n' | awk '$1 == "perl" || $1 == "krb5"' | sort -u > /tmp/base-versions \
  && grep -q '^perl ' /tmp/base-versions && grep -q '^krb5 ' /tmp/base-versions \
  && while read -r source version; do \
@@ -108,31 +96,11 @@ RUN apt-get update -qq \
       [ "$(dpkg-query -W -f='${Version}' "$package" 2>/dev/null)" = "$version" ] || rm -f "$record"; \
     done
 
-# A local PostgreSQL with pgvector for projects that need a database. Debian's
-# own postgresql-common enables the PGDG repository: Debian's pgvector
-# predates HNSW indexes. No cluster ships; the agent runs initdb under HOME,
-# and the shared socket directory lets local clients connect without flags.
-# The DHI mirror has served postgresql-common archives that do not match its
-# signed index, and its PostgreSQL builds collide with Debian's helpers. Resolve
-# every PostgreSQL package from the signed Debian and PGDG repositories.
-RUN printf '%s\n' \
-      'Package: postgresql* libpq*' \
-      'Pin: origin "dhi.io"' \
-      'Pin-Priority: -1' > /etc/apt/preferences.d/postgresql-common \
- && apt-get update -qq \
- && apt-get install -y --no-install-recommends postgresql-common \
- && /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y \
- && sed -i 's/^#*\s*create_main_cluster.*/create_main_cluster = false/' /etc/postgresql-common/createcluster.conf \
- && apt-get install -y --no-install-recommends postgresql-18 postgresql-18-pgvector \
- && chmod 1777 /var/run/postgresql \
- && rm -rf /var/lib/apt/lists/*
-
-# The toolchain stays read-only; downloaded crates and `cargo install` go to
-# the persistent HOME, as do `uv tool` and `pip --user` commands.
-COPY --from=rust /usr/local/rustup /usr/local/rustup
-COPY --from=rust /usr/local/cargo /usr/local/cargo
-ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/home/node/.cargo
-ENV PATH=/home/node/.local/bin:/home/node/.cargo/bin:/usr/local/cargo/bin:/usr/lib/postgresql/18/bin:$PATH
+# The image keeps to what every coding agent uses. Browsers, media tools,
+# databases and other language toolchains are left to images built on it, or to
+# the agent: `uv tool`, `pip --user` and a rustup or `cargo install` in HOME all
+# persist with the workspace.
+ENV PATH=/home/node/.local/bin:/home/node/.cargo/bin:$PATH
 
 # Keep the real CLI at /usr/bin/gh: /usr/local/bin/gh is the managed credential
 # reader, including when Git invokes its credential helper. Debian's old CLI
@@ -140,7 +108,6 @@ ENV PATH=/home/node/.local/bin:/home/node/.cargo/bin:/usr/local/cargo/bin:/usr/l
 COPY --from=gh-build /out/gh /usr/bin/gh
 
 COPY --from=uv /uv /uvx /usr/local/bin/
-COPY --from=nitpicker-build /usr/local/cargo/bin/nitpicker /usr/local/bin/nitpicker
 
 # Keep the venv bootstrap wheel and system pip on fixed, checksum-verified
 # versions. Debian 13 no longer seeds setuptools into newly created venvs.
@@ -163,25 +130,6 @@ RUN find /usr/share/python-wheels -maxdepth 1 -name 'setuptools-*.whl' -delete \
  && /tmp/agent-python-check/bin/python -m pip install --no-index --find-links=/usr/share/python-wheels setuptools==84.0.0 \
  && /tmp/agent-python-check/bin/python -c "import setuptools; assert setuptools.__version__ == '84.0.0'" \
  && rm -rf /tmp/agent-python-check
-
-# Tool environments and browsers stay outside HOME so a workspace mount cannot
-# hide them. Skills are loaded at run time; no workflow or credentials ship here.
-ENV PLAYWRIGHT_BROWSERS_PATH=/opt/playwright
-COPY docker_images/agent/requirements.lock /opt/agent-tools-requirements.lock
-# The Playwright wheel bundles its own Node build for its driver, and that
-# build falls behind Node's security releases (1.64.0 ships 24.21.0). The
-# driver runs on the image's Node instead, which follows the base image.
-RUN uv venv --python /usr/bin/python3 /opt/agent-tools \
- && uv pip sync --python /opt/agent-tools/bin/python --require-hashes /opt/agent-tools-requirements.lock \
- && playwright_node="$(/opt/agent-tools/bin/python -c 'import pathlib, playwright; print(pathlib.Path(playwright.__file__).parent / "driver" / "node")')" \
- && test -f "$playwright_node" \
- && rm "$playwright_node" \
- && ln -s /usr/local/bin/node "$playwright_node" \
- && ln -s /opt/agent-tools/bin/shot-scraper /usr/local/bin/shot-scraper \
- && ln -s /opt/agent-tools/bin/playwright /usr/local/bin/playwright \
- && playwright install --with-deps chromium \
- && chmod -R a+rX /opt/agent-tools /opt/playwright \
- && rm -rf /var/lib/apt/lists/* /root/.cache
 
 ENV PNPM_HOME=/usr/local/share/pnpm
 ENV PATH=$PNPM_HOME/bin:$PNPM_HOME:$PATH
@@ -298,6 +246,7 @@ FROM agent-base AS agent-codex
 USER root
 RUN pnpm add --global @openai/codex@0.174.0 \
  && codex --version \
+ && rm -rf /home/node/.cache/pnpm \
  && chown -R 1000:1000 /home/node
 USER 1000:1000
 RUN --network=none \
@@ -315,6 +264,7 @@ RUN pnpm add --global opencode-ai@1.19.6 \
  && OPENCODE_PACKAGE_DIR="$(pnpm list --global --json opencode-ai | jq -r '.[0].dependencies["opencode-ai"].path')" \
  && node "${OPENCODE_PACKAGE_DIR}/postinstall.mjs" \
  && opencode --version \
+ && rm -rf /home/node/.cache/pnpm \
  && chown -R 1000:1000 /home/node
 ENV OPENCODE_DISABLE_AUTOUPDATE=1
 ENV OPENCODE_DISABLE_PROJECT_CONFIG=1

@@ -70,6 +70,16 @@ export const DreamerApplyStateSchema = z.enum([
 ]);
 export type DreamerApplyState = z.infer<typeof DreamerApplyStateSchema>;
 
+/** Where the pull request of a done apply is on its host. */
+export const DreamerPullRequestStateSchema = z.enum([
+  "open",
+  "merged",
+  "closed",
+]);
+export type DreamerPullRequestState = z.infer<
+  typeof DreamerPullRequestStateSchema
+>;
+
 /**
  * What an insight is about: a problem (a trigger, the failure, the fix that
  * worked) or a chore (a recurring task, how it is done, what could be
@@ -467,6 +477,8 @@ export const DreamerApplySchema = z.object({
   state: DreamerApplyStateSchema,
   /** What the Sink made, such as the pull request; null until there is one. */
   url: z.string().nullable(),
+  /** Where its pull request was when last checked; null when it has none. */
+  pullRequestState: DreamerPullRequestStateSchema.nullable(),
   /** Why it failed, or why the last undo of a done apply failed. */
   error: z.string().nullable(),
   createdAt: z.date(),

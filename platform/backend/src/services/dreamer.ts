@@ -25,6 +25,7 @@ import type {
   DreamerOwnerFilter,
   DreamerViewer,
 } from "@/models/dreamer-visibility";
+import { canonicalRepoOf } from "@/services/dreamer-canonical-repo";
 import { acceptsOnDevice } from "@/services/dreamer-device-change";
 import { dreamerPullRequestSink } from "@/services/dreamer-pull-request-sink";
 import {
@@ -1207,7 +1208,9 @@ function toEntry(
     sessionId: record.sessionId,
     title: record.title,
     day: record.day,
-    repo: record.repo,
+    // One repo under any spelling of its remote (ssh vs https), so the
+    // sources of an item list it once.
+    repo: canonicalRepoOf(record.repo) ?? record.repo,
     userId: record.userId,
     userName: nameFor(viewer, record.userId, record.userName),
   };

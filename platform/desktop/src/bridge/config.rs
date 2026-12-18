@@ -1152,8 +1152,12 @@ mcp:
         });
         config.save(&path).expect("save");
         let text = fs::read_to_string(&path).expect("text");
-        assert!(!text.contains("archestra_dev_secret"), "{text}");
-        assert!(!text.contains("api_key"), "{text}");
+        // The messages name no key: a test log is no place for one.
+        assert!(
+            !text.contains("archestra_dev_secret"),
+            "the key is in the file"
+        );
+        assert!(!text.contains("api_key"), "the file has a key field");
         let account = device_key_account("https://store.example.com");
         assert_eq!(
             crate::grant::secrets::read(&account)

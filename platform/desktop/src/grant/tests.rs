@@ -480,17 +480,21 @@ fn a_system_store_keeps_every_token_and_the_file_none() {
         "cli_at_grant_1"
     );
     let text = grant_text(home.path(), origin);
-    for secret in ["cli_rt", "cli_at_grant_1", held.token.as_str()] {
-        assert!(!text.contains(secret), "{secret} in {text}");
+    // The messages name no token: a test log is no place for one.
+    for (index, secret) in ["cli_rt", "cli_at_grant_1", held.token.as_str()]
+        .into_iter()
+        .enumerate()
+    {
+        assert!(!text.contains(secret), "token {index} is in the grant file");
     }
     assert!(
         !text.contains("refreshToken") && !text.contains("tokens"),
-        "{text}"
+        "the grant file has a token field"
     );
     let kept = secrets::read(&tokens_account(origin)).unwrap().unwrap();
     assert!(
         kept.contains("cli_at_grant_1") && kept.contains(&held.token),
-        "{kept}"
+        "the store does not have both tokens"
     );
     // The tray icon reads who is signed in from the file alone.
     assert_eq!(

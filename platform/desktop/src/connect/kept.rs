@@ -130,8 +130,15 @@ mod tests {
         secrets::memory::use_system_store_in_this_thread();
         move_to_store(&env);
         let text = text();
-        assert!(!text.contains("archestra_cst_older"), "{text}");
-        assert!(!text.contains("archestra_cst_waiting"), "{text}");
+        // The messages name no token: a test log is no place for one.
+        assert!(
+            !text.contains("archestra_cst_older"),
+            "the receipt keeps its token"
+        );
+        assert!(
+            !text.contains("archestra_cst_waiting"),
+            "the revoke keeps its token"
+        );
         let kept = receipt::load(home.path(), "claude-code")
             .expect("load")
             .expect("receipt")

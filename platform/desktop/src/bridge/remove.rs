@@ -27,8 +27,8 @@ pub enum DeviceRemoval {
 }
 
 /// Asks Archestra to remove the device of this computer, then deletes the
-/// folder of the MCP bridge: the config file with the device key, and the log
-/// files. Archestra is asked first, because the device key is in that folder.
+/// folder of the MCP bridge: the config file, and the log files. Archestra is
+/// asked first, while the config file still names the device and its key.
 /// A failure of that call does not stop the uninstall: the user can remove
 /// the device on the Device tab.
 pub async fn forget_device(home: &Path) -> io::Result<DeviceRemoval> {
@@ -42,7 +42,8 @@ pub async fn forget_device(home: &Path) -> io::Result<DeviceRemoval> {
 }
 
 /// Asks Archestra to remove the device whose key is in the config file
-/// `config_path`. The file stays: the caller deletes it.
+/// `config_path`, and takes the key out of the credential store of the
+/// system. The file stays: the caller deletes it.
 pub async fn unlink(config_path: &Path) -> DeviceRemoval {
     let config = match Config::load_with_key(config_path) {
         Ok(Some(config)) => config,
@@ -71,8 +72,10 @@ pub async fn unlink(config_path: &Path) -> DeviceRemoval {
         Err(error) if error.is_auth() => DeviceRemoval::Removed,
         Err(error) => failed(error.to_string()),
     };
-    // A key that Archestra no longer knows leaves the credential store.
-    if matches!(removal, DeviceRemoval::Removed) {
+    // The caller deletes the config file next, whatever Archestra answered:
+    // the key it named leaves the credential store with it, so that no key
+    // stays there with no file that names it.
+    if !config.control_plane.grant {
         let account = super::config::device_key_account(&config.control_plane.base_url);
         if let Err(error) = crate::grant::secrets::delete(&account) {
             tracing::warn!(%error, "the device key stays in the credential store of the system");

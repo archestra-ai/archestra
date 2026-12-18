@@ -252,32 +252,72 @@ impl ControlPlane {
         format!("{}/v1/tunnels/{}{suffix}", self.base_url, self.tunnel_id)
     }
 
+    /// A request with the bearer and the client headers, as [`Self::send`]
+    /// sends it.
+    #[cfg(test)]
     async fn request(
         &self,
         method: reqwest::Method,
         url: String,
     ) -> Result<reqwest::RequestBuilder, ControlPlaneError> {
+        Ok(self.request_with(method, url, &self.bearer().await?))
+    }
+
+    /// Sends the request that `build` makes of one with the bearer and the
+    /// client headers. A device of the grant whose `connect` token Archestra
+    /// refuses (it ended early, another run renewed it, the clocks differ)
+    /// sends it once more with a new token. A grant that Archestra ended
+    /// gives none, and the refusal stands: the device signs in again.
+    async fn send(
+        &self,
+        method: reqwest::Method,
+        url: String,
+        build: impl Fn(reqwest::RequestBuilder) -> reqwest::RequestBuilder,
+    ) -> Result<reqwest::Response, ControlPlaneError> {
+        let token = self.bearer().await?;
+        let response = build(self.request_with(method.clone(), url.clone(), &token))
+            .send()
+            .await?;
+        if response.status() != reqwest::StatusCode::UNAUTHORIZED {
+            return Ok(response);
+        }
+        let (Auth::Grant(remote), Some(home)) = (&self.auth, std::env::home_dir()) else {
+            return Ok(response);
+        };
+        match crate::grant::connect_token_after_refusal(&home, remote, &token).await {
+            Ok(fresh) if fresh != token => {
+                Ok(build(self.request_with(method, url, &fresh)).send().await?)
+            }
+            _ => Ok(response),
+        }
+    }
+
+    fn request_with(
+        &self,
+        method: reqwest::Method,
+        url: String,
+        token: &str,
+    ) -> reqwest::RequestBuilder {
         let request = self
             .http
             .request(method, url)
-            .bearer_auth(self.bearer().await?)
+            .bearer_auth(token)
             .header(CLIENT_NAME_HEADER, CLIENT_NAME)
             .header(CLIENT_VERSION_HEADER, CLIENT_VERSION)
             .header(CLIENT_TARGET_HEADER, crate::program::target());
-        Ok(match crate::program::own_sha256() {
+        match crate::program::own_sha256() {
             Some(sha256) => request.header(CLIENT_SHA256_HEADER, sha256),
             None => request,
-        })
+        }
     }
 
     /// The desktop MCP servers that the user of this device installed, with
     /// their config.
     pub(crate) async fn tunnel_metadata(&self) -> Result<TunnelMetadata, ControlPlaneError> {
         let response = self
-            .request(reqwest::Method::GET, self.tunnel_url(""))
-            .await?
-            .timeout(REQUEST_TIMEOUT)
-            .send()
+            .send(reqwest::Method::GET, self.tunnel_url(""), |request| {
+                request.timeout(REQUEST_TIMEOUT)
+            })
             .await?;
         decode_json(response).await
     }
@@ -286,10 +326,9 @@ impl ControlPlane {
     /// and the Device tab does not show the device any more.
     pub(crate) async fn remove_device(&self) -> Result<(), ControlPlaneError> {
         let status = self
-            .request(reqwest::Method::DELETE, self.tunnel_url(""))
-            .await?
-            .timeout(REMOVE_DEVICE_TIMEOUT)
-            .send()
+            .send(reqwest::Method::DELETE, self.tunnel_url(""), |request| {
+                request.timeout(REMOVE_DEVICE_TIMEOUT)
+            })
             .await?
             .status();
         if status.is_success() {
@@ -312,12 +351,13 @@ impl ControlPlane {
             "/poll?limit={POLL_LIMIT}&timeout_ms={}",
             wait.as_millis()
         ));
+        let server_info = server_info_header(ready_channels);
         let response = self
-            .request(reqwest::Method::GET, url)
-            .await?
-            .header(SERVER_INFO_HEADER, server_info_header(ready_channels))
-            .timeout(wait + guard)
-            .send()
+            .send(reqwest::Method::GET, url, |request| {
+                request
+                    .header(SERVER_INFO_HEADER, server_info.clone())
+                    .timeout(wait + guard)
+            })
             .await?;
         let received_at = Instant::now();
 
@@ -369,13 +409,18 @@ impl ControlPlane {
     }
 
     async fn try_post_response(&self, response: &TunnelResponse) -> Result<(), ControlPlaneError> {
+        let body = serde_json::to_vec(response)?;
         let status = self
-            .request(reqwest::Method::POST, self.tunnel_url("/response"))
-            .await?
-            .header(reqwest::header::CONTENT_TYPE, "application/json")
-            .body(serde_json::to_vec(response)?)
-            .timeout(REQUEST_TIMEOUT)
-            .send()
+            .send(
+                reqwest::Method::POST,
+                self.tunnel_url("/response"),
+                |request| {
+                    request
+                        .header(reqwest::header::CONTENT_TYPE, "application/json")
+                        .body(body.clone())
+                        .timeout(REQUEST_TIMEOUT)
+                },
+            )
             .await?
             .status();
         if status.is_success() {

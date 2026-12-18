@@ -233,8 +233,7 @@ pub async fn prepare(options: &StartOptions) -> Result<Prepared, BridgeError> {
         .is_some()
         && sign_in::grant_device(&config.control_plane.base_url).await
         && let Some(control_plane) =
-            sign_in::with_grant(&home, &http, &config.control_plane.base_url).await
-        && control_plane.grant
+            sign_in::with_grant_as(&home, &http, &config.control_plane.base_url, true).await
     {
         info!("the device signs in with the sign-in of archestra, and has no key any more");
         let old = config::device_key_account(&config.control_plane.base_url);

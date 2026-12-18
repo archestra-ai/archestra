@@ -175,11 +175,18 @@ impl Api {
     }
 
     /// The bearer of a call: the device key, or, for a device of the CLI
-    /// grant, a `connect` token of the sign-in of `archestra login`.
-    async fn key(&self) -> Option<String> {
-        match super::device::auth(&self.home, &self.base_url)? {
-            super::device::DeviceAuth::Key(key) => Some(key),
-            super::device::DeviceAuth::Grant => self.grant().ok()?.connect_token().await.ok(),
+    /// grant, a `connect` token of the sign-in of `archestra login`. `None`:
+    /// this computer has no credential that works here (no device, a key gone
+    /// from the credential store, a sign-in that ended). A token that did not
+    /// come for another reason (no answer, a store that did not answer) is a
+    /// network error: the call can be tried again.
+    async fn key(&self) -> Result<Option<String>, ApiError> {
+        match super::device::auth(&self.home, &self.base_url) {
+            None => Ok(None),
+            Some(super::device::DeviceAuth::Key(key)) => Ok(Some(key)),
+            Some(super::device::DeviceAuth::Grant) => {
+                self.grant_token(self.grant()?.connect_token().await)
+            }
         }
     }
 
@@ -187,16 +194,40 @@ impl Api {
     /// again (a sign-in of the MCP bridge since can have changed it), or a
     /// new `connect` token of the grant. A grant that Archestra ended gives
     /// none: the caller signs in again.
-    async fn key_after_refusal(&self, refused: &str) -> Option<String> {
-        match super::device::auth(&self.home, &self.base_url)? {
-            super::device::DeviceAuth::Key(key) => (key != refused).then_some(key),
-            super::device::DeviceAuth::Grant => {
-                let remote = self.grant().ok()?;
-                crate::grant::connect_token_after_refusal(&self.home, &remote, refused)
-                    .await
-                    .ok()
-                    .filter(|fresh| fresh != refused)
+    async fn key_after_refusal(&self, refused: &str) -> Result<Option<String>, ApiError> {
+        let fresh = match super::device::auth(&self.home, &self.base_url) {
+            None => None,
+            Some(super::device::DeviceAuth::Key(key)) => Some(key),
+            Some(super::device::DeviceAuth::Grant) => {
+                let remote = self.grant()?;
+                let renewed =
+                    crate::grant::connect_token_after_refusal(&self.home, &remote, refused).await;
+                self.grant_token(renewed.map_err(|error| match error {
+                    crate::grant::GrantError::SignedOut(base_url) => {
+                        crate::connect::remote::RemoteError::SignedOut { base_url }
+                    }
+                    crate::grant::GrantError::Remote(error) => error,
+                    other => crate::connect::remote::RemoteError::Grant(other.to_string()),
+                }))?
             }
+        };
+        Ok(fresh.filter(|fresh| fresh != refused))
+    }
+
+    /// A token of the grant, as [`Api::key`] takes it: a sign-in that ended
+    /// is no credential, and anything else that kept the token from coming is
+    /// a network error.
+    fn grant_token(
+        &self,
+        token: Result<String, crate::connect::remote::RemoteError>,
+    ) -> Result<Option<String>, ApiError> {
+        match token {
+            Ok(token) => Ok(Some(token)),
+            Err(crate::connect::remote::RemoteError::SignedOut { .. }) => Ok(None),
+            Err(error) => Err(ApiError::Network {
+                base_url: self.base_url.clone(),
+                reason: error.to_string(),
+            }),
         }
     }
 
@@ -436,15 +467,17 @@ impl Api {
         &self,
         request: impl Fn(&reqwest::Client, &str) -> reqwest::RequestBuilder,
     ) -> Result<bytes::Bytes, ApiError> {
-        let Some(mut key) = self.key().await else {
-            return Err(ApiError::NotSignedIn(self.base_url.clone()));
+        // The config names a device, and no credential works for it: as a
+        // refusal, so the caller signs in again.
+        let Some(mut key) = self.key().await? else {
+            return Err(ApiError::Refused(self.base_url.clone()));
         };
         let mut read_again = false;
         loop {
             match self.send(request(&self.http, &key)).await {
                 Err(ApiError::Status { status: 401, .. }) if !read_again => {
                     read_again = true;
-                    match self.key_after_refusal(&key).await {
+                    match self.key_after_refusal(&key).await? {
                         Some(fresh) => key = fresh,
                         None => return Err(ApiError::Refused(self.base_url.clone())),
                     }

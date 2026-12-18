@@ -132,6 +132,20 @@ pub(crate) async fn with_grant(
     base_url: &str,
 ) -> Option<ControlPlaneConfig> {
     crate::grant::signed_in(home, &crate::connect::remote::origin_of(base_url))?;
+    let without_key = grant_device(base_url).await;
+    with_grant_as(home, http, base_url, without_key).await
+}
+
+/// [`with_grant`], with or without a key as the caller found the deployment
+/// offers ([`grant_device`]): the registration replaces the device, so what
+/// it gives is the device from then on.
+pub(crate) async fn with_grant_as(
+    home: &std::path::Path,
+    http: &reqwest::Client,
+    base_url: &str,
+    without_key: bool,
+) -> Option<ControlPlaneConfig> {
+    crate::grant::signed_in(home, &crate::connect::remote::origin_of(base_url))?;
     let remote = crate::connect::remote::Remote::new(base_url)
         .ok()?
         .with_home(home);
@@ -139,7 +153,6 @@ pub(crate) async fn with_grant(
         .await
         .inspect_err(|error| warn!(%error, "the sign-in gave no token for this device"))
         .ok()?;
-    let without_key = grant_device(base_url).await;
     let device = control_plane::register_with_grant(
         http,
         base_url,

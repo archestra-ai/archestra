@@ -1092,9 +1092,19 @@ const TRY_AGAIN: &str = "Try again";
 const WRAP_AT: usize = 56;
 
 /// Why the last connect of the host of `context` failed, until the next
-/// run of a host. Not while a run connects or disconnects it.
+/// run of a host. Not while a run connects or disconnects it, and not once
+/// it is connected all the same (by a command in a terminal): connected, and
+/// this computer is not signed out of it.
 fn host_failure<'s>(context: &ContextLine, state: &'s State) -> Option<&'s str> {
     if host_run(context, state).is_some() {
+        return None;
+    }
+    if context.connected
+        && !matches!(
+            state.account,
+            Account::SignedOut | Account::LoggingIn { .. }
+        )
+    {
         return None;
     }
     state
@@ -2352,6 +2362,16 @@ mod tests {
         assert_eq!(
             host_state(&acme(), &failed),
             (Sign::ConnectFailed, CONNECT_FAILED)
+        );
+        // Connected all the same, by a command in a terminal: the failure is
+        // old news.
+        let connected_since = State {
+            account: Account::SignedIn("ada@example.com".to_owned()),
+            ..failed.clone()
+        };
+        assert_eq!(
+            host_state(&acme(), &connected_since),
+            (Sign::On, "Connected")
         );
         // A run of the host takes it away: the line says what the run does.
         let again = State {

@@ -1,5 +1,5 @@
 {
-  "id": "88e5b842-d360-43ad-b3a5-af6c3732fa0b",
+  "id": "ab4f7a01-4b29-4410-8437-53f4d608b353",
   "prevId": "41efbaec-32a4-4b2a-97dd-31433d9fc138",
   "version": "7",
   "dialect": "postgresql",
@@ -12438,7 +12438,7 @@
           "name": "kind",
           "type": "text",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "description": {
           "name": "description",
@@ -12453,12 +12453,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": "'[]'::jsonb"
-        },
-        "no_change": {
-          "name": "no_change",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
         },
         "created_run_id": {
           "name": "created_run_id",
@@ -12620,7 +12614,7 @@
           "name": "pieces",
           "type": "jsonb",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "created_at": {
           "name": "created_at",
@@ -12691,6 +12685,325 @@
             "id"
           ],
           "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.dreamer_lesson_entries": {
+      "name": "dreamer_lesson_entries",
+      "schema": "",
+      "columns": {
+        "lesson_id": {
+          "name": "lesson_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "record_id": {
+          "name": "record_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "entry_id": {
+          "name": "entry_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "dreamer_lesson_entries_record_id_idx": {
+          "name": "dreamer_lesson_entries_record_id_idx",
+          "columns": [
+            {
+              "expression": "record_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "dreamer_lesson_entries_lesson_id_dreamer_lessons_id_fk": {
+          "name": "dreamer_lesson_entries_lesson_id_dreamer_lessons_id_fk",
+          "tableFrom": "dreamer_lesson_entries",
+          "tableTo": "dreamer_lessons",
+          "columnsFrom": [
+            "lesson_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "dreamer_lesson_entries_record_id_dreamer_records_id_fk": {
+          "name": "dreamer_lesson_entries_record_id_dreamer_records_id_fk",
+          "tableFrom": "dreamer_lesson_entries",
+          "tableTo": "dreamer_records",
+          "columnsFrom": [
+            "record_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "dreamer_lesson_entries_lesson_id_record_id_entry_id_pk": {
+          "name": "dreamer_lesson_entries_lesson_id_record_id_entry_id_pk",
+          "columns": [
+            "lesson_id",
+            "record_id",
+            "entry_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.dreamer_lesson_insights": {
+      "name": "dreamer_lesson_insights",
+      "schema": "",
+      "columns": {
+        "lesson_id": {
+          "name": "lesson_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "insight_id": {
+          "name": "insight_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "dreamer_lesson_insights_insight_id_idx": {
+          "name": "dreamer_lesson_insights_insight_id_idx",
+          "columns": [
+            {
+              "expression": "insight_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "dreamer_lesson_insights_lesson_id_dreamer_lessons_id_fk": {
+          "name": "dreamer_lesson_insights_lesson_id_dreamer_lessons_id_fk",
+          "tableFrom": "dreamer_lesson_insights",
+          "tableTo": "dreamer_lessons",
+          "columnsFrom": [
+            "lesson_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "dreamer_lesson_insights_insight_id_dreamer_insights_id_fk": {
+          "name": "dreamer_lesson_insights_insight_id_dreamer_insights_id_fk",
+          "tableFrom": "dreamer_lesson_insights",
+          "tableTo": "dreamer_insights",
+          "columnsFrom": [
+            "insight_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "dreamer_lesson_insights_lesson_id_insight_id_pk": {
+          "name": "dreamer_lesson_insights_lesson_id_insight_id_pk",
+          "columns": [
+            "lesson_id",
+            "insight_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.dreamer_lessons": {
+      "name": "dreamer_lessons",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "organization_id": {
+          "name": "organization_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "run_id": {
+          "name": "run_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "text": {
+          "name": "text",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "change_kind": {
+          "name": "change_kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "skill": {
+          "name": "skill",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "scope": {
+          "name": "scope",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "why_none": {
+          "name": "why_none",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "why_none_category": {
+          "name": "why_none_category",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "dreamer_lessons_org_run_idx": {
+          "name": "dreamer_lessons_org_run_idx",
+          "columns": [
+            {
+              "expression": "organization_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "run_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "dreamer_lessons_run_id_idx": {
+          "name": "dreamer_lessons_run_id_idx",
+          "columns": [
+            {
+              "expression": "run_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "dreamer_lessons_organization_id_organization_id_fk": {
+          "name": "dreamer_lessons_organization_id_organization_id_fk",
+          "tableFrom": "dreamer_lessons",
+          "tableTo": "organization",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "dreamer_lessons_run_id_dreamer_runs_id_fk": {
+          "name": "dreamer_lessons_run_id_dreamer_runs_id_fk",
+          "tableFrom": "dreamer_lessons",
+          "tableTo": "dreamer_runs",
+          "columnsFrom": [
+            "run_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
           "onUpdate": "no action"
         }
       },
@@ -12838,8 +13151,8 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.dreamer_proposal_insights": {
-      "name": "dreamer_proposal_insights",
+    "public.dreamer_proposal_lessons": {
+      "name": "dreamer_proposal_lessons",
       "schema": "",
       "columns": {
         "proposal_id": {
@@ -12848,8 +13161,8 @@
           "primaryKey": false,
           "notNull": true
         },
-        "insight_id": {
-          "name": "insight_id",
+        "lesson_id": {
+          "name": "lesson_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
@@ -12863,11 +13176,11 @@
         }
       },
       "indexes": {
-        "dreamer_proposal_insights_insight_id_idx": {
-          "name": "dreamer_proposal_insights_insight_id_idx",
+        "dreamer_proposal_lessons_lesson_id_idx": {
+          "name": "dreamer_proposal_lessons_lesson_id_idx",
           "columns": [
             {
-              "expression": "insight_id",
+              "expression": "lesson_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -12880,9 +13193,9 @@
         }
       },
       "foreignKeys": {
-        "dreamer_proposal_insights_proposal_id_dreamer_proposals_id_fk": {
-          "name": "dreamer_proposal_insights_proposal_id_dreamer_proposals_id_fk",
-          "tableFrom": "dreamer_proposal_insights",
+        "dreamer_proposal_lessons_proposal_id_dreamer_proposals_id_fk": {
+          "name": "dreamer_proposal_lessons_proposal_id_dreamer_proposals_id_fk",
+          "tableFrom": "dreamer_proposal_lessons",
           "tableTo": "dreamer_proposals",
           "columnsFrom": [
             "proposal_id"
@@ -12893,12 +13206,12 @@
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
-        "dreamer_proposal_insights_insight_id_dreamer_insights_id_fk": {
-          "name": "dreamer_proposal_insights_insight_id_dreamer_insights_id_fk",
-          "tableFrom": "dreamer_proposal_insights",
-          "tableTo": "dreamer_insights",
+        "dreamer_proposal_lessons_lesson_id_dreamer_lessons_id_fk": {
+          "name": "dreamer_proposal_lessons_lesson_id_dreamer_lessons_id_fk",
+          "tableFrom": "dreamer_proposal_lessons",
+          "tableTo": "dreamer_lessons",
           "columnsFrom": [
-            "insight_id"
+            "lesson_id"
           ],
           "columnsTo": [
             "id"
@@ -12908,11 +13221,11 @@
         }
       },
       "compositePrimaryKeys": {
-        "dreamer_proposal_insights_proposal_id_insight_id_pk": {
-          "name": "dreamer_proposal_insights_proposal_id_insight_id_pk",
+        "dreamer_proposal_lessons_proposal_id_lesson_id_pk": {
+          "name": "dreamer_proposal_lessons_proposal_id_lesson_id_pk",
           "columns": [
             "proposal_id",
-            "insight_id"
+            "lesson_id"
           ]
         }
       },
@@ -12990,7 +13303,7 @@
           "name": "citations",
           "type": "jsonb",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "fingerprint": {
           "name": "fingerprint",
@@ -13174,19 +13487,19 @@
           "name": "friction",
           "type": "integer",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "entry_id_floor": {
           "name": "entry_id_floor",
           "type": "jsonb",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "prompt_hashes": {
           "name": "prompt_hashes",
           "type": "text[]",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "created_at": {
           "name": "created_at",
@@ -13680,6 +13993,107 @@
             "id"
           ],
           "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.dreamer_setups": {
+      "name": "dreamer_setups",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "organization_id": {
+          "name": "organization_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "setup": {
+          "name": "setup",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "dreamer_setups_org_user_uidx": {
+          "name": "dreamer_setups_org_user_uidx",
+          "columns": [
+            {
+              "expression": "organization_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "dreamer_setups_organization_id_organization_id_fk": {
+          "name": "dreamer_setups_organization_id_organization_id_fk",
+          "tableFrom": "dreamer_setups",
+          "tableTo": "organization",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "dreamer_setups_user_id_user_id_fk": {
+          "name": "dreamer_setups_user_id_user_id_fk",
+          "tableFrom": "dreamer_setups",
+          "tableTo": "user",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
           "onUpdate": "no action"
         }
       },
@@ -33152,6 +33566,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "created_by_service_account_id": {
+          "name": "created_by_service_account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp",
@@ -33230,6 +33650,19 @@
           "tableTo": "user",
           "columnsFrom": [
             "created_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "service_account_delegations_created_by_service_account_id_service_accounts_id_fk": {
+          "name": "service_account_delegations_created_by_service_account_id_service_accounts_id_fk",
+          "tableFrom": "service_account_delegations",
+          "tableTo": "service_accounts",
+          "columnsFrom": [
+            "created_by_service_account_id"
           ],
           "columnsTo": [
             "id"

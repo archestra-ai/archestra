@@ -67,6 +67,41 @@ describe("service account delegation", () => {
     };
   }
 
+  test("a service account can propose it, as Terraform does", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeAgent,
+    makeServiceAccount,
+  }) => {
+    const org = await makeOrganization();
+    const person = await makeUser();
+    await makeMember(person.id, org.id);
+    const agent = await makeAgent({ organizationId: org.id, access: "org" });
+    const proposer = await makeServiceAccount(org.id);
+    const account = await makeServiceAccount(org.id);
+
+    await setOnBehalfOf({
+      caller: {
+        userId: `service-account:${proposer.id}`,
+        organizationId: org.id,
+      },
+      serviceAccountId: account.id,
+      input: { userId: person.id, agentIds: [agent.id] },
+    });
+
+    const [row] = await db
+      .select()
+      .from(schema.serviceAccountDelegationsTable)
+      .where(
+        eq(schema.serviceAccountDelegationsTable.serviceAccountId, account.id),
+      );
+    expect(row).toMatchObject({
+      createdBy: null,
+      createdByServiceAccountId: proposer.id,
+    });
+  });
+
   test("does nothing until the person approves it", async ({
     makeOrganization,
     makeUser,

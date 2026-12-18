@@ -166,7 +166,7 @@ export function DevicesTable({
           if (!next) setRevokeDialogOpen(false);
         }}
         title={`Revoke ${deviceToRevoke?.name ?? "device"}?`}
-        description={`Signs this device out of ${appName} and disconnects its agents and MCP servers. You can sign in again anytime.`}
+        description={`Signs out and disconnects this device from ${appName}. You can reconnect anytime.`}
         headerClassName="border-b-0 pb-2 text-left [&_[data-slot=dialog-title]]:pr-8 [&_[data-slot=dialog-title]]:leading-snug"
         isPending={revoke.isPending}
         confirmLabel="Revoke"

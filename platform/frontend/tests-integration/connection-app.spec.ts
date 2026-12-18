@@ -497,7 +497,7 @@ test("the signed-in page starts with the reader's devices, and one Revoke ends a
   await row.getByRole("button", { name: "Revoke work-laptop" }).click();
   const dialog = page.getByRole("dialog", { name: "Revoke work-laptop?" });
   await expect(dialog).toContainText(
-    "Signs this device out of Archestra and disconnects its agents and MCP servers. You can sign in again anytime.",
+    "Signs out and disconnects this device from Archestra. You can reconnect anytime.",
   );
   await testInfo.attach("revoke-dialog", {
     body: await dialog.screenshot(),

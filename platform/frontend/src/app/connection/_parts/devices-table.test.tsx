@@ -105,7 +105,7 @@ describe("DevicesTable", () => {
     );
     const dialog = screen.getByRole("dialog", { name: "Revoke work-laptop?" });
     expect(dialog).toHaveTextContent(
-      "Signs this device out of Example Platform and disconnects its agents and MCP servers. You can sign in again anytime.",
+      "Signs out and disconnects this device from Example Platform. You can reconnect anytime.",
     );
     expect(revoke).not.toHaveBeenCalled();
 

@@ -767,6 +767,13 @@ fn lines(state: &State) -> Vec<Entry> {
         if sessions.is_some() || !state.proposals.is_empty() {
             entries.push(Entry::Separator);
         }
+    } else if let Some(current) = current
+        && matches!(state.bridge, Bridge::Busy | Bridge::Starting { .. })
+    {
+        // A start of the MCP bridge may wait for the person for minutes:
+        // its line and its Cancel show before the host connects as well.
+        entries.extend(local_mcp_entries(&state.bridge, current, state.signs));
+        entries.push(Entry::Separator);
     }
     // The program updates itself: no line asks for it. While the update
     // that the tray icon started runs, a line with no action says why the
@@ -2936,6 +2943,35 @@ mod tests {
                 ..disconnected.clone()
             };
             assert_eq!(overview(&state).bridge.expect("the bridge").state, line);
+        }
+        // Its MCP bridge has no line in the menu, but while a run moves it:
+        // a start that waits for the person can be cancelled.
+        for (bridge, lines) in [
+            (Bridge::NotLinked, Vec::new()),
+            (Bridge::Stopped, Vec::new()),
+            (Bridge::Running { servers: None }, Vec::new()),
+            (Bridge::Busy, vec!["Local MCPs · Working"]),
+            (
+                Bridge::Starting { linked: true },
+                vec![
+                    "Local MCPs · Starting",
+                    "Cancel -> Cancel { app: \"(bridge)\" }",
+                ],
+            ),
+        ] {
+            let state = State {
+                bridge,
+                ..disconnected.clone()
+            };
+            let menu = top(&state);
+            let shown: Vec<&str> = menu
+                .iter()
+                .map(String::as_str)
+                .filter(|line| line.starts_with("Local MCPs") || line.contains("(bridge)"))
+                .collect();
+            assert_eq!(shown, lines, "{:?}", state.bridge);
+            // Still the menu of a host that is not connected: no clients.
+            assert!(!menu.iter().any(|line| line.contains("codex")), "{menu:?}");
         }
     }
 

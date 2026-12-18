@@ -2929,7 +2929,7 @@ mod tests {
                 "Stopped · starts when you connect",
             ),
             (Bridge::Busy, "Working"),
-            (Bridge::Starting { linked: true }, "Working"),
+            (Bridge::Starting { linked: true }, "Starting"),
         ] {
             let state = State {
                 bridge,

@@ -23,11 +23,11 @@ A federated job leaves nothing to rotate or leak: each token it gets expires aft
 
 ## Add a Federated Credential
 
-A federated credential says which tokens to trust: their issuer, audience, subject, and any other claims you require.
+A federated credential says which tokens to trust: the [workload identity provider](#workload-identity-providers) that issues them, their audience and subject, and any other claims you require.
 
 1. Go to **Settings → Service Accounts** and open the account.
 2. Open the **Federated Credentials** tab and click **Add credential**.
-3. Pick the **Identity provider**. It fills in the **Issuer URL**.
+3. Pick the **Workload identity provider**. Pick one your organization already trusts, or a well-known issuer under **Add a provider**: it fills in the **Issuer URL**, and saving the credential adds the provider. A well-known issuer's provider takes its usual name, such as **GitHub Actions**; any other is named after its issuer URL, and you can rename it under **Workload Identity**.
 4. Keep **Audience** as your Archestra URL, unless your issuer requires another value. The job must request its token with this audience.
 5. Enter the **Subject**, exactly as the token's `sub` claim carries it.
 6. Optional: under **Claim conditions**, click **Add condition** for each other claim that must match, such as `repository` or `ref`.
@@ -46,6 +46,25 @@ Every value matches exactly. There are no wildcards: to trust two branches or tw
 | Agent Substrate | Your installation's public actor JWT issuer | `actor/support/triage` |
 
 A GitHub Actions job that names an `environment:` gets the environment subject, so require the environment instead of the branch when you deploy through one.
+
+## Workload Identity Providers
+
+A workload identity provider is a token issuer your organization trusts: a CI system, a cluster, or an agent platform. Each federated credential names one, so its issuer and signing keys are set in one place however many service accounts and OAuth clients trust it.
+
+Go to **Settings → Identity Providers → Workload Identity** to see them. Each lists the service accounts and OAuth clients that trust it. You need [`identityProvider`](/docs/reference/permissions#identityProvider:read) access, as for single sign-on.
+
+To add one ahead of its credentials, click **Add provider**, set **Issuer URL** to the tokens' `iss` claim exactly, and pick where the **Signing keys** come from:
+
+- **Issuer metadata:** read from the issuer's OpenID Connect or OAuth metadata. The issuer must be a public https URL.
+- **JWK Set URL:** read from a URL you give.
+- **Pasted JWK Set:** public keys you paste, for an issuer Archestra cannot reach. Update them when the issuer rotates its keys.
+
+What to know:
+
+- Changing a provider's issuer or keys revokes the tokens of every credential that trusts it, and forgets the agents they admitted.
+- A provider is deleted only once no credential trusts it.
+- An organization holds up to 100 providers, one per issuer.
+- Upgrading adds a provider for each issuer your existing federated credentials name, named the same way, with keys read from the issuer's metadata as before.
 
 ## Declare Accounts in the Helm Chart
 
@@ -171,6 +190,45 @@ What to know:
 - The token reaches what the client allows, with its provider keys, service account, and budget. The `sub` claim names the workload, not the client, so `client_id` is required.
 - The secret keeps working. Send the secret or the assertion, never both.
 - A refused assertion answers `401` with `invalid_client`. The **OAuth client signed in with an OIDC token** audit event records why, with the same reasons as the table below, plus `oauth_client_disabled`.
+
+## Workload Authorization Grants
+
+Trust an agent platform when its agents call your MCP gateways on their own. Each agent presents a [Workload Authorization Grant](https://datatracker.ietf.org/doc/draft-carleton-workload-authz-grant/), a short JWT its platform signed that names the agent, and gets a gateway token with no client secret and no user. You trust the platform once, not each agent.
+
+1. [Add the platform](#workload-identity-providers) as a workload identity provider, with its issuer exactly as its grants carry it in `iss`.
+2. Go to **Settings → OAuth Clients** and open a client that signs in **As itself**, has the `mcp` scope, and lists the gateways the agents may call.
+3. Open the **Federated Credentials** tab and click **Add credential**.
+4. Pick the provider, and under **Admits** pick **Any agent it vouches for**.
+5. For a platform several tenants share, add a **Claim condition** on the claim that marks yours, such as `tenant`.
+
+The platform then exchanges each agent's grant, naming the gateway in `resource`:
+
+```bash
+curl --request POST "$ARCHESTRA_URL/api/auth/oauth2/token" \
+  --data-urlencode 'grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer' \
+  --data-urlencode "assertion=$GRANT" \
+  --data-urlencode "resource=$ARCHESTRA_URL/v1/mcp/$GATEWAY_ID"
+```
+
+What to know:
+
+- The grant's `aud` is your Archestra URL, the `issuer` in `/.well-known/oauth-authorization-server`. That metadata lists `urn:ietf:params:oauth:grant-profile:wag` under `authorization_grant_profiles_supported`.
+- The token works at the one gateway named in `resource`, with the `mcp` scope only. A `scope` parameter on the request may ask for `mcp`, and for nothing else. It lasts until five minutes after the grant expires, one hour at most. There is no refresh token: the agent presents a new grant.
+- A grant is accepted once. It must be RS256 or ES256, of type `oauth-wag+jwt`, valid for an hour at most, with `iss`, `sub`, `aud`, `exp`, `iat`, and `jti`.
+- The credential's **Agents** count opens the agents it admitted, by `sub` and `nickname`. Removing an agent revokes its tokens; it is listed again the next time it signs in.
+- Exactly one credential must admit a grant. Two credentials that admit agents of one provider must be told apart: each needs a claim condition on a claim they share, with a different value.
+- Deleting the credential, or changing its provider or conditions, forgets its agents and revokes their tokens. So does changing the provider's issuer or keys.
+- An agent can manage providers, credentials, and agents with the [built-in tools](/docs/reference/archestra-mcp-server/organization), from [`list_workload_identity_providers`](/docs/reference/archestra-mcp-server#list_workload_identity_providers) to [`remove_workload_agent`](/docs/reference/archestra-mcp-server#remove_workload_agent). Provider tools need `identityProvider` access; credential tools need the same access to the account or client as its tab does.
+
+A refused grant answers `400`, and `error_description` says who must act:
+
+| `error` | Cause |
+| --- | --- |
+| `invalid_grant` | No credential of the client admits agents of the issuer, or its claim conditions don't match, the signature or lifetime is wrong, or the grant was already used |
+| `invalid_target` | `resource` is missing, is not a gateway URL of this Archestra, or names a gateway the client does not list |
+| `invalid_scope` | The grant's `scope` leaves out `mcp`, the client lacks it, or the request's `scope` asks for anything but `mcp` |
+
+To send grants from Archestra's own agents to another authorization server, see [Workload Authorization Grant](/docs/mcp/authentication/workload-authorization-grant).
 
 ## What Gets Checked
 

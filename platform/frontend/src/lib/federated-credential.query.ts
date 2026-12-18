@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { runBulkAction } from "./bulk-action";
 import { handleApiError, throwOnApiError, toApiError } from "./utils/api";
+import { WORKLOAD_IDENTITY_PROVIDERS_KEY } from "./workload-identity-provider.query";
 
 /**
  * What a set of federated credentials lets a workload sign in as: a service
@@ -15,19 +16,27 @@ export type FederatedCredentialOwner =
   | { kind: "serviceAccount"; id: string }
   | { kind: "oauthClient"; id: string; clientId: string };
 
+/**
+ * A credential of either owner. A service account's always trusts one
+ * workload, so it reads as one with no agents.
+ */
 export type FederatedCredential = Omit<
-  archestraApiTypes.GetServiceAccountFederatedCredentialsResponses["200"][number],
-  "serviceAccountId"
+  archestraApiTypes.GetOauthClientFederatedCredentialsResponses["200"][number],
+  "oauthClientId"
 >;
 export type FederatedCredentialBody =
-  archestraApiTypes.CreateServiceAccountFederatedCredentialData["body"];
+  archestraApiTypes.CreateOauthClientFederatedCredentialData["body"];
+export type WorkloadAgent =
+  archestraApiTypes.GetOauthClientWorkloadAgentsResponses["200"][number];
 
 const {
   createOauthClientFederatedCredential,
   createServiceAccountFederatedCredential,
   deleteOauthClientFederatedCredential,
+  deleteOauthClientWorkloadAgent,
   deleteServiceAccountFederatedCredential,
   getOauthClientFederatedCredentials,
+  getOauthClientWorkloadAgents,
   getServiceAccountFederatedCredentials,
   updateOauthClientFederatedCredential,
   updateServiceAccountFederatedCredential,
@@ -38,13 +47,19 @@ export function useFederatedCredentials(owner: FederatedCredentialOwner) {
     queryKey: federatedCredentialsKey(owner),
     queryFn: async (): Promise<FederatedCredential[]> => {
       const path = { id: owner.id };
-      const { data, error } =
-        owner.kind === "serviceAccount"
-          ? await getServiceAccountFederatedCredentials({ path })
-          : await getOauthClientFederatedCredentials({ path });
-      // The tab renders its own QueryLoadError panel; don't also toast.
+      if (owner.kind === "oauthClient") {
+        const { data, error } = await getOauthClientFederatedCredentials({
+          path,
+        });
+        // The tab renders its own QueryLoadError panel; don't also toast.
+        throwOnApiError(error, { toastOnError: false });
+        return data ?? [];
+      }
+      const { data, error } = await getServiceAccountFederatedCredentials({
+        path,
+      });
       throwOnApiError(error, { toastOnError: false });
-      return data ?? [];
+      return (data ?? []).map(asCredential);
     },
   });
 }
@@ -65,7 +80,7 @@ export function useSaveFederatedCredential(owner: FederatedCredentialOwner) {
         handleApiError(error);
         throw toApiError(error);
       }
-      return data;
+      return data && asCredential(data);
     },
     onSuccess: (data, variables) => {
       if (!data) return;
@@ -120,15 +135,90 @@ export function useBulkDeleteFederatedCredentials(
   });
 }
 
+/** The agents an "any agent" credential has admitted; read while shown. */
+export function useWorkloadAgents(params: {
+  oauthClientId: string;
+  credentialId: string | undefined;
+}) {
+  const { oauthClientId, credentialId } = params;
+  return useQuery({
+    queryKey: [
+      ...federatedCredentialsKey({ kind: "oauthClient", id: oauthClientId }),
+      credentialId,
+      "agents",
+    ],
+    enabled: !!credentialId,
+    queryFn: async (): Promise<WorkloadAgent[]> => {
+      const { data, error } = await getOauthClientWorkloadAgents({
+        path: { id: oauthClientId, credentialId: credentialId ?? "" },
+      });
+      throwOnApiError(error, { toastOnError: false });
+      return data ?? [];
+    },
+  });
+}
+
+export function useDeleteWorkloadAgent(params: {
+  oauthClientId: string;
+  credentialId: string | undefined;
+}) {
+  const { oauthClientId, credentialId } = params;
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (agentId: string) => {
+      const { data, error } = await deleteOauthClientWorkloadAgent({
+        path: { id: oauthClientId, credentialId: credentialId ?? "", agentId },
+      });
+      if (error) {
+        handleApiError(error);
+        throw toApiError(error);
+      }
+      return data;
+    },
+    onSuccess: (data) => {
+      if (!data) return;
+      toast.success("Agent removed");
+      // The credential's row counts its agents.
+      queryClient.invalidateQueries({
+        queryKey: federatedCredentialsKey({
+          kind: "oauthClient",
+          id: oauthClientId,
+        }),
+      });
+    },
+  });
+}
+
 // === Internal helpers
+
+type ServiceAccountCredential =
+  archestraApiTypes.GetServiceAccountFederatedCredentialsResponses["200"][number];
+
+/** A service account's credential always admits its one workload. */
+function asCredential(
+  row: ServiceAccountCredential | FederatedCredential,
+): FederatedCredential {
+  return "admits" in row ? row : { ...row, admits: "subject", agentCount: 0 };
+}
 
 function saveRequest(params: {
   owner: FederatedCredentialOwner;
   credentialId?: string;
   body: FederatedCredentialBody;
 }) {
-  const { owner, credentialId, body } = params;
-  if (owner.kind === "serviceAccount")
+  const { owner, credentialId } = params;
+  if (owner.kind === "serviceAccount") {
+    // A service account's credential always names one workload.
+    const { providerId, issuer, name, audience, subject, claimConditions } =
+      params.body;
+    const body = {
+      providerId,
+      issuer,
+      name,
+      audience: audience ?? "",
+      subject: subject ?? "",
+      claimConditions,
+    };
     return credentialId
       ? updateServiceAccountFederatedCredential({
           path: { id: owner.id, credentialId },
@@ -138,6 +228,8 @@ function saveRequest(params: {
           path: { id: owner.id },
           body,
         });
+  }
+  const { body } = params;
   return credentialId
     ? updateOauthClientFederatedCredential({
         path: { id: owner.id, credentialId },
@@ -153,18 +245,25 @@ function deleteRequest(owner: FederatedCredentialOwner, credentialId: string) {
     : deleteOauthClientFederatedCredential({ path });
 }
 
-function federatedCredentialsKey(owner: FederatedCredentialOwner) {
+function federatedCredentialsKey(
+  owner: Pick<FederatedCredentialOwner, "kind" | "id">,
+) {
   return owner.kind === "serviceAccount"
     ? ["service-account", owner.id, "federated-credentials"]
     : ["oauth-clients", "federated-credentials", owner.id];
 }
 
-/** A service account's health counts its credentials, so it refreshes too. */
+/**
+ * A service account's health counts its credentials, so it refreshes too, and
+ * so do the providers, which list what trusts them (a credential named by
+ * issuer may also have added one).
+ */
 function invalidate(
   queryClient: ReturnType<typeof useQueryClient>,
   owner: FederatedCredentialOwner,
 ) {
   queryClient.invalidateQueries({ queryKey: federatedCredentialsKey(owner) });
+  queryClient.invalidateQueries({ queryKey: WORKLOAD_IDENTITY_PROVIDERS_KEY });
   if (owner.kind === "serviceAccount") {
     queryClient.invalidateQueries({ queryKey: ["service-accounts"] });
     queryClient.invalidateQueries({

@@ -11,6 +11,7 @@ import {
 import { ServiceAccountNameTakenError } from "@/models/service-account";
 import ServiceAccountFederatedCredentialModel from "@/models/service-account-federated-credential";
 import { assertPublicIssuer } from "@/services/workload-identity/federated-token";
+import { resolveCredentialProvider } from "@/services/workload-identity/workload-identity-providers";
 import {
   type ServiceAccountBootstrap,
   ServiceAccountBootstrapSchema,
@@ -102,12 +103,17 @@ async function ensureServiceAccount(params: {
       throw new Error(
         `A service account can have at most ${ServiceAccountFederatedCredentialModel.MAX_PER_SERVICE_ACCOUNT} federated credentials`,
       );
+    // The organization's provider for the issuer, added when it has none.
+    const provider = await resolveCredentialProvider({
+      caller: { organizationId, userId: "system" },
+      issuer: credential.issuer,
+    });
     try {
       await ServiceAccountFederatedCredentialModel.create({
         organizationId,
         serviceAccountId,
         name: credential.name,
-        issuer: credential.issuer,
+        provider,
         audience: credential.audience,
         subject: credential.subject,
         claimConditions: credential.claimConditions ?? {},

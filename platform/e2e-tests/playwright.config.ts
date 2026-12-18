@@ -102,6 +102,7 @@ const apiTestMatch = [
   "**/mcp-gateway-jwks-credential-priority.ee.spec.ts",
   "**/mcp-gateway-jwks.ee.spec.ts",
   "**/orchestrator.spec.ts",
+  "**/workload-authorization-grant.ee.spec.ts",
   testPatterns.llmProxy,
 ];
 

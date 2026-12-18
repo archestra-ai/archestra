@@ -111,8 +111,7 @@ export function OAuthClientDetailPage({
   // Only a client that signs in as itself has federated credentials.
   const tabs = DETAIL_TABS.filter(
     (tab) =>
-      tab.id !== "federated-credentials" ||
-      client?.grantType !== "authorization_code",
+      tab.id === "overview" || client?.grantType !== "authorization_code",
   );
   const tabParam = searchParams.get("tab");
   const activeTab: DetailTab = tabs.some((tab) => tab.id === tabParam)

@@ -154,6 +154,7 @@ import {
   type OAuthRefreshOutcome,
   refreshFailureToServerFields,
 } from "@/services/oauth-refresh-classification";
+import { workloadGrantMcpAuth } from "@/services/workload-grant/workload-grant-mcp-auth";
 import type {
   Tool as CatalogTool,
   CommonMcpToolDefinition,
@@ -174,6 +175,7 @@ import { agentOwner } from "@/types";
 import type { A2AOAuthExecution } from "@/types/a2a-actor";
 import type { AwsIamMcpAuthConfig } from "@/types/aws-iam-mcp-auth";
 import type { ClientCapabilitiesWithExtensions } from "@/types/mcp-capabilities";
+import type { WorkloadGrantMcpAuthConfig } from "@/types/workload-grant-mcp-auth";
 import { deriveAuthMethod } from "@/utils/auth-method";
 import { buildMcpClientInfo } from "@/utils/mcp-client-info";
 import {
@@ -1118,10 +1120,10 @@ class McpClient {
       // An AWS IAM server is called as the agent: assume its role now, so a
       // refusal reaches the model as a clear error rather than a failed
       // request. Apps have no agent to assume it as.
-      const awsIamIdentity: AwsIamIdentity | undefined =
+      const agentSignInIdentity: AgentSignInIdentity | undefined =
         owner.type === "agent" ? { agentId: owner.id } : undefined;
       if (catalogItem.awsIamConfig) {
-        const awsIamError = !awsIamIdentity
+        const awsIamError = !agentSignInIdentity
           ? "This MCP server signs in with AWS IAM as the calling agent, so only agents can call its tools."
           : await awsIamMcpSigner
               .assumeRole({
@@ -1138,6 +1140,35 @@ class McpClient {
             toolCall,
             owner,
             error: awsIamError,
+            mcpServerName,
+            authInfo,
+            encryptedChatContent,
+            startedAt,
+          });
+        }
+      }
+      // A Workload Authorization Grant server is called as the agent too:
+      // exchange its grant now, so the authorization server's refusal reaches
+      // the model as a clear error.
+      if (catalogItem.workloadGrantConfig) {
+        const workloadGrantError = !agentSignInIdentity
+          ? "This MCP server signs in with a Workload Authorization Grant as the calling agent, so only agents can call its tools."
+          : await workloadGrantMcpAuth
+              .signIn({
+                config: catalogItem.workloadGrantConfig,
+                catalog: catalogItem,
+                agentId: owner.id,
+              })
+              .then(
+                () => null,
+                (error: unknown) =>
+                  error instanceof Error ? error.message : String(error),
+              );
+        if (workloadGrantError) {
+          return this.createErrorResult({
+            toolCall,
+            owner,
+            error: workloadGrantError,
             mcpServerName,
             authInfo,
             encryptedChatContent,
@@ -1241,6 +1272,13 @@ class McpClient {
       if (catalogItem.awsIamConfig) {
         connectionKey = `${connectionKey}:${awsIamConnectionSegment({
           config: catalogItem.awsIamConfig,
+          ownerKey: `${owner.type}:${owner.id}`,
+        })}`;
+      }
+      // Likewise a connection that carries one agent's access token.
+      if (catalogItem.workloadGrantConfig) {
+        connectionKey = `${connectionKey}:${workloadGrantConnectionSegment({
+          config: catalogItem.workloadGrantConfig,
           ownerKey: `${owner.type}:${owner.id}`,
         })}`;
       }
@@ -1869,7 +1907,7 @@ class McpClient {
                   tokenAuth,
                   enterpriseTransportCredential ?? undefined,
                   undefined,
-                  awsIamIdentity,
+                  agentSignInIdentity,
                 ),
               resetSecrets,
               true,
@@ -1943,7 +1981,7 @@ class McpClient {
               tokenAuth,
               enterpriseTransportCredential ?? undefined,
               undefined,
-              awsIamIdentity,
+              agentSignInIdentity,
             ),
           secrets,
         );
@@ -1997,7 +2035,7 @@ class McpClient {
               tokenAuth,
               enterpriseTransportCredential ?? undefined,
               undefined,
-              awsIamIdentity,
+              agentSignInIdentity,
             );
           }, secrets),
         options?.onQueueChange,
@@ -3267,7 +3305,7 @@ class McpClient {
       headerValue: string;
     },
     onHttpFailure?: (failure: McpDiscoveryHttpFailure) => void,
-    awsIamIdentity?: AwsIamIdentity,
+    agentSignInIdentity?: AgentSignInIdentity,
   ): Promise<Transport> {
     await assertMayConnect(catalogItem.id, caller);
     // Also covers queued calls and retry paths that bypass getTransport().
@@ -3342,6 +3380,7 @@ class McpClient {
           );
         } else if (
           !catalogItem.awsIamConfig &&
+          !catalogItem.workloadGrantConfig &&
           !staticCredentialsProvideAuthorization({ catalogItem, secrets }) &&
           tokenAuth?.isExternalIdp &&
           tokenAuth.rawToken
@@ -3424,9 +3463,21 @@ class McpClient {
         const signingFetch = catalogItem.awsIamConfig
           ? awsIamMcpSigner.signingFetch({
               config: catalogItem.awsIamConfig,
-              agentId: requireAwsIamIdentity(awsIamIdentity),
+              agentId: requireAgentSignInIdentity(
+                agentSignInIdentity,
+                "AWS IAM",
+              ),
             })
-          : undefined;
+          : catalogItem.workloadGrantConfig
+            ? workloadGrantMcpAuth.authorizingFetch({
+                config: catalogItem.workloadGrantConfig,
+                catalog: catalogItem,
+                agentId: requireAgentSignInIdentity(
+                  agentSignInIdentity,
+                  "a Workload Authorization Grant",
+                ),
+              })
+            : undefined;
         // SPDX-SnippetEnd
         const baseFetch = withReadableHttpFailures(signingFetch);
         return new UpstreamHttpTransport({
@@ -3691,7 +3742,7 @@ class McpClient {
       headerValue: string;
     },
     onHttpFailure?: (failure: McpDiscoveryHttpFailure) => void,
-    awsIamIdentity?: AwsIamIdentity,
+    agentSignInIdentity?: AgentSignInIdentity,
   ): Promise<Transport> {
     if (
       PlaywrightRuntimeModel.isManagedCatalogConfig(catalogItem) &&
@@ -3728,7 +3779,7 @@ class McpClient {
       tokenAuth,
       enterpriseTransportCredential,
       onHttpFailure,
-      awsIamIdentity,
+      agentSignInIdentity,
     );
   }
 
@@ -5502,7 +5553,7 @@ class McpClient {
         options?.tokenAuth,
         enterpriseTransportCredential ?? undefined,
         undefined,
-        awsIamIdentityFor(options),
+        agentSignInIdentityFor(options),
       );
       const client = new Client(
         buildMcpClientInfo(options?.clientName ?? "archestra-app-runner"),
@@ -6316,7 +6367,14 @@ class McpClient {
             config: catalogItem.awsIamConfig,
             ownerKey: `agent:${agentId}`,
           })}`
-        : `${catalogItem.id}:${server.id}:${agentId}`;
+        : catalogItem.workloadGrantConfig
+          ? `${catalogItem.id}:${server.id}:${agentId}:${workloadGrantConnectionSegment(
+              {
+                config: catalogItem.workloadGrantConfig,
+                ownerKey: `agent:${agentId}`,
+              },
+            )}`
+          : `${catalogItem.id}:${server.id}:${agentId}`;
       const client = await this.getOrCreateClient(
         connectionKey,
         transport,
@@ -6618,6 +6676,13 @@ class McpClient {
         if (catalogItem.awsIamConfig) {
           connectionKey = `${connectionKey}:${awsIamConnectionSegment({
             config: catalogItem.awsIamConfig,
+            ownerKey: `agent:${agentId}`,
+          })}`;
+        }
+        // Carries this agent's access token: never shared across agents.
+        if (catalogItem.workloadGrantConfig) {
+          connectionKey = `${connectionKey}:${workloadGrantConnectionSegment({
+            config: catalogItem.workloadGrantConfig,
             ownerKey: `agent:${agentId}`,
           })}`;
         }
@@ -7725,10 +7790,11 @@ function fingerprintHeaders(headers: Record<string, string>): string {
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 /**
- * Who assumes an AWS IAM server's role: the agent making a tool call, or the
+ * Who a server that signs in as its caller (AWS IAM, or a Workload
+ * Authorization Grant) is called as: the agent making a tool call, or the
  * platform itself when it lists the server's tools.
  */
-type AwsIamIdentity = { agentId: string } | "platform";
+type AgentSignInIdentity = { agentId: string } | "platform";
 
 /**
  * The agent an AWS IAM server's role is assumed as, or null for the platform.
@@ -7753,14 +7819,15 @@ function awsIamConnectionSegment(params: {
 }
 
 /**
- * Who a direct server session to an AWS IAM server signs as: the agent that
- * owns it, or the platform for maintenance that only reads what the server
- * advertises. Anything else has no identity, so its transport fails closed.
+ * Who a direct server session to a server that signs in as its caller signs
+ * as: the agent that owns it, or the platform for maintenance that only reads
+ * what the server advertises. Anything else has no identity, so its transport
+ * fails closed.
  */
-function awsIamIdentityFor(options: {
+function agentSignInIdentityFor(options: {
   caller: GatedCaller;
   owner?: ToolOwner;
-}): AwsIamIdentity | undefined {
+}): AgentSignInIdentity | undefined {
   if (options.owner?.type === "agent") return { agentId: options.owner.id };
   if (
     options.caller.kind === "internal" &&
@@ -7772,10 +7839,35 @@ function awsIamIdentityFor(options: {
   return undefined;
 }
 
-function requireAwsIamIdentity(identity: AwsIamIdentity | undefined) {
+/**
+ * The connection-key part for a Workload Authorization Grant server: the
+ * owner whose access token it carries, and the sign-in settings, so an edited
+ * authorization server or scope never reuses a connection made with the old
+ * ones.
+ */
+function workloadGrantConnectionSegment(params: {
+  config: WorkloadGrantMcpAuthConfig;
+  ownerKey: string;
+}) {
+  const { scopes, authorizationServer } = params.config;
+  const settings = createHash("sha256")
+    .update(JSON.stringify([scopes ?? null, authorizationServer ?? null]))
+    .digest("hex")
+    .slice(0, 16);
+  return `wag:${params.ownerKey}:${settings}`;
+}
+
+/**
+ * The agent a server that signs in as the calling agent is called as, or null
+ * for the platform. `signIn` names the sign-in for the error.
+ */
+function requireAgentSignInIdentity(
+  identity: AgentSignInIdentity | undefined,
+  signIn: string,
+) {
   if (!identity) {
     throw new Error(
-      "This MCP server signs in with AWS IAM as the calling agent, and this call has no agent.",
+      `This MCP server signs in with ${signIn} as the calling agent, and this call has no agent.`,
     );
   }
   return identity === "platform" ? null : identity.agentId;

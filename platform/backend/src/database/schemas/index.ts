@@ -267,6 +267,7 @@ export { default as oauthClientFederatedCredentialsTable } from "./oauth-client-
 export { default as oauthClientLabelsTable } from "./oauth-client-label";
 export { default as oauthClientResourcesTable } from "./oauth-client-resource";
 export { default as oauthClientTeamsTable } from "./oauth-client-team";
+export { default as oauthClientWorkloadAgentsTable } from "./oauth-client-workload-agent";
 export { default as oauthConsentsTable } from "./oauth-consent";
 export { default as oauthRefreshTokensTable } from "./oauth-refresh-token";
 export { default as oauthResourcesTable } from "./oauth-resource";
@@ -368,3 +369,4 @@ export { default as virtualApiKeyLabelsTable } from "./virtual-api-key-label";
 export { default as virtualApiKeyLlmProxiesTable } from "./virtual-api-key-llm-proxy";
 export { default as virtualApiKeyProviderApiKeysTable } from "./virtual-api-key-provider-api-key";
 export { default as virtualApiKeyTeamsTable } from "./virtual-api-key-team";
+export { default as workloadIdentityProvidersTable } from "./workload-identity-provider";

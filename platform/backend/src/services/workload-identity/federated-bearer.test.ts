@@ -6,6 +6,7 @@ import { HttpResponse, http } from "msw";
 import { vi } from "vitest";
 import AuditLogModel from "@/models/audit-log";
 import ServiceAccountFederatedCredentialModel from "@/models/service-account-federated-credential";
+import WorkloadIdentityProviderModel from "@/models/workload-identity-provider";
 import {
   authenticateMCPGatewayRequest,
   describeGatewayAuthFailure,
@@ -234,11 +235,21 @@ describe("a workload's OIDC token as a bearer token", () => {
   });
 });
 
-function trust(params: { organizationId: string; serviceAccountId: string }) {
+async function trust(params: {
+  organizationId: string;
+  serviceAccountId: string;
+}) {
+  const provider = await WorkloadIdentityProviderModel.findOrCreateForIssuer({
+    organizationId: params.organizationId,
+    issuer: ISSUER,
+    name: "Agent Substrate",
+    createdBy: null,
+  });
+  if (!provider) throw new Error("The provider could not be created");
   return ServiceAccountFederatedCredentialModel.create({
     ...params,
     name: "support triage actor",
-    issuer: ISSUER,
+    provider,
     audience: AUDIENCE,
     subject: ACTOR,
     claimConditions: {},

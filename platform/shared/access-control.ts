@@ -452,8 +452,10 @@ export const permissionDescriptions: Record<string, string> = {
   "team:create": "Create new teams",
   "team:update": "Modify team settings",
   "team:delete": "Delete teams",
-  "identityProvider:read": "View identity provider configurations (SSO)",
-  "identityProvider:create": "Set up new identity providers",
+  "identityProvider:read":
+    "View identity provider configurations (single sign-on and workload identity)",
+  "identityProvider:create":
+    "Set up new single sign-on and workload identity providers",
   "identityProvider:update": "Modify identity provider settings",
   "identityProvider:delete": "Remove identity providers",
   "apiKey:read": "View API keys",
@@ -1301,6 +1303,9 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.GetSpiffeDiscoveryDocument]: {},
   [RouteId.GetSpiffeJwks]: {},
   [RouteId.GetSpiffeTrustBundle]: {},
+  [RouteId.GetWorkloadGrantIssuerDiscoveryDocument]: {},
+  [RouteId.GetWorkloadGrantIssuerMetadata]: {},
+  [RouteId.GetWorkloadGrantIssuerJwks]: {},
   // SPDX-SnippetEnd
   [RouteId.GetAllVirtualApiKeys]: {},
   [RouteId.GetVirtualApiKeyLabelKeys]: { llmVirtualKey: ["read"] },
@@ -1324,6 +1329,8 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.CreateOauthClientFederatedCredential]: {},
   [RouteId.UpdateOauthClientFederatedCredential]: {},
   [RouteId.DeleteOauthClientFederatedCredential]: {},
+  [RouteId.GetOauthClientWorkloadAgents]: {},
+  [RouteId.DeleteOauthClientWorkloadAgent]: {},
   [RouteId.GetOauthClientLabelKeys]: { oauthClient: ["read"] },
   [RouteId.GetOauthClientLabelValues]: { oauthClient: ["read"] },
   [RouteId.CreateOauthClient]: { oauthClient: ["create"] },
@@ -1572,6 +1579,23 @@ export const requiredEndpointPermissionsMap: Partial<
     identityProvider: ["update"],
   },
   [RouteId.DeleteIdentityProvider]: {
+    identityProvider: ["delete"],
+  },
+  // Workload identity providers sit beside single sign-on on the Identity
+  // Providers page, under the same permissions.
+  [RouteId.GetWorkloadIdentityProviders]: {
+    identityProvider: ["read"],
+  },
+  [RouteId.GetWorkloadIdentityProvider]: {
+    identityProvider: ["read"],
+  },
+  [RouteId.CreateWorkloadIdentityProvider]: {
+    identityProvider: ["create"],
+  },
+  [RouteId.UpdateWorkloadIdentityProvider]: {
+    identityProvider: ["update"],
+  },
+  [RouteId.DeleteWorkloadIdentityProvider]: {
     identityProvider: ["delete"],
   },
   [RouteId.GetIdentityProviderIdpLogoutUrl]: {},
@@ -2466,6 +2490,9 @@ export const requiredPagePermissionsMap: Record<string, Permissions> = {
   // Type-wide grants are an access decision, not a role definition, so the
   // page answers to the same permission that opens the roles screen.
   "/settings/identity-providers": { identityProvider: ["read"] },
+  "/settings/identity-providers/workload-identity": {
+    identityProvider: ["read"],
+  },
   "/settings/secrets": { organizationSettings: ["read"] },
   "/settings/credentials": { credential: ["read"] },
   "/settings/blob-providers": { organizationSettings: ["read"] },

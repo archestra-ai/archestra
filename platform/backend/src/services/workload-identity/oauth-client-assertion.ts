@@ -108,10 +108,14 @@ export async function authenticateOauthClientAssertion(params: {
     return refuse("invalid_client", UNTRUSTED_MESSAGE);
   }
 
-  const credentials = await OauthClientFederatedCredentialModel.findForIssuer({
-    oauthClientId: client.id,
-    issuer: unverified.issuer,
-  });
+  // Only credentials that admit one workload: an agent signs in with a
+  // Workload Authorization Grant, never as the client's own assertion.
+  const candidates =
+    await OauthClientFederatedCredentialModel.findSubjectCredentialsForIssuer({
+      oauthClientId: client.id,
+      issuer: unverified.issuer,
+    });
+  const credentials = candidates.map(({ credential }) => credential);
   if (credentials.length === 0) {
     await audit({
       outcome: "denied",
@@ -120,9 +124,11 @@ export async function authenticateOauthClientAssertion(params: {
     return refuse("invalid_client", UNTRUSTED_MESSAGE);
   }
 
+  // An organization has one provider per issuer, so every credential found
+  // names the same one.
   const verified = await verifyIssuerToken({
     token: params.clientAssertion,
-    issuer: unverified.issuer,
+    provider: candidates[0].provider,
   });
   if (!verified.ok) {
     await audit({

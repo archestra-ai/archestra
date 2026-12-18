@@ -1240,24 +1240,18 @@ class ProjectService {
     return audienceForPin(await ProjectAccessModel.findAudience(project));
   }
 
-  /** Project the caller may read, by id; "no access" reads as 404. */
+  /**
+   * Project the caller may read, by id: the owner, or someone it is shared
+   * with; "no access" reads as 404. Ownership counts without a grant: an object
+   * a service account created and then shared, as Terraform does, keeps no
+   * grant for the account.
+   */
   private async requireReadable(params: {
     id: string;
     organizationId: string;
     userId: string;
   }): Promise<Project> {
-    const project = await ProjectModel.findById(params.id);
-    if (
-      !project ||
-      !(await ProjectAccessModel.userCanAccessProject({
-        project,
-        userId: params.userId,
-        organizationId: params.organizationId,
-      }))
-    ) {
-      throw new ApiError(404, "Project not found");
-    }
-    return project;
+    return (await this.requireViewable(params)).project;
   }
 
   /**

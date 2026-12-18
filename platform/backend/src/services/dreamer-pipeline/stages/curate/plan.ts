@@ -18,7 +18,6 @@ import { FeedbackCache, scopeFeedback } from "./feedback";
 import {
   type CuratorProgress,
   type InsightBrief,
-  type InsightPlan,
   type PersonalSetup,
   pieceOf,
   type ScopeProgress,
@@ -44,8 +43,8 @@ export async function planScopes(params: {
   const scopes = new Map<string, PlannedScope>();
   for (const insight of evidence) {
     const routed = await route({ run, insight, corpus, feedback, teamPeople });
+    if (!routed) continue;
     plans[insight.id] = routed.plan;
-    if (!routed.scope) continue;
     const scope = scopes.get(routed.scope.key) ?? {
       ...routed.scope,
       insights: [],
@@ -72,10 +71,17 @@ export async function planScopes(params: {
       }),
     );
   }
-  return { insights: plans, scopes: progress, setups };
+  return { scopes: progress, setups };
 }
 
 // === internal ===
+
+/** A routed insight's weight and budget, and whose setup it may go to. */
+type InsightPlan = {
+  weight: number;
+  budget: number;
+  audience: Wire.Audience;
+};
 
 /** A scope the plan routed insights to, before it is pinned. */
 type PlannedScope = {
@@ -179,7 +185,11 @@ function candidatesOf(insight: InsightEvidence) {
   ];
 }
 
-/** The insight's weight and audience, and the first candidate scope it is eligible in. */
+/**
+ * The first candidate scope the insight is eligible in, with its weight and
+ * audience there; null when it is eligible in none (evidence of several
+ * people across repositories has no candidate).
+ */
 async function route(params: {
   run: RunContext;
   insight: InsightEvidence;
@@ -188,10 +198,9 @@ async function route(params: {
   teamPeople: number;
 }): Promise<{
   plan: InsightPlan;
-  scope: Omit<PlannedScope, "insights"> | null;
-}> {
+  scope: Omit<PlannedScope, "insights">;
+} | null> {
   const { run, insight, corpus, feedback, teamPeople } = params;
-  let plan: InsightPlan | null = null;
   for (const candidate of candidatesOf(insight)) {
     const answer = corpus.ask(insight, candidate.scope);
     const newest = insight.days.at(-1) ?? run.now;
@@ -231,7 +240,6 @@ async function route(params: {
           weight: weighed.weight,
           budget: weighed.budget,
           audience: verdict.eligible,
-          scope: candidate.key,
         },
         scope: {
           key: candidate.key,
@@ -241,18 +249,8 @@ async function route(params: {
         },
       };
     }
-    plan ??= {
-      weight: weighed.weight,
-      budget: weighed.budget,
-      audience: insight.owners.length >= teamPeople ? "team" : "personal",
-      scope: null,
-    };
   }
-  // Evidence of several people across repositories has no scope.
-  return {
-    plan: plan ?? { weight: 0, budget: 0, audience: "team", scope: null },
-    scope: null,
-  };
+  return null;
 }
 
 /** The scope's sink context and agent input, pinned at planning. */

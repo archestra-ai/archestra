@@ -508,6 +508,7 @@ describe("startCuratorRelay, turn by turn", () => {
       record: async (ordinal, hash, turn, asked) => {
         stored.set(ordinal, { hash, turn, asked });
       },
+      logFailed: async () => {},
     };
     const opening = [
       { role: "system", content: "You curate." },
@@ -639,6 +640,7 @@ describe("startCuratorRelay, turn by turn", () => {
         record: async (ordinal) => {
           recorded.push(ordinal);
         },
+        logFailed: async () => {},
       },
       abortSignal: new AbortController().signal,
     });
@@ -688,6 +690,7 @@ describe("startCuratorRelay, turn by turn", () => {
         record: async (_, __, turn) => {
           stored.push(turn);
         },
+        logFailed: async () => {},
       },
       abortSignal: new AbortController().signal,
     });
@@ -741,6 +744,7 @@ describe("startCuratorRelay, turn by turn", () => {
       turns: {
         replay: () => undefined,
         record: async () => {},
+        logFailed: async () => {},
       },
       abortSignal: new AbortController().signal,
     });
@@ -810,6 +814,7 @@ describe("startCuratorRelay, turn by turn", () => {
           record: async (slot) => {
             recorded.push(slot);
           },
+          logFailed: async () => {},
         },
         abortSignal: new AbortController().signal,
       });

@@ -5,6 +5,9 @@ import { DreamerLostClaim } from "@/models/dreamer-write";
  * no more items and aborts the signal every running `fn` got; once they all
  * ended, it is thrown. A lost claim is thrown over any other failure,
  * whichever came first: a worker that lost the run must leave it as it is.
+ * An aborted `signal` starts no more items either, and its reason is thrown
+ * once they ended, unless an item failed: the caller never takes the items
+ * as all done.
  */
 export async function pool<T>(params: {
   items: T[];
@@ -18,7 +21,7 @@ export async function pool<T>(params: {
   let next = 0;
   const failures: unknown[] = [];
   const worker = async () => {
-    while (failures.length === 0 && next < items.length) {
+    while (failures.length === 0 && !signal.aborted && next < items.length) {
       const item = items[next++];
       try {
         await fn(item, signal);
@@ -36,4 +39,5 @@ export async function pool<T>(params: {
       failures.find((error) => error instanceof DreamerLostClaim) ?? failures[0]
     );
   }
+  params.signal.throwIfAborted();
 }

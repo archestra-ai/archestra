@@ -171,6 +171,16 @@ export interface CuratorTurnStore {
     turn: StoredTurn,
     asked: AskedTurn,
   ): Promise<void>;
+  /**
+   * An agent turn the provider billed that ends the scope (cut short, or
+   * unstorable): into the trajectory alone, so its tokens add up to the
+   * run's. Nothing replays it.
+   */
+  logFailed(
+    ordinal: number,
+    failed: DreamerCuratorFailedTurn,
+    asked: AskedTurn,
+  ): Promise<void>;
 }
 
 /** What a turn the store keeps was asked with, for its trajectory. */

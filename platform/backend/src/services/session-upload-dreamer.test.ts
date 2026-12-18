@@ -384,7 +384,6 @@ describe("mineSession", () => {
       targetType: "proposal",
       targetId: onlyHers,
       label: "good",
-      scope: "personal",
       pieces: [{ userId: owner.userId, pieceKey: "s1" }],
     });
 

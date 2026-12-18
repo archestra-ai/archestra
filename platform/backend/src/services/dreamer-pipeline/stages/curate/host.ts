@@ -1,5 +1,6 @@
 import type * as Wire from "@archestra/dreamer-rs/wire";
 import type {
+  DreamerCuratorFailedTurn,
   DreamerCuratorHostResult,
   DreamerCuratorScopeOutcome,
 } from "@archestra/shared/dreamer";
@@ -109,6 +110,14 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
     }
     await this.fenced(this.params.save);
     await this.log(ordinal, stored, asked);
+  }
+
+  async logFailed(
+    ordinal: number,
+    failed: DreamerCuratorFailedTurn,
+    asked: AskedTurn,
+  ): Promise<void> {
+    await this.log(ordinal, failed, asked);
   }
 
   /** Record how the scope's agent ended; failing, stop logging. */

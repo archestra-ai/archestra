@@ -2102,7 +2102,6 @@ describe("handleDreamerRun", () => {
         targetType: "proposal",
         targetId: proposals[0].id,
         label: "good",
-        scope: "personal",
         pieces: [{ userId: world.alice.id, pieceKey: sessionId }],
       },
       {
@@ -2111,7 +2110,6 @@ describe("handleDreamerRun", () => {
         targetId: proposals[1].id,
         label: "bad",
         feedback: "Not for this repo",
-        scope: "personal",
         pieces: [{ userId: world.alice.id, pieceKey: sessionId }],
       },
     ]);
@@ -3618,8 +3616,17 @@ describe("the Curator stage, failing", () => {
       "The curator could not finish: a model answer was cut short",
     );
     expect(model.turns).toHaveLength(1);
-    // The cut answer was paid for.
+    // The cut answer was paid for, and the scope's trajectory says so.
     expect(row.stageTokens?.curator).toEqual({ input: 10, output: 5 });
+    const [trajectory] = await DreamerTrajectoryModel.findForRun({
+      organizationId: world.organization.id,
+      runId: id,
+    });
+    expect(trajectory).toMatchObject({
+      turnCount: 1,
+      inputTokens: 10,
+      outputTokens: 5,
+    });
     expect(await db.select().from(schema.dreamerProposalsTable)).toEqual([]);
   });
 });

@@ -284,7 +284,6 @@ describe("proposals up for review, and what their labels feed back", () => {
     const stored = async (targetId: string) => {
       const [row] = await db
         .select({
-          scope: schema.dreamerLabelsTable.scope,
           canonicalRepo: schema.dreamerLabelsTable.canonicalRepo,
           pieces: schema.dreamerLabelsTable.pieces,
         })
@@ -304,7 +303,7 @@ describe("proposals up for review, and what their labels feed back", () => {
     const recordSnapshot = (...refs: Array<[{ id: string }, string]>) =>
       snapshot(...refs).map((piece) => ({ ...piece, promptHashes: [] }));
 
-    test("a proposal's label keeps its scope, repo and pieces as read when labeled, and again when relabeled", async () => {
+    test("a proposal's label keeps its repo and pieces as read when labeled, and again when relabeled", async () => {
       await sendSessions();
       const runId = await run();
       const proposal = await propose({
@@ -317,7 +316,6 @@ describe("proposals up for review, and what their labels feed back", () => {
           .statusCode,
       ).toBe(200);
       expect(await stored(proposal)).toEqual({
-        scope: "team",
         canonicalRepo: REPO,
         pieces: snapshot([ctx.bob, "b1"], [ctx.alice, "s1"]),
       });
@@ -334,13 +332,12 @@ describe("proposals up for review, and what their labels feed back", () => {
           .statusCode,
       ).toBe(200);
       expect(await stored(proposal)).toEqual({
-        scope: "team",
         canonicalRepo: REPO,
         pieces: snapshot([ctx.alice, "s1"]),
       });
     });
 
-    test("an insight's label keeps its scope, repo and its entries' pieces", async () => {
+    test("an insight's label keeps its repo and its entries' pieces", async () => {
       await sendSessions();
       const insight = await ctx.makeInsight({
         runId: await run(),
@@ -354,7 +351,6 @@ describe("proposals up for review, and what their labels feed back", () => {
         (await label(ctx.carol, "insight", insight, "bad", "Noise")).statusCode,
       ).toBe(200);
       expect(await stored(insight)).toEqual({
-        scope: "team",
         canonicalRepo: REPO,
         pieces: recordSnapshot([ctx.bob, "b2"], [ctx.alice, "s1"]),
       });

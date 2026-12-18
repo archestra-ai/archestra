@@ -32,6 +32,51 @@ describe("pool", () => {
     expect(started).toEqual([1, 2]);
   });
 
+  test("a parent abort starts no more items and is thrown once the running ones ended", async () => {
+    const parent = new AbortController();
+    const started: number[] = [];
+    const released = gate();
+    let settled = false;
+
+    const running = pool({
+      items: [1, 2, 3, 4],
+      limit: 2,
+      signal: parent.signal,
+      fn: async (item) => {
+        started.push(item);
+        await released.promise;
+      },
+    }).finally(() => {
+      settled = true;
+    });
+    await until(() => started.length === 2);
+    parent.abort(new Error("shutdown"));
+    await tick();
+
+    expect(settled).toBe(false);
+    released.open();
+    await expect(running).rejects.toThrow("shutdown");
+    expect(started).toEqual([1, 2]);
+  });
+
+  test("a worker's failure is thrown over the parent's abort", async () => {
+    const parent = new AbortController();
+    await expect(
+      pool({
+        items: [1, 2],
+        limit: 2,
+        signal: parent.signal,
+        fn: async (item, signal) => {
+          if (item === 1) {
+            await aborted(signal);
+            throw new Error("boom");
+          }
+          parent.abort(new Error("shutdown"));
+        },
+      }),
+    ).rejects.toThrow("boom");
+  });
+
   test("a lost claim is thrown over a failure that came before it", async () => {
     await expect(
       pool({

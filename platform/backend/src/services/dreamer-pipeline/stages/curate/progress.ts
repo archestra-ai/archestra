@@ -13,22 +13,12 @@ import type { RunEntry } from "../../run/state";
 
 /** The curator's progress in the run's state; scrubbed with it. */
 export type CuratorProgress = {
-  insights: Record<string, InsightPlan>;
   scopes: ScopeProgress[];
   /**
    * Each person's own setup, by user id, pinned once for every scope that
    * may take an edit to it: the state is written on every receipt.
    */
   setups: Record<string, PersonalSetup>;
-};
-
-export type InsightPlan = {
-  weight: number;
-  budget: number;
-  /** Whose setup it may go to: the team's, or only its person's. */
-  audience: Wire.Audience;
-  /** The scope it went to; null when it is not eligible anywhere. */
-  scope: string | null;
 };
 
 export type ScopeProgress = {

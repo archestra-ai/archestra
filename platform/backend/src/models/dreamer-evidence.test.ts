@@ -279,6 +279,49 @@ describe("dreamer evidence write guard and delete trigger", () => {
     ]);
   });
 
+  test("a direct delete clears the no-change of an insight it takes entries from: the reason may quote them", async ({
+    makeOrganization,
+    makeUser,
+  }) => {
+    const org = await makeOrganization();
+    const user = await makeUser();
+    const [record] = await dreamerTransaction((tx) =>
+      tx
+        .insert(schema.dreamerRecordsTable)
+        .values({ organizationId: org.id, userId: user.id, ...RECORD })
+        .returning(),
+    );
+    const [insight] = await db
+      .insert(schema.dreamerInsightsTable)
+      .values({
+        organizationId: org.id,
+        what: "w",
+        kind: "problem",
+        noChange: {
+          reason: "it said so",
+          category: null,
+          runId: crypto.randomUUID(),
+        },
+      })
+      .returning();
+    await dreamerTransaction((tx) =>
+      tx
+        .insert(schema.dreamerInsightEntriesTable)
+        .values({ insightId: insight.id, recordId: record.id, entryId: "t0" })
+        .returning(),
+    );
+
+    await dreamerTransaction((tx) =>
+      tx.delete(schema.dreamerRecordsTable).where(where(org.id)),
+    );
+
+    const [after] = await db
+      .select({ noChange: schema.dreamerInsightsTable.noChange })
+      .from(schema.dreamerInsightsTable)
+      .where(eq(schema.dreamerInsightsTable.id, insight.id));
+    expect(after).toEqual({ noChange: null });
+  });
+
   test("a delete the evidence boundary accounts for leaves no tombstone", async ({
     makeOrganization,
     makeUser,
@@ -895,7 +938,6 @@ describe("dreamerEvidence", () => {
       targetId: labelId,
       label: "bad",
       feedback: "no",
-      scope: "personal",
       pieces: [
         { userId: alice, pieceKey: "s1-c1", promptHashes: [prompt(3)] },
         { userId: bob, pieceKey: "b1", promptHashes: null },
@@ -1658,7 +1700,6 @@ describe("dreamerEvidence", () => {
       targetId: crypto.randomUUID(),
       label: "bad",
       feedback: "no",
-      scope: "personal",
       pieces: [
         { userId: alice, pieceKey: "s1-c1", promptHashes: [prompt(3)] },
         { userId: bob, pieceKey: "b1", promptHashes: null },
@@ -1786,7 +1827,6 @@ describe("dreamerEvidence", () => {
       targetId,
       label: "bad" as const,
       feedback: "no",
-      scope: "personal" as const,
       pieces,
     });
     const sharedInsight = crypto.randomUUID();

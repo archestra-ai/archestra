@@ -375,6 +375,11 @@ export async function startCuratorRelay(params: {
             usage: error.usage,
           });
         }
+        await params.turns?.logFailed(
+          ordinal,
+          { kind: "failed", reason: "truncated", usage: error.usage },
+          asked,
+        );
         fail({ kind: "truncated" });
         return errorReply("the model's answer was cut short");
       }
@@ -394,6 +399,11 @@ export async function startCuratorRelay(params: {
           usage: turn.usage,
         });
       }
+      await params.turns?.logFailed(
+        ordinal,
+        { kind: "failed", reason: "unstorable", usage: turn.usage },
+        asked,
+      );
       fail({
         kind: "protocol",
         detail: "the model's turn holds a NUL or a lone surrogate",

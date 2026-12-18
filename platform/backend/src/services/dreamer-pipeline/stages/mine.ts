@@ -62,6 +62,8 @@ export async function mine(params: {
           "Dreamer run: the Miner skipped a session",
         );
       }
+      // A stopping run counts nothing more; resumed, it goes through them again.
+      signal.throwIfAborted();
       await DreamerRunModel.addMined({ ...lease, outcome });
     },
   });

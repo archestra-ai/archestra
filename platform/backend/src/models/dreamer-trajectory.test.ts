@@ -242,7 +242,6 @@ describe("DreamerTrajectoryModel", () => {
       targetId,
       label: "bad",
       feedback: "quotes s1",
-      scope: "personal",
       pieces: [{ userId: alice, pieceKey: "s1", promptHashes: null }],
     });
     await DreamerTrajectoryModel.open({

@@ -5,7 +5,10 @@ import logger from "@/logging";
 import DreamerMinerBatchModel from "@/models/dreamer-miner-batch";
 import type { DreamerCalls } from "@/models/dreamer-run";
 import { DreamerLostClaim, type DreamerRunLease } from "@/models/dreamer-write";
-import { storeDreamerAttempt } from "@/services/dreamer-llm";
+import {
+  type DreamerAttempt,
+  storeDreamerAttempt,
+} from "@/services/dreamer-llm";
 import { getDreamerSettings } from "@/services/dreamer-settings";
 import {
   type Batch,
@@ -877,6 +880,15 @@ class Step {
       batchUsage,
       slot.customIds.map((id) => byId.get(id)),
     );
+    const charged = (billed: Billed) => ({
+      usage: billed.usage ?? share.usage,
+      cost:
+        billed.reportedCost ??
+        (billed.usage
+          ? billed.usage.inputTokens * batch.price.prompt +
+            billed.usage.outputTokens * batch.price.completion
+          : share.cost),
+    });
     for (let at = 0; at < slot.customIds.length; at += COUNT_CHUNK) {
       const uncounted = slot.customIds
         .slice(at, at + COUNT_CHUNK)
@@ -892,28 +904,19 @@ class Step {
         signal: this.params.signal,
         fn: async (customId) => {
           const answer = answerOf(byId.get(customId));
-          if (!answer.ok) {
-            await storeDreamerAttempt(customId, rowParams(batch), {
-              ok: false,
-              failure: answer.failure,
-            });
-            return;
-          }
-          const usage = answer.usage ?? share.usage;
-          await storeDreamerAttempt(customId, rowParams(batch), {
-            ok: true,
-            usage,
-            cost:
-              answer.reportedCost ??
-              (answer.usage
-                ? usage.inputTokens * batch.price.prompt +
-                  usage.outputTokens * batch.price.completion
-                : share.cost),
-            finishReason: "stop",
-          });
+          const stored: DreamerAttempt = answer.ok
+            ? { ok: true, ...charged(answer.billed), finishReason: "stop" }
+            : {
+                ok: false,
+                failure: answer.failure,
+                ...(answer.billed ? { billed: charged(answer.billed) } : {}),
+              };
+          await storeDreamerAttempt(customId, rowParams(batch), stored);
+          const billed = stored.ok ? stored : stored.billed;
+          if (!billed) return;
           counted.calls += 1;
-          counted.usage.inputTokens += usage.inputTokens;
-          counted.usage.outputTokens += usage.outputTokens;
+          counted.usage.inputTokens += billed.usage.inputTokens;
+          counted.usage.outputTokens += billed.usage.outputTokens;
         },
       });
       for (const customId of uncounted) {
@@ -937,6 +940,7 @@ class Step {
       answers.set(request.codingSessionId, list);
     }
     for (const [codingSessionId, given] of answers) {
+      this.params.signal.throwIfAborted();
       let outcomes: Awaited<ReturnType<typeof applyMinerAnswers>>;
       try {
         outcomes = await applyMinerAnswers({
@@ -1348,18 +1352,21 @@ function rowParams(batch: MinerBatch) {
   };
 }
 
-/** A result's answer, or why it has none; never its error text. */
-function answerOf(result: BatchResult | undefined):
-  | {
-      ok: true;
-      text: string;
-      /** Undefined when the result does not say: the batch's is shared. */
-      usage: TokenUsage | undefined;
-      reportedCost: number | undefined;
-    }
-  | { ok: false; failure: string } {
+/**
+ * A result's answer, or why it has none; never its error text. Every
+ * request answered with HTTP 200 was billed, text or not.
+ */
+function answerOf(
+  result: BatchResult | undefined,
+):
+  | { ok: true; text: string; billed: Billed }
+  | { ok: false; failure: string; billed: Billed | null } {
   if (!result) {
-    return { ok: false, failure: "The batch ended without an answer." };
+    return {
+      ok: false,
+      failure: "The batch ended without an answer.",
+      billed: null,
+    };
   }
   const status = result.response?.status_code;
   if (status !== 200) {
@@ -1369,16 +1376,11 @@ function answerOf(result: BatchResult | undefined):
         status === undefined
           ? `The batch request failed (${result.error?.type ?? "error"}).`
           : `The model provider answered with HTTP ${status}.`,
+      billed: null,
     };
   }
   const body = (result.response?.body ?? {}) as CompletionBody;
-  const text = body.choices?.[0]?.message?.content;
-  if (typeof text !== "string") {
-    return { ok: false, failure: "The batch answer held no text." };
-  }
-  return {
-    ok: true,
-    text,
+  const billed: Billed = {
     usage: body.usage
       ? {
           inputTokens: body.usage.prompt_tokens ?? 0,
@@ -1388,7 +1390,18 @@ function answerOf(result: BatchResult | undefined):
     reportedCost:
       typeof body.usage?.cost === "number" ? body.usage.cost : undefined,
   };
+  const text = body.choices?.[0]?.message?.content;
+  return typeof text === "string"
+    ? { ok: true, text, billed }
+    : { ok: false, failure: "The batch answer held no text.", billed };
 }
+
+/** What a result says it billed. */
+type Billed = {
+  /** Undefined when the result does not say: the batch's is shared. */
+  usage: TokenUsage | undefined;
+  reportedCost: number | undefined;
+};
 
 type CompletionBody = {
   choices?: Array<{ message?: { content?: unknown } }>;

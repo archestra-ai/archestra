@@ -1,4 +1,5 @@
 import type * as Wire from "@archestra/dreamer-rs/wire";
+import { DreamerChangeKindSchema } from "@archestra/shared/dreamer";
 import { dreamerPieceId } from "@/models/dreamer-evidence";
 import {
   type DreamerCuratorFeedback,
@@ -41,7 +42,9 @@ export class FeedbackCache {
 /**
  * The scope's dismissals for the sink and its rejected edits for the agent:
  * the organization's feedback on the scope's repository, or on the
- * repositories (or none) of a person's insights.
+ * repositories (or none) of a person's insights. A person's draft citing
+ * several repositories has none, so a personal scope over several holds
+ * back what was dismissed on none too.
  */
 export async function scopeFeedback(params: {
   feedback: FeedbackCache;
@@ -77,6 +80,9 @@ export async function scopeFeedback(params: {
       });
     }
   }
+  if (!repo && sources.length > 1 && !sources.includes(null)) {
+    dismissals.push(...dismissalsOn(await feedback.get(null), null).dismissals);
+  }
   return {
     dismissals,
     rejected,
@@ -93,7 +99,9 @@ function dismissalsOn(
   const insights: string[] = [];
   for (const item of found.dismissed) {
     // A dismissed insight stands for every kind of change.
-    const kinds = item.changeKind ? [item.changeKind] : [...CHANGE_KINDS];
+    const kinds = item.changeKind
+      ? [item.changeKind]
+      : DreamerChangeKindSchema.options;
     const destination = dismissedDestination(item, sourceRepo);
     for (const kind of kinds) {
       dismissals.push({
@@ -110,8 +118,6 @@ function dismissalsOn(
 }
 
 // === internal ===
-
-const CHANGE_KINDS = ["rule", "skill_edit", "new_skill", "setup"] as const;
 
 /**
  * Where a dismissed proposal went, as the sink names a destination (D48: a

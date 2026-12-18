@@ -77,6 +77,10 @@ const world = {
   private: "cccc3333-0001",
   /** Withdrawn before the reset. */
   tombstoned: "dddd4444-0001",
+  /** An organization whose allowlist names no repo canonical now. */
+  invalidOnly: "",
+  /** An organization with no allowlist: every repo may be read. */
+  unrestricted: "",
 };
 
 before(async () => {
@@ -165,6 +169,19 @@ test("every derived row is gone; tombstones, settings and other tasks stay", asy
       { piece_key: world.private, reason: "skipped" },
       { piece_key: world.tombstoned, reason: "deleted" },
     ],
+  );
+});
+
+test("an allowlist left with no canonical repo stays restrictive: empty, never unrestricted", async () => {
+  assert.deepEqual(
+    await rows(
+      "SELECT organization_id, repo_allowlist FROM dreamer_settings WHERE organization_id = ANY($1) ORDER BY organization_id",
+      [[world.invalidOnly, world.unrestricted]],
+    ),
+    [
+      { organization_id: world.invalidOnly, repo_allowlist: [] },
+      { organization_id: world.unrestricted, repo_allowlist: null },
+    ].sort((a, b) => a.organization_id.localeCompare(b.organization_id)),
   );
 });
 
@@ -294,7 +311,8 @@ const EXPECTED_SHAPE = {
     "dreamer_insights.kind": "NO",
     "dreamer_insights.no_change": "YES",
     "dreamer_proposals.citations": "NO",
-    "dreamer_labels.scope": "NO",
+    // Neither read nor written: no label needs one.
+    "dreamer_labels.scope": "YES",
     "dreamer_labels.pieces": "NO",
     "dreamer_records.friction": "NO",
     "dreamer_records.entry_id_floor": "NO",
@@ -375,6 +393,15 @@ async function seed() {
     slug: `reset-${suffix}`,
     createdAt: new Date(),
   });
+  for (const name of ["invalidOnly", "unrestricted"] as const) {
+    world[name] = randomUUID();
+    await db.insert(schema.organizationsTable).values({
+      id: world[name],
+      name,
+      slug: `reset-${name.toLowerCase()}-${suffix}`,
+      createdAt: new Date(),
+    });
+  }
   world.alice = randomUUID();
   await db.insert(schema.usersTable).values({
     id: world.alice,
@@ -478,6 +505,10 @@ async function seed() {
           "github.com/acme/.git",
         ],
       ],
+    );
+    await q(
+      `INSERT INTO dreamer_settings (organization_id, thresholds, repo_allowlist) VALUES ($1, '{}', $2), ($3, '{}', NULL)`,
+      [world.invalidOnly, ["github.com/acme/.git"], world.unrestricted],
     );
     await q(
       `INSERT INTO dreamer_tombstones (organization_id, user_id, piece_key, reason, direct) VALUES ($1, $2, $3, 'deleted', true)`,

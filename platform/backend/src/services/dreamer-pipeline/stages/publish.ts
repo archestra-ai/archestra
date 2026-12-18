@@ -152,11 +152,15 @@ function curatorDecisions(state: CuratorStage): DreamerRunDecision[] {
   }
 
   // Every insight a scope curated without an accepted proposal says why.
+  const scopeOf = new Map(
+    progress.scopes.flatMap((scope) =>
+      scope.insights.map((id): [string, ScopeProgress] => [id, scope]),
+    ),
+  );
   for (const insight of state.insights) {
-    const plan = progress.insights[insight.id];
-    if (!plan || proposed.has(insight.id)) continue;
-    const scope = progress.scopes.find((s) => s.key === plan.scope);
-    const why = scope && whyNoChange(scope, insight.id);
+    const scope = scopeOf.get(insight.id);
+    if (!scope || proposed.has(insight.id)) continue;
+    const why = whyNoChange(scope, insight.id);
     if (!why) continue;
     decisions.push({
       kind: "no_change",

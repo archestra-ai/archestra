@@ -35,7 +35,7 @@ export type InsightEvidence = {
 };
 
 /** The first day of the run's window, `YYYY-MM-DD`. */
-export function windowStart(run: RunContext): string {
+export function windowStart(run: Pick<RunContext, "now">): string {
   const since = new Date(`${run.now}T00:00:00Z`);
   since.setUTCDate(since.getUTCDate() - WINDOW_DAYS);
   return since.toISOString().slice(0, 10);
@@ -44,10 +44,10 @@ export function windowStart(run: RunContext): string {
 /**
  * The insights with their evidence of the window. Only evidence of the
  * window counts, as the corpus counts it: an older entry of an insight adds
- * no person, day, citation or input.
+ * no person, day, citation, quote or input.
  */
 export function windowInsights(
-  run: RunContext,
+  run: Pick<RunContext, "now">,
   state: CuratorStage,
 ): InsightEvidence[] {
   const since = windowStart(run);
@@ -57,6 +57,7 @@ export function windowInsights(
       .flatMap((id) => byId.get(id) ?? [])
       .filter((entry) => entry.day >= since);
     if (entries.length === 0) return [];
+    const kept = new Set(entries.map((entry) => entry.id));
     const repos = new Set(entries.map((e) => e.canonical_repo ?? null));
     const [repo] = [...repos];
     return [
@@ -65,7 +66,7 @@ export function windowInsights(
         what: insight.what,
         kind: insight.kind,
         description: insight.description,
-        quotes: insight.quotes,
+        quotes: insight.quotes.filter((quote) => kept.has(quote.entry)),
         entries,
         pieces: unique(entries.map(pieceOf)),
         prompts: intentPromptsByPiece(entries),

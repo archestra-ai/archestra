@@ -1,23 +1,18 @@
 import type {
   DreamerLabelTarget,
   DreamerLabelValue,
-  DreamerScope,
 } from "@archestra/shared/dreamer";
 import { and, eq, inArray, type SQL, sql } from "drizzle-orm";
 import db, { schema, withDbTransaction } from "@/database";
 import { canonicalRepoSql } from "./dreamer-canonical-repo";
 import { lockDreamerOrganization, pieceRefsOf } from "./dreamer-evidence";
-import {
-  insightTeam,
-  proposalCanonicalRepo,
-  proposalPieces,
-} from "./dreamer-visibility";
+import { proposalCanonicalRepo, proposalPieces } from "./dreamer-visibility";
 
 /** One label per item, shared by everyone: the last writer's stands. */
 class DreamerLabelModel {
   /**
    * Set the item's label, replacing whoever set it before. The label keeps
-   * what the item is as it is read now (its scope, canonical repo and cited
+   * what the item is as it is read now (its canonical repo and cited
    * pieces), so a dismissal still holds after the item is regrouped,
    * re-proposed under another name or deleted. Null when the item is gone.
    * It reads the item under the organization's run lock, which a retraction
@@ -36,15 +31,15 @@ class DreamerLabelModel {
       await lockDreamerOrganization(tx, params.organizationId);
       return tx.execute(sql`
       insert into ${schema.dreamerLabelsTable} (organization_id, target_type,
-        target_id, label, feedback, user_id, scope, canonical_repo, pieces)
+        target_id, label, feedback, user_id, canonical_repo, pieces)
       select ${params.organizationId}, ${params.targetType},
         ${params.targetId}::uuid, ${params.label}, ${params.feedback},
-        ${params.userId}, ${item.scope}, ${item.canonicalRepo}, ${item.pieces}
+        ${params.userId}, ${item.canonicalRepo}, ${item.pieces}
       ${item.from}
       on conflict (organization_id, target_type, target_id) do update set
         label = excluded.label, feedback = excluded.feedback,
-        user_id = excluded.user_id, scope = excluded.scope,
-        canonical_repo = excluded.canonical_repo, pieces = excluded.pieces,
+        user_id = excluded.user_id, canonical_repo = excluded.canonical_repo,
+        pieces = excluded.pieces,
         updated_at = now()
       returning id`);
     });
@@ -134,7 +129,7 @@ function insightPromptsOf(insightId: string): SQL {
 }
 
 /**
- * The item's scope, canonical repo and cited pieces as it is read now, over
+ * The item's canonical repo and cited pieces as it is read now, over
  * `from`, which holds the item's row or none when it is gone. An insight's
  * pieces are its entries' records; a proposal's are its live citations.
  */
@@ -142,13 +137,12 @@ function itemSnapshot(params: {
   organizationId: string;
   targetType: DreamerLabelTarget;
   targetId: string;
-}): { scope: SQL<DreamerScope>; canonicalRepo: SQL; pieces: SQL; from: SQL } {
+}): { canonicalRepo: SQL; pieces: SQL; from: SQL } {
   const { organizationId, targetId } = params;
   switch (params.targetType) {
     case "proposal": {
       const proposals = schema.dreamerProposalsTable;
       return {
-        scope: sql<DreamerScope>`${proposals.scope}`,
         canonicalRepo: proposalCanonicalRepo(),
         pieces: proposalPieces({ promptHashes: true, intentPrompts: true }),
         from: sql`from ${proposals}
@@ -163,7 +157,6 @@ function itemSnapshot(params: {
         join ${schema.dreamerRecordsTable} r on r.id = ie.record_id
         where ie.insight_id = ${targetId}`;
       return {
-        scope: sql<DreamerScope>`case when ${insightTeam()} then 'team' else 'personal' end`,
         canonicalRepo: sql`(
           select case when count(distinct x.repo) = 1 and bool_and(x.repo is not null)
             then min(x.repo) end

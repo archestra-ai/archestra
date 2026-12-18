@@ -36,8 +36,8 @@ const dreamerLabelsTable = pgTable(
     userId: text("user_id").references(() => usersTable.id, {
       onDelete: "set null",
     }),
-    /** The item's scope when labeled. */
-    scope: text("scope").$type<DreamerScope>().notNull(),
+    /** @deprecated Neither read nor written; kept as dropping a column is never rollout-safe. */
+    scope: text("scope").$type<DreamerScope>(),
     /** The item's canonical repo when labeled; null for none or unknown. */
     canonicalRepo: text("canonical_repo"),
     /**

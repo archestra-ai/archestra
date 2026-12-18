@@ -4,7 +4,7 @@ import type {
   DreamerRecordFields,
   DreamerTask,
 } from "@archestra/shared/dreamer";
-import { and, eq, isNotNull, type SQL, sql } from "drizzle-orm";
+import { and, eq, type SQL, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import db, { schema, type Transaction } from "@/database";
 import type {
@@ -940,8 +940,8 @@ async function deleteRecords(
 /**
  * After entries left the insights: one left with none is deleted, and the
  * others keep only the quotes of entries they still have (a quote is its
- * entry's text, which goes with it) and lose their no-change, which was
- * decided on the entries they had.
+ * entry's text, which goes with it). Their no-change went with the entries
+ * (`dreamer_insight_entries_clear_no_change`).
  */
 async function deleteEmptyInsights(
   executor: Executor,
@@ -962,15 +962,6 @@ async function deleteEmptyInsights(
     ), '[]'::jsonb)
     where i.id = any(${sql.param(insightIds)}::uuid[])
       and i.quotes <> '[]'::jsonb`);
-  await executor
-    .update(insights)
-    .set({ noChange: null })
-    .where(
-      and(
-        idArrayCondition(insights.id, insightIds),
-        isNotNull(insights.noChange),
-      ),
-    );
   const gone = await executor
     .delete(insights)
     .where(

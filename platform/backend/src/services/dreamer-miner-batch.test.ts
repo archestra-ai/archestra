@@ -665,6 +665,62 @@ describe("the Miner in batches", () => {
     });
   });
 
+  test("a request answered with no text is a billed failure: its tokens count before it is sent again", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const world = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    const filtered: FakeResult = {
+      response: {
+        status_code: 200,
+        body: {
+          choices: [
+            { index: 0, message: { role: "assistant", content: null } },
+          ],
+          usage: USAGE,
+        },
+      },
+      error: null,
+    };
+    const openRouter = fakeOpenRouter({
+      script: ["validating", "in_progress", "completed"],
+      answer: ({ batch, index }) =>
+        batch === 1 && index === 0 ? filtered : ok(MINED),
+    });
+    const runId = await world.createRun();
+
+    await runThroughQueue(runId);
+
+    const [first, again] = openRouter.sent;
+    expect(again).toHaveLength(1);
+    const rows = await minerRows();
+    expect(rows).toHaveLength(4);
+    for (const row of rows) {
+      expect(row).toMatchObject({ inputTokens: 100, outputTokens: 20 });
+      expect(Number(row.cost)).toBeCloseTo(
+        100 * PRICE.prompt + 20 * PRICE.completion,
+        12,
+      );
+    }
+    expect(rows.find(({ id }) => id === first[0])?.response).toMatchObject({
+      error: expect.any(String),
+    });
+    expect(await runRow(runId)).toMatchObject({
+      status: "done",
+      sessionsSucceeded: 3,
+      stageTokens: expect.objectContaining({
+        miner: { input: 400, output: 80 },
+      }),
+    });
+  });
+
   test("a step stopped while it reads the results resumes from the batch it sent: nothing is sent twice", async ({
     makeOrganization,
     makeUser,

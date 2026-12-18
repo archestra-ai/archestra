@@ -427,6 +427,12 @@ pub enum Action {
     RemoveContext {
         name: String,
     },
+    /// "Revoke" of the hosts window: signs this computer out of the
+    /// context's deployment, as `archestra logout --context <name>` does.
+    /// The context stays.
+    RevokeContext {
+        name: String,
+    },
     StartBridge,
     /// The page of the app's maker that installs it.
     Install {
@@ -1390,6 +1396,54 @@ pub const ADD_FROM_PROFILE: &str = "Add from profile";
 /// The title of the hosts window.
 pub const HOSTS_TITLE: &str = "Hosts";
 
+/// The sign-ins of this computer, for the hosts window: when each was last
+/// used, by the origin of its deployment, and the time now, in seconds
+/// since 1970.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SignIns {
+    pub last_used: Vec<(String, u64)>,
+    pub now: u64,
+}
+
+impl SignIns {
+    /// When the sign-in to the deployment of `base_url` was last used.
+    /// `None`: this computer is not signed in there.
+    fn last_used(&self, base_url: &str) -> Option<u64> {
+        let origin = crate::connect::remote::origin_of(base_url);
+        self.last_used
+            .iter()
+            .find(|(of, _)| *of == origin)
+            .map(|(_, at)| *at)
+    }
+}
+
+/// When a sign-in was last used, in words, as the devices table of the
+/// Connect page says it of this computer: "Last used 5 minutes ago".
+pub fn last_used_words(at: u64, now: u64) -> String {
+    const MINUTE: u64 = 60;
+    const HOUR: u64 = 60 * MINUTE;
+    const DAY: u64 = 24 * HOUR;
+    const MONTH: u64 = 30 * DAY;
+    const YEAR: u64 = 365 * DAY;
+    let ago = now.saturating_sub(at);
+    if ago < MINUTE {
+        return "Last used just now".to_owned();
+    }
+    let (count, unit) = if ago < HOUR {
+        (ago / MINUTE, "minute")
+    } else if ago < DAY {
+        (ago / HOUR, "hour")
+    } else if ago < MONTH {
+        (ago / DAY, "day")
+    } else if ago < YEAR {
+        (ago / MONTH, "month")
+    } else {
+        (ago / YEAR, "year")
+    };
+    let plural = if count == 1 { "" } else { "s" };
+    format!("Last used {count} {unit}{plural} ago")
+}
+
 /// The hosts window, ready to draw: one row for each host, then "Add from
 /// profile" and "Close". Every desktop draws it from this.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1420,10 +1474,37 @@ pub struct HostRow {
     pub toggle: (&'static str, Action),
     pub rename: Action,
     pub remove: Action,
+    /// When this computer last used its sign-in to the host
+    /// ([`last_used_words`]). `None`: it is not signed in there.
+    pub last_used: Option<String>,
+    /// "Revoke": signs this computer out of the host, as the Revoke of the
+    /// device on its Connect page does from the other side. `None`: it is
+    /// not signed in there.
+    pub revoke: Option<Action>,
 }
 
-/// The hosts window of `state`.
-pub fn hosts_view(state: &State) -> HostsView {
+impl HostsView {
+    /// The two windows differ at most in the words of the last uses, which
+    /// change every minute and with each token: a window writes them in
+    /// place, and keeps its focus and its tip. A host that gained or lost
+    /// its sign-in is another window.
+    pub fn same_but_last_used_words(&self, other: &Self) -> bool {
+        let without_words = |view: &Self| {
+            let mut view = view.clone();
+            for host in &mut view.hosts {
+                host.last_used = host.last_used.as_ref().map(|_| String::new());
+            }
+            view
+        };
+        without_words(self) == without_words(other)
+    }
+}
+
+/// The title of the button of a host that signs this computer out of it.
+pub const REVOKE: &str = "Revoke";
+
+/// The hosts window of `state`, with the sign-ins of this computer.
+pub fn hosts_view(state: &State, sign_ins: &SignIns) -> HostsView {
     let busy = in_work(state);
     let contexts = match &state.contexts {
         Contexts::Ready(contexts) => contexts,
@@ -1442,6 +1523,7 @@ pub fn hosts_view(state: &State) -> HostsView {
             let name = context.name.clone();
             let (sign, words) = host_state(context, state);
             let toggle = host_action(context, state);
+            let last_used = sign_ins.last_used(&context.base_url);
             HostRow {
                 shown: context.shown(),
                 address: context.base_url.clone(),
@@ -1449,7 +1531,9 @@ pub fn hosts_view(state: &State) -> HostsView {
                 state: words,
                 toggle,
                 rename: Action::RenameContext { name: name.clone() },
-                remove: Action::RemoveContext { name },
+                remove: Action::RemoveContext { name: name.clone() },
+                last_used: last_used.map(|at| last_used_words(at, sign_ins.now)),
+                revoke: last_used.map(|_| Action::RevokeContext { name }),
             }
         })
         .collect();
@@ -2309,7 +2393,7 @@ mod tests {
                     "Manage hosts -> ManageHosts",
                 ]
             );
-            assert!(hosts_view(&waits).busy);
+            assert!(hosts_view(&waits, &SignIns::default()).busy);
         }
     }
 
@@ -3122,7 +3206,7 @@ mod tests {
 
         // The hosts window and `archestra status` say the same.
         let row = |state: &State| {
-            let view = hosts_view(state);
+            let view = hosts_view(state, &SignIns::default());
             (view.hosts[0].sign, view.hosts[0].state)
         };
         assert_eq!(row(&signed_in()), (Sign::On, "Connected"));
@@ -3191,7 +3275,12 @@ mod tests {
             reach: Reach::Unreachable,
             ..state()
         };
-        let view = hosts_view(&two);
+        // This computer is signed in to the first host, not to the second.
+        let sign_ins = SignIns {
+            last_used: vec![("https://acme.example.com".to_owned(), 1_000)],
+            now: 1_000 + 5 * 60,
+        };
+        let view = hosts_view(&two, &sign_ins);
         assert!(!view.busy);
         assert_eq!(view.note, None);
         assert_eq!(
@@ -3213,8 +3302,28 @@ mod tests {
                 remove: Action::RemoveContext {
                     name: "acme.example.com".to_owned()
                 },
+                last_used: Some("Last used 5 minutes ago".to_owned()),
+                revoke: Some(Action::RevokeContext {
+                    name: "acme.example.com".to_owned()
+                }),
             }
         );
+        // Not signed in: nothing to revoke, and no last use.
+        assert_eq!(view.hosts[1].last_used, None);
+        assert_eq!(view.hosts[1].revoke, None);
+        // A minute later only the words of the last use differ: a window
+        // writes them in place. A sign-in that ends is another window.
+        let later = hosts_view(
+            &two,
+            &SignIns {
+                now: sign_ins.now + 60,
+                ..sign_ins.clone()
+            },
+        );
+        assert_ne!(later, view);
+        assert!(later.same_but_last_used_words(&view));
+        let signed_out = hosts_view(&two, &SignIns::default());
+        assert!(!signed_out.same_but_last_used_words(&view));
         assert_eq!(view.hosts[1].sign, Sign::Off);
         assert_eq!(view.hosts[1].state, "Disconnected");
         assert_eq!(
@@ -3227,13 +3336,13 @@ mod tests {
             )
         );
         let busy = State { busy: true, ..two };
-        assert!(hosts_view(&busy).busy);
+        assert!(hosts_view(&busy, &SignIns::default()).busy);
         // No host yet: the window says where one comes from.
         let none = State {
             contexts: Contexts::Ready(Vec::new()),
             ..state()
         };
-        let view = hosts_view(&none);
+        let view = hosts_view(&none, &SignIns::default());
         assert!(view.hosts.is_empty());
         assert!(view.empty, "macOS draws its empty state");
         assert_eq!(
@@ -3248,9 +3357,28 @@ mod tests {
             contexts: Contexts::Unreadable("contexts.json is broken".to_owned()),
             ..state()
         };
-        let view = hosts_view(&unreadable);
+        let view = hosts_view(&unreadable, &SignIns::default());
         assert_eq!(view.note.as_deref(), Some("contexts.json is broken"));
         assert!(!view.empty, "an error is no empty state");
+    }
+
+    /// The last use of a sign-in in words, as the Connect page says the
+    /// last activity of a device.
+    #[test]
+    fn the_last_use_of_a_sign_in_in_words() {
+        let now = 10_000_000_000;
+        let words = |ago: u64| last_used_words(now - ago, now);
+        assert_eq!(words(0), "Last used just now");
+        assert_eq!(words(59), "Last used just now");
+        assert_eq!(words(60), "Last used 1 minute ago");
+        assert_eq!(words(59 * 60), "Last used 59 minutes ago");
+        assert_eq!(words(3600), "Last used 1 hour ago");
+        assert_eq!(words(26 * 3600), "Last used 1 day ago");
+        assert_eq!(words(3 * 86_400), "Last used 3 days ago");
+        assert_eq!(words(65 * 86_400), "Last used 2 months ago");
+        assert_eq!(words(800 * 86_400), "Last used 2 years ago");
+        // A clock that went back is no use in the future.
+        assert_eq!(last_used_words(now + 100, now), "Last used just now");
     }
 
     #[test]
@@ -3325,7 +3453,10 @@ mod tests {
             lines[1],
             "127.0.0.1:3611 · Disconnected -> UseContext { name: \"127.0.0.1-3611\" }"
         );
-        assert_eq!(hosts_view(&state).hosts[1].address, "http://127.0.0.1:3611");
+        assert_eq!(
+            hosts_view(&state, &SignIns::default()).hosts[1].address,
+            "http://127.0.0.1:3611"
+        );
         // A name that a person gave shows as given; the hosts window still
         // says which Archestra it is.
         let named = State {
@@ -3339,7 +3470,10 @@ mod tests {
             drawn(&menu(&named))[0],
             "My company · Connected -> DisconnectContext { name: \"My company\" }"
         );
-        assert_eq!(hosts_view(&named).hosts[0].address, "http://127.0.0.1:3611");
+        assert_eq!(
+            hosts_view(&named, &SignIns::default()).hosts[0].address,
+            "http://127.0.0.1:3611"
+        );
         let state = State {
             contexts: Contexts::Ready(vec![local(true)]),
             ..state

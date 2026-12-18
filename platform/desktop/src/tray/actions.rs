@@ -384,6 +384,10 @@ enum Job {
     Login,
     /// A change of the contexts themselves: a rename, a removal.
     Contexts,
+    /// "Revoke" of a host: `archestra logout`. No Cancel stops it: one
+    /// stopped half way would leave apps disconnected and the sign-in
+    /// alive.
+    SignOut,
     /// The update of the program, which the tray icon starts by itself.
     Update,
     /// The upload of the Claude Code sessions.
@@ -392,19 +396,22 @@ enum Job {
 
 impl Job {
     /// Two runs that must not run at the same time: two of one app, two
-    /// that move the MCP bridge, and an update, a change of the contexts
-    /// or a run over the clients of a deployment with any other.
+    /// that move the MCP bridge, and an update, a change of the contexts,
+    /// a sign-out or a run over the clients of a deployment with any other.
     fn conflicts(self, other: Self) -> bool {
         // An upload goes on beside the clients and the MCP bridge: only a
-        // second one, an update of the program and a removal of its
-        // context stop it.
+        // second one, an update of the program, a removal of its context
+        // and a sign-out, which ends the device it uploads with, stop it.
         if self == Self::Sessions || other == Self::Sessions {
             return matches!(
                 (self, other),
                 (
                     Self::Sessions,
-                    Self::Sessions | Self::Update | Self::Contexts
-                ) | (Self::Update | Self::Contexts, Self::Sessions)
+                    Self::Sessions | Self::Update | Self::Contexts | Self::SignOut
+                ) | (
+                    Self::Update | Self::Contexts | Self::SignOut,
+                    Self::Sessions
+                )
             );
         }
         let app = |job: Self| match job {
@@ -416,7 +423,12 @@ impl Job {
         let alone = |job: Self| {
             matches!(
                 job,
-                Self::Update | Self::Contexts | Self::Switch | Self::Clients | Self::Login
+                Self::Update
+                    | Self::Contexts
+                    | Self::Switch
+                    | Self::Clients
+                    | Self::Login
+                    | Self::SignOut
             )
         };
         if alone(self) || alone(other) {
@@ -973,6 +985,11 @@ pub fn perform(action: &Action, seams: &Seams<'_>) -> After {
         Action::AddContext => add_from_file(seams),
         Action::RenameContext { name } => rename(name, seams),
         Action::RemoveContext { name } => remove(name, seams),
+        Action::RevokeContext { name } => {
+            if let Some(context) = known(home, name) {
+                revoke(&context, seams);
+            }
+        }
         Action::StartBridge => bridge(
             Job::BridgeStart,
             "The MCP bridge did not start.",
@@ -2293,7 +2310,13 @@ fn manage_hosts(seams: &Seams<'_>) -> After {
         let mut rows: Vec<String> = view
             .hosts
             .iter()
-            .map(|host| format!("{} · {} · {}", host.shown, host.state, host.address))
+            .map(|host| {
+                let mut row = format!("{} · {} · {}", host.shown, host.state, host.address);
+                if let Some(last_used) = &host.last_used {
+                    row = format!("{row} · {last_used}");
+                }
+                row
+            })
             .collect();
         rows.push(model::ADD_FROM_PROFILE.to_owned());
         let question = ListQuestion {
@@ -2312,11 +2335,11 @@ fn manage_hosts(seams: &Seams<'_>) -> After {
         };
         let action = match view.hosts.get(chosen) {
             Some(host) => {
-                let choices = [
-                    host.toggle.clone(),
-                    ("Rename", host.rename.clone()),
-                    ("Remove", host.remove.clone()),
-                ];
+                let mut choices = vec![host.toggle.clone(), ("Rename", host.rename.clone())];
+                if let Some(revoke) = &host.revoke {
+                    choices.push((model::REVOKE, revoke.clone()));
+                }
+                choices.push(("Remove", host.remove.clone()));
                 let question = ListQuestion {
                     title: model::HOSTS_TITLE.to_owned(),
                     text: format!("{} ({})", host.shown, host.address),
@@ -2610,6 +2633,46 @@ fn renamed(context: &Context, typed: &str, seams: &Seams<'_>) -> Renamed {
                 .notify(Notice::warning(of_a_command(&error.to_string(), home)));
             Renamed::Done
         }
+    }
+}
+
+/// "Revoke" of a host: `archestra logout --context <name>`, the Revoke of
+/// this device on the host's Connect page from this side. The apps of the
+/// sign-in come off, the refresh token ends in the deployment, and so does
+/// the device of the MCP bridge and the session uploads. The host stays:
+/// a connect of it signs in again, with one approval in the browser.
+fn revoke(context: &Context, seams: &Seams<'_>) {
+    let shown = shown(context);
+    let cancel = Cancel::default();
+    let Some(_running) = seams.runs.begin(Job::SignOut, cancel.clone()) else {
+        return busy(seams);
+    };
+    // The run takes off the apps of the sign-in, and the host with them:
+    // each line says so until the run ends.
+    let _leaving = seams.runs.leave(&context.base_url);
+    let _apps: Vec<Marked<'_>> = crate::connect::commands::apps_of_grant(
+        seams.env.home(),
+        &crate::connect::remote::origin_of(&context.base_url),
+    )
+    .iter()
+    .filter_map(|id| apps::find(id))
+    .map(|app| seams.runs.mark_app(app.id, AppStatus::Disconnecting))
+    .collect();
+    let ran = run_of(
+        seams,
+        &["logout", "--context", &context.name],
+        &cancel,
+        context.app_name.clone(),
+    );
+    if ran.succeeded() {
+        seams.desktop.notify(Notice::plain(format!(
+            "This computer is signed out of {shown}."
+        )));
+    } else {
+        seams.desktop.tell(
+            &ran.failure()
+                .unwrap_or_else(|| format!("This computer could not be signed out of {shown}.")),
+        );
     }
 }
 
@@ -4599,6 +4662,92 @@ mod tests {
         perform(&use_staging, &test.seams(&program, &person));
         let last = person.drawn.lock().unwrap().last().cloned().expect("end");
         assert_eq!(last.title, "Connected to staging");
+    }
+
+    /// "Revoke" of a host: `archestra logout --context <name>`. While it
+    /// runs, the host and the apps of its sign-in say they disconnect; an
+    /// app with a setup token of its own is not the sign-in's.
+    #[test]
+    fn revoke_signs_this_computer_out_of_the_host() {
+        let home = home();
+        write_receipt(home.path(), "codex", "https://acme.example.com", "setup-1");
+        let mut of_sign_in = receipt::load(home.path(), "codex")
+            .expect("a receipt")
+            .expect("a receipt");
+        of_sign_in.revoke_token = crate::grant::marker("setup-1");
+        of_sign_in.save(home.path()).expect("a receipt");
+        write_receipt(
+            home.path(),
+            "claude-code",
+            "https://acme.example.com",
+            "setup-2",
+        );
+        let test = Test::new(home.path());
+        let (started, wait) = std::sync::mpsc::channel();
+        let (go_on, held) = std::sync::mpsc::channel::<()>();
+        let program = Scripted::new(home.path()).then(move |_, cancel| {
+            started.send(()).expect("started");
+            held.recv().expect("the test goes on");
+            assert!(!cancel.is_cancelled(), "no Cancel stops a sign-out");
+            said(0, &["archestra is signed out of acme.example.com."])
+        });
+        let person = Person::default();
+        let revoke = Action::RevokeContext {
+            name: "acme".to_owned(),
+        };
+        std::thread::scope(|scope| {
+            let worker = scope.spawn(|| perform(&revoke, &test.seams(&program, &person)));
+            wait.recv().expect("the run started");
+            assert_eq!(test.runs.app("codex"), Some(AppStatus::Disconnecting));
+            assert_eq!(test.runs.app("claude-code"), None);
+            assert_eq!(
+                test.runs.host(),
+                Some((
+                    "https://acme.example.com".to_owned(),
+                    HostRun::Disconnecting
+                ))
+            );
+            // A Cancel of a client, from a menu that still shows one, does
+            // not stop the sign-out half way.
+            test.runs.cancel("codex");
+            go_on.send(()).expect("the run ends");
+            worker.join().expect("the worker");
+        });
+        assert_eq!(program.runs(), ["logout --context acme"]);
+        assert_eq!(test.runs.app("codex"), None);
+        assert_eq!(test.runs.host(), None);
+        assert!(test.runs.idle());
+        assert_eq!(person.texts(), ["This computer is signed out of acme."]);
+        assert!(person.told().is_empty());
+    }
+
+    /// A revoke that does not go through says why, in a window: the row
+    /// keeps its "Revoke" for another try.
+    #[test]
+    fn a_revoke_that_fails_says_why() {
+        let home = home();
+        let test = Test::new(home.path());
+        let program = Scripted::new(home.path()).then(|_, _| {
+            said(
+                1,
+                &["!archestra could not sign out of acme.example.com: no answer."],
+            )
+        });
+        let person = Person::default();
+        let revoke = Action::RevokeContext {
+            name: "acme".to_owned(),
+        };
+        perform(&revoke, &test.seams(&program, &person));
+        assert_eq!(
+            person.told(),
+            ["archestra could not sign out of acme.example.com: no answer."]
+        );
+        // An unknown host: nothing runs.
+        let unknown = Action::RevokeContext {
+            name: "nowhere".to_owned(),
+        };
+        perform(&unknown, &test.seams(&program, &person));
+        assert_eq!(program.runs(), ["logout --context acme"]);
     }
 
     #[test]
@@ -6666,6 +6815,13 @@ mod tests {
         assert!(Job::SignIn("codex").conflicts(connect("codex")));
         assert!(Job::SignIn("codex").conflicts(Job::Disconnect("codex")));
         assert!(!Job::SignIn("codex").conflicts(Job::SignIn("cursor")));
+        // A sign-out runs alone, also beside an upload, whose device it
+        // ends; and no Cancel of a client stops it.
+        for other in [connect("codex"), Job::Bridge, Job::Clients, Job::Sessions] {
+            assert!(Job::SignOut.conflicts(other) && other.conflicts(Job::SignOut));
+        }
+        assert_eq!(cancel_key(Job::SignOut, "codex"), None);
+        assert_eq!(cancel_key(Job::Clients, "codex"), Some(NO_APP));
     }
 
     /// A receipt with the tools set up and the sign-in in `sign_in`.

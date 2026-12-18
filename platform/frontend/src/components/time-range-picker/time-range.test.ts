@@ -23,6 +23,9 @@ describe("parseTimeExpression", () => {
     ["now/d", new Date(2026, 9, 13, 0, 0)],
     ["now-1d/d", new Date(2026, 9, 12, 0, 0)],
     ["now/w", new Date(2026, 9, 12, 0, 0)],
+    ["now/M", new Date(2026, 9, 1, 0, 0)],
+    ["now-1M/M", new Date(2026, 8, 1, 0, 0)],
+    ["now/y", new Date(2026, 0, 1, 0, 0)],
     ["2026-10-01", new Date(2026, 9, 1, 0, 0)],
     ["2026-10-01 09:30", new Date(2026, 9, 1, 9, 30)],
     ["2026-10-01T09:30", new Date(2026, 9, 1, 9, 30)],
@@ -31,12 +34,17 @@ describe("parseTimeExpression", () => {
     expect(parseTimeExpression(text, NOW)).toEqual(expected);
   });
 
-  it.each(["yesterday", "now-6", "now-6x", "2026-02-31", "2026-13-01", ""])(
-    "names no moment for %j",
-    (text) => {
-      expect(parseTimeExpression(text, NOW)).toBeUndefined();
-    },
-  );
+  it.each([
+    "yesterday",
+    "now-6",
+    "now-6x",
+    "now/h",
+    "2026-02-31",
+    "2026-13-01",
+    "",
+  ])("names no moment for %j", (text) => {
+    expect(parseTimeExpression(text, NOW)).toBeUndefined();
+  });
 });
 
 describe("describeTimeRange", () => {
@@ -115,6 +123,17 @@ describe("statistics timeframes", () => {
       timeRangeToStatisticsTimeframe({ from: "now-6h", to: "now" }, NOW),
     ).toBe(
       `custom:${new Date(2026, 9, 13, 6, 0).toISOString()}_${NOW.toISOString()}`,
+    );
+    expect(
+      timeRangeToStatisticsTimeframe({ from: "now/M", to: "now" }, NOW),
+    ).toBe(
+      `custom:${new Date(2026, 9, 1, 0, 0).toISOString()}_${NOW.toISOString()}`,
+    );
+  });
+
+  it("names the month-to-date range by its label", () => {
+    expect(describeTimeRange({ from: "now/M", to: "now" }, NOW)).toBe(
+      "This month so far",
     );
   });
 

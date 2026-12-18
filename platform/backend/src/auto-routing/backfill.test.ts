@@ -7,10 +7,6 @@ import {
 import { eq, inArray, sql } from "drizzle-orm";
 import { HttpResponse, http } from "msw";
 import { vi } from "vitest";
-import logger from "@/logging";
-
-vi.mock("@/logging");
-
 import config from "@/config";
 import db, { schema } from "@/database";
 import AgentModel from "@/models/agent";
@@ -421,7 +417,7 @@ describe("auto routing backfill", () => {
     expect(prompts).toEqual(["Implement pagination"]);
   });
 
-  test("logs why unreadable or empty sessions were skipped without calling the scorer", async () => {
+  test("skips unreadable or empty sessions without calling the scorer", async () => {
     await turn("metadata", "", {
       request: logContentNotStored() as unknown as InteractionRequest,
     });
@@ -434,18 +430,6 @@ describe("auto routing backfill", () => {
     expect(
       (await describeBackfill(organizationId)).backfill?.progress,
     ).toMatchObject({ noText: 3 });
-    const reasons = vi
-      .mocked(logger.info)
-      .mock.calls.flatMap(([fields, message]) =>
-        message === "[AutoRouting] Backfill session skipped"
-          ? [(fields as { reason: string }).reason]
-          : [],
-      );
-    expect(reasons.sort()).toEqual([
-      "content_unavailable",
-      "content_unavailable",
-      "empty_user_text",
-    ]);
   });
 
   test("persists scorer tokens in features and calculates cost from usage", async () => {

@@ -10,7 +10,7 @@ import type { ConnectionSetupPlatform } from "./connection-setup";
  * gateway recognises from its sign-in), or `oauth:<OAuth client id>` for an
  * agent known only from its gateway sign-in.
  */
-export const ConnectedClientIdSchema = z.string().min(1).max(2048);
+const ConnectedClientIdSchema = z.string().min(1).max(2048);
 export type ConnectedClientId = z.infer<typeof ConnectedClientIdSchema>;
 
 /**
@@ -18,7 +18,7 @@ export type ConnectedClientId = z.infer<typeof ConnectedClientIdSchema>;
  * for agents set up by hand, their gateway OAuth sign-in (one entry per
  * client). What the Connect page reads.
  */
-export const ConnectedClientSchema = z.object({
+const ConnectedClientSchema = z.object({
   clientId: ConnectedClientIdSchema,
   /** The Connect page name, or the name the agent registered with. */
   name: z.string(),
@@ -63,6 +63,16 @@ export const ConnectedClientSchema = z.object({
   disconnectedAt: z.string().optional(),
 });
 export type ConnectedClient = z.infer<typeof ConnectedClientSchema>;
+
+/** What the signed-in user connected, as the Connect page reads it. */
+export const ConnectedClientsSchema = z.object({
+  /**
+   * The `archestra` app holds a sign-in of this user that has not expired,
+   * on some computer. It ends when they log out in the app.
+   */
+  appSignedIn: z.boolean(),
+  clients: z.array(ConnectedClientSchema),
+});
 
 /** A connected client with the setup details the audit log keeps. */
 export interface ConnectedClientRecord extends ConnectedClient {

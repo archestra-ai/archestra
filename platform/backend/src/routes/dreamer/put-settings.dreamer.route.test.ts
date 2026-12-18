@@ -1,3 +1,5 @@
+import { eq } from "drizzle-orm";
+import db, { schema } from "@/database";
 import { GithubAppConfigModel } from "@/models";
 import DreamerSettingsModel from "@/models/dreamer-settings";
 import LlmProviderApiKeyModelLinkModel from "@/models/llm-provider-api-key-model";
@@ -38,11 +40,6 @@ describe("PUT /api/dreamer/settings", () => {
       minPrompts: 2,
       minMinutes: 1,
       insightSessions: 2,
-      ruleSessions: 2,
-      editSessions: 2,
-      setupSessions: 2,
-      skillSessions: 2,
-      skillDays: 2,
       teamPeople: 2,
     },
     ...overrides,
@@ -193,6 +190,41 @@ describe("PUT /api/dreamer/settings", () => {
     expect(foreign.statusCode, foreign.body).toBe(400);
     expect(keyless.statusCode, keyless.body).toBe(400);
     expect(await DreamerSettingsModel.find(ctx.organizationId)).toBeNull();
+  });
+
+  test("thresholds an older version stored read as today's, a team of one as two", async () => {
+    expect((await put(ctx.member, body())).statusCode).toBe(200);
+    await db
+      .update(schema.dreamerSettingsTable)
+      .set({
+        thresholds: {
+          minPrompts: 5,
+          minMinutes: 1,
+          insightSessions: 2,
+          ruleSessions: 3,
+          skillDays: 3,
+          teamPeople: 1,
+        } as never,
+      })
+      .where(
+        eq(schema.dreamerSettingsTable.organizationId, ctx.organizationId),
+      );
+
+    expect((await settings(ctx.member)).thresholds).toEqual({
+      minPrompts: 5,
+      minMinutes: 1,
+      insightSessions: 2,
+      teamPeople: 2,
+    });
+  });
+
+  test("refuses a team of one person", async () => {
+    const payload = body();
+    payload.thresholds.teamPeople = 1;
+
+    const response = await put(ctx.member, payload);
+
+    expect(response.statusCode).toBe(400);
   });
 
   test("neither sets nor clears the repository access", async () => {

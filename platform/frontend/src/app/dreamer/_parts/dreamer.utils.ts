@@ -35,9 +35,6 @@ export const SCOPE_LABELS: Record<DreamerScope, string> = {
   team: "Team",
 };
 
-/** The scopes in the order the UI lists them. */
-export const SCOPES: DreamerScope[] = ["personal", "team"];
-
 /** A commit as the UI shows it: its first seven characters. */
 export function shortSha(sha: string): string {
   return sha.slice(0, 7);
@@ -172,6 +169,20 @@ export function proposalDiff(proposal: DreamerProposal): {
     default:
       return { path, lines: added(textField(body, "text")) };
   }
+}
+
+/**
+ * A pull request's link as `owner/repo#12`; another link as it is.
+ */
+export function pullRequestLabel(url: string): string {
+  const match = /^https?:\/\/[^/]+\/([^/]+\/[^/]+)\/pull\/(\d+)/.exec(url);
+  return match ? `${match[1]}#${match[2]}` : url;
+}
+
+/** A run's curator trajectories page, open on one scope when given. */
+export function trajectoriesHref(runId: string, scopeKey?: string): string {
+  const base = `/dreamer/runs/${runId}/trajectories`;
+  return scopeKey ? `${base}?scope=${encodeURIComponent(scopeKey)}` : base;
 }
 
 // === The owner filter ===

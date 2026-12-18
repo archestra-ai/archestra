@@ -1,5 +1,5 @@
 import { and, eq, gte } from "drizzle-orm";
-import db, { schema } from "@/database";
+import db, { schema, type Transaction } from "@/database";
 import type { ConnectionSetupPlatform, DesktopDevice } from "@/types";
 
 class DesktopDeviceModel {
@@ -127,8 +127,9 @@ class DesktopDeviceModel {
   static async deleteForUser(params: {
     id: string;
     userId: string;
+    tx?: Transaction;
   }): Promise<DesktopDevice | null> {
-    const [device] = await db
+    const [device] = await (params.tx ?? db)
       .delete(schema.desktopDevicesTable)
       .where(
         and(

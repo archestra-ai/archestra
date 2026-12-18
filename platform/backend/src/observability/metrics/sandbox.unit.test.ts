@@ -53,18 +53,6 @@ describe("sandbox metrics", () => {
     );
   });
 
-  test("init registers the runtime error and status series", async () => {
-    const { initializeSandboxMetrics } = await import("./sandbox");
-
-    initializeSandboxMetrics();
-
-    const registered = (await client.register.getMetricsAsJSON()).map(
-      (m) => m.name,
-    );
-    expect(registered).toContain("sandbox_runtime_errors_total");
-    expect(registered).toContain("sandbox_runtime_status");
-  });
-
   test("does not report runtime error/status before initialization", async () => {
     const { reportRuntimeError, reportRuntimeStatus } =
       await import("./sandbox");

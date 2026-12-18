@@ -100,8 +100,8 @@ if os.name != 'nt':
       'shared',
       'docker/scripts',
       'docker/prev-static-assets',
-      # The Dockerfile's archestra-cli-release stage reads this file.
-      'archestra-cli/release.lock.json',
+      # The Dockerfile's desktop-release stage reads this file.
+      'desktop/release.lock.json',
     ],
     ignore=[
       '**/node_modules',

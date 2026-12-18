@@ -3,7 +3,7 @@
  * arguments a user adds to the command of a desktop MCP server. A program
  * from before it does not know the `arguments` key of its config: it starts
  * the command with no arguments of the user. Keep it equal to the `version`
- * of `platform/archestra-cli/Cargo.toml` that first has the arguments.
+ * of `platform/desktop/Cargo.toml` that first has the arguments.
  */
 export const DESKTOP_MCP_ARGUMENTS_MIN_PROGRAM_VERSION = "0.1.2";
 
@@ -21,7 +21,7 @@ export function programAppliesDesktopMcpArguments(
 /**
  * The first version of the `archestra` program whose MCP bridge updates by
  * itself on macOS and Linux. On Windows each version does. Keep it equal to
- * the `version` of `platform/archestra-cli/Cargo.toml` that first has it.
+ * the `version` of `platform/desktop/Cargo.toml` that first has it.
  */
 export const MCP_BRIDGE_AUTO_UPDATE_MIN_PROGRAM_VERSION = "0.1.9";
 

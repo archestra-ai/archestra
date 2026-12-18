@@ -20,7 +20,7 @@ workflows:
         - 'archestra-ai/.github@v1.48.1'
         - 'docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550'
         - 'docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069'
-    '.github/workflows/build-archestra-cli.yml':
+    '.github/workflows/build-desktop.yml':
         - 'actions/attest-build-provenance@v4.2.2'
         - 'actions/checkout@v7.0.1'
         - 'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333'
@@ -179,7 +179,7 @@ workflows:
     '.github/workflows/pr-title-linter.yml':
         - 'archestra-ai/.github@v1.48.0'
     '.github/workflows/previous-release-published.yml':
-        - 'archestra-ai/.github@v1.48.0'
+        - 'archestra-ai/.github@v1.52.0'
     '.github/workflows/publish-docs-on-main.yml': []
     '.github/workflows/publish-platform-helm-chart.yml':
         - 'actions/checkout@v7.0.1'
@@ -193,6 +193,7 @@ workflows:
     '.github/workflows/release-finalize.yml':
         - 'actions/checkout@v7.0.1'
         - 'archestra-ai/.github@v1.48.0'
+    '.github/workflows/release-please-desktop.yml': []
     '.github/workflows/release-please.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333'
@@ -240,6 +241,9 @@ workflows:
     '.github/workflows/warm-e2e-image-caches.yml':
         - 'actions/cache@v6.1.0'
         - 'actions/checkout@v7.0.1'
+    '.github/workflows/warm-desktop-check-caches.yml':
+        - 'actions/checkout@v7.0.1'
+        - 'swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0'
     '.github/workflows/warm-rust-check-caches.yml':
         - 'actions/checkout@v7.0.1'
         - 'swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0'
@@ -392,6 +396,11 @@ dependencies:
     'archestra-ai/.github@v1.51.0':
         ref: 'v1.51.0'
         commit: 'sha1-c4e43fb4c0912c1a89ff4dd3d1b517e72e1cdbe4'
+        owner_id: 216022683
+        repo_id: 1192166927
+    'archestra-ai/.github@v1.52.0':
+        ref: 'v1.52.0'
+        commit: 'sha1-a3d3a450fdd820ffd779db8c9dd57df638a19ca1'
         owner_id: 216022683
         repo_id: 1192166927
     'astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951':

@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, notInArray, sql } from "drizzle-orm";
+import { and, asc, eq, notInArray, sql } from "drizzle-orm";
 import db, { schema, type Transaction } from "@/database";
 import type {
   CodingSessionClientId,
@@ -256,28 +256,6 @@ class CodingSessionModel {
       .update(sessions)
       .set({ minerState: params.minerState })
       .where(eq(sessions.id, params.id));
-  }
-
-  /** The newest checkout the person uploaded for each of these projects. */
-  static async findCheckouts(params: {
-    owner: Owner;
-    projects: string[];
-  }): Promise<Record<string, string>> {
-    if (params.projects.length === 0) return {};
-    const sessions = schema.codingSessionsTable;
-    const rows = await db
-      .select({ project: sessions.project, checkout: sessions.checkout })
-      .from(sessions)
-      .where(
-        and(ownedBy(params.owner), inArray(sessions.project, params.projects)),
-      )
-      .orderBy(asc(sessions.updatedAt));
-    const roots: Record<string, string> = {};
-    // The newest one wins: the rows come oldest first.
-    for (const row of rows) {
-      if (row.checkout) roots[row.project] = row.checkout;
-    }
-    return roots;
   }
 }
 

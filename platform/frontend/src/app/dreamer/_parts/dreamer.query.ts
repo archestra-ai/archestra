@@ -144,6 +144,8 @@ export type DreamerApply = {
   state: "running" | "done" | "failed" | "undoing";
   /** What the Sink made, such as the pull request; null until there is one. */
   url: string | null;
+  /** Where its pull request was when last checked; null when it has none. */
+  pullRequestState: "open" | "merged" | "closed" | null;
   /** Why it failed, or why the last undo of a done apply failed. */
   error: string | null;
   createdAt: string;

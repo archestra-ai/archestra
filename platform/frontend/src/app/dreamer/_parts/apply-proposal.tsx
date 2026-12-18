@@ -4,7 +4,9 @@ import {
   CircleAlert,
   CircleCheck,
   ExternalLink,
+  GitMerge,
   GitPullRequest,
+  GitPullRequestClosed,
   Laptop,
   Loader2,
   Undo2,
@@ -13,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import {
+  type DreamerApply,
   type DreamerProposal,
   useApplyDreamerProposal,
   useUndoDreamerProposal,
@@ -21,11 +24,11 @@ import { pullRequestLabel } from "./dreamer.utils";
 
 /**
  * Under a change a Sink can apply. A shared one: a button that opens its pull
- * request, then the pull request's link. A failed try shows why, with a
- * button to try again. Without a Sink (none applies it, it is labeled bad, or a newer proposal
- * supersedes it) there is no button, only an apply made before. A personal
- * change to a file in the person's home folder: a button that has the
- * person's computer apply it.
+ * request, then the pull request's link and whether it is merged or closed.
+ * A failed try shows why, with a button to try again. Without a Sink (none
+ * applies it, it is labeled bad, or a newer proposal supersedes it) there is
+ * no button, only an apply made before. A personal change to a file in the
+ * person's home folder: a button that has the person's computer apply it.
  */
 export function ApplyProposal({ proposal }: { proposal: DreamerProposal }) {
   if (
@@ -196,8 +199,7 @@ function OpenPullRequest({ proposal }: { proposal: DreamerProposal }) {
 
   return (
     <p className="flex flex-wrap items-center gap-2 text-sm">
-      <GitPullRequest className="size-4 text-green-600" />
-      <span>Pull request opened:</span>
+      <PullRequestState state={apply.pullRequestState} />
       {apply.url ? (
         <a
           href={apply.url}
@@ -210,5 +212,34 @@ function OpenPullRequest({ proposal }: { proposal: DreamerProposal }) {
         </a>
       ) : null}
     </p>
+  );
+}
+
+function PullRequestState({
+  state,
+}: {
+  state: DreamerApply["pullRequestState"];
+}) {
+  if (state === "merged") {
+    return (
+      <>
+        <GitMerge className="size-4 text-purple-600" />
+        <span>Pull request merged:</span>
+      </>
+    );
+  }
+  if (state === "closed") {
+    return (
+      <>
+        <GitPullRequestClosed className="size-4 text-red-600" />
+        <span>Pull request closed:</span>
+      </>
+    );
+  }
+  return (
+    <>
+      <GitPullRequest className="size-4 text-green-600" />
+      <span>Pull request opened:</span>
+    </>
   );
 }

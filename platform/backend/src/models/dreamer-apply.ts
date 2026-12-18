@@ -86,6 +86,30 @@ class DreamerApplyModel {
       .where(and(eq(table.id, id), eq(table.state, "undoing")));
   }
 
+  /**
+   * Take the done applies among `ids` that were not touched since
+   * `staleBefore`, to check where they are: each is taken once per interval,
+   * by one request.
+   */
+  static async claimChecks(params: {
+    ids: string[];
+    staleBefore: Date;
+  }): Promise<ApplyRow[]> {
+    if (params.ids.length === 0) return [];
+    const table = schema.dreamerAppliesTable;
+    return db
+      .update(table)
+      .set({ updatedAt: new Date() })
+      .where(
+        and(
+          inArray(table.id, params.ids),
+          eq(table.state, "done"),
+          lt(table.updatedAt, params.staleBefore),
+        ),
+      )
+      .returning();
+  }
+
   /** Save where the apply is, as its Sink said. */
   static async update(params: {
     id: string;

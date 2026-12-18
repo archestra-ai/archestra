@@ -41,9 +41,14 @@ const serviceAccountDelegationsTable = pgTable(
     /** What the person approved; null until they do. */
     approvedScope: jsonb("approved_scope").$type<DelegationScope>(),
     approvedAt: timestamp("approved_at", { mode: "date" }),
+    /** Who proposed it: a person, or a service account such as Terraform's. */
     createdBy: text("created_by").references(() => usersTable.id, {
       onDelete: "set null",
     }),
+    createdByServiceAccountId: uuid("created_by_service_account_id").references(
+      () => serviceAccountsTable.id,
+      { onDelete: "set null" },
+    ),
     createdAt: timestamp("created_at", { mode: "date" }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { mode: "date" })
       .notNull()

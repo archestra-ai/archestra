@@ -6,6 +6,7 @@ import type {
   DelegationScope,
   SelectServiceAccountDelegation,
 } from "@/types/service-account-delegation";
+import { ownerColumnValues } from "./principal-owner";
 
 const table = schema.serviceAccountDelegationsTable;
 
@@ -53,7 +54,8 @@ class ServiceAccountDelegationModel {
     organizationId: string;
     userId: string;
     agentIds: string[];
-    createdBy: string | null;
+    /** Principal id of who proposed it: a person or a service account. */
+    createdBy: string;
   }): Promise<SelectServiceAccountDelegation> {
     const agentIds = [...new Set(params.agentIds)].sort();
     const current =
@@ -63,6 +65,7 @@ class ServiceAccountDelegationModel {
       current.userId === params.userId &&
       sameIds(current.agentIds, agentIds);
     if (unchanged) return current;
+    const creator = ownerColumnValues(params.createdBy);
 
     const [row] = await db
       .insert(table)
@@ -71,7 +74,8 @@ class ServiceAccountDelegationModel {
         organizationId: params.organizationId,
         userId: params.userId,
         agentIds,
-        createdBy: params.createdBy,
+        createdBy: creator.userId,
+        createdByServiceAccountId: creator.serviceAccountId,
       })
       .onConflictDoUpdate({
         target: table.serviceAccountId,
@@ -80,7 +84,8 @@ class ServiceAccountDelegationModel {
           agentIds,
           approvedScope: null,
           approvedAt: null,
-          createdBy: params.createdBy,
+          createdBy: creator.userId,
+          createdByServiceAccountId: creator.serviceAccountId,
         },
       })
       .returning();

@@ -1,6 +1,10 @@
 import { lookup } from "node:dns/promises";
 import ipaddr from "ipaddr.js";
-import { Agent as UndiciAgent } from "undici";
+import {
+  type Dispatcher,
+  EnvHttpProxyAgent,
+  Agent as UndiciAgent,
+} from "undici";
 import config from "@/config";
 import {
   isLoopbackAddress,
@@ -25,7 +29,20 @@ type OutboundUrlValidation =
   | { ok: false; reason: OutboundUrlRejection };
 
 type PinnedOutboundDispatcher =
-  | { ok: true; dispatcher: UndiciAgent }
+  | {
+      ok: true;
+      dispatcher: Dispatcher;
+      /** The answer that passed the check, which the dispatcher dials. */
+      address: string;
+      family: number;
+      /**
+       * Whether Node is configured to send outbound requests through the
+       * HTTP(S)_PROXY environment proxy. The proxy resolves the name itself,
+       * so requests to hosts outside NO_PROXY must name the host, not the
+       * pinned address.
+       */
+      viaEnvironmentProxy: boolean;
+    }
   | { ok: false; reason: "unresolved_host" | "private_or_loopback_host" };
 
 /**
@@ -91,6 +108,12 @@ export function validateOutboundUrl(rawUrl: string): OutboundUrlValidation {
  * between this check and the connection (DNS rebinding): the socket dials the
  * address that was checked, and TLS still uses the original hostname for SNI.
  * Callers must `close()` the dispatcher once the request has completed.
+ *
+ * When Node sends requests through the environment proxy (NODE_USE_ENV_PROXY
+ * with HTTP_PROXY / HTTPS_PROXY), the dispatcher does too: an explicit
+ * dispatcher replaces Node's global one, so without this the request would
+ * dial the target directly in networks that only allow egress via the proxy.
+ * Hosts listed in NO_PROXY are still dialed at the pinned address.
  */
 export async function createPinnedOutboundDispatcher(params: {
   hostname: string;
@@ -118,20 +141,39 @@ export async function createPinnedOutboundDispatcher(params: {
   }
 
   const pinned = addresses[0];
+  const connect: UndiciAgent.Options["connect"] = {
+    lookup: (_hostname, options, callback) => {
+      if (options.all) {
+        callback(null, [pinned]);
+        return;
+      }
+      callback(null, pinned.address, pinned.family);
+    },
+  };
+  const viaEnvironmentProxy = usesEnvironmentProxy();
   return {
     ok: true,
-    dispatcher: new UndiciAgent({
-      connect: {
-        lookup: (_hostname, options, callback) => {
-          if (options.all) {
-            callback(null, [pinned]);
-            return;
-          }
-          callback(null, pinned.address, pinned.family);
-        },
-      },
-    }),
+    address: pinned.address,
+    family: pinned.family,
+    viaEnvironmentProxy,
+    // The proxy agent dials the proxy itself; `connect` only applies to the
+    // direct connections it makes for NO_PROXY hosts.
+    dispatcher: viaEnvironmentProxy
+      ? new EnvHttpProxyAgent({ connect })
+      : new UndiciAgent({ connect }),
   };
+}
+
+/** Mirrors when Node installs its environment proxy as the global dispatcher. */
+function usesEnvironmentProxy(): boolean {
+  const enabled =
+    process.env.NODE_USE_ENV_PROXY === "1" ||
+    process.execArgv.includes("--use-env-proxy") ||
+    (process.env.NODE_OPTIONS ?? "").split(/\s+/).includes("--use-env-proxy");
+  if (!enabled) return false;
+  return ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"].some(
+    (name) => Boolean(process.env[name]),
+  );
 }
 
 /**

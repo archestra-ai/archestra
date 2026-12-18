@@ -330,10 +330,6 @@ def on_success(check, run, number, base, dry_run, output):
             "subject": test,
             "source_run_id": str(retry["run"]),
             "passing_run_id": str(run["id"]),
-            "alert_summary": (f"Flaky test in the merge queue: `{plain(test)}` failed in the group of "
-                              f"#{number} and passed when the same commit was queued again. "
-                              "The CI Fixer agent is on it; its pull request joins the merge queue by itself "
-                              "when it changes only tests."),
         })
     print(f'{"Would start" if dry_run else "Starting"} the CI Fixer agent for {len(fixes)} flaky test(s) of PR #{number}.')
     for fix in fixes:

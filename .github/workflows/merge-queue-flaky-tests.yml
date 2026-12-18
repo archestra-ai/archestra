@@ -77,8 +77,8 @@ jobs:
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && 'true' || 'false' }}
         run: python3 .github/scripts/merge-queue-flaky-tests.py
 
-  # One CI Fixer run per flaky test, on its own branch. The alert goes to
-  # #alerts first, and the agent replies in its thread with its pull request.
+  # One CI Fixer run per flaky test, on its own branch. No Slack alert: the
+  # evicted PR's comment names the tests, and the agent's pull request follows.
   fix:
     name: Start the CI Fixer agent
     needs: check
@@ -97,4 +97,3 @@ jobs:
       source_run_id: ${{ matrix.fix.source_run_id }}
       passing_run_id: ${{ matrix.fix.passing_run_id }}
       subject: ${{ matrix.fix.subject }}
-      alert_summary: ${{ matrix.fix.alert_summary }}

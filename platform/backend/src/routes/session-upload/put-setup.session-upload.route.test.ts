@@ -1,25 +1,19 @@
-import config from "@/config";
 import db, { schema } from "@/database";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
-import DreamerSetupModel from "@/models/dreamer-setup";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import {
   bearer,
   signedInDevice,
-  sessionBody,
-  sessionFile,
   sessionUploadApp,
   sha256,
 } from "./session-upload.test-helpers";
 
 describe("PUT /api/session-uploads/setup", () => {
   let app: FastifyInstanceWithZod;
-  const dreamerWasOn = config.dreamer.enabled;
   beforeEach(async () => {
     app = await sessionUploadApp();
   });
   afterEach(async () => {
-    config.dreamer.enabled = dreamerWasOn;
     await app.close();
   });
 
@@ -86,56 +80,6 @@ describe("PUT /api/session-uploads/setup", () => {
     expect(response.statusCode, response.body).toBe(422);
   });
 
-  test("gives the dreamer the setup, each file whole, with the checkout of each repo, where the dreamer is on", async ({
-    makeUser,
-    makeOrganization,
-  }) => {
-    config.dreamer.enabled = true;
-    const organizationId = (await makeOrganization()).id;
-    const userId = (await makeUser()).id;
-    const { token } = await signedInDevice({ organizationId, userId });
-    const transcript = sessionFile("s1.jsonl", "one\n");
-    await app.inject({
-      method: "PUT",
-      url: "/api/session-uploads/sessions/claude-code/s1",
-      headers: bearer(token),
-      payload: sessionBody([transcript.entry]),
-    });
-
-    await put(token, [
-      rule("x".repeat(25_000)),
-      agents("Run the tests."),
-      skill(),
-    ]);
-
-    const [held] = await DreamerSetupModel.findForUsers({
-      organizationId,
-      userIds: [userId],
-    });
-    expect(held.setup).toEqual({
-      ruleFiles: [
-        {
-          label: "~/.claude/CLAUDE.md (personal, every repo)",
-          text: "x".repeat(25_000),
-        },
-        {
-          label: "demo: AGENTS.md (shared with the team)",
-          text: "Run the tests.",
-        },
-      ],
-      skills: [
-        {
-          name: "deploy",
-          scope: { repo: "demo" },
-          description: "Use when deploying.",
-          path: "~/code/demo/.claude/skills/deploy/SKILL.md",
-          text: "Steps.",
-        },
-      ],
-      repoRoots: { demo: "~/code/demo" },
-    });
-  });
-
   function put(token: string, items: unknown[]) {
     return app.inject({
       method: "PUT",
@@ -165,19 +109,6 @@ function agents(text: string) {
     scope: { repo: "demo" },
     sha256: sha256(text),
     text,
-  };
-}
-
-function skill() {
-  return {
-    kind: "skill",
-    path: "~/code/demo/.claude/skills/deploy/SKILL.md",
-    label: "demo: deploy",
-    name: "deploy",
-    scope: { repo: "demo" },
-    description: "Use when deploying.",
-    sha256: sha256("Steps."),
-    text: "Steps.",
   };
 }
 

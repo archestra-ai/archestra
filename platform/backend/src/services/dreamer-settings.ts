@@ -7,11 +7,12 @@ import { CredentialAccess } from "@/services/credential-access";
 import { canonicalRepoOf } from "@/services/dreamer-canonical-repo";
 import { getAvailableLlmProviderApiKeys } from "@/services/llm-provider-api-key";
 import { ApiError } from "@/types";
-import type {
-  DreamerRepoAccess,
-  DreamerSettings,
-  DreamerThresholds,
-  PutDreamerSettingsBody,
+import {
+  type DreamerRepoAccess,
+  type DreamerSettings,
+  type DreamerThresholds,
+  MIN_TEAM_PEOPLE,
+  type PutDreamerSettingsBody,
 } from "@/types/dreamer";
 
 /**
@@ -33,7 +34,7 @@ export async function getDreamerSettings(
     runModelId: row?.runModelId ?? null,
     grouperModelId: row?.grouperModelId ?? null,
     minerBatch: row?.minerBatch ?? false,
-    thresholds: { ...defaults, ...row?.thresholds },
+    thresholds: storedThresholds(row?.thresholds, defaults),
     defaultThresholds: defaults,
     updatedAt: row?.updatedAt ?? null,
   };
@@ -185,21 +186,34 @@ export async function coreThresholds(
   organizationId: string,
 ): Promise<Record<string, number>> {
   const row = await DreamerSettingsModel.find(organizationId);
-  const t: DreamerThresholds = { ...pipelineThresholds(), ...row?.thresholds };
+  const t = storedThresholds(row?.thresholds);
   return {
     min_prompts: t.minPrompts,
     min_minutes: t.minMinutes,
     insight_sessions: t.insightSessions,
-    rule_sessions: t.ruleSessions,
-    edit_sessions: t.editSessions,
-    setup_sessions: t.setupSessions,
-    skill_sessions: t.skillSessions,
-    skill_days: t.skillDays,
     team_people: t.teamPeople,
   };
 }
 
 // === internal ===
+
+/**
+ * The stored thresholds over the pipeline's own. Settings an older version
+ * stored may hold thresholds it no longer has, which are left out, and a
+ * team of one person, which reads as the least team.
+ */
+function storedThresholds(
+  stored: Partial<DreamerThresholds> | undefined,
+  defaults = pipelineThresholds(),
+): DreamerThresholds {
+  const t = { ...defaults, ...stored };
+  return {
+    minPrompts: t.minPrompts,
+    minMinutes: t.minMinutes,
+    insightSessions: t.insightSessions,
+    teamPeople: Math.max(MIN_TEAM_PEOPLE, t.teamPeople),
+  };
+}
 
 function pipelineThresholds(): DreamerThresholds {
   const t = JSON.parse(defaultThresholds()) as Record<string, number>;
@@ -207,11 +221,6 @@ function pipelineThresholds(): DreamerThresholds {
     minPrompts: t.min_prompts,
     minMinutes: t.min_minutes,
     insightSessions: t.insight_sessions,
-    ruleSessions: t.rule_sessions,
-    editSessions: t.edit_sessions,
-    setupSessions: t.setup_sessions,
-    skillSessions: t.skill_sessions,
-    skillDays: t.skill_days,
     teamPeople: t.team_people,
   };
 }

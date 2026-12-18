@@ -600,10 +600,6 @@ jobs:
           ARCHESTRA_DATABASE_URL: postgresql://archestra:archestra_ci_password@localhost:5432/archestra_openappa_test
         run: pnpm test:model-cleanup:postgres
 
-      # The lock-order tests drive the dreamer service, which loads this addon.
-      - name: Build the dreamer native addon
-        run: pnpm exec turbo build --filter=@archestra/dreamer-rs
-
       - name: Real PostgreSQL dreamer evidence lock-order tests
         working-directory: ./platform/backend
         env:

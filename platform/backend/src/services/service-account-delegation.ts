@@ -158,12 +158,15 @@ export async function listMyDelegations(
           audience: credential.audience,
           subject: credential.subject,
         })),
-        schedules: schedules.map(({ id, name, cronExpression, timezone }) => ({
-          id,
-          name,
-          cronExpression,
-          timezone,
-        })),
+        schedules: schedules.map(
+          ({ id, name, projectId, cronExpression, timezone }) => ({
+            id,
+            name,
+            projectId,
+            cronExpression,
+            timezone,
+          }),
+        ),
       };
     }),
   );

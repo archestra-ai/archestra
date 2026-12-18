@@ -199,6 +199,7 @@ class ServiceAccountDelegationModel {
       .select({
         id: triggers.id,
         name: triggers.name,
+        projectId: triggers.projectId,
         agentId: triggers.agentId,
         messageTemplate: triggers.messageTemplate,
         cronExpression: triggers.cronExpression,

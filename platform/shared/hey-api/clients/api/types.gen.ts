@@ -168927,6 +168927,7 @@ export type GetMyServiceAccountDelegationsResponses = {
         schedules: Array<{
             id: string;
             name: string;
+            projectId: string | null;
             cronExpression: string;
             timezone: string;
         }>;

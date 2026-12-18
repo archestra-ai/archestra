@@ -650935,6 +650935,10 @@
                             "name": {
                               "type": "string"
                             },
+                            "projectId": {
+                              "nullable": true,
+                              "type": "string"
+                            },
                             "cronExpression": {
                               "type": "string"
                             },
@@ -650945,6 +650949,7 @@
                           "required": [
                             "id",
                             "name",
+                            "projectId",
                             "cronExpression",
                             "timezone"
                           ],

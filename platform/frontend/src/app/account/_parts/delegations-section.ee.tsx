@@ -4,6 +4,7 @@
 
 import type { ColumnDef } from "@tanstack/react-table";
 import { Ban, Check } from "lucide-react";
+import { LinkedItemList } from "@/components/linked-item-list";
 import { DelegationStatusBadge } from "@/components/service-account-status-badge";
 import { SettingsSection } from "@/components/settings-section";
 import { TableRowActions } from "@/components/table-row-actions";
@@ -46,36 +47,56 @@ export function DelegationsSection() {
     {
       id: "account",
       header: "Service account",
+      size: 130,
       cell: ({ row }) => (
-        <span className="font-medium">{row.original.serviceAccount.name}</span>
+        <LinkedItemList
+          items={[
+            {
+              id: row.original.serviceAccount.id,
+              label: row.original.serviceAccount.name,
+              href: `/settings/service-accounts/${row.original.serviceAccount.id}`,
+            },
+          ]}
+        />
       ),
     },
     {
       id: "agents",
       header: "Agents",
-      cell: ({ row }) =>
-        row.original.agents.map((agent) => agent.name).join(", "),
+      size: 120,
+      cell: ({ row }) => (
+        <LinkedItemList
+          maxVisible={1}
+          items={row.original.agents.map((agent) => ({
+            id: agent.id,
+            label: agent.name,
+            href: `/agents/${agent.id}`,
+          }))}
+        />
+      ),
     },
     {
       id: "signs-in-as",
       header: "Signs in as",
+      size: 120,
       cell: ({ row }) => <SignsInAs delegation={row.original} />,
     },
     {
       id: "schedules",
       header: "Schedules",
+      size: 120,
       cell: ({ row }) => <Schedules delegation={row.original} />,
     },
     {
       id: "status",
       header: "Status",
-      size: 150,
+      size: 110,
       cell: ({ row }) => <Status delegation={row.original} />,
     },
     {
       id: "actions",
       header: "Actions",
-      size: 90,
+      size: 96,
       cell: ({ row }) => {
         const { serviceAccount, status, approvedAt } = row.original;
         return (
@@ -120,6 +141,8 @@ export function DelegationsSection() {
         data={delegations}
         getRowId={(row) => row.serviceAccount.id}
         hidePaginationWhenSinglePage
+        fixedWidthColumnIds={["status", "actions"]}
+        flexibleColumnIds={["agents", "signs-in-as", "schedules"]}
       />
     </SettingsSection>
   );
@@ -131,18 +154,16 @@ function SignsInAs({ delegation }: { delegation: MyDelegation }) {
     return <span className="text-muted-foreground">Nobody</span>;
   }
   return (
-    <ul>
-      {delegation.federatedCredentials.map((credential) => (
-        <li key={`${credential.issuer} ${credential.subject}`}>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <code className="text-xs">{credential.subject}</code>
-            </TooltipTrigger>
-            <TooltipContent>{credential.issuer}</TooltipContent>
-          </Tooltip>
-        </li>
-      ))}
-    </ul>
+    <LinkedItemList
+      maxVisible={1}
+      items={delegation.federatedCredentials.map((credential) => ({
+        id: `${credential.issuer} ${credential.subject}`,
+        label: credential.subject,
+        mono: true,
+        hint: credential.issuer,
+        href: `/settings/service-accounts/${delegation.serviceAccount.id}?tab=federated-credentials`,
+      }))}
+    />
   );
 }
 
@@ -152,20 +173,21 @@ function Schedules({ delegation }: { delegation: MyDelegation }) {
     return <span className="text-muted-foreground">None</span>;
   }
   return (
-    <ul>
-      {delegation.schedules.map((schedule) => (
-        <li key={schedule.id}>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <span>{schedule.name}</span>
-            </TooltipTrigger>
-            <TooltipContent>
-              <code>{schedule.cronExpression}</code> {schedule.timezone}
-            </TooltipContent>
-          </Tooltip>
-        </li>
-      ))}
-    </ul>
+    <LinkedItemList
+      maxVisible={1}
+      items={delegation.schedules.map((schedule) => ({
+        id: schedule.id,
+        label: schedule.name,
+        hint: (
+          <span>
+            <code>{schedule.cronExpression}</code> {schedule.timezone}
+          </span>
+        ),
+        href: schedule.projectId
+          ? `/projects/${schedule.projectId}/schedules/${schedule.id}`
+          : undefined,
+      }))}
+    />
   );
 }
 

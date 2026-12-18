@@ -127,6 +127,8 @@ export const MyDelegationResponseSchema = OnBehalfOfResponseSchema.extend({
     z.object({
       id: z.string(),
       name: z.string(),
+      /** Where its runs are listed; null for a schedule outside any project. */
+      projectId: z.string().nullable(),
       cronExpression: z.string(),
       timezone: z.string(),
     }),

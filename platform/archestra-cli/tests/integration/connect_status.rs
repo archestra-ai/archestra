@@ -225,14 +225,14 @@ fn the_events_of_a_connect_follow_the_approval_the_parts_and_the_sign_in() {
         "{lines:#?}"
     );
     assert!(
-        lines.contains(&"  Sign-in to the MCP gateway: Signed in"),
+        lines.contains(&"  Connection to the MCP gateway: Connected"),
         "{lines:#?}"
     );
     // No line a person reads says "Done" for a sign-in.
     assert!(
         !lines
             .iter()
-            .any(|line| line.contains("Sign-in to the MCP gateway: Done")),
+            .any(|line| line.contains("Connection to the MCP gateway: Done")),
         "{lines:#?}"
     );
     assert!(lines.contains(&"  Claude Code   connected"), "{lines:#?}");
@@ -387,7 +387,7 @@ fn a_sign_in_that_fails_or_runs_out_of_time_leaves_the_app_set_up() {
         );
         assert!(
             says(
-                "  Sign-in to the MCP gateway: Did not finish. To sign in: Start claude, run /mcp"
+                "  Connection to the MCP gateway: Did not finish. To connect: Start claude, run /mcp"
             ),
             "{events:#?}"
         );
@@ -456,7 +456,7 @@ fn yes_runs_the_sign_in_in_the_terminal_and_no_sign_in_does_not() {
     );
     assert!(machine.captured.borrow().is_empty());
     assert!(
-        person.has_line("  Sign-in to the MCP gateway: Signed in"),
+        person.has_line("  Connection to the MCP gateway: Connected"),
         "{}",
         person.text()
     );
@@ -659,7 +659,7 @@ fn a_list_shows_the_parts_and_asks_the_app_about_its_sign_in() {
             "      LLM proxy: Claude Code now uses the Archestra LLM proxy with a virtual key made for you",
             "      Skills: Installed from \"acme-skills\"",
             "      Plugins: Installed from \"acme-skills\"",
-            "      Sign-in to the MCP gateway: Needed. To sign in: Start claude, run /mcp, pick \"prod_gateway\" and sign in.",
+            "      Connection to the MCP gateway: Needed. To connect: Start claude, run /mcp, pick \"prod_gateway\" and sign in.",
         ]
     );
     assert!(

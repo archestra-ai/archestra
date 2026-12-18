@@ -923,6 +923,7 @@ fn build_menu(
             Entry::Separator => append(MF_SEPARATOR, 0, None),
             Entry::Item {
                 label,
+                subtitle,
                 action,
                 mark,
                 icon,
@@ -960,6 +961,11 @@ fn build_menu(
                 append(MF_STRING | checked | greyed, id, Some(&menu_text(label)));
                 if let Some(icon) = icon {
                     icons.set_on_last(menu, *icon);
+                }
+                // A Windows menu draws no second line under an item: it is
+                // a greyed line of its own.
+                if let Some(subtitle) = subtitle {
+                    append(MF_STRING | MF_GRAYED, 0, Some(&menu_text(subtitle)));
                 }
             }
             Entry::Submenu {

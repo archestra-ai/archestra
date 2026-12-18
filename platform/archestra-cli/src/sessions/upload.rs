@@ -251,7 +251,7 @@ async fn sign_in_for_upload(home: &Path, api: &Api, sign_in: SignIn) -> Result<(
     let origin = crate::connect::remote::origin_of(api.base_url());
     if crate::grant::signed_in(home, &origin).is_none() {
         println!(
-            "Sign this computer in to {} to upload the sessions.",
+            "Connect this computer to {} to upload the sessions.",
             api.base_url()
         );
     }

@@ -3,7 +3,7 @@ import { and, eq, getTableName, type SQL, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { schema } from "@/database";
 import { canonicalRepoSql } from "@/services/dreamer-canonical-repo";
-import type { DreamerPieceSnapshot } from "@/types/dreamer";
+import { type DreamerPieceSnapshot, MIN_TEAM_PEOPLE } from "@/types/dreamer";
 import {
   dreamerSnapshotHashesSql,
   dreamerWithdrawnSql,
@@ -218,11 +218,11 @@ export function qualified(column: AnyPgColumn): SQL {
 const DEFAULT_TEAM_PEOPLE: number = JSON.parse(defaultThresholds()).team_people;
 
 /**
- * The organization's `teamPeople` threshold, read as at least 2: one person
- * is never a team.
+ * The organization's `teamPeople` threshold, read as at least
+ * `MIN_TEAM_PEOPLE`, as settings an older version stored may hold less.
  */
 function teamPeople(organizationId: SQL): SQL<number> {
-  return sql<number>`greatest(2, coalesce(
+  return sql<number>`greatest(${MIN_TEAM_PEOPLE}, coalesce(
     (select (ds.thresholds->>'teamPeople')::int from ${schema.dreamerSettingsTable} ds
      where ds.organization_id = ${organizationId}),
     ${DEFAULT_TEAM_PEOPLE}

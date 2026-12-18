@@ -132,7 +132,9 @@ class DreamerJob {
         scrubbed: restarts > 0,
         task: params.task,
       });
-      if (!claimed) return;
+      // Ended between the read above and the claim: its batches go now. One
+      // another worker holds is left to it.
+      if (!claimed) return this.deleteOrphanBatches({ endedRunId: run.id });
       const { claim } = claimed;
       const scope: RunScope = {
         runId: run.id,

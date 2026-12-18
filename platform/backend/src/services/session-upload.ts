@@ -1,18 +1,15 @@
 import { createHash } from "node:crypto";
 import { promisify } from "node:util";
 import { gunzip } from "node:zlib";
-import config from "@/config";
 import AgentSetupItemModel from "@/models/agent-setup-item";
 import CodingSessionModel from "@/models/coding-session";
 import DesktopDeviceModel from "@/models/desktop-device";
-import DreamerSetupModel from "@/models/dreamer-setup";
 import {
   DESKTOP_DEVICE_KEY_PREFIX,
   desktopTunnelService,
 } from "@/services/desktop-mcp/desktop-tunnel";
 import { softDeletedUsers } from "@/services/soft-deleted-users";
 import { ApiError } from "@/types";
-import type { DreamerAgentSetup } from "@/types/dreamer";
 import {
   type AgentSetupItemInput,
   type CodingSessionClientId,
@@ -146,12 +143,6 @@ class SessionUploadService {
       owner: params.caller.owner,
       items: params.items,
     });
-    if (config.dreamer.enabled) {
-      await DreamerSetupModel.replace({
-        ...params.caller.owner,
-        setup: await dreamerSetup(params.caller.owner),
-      });
-    }
     return [];
   }
 }
@@ -173,44 +164,7 @@ const DEACTIVATED = "The identity provider deactivated this device's user.";
 const NOT_NAMED =
   "This file is not one the session named. Send the session first.";
 
-/** The items of each kind that the dreamer takes. */
-const DREAMER_ITEMS_MAX = 500;
-
 const gunzipAsync = promisify(gunzip);
-
-/**
- * The person's uploaded rule files and skills in the shape the dreamer
- * reads, each file whole, with the newest checkout of each of their repos.
- */
-async function dreamerSetup(
-  owner: Caller["owner"],
-): Promise<DreamerAgentSetup> {
-  const items = await AgentSetupItemModel.findForUser(owner);
-  const repos = new Set<string>();
-  for (const { scope } of items) {
-    if (typeof scope === "object" && "repo" in scope) repos.add(scope.repo);
-  }
-  return {
-    ruleFiles: items
-      .filter(({ kind }) => kind === "rule")
-      .slice(0, DREAMER_ITEMS_MAX)
-      .map((item) => ({ label: item.label, text: item.text })),
-    skills: items
-      .filter(({ kind }) => kind === "skill")
-      .slice(0, DREAMER_ITEMS_MAX)
-      .map((item) => ({
-        name: item.name,
-        scope: item.scope,
-        description: item.description,
-        path: item.path,
-        text: item.text,
-      })),
-    repoRoots: await CodingSessionModel.findCheckouts({
-      owner,
-      projects: [...repos],
-    }),
-  };
-}
 
 /** The gzip's file; a body that is not a gzip, or too large unpacked, is refused. */
 async function unpack(gzip: Buffer): Promise<Buffer> {

@@ -251,7 +251,7 @@ export const AUDIT_DECISIONS = {
   dreamerSetupsTable: {
     audited: false,
     reason:
-      "internal dreamer, off unless the deployment turns it on; each person's rule files and skills as their CLI sends them, input to the job, not configuration",
+      "internal dreamer, no longer written; kept until a later release drops it",
   },
   runtimeCredentialDefinitionsTable: {
     audited: true,

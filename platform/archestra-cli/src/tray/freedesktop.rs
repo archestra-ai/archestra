@@ -228,6 +228,23 @@ pub fn layout(entries: &[Entry], ids: &mut Ids) -> Node {
 }
 
 fn children(entries: &[Entry], parent: &str, ids: &mut Ids) -> Vec<Node> {
+    // These menus draw no second line under an item: it is a line of its
+    // own, right under it. Its place is the place of its item, so that it
+    // moves no other line to a new id.
+    let lines: Vec<(usize, bool, Entry)> = entries
+        .iter()
+        .enumerate()
+        .flat_map(|(position, entry)| {
+            let subtitle = match entry {
+                Entry::Item {
+                    subtitle: Some(line),
+                    ..
+                } => Some((position, true, Entry::Note(line.clone()))),
+                _ => None,
+            };
+            std::iter::once((position, false, entry.clone())).chain(subtitle)
+        })
+        .collect();
     let mut used: HashMap<String, usize> = HashMap::new();
     let mut key = |key: String| {
         let count = used.entry(key.clone()).or_default();
@@ -238,13 +255,14 @@ fn children(entries: &[Entry], parent: &str, ids: &mut Ids) -> Vec<Node> {
             format!("{key}#{count}")
         }
     };
-    entries
+    lines
         .iter()
-        .enumerate()
-        .map(|(position, entry)| match entry {
+        .map(|(position, subtitle, entry)| match entry {
             Entry::Note(text) => {
-                // By place: its text changes with the state.
-                let mut node = Node::new(ids.of(key(format!("{parent}/note{position}"))));
+                // By place: its text changes with the state. The second line
+                // of an item is by the place of its item.
+                let place = if *subtitle { "subtitle" } else { "note" };
+                let mut node = Node::new(ids.of(key(format!("{parent}/{place}{position}"))));
                 node.label = label_text(text);
                 node.enabled = false;
                 node
@@ -325,8 +343,26 @@ fn children(entries: &[Entry], parent: &str, ids: &mut Ids) -> Vec<Node> {
                 let named = label
                     .split_once(" · ")
                     .map_or(label.as_str(), |(name, _)| name);
+                // A host whose connect waits for the approval keeps the id of
+                // its line: the run's Cancel is behind it.
+                let waiting_host = entries.iter().any(|entry| {
+                    matches!(
+                        entry,
+                        Entry::Item {
+                            action: Some(Action::OpenApprovalPage),
+                            ..
+                        }
+                    ) || matches!(
+                        entry,
+                        Entry::Item {
+                            action: Some(Action::Cancel { app }),
+                            ..
+                        } if app.is_empty()
+                    )
+                });
                 let name = match detail {
-                    None if position == 0 => key(format!("{parent}/menu first")),
+                    _ if waiting_host => key(format!("{parent}/host {named}")),
+                    None if *position == 0 => key(format!("{parent}/menu first")),
                     _ => key(format!("{parent}/menu {named}")),
                 };
                 let mut node = Node::new(ids.of(name.clone()));
@@ -991,6 +1027,84 @@ mod tests {
         assert_eq!((during, after), (off, off));
     }
 
+    /// A connect that waits for the approval turns the line of its host into
+    /// the submenu of Approve and Cancel. The host keeps its id, and the
+    /// code that comes later, a line of its own here, moves no other line
+    /// to a new id.
+    #[test]
+    fn a_waiting_connect_keeps_the_ids_of_its_host_and_its_cancel() {
+        let host = ContextLine {
+            name: "127.0.0.1-3611".to_owned(),
+            base_url: "http://127.0.0.1:3611".to_owned(),
+            current: true,
+            connected: true,
+        };
+        let mut idle = state();
+        idle.contexts = Contexts::Ready(vec![host]);
+        idle.apps[0].status = AppStatus::Connected;
+        idle.apps[0].run = Vec::new();
+        idle.account = model::Account::SignedOut;
+        let waiting = |code: Option<&str>| State {
+            account: model::Account::LoggingIn {
+                code: code.map(str::to_owned),
+            },
+            host_run: Some((
+                "http://127.0.0.1:3611".to_owned(),
+                model::HostRun::Connecting,
+            )),
+            busy: true,
+            ..idle.clone()
+        };
+        let mut ids = Ids::default();
+        let mut tree = |state: &State| layout(&model::menu(state), &mut ids);
+        let find = |tree: &Node, action: &Action| {
+            fn walk(node: &Node, action: &Action) -> Option<i32> {
+                if node.action.as_ref() == Some(action) {
+                    return Some(node.id);
+                }
+                node.children.iter().find_map(|child| walk(child, action))
+            }
+            walk(tree, action)
+        };
+        let cancel = Action::Cancel {
+            app: super::super::status::NO_APP,
+        };
+
+        let before = tree(&idle);
+        let no_code = tree(&waiting(None));
+        let with_code = tree(&waiting(Some("ABCD-1234")));
+        let after = tree(&idle);
+        let host_id = |tree: &Node| tree.children[0].id;
+        assert_eq!(host_id(&no_code), host_id(&before));
+        assert_eq!(host_id(&with_code), host_id(&before));
+        assert_eq!(host_id(&after), host_id(&before));
+        assert!(with_code.children[0].submenu);
+        let behind: Vec<&str> = with_code.children[0]
+            .children
+            .iter()
+            .map(|node| node.label.as_str())
+            .collect();
+        assert_eq!(
+            behind,
+            [
+                "Approve connection in the browser",
+                "Your connection code ABCD-1234",
+                "Cancel"
+            ]
+        );
+        // Cancel and Quit keep their ids when the code comes.
+        assert_eq!(find(&no_code, &cancel), find(&with_code, &cancel));
+        assert!(find(&no_code, &cancel).is_some());
+        assert_eq!(
+            find(&no_code, &Action::Quit),
+            find(&with_code, &Action::Quit)
+        );
+        assert_eq!(
+            find(&before, &Action::Quit),
+            find(&with_code, &Action::Quit)
+        );
+    }
+
     /// A switch with no action (the MCP gateway of a signed-in app) is a
     /// checked toggle that sends nothing on a click. Its id is its own in
     /// each app, apart from the parts, and stays when its state words change.
@@ -1071,35 +1185,33 @@ mod tests {
                 "  5 Connect all [enabled=false]",
                 "  6  [type=separator]",
                 "  7 Claude Code · Connecting [icon-data=claude-code]",
-                "  8 Approval in the browser · Working [enabled=false]",
-                "  9 Check that the page shows the code ABCD-1234. [enabled=false]",
-                "  10 Cancel []",
-                "  11 Codex · Not connected [icon-data=codex]",
-                "  12  [type=separator]",
-                "  13 Local MCPs [children-display=submenu]",
-                "    14 Stopped [enabled=false]",
-                "    15 Start []",
-                "  16  [type=separator]",
+                "  8 Cancel []",
+                "  9 Codex · Not connected [icon-data=codex]",
+                "  10  [type=separator]",
+                "  11 Local MCPs [children-display=submenu]",
+                "    12 Stopped [enabled=false]",
+                "    13 Start []",
+                "  14  [type=separator]",
                 concat!(
-                    "  17 Version ",
+                    "  15 Version ",
                     env!("CARGO_PKG_VERSION"),
                     " [enabled=false]"
                 ),
-                "  18 Quit []",
+                "  16 Quit []",
             ]
         );
         // While a run is in work, the hosts do nothing, nor do the notes
         // and the line of the app that the run works on; the hosts window
         // opens all the same, and a click on another app opens it.
-        for id in [1, 2, 5, 7, 8, 9, 14] {
+        for id in [1, 2, 5, 7, 12] {
             assert_eq!(tree.find(id).and_then(|node| node.action.clone()), None);
         }
         assert_eq!(
-            tree.find(10).and_then(|node| node.action.clone()),
+            tree.find(8).and_then(|node| node.action.clone()),
             Some(Action::Cancel { app: "claude-code" })
         );
         assert_eq!(
-            tree.find(11).and_then(|node| node.action.clone()),
+            tree.find(9).and_then(|node| node.action.clone()),
             Some(Action::Open { app: "codex" })
         );
         assert_eq!(
@@ -1167,7 +1279,7 @@ mod tests {
     fn the_line_of_an_app_has_its_logo_in_every_state() {
         let mut ids = Ids::default();
         let before = layout(&model::menu(&state()), &mut ids);
-        let codex = before.find(11).expect("the line of Codex");
+        let codex = before.find(9).expect("the line of Codex");
         assert_eq!(codex.icon, Some(Icon::app("codex")));
         let png = menu_icon(Icon::app("codex")).expect("a logo");
         assert!(
@@ -1183,7 +1295,7 @@ mod tests {
         let after = layout(&model::menu(&changed), &mut ids);
         let Changes { changed, lost, .. } = changes(&before, &after);
         assert_eq!(
-            after.find(11).expect("the same line").icon,
+            after.find(9).expect("the same line").icon,
             Some(Icon::app("codex"))
         );
         assert!(
@@ -1445,12 +1557,12 @@ mod tests {
         let mut ids = Ids::default();
         let before = layout(&model::menu(&state()), &mut ids);
         let start_bridge = before
-            .find(15)
+            .find(13)
             .expect("the item")
             .action
             .clone()
             .expect("an action");
-        let quit = 18;
+        let quit = 16;
 
         let mut changed = state();
         changed.apps.remove(0);
@@ -1465,7 +1577,7 @@ mod tests {
             }
             walk(&after, action).map(|node| node.id)
         };
-        assert_eq!(find(&start_bridge), Some(15));
+        assert_eq!(find(&start_bridge), Some(13));
         assert_eq!(find(&Action::Quit), Some(quit));
         // The line of Claude Code is gone, and its id is no other item.
         assert!(after.find(7).is_none());
@@ -1522,7 +1634,7 @@ mod tests {
             .filter(|node| node.submenu)
             .map(|node| node.id)
             .collect();
-        assert_eq!(submenus, [13]);
+        assert_eq!(submenus, [11]);
         assert_eq!(unread_submenus(&tree, 1), submenus);
         assert_eq!(unread_submenus(&tree, -1), Vec::<i32>::new());
         assert_eq!(unread_submenus(&tree, 0), Vec::<i32>::new());

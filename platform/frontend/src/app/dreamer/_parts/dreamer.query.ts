@@ -255,17 +255,31 @@ export function useStartDreamerRun() {
       const { data, error } = await archestraApiClient.post<{
         200: DreamerRun;
       }>({ url: "/api/dreamer/runs", body: { sessions } });
-      if (error) {
-        // A run already in progress (409) is told in the same toast.
-        handleApiError(error);
-        throw toApiError(error);
-      }
+      // A run already in progress (409) is told in the same toast.
+      throwOnApiError(error);
       return data;
     },
-    onSuccess: () => {
-      toast.success("Run started");
-      queryClient.invalidateQueries({ queryKey: dreamerKeys.runs });
+    onSuccess: () => toast.success("Run started"),
+    // A 409 means another member started or stopped a run meanwhile.
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: dreamerKeys.runs }),
+  });
+}
+
+export function useStopDreamerRun() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const { data, error } = await archestraApiClient.post<{
+        200: DreamerRun;
+      }>({ url: `/api/dreamer/runs/${id}/stop` });
+      throwOnApiError(error);
+      return data;
     },
+    onSuccess: () => toast.success("Run stopped"),
+    // A 409 means another member started or stopped a run meanwhile.
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: dreamerKeys.runs }),
   });
 }
 
@@ -503,11 +517,6 @@ export type DreamerThresholds = {
   minPrompts: number;
   minMinutes: number;
   insightSessions: number;
-  ruleSessions: number;
-  editSessions: number;
-  setupSessions: number;
-  skillSessions: number;
-  skillDays: number;
   teamPeople: number;
 };
 

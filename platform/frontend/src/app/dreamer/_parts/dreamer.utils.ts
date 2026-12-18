@@ -35,9 +35,6 @@ export const SCOPE_LABELS: Record<DreamerScope, string> = {
   team: "Team",
 };
 
-/** The scopes in the order the UI lists them. */
-export const SCOPES: DreamerScope[] = ["personal", "team"];
-
 /** A commit as the UI shows it: its first seven characters. */
 export function shortSha(sha: string): string {
   return sha.slice(0, 7);

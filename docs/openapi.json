@@ -16282,8 +16282,7 @@
               },
               "required": [
                 "type",
-                "instructions",
-                "criteria"
+                "instructions"
               ],
               "additionalProperties": {}
             },
@@ -45118,8 +45117,7 @@
               },
               "required": [
                 "type",
-                "instructions",
-                "criteria"
+                "instructions"
               ],
               "additionalProperties": {}
             },
@@ -153133,6 +153131,600 @@
         }
       }
     },
+    "/v1/azure/providers/microsoft/v1/systemone": {
+      "post": {
+        "operationId": "azureDecisionsWithDefaultAgent",
+        "tags": [
+          "LLM Proxy"
+        ],
+        "description": "Ask a Microsoft decision model deployed in Azure AI Foundry (Microsoft Decision 1.1) yes/no, choice and score questions about a piece of state. Uses the virtual key's Azure AI Foundry connection: its API key, or its Microsoft Entra ID identity. Streaming is unsupported.\n\nAuthentication:\n\nThis route accepts either an LLM provider API key or a Virtual API Key. See [LLM Proxy Authentication](/docs/llm-proxy/authentication).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JevDecisionsRequestInput"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "api-key",
+            "required": false,
+            "description": "Virtual API key for native Azure SDK clients"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "user-agent",
+            "required": false,
+            "description": "The user agent of the client"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "description": "Bearer token for Azure AI Foundry"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JevDecisionsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_validation_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authentication_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authorization_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_not_found_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_conflict_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_internal_server_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/azure/{agentId}/providers/microsoft/v1/systemone": {
+      "post": {
+        "operationId": "azureDecisionsWithAgent",
+        "tags": [
+          "LLM Proxy"
+        ],
+        "description": "Ask a Microsoft decision model deployed in Azure AI Foundry (Microsoft Decision 1.1) yes/no, choice and score questions about a piece of state. Uses the virtual key's Azure AI Foundry connection: its API key, or its Microsoft Entra ID identity. Streaming is unsupported.\n\nAuthentication:\n\nThis route accepts either an LLM provider API key or a Virtual API Key. See [LLM Proxy Authentication](/docs/llm-proxy/authentication).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JevDecisionsRequestInput"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "path",
+            "name": "agentId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "api-key",
+            "required": false,
+            "description": "Virtual API key for native Azure SDK clients"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "user-agent",
+            "required": false,
+            "description": "The user agent of the client"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "description": "Bearer token for Azure AI Foundry"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JevDecisionsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_validation_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authentication_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authorization_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_not_found_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_conflict_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_internal_server_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/azure/images/generations": {
       "post": {
         "operationId": "azureImagesWithDefaultAgent",
@@ -162749,6 +163341,1511 @@
         }
       }
     },
+    "/v1/bedrock/model/{modelId}/converse": {
+      "post": {
+        "operationId": "bedrockConverseWithDefaultAgentAndModel",
+        "tags": [
+          "LLM Proxy"
+        ],
+        "description": "Send a message to Amazon Bedrock for the default agent (AI SDK format)\n\nAuthentication:\n\nThis route accepts either an LLM provider API key or a Virtual API Key. See [LLM Proxy Authentication](/docs/llm-proxy/authentication).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "modelId": {
+                    "type": "string"
+                  },
+                  "messages": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "role": {
+                          "type": "string",
+                          "enum": [
+                            "user",
+                            "assistant"
+                          ]
+                        },
+                        "content": {
+                          "type": "array",
+                          "items": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "text": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "text"
+                                ]
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "image": {
+                                    "type": "object",
+                                    "properties": {
+                                      "format": {
+                                        "type": "string",
+                                        "enum": [
+                                          "png",
+                                          "jpeg",
+                                          "gif",
+                                          "webp"
+                                        ]
+                                      },
+                                      "source": {
+                                        "anyOf": [
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "bytes": {
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": [
+                                              "bytes"
+                                            ]
+                                          },
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "s3Location": {
+                                                "type": "object",
+                                                "properties": {
+                                                  "uri": {
+                                                    "type": "string"
+                                                  },
+                                                  "bucketOwner": {
+                                                    "type": "string"
+                                                  }
+                                                },
+                                                "required": [
+                                                  "uri"
+                                                ]
+                                              }
+                                            },
+                                            "required": [
+                                              "s3Location"
+                                            ]
+                                          }
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "format",
+                                      "source"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "image"
+                                ]
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "document": {
+                                    "type": "object",
+                                    "properties": {
+                                      "format": {
+                                        "type": "string",
+                                        "enum": [
+                                          "pdf",
+                                          "csv",
+                                          "doc",
+                                          "docx",
+                                          "xls",
+                                          "xlsx",
+                                          "html",
+                                          "txt",
+                                          "md"
+                                        ]
+                                      },
+                                      "name": {
+                                        "type": "string"
+                                      },
+                                      "source": {
+                                        "anyOf": [
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "bytes": {
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": [
+                                              "bytes"
+                                            ]
+                                          },
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "s3Location": {
+                                                "type": "object",
+                                                "properties": {
+                                                  "uri": {
+                                                    "type": "string"
+                                                  },
+                                                  "bucketOwner": {
+                                                    "type": "string"
+                                                  }
+                                                },
+                                                "required": [
+                                                  "uri"
+                                                ]
+                                              }
+                                            },
+                                            "required": [
+                                              "s3Location"
+                                            ]
+                                          }
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "format",
+                                      "name",
+                                      "source"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "document"
+                                ]
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "guardContent": {
+                                    "type": "object",
+                                    "properties": {
+                                      "text": {
+                                        "type": "object",
+                                        "properties": {
+                                          "text": {
+                                            "type": "string"
+                                          },
+                                          "qualifiers": {
+                                            "type": "array",
+                                            "items": {
+                                              "type": "string",
+                                              "enum": [
+                                                "grounding_source",
+                                                "query",
+                                                "guard_content"
+                                              ]
+                                            }
+                                          }
+                                        },
+                                        "required": [
+                                          "text"
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "text"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "guardContent"
+                                ]
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "toolUse": {
+                                    "type": "object",
+                                    "properties": {
+                                      "toolUseId": {
+                                        "type": "string"
+                                      },
+                                      "name": {
+                                        "type": "string"
+                                      },
+                                      "input": {
+                                        "type": "object",
+                                        "additionalProperties": {}
+                                      }
+                                    },
+                                    "required": [
+                                      "toolUseId",
+                                      "name",
+                                      "input"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "toolUse"
+                                ]
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "toolResult": {
+                                    "type": "object",
+                                    "properties": {
+                                      "toolUseId": {
+                                        "type": "string"
+                                      },
+                                      "content": {
+                                        "type": "array",
+                                        "items": {
+                                          "anyOf": [
+                                            {
+                                              "type": "object",
+                                              "properties": {
+                                                "text": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "required": [
+                                                "text"
+                                              ]
+                                            },
+                                            {
+                                              "type": "object",
+                                              "properties": {
+                                                "image": {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "format": {
+                                                      "type": "string",
+                                                      "enum": [
+                                                        "png",
+                                                        "jpeg",
+                                                        "gif",
+                                                        "webp"
+                                                      ]
+                                                    },
+                                                    "source": {
+                                                      "anyOf": [
+                                                        {
+                                                          "type": "object",
+                                                          "properties": {
+                                                            "bytes": {
+                                                              "type": "string"
+                                                            }
+                                                          },
+                                                          "required": [
+                                                            "bytes"
+                                                          ]
+                                                        },
+                                                        {
+                                                          "type": "object",
+                                                          "properties": {
+                                                            "s3Location": {
+                                                              "type": "object",
+                                                              "properties": {
+                                                                "uri": {
+                                                                  "type": "string"
+                                                                },
+                                                                "bucketOwner": {
+                                                                  "type": "string"
+                                                                }
+                                                              },
+                                                              "required": [
+                                                                "uri"
+                                                              ]
+                                                            }
+                                                          },
+                                                          "required": [
+                                                            "s3Location"
+                                                          ]
+                                                        }
+                                                      ]
+                                                    }
+                                                  },
+                                                  "required": [
+                                                    "format",
+                                                    "source"
+                                                  ]
+                                                }
+                                              },
+                                              "required": [
+                                                "image"
+                                              ]
+                                            },
+                                            {
+                                              "type": "object",
+                                              "properties": {
+                                                "json": {
+                                                  "type": "object",
+                                                  "additionalProperties": {}
+                                                }
+                                              },
+                                              "required": [
+                                                "json"
+                                              ]
+                                            },
+                                            {
+                                              "type": "object",
+                                              "properties": {
+                                                "document": {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "format": {
+                                                      "type": "string",
+                                                      "enum": [
+                                                        "pdf",
+                                                        "csv",
+                                                        "doc",
+                                                        "docx",
+                                                        "xls",
+                                                        "xlsx",
+                                                        "html",
+                                                        "txt",
+                                                        "md"
+                                                      ]
+                                                    },
+                                                    "name": {
+                                                      "type": "string"
+                                                    },
+                                                    "source": {
+                                                      "anyOf": [
+                                                        {
+                                                          "type": "object",
+                                                          "properties": {
+                                                            "bytes": {
+                                                              "type": "string"
+                                                            }
+                                                          },
+                                                          "required": [
+                                                            "bytes"
+                                                          ]
+                                                        },
+                                                        {
+                                                          "type": "object",
+                                                          "properties": {
+                                                            "s3Location": {
+                                                              "type": "object",
+                                                              "properties": {
+                                                                "uri": {
+                                                                  "type": "string"
+                                                                },
+                                                                "bucketOwner": {
+                                                                  "type": "string"
+                                                                }
+                                                              },
+                                                              "required": [
+                                                                "uri"
+                                                              ]
+                                                            }
+                                                          },
+                                                          "required": [
+                                                            "s3Location"
+                                                          ]
+                                                        }
+                                                      ]
+                                                    }
+                                                  },
+                                                  "required": [
+                                                    "format",
+                                                    "name",
+                                                    "source"
+                                                  ]
+                                                }
+                                              },
+                                              "required": [
+                                                "document"
+                                              ]
+                                            }
+                                          ]
+                                        }
+                                      },
+                                      "status": {
+                                        "type": "string",
+                                        "enum": [
+                                          "success",
+                                          "error"
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "toolUseId",
+                                      "content"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "toolResult"
+                                ]
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "cachePoint": {
+                                    "type": "object",
+                                    "properties": {
+                                      "type": {
+                                        "type": "string"
+                                      },
+                                      "ttl": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "type"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "cachePoint"
+                                ]
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "reasoningContent": {
+                                    "anyOf": [
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "reasoningText": {
+                                            "type": "object",
+                                            "properties": {
+                                              "text": {
+                                                "type": "string"
+                                              },
+                                              "signature": {
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": [
+                                              "text"
+                                            ]
+                                          }
+                                        },
+                                        "required": [
+                                          "reasoningText"
+                                        ]
+                                      },
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "redactedContent": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "redactedContent"
+                                        ]
+                                      },
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "redactedReasoning": {
+                                            "type": "object",
+                                            "properties": {
+                                              "data": {
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": [
+                                              "data"
+                                            ]
+                                          }
+                                        },
+                                        "required": [
+                                          "redactedReasoning"
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "reasoningContent"
+                                ]
+                              }
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "role",
+                        "content"
+                      ]
+                    }
+                  },
+                  "system": {
+                    "type": "array",
+                    "items": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "enum": [
+                                "text"
+                              ]
+                            },
+                            "text": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "text"
+                          ]
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "text": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "text"
+                          ]
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "guardContent": {
+                              "type": "object",
+                              "properties": {
+                                "text": {
+                                  "type": "object",
+                                  "properties": {
+                                    "text": {
+                                      "type": "string"
+                                    },
+                                    "qualifiers": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string",
+                                        "enum": [
+                                          "grounding_source",
+                                          "query",
+                                          "guard_content"
+                                        ]
+                                      }
+                                    }
+                                  },
+                                  "required": [
+                                    "text"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "text"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "guardContent"
+                          ]
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "cachePoint": {
+                              "type": "object",
+                              "properties": {
+                                "type": {
+                                  "type": "string"
+                                },
+                                "ttl": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "type"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "cachePoint"
+                          ]
+                        },
+                        {
+                          "type": "object",
+                          "additionalProperties": {}
+                        }
+                      ]
+                    }
+                  },
+                  "inferenceConfig": {
+                    "type": "object",
+                    "properties": {
+                      "maxTokens": {
+                        "type": "number"
+                      },
+                      "temperature": {
+                        "type": "number"
+                      },
+                      "topP": {
+                        "type": "number"
+                      },
+                      "stopSequences": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  "toolConfig": {
+                    "type": "object",
+                    "properties": {
+                      "tools": {
+                        "type": "array",
+                        "items": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "toolSpec": {
+                                  "type": "object",
+                                  "properties": {
+                                    "name": {
+                                      "type": "string"
+                                    },
+                                    "description": {
+                                      "type": "string"
+                                    },
+                                    "inputSchema": {
+                                      "type": "object",
+                                      "properties": {
+                                        "json": {
+                                          "type": "object",
+                                          "additionalProperties": {}
+                                        }
+                                      },
+                                      "required": [
+                                        "json"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "name",
+                                    "inputSchema"
+                                  ]
+                                },
+                                "cachePoint": {
+                                  "not": {}
+                                }
+                              },
+                              "required": [
+                                "toolSpec"
+                              ]
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "cachePoint": {
+                                  "type": "object",
+                                  "properties": {
+                                    "type": {
+                                      "type": "string",
+                                      "enum": [
+                                        "default"
+                                      ]
+                                    },
+                                    "ttl": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "type"
+                                  ]
+                                },
+                                "toolSpec": {
+                                  "not": {}
+                                }
+                              },
+                              "required": [
+                                "cachePoint"
+                              ]
+                            }
+                          ]
+                        }
+                      },
+                      "toolChoice": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "tool": {
+                                "type": "object",
+                                "properties": {
+                                  "name": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "name"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "tool"
+                            ],
+                            "additionalProperties": {}
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "any": {
+                                "type": "object",
+                                "properties": {},
+                                "additionalProperties": {}
+                              }
+                            },
+                            "required": [
+                              "any"
+                            ],
+                            "additionalProperties": {}
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "auto": {
+                                "type": "object",
+                                "properties": {},
+                                "additionalProperties": {}
+                              }
+                            },
+                            "required": [
+                              "auto"
+                            ],
+                            "additionalProperties": {}
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "tools"
+                    ]
+                  },
+                  "guardrailConfig": {
+                    "type": "object",
+                    "properties": {
+                      "guardrailIdentifier": {
+                        "type": "string"
+                      },
+                      "guardrailVersion": {
+                        "type": "string"
+                      },
+                      "trace": {
+                        "type": "string",
+                        "enum": [
+                          "enabled",
+                          "disabled"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "guardrailIdentifier",
+                      "guardrailVersion"
+                    ]
+                  },
+                  "additionalModelRequestFields": {
+                    "type": "object",
+                    "additionalProperties": {}
+                  },
+                  "additionalModelResponseFieldPaths": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "outputConfig": {
+                    "type": "object",
+                    "properties": {
+                      "textFormat": {
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "type": "string"
+                          },
+                          "structure": {
+                            "type": "object",
+                            "properties": {
+                              "jsonSchema": {
+                                "type": "object",
+                                "properties": {
+                                  "schema": {
+                                    "type": "string"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  },
+                                  "description": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "schema"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "jsonSchema"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "structure"
+                        ]
+                      }
+                    }
+                  },
+                  "promptVariables": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "text": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "text"
+                          ]
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "json": {
+                              "type": "object",
+                              "additionalProperties": {}
+                            }
+                          },
+                          "required": [
+                            "json"
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  "performanceConfig": {
+                    "type": "object",
+                    "properties": {
+                      "latency": {
+                        "type": "string",
+                        "enum": [
+                          "optimized"
+                        ]
+                      }
+                    }
+                  },
+                  "serviceTier": {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "enum": [
+                          "default",
+                          "throughput"
+                        ]
+                      }
+                    }
+                  },
+                  "requestMetadata": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  },
+                  "_isStreaming": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "modelId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "user-agent",
+            "required": false,
+            "description": "The user agent of the client"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "description": "Authorization header with Bearer token"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "$metadata": {
+                      "type": "object",
+                      "properties": {
+                        "httpStatusCode": {
+                          "type": "number"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "attempts": {
+                          "type": "number"
+                        },
+                        "totalRetryDelay": {
+                          "type": "number"
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "output": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "object",
+                          "properties": {
+                            "role": {
+                              "type": "string",
+                              "enum": [
+                                "assistant"
+                              ]
+                            },
+                            "content": {
+                              "type": "array",
+                              "items": {
+                                "anyOf": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "text": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "text"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "toolUse": {
+                                        "type": "object",
+                                        "properties": {
+                                          "toolUseId": {
+                                            "type": "string"
+                                          },
+                                          "name": {
+                                            "type": "string"
+                                          },
+                                          "input": {
+                                            "type": "object",
+                                            "additionalProperties": {}
+                                          }
+                                        },
+                                        "required": [
+                                          "toolUseId",
+                                          "name",
+                                          "input"
+                                        ],
+                                        "additionalProperties": false
+                                      }
+                                    },
+                                    "required": [
+                                      "toolUse"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "reasoningContent": {
+                                        "anyOf": [
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "reasoningText": {
+                                                "type": "object",
+                                                "properties": {
+                                                  "text": {
+                                                    "type": "string"
+                                                  },
+                                                  "signature": {
+                                                    "type": "string"
+                                                  }
+                                                },
+                                                "required": [
+                                                  "text"
+                                                ],
+                                                "additionalProperties": false
+                                              }
+                                            },
+                                            "required": [
+                                              "reasoningText"
+                                            ],
+                                            "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "redactedContent": {
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": [
+                                              "redactedContent"
+                                            ],
+                                            "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "redactedReasoning": {
+                                                "type": "object",
+                                                "properties": {
+                                                  "data": {
+                                                    "type": "string"
+                                                  }
+                                                },
+                                                "required": [
+                                                  "data"
+                                                ],
+                                                "additionalProperties": false
+                                              }
+                                            },
+                                            "required": [
+                                              "redactedReasoning"
+                                            ],
+                                            "additionalProperties": false
+                                          }
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "reasoningContent"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                ]
+                              }
+                            }
+                          },
+                          "required": [
+                            "role",
+                            "content"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "stopReason": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "end_turn",
+                            "tool_use",
+                            "max_tokens",
+                            "stop_sequence",
+                            "guardrail_intervened",
+                            "content_filtered",
+                            "malformed_model_output",
+                            "malformed_tool_use",
+                            "model_context_window_exceeded"
+                          ]
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    },
+                    "usage": {
+                      "type": "object",
+                      "properties": {
+                        "inputTokens": {
+                          "type": "number"
+                        },
+                        "outputTokens": {
+                          "type": "number"
+                        },
+                        "totalTokens": {
+                          "type": "number"
+                        },
+                        "cacheReadInputTokens": {
+                          "type": "number"
+                        },
+                        "cacheWriteInputTokens": {
+                          "type": "number"
+                        },
+                        "cacheDetails": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "ttl": {
+                                "type": "string"
+                              },
+                              "inputTokens": {
+                                "type": "number"
+                              }
+                            },
+                            "additionalProperties": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "inputTokens",
+                        "outputTokens"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "metrics": {
+                      "type": "object",
+                      "properties": {
+                        "latencyMs": {
+                          "type": "number"
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "additionalModelResponseFields": {
+                      "type": "object",
+                      "additionalProperties": {}
+                    },
+                    "trace": {
+                      "type": "object",
+                      "properties": {
+                        "guardrail": {
+                          "type": "object",
+                          "properties": {
+                            "inputAssessment": {
+                              "type": "object",
+                              "additionalProperties": {}
+                            },
+                            "outputAssessments": {
+                              "type": "object",
+                              "additionalProperties": {}
+                            },
+                            "modelOutput": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "actionReason": {
+                              "type": "string"
+                            }
+                          },
+                          "additionalProperties": false
+                        },
+                        "promptRouter": {
+                          "type": "object",
+                          "properties": {
+                            "invokedModelId": {
+                              "type": "string"
+                            }
+                          },
+                          "additionalProperties": false
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "performanceConfig": {
+                      "type": "object",
+                      "properties": {
+                        "latency": {
+                          "type": "string",
+                          "enum": [
+                            "optimized"
+                          ]
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "serviceTier": {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "default",
+                            "throughput"
+                          ]
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "output",
+                    "stopReason",
+                    "usage"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_validation_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authentication_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authorization_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_not_found_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_conflict_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_internal_server_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/bedrock/{agentId}/model/{modelId}/converse": {
       "post": {
         "operationId": "bedrockConverseWithAgentAndModel",
@@ -164260,6 +166357,968 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/v1/bedrock/model/{modelId}/converse-stream": {
+      "post": {
+        "operationId": "bedrockConverseStreamWithDefaultAgentAndModel",
+        "tags": [
+          "LLM Proxy"
+        ],
+        "description": "Stream a message response from Amazon Bedrock for the default agent (AI SDK format)\n\nAuthentication:\n\nThis route accepts either an LLM provider API key or a Virtual API Key. See [LLM Proxy Authentication](/docs/llm-proxy/authentication).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "modelId": {
+                    "type": "string"
+                  },
+                  "messages": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "role": {
+                          "type": "string",
+                          "enum": [
+                            "user",
+                            "assistant"
+                          ]
+                        },
+                        "content": {
+                          "type": "array",
+                          "items": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "text": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "text"
+                                ]
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "image": {
+                                    "type": "object",
+                                    "properties": {
+                                      "format": {
+                                        "type": "string",
+                                        "enum": [
+                                          "png",
+                                          "jpeg",
+                                          "gif",
+                                          "webp"
+                                        ]
+                                      },
+                                      "source": {
+                                        "anyOf": [
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "bytes": {
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": [
+                                              "bytes"
+                                            ]
+                                          },
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "s3Location": {
+                                                "type": "object",
+                                                "properties": {
+                                                  "uri": {
+                                                    "type": "string"
+                                                  },
+                                                  "bucketOwner": {
+                                                    "type": "string"
+                                                  }
+                                                },
+                                                "required": [
+                                                  "uri"
+                                                ]
+                                              }
+                                            },
+                                            "required": [
+                                              "s3Location"
+                                            ]
+                                          }
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "format",
+                                      "source"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "image"
+                                ]
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "document": {
+                                    "type": "object",
+                                    "properties": {
+                                      "format": {
+                                        "type": "string",
+                                        "enum": [
+                                          "pdf",
+                                          "csv",
+                                          "doc",
+                                          "docx",
+                                          "xls",
+                                          "xlsx",
+                                          "html",
+                                          "txt",
+                                          "md"
+                                        ]
+                                      },
+                                      "name": {
+                                        "type": "string"
+                                      },
+                                      "source": {
+                                        "anyOf": [
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "bytes": {
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": [
+                                              "bytes"
+                                            ]
+                                          },
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "s3Location": {
+                                                "type": "object",
+                                                "properties": {
+                                                  "uri": {
+                                                    "type": "string"
+                                                  },
+                                                  "bucketOwner": {
+                                                    "type": "string"
+                                                  }
+                                                },
+                                                "required": [
+                                                  "uri"
+                                                ]
+                                              }
+                                            },
+                                            "required": [
+                                              "s3Location"
+                                            ]
+                                          }
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "format",
+                                      "name",
+                                      "source"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "document"
+                                ]
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "guardContent": {
+                                    "type": "object",
+                                    "properties": {
+                                      "text": {
+                                        "type": "object",
+                                        "properties": {
+                                          "text": {
+                                            "type": "string"
+                                          },
+                                          "qualifiers": {
+                                            "type": "array",
+                                            "items": {
+                                              "type": "string",
+                                              "enum": [
+                                                "grounding_source",
+                                                "query",
+                                                "guard_content"
+                                              ]
+                                            }
+                                          }
+                                        },
+                                        "required": [
+                                          "text"
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "text"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "guardContent"
+                                ]
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "toolUse": {
+                                    "type": "object",
+                                    "properties": {
+                                      "toolUseId": {
+                                        "type": "string"
+                                      },
+                                      "name": {
+                                        "type": "string"
+                                      },
+                                      "input": {
+                                        "type": "object",
+                                        "additionalProperties": {}
+                                      }
+                                    },
+                                    "required": [
+                                      "toolUseId",
+                                      "name",
+                                      "input"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "toolUse"
+                                ]
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "toolResult": {
+                                    "type": "object",
+                                    "properties": {
+                                      "toolUseId": {
+                                        "type": "string"
+                                      },
+                                      "content": {
+                                        "type": "array",
+                                        "items": {
+                                          "anyOf": [
+                                            {
+                                              "type": "object",
+                                              "properties": {
+                                                "text": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "required": [
+                                                "text"
+                                              ]
+                                            },
+                                            {
+                                              "type": "object",
+                                              "properties": {
+                                                "image": {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "format": {
+                                                      "type": "string",
+                                                      "enum": [
+                                                        "png",
+                                                        "jpeg",
+                                                        "gif",
+                                                        "webp"
+                                                      ]
+                                                    },
+                                                    "source": {
+                                                      "anyOf": [
+                                                        {
+                                                          "type": "object",
+                                                          "properties": {
+                                                            "bytes": {
+                                                              "type": "string"
+                                                            }
+                                                          },
+                                                          "required": [
+                                                            "bytes"
+                                                          ]
+                                                        },
+                                                        {
+                                                          "type": "object",
+                                                          "properties": {
+                                                            "s3Location": {
+                                                              "type": "object",
+                                                              "properties": {
+                                                                "uri": {
+                                                                  "type": "string"
+                                                                },
+                                                                "bucketOwner": {
+                                                                  "type": "string"
+                                                                }
+                                                              },
+                                                              "required": [
+                                                                "uri"
+                                                              ]
+                                                            }
+                                                          },
+                                                          "required": [
+                                                            "s3Location"
+                                                          ]
+                                                        }
+                                                      ]
+                                                    }
+                                                  },
+                                                  "required": [
+                                                    "format",
+                                                    "source"
+                                                  ]
+                                                }
+                                              },
+                                              "required": [
+                                                "image"
+                                              ]
+                                            },
+                                            {
+                                              "type": "object",
+                                              "properties": {
+                                                "json": {
+                                                  "type": "object",
+                                                  "additionalProperties": {}
+                                                }
+                                              },
+                                              "required": [
+                                                "json"
+                                              ]
+                                            },
+                                            {
+                                              "type": "object",
+                                              "properties": {
+                                                "document": {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "format": {
+                                                      "type": "string",
+                                                      "enum": [
+                                                        "pdf",
+                                                        "csv",
+                                                        "doc",
+                                                        "docx",
+                                                        "xls",
+                                                        "xlsx",
+                                                        "html",
+                                                        "txt",
+                                                        "md"
+                                                      ]
+                                                    },
+                                                    "name": {
+                                                      "type": "string"
+                                                    },
+                                                    "source": {
+                                                      "anyOf": [
+                                                        {
+                                                          "type": "object",
+                                                          "properties": {
+                                                            "bytes": {
+                                                              "type": "string"
+                                                            }
+                                                          },
+                                                          "required": [
+                                                            "bytes"
+                                                          ]
+                                                        },
+                                                        {
+                                                          "type": "object",
+                                                          "properties": {
+                                                            "s3Location": {
+                                                              "type": "object",
+                                                              "properties": {
+                                                                "uri": {
+                                                                  "type": "string"
+                                                                },
+                                                                "bucketOwner": {
+                                                                  "type": "string"
+                                                                }
+                                                              },
+                                                              "required": [
+                                                                "uri"
+                                                              ]
+                                                            }
+                                                          },
+                                                          "required": [
+                                                            "s3Location"
+                                                          ]
+                                                        }
+                                                      ]
+                                                    }
+                                                  },
+                                                  "required": [
+                                                    "format",
+                                                    "name",
+                                                    "source"
+                                                  ]
+                                                }
+                                              },
+                                              "required": [
+                                                "document"
+                                              ]
+                                            }
+                                          ]
+                                        }
+                                      },
+                                      "status": {
+                                        "type": "string",
+                                        "enum": [
+                                          "success",
+                                          "error"
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "toolUseId",
+                                      "content"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "toolResult"
+                                ]
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "cachePoint": {
+                                    "type": "object",
+                                    "properties": {
+                                      "type": {
+                                        "type": "string"
+                                      },
+                                      "ttl": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "type"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "cachePoint"
+                                ]
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "reasoningContent": {
+                                    "anyOf": [
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "reasoningText": {
+                                            "type": "object",
+                                            "properties": {
+                                              "text": {
+                                                "type": "string"
+                                              },
+                                              "signature": {
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": [
+                                              "text"
+                                            ]
+                                          }
+                                        },
+                                        "required": [
+                                          "reasoningText"
+                                        ]
+                                      },
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "redactedContent": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "redactedContent"
+                                        ]
+                                      },
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "redactedReasoning": {
+                                            "type": "object",
+                                            "properties": {
+                                              "data": {
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": [
+                                              "data"
+                                            ]
+                                          }
+                                        },
+                                        "required": [
+                                          "redactedReasoning"
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "reasoningContent"
+                                ]
+                              }
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "role",
+                        "content"
+                      ]
+                    }
+                  },
+                  "system": {
+                    "type": "array",
+                    "items": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "enum": [
+                                "text"
+                              ]
+                            },
+                            "text": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "text"
+                          ]
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "text": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "text"
+                          ]
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "guardContent": {
+                              "type": "object",
+                              "properties": {
+                                "text": {
+                                  "type": "object",
+                                  "properties": {
+                                    "text": {
+                                      "type": "string"
+                                    },
+                                    "qualifiers": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string",
+                                        "enum": [
+                                          "grounding_source",
+                                          "query",
+                                          "guard_content"
+                                        ]
+                                      }
+                                    }
+                                  },
+                                  "required": [
+                                    "text"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "text"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "guardContent"
+                          ]
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "cachePoint": {
+                              "type": "object",
+                              "properties": {
+                                "type": {
+                                  "type": "string"
+                                },
+                                "ttl": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "type"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "cachePoint"
+                          ]
+                        },
+                        {
+                          "type": "object",
+                          "additionalProperties": {}
+                        }
+                      ]
+                    }
+                  },
+                  "inferenceConfig": {
+                    "type": "object",
+                    "properties": {
+                      "maxTokens": {
+                        "type": "number"
+                      },
+                      "temperature": {
+                        "type": "number"
+                      },
+                      "topP": {
+                        "type": "number"
+                      },
+                      "stopSequences": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  "toolConfig": {
+                    "type": "object",
+                    "properties": {
+                      "tools": {
+                        "type": "array",
+                        "items": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "toolSpec": {
+                                  "type": "object",
+                                  "properties": {
+                                    "name": {
+                                      "type": "string"
+                                    },
+                                    "description": {
+                                      "type": "string"
+                                    },
+                                    "inputSchema": {
+                                      "type": "object",
+                                      "properties": {
+                                        "json": {
+                                          "type": "object",
+                                          "additionalProperties": {}
+                                        }
+                                      },
+                                      "required": [
+                                        "json"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "name",
+                                    "inputSchema"
+                                  ]
+                                },
+                                "cachePoint": {
+                                  "not": {}
+                                }
+                              },
+                              "required": [
+                                "toolSpec"
+                              ]
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "cachePoint": {
+                                  "type": "object",
+                                  "properties": {
+                                    "type": {
+                                      "type": "string",
+                                      "enum": [
+                                        "default"
+                                      ]
+                                    },
+                                    "ttl": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "type"
+                                  ]
+                                },
+                                "toolSpec": {
+                                  "not": {}
+                                }
+                              },
+                              "required": [
+                                "cachePoint"
+                              ]
+                            }
+                          ]
+                        }
+                      },
+                      "toolChoice": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "tool": {
+                                "type": "object",
+                                "properties": {
+                                  "name": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "name"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "tool"
+                            ],
+                            "additionalProperties": {}
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "any": {
+                                "type": "object",
+                                "properties": {},
+                                "additionalProperties": {}
+                              }
+                            },
+                            "required": [
+                              "any"
+                            ],
+                            "additionalProperties": {}
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "auto": {
+                                "type": "object",
+                                "properties": {},
+                                "additionalProperties": {}
+                              }
+                            },
+                            "required": [
+                              "auto"
+                            ],
+                            "additionalProperties": {}
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "tools"
+                    ]
+                  },
+                  "guardrailConfig": {
+                    "type": "object",
+                    "properties": {
+                      "guardrailIdentifier": {
+                        "type": "string"
+                      },
+                      "guardrailVersion": {
+                        "type": "string"
+                      },
+                      "trace": {
+                        "type": "string",
+                        "enum": [
+                          "enabled",
+                          "disabled"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "guardrailIdentifier",
+                      "guardrailVersion"
+                    ]
+                  },
+                  "additionalModelRequestFields": {
+                    "type": "object",
+                    "additionalProperties": {}
+                  },
+                  "additionalModelResponseFieldPaths": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "outputConfig": {
+                    "type": "object",
+                    "properties": {
+                      "textFormat": {
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "type": "string"
+                          },
+                          "structure": {
+                            "type": "object",
+                            "properties": {
+                              "jsonSchema": {
+                                "type": "object",
+                                "properties": {
+                                  "schema": {
+                                    "type": "string"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  },
+                                  "description": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "schema"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "jsonSchema"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "structure"
+                        ]
+                      }
+                    }
+                  },
+                  "promptVariables": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "text": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "text"
+                          ]
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "json": {
+                              "type": "object",
+                              "additionalProperties": {}
+                            }
+                          },
+                          "required": [
+                            "json"
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  "performanceConfig": {
+                    "type": "object",
+                    "properties": {
+                      "latency": {
+                        "type": "string",
+                        "enum": [
+                          "optimized"
+                        ]
+                      }
+                    }
+                  },
+                  "serviceTier": {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "enum": [
+                          "default",
+                          "throughput"
+                        ]
+                      }
+                    }
+                  },
+                  "requestMetadata": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  },
+                  "_isStreaming": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "modelId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "user-agent",
+            "required": false,
+            "description": "The user agent of the client"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "description": "Authorization header with Bearer token"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response"
           }
         }
       }
@@ -318583,7 +321642,8 @@
                               "type": {
                                 "type": "string",
                                 "enum": [
-                                  "jev:decisions"
+                                  "jev:decisions",
+                                  "azure:decisions"
                                 ]
                               },
                               "model": {
@@ -321115,6 +324175,7 @@
                               "azure:chatCompletions",
                               "azure:responses",
                               "azure:images",
+                              "azure:decisions",
                               "azure:audio",
                               "openai:audio",
                               "openai:images",
@@ -376867,7 +379928,8 @@
                         "type": {
                           "type": "string",
                           "enum": [
-                            "jev:decisions"
+                            "jev:decisions",
+                            "azure:decisions"
                           ]
                         },
                         "model": {

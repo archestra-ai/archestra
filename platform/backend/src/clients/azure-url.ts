@@ -396,3 +396,11 @@ const AZURE_AI_RESOURCE_HOST_SUFFIXES = [
   ".openai.azure.com",
   ".cognitiveservices.azure.com",
 ];
+
+/**
+ * Where Foundry serves Microsoft's decision models: on the resource itself,
+ * whatever deployment path the connection's base URL names.
+ */
+export function buildAzureDecisionsUrl(baseUrl: string): string {
+  return `${new URL(baseUrl).origin}/providers/microsoft/v1/systemone`;
+}

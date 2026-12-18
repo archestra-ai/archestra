@@ -91,6 +91,7 @@ const interactionFactories: Record<Interaction["type"], InteractionFactory> = {
   "openai:audio": (i) => new AudioInteraction(i),
   "azure:responses": (i) => new AzureResponsesInteraction(i),
   "jev:decisions": (i) => new JevDecisionsInteraction(i),
+  "azure:decisions": (i) => new JevDecisionsInteraction(i),
 };
 
 export interface CostSavingsInput {

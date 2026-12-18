@@ -938,7 +938,7 @@ export const SelectInteractionSchema = z.discriminatedUnion("type", [
     externalAgentIdLabel: z.string().nullable().optional(),
   }),
   BaseSelectInteractionResponseSchema.extend({
-    type: z.enum(["jev:decisions"]),
+    type: z.enum(["jev:decisions", "azure:decisions"]),
     request: withReadFallback(Jev.API.DecisionsRequestSchema),
     processedRequest: withReadFallback(Jev.API.DecisionsRequestSchema)
       .nullable()

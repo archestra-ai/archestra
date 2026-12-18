@@ -1,6 +1,7 @@
 export { anthropicAdapterFactory } from "./anthropic";
 export { archestraAdapterFactory } from "./archestra";
 export { azureAdapterFactory } from "./azure";
+export { azureDecisionsAdapterFactory } from "./azure-decisions";
 export { azureResponsesAdapterFactory } from "./azure-responses";
 export { bedrockAdapterFactory } from "./bedrock";
 export { bedrockInvokeAdapterFactory } from "./bedrock-invoke";

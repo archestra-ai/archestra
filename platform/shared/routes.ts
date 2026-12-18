@@ -496,6 +496,10 @@ export const RouteId = {
     "bedrockConverseStreamWithDefaultAgent",
   BedrockConverseStreamWithAgent: "bedrockConverseStreamWithAgent",
   // AI SDK compatible routes (model ID in URL)
+  BedrockConverseWithDefaultAgentAndModel:
+    "bedrockConverseWithDefaultAgentAndModel",
+  BedrockConverseStreamWithDefaultAgentAndModel:
+    "bedrockConverseStreamWithDefaultAgentAndModel",
   BedrockConverseWithAgentAndModel: "bedrockConverseWithAgentAndModel",
   BedrockConverseStreamWithAgentAndModel:
     "bedrockConverseStreamWithAgentAndModel",
@@ -578,6 +582,8 @@ export const RouteId = {
   AzureRealtimeTurnWithAgent: "azureRealtimeTurnWithAgent",
   AzureImagesWithDefaultAgent: "azureImagesWithDefaultAgent",
   AzureImagesWithAgent: "azureImagesWithAgent",
+  AzureDecisionsWithDefaultAgent: "azureDecisionsWithDefaultAgent",
+  AzureDecisionsWithAgent: "azureDecisionsWithAgent",
   AzureImageEditsWithDefaultAgent: "azureImageEditsWithDefaultAgent",
   AzureImageEditsWithAgent: "azureImageEditsWithAgent",
   AzureCreateFile: "azureCreateFile",

@@ -74,6 +74,7 @@ export const SupportedProvidersDiscriminatorSchema = z.enum([
   "azure:chatCompletions",
   "azure:responses",
   "azure:images",
+  "azure:decisions",
   "azure:audio",
   "openai:audio",
   "openai:images",

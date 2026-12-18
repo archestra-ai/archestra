@@ -31,8 +31,13 @@ export type AzureModelEvidence = {
 /** Only canonical provider-reported backing names may be passed here. */
 export function getAzureModelKind(underlyingModelName: string): AzureModelKind {
   const name = underlyingModelName.toLowerCase();
-  if (name.startsWith("text-embedding-")) return "embedding";
-  if (name.startsWith("gpt-image-") || /^dall-e-[23]$/.test(name))
+  if (name.startsWith("text-embedding-") || /^(?:cohere-)?embed-v/.test(name))
+    return "embedding";
+  if (
+    name.startsWith("gpt-image-") ||
+    /^dall-e-[23]$/.test(name) ||
+    name.startsWith("mai-image-")
+  )
     return "image";
   if (name.startsWith("gpt-realtime-translate")) return "translation";
   if (name.startsWith("gpt-realtime-") || name === "gpt-realtime")
@@ -40,7 +45,8 @@ export function getAzureModelKind(underlyingModelName: string): AzureModelKind {
   if (name === "gpt-audio" || name.startsWith("gpt-audio-")) return "audio";
   if (name.includes("realtime-preview")) return "realtime";
   if (name.includes("audio-preview")) return "audio";
-  if (/^(tts-|whisper-|gpt-.*(?:tts|transcribe))/.test(name)) return "audio";
+  if (/^(?:tts(?:-|$)|whisper(?:-|$)|gpt-.*(?:tts|transcribe))/.test(name))
+    return "audio";
   return "text";
 }
 
@@ -101,7 +107,7 @@ export function azureModelEvidence(params: {
   if (
     kind === "text" &&
     !enabled("chat_completion") &&
-    !/^(?:gpt-|o[134](?:-|$)|deepseek|phi-|llama|meta-|mistral|ministral|codestral|grok-|kimi-|qwen|mai-)/i.test(
+    !/^(?:gpt-|o[134](?:-|$)|deepseek|phi-|llama|meta-|mistral|ministral|codestral|grok-|kimi-|qwen|mai-|model-router$|cohere-command)/i.test(
       name ?? "",
     )
   )
@@ -117,7 +123,7 @@ export function azureModelEvidence(params: {
           : ["image-generation"];
       break;
     case "audio":
-      operations = /^whisper-/i.test(name ?? "")
+      operations = /^whisper(?:-|$)/i.test(name ?? "")
         ? ["audio-transcription", "audio-translation"]
         : /(?:^tts-|tts)/i.test(name ?? "")
           ? ["audio-speech"]

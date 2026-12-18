@@ -10,8 +10,18 @@ import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import config from "@/config";
 import logger from "@/logging";
-import { Azure, constructResponseSchema, OpenAi, UuidIdSchema } from "@/types";
-import { azureAdapterFactory, azureResponsesAdapterFactory } from "../adapters";
+import {
+  Azure,
+  constructResponseSchema,
+  Jev,
+  OpenAi,
+  UuidIdSchema,
+} from "@/types";
+import {
+  azureAdapterFactory,
+  azureDecisionsAdapterFactory,
+  azureResponsesAdapterFactory,
+} from "../adapters";
 import { azureEmbeddingsAdapterFactory } from "../adapters/azure";
 import { azureImagesAdapterFactory } from "../adapters/azure-images";
 import { azureRealtimeAdapterFactory } from "../adapters/azure-realtime";
@@ -45,6 +55,8 @@ const azureProxyRoutes: FastifyPluginAsyncZod = async (fastify) => {
   const RESPONSES_SUFFIX = "/responses";
   const EMBEDDINGS_SUFFIX = "/embeddings";
   const IMAGES_SUFFIX = "/images/generations";
+  // Foundry's path for Microsoft's decision models, on the resource root.
+  const DECISIONS_SUFFIX = "/providers/microsoft/v1/systemone";
 
   logger.debug("[UnifiedProxy] Registering unified Azure AI Foundry routes");
 
@@ -66,6 +78,7 @@ const azureProxyRoutes: FastifyPluginAsyncZod = async (fastify) => {
           "/audio/speech",
           "/audio/transcriptions",
           "/audio/translations",
+          DECISIONS_SUFFIX,
         ],
         upstream: config.llm.azure.baseUrl,
         providerName: "Azure AI Foundry",
@@ -132,6 +145,34 @@ const azureProxyRoutes: FastifyPluginAsyncZod = async (fastify) => {
           request,
           reply,
           azureRealtimeAdapterFactory,
+        ),
+    );
+  }
+
+  for (const withAgent of [false, true]) {
+    fastify.post(
+      `${API_PREFIX}${withAgent ? "/:agentId" : ""}${DECISIONS_SUFFIX}`,
+      {
+        bodyLimit: PROXY_BODY_LIMIT,
+        schema: {
+          operationId: withAgent
+            ? RouteId.AzureDecisionsWithAgent
+            : RouteId.AzureDecisionsWithDefaultAgent,
+          description:
+            "Ask a Microsoft decision model deployed in Azure AI Foundry (Microsoft Decision 1.1) yes/no, choice and score questions about a piece of state. Uses the virtual key's Azure AI Foundry connection: its API key, or its Microsoft Entra ID identity. Streaming is unsupported.",
+          tags: ["LLM Proxy"],
+          ...(withAgent ? { params: z.object({ agentId: UuidIdSchema }) } : {}),
+          body: Jev.API.DecisionsRequestSchema,
+          headers: Azure.API.ChatCompletionsHeadersSchema,
+          response: constructResponseSchema(Jev.API.DecisionsResponseSchema),
+        },
+      },
+      async (request, reply) =>
+        handleLLMProxy(
+          request.body,
+          request,
+          reply,
+          azureDecisionsAdapterFactory,
         ),
     );
   }

@@ -2338,8 +2338,12 @@ async function handleObservedLLMProxy<
     });
     let billingMode = credentialBillingMode;
 
-    let azureChatBackingModel: string | undefined;
-    if (providerName === "azure") {
+    let azureBackingModel: string | undefined;
+    // Decision deployments carry no operation evidence to check against.
+    if (
+      providerName === "azure" &&
+      provider.interactionType !== "azure:decisions"
+    ) {
       const original = requestAdapter.getOriginalRequest() as Record<
         string,
         unknown
@@ -2370,8 +2374,8 @@ async function handleObservedLLMProxy<
         operation,
         parameters: original,
       });
-      if (operation === "chat" && evidence.status === "known") {
-        azureChatBackingModel = evidence.underlyingModelName ?? undefined;
+      if (evidence.status === "known") {
+        azureBackingModel = evidence.underlyingModelName ?? undefined;
       }
     }
 
@@ -2395,7 +2399,7 @@ async function handleObservedLLMProxy<
       attemptSignal?: AbortSignal;
       /** The deployment and query of an Azure-shaped inbound URL. */
       azureRequest?: ReturnType<typeof getAzureProxyIngress>;
-      azureChatBackingModel?: string;
+      azureBackingModel?: string;
       /** Set when this client's key, not the request's, decides billing. */
       credentialBillingMode?: BillingMode;
     }) => {
@@ -2405,7 +2409,7 @@ async function handleObservedLLMProxy<
           : target.headers;
       return target.adapter.createClient(target.apiKey, {
         ...(target.azureRequest ? { azureRequest: target.azureRequest } : {}),
-        azureChatBackingModel: target.azureChatBackingModel,
+        azureBackingModel: target.azureBackingModel,
         azureIdentity: target.azureIdentity,
         vertexAiSettings: target.vertexAiSettings,
         baseUrl: target.baseUrl,
@@ -2573,7 +2577,7 @@ async function handleObservedLLMProxy<
           azureIdentity: row.azureIdentity,
           vertexAiSettings: row.vertexAiSettings,
           model: member.modelId,
-          azureChatBackingModel:
+          azureBackingModel:
             azureEvidence?.status === "known" &&
             azureEvidence.operations.includes("chat")
               ? (azureEvidence.underlyingModelName ?? undefined)
@@ -2634,7 +2638,7 @@ async function handleObservedLLMProxy<
             azureIdentity: perKeyProviderApiKeyRow?.azureIdentity,
             vertexAiSettings: perKeyProviderApiKeyRow?.vertexAiSettings,
             model: requestAdapter.getModel(),
-            azureChatBackingModel,
+            azureBackingModel,
             azureRequest:
               providerName === "azure"
                 ? getAzureProxyIngress(request)

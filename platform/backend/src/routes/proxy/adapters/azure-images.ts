@@ -3,7 +3,12 @@ import type { z } from "zod";
 import type { LLMProvider, OpenAi } from "@/types";
 import { ApiError, Azure } from "@/types";
 import { mediaProviderError } from "../utils/media-provider-error";
-import { azureAdapterFactory, getAzureClientForRequest } from "./azure";
+import {
+  azureAdapterFactory,
+  getAzureBackingModel,
+  getAzureClientForRequest,
+  getAzureResourceRouteClient,
+} from "./azure";
 import { createImageGenerationAdapters } from "./image-generation";
 
 type ImageRequest = z.infer<typeof Azure.API.ImageGenerationRequestSchema>;
@@ -32,7 +37,7 @@ export const azureImagesAdapterFactory: LLMProvider<
   ...createImageGenerationAdapters("azure"),
   async execute(client, request) {
     try {
-      const response = await getAzureClientForRequest(
+      const response = await imagesClient(
         client,
         request.model,
       ).images.generate({
@@ -41,6 +46,7 @@ export const azureImagesAdapterFactory: LLMProvider<
       } as OpenAI.Images.ImageGenerateParamsNonStreaming);
       return Azure.API.ImageGenerationResponseSchema.parse({
         ...response,
+        usage: openAiImageUsage(response.usage),
         model: request.model,
       });
     } catch (error) {
@@ -54,3 +60,38 @@ export const azureImagesAdapterFactory: LLMProvider<
     );
   },
 };
+
+/**
+ * Microsoft's MAI image models answer at `/mai/v1/images/generations` on the
+ * resource, with the OpenAI images wire format, and not on the OpenAI routes.
+ */
+function imagesClient(client: unknown, deployment: string) {
+  return /^mai-image/i.test(getAzureBackingModel(client) ?? "")
+    ? getAzureResourceRouteClient(client, "/mai/v1")
+    : getAzureClientForRequest(client, deployment);
+}
+
+/**
+ * MAI image models count usage as `num_input_text_tokens`,
+ * `num_input_image_tokens` and `num_output_tokens`. Give them the OpenAI
+ * fields too, so their usage is recorded like any other image model's.
+ */
+function openAiImageUsage(usage: unknown) {
+  if (!usage || typeof usage !== "object") return usage;
+  const u = usage as Record<string, unknown>;
+  if (
+    typeof u.input_tokens === "number" ||
+    typeof u.num_output_tokens !== "number"
+  )
+    return usage;
+  const count = (key: string) => (typeof u[key] === "number" ? u[key] : 0);
+  const input =
+    count("num_input_text_tokens") + count("num_input_image_tokens");
+  const output = count("num_output_tokens");
+  return {
+    ...u,
+    input_tokens: input,
+    output_tokens: output,
+    total_tokens: input + output,
+  };
+}

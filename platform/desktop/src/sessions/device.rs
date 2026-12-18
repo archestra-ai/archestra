@@ -70,8 +70,10 @@ pub(crate) async fn sign_in_here(
     // ([`crate::bridge::link::lock`]), not the sign-in, which can wait on
     // the browser for minutes. A link that saved another key meanwhile
     // keeps it, and the device of this sign-in goes again.
-    let _lock = crate::bridge::link::lock(home)
-        .ok_or_else(|| failed("another sign-in of this device runs".to_owned()))?;
+    let Some(_lock) = crate::bridge::link::lock(home) else {
+        crate::bridge::link::forget(&http, &control_plane).await;
+        return Err(failed("another sign-in of this device runs".to_owned()));
+    };
     let mut contexts = contexts::load(home).ready()?;
     let path = contexts::commands::give_bridge_config(home, &mut contexts, &id);
     let existing = Config::load(&path).map_err(|error| failed(error.to_string()))?;

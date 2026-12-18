@@ -103,6 +103,14 @@ pub(crate) async fn with_login(home: &Path, base_url: &str, bridge: &dyn BridgeC
     let config = match existing {
         Some(mut config) => {
             config.control_plane = control_plane.clone();
+            // Off for a logout until now: the new key is good. A link that
+            // does not end here starts it with that key the next time.
+            if super::off_for_sign_out(&path)
+                && let Err(error) = super::mark_not_started(&path)
+            {
+                forget(&http, &control_plane).await;
+                return Linked::NotStarted(error.to_string());
+            }
             config
         }
         None => {

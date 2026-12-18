@@ -557,6 +557,25 @@ fn a_first_link_that_does_not_start_links_again() {
         Linked::Started
     );
     assert_eq!(fake.lock().unwrap().devices.len(), 1);
+
+    // The same after a logout: the new key is kept for the next try.
+    let contexts = crate::contexts::load(home.path()).ready().unwrap();
+    let path = contexts
+        .connected()
+        .unwrap()
+        .bridge_config_path(home.path())
+        .unwrap();
+    assert!(crate::bridge::turn_off_for_sign_out(&path).unwrap());
+    assert_eq!(
+        run(with_login(home.path(), remote.base_url(), &Refused)),
+        Linked::NotStarted("the OS refused".to_owned())
+    );
+    assert_eq!(fake.lock().unwrap().devices.len(), 2);
+    assert_eq!(
+        run(with_login(home.path(), remote.base_url(), &started)),
+        Linked::Started
+    );
+    assert_eq!(fake.lock().unwrap().devices.len(), 2);
 }
 
 /// The tray icon and a command can link at once: the second waits for the

@@ -32,51 +32,31 @@ name: Build Archestra Desktop
 # with --latest=false so `releases/latest` keeps pointing at the platform.
 #
 # The release tag derives from `[package] version` in
-# platform/desktop/Cargo.toml, and tags are immutable too, so every
-# change that reaches the binary needs a version bump. The `version` job
-# enforces that on pull requests: it fails when such a file changed but the
-# version is already released. That job does not run in the merge queue, so
-# `release-state` repeats the comparison against the released commit and
-# fails when main holds changes that the published version does not.
+# platform/desktop/Cargo.toml, and tags are immutable too. Pull requests never
+# change the version: release-please-desktop.yml keeps a release pull request
+# that raises it, and merging that pull request is the release. So this
+# workflow starts only when Cargo.toml changes on main, and `release-state`
+# stops it at once when the version there is already published (a dependency
+# change, for one). Changes merged under a published version wait for the
+# next release pull request.
 #
-# Pull requests do not build: the merge queue already compiles and tests the
-# program on macOS, Linux and Windows (desktop-checks in
-# on-pull-requests.yml). A push to main that changes the binary's inputs or
-# this file builds and publishes. Dispatching on `main` re-attempts the
-# publish and the lock pull request; both are idempotent. Dispatching on
-# another branch only builds.
+# Pull requests do not build: Desktop Checks (on-pull-requests.yml) compiles
+# and tests the program on macOS, Linux and Windows. Dispatching on `main`
+# re-attempts the publish and the lock pull request; both are idempotent.
+# Dispatching on another branch only builds, with unsigned disk images: the
+# way to try a branch's program before it merges.
 #
 # The two Windows binaries are code-signed, and the two macOS binaries and
 # the two disk images with their apps are code-signed and notarized by Apple
 # (the disk images with the ticket stapled) before the release is published, so SHA256SUMS and the lock
-# cover the signed files; see the `sign-windows` and `sign-macos` jobs. A run
-# that does not publish (a branch) packages the disk images unsigned. Linux has no
-# code signing; the checksums and the attestation cover those files.
+# cover the signed files; see the `sign-windows` and `sign-macos` jobs. Linux
+# has no code signing; the checksums and the attestation cover those files.
 
-# The two path lists are duplicated on purpose: GitHub Actions does not
-# support YAML anchors, so they must be kept in sync by hand.
-# .github/scripts/test_desktop_version_check.py checks that they are the
-# same and that they agree with the version check.
 on:
   push:
     branches: [main]
     paths:
-      - "platform/desktop/**"
-      - "!platform/desktop/**.md"
-      - "!platform/desktop/tests/**"
-      - "!platform/desktop/release.lock.json"
-      - ".github/workflows/build-desktop.yml"
-  pull_request:
-    # Only main publishes, so only pull requests into main need the bump. A
-    # backport to release/X.Y changes no released binary: that branch's images
-    # carry what its release.lock.json pins.
-    branches: [main]
-    types: [opened, synchronize, reopened]
-    paths:
-      - "platform/desktop/**"
-      - "!platform/desktop/**.md"
-      - "!platform/desktop/tests/**"
-      - "!platform/desktop/release.lock.json"
+      - "platform/desktop/Cargo.toml"
       - ".github/workflows/build-desktop.yml"
   workflow_dispatch: {}
 
@@ -84,37 +64,21 @@ permissions: {}
 
 concurrency:
   group: build-desktop-${{ github.ref }}
-  # Superseded pull-request checks are wasted; a main run may be mid-publish
-  # and finishes instead.
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # A main run may be mid-publish: it finishes instead.
+  cancel-in-progress: false
 
 jobs:
-  version:
-    name: Require a version bump
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read # Check out the pull request and read whether the version is released.
-    steps:
-      # The merge commit and its first parent, the base it was merged with:
-      # their difference is what this pull request changes, whatever landed on
-      # the base branch since the pull request was opened.
-      - name: Checkout pull request merge commit and its base
-        uses: actions/checkout@v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 2
-
-      - name: Require a version bump for a released version
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 .github/scripts/desktop-version-check.py check HEAD^1 HEAD
-
   build:
     name: Build ${{ matrix.file }}
-    # Not in forks: they have neither the arm64 Linux runner nor a release to build for.
-    if: github.repository == 'archestra-ai/archestra' && github.event_name != 'pull_request'
+    needs: [release-state]
+    # Not in forks: they have neither the arm64 Linux runner nor a release to
+    # build for. On main only a version that is not published yet builds; on
+    # another branch release-state skips and the build runs.
+    if: >-
+      !cancelled()
+      && github.repository == 'archestra-ai/archestra'
+      && (needs.release-state.outputs.published == 'false'
+        || (github.ref != 'refs/heads/main' && needs.release-state.result == 'skipped'))
     strategy:
       fail-fast: false
       matrix:
@@ -259,7 +223,7 @@ jobs:
           DMGBUILD: ${{ runner.temp }}/dmgbuild/bin/dmgbuild
         run: |
           set -euo pipefail
-          version="$(python3 ../../.github/scripts/desktop-version-check.py version)"
+          version="$(python3 ../../.github/scripts/desktop-version.py)"
           out="target/app/${FILE}"
           rm -rf "$out"
           mkdir -p "$out"
@@ -277,8 +241,7 @@ jobs:
           retention-days: "14"
           overwrite: "true"
 
-  # Runs next to `build`, so the signing jobs know before they sign whether this
-  # run will publish: a published version is neither signed nor published
+  # Runs first: a published version is neither built, signed nor published
   # again.
   release-state:
     name: Read the release state
@@ -309,7 +272,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          version="$(python3 .github/scripts/desktop-version-check.py version)"
+          version="$(python3 .github/scripts/desktop-version.py)"
           tag="archestra-desktop-v${version}"
           echo "version=${version}" >> "$GITHUB_OUTPUT"
           echo "tag=${tag}" >> "$GITHUB_OUTPUT"
@@ -329,29 +292,17 @@ jobs:
           if exists "releases/tags/${tag}"; then
             echo "published=true" >> "$GITHUB_OUTPUT"
           elif exists "git/ref/tags/${tag}"; then
-            echo "::error::Tag ${tag} exists without a published release. Raise the version in platform/desktop/Cargo.toml, or delete the tag if it was made by mistake."
+            echo "::error::Tag ${tag} exists without a published release. Delete the tag if it was made by mistake, or let the next desktop release pull request raise the version."
             exit 1
           else
             echo "published=false" >> "$GITHUB_OUTPUT"
           fi
 
-      # The version check of pull requests does not run in the merge queue. A
-      # change that reached main under a published version would stop here
-      # with a notice and never ship, so compare main with the released commit
-      # and fail when the binary's inputs differ. The token is passed to this
-      # one git command only.
       - name: Skip a published version
         if: steps.release.outputs.published == 'true'
         env:
-          GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.release.outputs.tag }}
-        run: |
-          set -euo pipefail
-          echo "::notice::${TAG} is already published (a release cannot be changed); nothing to publish."
-          git -c credential.helper= \
-              -c credential.helper='!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f' \
-              fetch --no-tags --depth=1 origin "refs/tags/${TAG}"
-          python3 .github/scripts/desktop-version-check.py check FETCH_HEAD HEAD
+        run: echo "::notice::${TAG} is already published (a release cannot be changed); nothing to build."
 
   # Signs the two Windows binaries with Azure Artifact Signing and replaces
   # their artifacts, so `publish` downloads the signed files under the same
@@ -573,8 +524,8 @@ jobs:
       && github.ref == 'refs/heads/main'
       && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
       && !cancelled()
-      && needs.build.result == 'success'
       && needs.release-state.result == 'success'
+      && (needs.build.result == 'success' || needs.release-state.outputs.published == 'true')
       && ((needs.sign-windows.result == 'success' && needs.sign-macos.result == 'success')
         || needs.release-state.outputs.published == 'true')
     runs-on: ubuntu-latest
@@ -724,7 +675,7 @@ jobs:
         id: current
         run: |
           set -euo pipefail
-          current="$(python3 .github/scripts/desktop-version-check.py version)"
+          current="$(python3 .github/scripts/desktop-version.py)"
           if [[ "$current" != "$VERSION" ]]; then
             echo "::notice::main is at archestra ${current}, this run released ${VERSION}; the run for ${current} updates the lock."
             echo "proceed=false" >> "$GITHUB_OUTPUT"
@@ -743,13 +694,35 @@ jobs:
       # The App token makes pushes and the new PR trigger ordinary CI.
       - name: Generate releaser token
         id: token
-        if: steps.current.outputs.proceed == 'true'
         uses: archestra-ai/.github/actions/github-app-token@v1.48.0
         with:
           app-id: ${{ secrets.ARCHESTRA_RELEASER_GITHUB_APP_ID }}
           private-key: ${{ secrets.ARCHESTRA_RELEASER_GITHUB_APP_PRIVATE_KEY }}
           permission-contents: write
           permission-pull-requests: write
+
+      # release-please-desktop.yml opens no new release pull request while a
+      # merged one still has the pending label: the release it asked for is
+      # published now, so move it to the tagged label (what release-please
+      # itself does when it creates a release). Labels that do not exist yet
+      # are created by the add.
+      - name: Mark the release pull request released
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          PENDING: "autorelease(desktop): pending"
+          TAGGED: "autorelease(desktop): tagged"
+        run: |
+          set -euo pipefail
+          pending="$(jq -rn --arg label "$PENDING" '$label | @uri')"
+          gh api "repos/${GITHUB_REPOSITORY}/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=50" \
+            --jq ".[] | select(.merged_at != null)
+              | select(.title == \"chore(archestra-desktop): release ${VERSION}\")
+              | select(any(.labels[]; .name == env.PENDING)) | .number" |
+            while read -r number; do
+              gh api -X POST "repos/${GITHUB_REPOSITORY}/issues/${number}/labels" -f "labels[]=${TAGGED}" --silent
+              gh api -X DELETE "repos/${GITHUB_REPOSITORY}/issues/${number}/labels/${pending}" --silent
+              echo "Marked #${number} released as ${TAG}."
+            done
 
       - name: Configure Git identity
         if: steps.current.outputs.proceed == 'true'

@@ -226,7 +226,8 @@ struct Shared {
     menu: Mutex<MenuState>,
     tooltip: Mutex<String>,
     /// The connection that the badge of the icon shows.
-    health: Mutex<Health>,
+    /// The state of the badge, and the faded frame of its pulse.
+    health: Mutex<(Health, bool)>,
     /// The address of the current context, the last time the timer looked.
     base_url: Mutex<Option<String>>,
     /// Wakes the check, at a switch of the context.
@@ -309,13 +310,13 @@ impl Shared {
 
     /// The pixmaps of the icon with the badge of the connection.
     fn icon(&self) -> Vec<Pixmap> {
-        let health = *lock(&self.health);
+        let (health, faded) = *lock(&self.health);
         lock(&self.pixmaps)
             .1
             .iter()
             .map(|image| Pixmap {
                 size: image.size,
-                argb: badge::badged_argb(&image.argb, image.size as usize, health),
+                argb: badge::badged_argb(&image.argb, image.size as usize, health, faded),
             })
             .collect()
     }
@@ -325,9 +326,18 @@ impl Shared {
     /// the menu). What changed: the tooltip, the badge.
     fn refresh_face(&self) -> (bool, bool) {
         let check = lock(&self.check).clone();
-        let leaving = self.runs.leaving();
-        let Face { tooltip, health } =
-            snapshot::face(&self.home, check.as_ref(), leaving.as_deref());
+        let host_run = self.runs.host();
+        let Face {
+            tooltip,
+            health,
+            faded,
+        } = snapshot::face(
+            &self.home,
+            check.as_ref(),
+            host_run
+                .as_ref()
+                .map(|(base_url, run)| (base_url.as_str(), *run)),
+        );
         let base_url = current_base_url(&self.home);
         {
             let mut known = lock(&self.base_url);
@@ -336,7 +346,7 @@ impl Shared {
                 let _ = lock(&self.wake).send(());
             }
         }
-        let badge = std::mem::replace(&mut *lock(&self.health), health) != health;
+        let badge = std::mem::replace(&mut *lock(&self.health), (health, faded)) != (health, faded);
         // Another deployment, or another name or icon of this one: the
         // icon and the entries of the desktop app follow.
         let revision = brand::follow(&self.home);
@@ -420,7 +430,7 @@ async fn serve(home: &Path, listener: Listener, conn: Connection, logos: bool) -
             named: HashSet::new(),
         }),
         tooltip: Mutex::new(String::new()),
-        health: Mutex::new(Health::NotConnected),
+        health: Mutex::new((Health::NotConnected, false)),
         base_url: Mutex::new(current_base_url(home)),
         wake: Mutex::new(wake),
         pixmaps: Mutex::new((brand::follow(home), desktop::icon_pixmaps(home))),
@@ -475,6 +485,10 @@ async fn serve(home: &Path, listener: Listener, conn: Connection, logos: bool) -
 
     let mut timer = tokio::time::interval(REFRESH_INTERVAL);
     timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    // The beat of a pulse: the next frame of the badge and of the menu,
+    // while a run that the menu shows is in work. Nothing pulses otherwise.
+    let mut beat = tokio::time::interval(super::pulse::BEAT);
+    beat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         tokio::select! {
             event = inbox.recv() => {
@@ -484,6 +498,7 @@ async fn serve(home: &Path, listener: Listener, conn: Connection, logos: bool) -
                 }
             }
             _ = timer.tick() => refresh(&shared, &conn).await,
+            _ = beat.tick(), if shared.runs.busy() => refresh(&shared, &conn).await,
             owner = next(&mut watcher) => match owner {
                 // The panel started again: the item goes to its new watcher.
                 Some(Ok(message)) => {

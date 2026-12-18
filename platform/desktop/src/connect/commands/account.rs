@@ -106,6 +106,11 @@ pub fn logout(args: &LogoutArgs, host: &mut Host<'_>) -> Exit {
             }
         };
     }
+    // A device of the grant first: it authenticates its removal with the
+    // grant, which the sign-out ends. A device with a key goes after a
+    // sign-out that went well, as it always did.
+    let keyless = device_of_grant(&home, &origin);
+    let mut device = keyless.then(|| sign_out_device(&home, &origin)).flatten();
     let signed_out = Remote::new(&origin)
         .map_err(|error| error.to_string())
         .and_then(|remote| {
@@ -117,7 +122,10 @@ pub fn logout(args: &LogoutArgs, host: &mut Host<'_>) -> Exit {
         Ok(()) => {
             host.terminal
                 .say(&format!("archestra is signed out of {shown}."));
-            if let Some(line) = sign_out_device(&home, &origin) {
+            if !keyless {
+                device = sign_out_device(&home, &origin);
+            }
+            if let Some(line) = device {
                 host.terminal.say(&line);
             }
             exit
@@ -126,9 +134,28 @@ pub fn logout(args: &LogoutArgs, host: &mut Host<'_>) -> Exit {
             host.terminal.warn(&format!(
                 "archestra could not sign out of {shown}: {error}. Run `archestra logout` again when {shown} answers, or `archestra logout --local` to forget the sign-in on this computer only."
             ));
+            // What already happened to the device of the grant.
+            if let Some(line) = device {
+                host.terminal.say(&line);
+            }
             Exit::Failed
         }
     }
+}
+
+/// The MCP bridge of the context of `origin` is a device of the grant, with
+/// no key of its own, as its config file says. Reads no secret.
+fn device_of_grant(home: &Path, origin: &str) -> bool {
+    let Ok(contexts) = contexts::load(home).ready() else {
+        return false;
+    };
+    contexts
+        .contexts
+        .iter()
+        .find(|context| origin_of(&context.base_url) == origin)
+        .and_then(|context| context.bridge_config_path(home))
+        .and_then(|path| crate::bridge::config::Config::load(&path).ok().flatten())
+        .is_some_and(|config| config.control_plane.grant)
 }
 
 /// Prints a short-lived token of the grant for an app. With the LLM proxy
@@ -414,10 +441,10 @@ fn sign_out_device(home: &Path, origin: &str) -> Option<String> {
         .iter()
         .find(|context| origin_of(&context.base_url) == origin)?
         .bridge_config_path(home)?;
-    let config = crate::bridge::config::Config::load(&path).ok().flatten()?;
-    if config.control_plane.api_key.is_empty()
-        || origin_of(&config.control_plane.base_url) != origin
-    {
+    let config = crate::bridge::config::Config::load_with_key(&path)
+        .ok()
+        .flatten()?;
+    if origin_of(&config.control_plane.base_url) != origin {
         return None;
     }
     // Off for the logout: the next login turns it on again. One that the
@@ -426,8 +453,8 @@ fn sign_out_device(home: &Path, origin: &str) -> Option<String> {
         tracing::warn!(%error, "the MCP bridge was not turned off");
         false
     });
-    // The key stays in the file, refused from now on: the bridge and the
-    // uploads sign in again when they meet the refusal.
+    // A key that Archestra did not remove stays, refused from now on: the
+    // bridge and the uploads sign in again when they meet the refusal.
     let removal = runtime().block_on(crate::bridge::remove::unlink(&path));
     let bridge = if was_on {
         " The MCP bridge is stopped: `archestra login` starts it again."

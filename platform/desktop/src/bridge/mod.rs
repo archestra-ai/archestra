@@ -148,6 +148,9 @@ pub struct StartOptions {
     /// From the command of a setup dialog in Archestra, which then approves
     /// the sign-in in place: no approval page is opened.
     pub setup_code: Option<String>,
+    /// `archestra` in the background runs it, and no person asked for a
+    /// sign-in ([`sign_in::SignInOptions::background`]).
+    pub background: bool,
 }
 
 /// What [`prepare`] made ready.
@@ -175,7 +178,14 @@ pub async fn prepare(options: &StartOptions) -> Result<Prepared, BridgeError> {
     let http = control_plane::http_client().map_err(BridgeError::HttpClient)?;
     let path = options.config_path.as_path();
 
-    let mut config = match Config::load(path)? {
+    // A key that is gone from the credential store of the system is one
+    // that Archestra does not know: the sync at the start finds it rejected,
+    // and the device signs in again.
+    let loaded = match Config::load_with_key(path) {
+        Err(config::ConfigError::NoKey { .. }) => Config::load(path)?,
+        loaded => loaded?,
+    };
+    let mut config = match loaded {
         Some(config) => {
             let other_url = options
                 .url
@@ -220,12 +230,36 @@ pub async fn prepare(options: &StartOptions) -> Result<Prepared, BridgeError> {
         }
     };
 
+    // A device with a key, at a deployment that takes the tokens of the CLI
+    // grant for it, on a computer that holds the grant: it signs in again
+    // with no key, which replaces the device and so ends the key, and the
+    // key leaves the credential store. The program has one credential then.
+    if !config.control_plane.grant
+        && let Some(home) = std::env::home_dir()
+        && crate::grant::signed_in(
+            &home,
+            &crate::connect::remote::origin_of(&config.control_plane.base_url),
+        )
+        .is_some()
+        && sign_in::grant_device(&config.control_plane.base_url).await
+        && let Some(control_plane) =
+            sign_in::with_grant_as(&home, &http, &config.control_plane.base_url, true).await
+    {
+        info!("the device signs in with the sign-in of archestra, and has no key any more");
+        let old = config::device_key_account(&config.control_plane.base_url);
+        config.control_plane = control_plane;
+        config.save(path)?;
+        if let Err(error) = crate::grant::secrets::delete(&old) {
+            warn!(%error, "the key of before stays in the credential store of the system");
+        }
+    }
+
     let mut synced = sync_at_start(&http, &config.control_plane, path).await?;
     if matches!(synced, StartSync::KeyRejected) {
         // The terminal says it in plain words: the sign-in prints that the
         // device is not authorized.
         info!("Archestra rejected the device key; signing in again");
-        let rejected = config.control_plane.api_key.clone();
+        let rejected = config.control_plane.tunnel_id.clone();
         config.control_plane = sign_in::sign_in(
             &http,
             &config.control_plane.base_url,
@@ -263,6 +297,7 @@ fn sign_in_options(options: &StartOptions) -> sign_in::SignInOptions<'_> {
     sign_in::SignInOptions {
         open_browser: options.open_browser,
         setup_code: options.setup_code.as_deref(),
+        background: options.background,
     }
 }
 

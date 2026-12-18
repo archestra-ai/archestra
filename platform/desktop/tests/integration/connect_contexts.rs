@@ -625,6 +625,7 @@ async fn bridge_start_with_no_address_links_the_current_context() {
         config_path: target.config_path.clone(),
         open_browser: false,
         setup_code: None,
+        background: false,
     })
     .await
     .expect("signed in");
@@ -716,6 +717,7 @@ fn bridge_start_with_the_address_of_another_archestra_switches_to_it() {
         base_url: world.mock.base_url.clone(),
         tunnel_id: "tunnel_abc".to_owned(),
         api_key: "archestra_dev_key".to_owned(),
+        grant: false,
     })
     .save(&config)
     .expect("signed in");
@@ -737,6 +739,7 @@ fn bridge_start_with_the_address_of_another_archestra_switches_to_it() {
         base_url: other.base_url.clone(),
         tunnel_id: "tunnel_def".to_owned(),
         api_key: "archestra_dev_key".to_owned(),
+        grant: false,
     })
     .save(&other_config)
     .expect("signed in");
@@ -1419,6 +1422,7 @@ fn the_real_program_takes_the_context_file_beside_it() {
         let output = Command::new(&program)
             .args(args)
             .env_clear()
+            .env("ARCHESTRA_CLI_CREDENTIAL_STORE", "file")
             .env("HOME", &home)
             .env("PATH", &path)
             .stdin(Stdio::null())

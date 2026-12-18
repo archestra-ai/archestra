@@ -330,6 +330,9 @@ fn columns(rows: &[(String, String)]) -> Vec<String> {
 /// setup in Archestra. A setup that is kept is never reported so: see
 /// [`report_recovery`].
 fn recover_interrupted(engine: &Engine<'_>, runtime: &Runtime, terminal: &mut dyn Terminal) {
+    // The setup tokens of the files of an older program go into the
+    // credential store of the system first.
+    crate::connect::kept::move_to_store(engine.env);
     let home = engine.env.home().to_path_buf();
     for app in APPS {
         if !journal::journal_path(&home, app.id).exists() {

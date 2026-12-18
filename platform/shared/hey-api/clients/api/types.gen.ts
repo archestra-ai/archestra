@@ -34999,6 +34999,7 @@ export type GetArchestraCliConnectManifestResponses = {
         startFields: Array<'exclude'>;
         setupRefresh: boolean;
         cliGrant?: boolean;
+        grantDevice?: boolean;
         icon: {
             sha256: string;
             darkSha256: string | null;
@@ -62557,6 +62558,7 @@ export type RegisterDesktopDeviceWithGrantData = {
         token: string;
         deviceName: string;
         platform: 'macos' | 'linux' | 'windows';
+        withoutKey?: boolean;
     };
     path?: never;
     query?: never;
@@ -62636,7 +62638,7 @@ export type RegisterDesktopDeviceWithGrantResponses = {
      * Default Response
      */
     200: {
-        deviceKey: string;
+        deviceKey?: string;
         tunnelId: string;
     };
 };

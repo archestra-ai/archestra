@@ -128873,6 +128873,9 @@
                     "cliGrant": {
                       "type": "boolean"
                     },
+                    "grantDevice": {
+                      "type": "boolean"
+                    },
                     "icon": {
                       "nullable": true,
                       "type": "object",
@@ -235062,7 +235065,7 @@
         "tags": [
           "Desktop Devices"
         ],
-        "description": "Called by the archestra program that holds a CLI grant: registers its device with no approval, for the MCP bridge and the session uploads. Replaces an earlier device of the same user.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
+        "description": "Called by the archestra program that holds a CLI grant: registers its device with no approval, for the MCP bridge and the session uploads. Replaces an earlier device of the same user. With `withoutKey`, the program authenticates the device with the `connect` tokens of its grant, and gets no device key.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
         "requestBody": {
           "required": true,
           "content": {
@@ -235087,6 +235090,9 @@
                       "linux",
                       "windows"
                     ]
+                  },
+                  "withoutKey": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -235114,7 +235120,6 @@
                     }
                   },
                   "required": [
-                    "deviceKey",
                     "tunnelId"
                   ],
                   "additionalProperties": false

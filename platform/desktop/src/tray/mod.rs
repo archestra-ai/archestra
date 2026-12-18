@@ -54,6 +54,7 @@ mod macos;
 #[cfg(any(target_os = "macos", test))]
 mod menu_bar;
 pub mod model;
+pub(crate) mod pulse;
 #[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
 #[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
 mod sessions_watch;
@@ -130,6 +131,10 @@ pub fn run(args: TrayArgs) -> ExitCode {
             return ExitCode::FAILURE;
         };
         if args.foreground {
+            // The tray icon is another program than `archestra` for the
+            // Keychain of macOS, which would ask the person for their
+            // password: it reads no secret. What needs one runs `archestra`.
+            crate::grant::secrets::forbid_in_this_process();
             #[cfg(windows)]
             return windows::run(&home, args);
             #[cfg(target_os = "linux")]

@@ -1144,6 +1144,9 @@ fn parse_dreamer(mut arguments: impl Iterator<Item = String>) -> Result<Invocati
         ("list", [flag]) if flag == "--team" => DreamerCommand::ListTeam,
         ("show", [id]) => DreamerCommand::Show { id: id.clone() },
         ("apply", [id]) => DreamerCommand::Apply { id: id.clone() },
+        // For the tray icon only: not in the help.
+        ("tray-list", []) => DreamerCommand::TrayList,
+        ("watch", []) => DreamerCommand::Watch,
         ("show" | "apply", []) => {
             return error(format!(
                 "`archestra dreamer {action}` needs the id of a proposal, as `archestra dreamer list` shows it"

@@ -53,20 +53,22 @@ pub(crate) fn lock(home: &Path, wait: Duration) -> Option<AppLock> {
 }
 
 /// Saves the config file of a sign-in that registered a device, under
-/// [`lock`]: a key that another program saved meanwhile (it differs from
-/// `key_before`) stays, and the device of this sign-in goes again. The
-/// config that the file has then.
+/// [`lock`]: a device that another program saved meanwhile (its tunnel id
+/// differs from `device_before`, the tunnel id the file had before this
+/// sign-in) stays, and the device of this sign-in goes again. The config
+/// that the file has then, with its key. The tunnel id names the device: a
+/// key is in the credential store, and a device of the grant has none.
 pub(crate) async fn save_signed_in(
     home: Option<&Path>,
     http: &reqwest::Client,
     path: &Path,
-    key_before: Option<&str>,
+    device_before: Option<&str>,
     config: Config,
 ) -> Result<Config, super::config::ConfigError> {
     let _lock = home.and_then(|home| lock(home, APPROVED_WAIT));
     if let Ok(Some(saved)) = Config::load(path)
-        && !saved.control_plane.api_key.is_empty()
-        && Some(saved.control_plane.api_key.as_str()) != key_before
+        && Some(saved.control_plane.tunnel_id.as_str()) != device_before
+        && let Ok(Some(saved)) = Config::load_with_key(path)
     {
         forget(http, &config.control_plane).await;
         return Ok(saved);

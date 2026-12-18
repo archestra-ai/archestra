@@ -371,16 +371,18 @@ fn read_plan(answer: Value, of_grant: bool) -> Result<Plan, PlanFetchError> {
     let revoke_token = match (of_grant, setup_id) {
         (true, Some(setup_id)) => Some(crate::grant::marker(setup_id)),
         (true, None) => None,
+        // A setup's own token goes into the credential store of the system
+        // at once: the receipt and the journal keep what names it there.
         (false, _) => plan
             .get("revokeToken")
             .and_then(Value::as_str)
-            .map(str::to_owned),
+            .map(|token| crate::grant::keep_token(setup_id.unwrap_or_default(), token)),
     };
     let mut plan = Plan::from_value(plan).map_err(|source| PlanFetchError::Refused {
         source,
         revoke_token: revoke_token.clone(),
     })?;
-    if of_grant && let Some(token) = revoke_token {
+    if let Some(token) = revoke_token {
         plan.revoke_token = token;
     }
     Ok(plan)

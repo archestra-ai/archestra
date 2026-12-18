@@ -4,10 +4,17 @@
 //!
 //! - The refresh token is in the credential store of the system
 //!   ([`secrets`]), never in the configuration of an app.
-//! - `~/.archestra/grants/<key>.json` (mode 0600) holds who signed in, where
-//!   the refresh token is, and the short-lived tokens while they last: the
-//!   15-minute `connect` token of the program, and the tokens it exchanged
-//!   it for (`mcp` for one gateway, `llm:proxy`).
+//! - `~/.archestra/grants/<key>.json` (mode 0600) holds who signed in and
+//!   where the refresh token is: no secret. The short-lived tokens, while
+//!   they last (the 15-minute `connect` token of the program, and the tokens
+//!   it exchanged it for: `mcp` for one gateway, `llm:proxy`), are in the
+//!   same store as the refresh token: one item of the system store
+//!   ([`tokens_account`]), or the file where the computer has no system
+//!   store. A file of an older program that has them is rewritten without
+//!   them at the next refresh or exchange.
+//! - The tray icon reads only the file ([`signed_in`]): a read of the system
+//!   store from the app of the tray icon, another program than `archestra`
+//!   for the Keychain of macOS, would ask the person for their password.
 //! - A refresh rotates the refresh token, so every refresh runs under the
 //!   grant's lock (`<key>.lock`) and reads the file and the store again once
 //!   it holds the lock: two apps that ask for a token at once refresh once.
@@ -59,6 +66,66 @@ pub fn marker(setup_id: &str) -> String {
 /// its own.
 pub fn marked_setup(token: &str) -> Option<&str> {
     token.strip_prefix(MARKER).filter(|id| !id.is_empty())
+}
+
+/// What a file keeps for a setup's own token (a setup of a deployment from
+/// before the CLI grant) that is in the credential store of the system:
+/// the receipt, what a context remembers and a revoke that waits name it,
+/// and only a call to the deployment reads it ([`kept_token`]).
+const KEPT: &str = "archestra-kept:";
+
+/// Keeps a setup's own token in the credential store of the system, under
+/// `id` (the setup's id, else a digest of the token), and gives what files
+/// keep in its place. A marker of the grant, a token kept already, and any
+/// token on a computer with no store (or whose store refuses it) stay as
+/// they are: such a computer keeps it in its files of mode 0600.
+pub fn keep_token(id: &str, token: &str) -> String {
+    if token.starts_with(MARKER)
+        || token.starts_with(KEPT)
+        || token.is_empty()
+        || secrets::preferred() != Store::System
+    {
+        return token.to_owned();
+    }
+    let id = if id.is_empty() {
+        key(token)
+    } else {
+        id.to_owned()
+    };
+    match secrets::write(&kept_account(&id), token) {
+        Ok(()) => format!("{KEPT}{id}"),
+        Err(error) => {
+            tracing::warn!(%error, "the token of the setup stays in its file");
+            token.to_owned()
+        }
+    }
+}
+
+/// A setup's own token for a call to the deployment: from the credential
+/// store when a file keeps it there ([`keep_token`]), else the token
+/// itself. `None`: the store has it no more (removed by hand, or a store of
+/// another computer): the setup can no longer be named. Reads the store: for
+/// `archestra`, never for the tray icon.
+pub fn kept_token(token: &str) -> Result<Option<String>, GrantError> {
+    let Some(id) = token.strip_prefix(KEPT).filter(|id| !id.is_empty()) else {
+        return Ok(Some(token.to_owned()));
+    };
+    Ok(secrets::read(&kept_account(id))?)
+}
+
+/// Takes a token that [`keep_token`] kept out of the credential store: its
+/// setup is revoked. Any other token has nothing there.
+pub fn forget_kept(token: &str) {
+    if let Some(id) = token.strip_prefix(KEPT).filter(|id| !id.is_empty())
+        && let Err(error) = secrets::delete(&kept_account(id))
+    {
+        tracing::warn!(%error, "the token of a revoked setup stays in the credential store");
+    }
+}
+
+/// The account of a setup's own token in the credential store.
+fn kept_account(id: &str) -> String {
+    format!("setup {id}")
 }
 
 /// The person and organization of a grant.
@@ -175,7 +242,7 @@ pub async fn redeem(
 ) -> Result<Account, GrantError> {
     let origin = remote.base_url().to_owned();
     let _lock = lock(home, &origin)?;
-    let mut held = GrantFile::read(home, &origin)?;
+    let mut held = GrantFile::read_with_tokens(home, &origin)?;
     let current = match held.as_mut() {
         Some(file) => match connect_locked(home, remote, file).await {
             Ok(token) => Some(token),
@@ -213,6 +280,7 @@ pub async fn redeem(
                 store: secrets::preferred(),
                 refresh_token: None,
                 tokens: BTreeMap::new(),
+                tokens_in_file: false,
                 used_at: None,
             };
             file.keep_refresh_token(&refresh_token)?;
@@ -238,14 +306,19 @@ pub async fn redeem(
 /// A `connect` token of the grant, renewed when it is about to end.
 pub async fn connect_token(home: &Path, remote: &Remote) -> Result<String, GrantError> {
     let origin = remote.base_url().to_owned();
-    if let Some(token) = GrantFile::read(home, &origin)?
+    if let Some(token) = GrantFile::read_with_tokens(home, &origin)?
         .as_ref()
+        .filter(|file| !file.tokens_in_file)
         .and_then(|file| file.fresh(CONNECT))
     {
         return Ok(token);
     }
     let _lock = lock(home, &origin)?;
-    let mut file = GrantFile::read(home, &origin)?.ok_or(GrantError::SignedOut(origin))?;
+    let mut file =
+        GrantFile::read_with_tokens(home, &origin)?.ok_or(GrantError::SignedOut(origin))?;
+    if file.tokens_in_file {
+        file.write(home)?;
+    }
     connect_locked(home, remote, &mut file).await
 }
 
@@ -261,7 +334,8 @@ pub async fn connect_token_after_refusal(
 ) -> Result<String, GrantError> {
     let origin = remote.base_url().to_owned();
     let _lock = lock(home, &origin)?;
-    let mut file = GrantFile::read(home, &origin)?.ok_or(GrantError::SignedOut(origin))?;
+    let mut file =
+        GrantFile::read_with_tokens(home, &origin)?.ok_or(GrantError::SignedOut(origin))?;
     // Another run renewed the token meanwhile: that one is tried.
     if file
         .tokens
@@ -282,14 +356,19 @@ pub async fn token_for(
 ) -> Result<Held, GrantError> {
     let origin = remote.base_url().to_owned();
     let key = purpose.key();
-    if let Some(held) = GrantFile::read(home, &origin)?
+    if let Some(held) = GrantFile::read_with_tokens(home, &origin)?
         .as_ref()
+        .filter(|file| !file.tokens_in_file)
         .and_then(|file| file.fresh_held(&key))
     {
         return Ok(held);
     }
     let _lock = lock(home, &origin)?;
-    let mut file = GrantFile::read(home, &origin)?.ok_or(GrantError::SignedOut(origin.clone()))?;
+    let mut file =
+        GrantFile::read_with_tokens(home, &origin)?.ok_or(GrantError::SignedOut(origin.clone()))?;
+    if file.tokens_in_file {
+        file.write(home)?;
+    }
     if let Some(held) = file.fresh_held(&key) {
         return Ok(held);
     }
@@ -424,8 +503,17 @@ struct GrantFile {
     /// Only where the system has no credential store.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     refresh_token: Option<String>,
-    #[serde(default)]
+    /// The short-lived tokens. Written to the file only where the refresh
+    /// token is there too ([`Store::File`]); else they are in the system
+    /// store ([`tokens_account`]), and [`GrantFile::read_with_tokens`]
+    /// brings them here.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     tokens: BTreeMap<String, Held>,
+    /// The file has short-lived tokens while the refresh token is in the
+    /// system store: an older program wrote them there. The next write
+    /// moves them.
+    #[serde(skip)]
+    tokens_in_file: bool,
     /// When the file was last written, in seconds since 1970: each write
     /// keeps a token that the deployment just gave. `None`: a file of an
     /// earlier program, which did not note it.
@@ -439,18 +527,68 @@ impl GrantFile {
         match fs::read(&path) {
             Ok(bytes) => Ok(serde_json::from_slice::<Self>(&bytes)
                 .ok()
-                .filter(|file| file.format == FORMAT && file.origin == origin)),
+                .filter(|file| file.format == FORMAT && file.origin == origin)
+                .map(|mut file| {
+                    file.tokens_in_file = file.store == Store::System && !file.tokens.is_empty();
+                    file
+                })),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(source) => Err(GrantError::File { path, source }),
         }
     }
 
+    /// The file with its short-lived tokens: those of the system store when
+    /// the refresh token is there, with any that an older program left in
+    /// the file (the one that lasts longer of each). Reads the system store:
+    /// never from the tray icon.
+    fn read_with_tokens(home: &Path, origin: &str) -> Result<Option<Self>, GrantError> {
+        let Some(mut file) = Self::read(home, origin)? else {
+            return Ok(None);
+        };
+        if file.store == Store::System {
+            let kept = secrets::read(&tokens_account(origin))?
+                .and_then(|text| serde_json::from_str::<BTreeMap<String, Held>>(&text).ok())
+                .unwrap_or_default();
+            for (key, held) in kept {
+                let longer = file
+                    .tokens
+                    .get(&key)
+                    .is_none_or(|known| known.expires_at < held.expires_at);
+                if longer {
+                    file.tokens.insert(key, held);
+                }
+            }
+        }
+        Ok(Some(file))
+    }
+
+    /// Writes the file: with no secret where the system store keeps the
+    /// refresh token, whose item of the short-lived tokens is written
+    /// first. A system store that refuses them keeps none: the next run
+    /// gets new ones, and the file never has them.
     fn write(&mut self, home: &Path) -> Result<(), GrantError> {
         let now = now();
         self.tokens.retain(|_, held| held.expires_at > now);
         self.used_at = Some(now);
+        let mut on_disk = self.clone();
+        if self.store == Store::System {
+            on_disk.tokens.clear();
+            let account = tokens_account(&self.origin);
+            let kept = if self.tokens.is_empty() {
+                secrets::delete(&account)
+            } else {
+                secrets::write(
+                    &account,
+                    &serde_json::to_string(&self.tokens).unwrap_or_default(),
+                )
+            };
+            if let Err(error) = kept {
+                tracing::warn!(%error, "the short-lived tokens are not kept: the next run gets new ones");
+            }
+            self.tokens_in_file = false;
+        }
         let path = grant_path(home, &self.origin);
-        let bytes = serde_json::to_vec_pretty(self).unwrap_or_default();
+        let bytes = serde_json::to_vec_pretty(&on_disk).unwrap_or_default();
         crate::connect::files::write_private(&path, &bytes)
             .map_err(|source| GrantError::File { path, source })
     }
@@ -584,6 +722,7 @@ async fn connect_locked(
 fn forget_file(home: &Path, file: &GrantFile) -> Result<(), GrantError> {
     if file.store == Store::System {
         secrets::delete(&file.origin)?;
+        secrets::delete(&tokens_account(&file.origin))?;
     }
     let path = grant_path(home, &file.origin);
     match fs::remove_file(&path) {
@@ -681,6 +820,7 @@ pub(crate) fn sign_in_for_tests(home: &Path, origin: &str, email: &str) {
         store: Store::File,
         refresh_token: Some("cli_rt_test".to_owned()),
         tokens: BTreeMap::new(),
+        tokens_in_file: false,
         used_at: None,
     }
     .write(home)
@@ -693,6 +833,12 @@ fn grants_dir(home: &Path) -> PathBuf {
 
 fn grant_path(home: &Path, origin: &str) -> PathBuf {
     grants_dir(home).join(format!("{}.json", key(origin)))
+}
+
+/// The account of the item of the short-lived tokens of `origin` in the
+/// system store: beside the refresh token, whose account is the origin.
+fn tokens_account(origin: &str) -> String {
+    format!("{origin} tokens")
 }
 
 /// The first 16 hex digits of the SHA-256 of the origin.

@@ -95,6 +95,11 @@ pub fn run(args: BackgroundArgs) -> Result<ExitCode, BackgroundError> {
     update::remove_stale_downloads(&home);
     // What rooms wrote into the coding agents is as this program has it.
     crate::rooms::refresh(&home);
+    // The setup tokens of the files of an older program go into the
+    // credential store of the system.
+    crate::connect::kept::move_to_store(&crate::connect::paths::Environment::of_this_process_now(
+        &home,
+    ));
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -199,6 +204,7 @@ async fn run_bridge(config_path: &Path, in_flight: Arc<AtomicUsize>) -> Result<(
         config_path: config_path.to_owned(),
         open_browser: true,
         setup_code: None,
+        background: true,
     })
     .await?;
     let mut bridge = Bridge::new(RunOptions {

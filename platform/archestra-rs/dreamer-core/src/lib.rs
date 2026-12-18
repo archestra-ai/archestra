@@ -57,18 +57,12 @@ pub enum Audience {
     Team,
 }
 
-// Thresholds of a change, counted over the sessions of its cases. Kept in `Thresholds` for the
-// settings that store them; the agent curator's sink weighs evidence instead.
-const RULE_SESSIONS: usize = 3;
-const EDIT_SESSIONS: usize = 2;
-const SKILL_SESSIONS: usize = 3;
-const SKILL_DAYS: usize = 3;
-const SETUP_SESSIONS: usize = 2;
 /// A change is for the team when its cases come from this many people.
 const TEAM_PEOPLE: usize = 2;
 
-/// The thresholds of the steps: how much a session, an insight and each kind of change need.
-/// A field the host leaves out keeps its default, the numbers of the pipeline.
+/// The thresholds of the steps: how much a session, an insight and a team change need.
+/// A field the host leaves out keeps its default, the numbers of the pipeline; one it no longer
+/// knows (settings stored by an older version) is ignored.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Thresholds {
@@ -78,16 +72,6 @@ pub struct Thresholds {
     pub min_minutes: usize,
     /// A new insight: entries from this many sessions.
     pub insight_sessions: usize,
-    /// A rule: cases from this many sessions.
-    pub rule_sessions: usize,
-    /// A skill edit: cases from this many sessions.
-    pub edit_sessions: usize,
-    /// A fix by a coding agent: cases from this many sessions.
-    pub setup_sessions: usize,
-    /// A new skill: cases from this many sessions,
-    pub skill_sessions: usize,
-    /// on this many days.
-    pub skill_days: usize,
     /// A change is for the team when its cases come from this many people.
     pub team_people: usize,
 }
@@ -98,11 +82,6 @@ impl Default for Thresholds {
             min_prompts: miner::MIN_PROMPTS,
             min_minutes: miner::MIN_MINUTES,
             insight_sessions: grouper::INSIGHT_SESSIONS,
-            rule_sessions: RULE_SESSIONS,
-            edit_sessions: EDIT_SESSIONS,
-            setup_sessions: SETUP_SESSIONS,
-            skill_sessions: SKILL_SESSIONS,
-            skill_days: SKILL_DAYS,
             team_people: TEAM_PEOPLE,
         }
     }
@@ -210,6 +189,19 @@ mod tests {
             ],
             &numbers,
         )
+    }
+
+    #[test]
+    fn thresholds_stored_by_an_older_version_still_read() {
+        let stored = serde_json::json!({ "min_prompts": 5, "rule_sessions": 3, "skill_days": 3 });
+        let read: Thresholds = serde_json::from_value(stored).unwrap();
+        assert_eq!(
+            read,
+            Thresholds {
+                min_prompts: 5,
+                ..Thresholds::default()
+            }
+        );
     }
 
     #[test]

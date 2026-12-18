@@ -16,7 +16,6 @@ import {
   type LucideIcon,
   MessageCircle,
   MessagesSquare,
-  MoonStar,
   Network,
   Plug,
   Puzzle,
@@ -28,6 +27,7 @@ import {
 } from "lucide-react";
 import type React from "react";
 import { McpRegistryAttentionBadge } from "@/components/mcp-registry-attention-badge";
+import { NocturneSpinningIcon } from "@/components/nocturne-icon";
 import { OpenAppaSolidIcon } from "@/components/openappa-icon";
 import type { NavDotKey } from "@/lib/onboarding/nav-onboarding";
 import { GUARDRAILS_BETA_TOOLTIP } from "@/lib/openappa-maturity";
@@ -368,9 +368,9 @@ export const contentNavGroups: NavGroup[] = [
       {
         // Shown only where the deployment turns dreamer on
         // (`isNavItemTurnedOn`).
-        title: "Dreamer",
+        title: "Nocturne",
         url: "/dreamer",
-        icon: MoonStar,
+        icon: NocturneSpinningIcon,
         customIsActive: (pathname: string) => pathname.startsWith("/dreamer"),
       },
     ],

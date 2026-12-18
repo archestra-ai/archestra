@@ -1,0 +1,49 @@
+name: Release Please (desktop)
+
+# Keeps the desktop app's release pull request up to date:
+# "chore(archestra-desktop): release X.Y.Z". It collects the conventional
+# commits that touch platform/desktop since the last release, raises
+# `version` in platform/desktop/Cargo.toml and Cargo.lock, and writes
+# platform/desktop/CHANGELOG.md. Pull requests never bump the version by hand.
+#
+# Merging it changes the version on main, which starts build-desktop.yml: it
+# builds, signs (one approval), publishes archestra-desktop-v<version> and
+# opens the lock pull request. That workflow creates the tag and the release,
+# so this one only opens pull requests (skip-github-release); build-desktop.yml
+# then moves the merged pull request from the pending label to the tagged
+# one, which lets this workflow open the next release pull request.
+#
+# The desktop track has its own config and labels, apart from the platform's
+# (release-please.yml): a desktop release waiting for its approval never holds
+# a platform release pull request back, nor the other way round.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "platform/desktop/**"
+      - ".github/release-please/desktop/**"
+      - ".github/workflows/release-please-desktop.yml"
+  workflow_dispatch: {}
+
+permissions: {}
+
+concurrency:
+  group: release-please-desktop
+  cancel-in-progress: false
+
+jobs:
+  release-pr:
+    name: Update the desktop release pull request
+    if: github.repository == 'archestra-ai/archestra'
+    permissions: {} # The shared workflow writes with the release App token only.
+    uses: archestra-ai/.github/.github/workflows/release-please.yml@4bdcab608c379908ba10ad970a9b4c4ad73be342 # v1.50.0
+    with:
+      config-file: .github/release-please/desktop/release-please-config.json
+      manifest-file: .github/release-please/desktop/.release-please-manifest.json
+      skip-github-release: true
+      # The archestra-releaser App's key lives only in this environment, which
+      # main and release/* alone can deploy to.
+      environment: releaser
+    secrets:
+      APP_ID: ${{ secrets.APP_ID }}
+      APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY }}

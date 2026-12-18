@@ -110,7 +110,7 @@ jobs:
       # the text), opens the IAP tunnel to the private staging API and starts
       # the run, signing in to both with this job's OIDC token.
       - name: Start the agent run
-        uses: archestra-ai/.github/actions/start-issue-triage@v1.49.0
+        uses: archestra-ai/.github/actions/start-issue-triage@v1.50.0
         with:
           issue-number: ${{ github.event.issue.number || inputs.issue_number }}
           gcp-service-account: ${{ vars.ISSUE_TRIAGE_GCP_SERVICE_ACCOUNT }}

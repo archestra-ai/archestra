@@ -9,7 +9,6 @@ import {
   LayoutGrid,
   Mail,
   Minimize2,
-  MoonStar,
   Route,
   ShieldCheck,
   Sparkles,
@@ -18,6 +17,7 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import Image from "@/components/image";
+import { NocturneIcon } from "@/components/nocturne-icon";
 import { useAppIconLogo } from "@/lib/hooks/use-app-name";
 import { cn } from "@/lib/utils/tailwind";
 
@@ -141,9 +141,9 @@ function getSourceIcon({
     "app:llm_complete": <LayoutGrid className="h-3 w-3 shrink-0" />,
     "app:recording_enhancement": <Sparkles className="h-3 w-3 shrink-0" />,
     "tool_search_text:generation": <Sparkles className="h-3 w-3 shrink-0" />,
-    "dreamer:miner": <MoonStar className="h-3 w-3 shrink-0" />,
-    "dreamer:run": <MoonStar className="h-3 w-3 shrink-0" />,
-    "dreamer:embed": <MoonStar className="h-3 w-3 shrink-0" />,
+    "dreamer:miner": <NocturneIcon className="h-3 w-3 shrink-0" />,
+    "dreamer:run": <NocturneIcon className="h-3 w-3 shrink-0" />,
+    "dreamer:embed": <NocturneIcon className="h-3 w-3 shrink-0" />,
   };
 
   return sourceIcon[source];

@@ -412,6 +412,55 @@ class DreamerRunModel {
   }
 
   /**
+   * Stop a queued or running run: it fails, and in the same transaction its
+   * task runs now, to delete the run's Miner batches. The task asleep until
+   * its next batch poll is woken; with none pending (it is running, or it
+   * died), a new one is queued. Whether it stopped the run.
+   */
+  static async stop(id: string): Promise<boolean> {
+    const table = schema.dreamerRunsTable;
+    const tasks = schema.tasksTable;
+    return withDbTransaction(async (tx) => {
+      const stopped = await tx
+        .update(table)
+        .set({
+          status: "failed",
+          error: "Stopped",
+          finishedAt: new Date(),
+          state: null,
+          claimToken: null,
+        })
+        .where(
+          and(eq(table.id, id), inArray(table.status, ["queued", "running"])),
+        )
+        .returning({ id: table.id });
+      if (stopped.length === 0) return false;
+      const woken = await tx
+        .update(tasks)
+        .set({ scheduledFor: new Date() })
+        .where(
+          and(
+            eq(tasks.taskType, "dreamer_run_v2"),
+            eq(tasks.status, "pending"),
+            sql`${tasks.payload}->>'runId' = ${id}`,
+          ),
+        )
+        .returning({ id: tasks.id });
+      if (woken.length === 0) {
+        await TaskModel.create(
+          {
+            taskType: "dreamer_run_v2",
+            payload: { runId: id },
+            maxAttempts: 3,
+          },
+          tx,
+        );
+      }
+      return true;
+    });
+  }
+
+  /**
    * Store what the run found and mark it done, in one transaction: a run
    * that stops halfway stores nothing and stores it all on its next attempt.
    * An insight with an `id` is one of an earlier run and keeps it; one

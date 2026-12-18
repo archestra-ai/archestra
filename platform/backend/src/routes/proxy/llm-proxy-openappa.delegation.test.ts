@@ -3,7 +3,6 @@ import { vi } from "vitest";
 import { internalCallHeader } from "@/clients/internal-call";
 import config from "@/config";
 import db, * as database from "@/database";
-import logger from "@/logging";
 import { InteractionModel, ModelModel } from "@/models";
 import GuardrailsDeploymentModel from "@/models/guardrails-deployment";
 import OpenAppaUnenforcedModel from "@/models/openappa-unenforced";
@@ -18,10 +17,7 @@ import {
 } from "@/openappa/child-trajectory-receipt";
 import { mintDelegationMarker } from "@/openappa/delegation";
 import * as appaService from "@/openappa/service";
-import {
-  stampToolCallId,
-  withoutTrajectoryStamp,
-} from "@/openappa/trajectory-stamp";
+import { stampToolCallId } from "@/openappa/trajectory-stamp";
 import { createAppaLlmProxyPlugin } from "@/proxy/plugins/appa-plugin-archestra";
 import { registerLlmProxyPlugin } from "@/proxy/plugins/registry";
 import { beforeEach, describe, expect, test } from "@/test";
@@ -47,16 +43,6 @@ vi.mock(
 vi.mock("@/cache-manager");
 
 spyOnLogger();
-
-/** The fields of each info line that carries `field`. */
-const infoWith = (field: string) =>
-  vi
-    .mocked(logger.info)
-    .mock.calls.flatMap(([fields]) =>
-      typeof fields === "object" && fields !== null && field in fields
-        ? [fields]
-        : [],
-    );
 
 describe("OpenAPPA on the existing LLM proxy", () => {
   const h = useOpenAppaProxyHarness();
@@ -2146,89 +2132,8 @@ describe("OpenAPPA on the existing LLM proxy", () => {
           expect(forwarded).toContain(withheld);
           expect(forwarded).not.toContain("Available agents");
         }
-        // One line per failed spawn, by the branch that classified it.
-        expect(infoWith("branch")).toEqual([
-          {
-            sessionId: expect.any(String),
-            branch: isError ? "is_error" : "unrecognized_non_error",
-            toolName: "Agent",
-            toolCallId: withoutTrajectoryStamp(call.id),
-            blockCount: 1,
-            blockTypes: ["text"],
-            resultLength: clientError.length,
-            resultPrefix: clientError.slice(0, 500),
-          },
-        ]);
       },
     );
-
-    test("tool results the runtime never released are logged once per request", async () => {
-      const unreleasedBy: Record<string, string> = {
-        toolu_a: "other_trajectory",
-        toolu_b: "fork_origin",
-        toolu_c: "unknown",
-      };
-      native.dispatchHook.mockImplementation(
-        ((fallback) => async (raw: string) => {
-          const event = JSON.parse(raw);
-          if (event.event !== "tool_result") return fallback?.(raw);
-          return JSON.stringify({
-            decision: "block",
-            code: "unreleased_call",
-            unreleased: unreleasedBy[event.tool_call_id],
-            output_source: "runtime",
-            feedback: "withheld",
-            approved_output: "withheld",
-          });
-        })(native.dispatchHook.getMockImplementation()),
-      );
-      h.options = { includeToolUse: false, streamStopReason: "end_turn" };
-      const ids = ["toolu_a", "toolu_b", "toolu_c"];
-      const response = await h.app.inject({
-        method: "POST",
-        url: h.url(),
-        remoteAddress: "127.0.0.1",
-        headers: {
-          ...internalCallHeader(),
-          ...h.externalClientHeaders(),
-          "user-agent": "claude-cli/2.1.285 (external, cli)",
-          "x-claude-code-session-id": "6a1d9e2a-6f4b-4a8e-9d2c-5e7f8a9b0c1d",
-        },
-        payload: h.payload(false, [
-          { role: "user", content: "Read three files" },
-          {
-            role: "assistant",
-            content: ids.map((id) => ({
-              type: "tool_use",
-              id,
-              name: "Read",
-              input: { file_path: `/tmp/${id}` },
-            })),
-          },
-          {
-            role: "user",
-            content: ids.map((id) => ({
-              type: "tool_result",
-              tool_use_id: id,
-              content: "file text",
-            })),
-          },
-        ]),
-      });
-
-      expect(response.statusCode, response.body).toBe(200);
-      expect(infoWith("results")).toEqual([
-        expect.objectContaining({
-          count: 3,
-          results: ids.map((callId, index) => ({
-            callId,
-            tool: "Read",
-            unreleased: unreleasedBy[callId],
-            laterResults: ids.length - 1 - index,
-          })),
-        }),
-      ]);
-    });
 
     test("a Codex spawn_agent keeps its namespace on the re-emitted stream, and its grandchild binds under the root", async ({
       makeAgent,

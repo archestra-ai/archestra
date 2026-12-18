@@ -671,6 +671,12 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.PutCodingSession]: {},
   [RouteId.PutCodingSessionFile]: {},
   [RouteId.PutAgentSetup]: {},
+  // The personal Dreamer proposals the `archestra` program applies,
+  // authenticated by its device key in the route.
+  [RouteId.GetDreamerDeviceProposals]: {},
+  [RouteId.GetDreamerDeviceWaitingProposals]: {},
+  [RouteId.PutDreamerDeviceApply]: {},
+  [RouteId.PutDreamerDeviceUndo]: {},
   // Desktop devices. The tunnel client's own calls are public: sign-in start and
   // poll carry a polling proof, the program download and its install scripts
   // are not secret, and the tunnel endpoints authenticate with the device key.
@@ -1021,6 +1027,9 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.HandleOAuthCallback]: {
     mcpServerInstallation: ["create"],
   },
+  // Public: remote MCP servers' authorization servers fetch this instance's
+  // Client ID Metadata Document to identify it as an OAuth client.
+  [RouteId.GetMcpOAuthClientMetadataDocument]: {},
   [RouteId.GetTeams]: {
     team: ["read"],
   },
@@ -2221,14 +2230,19 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.PostDreamerRecords]: {},
   [RouteId.GetDreamerRecords]: {},
   [RouteId.GetDreamerRecord]: {},
-  [RouteId.PutDreamerSetup]: {},
   [RouteId.StartDreamerRun]: {},
+  [RouteId.StopDreamerRun]: {},
   [RouteId.GetDreamerRuns]: {},
   [RouteId.GetDreamerRun]: {},
+  // Dreamer admins only (`DreamerCaller.admin`): trajectories quote sessions.
+  [RouteId.GetDreamerRunTrajectories]: {},
+  [RouteId.GetDreamerTrajectory]: {},
   [RouteId.GetDreamerInsights]: {},
   [RouteId.GetDreamerInsight]: {},
   [RouteId.GetDreamerProposals]: {},
   [RouteId.GetDreamerProposal]: {},
+  [RouteId.ApplyDreamerProposal]: {},
+  [RouteId.UndoDreamerProposal]: {},
   [RouteId.PutDreamerLabel]: {},
   [RouteId.DeleteDreamerLabel]: {},
   // Only the record's person may delete it; the service checks.
@@ -2416,6 +2430,7 @@ export const requiredPagePermissionsMap: Record<string, Permissions> = {
   "/dreamer/proposals/[id]": {},
   "/dreamer/insights/[id]": {},
   "/dreamer/records/[id]": {},
+  "/dreamer/runs/[id]/trajectories": {},
 
   // Knowledge
   "/knowledge/knowledge-bases": { knowledgeSource: ["read"] },

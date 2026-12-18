@@ -4,7 +4,12 @@
  * is parsed strictly: it reads repo content chosen by a model.
  */
 import { z } from "zod";
-import { DreamerSkipReasonSchema } from "@/types/dreamer";
+import {
+  type DreamerCuratorCompactionFailure,
+  type DreamerCuratorTurnInput,
+  type DreamerCuratorTurnPurpose,
+  DreamerCuratorSkippedSchema,
+} from "@/types/dreamer";
 
 // ===== stdin / stdout =====
 
@@ -34,13 +39,7 @@ export interface CuratorScopeInput {
 }
 
 export const CuratorOutputSchema = z.strictObject({
-  skipped: z.array(
-    z.strictObject({
-      insight_id: z.string(),
-      category: DreamerSkipReasonSchema,
-      detail: z.string(),
-    }),
-  ),
+  skipped: z.array(DreamerCuratorSkippedSchema),
 });
 export type CuratorOutput = z.infer<typeof CuratorOutputSchema>;
 
@@ -244,7 +243,7 @@ export type StoredTurn =
       usage: ChatTurnReply["usage"] | null;
     };
 
-export type CompactionFailure = "model_failed" | "truncated" | "unstorable";
+export type CompactionFailure = DreamerCuratorCompactionFailure;
 
 /**
  * Where the relay keeps the scope's model turns, so an agent started again
@@ -262,8 +261,20 @@ export interface CuratorTurnStore {
    */
   admit(): Promise<void>;
   /** Resolves once the turn is kept; the agent gets it only then. */
-  record(ordinal: number, request: string, turn: StoredTurn): Promise<void>;
+  record(
+    ordinal: number,
+    request: string,
+    turn: StoredTurn,
+    asked: AskedTurn,
+  ): Promise<void>;
 }
+
+/** What a turn the store keeps was asked with, for its trajectory. */
+export type AskedTurn = {
+  purpose: DreamerCuratorTurnPurpose;
+  /** Null for input no store takes. */
+  input: DreamerCuratorTurnInput | null;
+};
 
 /** The host side of `resolve_target` and `submit_proposal` for one scope. */
 export interface CuratorHostTools {

@@ -1152,6 +1152,46 @@ describe("handleDreamerRun", () => {
     const proposals = await db.select().from(schema.dreamerProposalsTable);
     expect(proposals).toHaveLength(1);
     expect(proposals[0]).toMatchObject({ target: "AGENTS.md", sessionsN: 3 });
+    // The finished run keeps the scope's trajectory: each kept turn once, the
+    // replayed ones not again, sourced from the three people's pieces.
+    const [trajectory] = await db
+      .select()
+      .from(schema.dreamerCuratorTrajectoriesTable)
+      .where(eq(schema.dreamerCuratorTrajectoriesTable.runId, id));
+    expect(trajectory.sources).toHaveLength(3);
+    const logged = await db
+      .select()
+      .from(schema.dreamerCuratorTurnsTable)
+      .where(eq(schema.dreamerCuratorTurnsTable.trajectoryId, trajectory.id))
+      .orderBy(schema.dreamerCuratorTurnsTable.id);
+    expect(logged.map(({ ordinal }) => ordinal)).toEqual([0, 1, 2]);
+    expect(logged[0].input).toEqual([
+      expect.objectContaining({ role: "user" }),
+    ]);
+    expect(logged.map(({ output }) => output.kind)).toEqual([
+      "answered",
+      "answered",
+      "answered",
+    ]);
+    // The host's answers are kept with the turn that asked, the accepted
+    // proposal's too, and the scope's end with the trajectory.
+    const hostCalls = logged.map(({ output, hostResults }) => ({
+      asked: (output.kind === "answered" ? output.toolCalls : [])
+        .filter(
+          ({ name }) => name === "resolve_target" || name === "submit_proposal",
+        )
+        .map(({ id, name }) => [id, name]),
+      answered: hostResults.map(({ callId, tool }) => [callId, tool]),
+    }));
+    for (const { asked, answered } of hostCalls) {
+      expect(answered).toEqual(asked);
+    }
+    expect(
+      logged.flatMap(({ hostResults }) =>
+        hostResults.map(({ tool, result }) => [tool, result.status]),
+      ),
+    ).toEqual(expect.arrayContaining([["submit_proposal", "accepted"]]));
+    expect(trajectory.outcome).toMatchObject({ kind: "done" });
   });
 
   test("a proposal accepted before a compaction is published once, and a restart after it asks the provider nothing again", async ({

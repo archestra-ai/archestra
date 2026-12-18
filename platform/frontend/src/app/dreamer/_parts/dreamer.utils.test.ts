@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { DreamerProposal, DreamerRun } from "./dreamer.query";
-import { proposalDiff, runStatusLabel } from "./dreamer.utils";
+import {
+  proposalDiff,
+  pullRequestLabel,
+  runStatusLabel,
+} from "./dreamer.utils";
 
 describe("proposalDiff", () => {
   it("shows a skill edit as its old parts removed and new parts added", () => {
@@ -69,10 +73,28 @@ describe("runStatusLabel", () => {
   });
 });
 
+describe("pullRequestLabel", () => {
+  it("names a GitHub pull request by its repo and number", () => {
+    expect(
+      pullRequestLabel("https://github.com/archestra-ai/archestra/pull/12"),
+    ).toBe("archestra-ai/archestra#12");
+    expect(
+      pullRequestLabel("https://github.example.com/team/tools/pull/3/files"),
+    ).toBe("team/tools#3");
+  });
+
+  it("keeps another link as it is", () => {
+    expect(pullRequestLabel("https://example.com/change/5")).toBe(
+      "https://example.com/change/5",
+    );
+  });
+});
+
 // === internal ===
 
 function proposal(
-  fields: Pick<DreamerProposal, "changeKind" | "target" | "body">,
+  fields: Pick<DreamerProposal, "changeKind" | "target" | "body"> &
+    Partial<Pick<DreamerProposal, "repo">>,
 ): DreamerProposal {
   return {
     id: "p-1",
@@ -84,6 +106,8 @@ function proposal(
     peopleCount: 1,
     lessonIds: [],
     label: null,
+    sink: null,
+    apply: null,
     ...fields,
   };
 }

@@ -1,10 +1,12 @@
 "use client";
 
 import {
+  type AgentCatalogId,
   agentCatalogIdForCommand,
   buildCustomAgentRuntime,
   findAgentRuntimeTier,
   getAgentRuntimeAllowedProtocols,
+  maintainedImageTagConflict,
   runtimeSupportsClaudeSubscription,
   summarizeAgentRuntimeTier,
   TOOL_TRANSFER_CREDENTIAL_SHORT_NAME,
@@ -337,6 +339,19 @@ export function AgentRuntimeImageFields({
     onChange({ ...config, ...patch });
   const command = config.command?.[0] ?? "";
   const argumentsValue = (config.command ?? []).slice(1).join("\n");
+  const catalogImages = useFeature("agentRuntimeCatalogImages") as
+    | Record<AgentCatalogId, string>
+    | undefined;
+  // Another tag of a maintained image runs as this deployment's release.
+  // Say which image runs; saving a newly typed tag is refused with the same
+  // words, while an agent saved on an older release keeps saving.
+  const imageConflict =
+    catalogImages && config.image.trim()
+      ? maintainedImageTagConflict({
+          image: config.image.trim(),
+          catalogImages,
+        })
+      : null;
   return (
     <ContainerDeploymentFields
       ids={{
@@ -355,7 +370,10 @@ export function AgentRuntimeImageFields({
           command: toCommand(next.command, next.arguments),
         })
       }
-      image={{ placeholder: "registry.example.com/my-agent:latest" }}
+      image={{
+        placeholder: "registry.example.com/my-agent:latest",
+        description: imageConflict ?? undefined,
+      }}
       command={{
         placeholder: "my-agent",
         description: "The executable that starts your Agent client.",

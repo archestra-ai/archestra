@@ -4,7 +4,7 @@ import type { SetupScriptContext, SetupScriptSkillsSection } from "../types";
 
 /**
  * What every app's plan shares: the parts of the launch check's descriptor
- * (`archestra-cli/src/startup_check/descriptor.rs`) that do not depend on the
+ * (`desktop/src/startup_check/descriptor.rs`) that do not depend on the
  * app, and the ids of its plugin steps.
  */
 

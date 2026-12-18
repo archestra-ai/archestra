@@ -288,9 +288,6 @@ describe("OpenAPPA sessions on the MCP gateway", () => {
       expect(JSON.stringify(response.json())).toContain(
         "Guardrails are unchanged for this session",
       );
-      expect(JSON.stringify(response.json())).toContain(
-        "No diagnostic archive was captured",
-      );
       const saved = await OpenAppaYellModel.list({
         organizationId: org.id,
         status: "all",

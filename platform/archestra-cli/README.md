@@ -766,7 +766,8 @@ Once per Mac, so that dev builds keep the sign-in in the Keychain as the release
 1. Install Xcode from the App Store (the Command Line Tools alone have no account settings) and open it once.
 2. Xcode > Settings > Accounts > **+** > Apple ID, and sign in. Any Apple ID works: a free one gives a personal team. The Apple ID of the company's developer team works too.
 3. Select the team > **Manage Certificates…** > **+** > **Apple Development**, then Done.
-4. Check: `security find-identity -v -p codesigning` lists `Apple Development: <your name> (<id>)`.
+4. Check: `security find-identity -v -p codesigning` lists `Apple Development: <your name> (<id>)`. If it says `0 valid identities found` while `security find-identity -p codesigning` lists the certificate, the Mac lacks Apple's intermediate certificate that signed it (the old one expired in 2023): download [AppleWWDRCAG3.cer](https://www.apple.com/certificateauthority/AppleWWDRCAG3.cer) and open it, which adds it to the login keychain.
+5. The first build that signs asks for the password of the login keychain, for `codesign` to use the new key: choose **Always Allow**, so later builds sign with no question.
 
 From then on `platform/dev/build-archestra-cli-dev.sh` (the Tilt resource `archestra-cli-build`) signs each build and says `signed archestra with Apple Development: …`. A plain `cargo build` is not signed: `sh scripts/sign-macos-dev.sh target/release/archestra` signs it. The certificate lasts a year; Xcode makes a new one the same way, and as the team stays the same, the Keychain still knows the builds.
 

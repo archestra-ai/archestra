@@ -12,6 +12,14 @@ export const METRICS_PATH = "/metrics";
 export const WELL_KNOWN_OAUTH_PREFIX = "/.well-known/oauth-";
 /** Public OAuth redirect target; callback state is the authentication proof. */
 export const OAUTH_CALLBACK_PATH = "/api/oauth/callback";
+/** Frontend page a remote MCP server's authorization server redirects back to. */
+export const MCP_OAUTH_REDIRECT_PAGE_PATH = "/oauth-callback";
+/**
+ * Public Client ID Metadata Document of this instance as an OAuth client of
+ * remote MCP servers. Its full URL is the `client_id` it presents to them.
+ */
+export const MCP_OAUTH_CLIENT_METADATA_PATH =
+  "/api/mcp/oauth/client-metadata.json";
 /**
  * Where a Teams user starts and finishes signing in to the bot so it can read
  * the files they share in channels and group chats. Public: the pending sign-in key and OAuth state are

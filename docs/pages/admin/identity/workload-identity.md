@@ -199,6 +199,7 @@ What to know:
 - The tab lists each agent a provider signed in, by `sub` and `nickname`. Removing an agent revokes its tokens; it is listed again the next time it signs in. **Agent limit** caps how many different agents one provider may sign in.
 - An issuer is trusted once per organization, or once per claim value when providers set a **Required claim**.
 - Deleting a provider, or changing its issuer, claim, or keys, forgets its agents and revokes their tokens.
+- An agent can manage providers and their agents with the [built-in tools](/docs/reference/archestra-mcp-server/organization), from `list_workload_identity_providers` to `remove_workload_agent`. They need the same access to the client as the tab does.
 
 A refused grant answers `400`, and `error_description` says who must act:
 

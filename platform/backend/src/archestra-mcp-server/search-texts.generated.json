@@ -143,6 +143,10 @@
     "definitionHash": "5cdb59bb88a98f6dc5982180b777d59befc359f98620ad43741958f23cdc1edf",
     "searchText": "create virtual API key for LLM proxy, map provider keys, model pools, auto routers, expiry, spend cap, billing team"
   },
+  "create_workload_identity_provider": {
+    "definitionHash": "6d28c3aa180146aee67aa61f438e2f3d5d17352433077862f8c543271b5e2cd8",
+    "searchText": "trust add workload identity provider agent platform issuer on OAuth client, let external agents sign in without secret, Workload Authorization Grant WAG federation, JWKS keys, tenant claim"
+  },
   "delete_agent": {
     "definitionHash": "ddc88c996cd117cd4d9319cffc3cdcfd171be8ac84d6aec6f04ade95cf4040e2",
     "searchText": "delete remove agent or MCP gateway, move to trash, restore later, unpin default agent for members and projects, clean up unused agents"
@@ -226,6 +230,10 @@
   "delete_virtual_key": {
     "definitionHash": "15086dbb6d3b85e27f65f43c552f78142d266636864970493dc441198ec4c78f",
     "searchText": "delete revoke virtual API key for LLM proxy"
+  },
+  "delete_workload_identity_provider": {
+    "definitionHash": "58901d964376098b83c90ca7280d9f3f8771fcd7bc172dbd18e9b2c4dc3ee59b",
+    "searchText": "delete remove workload identity provider, stop trusting agent platform issuer, revoke external agent access tokens"
   },
   "delete_workspace": {
     "definitionHash": "bdddda5a288bbe6b18386d374e6d3bbb75dd9049f0cc74e33ea88ae77eabe4bf",
@@ -671,6 +679,14 @@
     "definitionHash": "80725dfc38962b444eec2ea50b570c247c48760078f96bc55353438466252950",
     "searchText": "list virtual API keys for LLM proxy, mapped provider keys, model pools, auto routers, expiry, spend cap"
   },
+  "list_workload_agents": {
+    "definitionHash": "d6d0f2f123e70fb8e5036b5828ea5e4f37632fe094eddb22b4bdbe4851417ec3",
+    "searchText": "list external agents signed in through a workload identity provider, subjects names nicknames first last seen, audit which partner agents used an OAuth client"
+  },
+  "list_workload_identity_providers": {
+    "definitionHash": "8829fa832e7c661043171db623cd83225f0148a92f06ff0faa5cf7fa41d2ed0d",
+    "searchText": "list trusted workload identity providers agent platforms issuers for an OAuth client, Workload Authorization Grant WAG federation, see which external agents can sign in"
+  },
   "llm_complete": {
     "definitionHash": "46967dbde74c1143c63fb1bda69569bb705230ae3c7fbdc087088ef3ae88333a",
     "searchText": "run LLM text completion from prompt, optional system instruction, JSON mode structured output, generate text with language model, ask AI model, summarize, rewrite, classify, chat completion, prompt response generation"
@@ -766,6 +782,10 @@
   "remove_team_member": {
     "definitionHash": "51ec41ce71ca466541543a9cd221e78470187033cfbc579e9d97566b54801f96",
     "searchText": "remove team member, kick user from team, revoke team membership, delete member from group, offboard user, manage team roster access, team id user id"
+  },
+  "remove_workload_agent": {
+    "definitionHash": "145e21d093a3342583672fd061b103fde1888034c8e171a733718368f8c589b6",
+    "searchText": "remove forget external agent from workload identity provider, revoke its access tokens, cut off compromised partner agent"
   },
   "render_app": {
     "definitionHash": "e0b772ef7d2a1c213217d6f6e7d253bac5b664664c9f1d12ef7da61b2b5caa9f",
@@ -994,6 +1014,10 @@
   "update_virtual_key": {
     "definitionHash": "921959f3579667f738bec5c60092a0d58154e59307c310feecf3ea33809b19eb",
     "searchText": "edit virtual API key, rename, provider key mappings, model pools, auto routers, expiry, spend cap, labels"
+  },
+  "update_workload_identity_provider": {
+    "definitionHash": "ead7f97913b73e57719df7ddf3676780de862926b43482380c3cb4c884d1ade6",
+    "searchText": "edit change workload identity provider issuer signing keys JWKS rotate, tenant claim, agent limit, rename, revoke issued tokens"
   },
   "upload_file": {
     "definitionHash": "4ee4d243e8865cf0c40673e4996d70fa8ab0805ec68add042604022520b52505",

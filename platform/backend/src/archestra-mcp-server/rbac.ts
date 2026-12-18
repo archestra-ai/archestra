@@ -229,6 +229,14 @@ export const TOOL_PERMISSIONS: Record<
   get_oauth_client: null,
   update_oauth_client: null,
   delete_oauth_client: null,
+  // Workload identity providers of an OAuth client: the service checks read
+  // or update on the client, as the routes do.
+  list_workload_identity_providers: null,
+  create_workload_identity_provider: null,
+  update_workload_identity_provider: null,
+  delete_workload_identity_provider: null,
+  list_workload_agents: null,
+  remove_workload_agent: null,
   // Members
   list_members: { resource: "member", action: "read" },
   get_member: { resource: "member", action: "read" },

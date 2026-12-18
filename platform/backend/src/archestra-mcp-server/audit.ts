@@ -25,6 +25,7 @@ import ManagedOauthClientModel from "@/models/managed-oauth-client";
 import McpServerModel from "@/models/mcp-server";
 import ModelModel from "@/models/model";
 import ModelPoolModel from "@/models/model-pool";
+import OauthClientWorkloadIdentityProviderModel from "@/models/oauth-client-workload-identity-provider";
 import OpenAppaCredentialBindingModel from "@/models/openappa-credential-binding";
 import OpenAppaGithubSyncModel from "@/models/openappa-github-sync";
 import OpenAppaYellModel from "@/models/openappa-yell";
@@ -637,6 +638,37 @@ const TOOL_AUDIT_SPECS: Record<string, ToolAuditSpecEntry> = {
     idFromArgs: (a) => str(a.id),
     fetchById: (id, orgId) =>
       ManagedOauthClientModel.findByIdForAudit(id, orgId),
+  },
+
+  // Workload identity providers: the provider is the audited resource, also
+  // when one of its agents is removed, as the routes record.
+  create_workload_identity_provider: {
+    resourceType: "oauthClientWorkloadIdentityProvider",
+    action: "oauthClientWorkloadIdentityProvider.created",
+    idFromResult: (s) => str(s?.id),
+    fetchById: (id, orgId) =>
+      OauthClientWorkloadIdentityProviderModel.findByIdForAudit(id, orgId),
+  },
+  update_workload_identity_provider: {
+    resourceType: "oauthClientWorkloadIdentityProvider",
+    action: "oauthClientWorkloadIdentityProvider.updated",
+    idFromArgs: (a) => str(a.providerId),
+    fetchById: (id, orgId) =>
+      OauthClientWorkloadIdentityProviderModel.findByIdForAudit(id, orgId),
+  },
+  delete_workload_identity_provider: {
+    resourceType: "oauthClientWorkloadIdentityProvider",
+    action: "oauthClientWorkloadIdentityProvider.deleted",
+    idFromArgs: (a) => str(a.providerId),
+    fetchById: (id, orgId) =>
+      OauthClientWorkloadIdentityProviderModel.findByIdForAudit(id, orgId),
+  },
+  remove_workload_agent: {
+    resourceType: "oauthClientWorkloadIdentityProvider",
+    action: "oauthClientWorkloadIdentityProvider.agent_removed",
+    idFromArgs: (a) => str(a.providerId),
+    fetchById: (id, orgId) =>
+      OauthClientWorkloadIdentityProviderModel.findByIdForAudit(id, orgId),
   },
 
   // Members: one row for the batch, naming only the removed targets, as the

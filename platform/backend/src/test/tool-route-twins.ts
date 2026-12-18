@@ -46,6 +46,20 @@ export const TOOL_ROUTE_TWINS: Partial<
   get_oauth_client: [RouteId.GetOauthClient],
   update_oauth_client: [RouteId.UpdateOauthClient],
   delete_oauth_client: [RouteId.DeleteOauthClient],
+  list_workload_identity_providers: [
+    RouteId.GetOauthClientWorkloadIdentityProviders,
+  ],
+  create_workload_identity_provider: [
+    RouteId.CreateOauthClientWorkloadIdentityProvider,
+  ],
+  update_workload_identity_provider: [
+    RouteId.UpdateOauthClientWorkloadIdentityProvider,
+  ],
+  delete_workload_identity_provider: [
+    RouteId.DeleteOauthClientWorkloadIdentityProvider,
+  ],
+  list_workload_agents: [RouteId.GetOauthClientWorkloadAgents],
+  remove_workload_agent: [RouteId.DeleteOauthClientWorkloadAgent],
   list_members: [RouteId.GetMembers],
   get_member: [RouteId.GetOrganizationMember],
   get_member_owned_resources: [RouteId.GetMemberOwnedResources],

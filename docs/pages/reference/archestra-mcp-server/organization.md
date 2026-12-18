@@ -28,6 +28,12 @@ order: 7
 | [`get_oauth_client`](#get_oauth_client) | Read one OAuth client you can see. | None |
 | [`update_oauth_client`](#update_oauth_client) | Change an OAuth client. | None |
 | [`delete_oauth_client`](#delete_oauth_client) | Delete an OAuth client. | None |
+| [`list_workload_identity_providers`](#list_workload_identity_providers) | List the workload identity providers an OAuth client trusts: the issuers whose Workload Authorization Grants are exchanged for the client's access tokens, with how many agents each has introduced. | None |
+| [`create_workload_identity_provider`](#create_workload_identity_provider) | Trust another platform's agents to sign in as an OAuth client that signs in as itself. | None |
+| [`update_workload_identity_provider`](#update_workload_identity_provider) | Change a workload identity provider. | None |
+| [`delete_workload_identity_provider`](#delete_workload_identity_provider) | Stop trusting a workload identity provider. | None |
+| [`list_workload_agents`](#list_workload_agents) | List the agents a workload identity provider has introduced: each subject that exchanged a grant, the display name the provider gave it, and when it was first and last seen. | None |
+| [`remove_workload_agent`](#remove_workload_agent) | Forget an agent a workload identity provider introduced. | None |
 | [`list_members`](#list_members) | List the organization's members by name, with their role, email, whether two-factor sign-in is on, and whether the identity provider deactivated them. | [`member:read`](/docs/reference/permissions#member:read) |
 | [`get_member`](#get_member) | Read one member of the organization by user ID or email: name, email and role. | [`member:read`](/docs/reference/permissions#member:read) |
 | [`get_member_owned_resources`](#get_member_owned_resources) | What a member owns, before remove_members removes them: the resources others use, which move to the new owner, and how many personal resources are deleted with them. | [`member:delete`](/docs/reference/permissions#member:delete) |
@@ -328,6 +334,97 @@ Required RBAC permission: None
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `id` | `string` | Yes |  |
+
+
+### list_workload_identity_providers
+
+Required RBAC permission: None
+
+#### Input
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `id` | `string` | Yes | The OAuth client's ID, from list_oauth_clients |
+
+
+### create_workload_identity_provider
+
+Required RBAC permission: None
+
+#### Input
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `id` | `string` | Yes | The OAuth client's ID, from list_oauth_clients |
+| `provider` | `object` | Yes |  |
+| `provider.name` | `string` | Yes |  |
+| `provider.issuer` | `string` | Yes |  |
+| `provider.keySource` | `"issuer_metadata" \| "jwks_url" \| "inline_jwks"` | Yes |  |
+| `provider.jwksUrl` | `string \| null` | No |  |
+| `provider.jwks` | `object \| null` | No |  |
+| `provider.jwks.keys` | `object[]` | Yes |  |
+| `provider.claimName` | `string \| null` | No |  |
+| `provider.claimValue` | `string \| null` | No |  |
+| `provider.maxAgents` | `integer` | No |  |
+
+
+### update_workload_identity_provider
+
+Required RBAC permission: None
+
+#### Input
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `id` | `string` | Yes | The OAuth client's ID, from list_oauth_clients |
+| `providerId` | `string` | Yes | The provider's ID, from list_workload_identity_providers |
+| `provider` | `object` | Yes |  |
+| `provider.name` | `string` | No |  |
+| `provider.issuer` | `string` | No |  |
+| `provider.keySource` | `"issuer_metadata" \| "jwks_url" \| "inline_jwks"` | No |  |
+| `provider.jwksUrl` | `string \| null` | No |  |
+| `provider.jwks` | `object \| null` | No |  |
+| `provider.jwks.keys` | `object[]` | Yes |  |
+| `provider.claimName` | `string \| null` | No |  |
+| `provider.claimValue` | `string \| null` | No |  |
+| `provider.maxAgents` | `integer` | No |  |
+
+
+### delete_workload_identity_provider
+
+Required RBAC permission: None
+
+#### Input
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `id` | `string` | Yes | The OAuth client's ID, from list_oauth_clients |
+| `providerId` | `string` | Yes | The provider's ID, from list_workload_identity_providers |
+
+
+### list_workload_agents
+
+Required RBAC permission: None
+
+#### Input
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `id` | `string` | Yes | The OAuth client's ID, from list_oauth_clients |
+| `providerId` | `string` | Yes | The provider's ID, from list_workload_identity_providers |
+
+
+### remove_workload_agent
+
+Required RBAC permission: None
+
+#### Input
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `id` | `string` | Yes | The OAuth client's ID, from list_oauth_clients |
+| `providerId` | `string` | Yes | The provider's ID, from list_workload_identity_providers |
+| `agentId` | `string` | Yes | The agent's ID, from list_workload_agents |
 
 
 ### list_members

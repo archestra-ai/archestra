@@ -27,7 +27,7 @@ A federated credential says which tokens to trust: the [workload identity provid
 
 1. Go to **Settings → Service Accounts** and open the account.
 2. Open the **Federated Credentials** tab and click **Add credential**.
-3. Pick the **Workload identity provider**. Pick one your organization already trusts, or a well-known issuer under **Add a provider**: it fills in the **Issuer URL**, and saving the credential adds the provider.
+3. Pick the **Workload identity provider**. Pick one your organization already trusts, or a well-known issuer under **Add a provider**: it fills in the **Issuer URL**, and saving the credential adds the provider. A well-known issuer's provider takes its usual name, such as **GitHub Actions**; any other is named after its issuer URL, and you can rename it under **Workload Identity**.
 4. Keep **Audience** as your Archestra URL, unless your issuer requires another value. The job must request its token with this audience.
 5. Enter the **Subject**, exactly as the token's `sub` claim carries it.
 6. Optional: under **Claim conditions**, click **Add condition** for each other claim that must match, such as `repository` or `ref`.
@@ -64,6 +64,7 @@ What to know:
 - Changing a provider's issuer or keys revokes the tokens of every credential that trusts it, and forgets the agents they admitted.
 - A provider is deleted only once no credential trusts it.
 - An organization holds up to 100 providers, one per issuer.
+- Upgrading adds a provider for each issuer your existing federated credentials name, named the same way, with keys read from the issuer's metadata as before.
 
 ## Declare Accounts in the Helm Chart
 

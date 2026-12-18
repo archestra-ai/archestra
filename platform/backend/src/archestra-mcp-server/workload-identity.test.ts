@@ -225,7 +225,7 @@ describe("workload identity tools", () => {
     ]);
   });
 
-  test("a service account's credential named by issuer adds the organization's provider for it", async ({
+  test("a service account's credential named by issuer adds the organization's provider for it, under the issuer's usual name", async ({
     makeServiceAccount,
   }) => {
     const account = await makeServiceAccount(organizationId);
@@ -247,7 +247,7 @@ describe("workload identity tools", () => {
 
     const [provider] = await WorkloadIdentityProviderModel.list(organizationId);
     expect(provider).toMatchObject({
-      name: "token.actions.githubusercontent.com",
+      name: "GitHub Actions",
       issuer: "https://token.actions.githubusercontent.com",
       keySource: "issuer_metadata",
       trustedBy: [{ kind: "serviceAccount", id: account.id }],

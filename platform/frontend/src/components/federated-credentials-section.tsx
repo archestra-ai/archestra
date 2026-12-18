@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Archestra Inc.
 "use client";
 
-import { DocsPage } from "@archestra/shared";
+import { DocsPage, WELL_KNOWN_WORKLOAD_ISSUERS } from "@archestra/shared";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
   CircleAlert,
@@ -662,16 +662,16 @@ type ProviderPreset = {
 const PROVIDER_PRESETS: ProviderPreset[] = [
   {
     id: "github",
-    label: "GitHub Actions",
-    issuer: "https://token.actions.githubusercontent.com",
+    label: WELL_KNOWN_WORKLOAD_ISSUERS.github.name,
+    issuer: WELL_KNOWN_WORKLOAD_ISSUERS.github.issuer,
     subjectPlaceholder: "repo:my-org/my-repo:environment:production",
     claimsHint: "repository, ref, environment, job_workflow_ref",
     logo: siGithubactions,
   },
   {
     id: "gitlab",
-    label: "GitLab.com",
-    issuer: "https://gitlab.com",
+    label: WELL_KNOWN_WORKLOAD_ISSUERS.gitlab.name,
+    issuer: WELL_KNOWN_WORKLOAD_ISSUERS.gitlab.issuer,
     subjectPlaceholder:
       "project_path:my-group/my-project:ref_type:branch:ref:main",
     claimsHint: "project_path, ref, ref_protected, environment",
@@ -679,8 +679,8 @@ const PROVIDER_PRESETS: ProviderPreset[] = [
   },
   {
     id: "google",
-    label: "Google Cloud",
-    issuer: "https://accounts.google.com",
+    label: WELL_KNOWN_WORKLOAD_ISSUERS.google.name,
+    issuer: WELL_KNOWN_WORKLOAD_ISSUERS.google.issuer,
     subjectPlaceholder: "Numeric unique ID of the Google service account",
     claimsHint: "email, azp",
     logo: siGooglecloud,

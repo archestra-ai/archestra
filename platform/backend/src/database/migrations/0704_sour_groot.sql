@@ -22,11 +22,19 @@ CREATE UNIQUE INDEX "workload_identity_providers_org_name_unique_idx" ON "worklo
 ALTER TABLE "service_account_federated_credentials" ADD COLUMN "provider_id" uuid;--> statement-breakpoint
 ALTER TABLE "oauth_client_federated_credentials" ADD COLUMN "provider_id" uuid;--> statement-breakpoint
 ALTER TABLE "oauth_client_federated_credentials" ADD COLUMN "admits" text DEFAULT 'subject' NOT NULL;--> statement-breakpoint
--- One provider per issuer an organization's credentials name, named after
--- the issuer without its scheme. Keys come from the issuer's metadata, as
+-- One provider per issuer an organization's credentials name: a well-known
+-- issuer by its usual name (WELL_KNOWN_WORKLOAD_ISSUERS in shared), any other
+-- by the issuer without its scheme. Keys come from the issuer's metadata, as
 -- they always have for federated credentials.
 INSERT INTO "workload_identity_providers" ("organization_id", "name", "issuer", "key_source")
-SELECT DISTINCT "organization_id", regexp_replace("issuer", '^https://', ''), "issuer", 'issuer_metadata'
+SELECT DISTINCT "organization_id",
+	CASE "issuer"
+		WHEN 'https://token.actions.githubusercontent.com' THEN 'GitHub Actions'
+		WHEN 'https://gitlab.com' THEN 'GitLab.com'
+		WHEN 'https://accounts.google.com' THEN 'Google Cloud'
+		ELSE regexp_replace("issuer", '^https://', '')
+	END,
+	"issuer", 'issuer_metadata'
 FROM (
 	SELECT "organization_id", "issuer" FROM "service_account_federated_credentials"
 	UNION

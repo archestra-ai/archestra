@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 // SPDX-FileCopyrightText: 2026 Archestra Inc.
+import { workloadIdentityProviderNameForIssuer } from "@archestra/shared";
 import { personUserId } from "@/auth/service-account-user-id";
 import WorkloadIdentityProviderModel from "@/models/workload-identity-provider";
 import { ApiError } from "@/types";
@@ -122,7 +123,8 @@ export async function deleteWorkloadIdentityProvider(params: {
 /**
  * The provider a federated credential is saved with: the one `providerId`
  * names, or the organization's provider for `issuer`. An issuer it has none
- * for gets one, named after the issuer, that reads keys from the issuer's
+ * for gets one, named after the issuer (a well-known issuer by its usual
+ * name, such as GitHub Actions), that reads keys from the issuer's
  * metadata: the trust a credential naming an issuer always had, so making
  * one needs no permission beyond saving the credential.
  */
@@ -149,7 +151,7 @@ export async function resolveCredentialProvider(params: {
   if (existing) return existing;
 
   assertPublicIssuer(issuer);
-  const baseName = issuer.replace(/^https:\/\//, "");
+  const baseName = workloadIdentityProviderNameForIssuer(issuer);
   // Another provider may hold the name with a different issuer.
   for (const name of [baseName, `${baseName} (${shortSuffix()})`]) {
     const provider = await WorkloadIdentityProviderModel.findOrCreateForIssuer({

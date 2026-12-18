@@ -21,6 +21,8 @@ export const CacheKey = {
   /** Policy repository pull request results checked, and repositories that refused a check. */
   OpenAppaPolicyCheck: "openappa-policy-check",
   ClientConnection: "client-connection",
+  /** "Last active" of a person's agents on the Connect page, with tombstones for none. */
+  ConnectedClientLastSeen: "connected-client-last-seen",
   ClientConnectionRateLimit: "client-connection-rate-limit",
   /** Public `archestra` program routes (connect manifest, known origins) per IP */
   ArchestraCliRateLimit: "archestra-cli-rate-limit",

@@ -673,9 +673,11 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.PutCodingSession]: {},
   [RouteId.PutCodingSessionFile]: {},
   [RouteId.PutAgentSetup]: {},
-  // The personal Dreamer proposals the `archestra` program applies,
+  // The Dreamer proposals the `archestra` program shows and applies,
   // authenticated by its device key in the route.
   [RouteId.GetDreamerDeviceProposals]: {},
+  [RouteId.GetDreamerDeviceTeamProposals]: {},
+  [RouteId.PutDreamerDevicePullRequest]: {},
   [RouteId.GetDreamerDeviceWaitingProposals]: {},
   [RouteId.PutDreamerDeviceApply]: {},
   [RouteId.PutDreamerDeviceUndo]: {},

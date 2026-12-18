@@ -514,6 +514,21 @@ export const DreamerDeviceProposalSchema = z.object({
 });
 export type DreamerDeviceProposal = z.infer<typeof DreamerDeviceProposalSchema>;
 
+/**
+ * A team proposal as the `archestra` program shows it. Applying it opens a
+ * pull request: `target` is a path in `repo`.
+ */
+export const DreamerDeviceTeamProposalSchema =
+  DreamerDeviceProposalSchema.extend({
+    /** The canonical repo (`host/owner/repo`) it changes; null when unknown. */
+    repo: z.string().nullable(),
+    /** The people its citations come from. */
+    peopleCount: z.number().int(),
+  });
+export type DreamerDeviceTeamProposal = z.infer<
+  typeof DreamerDeviceTeamProposalSchema
+>;
+
 /** What the `archestra` program says of its apply of a personal proposal. */
 export const PutDreamerDeviceApplyBodySchema = z.object({
   state: z.enum(["done", "failed"]),
@@ -596,8 +611,9 @@ export type DreamerProposalDetail = z.infer<typeof DreamerProposalDetailSchema>;
 // === Queries ===
 
 /**
- * Which items a list keeps: "mine" (with an entry of the caller), "shared",
- * or the user id of one person (with an entry of theirs). Missing: all.
+ * Which items a list keeps: "mine" (with an entry of the caller, and not the
+ * team's), "shared" (the team's), or the user id of one person (with an entry
+ * of theirs). Missing: all.
  */
 export const DreamerOwnerFilterSchema = z.union([
   z.enum(["mine", "shared"]),

@@ -131,6 +131,12 @@ impl DirLock {
                     fs::create_dir_all(parent).map_err(io_error)?;
                     continue;
                 }
+                // Windows refuses the new folder while the one before is still
+                // being removed: wait for it as for a lock that is taken.
+                Err(error)
+                    if cfg!(windows)
+                        && error.kind() == io::ErrorKind::PermissionDenied
+                        && started.elapsed() < wait => {}
                 Err(error) => return Err(io_error(error)),
             }
             let waited = started.elapsed();

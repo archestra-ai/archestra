@@ -277,7 +277,7 @@ describe("proposals up for review, and what their labels feed back", () => {
       });
 
       expect(await ids(ctx.alice, "/api/dreamer/proposals?owner=mine")).toEqual(
-        [newer, mine].sort(),
+        [mine],
       );
       expect(
         await ids(ctx.alice, "/api/dreamer/proposals?owner=shared"),

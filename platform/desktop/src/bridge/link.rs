@@ -10,9 +10,10 @@
 //! tray's "Set up local MCPs") links it then, with its approval.
 
 use std::path::Path;
+use std::time::Duration;
 
 use super::config::Config;
-use crate::connect::lock::OwnedLock;
+use crate::connect::lock::AppLock;
 use crate::contexts::{self, BridgeControl, same_address};
 
 /// What [`with_login`] did.
@@ -29,21 +30,49 @@ pub(crate) enum Linked {
     NotStarted(String),
 }
 
-/// How long a link waits for another one to end, and when the lock of one
-/// that stopped answering is taken over: a link waits on the network.
-const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
-const LOCK_STALE: std::time::Duration = std::time::Duration::from_secs(120);
+/// How long a link waits for another one to end. A sign-in that the person
+/// approved in the browser waits longer: it must not be thrown away.
+pub(crate) const LINK_WAIT: Duration = Duration::from_secs(60);
+pub(crate) const APPROVED_WAIT: Duration = Duration::from_secs(5 * 60);
+/// The lock stays fresh while its holder lives ([`AppLock`]); one whose
+/// holder ended is taken at once, one that nobody refreshed after this.
+const LOCK_STALE: Duration = Duration::from_secs(30);
+const LOCK_REFRESH: Duration = Duration::from_secs(10);
 
-/// The lock of the links of the MCP bridge on this computer: the link of
-/// [`with_login`] holds it while it registers a device and saves its key,
-/// and the sign-in of the session uploads while it saves its key, so that
-/// two of them do not keep two devices. `None`: another one held it too long, or it cannot be made.
-pub(crate) fn lock(home: &Path) -> Option<OwnedLock> {
+/// The lock of the links of the MCP bridge on this computer: a link
+/// ([`with_login`]), the sign-in of the session uploads and the one of
+/// `archestra bridge start` hold it while they register a device and save
+/// its key, so that two of them do not keep two devices. Waits up to
+/// `wait`. `None`: another one held it longer, or it cannot be made.
+pub(crate) fn lock(home: &Path, wait: Duration) -> Option<AppLock> {
     let path = crate::layout::bridge_dir(home).join("link.lock");
     std::fs::create_dir_all(path.parent()?).ok()?;
-    OwnedLock::acquire(&path, LOCK_WAIT, LOCK_STALE)
+    AppLock::acquire(&path, wait, LOCK_STALE, LOCK_REFRESH)
         .inspect_err(|error| tracing::debug!(%error, "another link of the MCP bridge runs"))
         .ok()
+}
+
+/// Saves the config file of a sign-in that registered a device, under
+/// [`lock`]: a key that another program saved meanwhile (it differs from
+/// `key_before`) stays, and the device of this sign-in goes again. The
+/// config that the file has then.
+pub(crate) async fn save_signed_in(
+    home: Option<&Path>,
+    http: &reqwest::Client,
+    path: &Path,
+    key_before: Option<&str>,
+    config: Config,
+) -> Result<Config, super::config::ConfigError> {
+    let _lock = home.and_then(|home| lock(home, APPROVED_WAIT));
+    if let Ok(Some(saved)) = Config::load(path)
+        && !saved.control_plane.api_key.is_empty()
+        && Some(saved.control_plane.api_key.as_str()) != key_before
+    {
+        forget(http, &config.control_plane).await;
+        return Ok(saved);
+    }
+    config.save(path)?;
+    Ok(config)
 }
 
 /// Links the MCP bridge of the connected deployment at `base_url` with the
@@ -58,7 +87,7 @@ pub(crate) async fn with_login(home: &Path, base_url: &str, bridge: &dyn BridgeC
     if !may_link(home, base_url) {
         return Linked::Nothing;
     }
-    let Some(_lock) = lock(home) else {
+    let Some(_lock) = lock(home, LINK_WAIT) else {
         return Linked::Nothing;
     };
     // Again under the lock: another link may have ended meanwhile.
@@ -95,6 +124,11 @@ pub(crate) async fn with_login(home: &Path, base_url: &str, bridge: &dyn BridgeC
         .ready()
         .ok()
         .filter(|fresh| connected_at(fresh, base_url).is_some_and(|connected| connected.id == id));
+    // A program that does not take the lock (`archestra bridge stop`) may
+    // have changed the bridge meanwhile: the person's stop stays.
+    let fresh = fresh.filter(|fresh| {
+        connected_at(fresh, base_url).is_some_and(|connected| needs_link(home, connected))
+    });
     let Some(mut contexts) = fresh else {
         forget(&http, &control_plane).await;
         return Linked::Nothing;

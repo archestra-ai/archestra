@@ -578,6 +578,43 @@ fn a_first_link_that_does_not_start_links_again() {
     assert_eq!(fake.lock().unwrap().devices.len(), 2);
 }
 
+/// A sign-in saves its key under the lock of the links: a key that another
+/// program saved meanwhile stays, and the rejected key it replaced does
+/// not.
+#[test]
+fn a_sign_in_keeps_a_key_that_another_link_saved_meanwhile() {
+    use crate::bridge::config::{Config, ControlPlaneConfig};
+    let (home, remote, _fake) = signed_in_home();
+    let path = home.path().join("bridge.yaml");
+    let keyed = |key: &str| {
+        Config::new(ControlPlaneConfig {
+            base_url: remote.base_url().to_owned(),
+            tunnel_id: "tunnel_0123456789abcdef0123456789abcdef".to_owned(),
+            api_key: key.to_owned(),
+        })
+    };
+    let http = crate::bridge::http_client().unwrap();
+    let save = |before: Option<&str>, key: &str| {
+        run(crate::bridge::link::save_signed_in(
+            Some(home.path()),
+            &http,
+            &path,
+            before,
+            keyed(key),
+        ))
+        .unwrap()
+        .control_plane
+        .api_key
+    };
+    assert_eq!(save(None, "first"), "first");
+    // Another program saved "first" while this sign-in ran from nothing.
+    assert_eq!(save(None, "second"), "first");
+    // This sign-in replaced the rejected "first": its key is saved.
+    assert_eq!(save(Some("first"), "third"), "third");
+    let saved = Config::load(&path).unwrap().unwrap();
+    assert_eq!(saved.control_plane.api_key, "third");
+}
+
 /// The tray icon and a command can link at once: the second waits for the
 /// first, finds the bridge linked, and registers no second device.
 #[test]

@@ -204,8 +204,17 @@ pub async fn prepare(options: &StartOptions) -> Result<Prepared, BridgeError> {
             }
             let control_plane =
                 sign_in::sign_in(&http, &base_url, &sign_in_options(options)).await?;
-            let config = Config::new(control_plane);
-            config.save(path)?;
+            // Under the lock of the links: a link of the tray icon may
+            // have written the file meanwhile.
+            let home = std::env::home_dir();
+            let config = link::save_signed_in(
+                home.as_deref(),
+                &http,
+                path,
+                None,
+                Config::new(control_plane),
+            )
+            .await?;
             info!(path = %path.display(), "signed in; wrote the config file");
             config
         }
@@ -216,13 +225,16 @@ pub async fn prepare(options: &StartOptions) -> Result<Prepared, BridgeError> {
         // The terminal says it in plain words: the sign-in prints that the
         // device is not authorized.
         info!("Archestra rejected the device key; signing in again");
+        let rejected = config.control_plane.api_key.clone();
         config.control_plane = sign_in::sign_in(
             &http,
             &config.control_plane.base_url,
             &sign_in_options(options),
         )
         .await?;
-        config.save(path)?;
+        let home = std::env::home_dir();
+        config =
+            link::save_signed_in(home.as_deref(), &http, path, Some(&rejected), config).await?;
         synced = sync_at_start(&http, &config.control_plane, path).await?;
     }
     Ok(match synced {

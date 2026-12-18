@@ -10,9 +10,9 @@
 //!   one build, so it would ask the person again after each build, or find
 //!   no keychain under the home folder of a test. The release (Developer
 //!   ID) and a dev build signed with an Apple Development certificate use
-//!   the Keychain. A program that no team signed never calls it. It
-//!   refuses a sign-in that a signed one kept there, and leaves it to that
-//!   program (`GrantError::KeptBySignedProgram`).
+//!   the Keychain. A program that no team signed never calls it: to such a
+//!   program a sign-in that a signed one kept there does not exist, and
+//!   `archestra login` keeps a sign-in of its own in the file.
 //! - A computer where `ARCHESTRA_CLI_CREDENTIAL_STORE=file`.
 //!
 //! The Credential Manager and the Secret Service know no program, so every
@@ -51,7 +51,7 @@ pub struct SecretError(pub String);
 /// Whether this program uses the system store: on macOS only a program
 /// signed by a team, on Windows and Linux every program. A sign-in that a
 /// signed program kept in the Keychain is that program's: one that does
-/// not use the store can neither read nor end it ([`super`] refuses).
+/// not use the store does not see it ([`super`]).
 pub fn used_by_this_program() -> bool {
     os::knows_this_program()
 }
@@ -78,8 +78,8 @@ pub fn preferred() -> Store {
 }
 
 /// The secret of `account` in the system store. `None`: there is none, or
-/// this program does not use the system store (the grant refuses such a
-/// sign-in before it gets here).
+/// this program does not use the system store (the grant does not see
+/// such a sign-in, so it does not get here).
 pub fn read(account: &str) -> Result<Option<String>, SecretError> {
     if !used_by_this_program() {
         return Ok(None);

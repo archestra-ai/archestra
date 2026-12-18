@@ -80,12 +80,6 @@ pub fn logout(args: &LogoutArgs, host: &mut Host<'_>) -> Exit {
             .say(&format!("archestra is not signed in to {shown}."));
         return Exit::Done;
     }
-    // Before any app comes off: a sign-in that only a signed program may
-    // use stays as it is.
-    if let Err(error) = grant::check_usable(&home, &origin) {
-        host.terminal.warn(&error.to_string());
-        return Exit::Failed;
-    }
     // The apps first: each sign-out and revoke needs the sign-in.
     let mut exit = Exit::Done;
     // Only the setups connected now: what other deployments remember of

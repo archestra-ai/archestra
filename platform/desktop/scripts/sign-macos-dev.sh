@@ -28,7 +28,13 @@ if [ -z "$identity" ]; then
   exit 0
 fi
 
-codesign --force --sign "$identity" --identifier "$IDENTIFIER" "$program"
-# What the program checks before it uses the Keychain.
-codesign --verify --strict -R='anchor apple generic' "$program"
+# The verify is what the program checks before it uses the Keychain. A Mac
+# that cannot sign now (its keychain locked over SSH, or Deny on the
+# question for the key) still gets its build, which keeps the sign-in in a
+# file.
+if ! codesign --force --sign "$identity" --identifier "$IDENTIFIER" "$program" ||
+  ! codesign --verify --strict -R='anchor apple generic' "$program"; then
+  echo "sign-macos-dev.sh: could not sign $(basename "$program") with the Apple Development certificate, so it keeps its sign-in in a file" >&2
+  exit 0
+fi
 echo "sign-macos-dev.sh: signed $(basename "$program") with $(security find-identity -v -p codesigning | awk -v id="$identity" '$2 == id { sub(/^[^"]*"/, ""); sub(/"$/, ""); print; exit }')" >&2

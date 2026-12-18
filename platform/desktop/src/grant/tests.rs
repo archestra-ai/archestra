@@ -376,38 +376,35 @@ fn a_sign_out_revokes_the_refresh_token_and_forgets_the_grant() {
     ));
 }
 
-/// A test binary is signed ad hoc, as a local build is. On macOS it leaves
-/// alone a sign-in that a signed program kept in the Keychain: no read, no
-/// revoke, and the file stays for that program.
+/// A test binary is signed ad hoc, as a local build is. On macOS, to it a
+/// sign-in that a signed program kept in the Keychain does not exist: it is
+/// signed out, removes and revokes nothing, and a login of its own goes to
+/// the file in place of it.
 #[cfg(target_os = "macos")]
 #[test]
-fn a_build_no_team_signed_leaves_a_keychain_sign_in_alone() {
+fn a_build_no_team_signed_does_not_see_a_keychain_sign_in() {
     let (home, remote, fake) = signed_in_home();
     let origin = remote.base_url().to_owned();
     let mut file = GrantFile::read(home.path(), &origin).unwrap().unwrap();
     file.store = Store::System;
     file.refresh_token = None;
-    fs::write(
-        grant_path(home.path(), &origin),
-        serde_json::to_vec(&file).unwrap(),
-    )
-    .unwrap();
-    expire_tokens(home.path(), &origin);
-    for refused in [
-        run(connect_token(home.path(), &remote)).map(|_| ()),
-        run(sign_out(home.path(), &remote)),
-        check_usable(home.path(), &origin),
-        forget(home.path(), &origin),
-        run(redeem(home.path(), &remote, "device")).map(|_| ()),
-    ] {
-        assert!(
-            matches!(refused, Err(GrantError::KeptBySignedProgram(_))),
-            "{refused:?}"
-        );
-    }
+    let path = grant_path(home.path(), &origin);
+    fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
+
+    assert!(signed_in(home.path(), &origin).is_none());
+    assert!(every_sign_in(home.path()).is_empty());
+    assert!(matches!(
+        run(connect_token(home.path(), &remote)),
+        Err(GrantError::SignedOut(_))
+    ));
+    run(sign_out(home.path(), &remote)).unwrap();
+    forget(home.path(), &origin).unwrap();
+    assert!(path.exists(), "the signed program's sign-in stays");
     assert!(fake.lock().unwrap().revoked.is_empty());
-    let kept = GrantFile::read(home.path(), &origin).unwrap().unwrap();
-    assert_eq!(kept.store, Store::System);
+
+    run(redeem(home.path(), &remote, "device")).unwrap();
+    let own = GrantFile::read(home.path(), &origin).unwrap().unwrap();
+    assert_eq!(own.store, Store::File);
 }
 
 /// The MCP bridge and the session uploads sign this device in with the

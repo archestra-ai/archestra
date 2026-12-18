@@ -2175,6 +2175,7 @@ dependencies = [
  "opentelemetry_sdk",
  "postgres",
  "proptest",
+ "rustls",
  "serde",
  "serde_json",
  "sha2",

@@ -538,8 +538,9 @@ pub fn face(home: &Path, check: Option<&Check>, leaving: Option<&str>) -> Face {
 }
 
 /// The hosts window now: each host with its state, as the menu has it
-/// ([`super::model::hosts_view`]). It reads the contexts and the login of
-/// this computer only, so the window can follow them every few seconds.
+/// ([`super::model::hosts_view`]), and when this computer last used its
+/// sign-in there. It reads the contexts and the sign-in files of this
+/// computer only, so the window can follow them every few seconds.
 pub fn hosts(home: &Path, check: Option<&Check>, runs: &Runs) -> super::model::HostsView {
     let state = match contexts::list(home) {
         Ok(listed) => {
@@ -577,7 +578,21 @@ pub fn hosts(home: &Path, check: Option<&Check>, runs: &Runs) -> super::model::H
             ..blank(PRODUCT.to_owned(), Reach::Unknown, Vec::new())
         },
     };
-    super::model::hosts_view(&state)
+    super::model::hosts_view(&state, &sign_ins(home))
+}
+
+/// When each sign-in of this computer was last used, from the grant files
+/// alone: no credential is read.
+fn sign_ins(home: &Path) -> super::model::SignIns {
+    super::model::SignIns {
+        last_used: crate::grant::every_sign_in(home)
+            .into_iter()
+            .map(|signed_in| (signed_in.origin, signed_in.last_used_at))
+            .collect(),
+        now: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_secs()),
+    }
 }
 
 /// A state with the connection only: what [`face`] needs.

@@ -89,6 +89,10 @@ pub struct SignedIn {
     pub store: Store,
     /// Seconds since 1970.
     pub signed_in_at: u64,
+    /// When the deployment last gave this computer a token of the sign-in,
+    /// in seconds since 1970: the last time an app or the program used it
+    /// there, as the deployment's "Last active" of the device counts it.
+    pub last_used_at: u64,
 }
 
 /// What a short-lived token is for.
@@ -139,13 +143,10 @@ pub enum GrantError {
 /// The sign-in of this computer to `origin`, from its file. Reads no
 /// credential.
 pub fn signed_in(home: &Path, origin: &str) -> Option<SignedIn> {
-    let file = GrantFile::read(home, origin).ok().flatten()?;
-    Some(SignedIn {
-        origin: file.origin,
-        account: file.account,
-        store: file.store,
-        signed_in_at: file.signed_in_at,
-    })
+    GrantFile::read(home, origin)
+        .ok()
+        .flatten()
+        .map(GrantFile::into_signed_in)
 }
 
 /// Every deployment this computer is signed in to.
@@ -159,12 +160,7 @@ pub fn every_sign_in(home: &Path) -> Vec<SignedIn> {
         .filter_map(|entry| fs::read(entry.path()).ok())
         .filter_map(|bytes| serde_json::from_slice::<GrantFile>(&bytes).ok())
         .filter(|file| file.format == FORMAT)
-        .map(|file| SignedIn {
-            origin: file.origin,
-            account: file.account,
-            store: file.store,
-            signed_in_at: file.signed_in_at,
-        })
+        .map(GrantFile::into_signed_in)
         .collect();
     found.sort_by(|a, b| a.origin.cmp(&b.origin));
     found
@@ -217,6 +213,7 @@ pub async fn redeem(
                 store: secrets::preferred(),
                 refresh_token: None,
                 tokens: BTreeMap::new(),
+                used_at: None,
             };
             file.keep_refresh_token(&refresh_token)?;
             file
@@ -429,6 +426,11 @@ struct GrantFile {
     refresh_token: Option<String>,
     #[serde(default)]
     tokens: BTreeMap<String, Held>,
+    /// When the file was last written, in seconds since 1970: each write
+    /// keeps a token that the deployment just gave. `None`: a file of an
+    /// earlier program, which did not note it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    used_at: Option<u64>,
 }
 
 impl GrantFile {
@@ -446,10 +448,26 @@ impl GrantFile {
     fn write(&mut self, home: &Path) -> Result<(), GrantError> {
         let now = now();
         self.tokens.retain(|_, held| held.expires_at > now);
+        self.used_at = Some(now);
         let path = grant_path(home, &self.origin);
         let bytes = serde_json::to_vec_pretty(self).unwrap_or_default();
         crate::connect::files::write_private(&path, &bytes)
             .map_err(|source| GrantError::File { path, source })
+    }
+
+    /// What `archestra status` and the hosts window show of it. The last
+    /// use of a file that did not note it is the sign-in.
+    fn into_signed_in(self) -> SignedIn {
+        SignedIn {
+            last_used_at: self
+                .used_at
+                .unwrap_or(self.signed_in_at)
+                .max(self.signed_in_at),
+            origin: self.origin,
+            account: self.account,
+            store: self.store,
+            signed_in_at: self.signed_in_at,
+        }
     }
 
     fn fresh(&self, key: &str) -> Option<String> {
@@ -663,6 +681,7 @@ pub(crate) fn sign_in_for_tests(home: &Path, origin: &str, email: &str) {
         store: Store::File,
         refresh_token: Some("cli_rt_test".to_owned()),
         tokens: BTreeMap::new(),
+        used_at: None,
     }
     .write(home)
     .expect("the grant file");

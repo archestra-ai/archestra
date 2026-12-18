@@ -282,6 +282,45 @@ fn a_connect_token_about_to_end_is_renewed_and_the_refresh_token_rotates() {
     assert_eq!(fake.lock().unwrap().refreshes, 2);
 }
 
+/// The last use of a sign-in is the last token the deployment gave: a
+/// token of the file does not move it, a new one does. A file of an
+/// earlier program, which did not note it, counts from the sign-in.
+#[test]
+fn the_last_use_is_the_last_token_the_deployment_gave() {
+    let (home, remote, _fake) = signed_in_home();
+    let origin = remote.base_url().to_owned();
+    let set_used_at = |used_at: Option<u64>, signed_in_at: u64| {
+        let mut file = GrantFile::read(home.path(), &origin).unwrap().unwrap();
+        file.used_at = used_at;
+        file.signed_in_at = signed_in_at;
+        let path = grant_path(home.path(), &origin);
+        fs::write(path, serde_json::to_vec(&file).unwrap()).unwrap();
+    };
+    let last_used = || signed_in(home.path(), &origin).unwrap().last_used_at;
+
+    set_used_at(None, 1_000);
+    assert_eq!(last_used(), 1_000, "an earlier program's file");
+    let bytes = fs::read(grant_path(home.path(), &origin)).unwrap();
+    assert!(
+        !String::from_utf8(bytes).unwrap().contains("usedAt"),
+        "an earlier program's file has no usedAt"
+    );
+
+    set_used_at(Some(2_000), 1_000);
+    run(connect_token(home.path(), &remote)).unwrap();
+    assert_eq!(last_used(), 2_000, "the token of the file is no new use");
+
+    expire_tokens(home.path(), &origin);
+    let before = now();
+    run(connect_token(home.path(), &remote)).unwrap();
+    assert!(last_used() >= before, "a refresh is a use");
+    assert_eq!(
+        every_sign_in(home.path())[0].last_used_at,
+        last_used(),
+        "every sign-in says the same"
+    );
+}
+
 #[test]
 fn two_programs_that_need_a_token_at_once_refresh_once() {
     let (home, remote, fake) = signed_in_home();

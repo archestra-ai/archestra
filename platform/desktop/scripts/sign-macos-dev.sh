@@ -21,6 +21,12 @@ program="${1:?usage: sign-macos-dev.sh PROGRAM}"
 # program, and its privacy permissions stay apart from the release's.
 readonly IDENTIFIER="ai.archestra.cli.dev"
 
+# Signed already: a new signature has a new signing time, so new bytes and
+# a new SHA-256.
+if codesign --verify --strict -R="identifier \"$IDENTIFIER\" and anchor apple generic" "$program" 2>/dev/null; then
+  exit 0
+fi
+
 identity="$(security find-identity -v -p codesigning 2>/dev/null \
   | awk '/"Apple Development: / { print $2; exit }')"
 if [ -z "$identity" ]; then

@@ -172,12 +172,12 @@ mod os {
 
     /// `errSecItemNotFound`.
     const NOT_FOUND: i32 = -25300;
-    /// Signed with a Developer ID Application certificate: the release.
-    const RELEASE: &str =
-        "anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists";
     /// Signed with a certificate that Apple issued to a team. An ad-hoc or
     /// self-signed signature has no team.
-    const TEAM: &str = "anchor apple generic";
+    pub(super) const TEAM: &str = "anchor apple generic";
+    /// The release: a Developer ID Application certificate, and the
+    /// identifier of the release's binaries or of its app.
+    pub(super) const RELEASE: &str = "anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and (identifier \"ai.archestra.cli\" or identifier \"ai.archestra.connect\")";
 
     pub fn available() -> bool {
         true
@@ -190,44 +190,42 @@ mod os {
     pub fn signer() -> Signer {
         static SIGNER: OnceLock<Signer> = OnceLock::new();
         *SIGNER.get_or_init(|| {
-            let meets: Box<dyn Fn(&SecRequirement) -> bool> = match program_of_the_app() {
-                Some(program) => {
-                    let Some(code) = CFURL::from_path(&program, false)
-                        .and_then(|url| SecStaticCode::from_path(&url, Flags::NONE).ok())
-                    else {
-                        return Signer::Nobody;
-                    };
-                    Box::new(move |requirement| {
-                        code.check_validity(Flags::NONE, requirement).is_ok()
-                    })
-                }
-                None => {
-                    let Ok(code) = SecCode::for_self(Flags::NONE) else {
-                        return Signer::Nobody;
-                    };
-                    Box::new(move |requirement| {
-                        code.check_validity(Flags::NONE, requirement).is_ok()
-                    })
-                }
-            };
-            let meets = |text: &str| {
-                text.parse::<SecRequirement>()
-                    .is_ok_and(|requirement| meets(&requirement))
-            };
-            if meets(RELEASE) {
-                Signer::Release
-            } else if meets(TEAM) {
-                Signer::Developer
-            } else {
-                Signer::Nobody
+            let own = SecCode::for_self(Flags::NONE)
+                .map(|code| judge(|requirement| code.check_validity(Flags::NONE, requirement)))
+                .unwrap_or(Signer::Nobody);
+            match (own, program_of_the_app()) {
+                (Signer::Nobody, Some(program)) => CFURL::from_path(&program, false)
+                    .and_then(|url| SecStaticCode::from_path(&url, Flags::NONE).ok())
+                    .map_or(Signer::Nobody, |code| {
+                        judge(|requirement| code.check_validity(Flags::NONE, requirement))
+                    }),
+                (own, _) => own,
             }
         })
     }
 
+    /// The signer that a check of the signature against a requirement
+    /// finds: no team first, the common case of a local build, with one
+    /// check.
+    fn judge(check: impl Fn(&SecRequirement) -> security_framework::base::Result<()>) -> Signer {
+        let meets = |text: &str| {
+            text.parse::<SecRequirement>()
+                .is_ok_and(|requirement| check(&requirement).is_ok())
+        };
+        if !meets(TEAM) {
+            Signer::Nobody
+        } else if meets(RELEASE) {
+            Signer::Release
+        } else {
+            Signer::Developer
+        }
+    }
+
     /// The tray icon runs as `~/Applications/Archestra.app`, which the
     /// program writes from the installed program and signs ad hoc
-    /// (`tray::launcher`): it is that program's, so that program's
-    /// signature counts.
+    /// (`tray::launcher`): it is that program's, so when the app that runs
+    /// is not signed by a team, the installed program's signature counts.
+    /// The app of the release on its disk image is signed itself.
     fn program_of_the_app() -> Option<PathBuf> {
         if !crate::tray::opened_as_app() {
             return None;
@@ -653,6 +651,15 @@ mod tests {
 
     /// A test binary is signed ad hoc, as a plain `cargo build` is: its
     /// grants are apart, in the file, and it never calls the Keychain.
+    /// A requirement that did not parse would make the release a dev build.
+    #[test]
+    fn the_requirements_of_each_signer_are_valid() {
+        use security_framework::os::macos::code_signing::SecRequirement;
+        for text in [super::os::TEAM, super::os::RELEASE] {
+            assert!(text.parse::<SecRequirement>().is_ok(), "{text}");
+        }
+    }
+
     #[test]
     fn a_build_no_team_signed_has_its_own_grants_in_the_file() {
         assert_eq!(signer(), Signer::Nobody);

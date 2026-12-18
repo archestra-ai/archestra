@@ -33,9 +33,6 @@ fn main() -> ExitCode {
     if words.next().as_deref() == Some("startup-check") {
         return run_startup_check(words);
     }
-    // Before anything can update the program on disk: the Keychain check
-    // reads the signature of the program that runs.
-    archestra_desktop::grant::secrets::settle();
     // Rooms are off by default: where they are off, the command line does
     // not know their word.
     let enabled = Enabled {
@@ -106,6 +103,13 @@ fn main() -> ExitCode {
         // A command for a person, from the Run dialog or a shortcut: with
         // no console it would run where nobody sees it.
         _ => archestra_desktop::windowless::open_console_for_a_person(),
+    }
+
+    // A process that runs for long settles who signed it before an update
+    // can replace the program on disk: the check reads the signature of the
+    // program that runs. A short command checks when it needs a sign-in.
+    if matches!(&command, Command::Background(_) | Command::Tray(_)) {
+        archestra_desktop::grant::secrets::settle();
     }
 
     // `archestra` in the background writes to the log file of the MCP

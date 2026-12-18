@@ -220,13 +220,22 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
     let ids: Vec<String> = match &app {
         Some(id) => vec![named(id, &manifest, &rows, &remote, env)?.app.id.clone()],
         None if args.login => every_connectable(&rows, &deployment)?,
+        // Every app is connected already (a switch back to a deployment
+        // whose apps the switch put back): the run ends well, and the MCP
+        // bridge links itself as at the end of any connect.
         None if args.all => match every_unconnected(&rows, &deployment, terminal) {
             Some(ids) => ids,
-            None => return Ok(Exit::Done),
+            None => {
+                link_bridge(&home, &remote, &runtime, bridge, args.login, terminal);
+                return Ok(Exit::Done);
+            }
         },
         None if args.again => match every_kept(&rows, &manifest, &deployment, terminal)? {
             Some(ids) => ids,
-            None => return Ok(Exit::Done),
+            None => {
+                link_bridge(&home, &remote, &runtime, bridge, args.login, terminal);
+                return Ok(Exit::Done);
+            }
         },
         None => match choose(&rows, args.yes, terminal)? {
             Some(chosen) => chosen.iter().map(|row| row.app.id.clone()).collect(),

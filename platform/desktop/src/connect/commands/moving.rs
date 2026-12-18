@@ -1105,7 +1105,11 @@ fn connect_deployment(
     terminal.say(&format!(
         "Connected to `{name}` (`{address}`). Commands use it from now on."
     ));
-    if made.bridge_stopped {
+    // With the sign-in of this computer, the connect of the apps that
+    // follows links the MCP bridge ([`crate::bridge::link`]).
+    let links_itself = signs_in.is_some()
+        && crate::grant::signed_in(&home, &crate::connect::remote::origin_of(address)).is_some();
+    if made.bridge_stopped && !links_itself {
         terminal.say(&format!(
             "The MCP bridge is not linked to `{name}`, so it is stopped. `archestra bridge start` links it."
         ));

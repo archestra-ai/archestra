@@ -179,7 +179,7 @@ workflows:
     '.github/workflows/pr-title-linter.yml':
         - 'archestra-ai/.github@v1.48.0'
     '.github/workflows/previous-release-published.yml':
-        - 'archestra-ai/.github@v1.48.0'
+        - 'archestra-ai/.github@v1.52.0'
     '.github/workflows/publish-docs-on-main.yml': []
     '.github/workflows/publish-platform-helm-chart.yml':
         - 'actions/checkout@v7.0.1'

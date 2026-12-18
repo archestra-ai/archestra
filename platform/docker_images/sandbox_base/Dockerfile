@@ -10,13 +10,13 @@
 # Debian mirror.
 # TODO: move to python 3.15 (lazy imports) once ML wheels such as torch and
 # onnxruntime ship cp315 on PyPI.
-FROM dhi.io/node:24.23.0-debian13@sha256:0b4f7d07a01fafd48c90550ca69ca62917349d7c295b4a88c087e71aea11cb6f AS node-runtime
+FROM dhi.io/node:24.24.0-1-debian13@sha256:d2d8b4a8cf9b669d1cdff930d1d3d0eebfbeb611458ec3132be2667bcc9ef274 AS node-runtime
 
 FROM ghcr.io/astral-sh/uv:0.13.8-python3.14-trixie-slim@sha256:81a1340fea1e72ad4a8e9a016128b0c61041cf182ea49fd788023e52842bc147 AS uv-bin
 
 # Held at this digest: the tag's later build (sha256:7bf1aa8d…) ships apt
 # 3.0.4+deb13u0+dhi0, which the release scan fails on (CVE-2026-109518).
-FROM dhi.io/python:3.14.11-0-debian13-dev@sha256:3fc7669d54c2e072fac8ae26907fb29373bd754136185a324dc202b863aead15
+FROM dhi.io/python:3.14.11-0-debian13-dev@sha256:09f6e5caa33cbe3f56085362fe1bc3dd4ecef63c1919d5603a23074d05f9cb70
 # refresh-os-packages.yml moves this date every week. A new value changes the
 # cache key of every RUN below, so the package installs resolve against the
 # distribution's current index instead of a cached layer's old versions.

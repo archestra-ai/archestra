@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { OAUTH_SCOPES } from "@archestra/shared";
 import ipaddr from "ipaddr.js";
-import type { Agent as UndiciAgent } from "undici";
+import type { Dispatcher } from "undici";
 import { LRUCacheManager } from "@/cache-manager";
 import logger from "@/logging";
 import OAuthClientModel from "@/models/oauth-client";
@@ -256,7 +256,7 @@ function asOptionalStringArray(value: unknown): string[] | undefined {
  */
 async function fetchCimdBody(params: {
   clientIdUrl: string;
-  dispatcher: UndiciAgent;
+  dispatcher: Dispatcher;
 }): Promise<string> {
   try {
     const response = await fetch(params.clientIdUrl, {

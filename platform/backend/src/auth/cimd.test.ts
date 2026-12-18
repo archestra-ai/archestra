@@ -115,6 +115,34 @@ describe("CIMD", () => {
       ).rejects.toBeInstanceOf(CimdError);
     });
 
+    test("names the host behind the environment proxy, which resolves it", async () => {
+      vi.stubEnv("NODE_USE_ENV_PROXY", "1");
+      vi.stubEnv("HTTPS_PROXY", "http://proxy.example.test:3128");
+      const clientIdUrl = "https://cimd-proxy.example.com/client.json";
+      const originalFetch = globalThis.fetch;
+      const fetchSpy = vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            client_id: clientIdUrl,
+            client_name: "Proxied Client",
+            redirect_uris: ["http://localhost:8005/callback"],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+      globalThis.fetch = fetchSpy as typeof fetch;
+      try {
+        await fetchAndValidateCimdDocument(clientIdUrl);
+      } finally {
+        globalThis.fetch = originalFetch;
+        vi.unstubAllEnvs();
+      }
+
+      const [target, options] = fetchSpy.mock.calls.at(-1) ?? [];
+      expect(target).toBe(clientIdUrl);
+      expect(options?.dispatcher?.constructor.name).toBe("EnvHttpProxyAgent");
+    });
+
     describe("hostnames that resolve to private addresses", () => {
       const originalFetch = globalThis.fetch;
       let fetchSpy: ReturnType<typeof vi.fn>;

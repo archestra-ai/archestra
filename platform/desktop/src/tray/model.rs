@@ -1563,7 +1563,7 @@ fn server_entry(server: &McpServer, signs: bool) -> Entry {
 
 /// The line of a local MCP bridge that this computer is not linked to.
 const SET_UP_LOCAL_MCPS: &str = "Set up local MCPs";
-const SET_UP_LOCAL_MCPS_HELP: &str = "Run the MCP servers that you add in Archestra on this computer. You approve it in the browser.";
+const SET_UP_LOCAL_MCPS_HELP: &str = "Run the MCP servers that you add in Archestra on this computer. Approve this computer in the browser first.";
 /// The line of a local MCP bridge that stopped.
 const START_LOCAL_MCPS: &str = "Start local MCPs";
 const START_LOCAL_MCPS_HELP: &str = "The local MCP servers stopped. Click to start them again.";

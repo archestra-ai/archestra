@@ -33,7 +33,7 @@ import {
 import { callService, NO_CALLER_MESSAGE, toolCaller } from "./service-call";
 
 const OnBehalfOfArgDescription =
-  "Act on behalf of a person: the account's runs of these agents use the person's connections, once the person approves it in Archestra. Null removes it.";
+  "Act on behalf of a person: the account's runs of these agents use the person's connections, once the person approves it, signed in as themselves. Null removes it.";
 // SPDX-SnippetEnd
 
 // === Constants ===

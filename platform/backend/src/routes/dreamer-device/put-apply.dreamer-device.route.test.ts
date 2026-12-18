@@ -192,4 +192,39 @@ describe("PUT /api/dreamer-device/proposals/:id/apply", () => {
     ).rejects.toThrow("Only the person this proposal comes from can apply it.");
     expect(await listed()).toEqual([{ id, apply: null }]);
   });
+  test("a superseded proposal is asked for no more, and the program's late report of it is not found", async () => {
+    const older = await proposeTo(ctx, {
+      user: ctx.alice,
+      target: "~/.claude/CLAUDE.md",
+      intentKey: "ask before pushing",
+    });
+    const click = (id: string) =>
+      ctx.app.inject({
+        method: "POST",
+        url: `/api/dreamer/proposals/${id}/apply`,
+        headers: ctx.as(ctx.alice),
+      });
+    expect((await click(older)).json()).toMatchObject({ state: "running" });
+    const newer = await proposeTo(ctx, {
+      user: ctx.alice,
+      target: "~/.claude/CLAUDE.md",
+      intentKey: "ask before pushing",
+    });
+    expect(await listed()).toEqual([{ id: newer, apply: null }]);
+
+    const late = await report(older, { state: "done" });
+    expect(late.statusCode).toBe(404);
+    expect(late.json()).toMatchObject({
+      error: { message: "No personal proposal of yours to apply has this id." },
+    });
+    expect((await page(older)).apply).toMatchObject({ state: "running" });
+
+    const again = await click(older);
+    expect(again.statusCode).toBe(400);
+    expect(again.json()).toMatchObject({
+      error: {
+        message: "Only the person this proposal comes from can apply it.",
+      },
+    });
+  });
 });

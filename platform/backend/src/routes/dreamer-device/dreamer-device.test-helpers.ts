@@ -20,7 +20,8 @@ export async function dreamerDeviceApp(): Promise<FastifyInstanceWithZod> {
 
 /**
  * A proposal of a finished run, citing one session of `user` (personal) or
- * of two people (`withBob`, shared), as the Curator writes it.
+ * of two people (`withBob`, shared), as the Curator writes it. A later one
+ * of the same `intentKey` supersedes it.
  */
 export async function proposeTo(
   ctx: DreamerTestApp,
@@ -30,6 +31,7 @@ export async function proposeTo(
     changeKind?: DreamerChangeKind;
     withBob?: boolean;
     edits?: Array<{ old: string; new: string }>;
+    intentKey?: string;
   },
 ): Promise<string> {
   const runId = await ctx.makeRun();
@@ -47,7 +49,7 @@ export async function proposeTo(
     scope,
     changeKind: params.changeKind ?? "rule",
     target: params.target,
-    intentKey: `${params.target}-${runId}`,
+    intentKey: params.intentKey ?? `${params.target}-${runId}`,
     citations: params.withBob
       ? [cite(params.user), cite(ctx.bob)]
       : [cite(params.user)],

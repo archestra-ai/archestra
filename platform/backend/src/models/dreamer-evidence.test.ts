@@ -1453,6 +1453,372 @@ describe("dreamerEvidence", () => {
     ).toEqual([{ target: "ONE.md" }]);
   });
 
+  describe("a run's publication, when cited evidence is withdrawn before it", () => {
+    const runOf = async (organizationId: string) => {
+      const run = await DreamerRunModel.create({
+        organizationId,
+        startedByUserId: null,
+        pipelineVersion: "test",
+      });
+      const claimed = await DreamerRunModel.claim(run.id);
+      if (!claimed) throw new Error("the run was not claimed");
+      return { id: run.id, claim: claimed.claim };
+    };
+
+    /** The ids of the records, by session, and each as the run read it. */
+    const readAll = async (
+      piece: (pieceKey: string) => {
+        organizationId: string;
+        userId: string;
+        pieceKey: string;
+      },
+      sessionIds: string[],
+    ) => {
+      const rows = await db
+        .select({
+          id: schema.dreamerRecordsTable.id,
+          sessionId: schema.dreamerRecordsTable.sessionId,
+        })
+        .from(schema.dreamerRecordsTable);
+      const records = Object.fromEntries(
+        rows.map(({ id, sessionId }) => [sessionId, id]),
+      );
+      const evidence = Object.fromEntries(
+        await Promise.all(
+          sessionIds.map(
+            async (sessionId) =>
+              [
+                records[sessionId],
+                (
+                  await dreamerEvidence.read({
+                    piece: piece(sessionId),
+                    promptHashes: null,
+                  })
+                ).version,
+              ] as const,
+          ),
+        ),
+      );
+      return { records, evidence };
+    };
+
+    /** The insights a proposal is linked to. */
+    const linkedInsights = async (proposalId: string) =>
+      (
+        await db
+          .selectDistinct({
+            insightId: schema.dreamerLessonInsightsTable.insightId,
+          })
+          .from(schema.dreamerProposalLessonsTable)
+          .innerJoin(
+            schema.dreamerLessonInsightsTable,
+            eq(
+              schema.dreamerLessonInsightsTable.lessonId,
+              schema.dreamerProposalLessonsTable.lessonId,
+            ),
+          )
+          .where(eq(schema.dreamerProposalLessonsTable.proposalId, proposalId))
+      )
+        .map((row) => row.insightId)
+        .sort();
+
+    const savedProposals = () =>
+      db
+        .select({
+          id: schema.dreamerProposalsTable.id,
+          target: schema.dreamerProposalsTable.target,
+          citations: schema.dreamerProposalsTable.citations,
+          createdAt: schema.dreamerProposalsTable.createdAt,
+        })
+        .from(schema.dreamerProposalsTable)
+        .orderBy(schema.dreamerProposalsTable.createdAt);
+
+    test("a proposal that lost a citation is skipped, its index's timestamp left unused; the others keep their places, prompts and links", async ({
+      makeOrganization,
+      makeUser,
+    }) => {
+      const organizationId = (await makeOrganization()).id;
+      const userId = (await makeUser()).id;
+      const piece = (pieceKey: string) => ({
+        organizationId,
+        userId,
+        pieceKey,
+      });
+      await dreamerEvidence.publish({
+        piece: piece("s1"),
+        ...cut([prompt(0), prompt(1)]),
+      });
+      for (const sessionId of ["s2", "s3", "s4"]) {
+        await publish(piece(sessionId), [task("t0", sessionId)]);
+      }
+      const { records, evidence } = await readAll(piece, [
+        "s1",
+        "s2",
+        "s3",
+        "s4",
+      ]);
+      const lease = await runOf(organizationId);
+      await dreamerEvidence.retract({ ...piece("s2"), reason: "deleted" });
+
+      const entry = (sessionId: string) => ({
+        recordId: records[sessionId],
+        entryId: "t0",
+      });
+      const citing = (sessionIds: string[]) =>
+        sessionIds.map((sessionId) => ({
+          ...cite(userId, sessionId),
+          recordId: records[sessionId],
+        }));
+      const insight = (key: string, sessionIds: string[]) => ({
+        key,
+        id: crypto.randomUUID(),
+        existing: false,
+        what: key,
+        kind: "problem" as const,
+        description: "",
+        quotes: [],
+        revised: false,
+        entries: sessionIds.map(entry),
+      });
+      const lesson = (
+        key: string,
+        insightKey: string,
+        sessionIds: string[],
+      ) => ({
+        key,
+        text: key,
+        changeKind: "rule" as const,
+        skill: null,
+        scope: "personal" as const,
+        whyNone: null,
+        whyNoneCategory: null,
+        insightKeys: [insightKey],
+        entries: sessionIds.map(entry),
+      });
+      const proposalOf = (
+        target: string,
+        sessionIds: string[],
+        lessonKey: string,
+      ) => ({
+        changeKind: "rule" as const,
+        scope: "personal" as const,
+        repo: null,
+        target,
+        body: {},
+        sessionsN: sessionIds.length,
+        sessionsM: sessionIds.length,
+        fingerprint: target,
+        intentKey: target,
+        citations: citing(sessionIds),
+        lessonKeys: [lessonKey],
+      });
+      const first = insight("i0", ["s1"]);
+      const second = insight("i1", ["s2", "s3", "s4"]);
+
+      await DreamerRunModel.saveOutput({
+        lease,
+        organizationId,
+        evidence,
+        insights: [first, second],
+        lessons: [
+          lesson("l0", "i1", ["s2", "s3"]),
+          lesson("l1", "i0", ["s1"]),
+          lesson("l2", "i1", ["s2"]),
+          lesson("l3", "i1", ["s4"]),
+        ],
+        proposals: [
+          proposalOf("LOST-ONE.md", ["s2", "s3"], "l0"),
+          proposalOf("KEPT-1.md", ["s1", "s3"], "l1"),
+          proposalOf("LOST-ALL.md", ["s2"], "l2"),
+          proposalOf("KEPT-3.md", ["s4"], "l3"),
+        ],
+        state: () => ({ stage: "done" }),
+      });
+
+      const proposals = await savedProposals();
+      expect(
+        proposals.map(({ target, citations }) => ({ target, citations })),
+      ).toEqual([
+        {
+          target: "KEPT-1.md",
+          citations: [
+            { ...cite(userId, "s1"), promptHashes: [prompt(0), prompt(1)] },
+            { ...cite(userId, "s3"), promptHashes: null },
+          ],
+        },
+        {
+          target: "KEPT-3.md",
+          citations: [{ ...cite(userId, "s4"), promptHashes: null }],
+        },
+      ]);
+      // Each output keeps the millisecond of its index: the first insight's
+      // is the run's base, and the skipped proposals' are left unused.
+      const [insightCreated] = await db
+        .select({ createdAt: schema.dreamerInsightsTable.createdAt })
+        .from(schema.dreamerInsightsTable)
+        .where(eq(schema.dreamerInsightsTable.id, first.id));
+      const [kept1, kept3] = proposals;
+      expect(
+        kept1.createdAt.getTime() - insightCreated.createdAt.getTime(),
+      ).toBe(1);
+      expect(kept3.createdAt.getTime() - kept1.createdAt.getTime()).toBe(2);
+      expect(await linkedInsights(kept1.id)).toEqual([first.id]);
+      expect(await linkedInsights(kept3.id)).toEqual([second.id]);
+      // The withdrawn record's entry leaves the insight; the rest stay.
+      expect(
+        (
+          await db
+            .select({ recordId: schema.dreamerInsightEntriesTable.recordId })
+            .from(schema.dreamerInsightEntriesTable)
+            .where(eq(schema.dreamerInsightEntriesTable.insightId, second.id))
+        )
+          .map((row) => row.recordId)
+          .sort(),
+      ).toEqual([records.s3, records.s4].sort());
+      const [run] = await db
+        .select({ status: schema.dreamerRunsTable.status })
+        .from(schema.dreamerRunsTable)
+        .where(eq(schema.dreamerRunsTable.id, lease.id));
+      expect(run.status).toBe("done");
+
+      // Lessons: every one is stored as the Curator wrote it, a skipped
+      // proposal's too (none turns into a no-change), and only the kept
+      // proposals link theirs.
+      const lessons = await db
+        .select({
+          id: schema.dreamerLessonsTable.id,
+          text: schema.dreamerLessonsTable.text,
+          changeKind: schema.dreamerLessonsTable.changeKind,
+          whyNone: schema.dreamerLessonsTable.whyNone,
+        })
+        .from(schema.dreamerLessonsTable)
+        .orderBy(schema.dreamerLessonsTable.createdAt);
+      expect(lessons.map(({ id: _id, ...lesson }) => lesson)).toEqual(
+        ["l0", "l1", "l2", "l3"].map((text) => ({
+          text,
+          changeKind: "rule",
+          whyNone: null,
+        })),
+      );
+      const lessonOf = Object.fromEntries(
+        lessons.map((lesson) => [lesson.id, lesson.text]),
+      );
+      expect(
+        (
+          await db
+            .select({
+              proposalId: schema.dreamerProposalLessonsTable.proposalId,
+              lessonId: schema.dreamerProposalLessonsTable.lessonId,
+            })
+            .from(schema.dreamerProposalLessonsTable)
+        )
+          .map(({ proposalId, lessonId }) => [proposalId, lessonOf[lessonId]])
+          .sort(),
+      ).toEqual(
+        [
+          [kept1.id, "l1"],
+          [kept3.id, "l3"],
+        ].sort(),
+      );
+    });
+
+    test("a run whose every proposal lost a citation publishes none, and still finishes with its insights", async ({
+      makeOrganization,
+      makeUser,
+    }) => {
+      const organizationId = (await makeOrganization()).id;
+      const userId = (await makeUser()).id;
+      const piece = (pieceKey: string) => ({
+        organizationId,
+        userId,
+        pieceKey,
+      });
+      await publish(piece("s1"), [task("t0", "a")]);
+      await publish(piece("s2"), [task("t0", "b")]);
+      const { records, evidence } = await readAll(piece, ["s1", "s2"]);
+      const lease = await runOf(organizationId);
+      await dreamerEvidence.retract({ ...piece("s2"), reason: "deleted" });
+      const insightId = crypto.randomUUID();
+
+      await DreamerRunModel.saveOutput({
+        lease,
+        organizationId,
+        evidence,
+        insights: [
+          {
+            key: "i0",
+            id: insightId,
+            existing: false,
+            what: "w",
+            kind: "problem",
+            description: "",
+            quotes: [],
+            revised: false,
+            entries: ["s1", "s2"].map((sessionId) => ({
+              recordId: records[sessionId],
+              entryId: "t0",
+            })),
+          },
+        ],
+        lessons: [
+          {
+            key: "l0",
+            text: "l0",
+            changeKind: "rule",
+            skill: null,
+            scope: "personal",
+            whyNone: null,
+            whyNoneCategory: null,
+            insightKeys: ["i0"],
+            entries: [],
+          },
+        ],
+        proposals: [
+          {
+            changeKind: "rule",
+            scope: "personal",
+            repo: null,
+            target: "CLAUDE.md",
+            body: {},
+            sessionsN: 1,
+            sessionsM: 1,
+            fingerprint: "f",
+            intentKey: "i",
+            citations: [{ ...cite(userId, "s2"), recordId: records.s2 }],
+            lessonKeys: ["l0"],
+          },
+        ],
+        state: () => ({ stage: "done" }),
+      });
+
+      expect(await savedProposals()).toEqual([]);
+      expect(
+        await db
+          .select({ recordId: schema.dreamerInsightEntriesTable.recordId })
+          .from(schema.dreamerInsightEntriesTable)
+          .where(eq(schema.dreamerInsightEntriesTable.insightId, insightId)),
+      ).toEqual([{ recordId: records.s1 }]);
+      const [run] = await db
+        .select({ status: schema.dreamerRunsTable.status })
+        .from(schema.dreamerRunsTable)
+        .where(eq(schema.dreamerRunsTable.id, lease.id));
+      expect(run.status).toBe("done");
+
+      // Lessons: the skipped proposal's lesson is stored as written.
+      expect(
+        await db
+          .select({
+            changeKind: schema.dreamerLessonsTable.changeKind,
+            whyNone: schema.dreamerLessonsTable.whyNone,
+          })
+          .from(schema.dreamerLessonsTable),
+      ).toEqual([{ changeKind: "rule", whyNone: null }]);
+      expect(
+        await db.select().from(schema.dreamerProposalLessonsTable),
+      ).toEqual([]);
+    });
+  });
+
   test("a cut a sibling's withdrawal took before its prompts were known stands again once the Miner reviews it and it holds none of them", async ({
     makeOrganization,
     makeUser,

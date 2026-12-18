@@ -293,7 +293,11 @@ describe("POST /api/dreamer/proposals/:id/apply", () => {
     });
     expect(labeled.statusCode, labeled.body).toBe(200);
     expect(await getProposal(ctx.member, bad)).toMatchObject({ sink: null });
-    expect((await apply(ctx.member, bad)).statusCode).toBe(400);
+    const labeledBad = await apply(ctx.member, bad);
+    expect(labeledBad.statusCode).toBe(400);
+    expect(labeledBad.json()).toMatchObject({
+      error: { message: "This proposal is labeled bad." },
+    });
 
     const older = await propose({
       target: ".agents/skills/ci-debug/SKILL.md",
@@ -308,7 +312,11 @@ describe("POST /api/dreamer/proposals/:id/apply", () => {
       edits: [{ old: "Read the log.", new: "Read the whole log." }],
     });
     expect(await getProposal(ctx.member, older)).toMatchObject({ sink: null });
-    expect((await apply(ctx.member, older)).statusCode).toBe(400);
+    const superseded = await apply(ctx.member, older);
+    expect(superseded.statusCode).toBe(400);
+    expect(superseded.json()).toMatchObject({
+      error: { message: "A newer proposal supersedes this one." },
+    });
     expect(github.pulls).toHaveLength(0);
   });
 

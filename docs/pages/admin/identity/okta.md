@@ -41,7 +41,7 @@ Use the published Okta Integration Network (OIN) app or create a custom OIDC int
 
 ## Configure SSO in Archestra
 
-1. In Archestra, go to **Settings → Identity Providers** and click **Enable** on **Okta**.
+1. In Archestra, go to **Settings → Identity Providers → Single Sign-On** and click **Enable** on **Okta**.
 2. Set **Issuer** to your Okta organization URL (e.g. `https://example.okta.com`).
 3. Paste the **Client ID** and **Client Secret**.
 4. Leave **Discovery Endpoint** empty (Archestra discovers OIDC metadata automatically).
@@ -74,7 +74,7 @@ To call downstream APIs as the calling user, configure Okta to accept signed tok
 
 ## Enable Token Exchange in Archestra
 
-1. In **Settings → Identity Providers**, click **Edit** on **Okta**, and open **Tool Access**.
+1. In **Settings → Identity Providers → Single Sign-On**, click **Edit** on **Okta**, and open **Tool Access**.
 2. Set **Exchange Token Endpoint** to `https://<org>.okta.com/oauth2/v1/token`.
 3. Set **Exchange Client Authentication** to **Private key JWT**.
 4. Enter your **Signing Key ID** and paste your **Private Key PEM**.

@@ -15,6 +15,7 @@ import {
   Ban,
   ChevronDown,
   Cloud,
+  Fingerprint,
   Code,
   ExternalLink,
   Globe,
@@ -132,6 +133,13 @@ const AwsIamAuthFields = dynamic(() =>
   // oxlint-disable-next-line no-restricted-imports -- dual-licensed at request time
   import("./aws-iam-auth-fields.ee").then((m) => ({
     default: m.AwsIamAuthFields,
+  })),
+);
+
+const WorkloadGrantAuthFields = dynamic(() =>
+  // oxlint-disable-next-line no-restricted-imports -- dual-licensed at request time
+  import("./workload-grant-auth-fields.ee").then((m) => ({
+    default: m.WorkloadGrantAuthFields,
   })),
 );
 
@@ -600,7 +608,8 @@ export function McpCatalogForm({
       isReallyDirty(dirtyFields.includeBearerPrefix) ||
       isReallyDirty(dirtyFields.oauthConfig) ||
       isReallyDirty(dirtyFields.enterpriseManagedConfig) ||
-      isReallyDirty(dirtyFields.awsIamConfig));
+      isReallyDirty(dirtyFields.awsIamConfig) ||
+      isReallyDirty(dirtyFields.workloadGrantConfig));
   // Env-var dirtiness alone isn't enough to require reinstall — adding an
   // OPTIONAL prompted env var leaves existing installs valid (they just
   // don't fill the new var). Mirror the backend's `promptedEnvVarsChanged`
@@ -1740,6 +1749,20 @@ export function McpCatalogForm({
                               : null,
                         },
                         {
+                          value: "workload_grant",
+                          title: "Workload Authorization Grant",
+                          description:
+                            "Each agent signs in with a grant naming it",
+                          icon: <Fingerprint className="h-4 w-4" />,
+                          available:
+                            currentServerType === "remote" &&
+                            isEnterpriseCoreEnabled,
+                          disabledReason:
+                            currentServerType === "remote"
+                              ? enterpriseAuthDisabledReason
+                              : null,
+                        },
+                        {
                           value: "bearer",
                           title: "Access token header (legacy)",
                           description:
@@ -1830,7 +1853,7 @@ export function McpCatalogForm({
                                           <span>
                                             {requiresOAuthClientCredentials
                                               ? "Use the Client ID from the OAuth app you registered."
-                                              : "Leave empty if the server supports dynamic client registration"}
+                                              : "Leave empty if the server supports dynamic client registration or Client ID Metadata Documents"}
                                           </span>
                                         </FormDescription>
                                         <FormControl>
@@ -2218,6 +2241,9 @@ export function McpCatalogForm({
                               )}
                               {authMethod === "aws_iam" && (
                                 <AwsIamAuthFields form={form} />
+                              )}
+                              {authMethod === "workload_grant" && (
+                                <WorkloadGrantAuthFields form={form} />
                               )}
 
                               {authMethod === "oauth_client_credentials" && (

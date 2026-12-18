@@ -9,6 +9,11 @@ import { schema } from "@/database/schema";
 export type TaskHandlerContext = {
   taskId: string;
   /**
+   * The worker's claim of the task, for a handler that fences its own
+   * writes with it; absent when a handler runs outside the queue.
+   */
+  claim?: TaskClaim;
+  /**
    * Aborts when the worker gives up waiting for in-flight tasks during
    * shutdown. A handler that can stop cleanly should do so and throw
    * TaskInterruptedByShutdownError so the task is re-queued.
@@ -37,6 +42,7 @@ export const TaskTypeSchema = z.enum([
   "check_due_schedule_triggers",
   "schedule_trigger_run_execute",
   "audit_log_cleanup",
+  "dreamer_trajectory_cleanup",
   "audit_log_export",
   "headless_sandbox_cleanup",
   "task_history_cleanup",
@@ -73,6 +79,7 @@ export const TaskTypeSchema = z.enum([
   "jira_chatops_poll",
   "chatops_message_replay",
   "dreamer_run",
+  "dreamer_run_v2",
 ]);
 export type TaskType = z.infer<typeof TaskTypeSchema>;
 
@@ -113,6 +120,7 @@ export const TASK_LANES = {
     "check_due_schedule_triggers",
     "schedule_trigger_run_execute",
     "audit_log_cleanup",
+    "dreamer_trajectory_cleanup",
     "audit_log_export",
     "headless_sandbox_cleanup",
     "task_history_cleanup",
@@ -149,6 +157,7 @@ export const TASK_LANES = {
     "jira_chatops_poll",
     "chatops_message_replay",
     "dreamer_run",
+    "dreamer_run_v2",
   ],
 } as const satisfies Record<string, TaskType[]>;
 
@@ -174,4 +183,15 @@ export const UpdateTaskSchema = createUpdateSchema(schema.tasksTable, {
 
 export type Task = z.infer<typeof SelectTaskSchema>;
 export type InsertTask = z.infer<typeof InsertTaskSchema>;
+
+/**
+ * A worker's lease on a task row. The generation is the claim's `started_at`
+ * as the DB's own text (microseconds, no client time zone), so it round-trips
+ * exactly; a reclaim stamps a new one, which fences out the previous worker.
+ */
+export type TaskClaim = {
+  readonly id: string;
+  readonly generation: string & { readonly __brand: "TaskClaimGeneration" };
+};
+export type ClaimedTask = Task & { readonly claim: TaskClaim };
 export type UpdateTask = z.infer<typeof UpdateTaskSchema>;

@@ -17,7 +17,7 @@ import { buildClaudeCodePlan } from "./claude-code";
  */
 const FIXTURE_DIR = path.resolve(
   __dirname,
-  "../../../../../archestra-cli/tests/fixtures/plans",
+  "../../../../../desktop/tests/fixtures/plans",
 );
 const UPDATE = process.env.UPDATE_PLAN_FIXTURES === "1";
 

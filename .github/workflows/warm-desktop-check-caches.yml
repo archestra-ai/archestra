@@ -1,0 +1,69 @@
+name: Warm Desktop Check Caches
+
+# Desktop Checks (on-pull-requests.yml) run on pull requests and in the merge
+# queue, which may restore a Cargo cache but never save one (setup-rust-build:
+# only default-branch pushes, schedules and dispatches save). Without this
+# workflow every run compiled all of platform/desktop's dependencies from
+# scratch on macOS, Linux and Windows. It saves the cache they restore: same
+# runners, same toolchain order and the same shared key.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "platform/desktop/Cargo.toml"
+      - "platform/desktop/Cargo.lock"
+      - "platform/rust-toolchain.toml"
+      - ".github/actions/setup-rust-build/**"
+      - ".github/workflows/warm-desktop-check-caches.yml"
+  # Re-warms an entry that the cache evicted.
+  schedule:
+    - cron: "17 4 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  warm-desktop-check-caches:
+    name: Warm desktop checks (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    concurrency:
+      group: warm-desktop-check-caches-${{ matrix.os }}
+      # Keep an in-flight publisher; only the newest pending revision matters.
+      cancel-in-progress: false
+    defaults:
+      run:
+        shell: bash
+        working-directory: ./platform/desktop
+    env:
+      # As in Desktop Checks: aws-lc-sys on Windows x86_64 uses its prebuilt
+      # NASM objects.
+      AWS_LC_SYS_PREBUILT_NASM: "1"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Restore or save Cargo dependencies
+        id: cargo-cache
+        uses: $/.github/actions/setup-rust-build
+        with:
+          workspaces: platform/desktop
+          shared-key: desktop-checks
+          toolchain-before-cache: "true"
+
+      # Clippy builds the dependencies as `cargo check` does; the dev
+      # commands change only this workspace's own crate.
+      - name: Warm check and test dependencies
+        if: steps.cargo-cache.outputs.cache-hit != 'true'
+        run: |
+          cargo check --all-targets --locked --features dev-commands
+          cargo test --locked --no-run

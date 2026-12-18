@@ -1,0 +1,226 @@
+//! The Dreamer's agentic Curator for one scope: a nitpicker agent with read-only repo tools whose
+//! only way out is the host's Unix socket. Model turns go to the host's `dreamerChatTurn`;
+//! proposals go through the host tools `resolve_target`/`submit_proposal`; stdout carries only the
+//! insights it skipped.
+
+pub mod ipc;
+mod relay;
+mod tools;
+
+use std::collections::BTreeSet;
+use std::num::NonZeroU64;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use nitpicker_agent::AgentBuilder;
+use nitpicker_agent::llm::{CacheBreakpoints, LLMClient};
+use serde::Serialize;
+use serde_json::Value;
+
+use crate::ipc::{CuratorInput, CuratorOutput, EVIDENCE_ROOT, InsightBrief, InsightId, JsonObject};
+use crate::relay::{HostLink, RelayClient};
+use crate::tools::{Checkout, CommitSha, FINISH_TOOL, build_tools};
+
+/// A turn whose prompt reaches this many tokens summarizes the conversation first: the brief is not
+/// capped, so a large scope grows its history instead.
+pub const MAX_COMPACT_THRESHOLD_TOKENS: u64 = 256_000;
+
+/// Room a turn needs above the threshold: the answer itself plus one more round of tool output.
+pub const COMPACT_RESERVE_TOKENS: u64 = 64_000;
+
+/// `min(256k, window - reserve)`. A window too small to leave the reserve compacts at half of it;
+/// an unknown window gets the cap.
+pub fn compact_threshold(context_window: Option<u64>) -> NonZeroU64 {
+    let tokens = match context_window {
+        None => MAX_COMPACT_THRESHOLD_TOKENS,
+        Some(window) if window > 2 * COMPACT_RESERVE_TOKENS => {
+            (window - COMPACT_RESERVE_TOKENS).min(MAX_COMPACT_THRESHOLD_TOKENS)
+        }
+        Some(window) => window / 2,
+    };
+    NonZeroU64::new(tokens).unwrap_or(NonZeroU64::MIN)
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum CuratorError {
+    #[error("invalid input: {0}")]
+    InvalidInput(String),
+    #[error("the agent failed: {0:#}")]
+    Agent(eyre::Report),
+    #[error("the host failed: {0}")]
+    Host(String),
+    #[error("the agent ran past its {0}s limit")]
+    TimedOut(u64),
+    #[error("the agent ended without calling {FINISH_TOOL}")]
+    NoResult,
+}
+
+/// What the model is told about its scope, rendered as the first user message. The system prompt
+/// is the host's.
+#[derive(Serialize)]
+struct Brief<'a> {
+    canonical_repo: Option<&'a str>,
+    commit_sha: Option<&'a str>,
+    repo_checkout: bool,
+    /// Left out when there is none, so a scope without evidence keeps its first message.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    evidence_root: Option<&'a str>,
+    corpus_stats: &'a JsonObject,
+    insights: &'a [InsightBrief],
+    budgets: &'a JsonObject,
+    rejected_feedback: &'a [Value],
+    dismissed_insight_keys: &'a [String],
+}
+
+fn checkout(input: &CuratorInput) -> Result<Option<Checkout>, CuratorError> {
+    let invalid = |message: String| Err(CuratorError::InvalidInput(message));
+    match (&input.repo_root, &input.commit_sha, &input.canonical_repo) {
+        (None, _, _) => Ok(None),
+        (Some(root), Some(commit), Some(_)) => {
+            let commit = CommitSha::parse(commit).map_err(CuratorError::InvalidInput)?;
+            let root = root.canonicalize().map_err(|err| {
+                CuratorError::InvalidInput(format!("repo_root {}: {err}", root.display()))
+            })?;
+            match root.is_dir() {
+                true => Ok(Some(Checkout { root, commit })),
+                false => invalid(format!("repo_root {} is not a directory", root.display())),
+            }
+        }
+        (Some(_), _, _) => invalid("repo_root needs commit_sha and canonical_repo".into()),
+    }
+}
+
+fn evidence_dir(input: &CuratorInput) -> Result<Option<PathBuf>, CuratorError> {
+    let Some(dir) = &input.evidence_dir else {
+        return Ok(None);
+    };
+    let invalid = |message: String| Err(CuratorError::InvalidInput(message));
+    if !dir.is_absolute() {
+        return invalid(format!("evidence_dir {} must be absolute", dir.display()));
+    }
+    let dir = dir.canonicalize().map_err(|err| {
+        CuratorError::InvalidInput(format!("evidence_dir {}: {err}", dir.display()))
+    })?;
+    match dir.is_dir() {
+        true => Ok(Some(dir)),
+        false => invalid(format!("evidence_dir {} is not a directory", dir.display())),
+    }
+}
+
+struct Validated {
+    checkout: Option<Checkout>,
+    evidence_dir: Option<PathBuf>,
+    insight_ids: BTreeSet<InsightId>,
+}
+
+fn validate(input: &CuratorInput) -> Result<Validated, CuratorError> {
+    let invalid = |message: &str| Err(CuratorError::InvalidInput(message.to_owned()));
+    if !input.socket_path.is_absolute() {
+        return invalid("socket_path must be absolute");
+    }
+    if input.token.is_empty() {
+        return invalid("token is empty");
+    }
+    if input.model.is_empty() || input.system_prompt.is_empty() {
+        return invalid("model and system_prompt are required");
+    }
+    let mut ids = BTreeSet::new();
+    for insight in &input.insights {
+        if !ids.insert(insight.insight_id.clone()) {
+            return invalid("insight ids must be unique");
+        }
+    }
+    Ok(Validated {
+        checkout: checkout(input)?,
+        evidence_dir: evidence_dir(input)?,
+        insight_ids: ids,
+    })
+}
+
+pub async fn run(input: CuratorInput) -> Result<CuratorOutput, CuratorError> {
+    let Validated {
+        checkout,
+        evidence_dir,
+        insight_ids,
+    } = validate(&input)?;
+    let link = Arc::new(HostLink::new(
+        input.socket_path.clone(),
+        input.token.clone(),
+    ));
+    let result = Arc::new(Mutex::new(None));
+    let tools = build_tools(
+        checkout.as_ref(),
+        evidence_dir.as_deref(),
+        &link,
+        insight_ids,
+        input.max_turns.get(),
+        Arc::clone(&result),
+    );
+    let brief = Brief {
+        canonical_repo: input.canonical_repo.as_deref(),
+        commit_sha: input.commit_sha.as_deref(),
+        repo_checkout: checkout.is_some(),
+        evidence_root: evidence_dir.as_ref().map(|_| EVIDENCE_ROOT),
+        corpus_stats: &input.corpus_stats,
+        insights: &input.insights,
+        budgets: &input.budgets,
+        rejected_feedback: &input.rejected_feedback,
+        dismissed_insight_keys: &input.dismissed_insight_keys,
+    };
+    let message = format!(
+        "Curation input:\n```json\n{}\n```",
+        serde_json::to_string_pretty(&brief).map_err(|err| CuratorError::Agent(err.into()))?
+    );
+    // No tool reads the work dir (file tools resolve against their own roots); nitpicker still
+    // wants one.
+    let work_dir: PathBuf = checkout
+        .as_ref()
+        .map_or_else(|| PathBuf::from("/"), |checkout| checkout.root.clone());
+    let mut config = AgentBuilder::new(
+        "dreamer-curator",
+        input.model.clone(),
+        input.system_prompt.clone(),
+        RelayClient::new(Arc::clone(&link)).into_arc(),
+    )
+    .max_turns(input.max_turns.get())
+    // Each turn extends the last one's prefix; nitpicker's summaries go unmarked.
+    .cache_breakpoints(CacheBreakpoints::SystemAndLast)
+    .compact_threshold(compact_threshold(input.context_window_tokens.map(NonZeroU64::get)).get())
+    .build();
+    config.terminal_tools = vec![FINISH_TOOL.to_owned()];
+
+    let limit = Duration::from_secs(input.timeout_secs.get());
+    let outcome = tokio::time::timeout(
+        limit,
+        nitpicker_agent::agent::run_agent(config, &message, &tools, Path::new(&work_dir)),
+    )
+    .await;
+    if let Some(fatal) = link.fatal() {
+        return Err(CuratorError::Host(fatal));
+    }
+    match outcome {
+        Err(_) => Err(CuratorError::TimedOut(input.timeout_secs.get())),
+        Ok(Err(report)) => Err(CuratorError::Agent(report)),
+        Ok(Ok(_)) => result
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .take()
+            .ok_or(CuratorError::NoResult),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compaction_threshold_leaves_the_reserve_and_never_passes_the_cap() {
+        let at = |window| compact_threshold(window).get();
+        assert_eq!(at(None), MAX_COMPACT_THRESHOLD_TOKENS);
+        assert_eq!(at(Some(1_000_000)), MAX_COMPACT_THRESHOLD_TOKENS);
+        assert_eq!(at(Some(200_000)), 200_000 - COMPACT_RESERVE_TOKENS);
+        assert_eq!(at(Some(100_000)), 50_000);
+        assert_eq!(at(Some(0)), 1);
+    }
+}

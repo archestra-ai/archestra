@@ -78,6 +78,10 @@ def is_release_pr(pr, repository):
         return False
     if base["ref"] != "main" and not re.fullmatch(r"release/[0-9]+\.[0-9]+", base["ref"]):
         raise ValueError("Release PR must target main or release/X.Y")
+    # The desktop app's release PR (release-please-desktop.yml) changes no
+    # image: the platform images carry the release its lock pins.
+    if head["ref"] == "release-please--branches--main--components--archestra-desktop" and base["ref"] == "main":
+        return False
     if head["ref"] != f"release-please--branches--{base['ref']}--components--platform":
         raise ValueError("Unexpected Release Please branch")
     if head["repo"]["full_name"] != repository or base["repo"]["full_name"] != repository:

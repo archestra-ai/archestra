@@ -177,20 +177,26 @@ export const RouteId = {
   PostDreamerRecords: "postDreamerRecords",
   GetDreamerRecords: "getDreamerRecords",
   GetDreamerRecord: "getDreamerRecord",
-  PutDreamerSetup: "putDreamerSetup",
   StartDreamerRun: "startDreamerRun",
+  StopDreamerRun: "stopDreamerRun",
   GetDreamerRuns: "getDreamerRuns",
   GetDreamerRun: "getDreamerRun",
+  GetDreamerRunTrajectories: "getDreamerRunTrajectories",
+  GetDreamerTrajectory: "getDreamerTrajectory",
   GetDreamerInsights: "getDreamerInsights",
   GetDreamerInsight: "getDreamerInsight",
   GetDreamerProposals: "getDreamerProposals",
   GetDreamerProposal: "getDreamerProposal",
+  ApplyDreamerProposal: "applyDreamerProposal",
+  UndoDreamerProposal: "undoDreamerProposal",
   PutDreamerLabel: "putDreamerLabel",
   DeleteDreamerLabel: "deleteDreamerLabel",
   DeleteDreamerRecord: "deleteDreamerRecord",
   GetDreamerSettings: "getDreamerSettings",
   GetDreamerPeople: "getDreamerPeople",
   PutDreamerSettings: "putDreamerSettings",
+  GetDreamerRepoAccess: "getDreamerRepoAccess",
+  PutDreamerRepoAccess: "putDreamerRepoAccess",
 
   // Config Routes
   GetConfig: "getConfig",
@@ -267,6 +273,7 @@ export const RouteId = {
   InitiateOAuth: "initiateOAuth",
   HandleOAuthCallback: "handleOAuthCallback",
   GetOAuthClientInfo: "getOAuthClientInfo",
+  GetMcpOAuthClientMetadataDocument: "getMcpOAuthClientMetadataDocument",
   SubmitOAuthConsent: "submitOAuthConsent",
 
   // Team Routes
@@ -489,6 +496,10 @@ export const RouteId = {
     "bedrockConverseStreamWithDefaultAgent",
   BedrockConverseStreamWithAgent: "bedrockConverseStreamWithAgent",
   // AI SDK compatible routes (model ID in URL)
+  BedrockConverseWithDefaultAgentAndModel:
+    "bedrockConverseWithDefaultAgentAndModel",
+  BedrockConverseStreamWithDefaultAgentAndModel:
+    "bedrockConverseStreamWithDefaultAgentAndModel",
   BedrockConverseWithAgentAndModel: "bedrockConverseWithAgentAndModel",
   BedrockConverseStreamWithAgentAndModel:
     "bedrockConverseStreamWithAgentAndModel",
@@ -496,6 +507,11 @@ export const RouteId = {
   BedrockInvokeWithDefaultAgentAndModel:
     "bedrockInvokeWithDefaultAgentAndModel",
   BedrockInvokeWithAgentAndModel: "bedrockInvokeWithAgentAndModel",
+  BedrockEmbeddingsWithDefaultAgent: "bedrockEmbeddingsWithDefaultAgent",
+  BedrockEmbeddingsWithAgent: "bedrockEmbeddingsWithAgent",
+  BedrockCountTokensWithDefaultAgentAndModel:
+    "bedrockCountTokensWithDefaultAgentAndModel",
+  BedrockCountTokensWithAgentAndModel: "bedrockCountTokensWithAgentAndModel",
   BedrockInvokeStreamWithDefaultAgentAndModel:
     "bedrockInvokeStreamWithDefaultAgentAndModel",
   BedrockInvokeStreamWithAgentAndModel: "bedrockInvokeStreamWithAgentAndModel",
@@ -571,6 +587,12 @@ export const RouteId = {
   AzureRealtimeTurnWithAgent: "azureRealtimeTurnWithAgent",
   AzureImagesWithDefaultAgent: "azureImagesWithDefaultAgent",
   AzureImagesWithAgent: "azureImagesWithAgent",
+  AzureDecisionsWithDefaultAgent: "azureDecisionsWithDefaultAgent",
+  AzureDecisionsWithAgent: "azureDecisionsWithAgent",
+  AzureRerankWithDefaultAgent: "azureRerankWithDefaultAgent",
+  AzureRerankWithAgent: "azureRerankWithAgent",
+  AzureParseWithDefaultAgent: "azureParseWithDefaultAgent",
+  AzureParseWithAgent: "azureParseWithAgent",
   AzureImageEditsWithDefaultAgent: "azureImageEditsWithDefaultAgent",
   AzureImageEditsWithAgent: "azureImageEditsWithAgent",
   AzureCreateFile: "azureCreateFile",
@@ -666,10 +688,17 @@ export const RouteId = {
     "updateServiceAccountFederatedCredential",
   DeleteServiceAccountFederatedCredential:
     "deleteServiceAccountFederatedCredential",
+  GetMyServiceAccountDelegations: "getMyServiceAccountDelegations",
+  ApproveServiceAccountDelegation: "approveServiceAccountDelegation",
+  RevokeServiceAccountDelegation: "revokeServiceAccountDelegation",
   ExchangeWorkloadIdentityToken: "exchangeWorkloadIdentityToken",
   GetSpiffeDiscoveryDocument: "getSpiffeDiscoveryDocument",
   GetSpiffeJwks: "getSpiffeJwks",
   GetSpiffeTrustBundle: "getSpiffeTrustBundle",
+  GetWorkloadGrantIssuerDiscoveryDocument:
+    "getWorkloadGrantIssuerDiscoveryDocument",
+  GetWorkloadGrantIssuerMetadata: "getWorkloadGrantIssuerMetadata",
+  GetWorkloadGrantIssuerJwks: "getWorkloadGrantIssuerJwks",
 
   // Agent Runtime
   GetAgentRuntimePreflight: "getAgentRuntimePreflight",
@@ -743,6 +772,13 @@ export const RouteId = {
   CreateOauthClientFederatedCredential: "createOauthClientFederatedCredential",
   UpdateOauthClientFederatedCredential: "updateOauthClientFederatedCredential",
   DeleteOauthClientFederatedCredential: "deleteOauthClientFederatedCredential",
+  GetWorkloadIdentityProviders: "getWorkloadIdentityProviders",
+  GetWorkloadIdentityProvider: "getWorkloadIdentityProvider",
+  CreateWorkloadIdentityProvider: "createWorkloadIdentityProvider",
+  UpdateWorkloadIdentityProvider: "updateWorkloadIdentityProvider",
+  DeleteWorkloadIdentityProvider: "deleteWorkloadIdentityProvider",
+  GetOauthClientWorkloadAgents: "getOauthClientWorkloadAgents",
+  DeleteOauthClientWorkloadAgent: "deleteOauthClientWorkloadAgent",
   GetOauthClientLabelKeys: "oauthClientLabelKeys",
   GetOauthClientLabelValues: "oauthClientLabelValues",
   CreateOauthClient: "createOauthClient",
@@ -1240,7 +1276,6 @@ export const RouteId = {
   RotateSkillShareLink: "rotateSkillShareLink",
 
   // Connection Setup Routes
-  GetClientConnectionInstaller: "getClientConnectionInstaller",
   StartClientConnection: "startClientConnection",
   PollClientConnection: "pollClientConnection",
   GetClientConnection: "getClientConnection",
@@ -1259,12 +1294,15 @@ export const RouteId = {
   PutCodingSession: "putCodingSession",
   PutCodingSessionFile: "putCodingSessionFile",
   PutAgentSetup: "putAgentSetup",
-  StartClientConnectionRun: "startClientConnectionRun",
-  TakeClientConnectionRun: "takeClientConnectionRun",
-  GetClientConnectionRun: "getClientConnectionRun",
+  // Dreamer proposals the `archestra` program shows and applies
+  GetDreamerDeviceProposals: "getDreamerDeviceProposals",
+  GetDreamerDeviceTeamProposals: "getDreamerDeviceTeamProposals",
+  PutDreamerDevicePullRequest: "putDreamerDevicePullRequest",
+  GetDreamerDeviceWaitingProposals: "getDreamerDeviceWaitingProposals",
+  PutDreamerDeviceApply: "putDreamerDeviceApply",
+  PutDreamerDeviceUndo: "putDreamerDeviceUndo",
   // Desktop devices: computers that run the tunnel client for desktop MCP servers
   GetDesktopDevices: "getDesktopDevices",
-  DeleteDesktopDevice: "deleteDesktopDevice",
   UpdateDesktopDeviceServer: "updateDesktopDeviceServer",
   RestartDesktopDeviceServer: "restartDesktopDeviceServer",
   TestDesktopDeviceServer: "testDesktopDeviceServer",
@@ -1305,16 +1343,14 @@ export const RouteId = {
   GetMfilesVafAddOnPackage: "getMfilesVafAddOnPackage",
   GetMfilesVafAddOnDistribution: "getMfilesVafAddOnDistribution",
   GetConnectionSetupScript: "getConnectionSetupScript",
-  CreateConnectionVirtualKey: "createConnectionVirtualKey",
-  CreateConnectionPassthroughKey: "createConnectionPassthroughKey",
   GetConnectionInstructions: "getConnectionInstructions",
   ReportCursorHookEvent: "reportCursorHookEvent",
   GetConnectionRuntime: "getConnectionRuntime",
   GetConnectionHealth: "getConnectionHealth",
   RenderStartupGuard: "renderStartupGuard",
   GetConnectedClients: "getConnectedClients",
-  DisconnectConnectedClient: "disconnectConnectedClient",
-  GetDisconnectReference: "getDisconnectReference",
+  GetConnectedDevices: "getConnectedDevices",
+  RevokeConnectedDevice: "revokeConnectedDevice",
 
   // MCP App Routes
   GetApps: "getApps",

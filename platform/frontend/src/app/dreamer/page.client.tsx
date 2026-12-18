@@ -1,11 +1,12 @@
 "use client";
 
-import { ChevronDown, Loader2, Play } from "lucide-react";
+import { ChevronDown, Loader2, Play, Route, Square } from "lucide-react";
 import {
   CollectionFilters,
   FilterBar,
   FilterSelect,
 } from "@/components/filter-bar";
+import Link from "@/components/link";
 import { PageLayout } from "@/components/page-layout";
 import { QueryLoadError } from "@/components/query-load-error";
 import { Button } from "@/components/ui/button";
@@ -21,6 +22,7 @@ import {
   useDreamerPeople,
   useDreamerRuns,
   useStartDreamerRun,
+  useStopDreamerRun,
 } from "./_parts/dreamer.query";
 import {
   OWNER_ALL,
@@ -28,6 +30,7 @@ import {
   parseOwnerFilter,
   runLabel,
   runStatusLabel,
+  trajectoriesHref,
 } from "./_parts/dreamer.utils";
 import { InsightsTab } from "./_parts/insights-tab";
 import { ProposalsTab } from "./_parts/proposals-tab";
@@ -38,26 +41,37 @@ export default function DreamerPage() {
   const { searchParams, setFilters } = useDataTableQueryParams();
   const runs = useDreamerRuns();
   const startRun = useStartDreamerRun();
+  const stopRun = useStopDreamerRun();
   const people = useDreamerPeople();
   const admin = people.data?.admin ?? false;
 
   const tab = tabOf(searchParams.get("tab"));
   const owner = parseOwnerFilter(searchParams.get("owner"));
   const latestRunId = runs.data?.[0]?.id;
+  const pickedRunId = runs.data?.find(
+    (run) => run.id === searchParams.get("run"),
+  )?.id;
+  // Insights default to the newest run. Proposals default to what is up for
+  // review, which the server works out (the last finished run's, and those
+  // still unlabeled from before): no run is sent.
   const runId =
-    runs.data?.find((run) => run.id === searchParams.get("run"))?.id ??
-    latestRunId;
-  const runActive = runs.data?.some(isRunActive) ?? false;
+    tab === "proposals" ? pickedRunId : (pickedRunId ?? latestRunId);
+  const runFilterDefault = tab === "proposals" ? RUN_FOR_REVIEW : latestRunId;
+  const activeRun = runs.data?.find(isRunActive);
   const lastRun = runs.data?.[0];
   const runTab = tab === "proposals" || tab === "insights";
-  const hasActiveFilters = owner !== OWNER_ALL || runId !== latestRunId;
+  const hasActiveFilters =
+    owner !== OWNER_ALL ||
+    (tab === "proposals" ? pickedRunId !== undefined : runId !== latestRunId);
   const clearFilters = () => setFilters({ owner: null, run: null });
+  // With Up for review picked there is no run: the latest one is offered.
+  const trajectoryRunId = admin ? (runId ?? latestRunId) : undefined;
   // A person to pick is offered only to a dreamer admin; a record is never
-  // shared, so the records tab has no Shared.
+  // the team's, so the records tab has no Team.
   const ownerItems = [
     { value: OWNER_ALL, label: "All" },
     { value: "mine", label: "Mine" },
-    ...(tab === "records" ? [] : [{ value: "shared", label: "Shared" }]),
+    ...(tab === "records" ? [] : [{ value: "shared", label: "Team" }]),
     ...(admin
       ? (people.data?.people ?? [])
           .filter((person) => person.userId !== people.data?.userId)
@@ -88,7 +102,7 @@ export default function DreamerPage() {
 
   return (
     <PageLayout
-      title="Dreamer"
+      title="Nocturne"
       description="Rules, skills and setup changes found in the sessions people sent."
       tabs={TABS.map(({ id, label }) => ({
         label,
@@ -110,47 +124,76 @@ export default function DreamerPage() {
               </span>
             </span>
           )}
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                size="sm"
-                disabled={runActive || startRun.isPending || runs.isPending}
-              >
-                <Play className="size-4" />
-                <span>Run</span>
-                <ChevronDown className="size-4" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              {RUN_SESSIONS.map((sessions) => (
-                <DropdownMenuItem
-                  key={sessions}
-                  onSelect={() => startRun.mutate(sessions)}
+          {activeRun ? (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={stopRun.isPending}
+              onClick={() => stopRun.mutate(activeRun.id)}
+            >
+              <Square className="size-4" />
+              <span>Stop</span>
+            </Button>
+          ) : (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  size="sm"
+                  disabled={startRun.isPending || runs.isPending}
                 >
-                  Last {sessions} sessions per person
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
+                  <Play className="size-4" />
+                  <span>Run</span>
+                  <ChevronDown className="size-4" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                {RUN_SESSIONS.map((sessions) => (
+                  <DropdownMenuItem
+                    key={sessions}
+                    onSelect={() => startRun.mutate(sessions)}
+                  >
+                    Last {sessions} sessions per person
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
         </div>
       }
     >
       {runTab && (
         <CollectionFilters>
-          <FilterBar leading>
+          <FilterBar
+            leading
+            actions={
+              trajectoryRunId && (
+                <Button asChild size="sm" variant="ghost">
+                  <Link href={trajectoriesHref(trajectoryRunId)}>
+                    <Route className="size-4" />
+                    <span>Trajectories</span>
+                  </Link>
+                </Button>
+              )
+            }
+          >
             <FilterSelect
-              value={runId ?? ""}
-              inactiveValue={latestRunId ?? ""}
+              value={runId ?? runFilterDefault ?? ""}
+              inactiveValue={runFilterDefault ?? ""}
               onValueChange={(value) =>
-                setFilters({ run: value === latestRunId ? null : value })
+                setFilters({ run: value === runFilterDefault ? null : value })
               }
               placeholder="No runs yet"
               ariaLabel="Run"
               disabled={!runs.data?.length}
-              items={(runs.data ?? []).map((run) => ({
-                value: run.id,
-                label: runLabel(run),
-              }))}
+              items={[
+                ...(tab === "proposals" && runs.data?.length
+                  ? [{ value: RUN_FOR_REVIEW, label: "Up for review" }]
+                  : []),
+                ...(runs.data ?? []).map((run) => ({
+                  value: run.id,
+                  label: runLabel(run),
+                })),
+              ]}
               searchPlaceholder="Search runs…"
             />
             {ownerFilter}
@@ -195,6 +238,9 @@ export default function DreamerPage() {
 // === internal ===
 
 type TabId = "proposals" | "insights" | "records" | "settings";
+
+/** The proposals run filter's default: no run, what is up for review. */
+const RUN_FOR_REVIEW = "review";
 
 /** How many of each person's newest sessions a run can read. */
 const RUN_SESSIONS = [100, 300, 500];

@@ -12,6 +12,10 @@ import {
 import { canTranslateConverseRequest } from "../adapters/openai-bedrock-translator";
 import { PROXY_API_PREFIX, PROXY_BODY_LIMIT } from "../common";
 import { handleLLMProxy } from "../llm-proxy-handler";
+import {
+  bedrockEmbeddingsRoutes,
+  serveNativeEmbeddingInvoke,
+} from "./bedrock-embeddings";
 
 // Zod strips unknown keys on known Converse shapes. Detect native-only
 // behavior before that validation, without changing the native request schema.
@@ -77,6 +81,7 @@ function converseTranslation(
 
 const bedrockProxyRoutes: FastifyPluginAsyncZod = async (fastify) => {
   const BEDROCK_PREFIX = `${PROXY_API_PREFIX}/bedrock`;
+  await fastify.register(bedrockEmbeddingsRoutes);
   const CONVERSE_SUFFIX = "/converse";
   const CONVERSE_STREAM_SUFFIX = "/converse-stream";
   const INVOKE_SUFFIX = "/invoke";
@@ -240,6 +245,57 @@ const bedrockProxyRoutes: FastifyPluginAsyncZod = async (fastify) => {
   // =============================================================================
 
   /**
+   * Bedrock Converse API (AI SDK format with model in URL, default agent)
+   * POST /v1/bedrock/model/:modelId/converse
+   *
+   * The AWS SDKs and @ai-sdk/amazon-bedrock put the model ID in the URL.
+   */
+  fastify.post(
+    `${BEDROCK_PREFIX}/model/:modelId${CONVERSE_SUFFIX}`,
+    {
+      bodyLimit: PROXY_BODY_LIMIT,
+      preValidation: detectNativeConverse,
+      schema: {
+        operationId: RouteId.BedrockConverseWithDefaultAgentAndModel,
+        description:
+          "Send a message to Amazon Bedrock for the default agent (AI SDK format)",
+        tags: ["LLM Proxy"],
+        params: z.object({
+          modelId: z.string(),
+        }),
+        body: Bedrock.API.ConverseRequestWithModelInUrlSchema,
+        headers: Bedrock.API.ConverseHeadersSchema,
+        response: constructResponseSchema(Bedrock.API.ConverseResponseSchema),
+      },
+    },
+    async (request, reply) => {
+      logger.debug(
+        {
+          url: request.url,
+          modelId: request.params.modelId,
+        },
+        "[UnifiedProxy] Handling Bedrock Converse request (AI SDK format)",
+      );
+
+      // Inject modelId from URL into request body if not present
+      const bodyWithModel = {
+        ...request.body,
+        modelId:
+          request.body.modelId || decodeURIComponent(request.params.modelId),
+        _isStreaming: false,
+      };
+
+      return handleLLMProxy(
+        bodyWithModel,
+        request,
+        reply,
+        bedrockAdapterFactory,
+        { converseTranslation: converseTranslation(request) },
+      );
+    },
+  );
+
+  /**
    * Bedrock Converse API (AI SDK format with agent and model in URL)
    * POST /v1/bedrock/:agentId/model/:modelId/converse
    *
@@ -280,6 +336,57 @@ const bedrockProxyRoutes: FastifyPluginAsyncZod = async (fastify) => {
         modelId:
           request.body.modelId || decodeURIComponent(request.params.modelId),
         _isStreaming: false,
+      };
+
+      return handleLLMProxy(
+        bodyWithModel,
+        request,
+        reply,
+        bedrockAdapterFactory,
+        { converseTranslation: converseTranslation(request) },
+      );
+    },
+  );
+
+  /**
+   * Bedrock ConverseStream API (AI SDK format with model in URL, default agent)
+   * POST /v1/bedrock/model/:modelId/converse-stream
+   *
+   * The AWS SDKs and @ai-sdk/amazon-bedrock put the model ID in the URL.
+   */
+  fastify.post(
+    `${BEDROCK_PREFIX}/model/:modelId${CONVERSE_STREAM_SUFFIX}`,
+    {
+      bodyLimit: PROXY_BODY_LIMIT,
+      preValidation: detectNativeConverse,
+      schema: {
+        operationId: RouteId.BedrockConverseStreamWithDefaultAgentAndModel,
+        description:
+          "Stream a message response from Amazon Bedrock for the default agent (AI SDK format)",
+        tags: ["LLM Proxy"],
+        params: z.object({
+          modelId: z.string(),
+        }),
+        body: Bedrock.API.ConverseRequestWithModelInUrlSchema,
+        headers: Bedrock.API.ConverseHeadersSchema,
+        // Streaming responses don't have a schema
+      },
+    },
+    async (request, reply) => {
+      logger.debug(
+        {
+          url: request.url,
+          modelId: request.params.modelId,
+        },
+        "[UnifiedProxy] Handling Bedrock ConverseStream request (AI SDK format)",
+      );
+
+      // Inject modelId from URL into request body
+      const bodyWithModel = {
+        ...request.body,
+        modelId:
+          request.body.modelId || decodeURIComponent(request.params.modelId),
+        _isStreaming: true,
       };
 
       return handleLLMProxy(
@@ -362,6 +469,9 @@ const bedrockProxyRoutes: FastifyPluginAsyncZod = async (fastify) => {
     `${BEDROCK_PREFIX}/model/:modelId${INVOKE_SUFFIX}`,
     {
       bodyLimit: PROXY_BODY_LIMIT,
+      // An embedding model takes its own family's body, served before the
+      // Messages schema applies.
+      preValidation: serveNativeEmbeddingInvoke,
       schema: {
         operationId: RouteId.BedrockInvokeWithDefaultAgentAndModel,
         description:
@@ -397,6 +507,9 @@ const bedrockProxyRoutes: FastifyPluginAsyncZod = async (fastify) => {
     `${BEDROCK_PREFIX}/:agentId/model/:modelId${INVOKE_SUFFIX}`,
     {
       bodyLimit: PROXY_BODY_LIMIT,
+      // An embedding model takes its own family's body, served before the
+      // Messages schema applies.
+      preValidation: serveNativeEmbeddingInvoke,
       schema: {
         operationId: RouteId.BedrockInvokeWithAgentAndModel,
         description:

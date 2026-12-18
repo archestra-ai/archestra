@@ -20,7 +20,6 @@ import {
   type ConnectPlanBuilder,
 } from "@/services/agent-connection-setup/plans";
 import { issueArchestraCliGrantForSetups } from "@/services/archestra-cli-grant";
-import { clientConnectionRunService } from "@/services/client-connection-run";
 import { connectTicket } from "@/services/connect-tickets";
 import { marketplaceMaterializer } from "@/skills/marketplace";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
@@ -239,7 +238,6 @@ describe("archestra connect: one approval for several apps", () => {
           clientId: "claude-code",
           mode: "update",
           revokedInArchestra: false,
-          fromPage: null,
           previous: expect.objectContaining({
             setupId: receipt.id,
             source: "receipt",
@@ -253,7 +251,6 @@ describe("archestra connect: one approval for several apps", () => {
           clientId: "codex",
           mode: "update",
           revokedInArchestra: false,
-          fromPage: null,
           previous: expect.objectContaining({
             setupId: latest.id,
             source: "latest",
@@ -832,6 +829,57 @@ describe("archestra connect: one approval for several apps", () => {
       });
     });
 
+    test("the plan of Codex signs it in to the MCP gateway with the sign-in of the program: no sign-in of its own is left to the person", async () => {
+      // The builder of Codex itself: the stand-in has no steps of an app.
+      CONNECT_PLAN_BUILDERS.codex = codexBuilder;
+      await signedIn();
+      const response = await prepare({
+        clients: [{ clientId: "codex", mode: "new" }],
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      const { setups } = response.json<{
+        setups: Array<{ clientId: string; setupId: string }>;
+      }>();
+      type Plan = {
+        steps: Array<{ id: string; value?: Record<string, unknown> }>;
+        ending: { signIn: unknown };
+      };
+      const planOf = async (appVersion?: string): Promise<Plan> => {
+        const fresh = await app.inject({
+          method: "POST",
+          url: "/api/client-connections/refresh",
+          payload: {
+            token: connectToken,
+            setupId: setups[0].setupId,
+            ...(appVersion ? { appVersion } : {}),
+          },
+        });
+        expect(fresh.statusCode, fresh.body).toBe(200);
+        return fresh.json<{ plan: Plan }>().plan;
+      };
+      const server = (plan: Plan) =>
+        plan.steps.find((step) => step.id === "codex.mcp")?.value;
+
+      // A Codex that runs the program for its headers: the program's
+      // sign-in is its sign-in, and the plan ends with none.
+      const current = await planOf("0.177.1");
+      expect(server(current)?.http_headers_helper).toEqual(
+        expect.stringContaining(" token --url "),
+      );
+      expect(server(current)?.http_headers_helper).toEqual(
+        expect.stringContaining("--for mcp"),
+      );
+      expect(current.ending.signIn).toBeNull();
+
+      // A Codex from before that, or one of no known version, keeps the
+      // sign-in of its own.
+      for (const plan of [await planOf("0.151.0"), await planOf()]) {
+        expect(server(plan)).toBeDefined();
+        expect(server(plan)?.http_headers_helper).toBeUndefined();
+        expect(plan.ending.signIn).not.toBeNull();
+      }
+    });
+
     test("a part the program asks for comes from the page's defaults when the earlier setup lacks it", async () => {
       await signedIn();
       const first = await prepare({
@@ -871,72 +919,6 @@ describe("archestra connect: one approval for several apps", () => {
       expect(after?.provider).toBe("openai");
       // The rest follows the earlier setup.
       expect(after?.mcpGatewayId).toBe(before?.mcpGatewayId);
-    });
-
-    test("the Connect page's run makes the setup of its app from the page's choices, and follows it with no approval", async ({
-      makeAgent,
-    }) => {
-      await signedIn();
-      const gateway = await makeAgent({
-        organizationId,
-        agentType: "mcp_gateway",
-      });
-      const run = await clientConnectionRunService.start({
-        clientId: "claude-code",
-        platform: "linux",
-        gateway: gateway.id,
-        exclude: ["proxy", "skills"],
-        userId: user.id,
-        organizationId,
-      });
-      await clientConnectionRunService.take(run.id);
-      const response = await prepare({
-        clients: [{ clientId: "claude-code", mode: "new" }],
-        run: run.id,
-      });
-      expect(response.statusCode, response.body).toBe(200);
-      const [prepared] = response.json<{
-        setups: Array<{ setupId: string }>;
-      }>().setups;
-      const row = await ConnectionSetupModel.findById(prepared.setupId);
-      expect(row).toMatchObject({
-        mcpGatewayId: gateway.id,
-        provider: null,
-        includeSkills: false,
-      });
-
-      const fresh = await refresh(prepared.setupId, run.id);
-      expect(fresh.statusCode, fresh.body).toBe(200);
-      expect(
-        await clientConnectionRunService.get({ id: run.id, userId: user.id }),
-      ).toMatchObject({ state: "working", reconnect: true });
-    });
-
-    test("another account's run gives its choices to no one: the defaults make the setup", async ({
-      makeUser,
-      makeMember,
-    }) => {
-      await signedIn();
-      const other = await makeUser();
-      await makeMember(other.id, organizationId);
-      const run = await clientConnectionRunService.start({
-        clientId: "claude-code",
-        platform: "linux",
-        exclude: ["tools"],
-        userId: other.id,
-        organizationId,
-      });
-      await clientConnectionRunService.take(run.id);
-      const response = await prepare({
-        clients: [{ clientId: "claude-code", mode: "new" }],
-        run: run.id,
-      });
-      expect(response.statusCode, response.body).toBe(200);
-      const [prepared] = response.json<{
-        setups: Array<{ setupId: string }>;
-      }>().setups;
-      const row = await ConnectionSetupModel.findById(prepared.setupId);
-      expect(row?.mcpGatewayId).not.toBeNull();
     });
 
     test("refuses a token that is not a sign-in's", async () => {

@@ -1,10 +1,10 @@
-//! Entries, the tasks and problems of all records, and insights, the entries that repeat.
-
-use std::collections::{BTreeMap, BTreeSet};
+//! Entries: the tasks and problems of all records.
 
 use serde::{Deserialize, Serialize};
 
 use crate::grouper::NEEDED_CHARS;
+use crate::repo::CanonicalRepo;
+use crate::sink::ContentHash;
 use crate::text::{flat, head};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -24,6 +24,9 @@ pub struct Entry {
     pub day: String,
     /// The git remote of the session's folder, or "".
     pub repo: String,
+    /// `repo` as `host/owner/repo`, when it names one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub canonical_repo: Option<CanonicalRepo>,
     /// The repo's name, or "no repo".
     pub project: String,
     pub person: String,
@@ -34,6 +37,13 @@ pub struct Entry {
     /// The steps of a task, or what a problem needs.
     pub needed: String,
     pub skill: String,
+    /// The hash of the record entry's normalized text: a re-mined entry with other text is
+    /// another piece of evidence. Left out by entries made before it existed.
+    #[serde(default)]
+    pub content_hash: ContentHash,
+    /// The positions in the session of the prompts it comes from; none when unknown.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub prompts: Vec<u32>,
 }
 
 /// Where a record comes from: what its entries carry besides their text.
@@ -44,38 +54,10 @@ pub struct EntryOrigin {
     pub day: String,
     /// The git remote of the session's folder, or "".
     pub repo: String,
+    /// `repo` as `host/owner/repo`; the entries derive it from `repo` when it is left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub canonical_repo: Option<CanonicalRepo>,
     pub person: String,
-}
-
-/// Entries from different sessions that show the same thing.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Insight {
-    /// `I001`, `I002`, …; kept from run to run.
-    pub id: String,
-    pub what: String,
-    /// The ids of its entries.
-    pub entries: Vec<String>,
-    /// Counted again by every step that reads insights.
-    #[serde(default)]
-    pub count: InsightCount,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct InsightCount {
-    pub sessions: usize,
-    /// The sessions with a record, in all.
-    pub of_sessions: usize,
-    pub days: usize,
-    /// How many of the entries each person has, the most first.
-    pub people: Vec<Share>,
-    /// How many of the entries each repo has, the most first.
-    pub repos: Vec<Share>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Share {
-    pub name: String,
-    pub entries: usize,
 }
 
 /// The name of a repo from its remote: `git@host:org/demo.git` is `demo`.
@@ -90,32 +72,6 @@ pub fn project(repo: &str) -> String {
         Some(stem) => stem.to_owned(),
         None if name.is_empty() => "no repo".to_owned(),
         None => name.to_owned(),
-    }
-}
-
-/// The counts of an insight over the entries of `ids` that `by` holds.
-pub(crate) fn count(ids: &[String], by: &BTreeMap<String, Entry>, total: usize) -> InsightCount {
-    let es: Vec<&Entry> = ids.iter().filter_map(|i| by.get(i)).collect();
-    let most = |key: fn(&Entry) -> &str| {
-        let mut shares: Vec<Share> = Vec::new();
-        for e in &es {
-            match shares.iter_mut().find(|s| s.name == key(e)) {
-                Some(s) => s.entries += 1,
-                None => shares.push(Share {
-                    name: key(e).to_owned(),
-                    entries: 1,
-                }),
-            }
-        }
-        shares.sort_by_key(|s| std::cmp::Reverse(s.entries));
-        shares
-    };
-    InsightCount {
-        sessions: es.iter().map(|e| &e.session).collect::<BTreeSet<_>>().len(),
-        of_sessions: total,
-        days: es.iter().map(|e| &e.day).collect::<BTreeSet<_>>().len(),
-        people: most(|e| &e.person),
-        repos: most(|e| &e.project),
     }
 }
 
@@ -141,33 +97,6 @@ pub(crate) fn words(e: &Entry) -> String {
         EntryKind::Problem => &e.quote,
     };
     format!("{} {more}", e.text)
-}
-
-/// An entry as the Curator's prompts show it; `full` keeps the quote and the steps whole.
-pub(crate) fn case_line(e: &Entry, full: bool) -> String {
-    let cut = |s: &str, n: usize| {
-        let s = flat(s);
-        if full { s } else { head(&s, n).to_owned() }
-    };
-    let (kind, more) = match e.kind {
-        EntryKind::Task => ("task", "steps"),
-        EntryKind::Problem => ("problem", "needed"),
-    };
-    let mut s = format!(
-        "- {} | {} | {} | {} | {kind}",
-        e.id, e.day, e.project, e.person
-    );
-    if !e.skill.is_empty() {
-        s += &format!(" (skill {})", e.skill);
-    }
-    s += &format!(": {}", flat(&e.text));
-    if !e.quote.is_empty() {
-        s += &format!(" | the person: \"{}\"", cut(&e.quote, 300));
-    }
-    if !e.needed.is_empty() {
-        s += &format!(" | {more}: {}", cut(&e.needed, NEEDED_CHARS));
-    }
-    s
 }
 
 #[cfg(test)]

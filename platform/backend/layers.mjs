@@ -151,6 +151,8 @@ const layerTable = [
       "src/agents/incoming-email/constants.ts",
       // The run link the app MCP backing resync (models-upper) reads.
       "src/services/apps/app-run-link.ts",
+      // The canonical repo identity the dreamer evidence model matches on.
+      "src/services/dreamer-canonical-repo.ts",
     ],
   },
   {
@@ -302,6 +304,7 @@ const layerTable = [
       "src/task-queue/task-queue.ts",
       "src/task-queue/periodic-tasks.ts",
       "src/task-queue/task-interrupted-error.ts",
+      "src/task-queue/task-reschedule.ts",
       // Active-use tracking belongs with the MCP runtime that owns hibernation.
       "src/services/mcp-active-use.ee.ts",
     ],
@@ -430,6 +433,11 @@ const layerTable = [
       "src/routes/proxy/adapters/anthropic.ts",
       "src/routes/proxy/adapters/archestra.ts",
       "src/routes/proxy/adapters/audio.ts",
+      "src/routes/proxy/adapters/azure-decisions.ts",
+      "src/routes/proxy/adapters/azure-parse.ts",
+      "src/routes/proxy/adapters/azure-rerank.ts",
+      "src/routes/proxy/adapters/bedrock-embeddings.ts",
+      "src/routes/proxy/adapters/azure-foundry-client.ts",
       "src/routes/proxy/adapters/azure-image-edits.ts",
       "src/routes/proxy/adapters/azure-images.ts",
       "src/routes/proxy/adapters/azure-realtime.ts",
@@ -884,6 +892,7 @@ const layerTable = [
           "src/routes/proxy/model-router-resolver.ts",
           "src/routes/proxy/passthrough-log.ts",
           "src/routes/proxy/provider-file-handler.ts",
+          "src/routes/proxy/realtime/gemini-live-proxy.ts",
           "src/routes/proxy/realtime/openai-realtime-proxy.ts",
           "src/routes/proxy/routes/audio.ts",
           "src/routes/proxy/routes/model-router.ts",
@@ -1119,7 +1128,7 @@ export default {
         // Helper modules that scripts or the test setup import, not entry points.
         pathNot: [
           TESTS,
-          "^src/standalone-scripts/(hydration-schema|rebuild-interaction-user-activity-command|build-ext-apps-inline)\\.ts$",
+          "^src/standalone-scripts/(hydration-schema|rebuild-interaction-user-activity-command|build-ext-apps-inline|catalog-check-support)\\.ts$",
         ],
       },
       to: { path: "^src/server/composition\\.ts$" },

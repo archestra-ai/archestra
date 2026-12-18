@@ -24,6 +24,7 @@ Pick the method the server's own docs name. You set it when you [add the server]
 | **IdP token exchange** | Nobody. Archestra uses the person's company identity. | You want per-person accounts without installs. See [IdP Token Exchange](/docs/mcp/authentication/idp-token-exchange). |
 | **IdP signed JWT** | Nobody. Archestra sends the person's company JWT. | The server checks your identity provider's tokens itself |
 | **AWS IAM (SigV4)** | Nobody. Each agent assumes an IAM role. | The server sits behind AWS, such as a Bedrock AgentCore Gateway. See [AWS IAM](/docs/mcp/authentication/aws-iam). |
+| **Workload Authorization Grant** | Nobody. Each agent presents a grant Archestra signs for it. | The server's authorization server trusts agent platforms. See [Workload Authorization Grant](/docs/mcp/authentication/workload-authorization-grant). |
 
 OAuth tokens refresh by themselves when the provider allows it. A **stdio** server gets its credentials once, at start, so per-call methods need **streamable-http**.
 

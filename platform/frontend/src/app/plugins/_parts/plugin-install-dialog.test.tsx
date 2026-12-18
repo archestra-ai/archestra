@@ -47,7 +47,7 @@ beforeEach(() => {
 });
 
 describe("PluginInstallDialog", () => {
-  it("sends Claude Desktop plugins to Connect instead of minting a plugin-only setup", async () => {
+  it("mints no plugin-only setup for Claude Desktop, which gets plugins with its whole setup", async () => {
     render(
       <PluginInstallDialog
         plugins={[
@@ -64,8 +64,8 @@ describe("PluginInstallDialog", () => {
     );
 
     expect(
-      await screen.findByRole("link", { name: "Open Connect" }),
-    ).toHaveAttribute("href", "/connection?clientId=claude-desktop");
+      await screen.findByText(/That setup is not available yet\./),
+    ).toBeVisible();
     expect(createSetup).not.toHaveBeenCalled();
   });
 

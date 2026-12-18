@@ -165,7 +165,7 @@ class DesktopTunnelService {
       // The device row changes only when there is something new to store: a
       // device is offline after 35 s, so a poll each few seconds need not
       // write its time each time. A program that just updated itself is
-      // something new: the Devices page must show it at once.
+      // something new: the list of devices must show it at once.
       isPollWorthRecording(device) || isProgramChanged(device, program)
         ? DesktopDeviceModel.recordPoll(device.id, program)
         : undefined,

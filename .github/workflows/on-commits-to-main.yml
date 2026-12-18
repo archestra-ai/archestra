@@ -16,20 +16,23 @@ permissions: {}
 
 # Concurrency is handled per-job (below) rather than per-workflow so that a new
 # commit doesn't have to wait for the previous run to finish end-to-end:
-#   - builds for superseded commits are cancelled (safe: images are pushed
-#     per-sha and the newer commit contains the older one's changes)
+#   - a running build is never cancelled; while it runs, only the newest
+#     waiting commit is kept (older waiting builds are dropped, which is safe:
+#     images are pushed per-sha and the newer commit contains their changes)
 #   - deploys run in archestra-ai/infra (deploy-to-staging-and-demo below),
 #     which queues them per environment and never cancels one mid-flight
 
 jobs:
   deploy-dev-platform-images:
     name: Build Platform Staging and MCP Server Base Images
-    # A newer commit's build supersedes an in-flight one, so cancel it and let
-    # the build for the newest commit start immediately (it can also run while
-    # the previous commit's deploy is still in progress)
+    # Let a running build finish. Cancelling it for every newer commit meant
+    # that while merges kept landing, no build finished and staging got no
+    # deploy at all. GitHub keeps only the newest waiting build, so a burst
+    # costs at most the running build plus one more. A build can still run
+    # while the previous commit's deploy is in progress.
     concurrency:
       group: on-commits-to-main-build-${{ github.ref }}
-      cancel-in-progress: true
+      cancel-in-progress: false
     uses: $/.github/workflows/deploy-dev-platform-images.yml
     permissions:
       contents: read # Required to invoke the reusable image publishing workflow.
@@ -68,7 +71,7 @@ jobs:
     steps:
       - name: Generate infra dispatch token
         id: generate-token
-        uses: archestra-ai/.github/actions/github-app-token@v1.48.0
+        uses: archestra-ai/.github/actions/github-app-token@v1.50.0
         with:
           app-id: ${{ secrets.ARCHESTRA_PLATFORM_DEPLOY_GITHUB_APP_ID }}
           private-key: ${{ secrets.ARCHESTRA_PLATFORM_DEPLOY_GITHUB_APP_PRIVATE_KEY }}
@@ -166,6 +169,8 @@ jobs:
             rustup show
             pnpm exec turbo build --filter="@backend^..."
           }
+          # The Dreamer's curator agent: a plain binary the backend spawns, not a package.
+          (cd archestra-rs && cargo build --release --locked -p dreamer-curator-agent)
 
       # Walk the solution even when Turbo has cached a successful dependency
       # check: the portable artifact also needs shared/linter declarations.

@@ -14,13 +14,12 @@ import {
   type SQLWrapper,
   sql,
 } from "drizzle-orm";
-import db, { schema, type Transaction } from "@/database";
+import db, { schema } from "@/database";
 import { connectClientForOAuthClient } from "@/services/connected-client-oauth";
 import {
   type AdoptionUse,
   type ConnectedClientId,
   type ConnectedClientRecord,
-  type ConnectionSetupClientId,
   type ConnectionSetupResult,
   readConnectionSetupResult,
 } from "@/types";
@@ -200,39 +199,6 @@ class ConnectedClientModel {
             : GENERIC_AGENT,
       lastSeenAt: toUtcDate(row.last_seen_at),
     }));
-  }
-
-  /**
-   * Mark the user's redeemed setups for one client as disconnected, so the
-   * client drops out of both lists. Returns the stamped setups' skill share
-   * link ids (for revocation) and how many setups changed.
-   */
-  static async revokeForUser(params: {
-    organizationId: string;
-    userId: string;
-    clientId: ConnectionSetupClientId;
-    revokedByUserId: string;
-    tx: Transaction;
-  }): Promise<{ count: number; skillShareLinkIds: string[] }> {
-    const rows = await params.tx
-      .update(setups)
-      .set({ revokedAt: new Date(), revokedByUserId: params.revokedByUserId })
-      .where(
-        and(
-          eq(setups.organizationId, params.organizationId),
-          eq(setups.userId, params.userId),
-          eq(setups.clientId, params.clientId),
-          isNotNull(setups.consumedAt),
-          isNull(setups.revokedAt),
-        ),
-      )
-      .returning({ skillShareLinkId: setups.skillShareLinkId });
-    return {
-      count: rows.length,
-      skillShareLinkIds: rows.flatMap((r) =>
-        r.skillShareLinkId ? [r.skillShareLinkId] : [],
-      ),
-    };
   }
 }
 

@@ -12,7 +12,7 @@ import {
 import type { HookEndpointContext } from "@better-auth/core";
 import { APIError } from "better-auth";
 import { hashPassword, makeSignature } from "better-auth/crypto";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { HttpResponse, http } from "msw";
 import { vi } from "vitest";
 import { cacheManager } from "@/cache-manager";
@@ -35,6 +35,8 @@ import {
   UserModel,
 } from "@/models";
 import AuditLogModel from "@/models/audit-log";
+import { dreamerEvidence } from "@/models/dreamer-evidence";
+import DreamerRunModel from "@/models/dreamer-run";
 import InvitationModel from "@/models/invitation";
 import McpServerModel from "@/models/mcp-server";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
@@ -1617,21 +1619,6 @@ describe("trustedOrigins", () => {
 
 describe("handleAfterHook", () => {
   describe("remove user sessions", () => {
-    test("should delete all sessions when user is removed", async ({
-      makeUser,
-    }) => {
-      const user = await makeUser();
-
-      const ctx = createMockContext({
-        path: "/admin/remove-user",
-        method: "POST",
-        body: { userId: user.id },
-      });
-
-      // Should not throw
-      await expect(handleAfterHook(ctx)).resolves.toBeUndefined();
-    });
-
     test("should handle missing userId gracefully", async () => {
       const ctx = createMockContext({
         path: "/admin/remove-user",
@@ -5757,5 +5744,165 @@ describe("SSO account linking onto existing password users", () => {
       .from(schema.usersTable)
       .where(eq(schema.usersTable.id, user.id));
     expect(userRow.emailVerified).toBe(false);
+  });
+});
+
+describe("dreamer evidence of a deleted account", () => {
+  /** Alice's and Bob's pieces, and a proposal citing both. */
+  async function citedByBoth(fixtures: {
+    makeOrganization: () => Promise<{ id: string }>;
+    makeUser: () => Promise<{ id: string }>;
+    makeMember: (
+      userId: string,
+      organizationId: string,
+      options?: { role?: string },
+    ) => Promise<unknown>;
+  }) {
+    const organizationId = (await fixtures.makeOrganization()).id;
+    const alice = await fixtures.makeUser();
+    const bob = await fixtures.makeUser();
+    for (const { id } of [alice, bob]) {
+      await fixtures.makeMember(id, organizationId, { role: "member" });
+      await dreamerEvidence.publish({
+        piece: { organizationId, userId: id, pieceKey: "s1" },
+        record: {
+          repo: "git@github.com:acme/app.git",
+          project: "app",
+          day: "2026-12-01",
+          title: "t",
+          promptsReviewed: 3,
+          minerVersion: "test",
+          tasks: [{ id: "t0", did: "deployed", skill: null, steps: "" }],
+          problems: [],
+        },
+      });
+    }
+    const cite = (userId: string) => ({
+      pieceKey: "s1",
+      userId,
+      canonicalRepo: "github.com/acme/app",
+      day: "2026-12-01",
+      contentHash: null,
+    });
+    const run = await DreamerRunModel.create({
+      organizationId,
+      startedByUserId: null,
+      pipelineVersion: "test",
+    });
+    const [proposal] = await db
+      .insert(schema.dreamerProposalsTable)
+      .values({
+        organizationId,
+        runId: run.id,
+        changeKind: "rule",
+        scope: "team",
+        target: "CLAUDE.md",
+        body: {},
+        sessionsN: 2,
+        sessionsM: 2,
+        citations: [cite(alice.id), cite(bob.id)],
+      })
+      .returning({ id: schema.dreamerProposalsTable.id });
+    const citations = async () =>
+      (
+        await db
+          .select({ citations: schema.dreamerProposalsTable.citations })
+          .from(schema.dreamerProposalsTable)
+          .where(eq(schema.dreamerProposalsTable.id, proposal.id))
+      )[0]?.citations;
+    return { alice, bob, cite, citations };
+  }
+
+  test("a person who deletes their account leaves every proposal citing them", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeSession,
+  }) => {
+    const { alice, bob, cite, citations } = await citedByBoth({
+      makeOrganization,
+      makeUser,
+      makeMember,
+    });
+
+    const deleted = await requestAuth({
+      path: "/delete-user",
+      session: await makeSession(alice.id),
+      body: {},
+    });
+
+    expect(deleted.status, await deleted.clone().text()).toBe(200);
+    expect(await citations()).toEqual([cite(bob.id)]);
+  });
+
+  test("a deletion through better-auth's own adapter, as an admin's, takes their evidence with the row", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+  }) => {
+    const { alice, bob, cite, citations } = await citedByBoth({
+      makeOrganization,
+      makeUser,
+      makeMember,
+    });
+
+    const { internalAdapter } = await auth.$context;
+    await internalAdapter.deleteUser(alice.id);
+
+    expect(await citations()).toEqual([cite(bob.id)]);
+    expect(
+      await db
+        .select({ id: schema.usersTable.id })
+        .from(schema.usersTable)
+        .where(eq(schema.usersTable.id, alice.id)),
+    ).toEqual([]);
+  });
+
+  test("when their evidence cannot be taken back, the account stays whole", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeSession,
+  }) => {
+    const { alice, cite, bob, citations } = await citedByBoth({
+      makeOrganization,
+      makeUser,
+      makeMember,
+    });
+    await db.execute(sql`
+      create function dreamer_test_refuse() returns trigger language plpgsql as $$
+      begin raise exception 'refused'; end; $$`);
+    await db.execute(sql`
+      create trigger dreamer_test_refuse before update on dreamer_proposals
+      for each row execute function dreamer_test_refuse()`);
+    const session = await makeSession(alice.id);
+    try {
+      const deleted = await requestAuth({
+        path: "/delete-user",
+        session,
+        body: {},
+      });
+
+      expect(deleted.status).not.toBe(200);
+    } finally {
+      await db.execute(
+        sql`drop trigger dreamer_test_refuse on dreamer_proposals`,
+      );
+      await db.execute(sql`drop function dreamer_test_refuse()`);
+    }
+    expect(
+      await db
+        .select({ id: schema.usersTable.id })
+        .from(schema.usersTable)
+        .where(eq(schema.usersTable.id, alice.id)),
+    ).toEqual([{ id: alice.id }]);
+    // Stopped before better-auth deleted anything: the session is there too.
+    expect(
+      await db
+        .select({ id: schema.sessionsTable.id })
+        .from(schema.sessionsTable)
+        .where(eq(schema.sessionsTable.userId, alice.id)),
+    ).toHaveLength(1);
+    expect(await citations()).toEqual([cite(alice.id), cite(bob.id)]);
   });
 });

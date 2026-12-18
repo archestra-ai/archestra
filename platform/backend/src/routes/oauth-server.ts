@@ -2,12 +2,14 @@ import {
   OAUTH_ENDPOINTS,
   OAUTH_GRANT_TYPE,
   OAUTH_SCOPES,
+  WORKLOAD_AUTHORIZATION_GRANT,
 } from "@archestra/shared";
 import { eq } from "drizzle-orm";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import config from "@/config";
 import db, { schema as dbSchema } from "@/database";
+import { enterpriseTier } from "@/enterprise-tier";
 import { AgentModel } from "@/models";
 import { APP_CONNECTOR_PATH_PREFIX } from "@/services/apps/app-connector-resource";
 import { getPublicRequestOrigin } from "./request-origin";
@@ -99,6 +101,10 @@ const oauthServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
             jwks_uri: z.string(),
             response_types_supported: z.array(z.string()),
             grant_types_supported: z.array(z.string()),
+            // Omitted when no JWT authorization grant profile is accepted.
+            authorization_grant_profiles_supported: z
+              .array(z.string())
+              .optional(),
             token_endpoint_auth_methods_supported: z.array(z.string()),
             code_challenge_methods_supported: z.array(z.string()),
             scopes_supported: z.array(z.string()),
@@ -154,6 +160,19 @@ const oauthServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
           "client_credentials",
           OAUTH_GRANT_TYPE.JwtBearer,
         ],
+        // SPDX-SnippetBegin
+        // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+        // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+        // Workload Authorization Grants are exchanged only on the enterprise
+        // tier, so the profile is advertised only there.
+        ...(enterpriseTier.isCoreActive()
+          ? {
+              authorization_grant_profiles_supported: [
+                WORKLOAD_AUTHORIZATION_GRANT.GrantProfile,
+              ],
+            }
+          : {}),
+        // SPDX-SnippetEnd
         token_endpoint_auth_methods_supported: [
           "client_secret_basic",
           "client_secret_post",

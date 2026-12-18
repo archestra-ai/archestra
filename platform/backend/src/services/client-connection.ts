@@ -1,5 +1,4 @@
 import { randomBytes } from "node:crypto";
-import { takesPlugins } from "@archestra/shared/connect-defaults";
 import {
   type ConnectSetupPart,
   INSTALLER_CLIENT_LABELS,
@@ -9,7 +8,6 @@ import { withDbTransaction } from "@/database";
 import logger from "@/logging";
 import ConnectionSetupModel from "@/models/connection-setup";
 import OrganizationModel from "@/models/organization";
-import PluginModel from "@/models/plugin";
 import UserModel from "@/models/user";
 import { CONNECT_PLAN_BUILDERS } from "@/services/agent-connection-setup/plans";
 import {
@@ -17,7 +15,6 @@ import {
   issueArchestraCliGrantForSetups,
 } from "@/services/archestra-cli-grant";
 import { reviewConnectClients } from "@/services/client-connection-previous";
-import { clientConnectionRunService } from "@/services/client-connection-run";
 import {
   connectTicket,
   sha256Hex,
@@ -25,17 +22,13 @@ import {
   ticketRecord,
 } from "@/services/connect-tickets";
 import { createConnectionSetup } from "@/services/connection-setup-create";
-import {
-  defaultConnectionSetupBody,
-  type ConnectPageChoices as SetupChoices,
-} from "@/services/connection-setup-defaults";
+import { defaultConnectionSetupBody } from "@/services/connection-setup-defaults";
 import { ApiError } from "@/types";
 import type {
   BatchClientConnectionStart,
   BoundConnectClient,
   ClientConnectionReview,
   ConnectClientMode,
-  ConnectPageChoices,
 } from "@/types/client-connection";
 import type {
   ConnectionSetup,
@@ -258,15 +251,13 @@ class ClientConnectionService {
    * The setups of a signed-in program's apps, built on the server and kept
    * for its CLI grant as redeemed on `deviceName`: the program connects them
    * with no approval, through the fresh plan of each
-   * (`POST /api/client-connections/refresh`). `run`: the Connect page's
-   * click the program took; its choices make the setup of its app.
+   * (`POST /api/client-connections/refresh`).
    */
   async prepareForGrant(params: {
     grant: { grantId: string; userId: string };
     clients: BatchClientConnectionStart["clients"];
     platform: ConnectionSetupPlatform;
     deviceName: string | null;
-    run: string | null;
     /** The origin the program reached this deployment on. */
     origin: string;
   }): Promise<{
@@ -283,21 +274,6 @@ class ClientConnectionService {
         "Your sign-in is not valid. Run archestra login again.",
       );
     }
-    const run = params.run
-      ? await clientConnectionRunService.choicesOf({
-          run: params.run,
-          userId: user.id,
-          organizationId,
-          platform: params.platform,
-        })
-      : null;
-    const choices =
-      run && params.clients.some((client) => client.clientId === run.clientId)
-        ? {
-            clientId: run.clientId,
-            choices: await pageChoices({ run, organizationId }),
-          }
-        : null;
     const { built, refused } = await buildSetups({
       clients: params.clients,
       platform: params.platform,
@@ -305,7 +281,6 @@ class ClientConnectionService {
       user: { id: user.id, email: user.email },
       organizationId,
       pageOrigin: params.origin,
-      choices,
     });
     const setups: Array<{
       clientId: ConnectionSetupClientId;
@@ -325,7 +300,6 @@ class ClientConnectionService {
         platform: params.platform,
         prepared: setups.map((setup) => setup.clientId),
         refused: refused.map((entry) => entry.clientId),
-        fromRun: choices !== null,
       },
       "connect: the server prepared the setups of a signed-in archestra",
     );
@@ -364,16 +338,6 @@ class ClientConnectionService {
     const id = randomBytes(24).toString("hex");
     const deviceCode = randomBytes(32).toString("base64url");
     const expiresAt = Date.now() + TTL;
-    // The Connect page follows this approval when the program names its run.
-    const linked = params.run
-      ? await clientConnectionRunService.linkApproval({
-          run: params.run,
-          requestId: id,
-          clientIds: params.clients.map((client) => client.clientId),
-          platform: params.platform,
-          expiresAt,
-        })
-      : null;
     const tokens = Object.fromEntries(
       params.clients.map((client) => [
         client.clientId,
@@ -389,10 +353,6 @@ class ClientConnectionService {
       expiresAt,
       pollHash: sha256Hex(deviceCode),
       tokens,
-      ...(linked ? { runHash: linked.runHash } : {}),
-      ...(linked?.choices
-        ? { fromPage: { clientId: linked.clientId, choices: linked.choices } }
-        : {}),
       ...(params.signIn ? { signIn: true } : {}),
     };
     await cacheManager.set(pendingKey(id), pending, TTL);
@@ -417,7 +377,6 @@ class ClientConnectionService {
       expiresAt: new Date(expiresAt).toISOString(),
       interval: POLL_INTERVAL_SECONDS,
       verificationPath: `/connection?platform=${params.platform}&connectRequest=${id}`,
-      fromPage: Boolean(linked?.choices),
     };
   }
 
@@ -457,7 +416,6 @@ class ClientConnectionService {
         await restorePending(pending);
         throw unavailable(error);
       }
-      await followRun(pending, params.userId, null);
       return answer("denied");
     }
 
@@ -509,7 +467,6 @@ class ClientConnectionService {
     } catch {
       // The bound tickets are durable; polling recovers them from the setups.
     }
-    await followRun(pending, params.userId, setups);
     return answer("approved", clientIds);
   }
 
@@ -538,8 +495,6 @@ class ClientConnectionService {
             clientId: pending.clientId,
             mode: "new",
             previous: null,
-            // The page's choices are the request's own, above.
-            fromPage: null,
             revokedInArchestra: false,
           },
         ],
@@ -560,9 +515,6 @@ class ClientConnectionService {
           ...viewer(),
         })
       ).map((client) => {
-        if (pending.fromPage?.clientId === client.clientId) {
-          return { ...client, fromPage: pending.fromPage.choices };
-        }
         const exclude = pending.clients.find(
           (asked) => asked.clientId === client.clientId,
         )?.exclude;
@@ -623,13 +575,6 @@ interface BatchPending {
   tokens: Partial<
     Record<ConnectionSetupClientId, { tokenHash: string; tokenStart: string }>
   >;
-  /** The connect run the program named, when the Connect page follows it. */
-  runHash?: string;
-  /** The Connect page's choices for the app of that run. */
-  fromPage?: {
-    clientId: ConnectionSetupClientId;
-    choices: ConnectPageChoices;
-  };
   /** The approval signs the program in: the server builds the setups. */
   signIn?: boolean;
 }
@@ -803,20 +748,6 @@ async function pollBatch(
   return { status: "approved", clients: bound };
 }
 
-/** Tells the request's connect run, if any, how the approval went. */
-async function followRun(
-  pending: BatchPending,
-  userId: string,
-  bound: Array<{ clientId: ConnectionSetupClientId; setupId: string }> | null,
-): Promise<void> {
-  if (!pending.runHash) return;
-  await clientConnectionRunService.recordDecision({
-    runHash: pending.runHash,
-    userId,
-    bound,
-  });
-}
-
 /** The short code the user compares between the terminal and the browser. */
 function userCode(id: string): string {
   return `${id.slice(0, 4)}-${id.slice(4, 8)}`.toUpperCase();
@@ -845,15 +776,13 @@ async function buildSignInSetups(params: {
     user: params.user,
     organizationId: params.organizationId,
     pageOrigin: params.pageOrigin,
-    choices: null,
   });
   return built;
 }
 
 /**
  * Builds the setup of each app on the server, for the signed-in person: from
- * the Connect page's `choices` for the app they name, else from the app's
- * earlier setup on that computer, else from the page's defaults. An app
+ * the app's earlier setup on that computer, else from the page's defaults. An app
  * connected as it is now is not set up again. `refused`: the apps with
  * nothing offered, or whose setup the checks refused, and why.
  */
@@ -864,10 +793,6 @@ async function buildSetups(params: {
   user: { id: string; email: string };
   organizationId: string;
   pageOrigin: string | null;
-  choices: {
-    clientId: ConnectionSetupClientId;
-    choices: SetupChoices;
-  } | null;
 }): Promise<{
   built: Array<{ clientId: ConnectionSetupClientId; setupId: string }>;
   refused: Array<{ clientId: ConnectionSetupClientId; reason: string }>;
@@ -886,10 +811,6 @@ async function buildSetups(params: {
   const refused: Array<{ clientId: ConnectionSetupClientId; reason: string }> =
     [];
   for (const client of reviewed) {
-    const picked =
-      params.choices?.clientId === client.clientId
-        ? params.choices.choices
-        : null;
     // The parts the program asked for this app (`archestra parts`).
     const programExclude =
       params.clients.find((asked) => asked.clientId === client.clientId)
@@ -897,7 +818,6 @@ async function buildSetups(params: {
     // As the page: an app connected as it is now is not set up again,
     // unless the program asks for other parts.
     if (
-      !picked &&
       !programExclude &&
       client.mode === "current" &&
       !client.revokedInArchestra
@@ -908,7 +828,6 @@ async function buildSetups(params: {
       clientId: client.clientId,
       platform: params.platform,
       previous: client.previous,
-      choices: picked,
       programExclude,
       organization,
       userId: user.id,
@@ -942,35 +861,3 @@ const NOTHING_OFFERED =
   "This app has nothing to set up. Ask your admin to turn on the MCP gateway, the LLM Proxy or skills for connections.";
 
 const NOT_KEPT = "The setup could not be kept for this sign-in. Try again.";
-
-/** The run's choices, with its gateway and plugins as ids. */
-async function pageChoices(params: {
-  run: {
-    clientId: ConnectionSetupClientId;
-    gateway?: string;
-    plugins?: string[];
-    exclude?: ConnectSetupPart[];
-  };
-  organizationId: string;
-}): Promise<SetupChoices> {
-  const { run } = params;
-  return {
-    // The page sends the gateway's id; a slug falls back to the default.
-    gatewayId: run.gateway && isUuid(run.gateway) ? run.gateway : null,
-    exclude: run.exclude ?? [],
-    pluginIds:
-      run.plugins && takesPlugins(run.clientId)
-        ? await PluginModel.findIdsBySlugs({
-            organizationId: params.organizationId,
-            clientType: run.clientId,
-            slugs: run.plugins,
-          })
-        : null,
-  };
-}
-
-function isUuid(value: string): boolean {
-  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
-    value,
-  );
-}

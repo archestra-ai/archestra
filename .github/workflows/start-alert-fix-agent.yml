@@ -7,7 +7,10 @@ run-name: Start the CI Fixer agent for ${{ inputs.kind }} (run ${{ inputs.source
 # returns the message's channel and ts). The agent (archestra-ai/infra,
 # archestra/automation/ci-fixer.tf) reads the failed jobs' logs, fixes the root
 # cause on automation/ci-fixer/<kind>, opens or updates one pull request, and
-# replies in the same thread. It never merges: a person reviews every change.
+# replies in the same thread. It never merges. A person reviews every change,
+# except a flaky-test fix that changes only tests, which queue-flaky-test-fixes.yml
+# puts in the merge queue. A flaky-test start (merge-queue-flaky-tests.yml) has
+# no alert thread: the evicted PR's comment and the fix's PR are its record.
 #
 # Reusable on purpose. For a job in a called workflow GitHub's
 # job_workflow_ref names this file, so one federated credential (and one
@@ -40,12 +43,20 @@ on:
         description: The alert's Slack message timestamp, whose thread the replies go to.
         type: string
         default: ""
+      subject:
+        description: What the run fixes, for a kind that takes one (flaky-test, the test). Its branch is named after it.
+        type: string
+        default: ""
+      passing_run_id:
+        description: A later run of the same workflow that passed (flaky-test, the retry).
+        type: string
+        default: ""
   workflow_dispatch:
     inputs:
       kind:
         description: The alert kind.
         type: choice
-        options: [nightly-e2e, release-image-cves, agent-runtime-update, gemini-catalog-drift]
+        options: [nightly-e2e, release-image-cves, agent-runtime-update, model-catalog-drift, flaky-test]
       source_run_id:
         description: The failed workflow run ID, from its URL.
         type: string
@@ -58,13 +69,23 @@ on:
         description: The alert message's timestamp (from its link, p1795755341294619 is 1795755341.294619).
         type: string
         default: ""
+      subject:
+        description: "flaky-test: the test, as `<file> > <name>`."
+        type: string
+        default: ""
+      passing_run_id:
+        description: "flaky-test: the later run of the same workflow that passed."
+        type: string
+        default: ""
 
 permissions: {}
 
-# One start per kind at a time; a second waits instead of cancelling the first,
-# so no alert loses its agent run or its thread reply.
+# One start per kind (and subject: each flaky test) at a time; a second waits
+# instead of cancelling the first, so no alert loses its agent run or its
+# thread reply. GitHub keeps one waiting run per group, so the flaky tests of
+# one retry, started together, get a group each.
 concurrency:
-  group: start-alert-fix-agent-${{ inputs.kind }}
+  group: start-alert-fix-agent-${{ inputs.kind }}-${{ inputs.subject }}
   cancel-in-progress: false
 
 jobs:
@@ -107,7 +128,7 @@ jobs:
       # starts the run, signing in to both with this job's OIDC token.
       - name: Start the agent run
         id: start
-        uses: archestra-ai/.github/actions/start-staging-agent-run@v1.48.0
+        uses: archestra-ai/.github/actions/start-staging-agent-run@v1.50.0
         with:
           gcp-service-account: ${{ vars.CI_FIXER_GCP_SERVICE_ACCOUNT }}
           workload-identity-provider: ${{ vars.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER }}
@@ -117,6 +138,8 @@ jobs:
         env:
           KIND: ${{ inputs.kind }}
           SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+          PASSING_RUN_ID: ${{ inputs.passing_run_id }}
+          SUBJECT: ${{ inputs.subject }}
           SLACK_CHANNEL: ${{ inputs.slack_channel }}
           SLACK_THREAD_TS: ${{ inputs.slack_thread_ts }}
           FAILED_JOBS_FILE: ${{ runner.temp }}/failed-jobs.json
@@ -134,7 +157,7 @@ jobs:
       id-token: write # Read the #alerts bot token from Secret Manager.
     steps:
       - name: Authenticate to read the bot token
-        uses: archestra-ai/.github/actions/google-auth@v1.48.0
+        uses: archestra-ai/.github/actions/google-auth@v1.50.0
         with:
           service_account: ${{ vars.CI_ALERTS_SECRETS_SERVICE_ACCOUNT }}
           workload_identity_provider: ${{ vars.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER }}

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { AgentCard } from "@a2a-js/sdk";
 import { DefaultAgentCardResolver } from "@a2a-js/sdk/client";
 import { and, eq } from "drizzle-orm";
-import type { Agent as UndiciAgent } from "undici";
+import type { Dispatcher } from "undici";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import db, { schema } from "@/database";
 import { A2aConnectionModel, A2aRemoteAgentModel, ToolModel } from "@/models";
@@ -923,7 +923,7 @@ async function fetchA2a(params: {
 
 async function createPinnedA2aDispatcher(
   hostname: string,
-): Promise<UndiciAgent> {
+): Promise<Dispatcher> {
   const pinned = await createPinnedOutboundDispatcher({ hostname });
   if (!pinned.ok) {
     if (pinned.reason === "unresolved_host") {

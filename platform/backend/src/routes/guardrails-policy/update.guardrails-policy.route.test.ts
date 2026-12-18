@@ -680,9 +680,6 @@ describe("guardrails policy authoring", () => {
       { organizationId: orgId, userId, agent },
     );
     expect(validated.structuredContent).toMatchObject({ valid: false });
-    expect(JSON.stringify(validated.content)).toContain(
-      "Credentials are set only outside the policy text for now",
-    );
     expect((await GuardrailsPolicyModel.findLatest(orgId))?.revision).toBe(1);
   });
 

@@ -1,5 +1,6 @@
-import { archestraApiClient } from "@archestra/shared";
+import { archestraApiClient, archestraApiSdk } from "@archestra/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef } from "react";
 import { toast } from "sonner";
 import { handleApiError, throwOnApiError, toApiError } from "@/lib/utils/api";
 
@@ -35,6 +36,14 @@ export type DreamerRun = {
 
 export type DreamerChangeKind = "rule" | "skill_edit" | "new_skill" | "setup";
 export type DreamerScope = "personal" | "team";
+/** A problem people keep hitting, or a chore they keep doing by hand. */
+export type DreamerInsightKind = "problem" | "chore";
+export type DreamerSkipReason =
+  | "already_covered"
+  | "no_matching_sink"
+  | "not_actionable"
+  | "insufficient_audience"
+  | "dismissed";
 export type DreamerLabelTarget = "insight" | "proposal";
 export type DreamerLabelValue = "good" | "bad";
 
@@ -70,6 +79,10 @@ export type DreamerEntry = {
 export type DreamerInsight = {
   id: string;
   what: string;
+  /** Null for an insight from before insights had kinds. */
+  kind: DreamerInsightKind | null;
+  /** The Grouper's account of it; empty for one from before descriptions. */
+  description: string;
   scope: DreamerScope;
   repo: string | null;
   createdRunId: string | null;
@@ -83,10 +96,12 @@ export type DreamerInsight = {
 export type DreamerInsightSummary = DreamerInsight & {
   taskCount: number;
   problemCount: number;
-  /** The sessions its entries come from. */
-  sessionsN: number;
-  /** The sessions the run that last changed it went through; null when that run made no proposal. */
-  sessionsM: number | null;
+  /** The sessions its entries come from: a session cut at its compactions is one. */
+  sessions: number;
+  /** The pieces (session records) its entries come from. */
+  pieces: number;
+  /** The pieces the run that last changed it went through; null when that run made no proposal. */
+  corpusPieces: number | null;
   /** The proposals made from it. */
   proposalCount: number;
   /** The people its entries come from: all of them, not only those the viewer may see. */
@@ -95,7 +110,11 @@ export type DreamerInsightSummary = DreamerInsight & {
 
 type DreamerInsightDetail = DreamerInsightSummary & {
   entries: DreamerEntry[];
+  /** Words of its entries the Grouper picked, of the entries the viewer may see. */
+  quotes: { recordId: string; entryId: string; text: string }[];
   proposals: DreamerProposal[];
+  /** Why the last run that curated it proposed no change; null when it proposed one, or none curated it yet. */
+  noChange: { reason: string; category: DreamerSkipReason | null } | null;
 };
 
 export type DreamerLesson = {
@@ -106,7 +125,31 @@ export type DreamerLesson = {
   skill: string | null;
   scope: DreamerScope;
   whyNone: string | null;
+  /** The curator's category of `whyNone`; null when it gave none. */
+  whyNoneCategory: DreamerSkipReason | null;
   entries: DreamerEntry[];
+};
+
+/**
+ * A Sink applies a proposal; `pull_request` opens one with a shared change,
+ * and `archestra_cli` is the `archestra` program, which writes a personal
+ * change to the person's own files.
+ */
+export type DreamerSinkId = "pull_request" | "archestra_cli";
+
+/** A proposal's apply: which Sink took it, where it is, and its link. */
+export type DreamerApply = {
+  sink: DreamerSinkId;
+  /** `undoing`: its Undo button was clicked, and it waits for the computer. */
+  state: "running" | "done" | "failed" | "undoing";
+  /** What the Sink made, such as the pull request; null until there is one. */
+  url: string | null;
+  /** Where its pull request was when last checked; null when it has none. */
+  pullRequestState: "open" | "merged" | "closed" | null;
+  /** Why it failed, or why the last undo of a done apply failed. */
+  error: string | null;
+  createdAt: string;
+  updatedAt: string;
 };
 
 export type DreamerProposal = {
@@ -119,12 +162,21 @@ export type DreamerProposal = {
   target: string;
   /** The change itself, as the curator wrote it; its fields depend on `changeKind`. */
   body: Record<string, unknown>;
-  sessionsN: number;
-  sessionsM: number;
+  /** The pieces (session records) its citations come from. */
+  supportPieces: number;
+  /** The pieces the run that made it went through. */
+  corpusPieces: number;
   /** The people its entries come from, through its lessons and their insights: all of them. */
   peopleCount: number;
   lessonIds: string[];
   label: DreamerLabel | null;
+  /**
+   * The Sink that can apply it; null when none can, it is labeled bad, or a
+   * newer proposal supersedes it.
+   */
+  sink: DreamerSinkId | null;
+  /** Its last apply; null when nobody applied it. */
+  apply: DreamerApply | null;
 };
 
 export type DreamerProposalDetail = DreamerProposal & {
@@ -206,17 +258,31 @@ export function useStartDreamerRun() {
       const { data, error } = await archestraApiClient.post<{
         200: DreamerRun;
       }>({ url: "/api/dreamer/runs", body: { sessions } });
-      if (error) {
-        // A run already in progress (409) is told in the same toast.
-        handleApiError(error);
-        throw toApiError(error);
-      }
+      // A run already in progress (409) is told in the same toast.
+      throwOnApiError(error);
       return data;
     },
-    onSuccess: () => {
-      toast.success("Run started");
-      queryClient.invalidateQueries({ queryKey: dreamerKeys.runs });
+    onSuccess: () => toast.success("Run started"),
+    // A 409 means another member started or stopped a run meanwhile.
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: dreamerKeys.runs }),
+  });
+}
+
+export function useStopDreamerRun() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const { data, error } = await archestraApiClient.post<{
+        200: DreamerRun;
+      }>({ url: `/api/dreamer/runs/${id}/stop` });
+      throwOnApiError(error);
+      return data;
     },
+    onSuccess: () => toast.success("Run stopped"),
+    // A 409 means another member started or stopped a run meanwhile.
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: dreamerKeys.runs }),
   });
 }
 
@@ -235,7 +301,23 @@ export function useDreamerProposals(params: {
       return data ?? [];
     },
     enabled: params.enabled,
+    // A row's apply or undo that waits for the computer ends as soon as its
+    // tray icon is done: look again until it is.
+    refetchInterval: (query) =>
+      query.state.data?.some((proposal) => waitsForComputer(proposal.apply))
+        ? WAIT_CHECK_MS
+        : false,
   });
+}
+
+/** How often a page looks again while an apply waits for the computer. */
+const WAIT_CHECK_MS = 2_000;
+
+function waitsForComputer(apply: DreamerApply | null | undefined): boolean {
+  return (
+    apply?.sink === "archestra_cli" &&
+    (apply.state === "running" || apply.state === "undoing")
+  );
 }
 
 export function useDreamerProposal(id: string) {
@@ -248,6 +330,10 @@ export function useDreamerProposal(id: string) {
       throwOnApiError(error, { toastOnError: false, allowNotFound: true });
       return data ?? null;
     },
+    // An apply that waits for the person's computer ends as soon as its
+    // tray icon applies it: look again until it does.
+    refetchInterval: (query) =>
+      waitsForComputer(query.state.data?.apply) ? WAIT_CHECK_MS : false,
   });
 }
 
@@ -325,6 +411,54 @@ export function useDreamerRecord(id: string) {
   });
 }
 
+/**
+ * Apply a proposal with its Sink, such as opening its pull request. A
+ * running or done apply comes back as it is; a failed one is tried again.
+ */
+export function useApplyDreamerProposal() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const { data, error } = await archestraApiClient.post<{
+        200: DreamerApply;
+      }>({ url: `/api/dreamer/proposals/${id}/apply` });
+      if (error) {
+        handleApiError(error);
+        throw toApiError(error);
+      }
+      return data;
+    },
+    onSuccess: (apply) => {
+      if (apply?.state === "done") toast.success("Pull request opened");
+      queryClient.invalidateQueries({ queryKey: dreamerKeys.proposals });
+      queryClient.invalidateQueries({ queryKey: dreamerKeys.insights });
+    },
+  });
+}
+
+/**
+ * Undo a personal change applied on the person's computer: the tray icon
+ * there undoes it, and then the proposal can be applied again.
+ */
+export function useUndoDreamerProposal() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const { data, error } = await archestraApiClient.post<{
+        200: DreamerApply;
+      }>({ url: `/api/dreamer/proposals/${id}/undo` });
+      if (error) {
+        handleApiError(error);
+        throw toApiError(error);
+      }
+      return data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: dreamerKeys.proposals });
+    },
+  });
+}
+
 /** Mark an insight or proposal Good or Bad for everyone; Bad needs feedback. */
 export function useSetDreamerLabel() {
   const queryClient = useQueryClient();
@@ -386,11 +520,6 @@ export type DreamerThresholds = {
   minPrompts: number;
   minMinutes: number;
   insightSessions: number;
-  ruleSessions: number;
-  editSessions: number;
-  setupSessions: number;
-  skillSessions: number;
-  skillDays: number;
   teamPeople: number;
 };
 
@@ -410,6 +539,10 @@ export type DreamerSettingsInput = {
   minerModelId: string | null;
   runLlmApiKeyId: string | null;
   runModelId: string | null;
+  /** One of the run's key's models; null for the run's model. */
+  grouperModelId: string | null;
+  /** Mine through OpenRouter's Batch API where the Miner's model allows it. */
+  minerBatch: boolean;
   thresholds: DreamerThresholds;
 };
 
@@ -433,6 +566,141 @@ export function useDreamerPeople() {
       return data ?? { userId: "", admin: false, people: [] };
     },
   });
+}
+
+/** How a curator scope's agent ended; null while it runs (or if it never ended). */
+export type DreamerScopeOutcome =
+  | {
+      kind: "done";
+      skipped: {
+        insight_id: string;
+        category: DreamerSkipReason;
+        detail: string;
+      }[];
+    }
+  | { kind: "failed"; reason: string };
+
+/** A curator scope's trajectory as a run lists it. Dreamer admins only. */
+export type DreamerTrajectorySummary = {
+  id: string;
+  /** `repo:<host/owner/repo>` or `personal:<user id>`. */
+  scopeKey: string;
+  turnCount: number;
+  inputTokens: number;
+  outputTokens: number;
+  outcome: DreamerScopeOutcome | null;
+  createdAt: string;
+};
+
+/** The messages a turn added: the brief of the first turn, then tool results. */
+export type DreamerTurnInputMessage =
+  | { role: "user"; content: string }
+  | {
+      role: "tool";
+      toolCallId: string;
+      name: string;
+      content: string;
+      isError: boolean;
+    };
+
+export type DreamerToolCall = {
+  id: string;
+  name: string;
+  arguments: Record<string, unknown>;
+};
+
+export type DreamerTurnFailure = "model_failed" | "truncated" | "unstorable";
+
+export type DreamerTurnOutput =
+  | {
+      kind: "answered";
+      content: string;
+      toolCalls: DreamerToolCall[];
+      usage: { inputTokens: number; outputTokens: number };
+    }
+  | {
+      kind: "failed";
+      reason: DreamerTurnFailure;
+      /** What the provider billed for the call, when it answered. */
+      usage?: { inputTokens: number; outputTokens: number } | null;
+    };
+
+/** What the host answered a host-tool call with; `result` carries a `status`. */
+export type DreamerHostResult = {
+  callId: string;
+  tool: "resolve_target" | "submit_proposal";
+  result: Record<string, unknown>;
+};
+
+export type DreamerTrajectoryTurn = {
+  id: string;
+  /** A turn asked again after a restart repeats its ordinal. */
+  ordinal: number;
+  /** `compaction`: a summary turn. */
+  purpose: "agent" | "compaction";
+  input: DreamerTurnInputMessage[] | null;
+  output: DreamerTurnOutput;
+  hostResults: DreamerHostResult[];
+  createdAt: string;
+};
+
+export type DreamerTrajectory = DreamerTrajectorySummary & {
+  runId: string;
+  /** In the order they were kept. */
+  turns: DreamerTrajectoryTurn[];
+};
+
+/** A run's curator trajectories, one per scope, by scope key. */
+export function useDreamerRunTrajectories(params: {
+  runId: string;
+  enabled: boolean;
+  runActive: boolean;
+}) {
+  const query = useQuery({
+    queryKey: [...dreamerKeys.trajectories, "run", params.runId],
+    queryFn: async () => {
+      const { data, error } = await archestraApiClient.get<{
+        200: DreamerTrajectorySummary[];
+      }>({ url: `/api/dreamer/runs/${params.runId}/trajectories` });
+      throwOnApiError(error, { toastOnError: false });
+      return data ?? [];
+    },
+    enabled: params.enabled,
+    refetchInterval: params.runActive ? RUN_REFRESH_MS : false,
+  });
+  useRefetchWhenRunEnds(params.runActive, query.refetch);
+  return query;
+}
+
+export function useDreamerTrajectory(params: {
+  id: string;
+  runActive: boolean;
+}) {
+  const query = useQuery({
+    queryKey: [...dreamerKeys.trajectories, "detail", params.id],
+    queryFn: async () => {
+      const { data, error } = await archestraApiClient.get<{
+        200: DreamerTrajectory;
+      }>({ url: `/api/dreamer/trajectories/${params.id}` });
+      throwOnApiError(error, { toastOnError: false, allowNotFound: true });
+      return data ?? null;
+    },
+    refetchInterval: params.runActive ? RUN_REFRESH_MS : false,
+  });
+  useRefetchWhenRunEnds(params.runActive, query.refetch);
+  return query;
+}
+
+/**
+ * Polling stops once the runs list sees the run end, and its last poll may
+ * predate the run's final writes (the outcomes): read once more then.
+ */
+function useRefetchWhenRunEnds(runActive: boolean, refetch: () => unknown) {
+  const wasActive = useRef(runActive);
+  useEffect(() => {
+    if (wasActive.current && !runActive) refetch();
+    wasActive.current = runActive;
+  }, [runActive, refetch]);
 }
 
 export function useDreamerSettings() {
@@ -472,6 +740,80 @@ export function useSaveDreamerSettings() {
   });
 }
 
+/**
+ * The GitHub App the Curator reads private repositories with, and the only
+ * repositories it reads (canonical `host/owner/repo`; null for any).
+ * Organization admins only.
+ */
+export type DreamerRepoAccess = {
+  githubAppConfigId: string | null;
+  repoAllowlist: string[] | null;
+};
+
+export function useDreamerRepoAccess(enabled: boolean) {
+  return useQuery({
+    enabled,
+    queryKey: dreamerKeys.repoAccess,
+    queryFn: async () => {
+      const { data, error } = await archestraApiClient.get<{
+        200: DreamerRepoAccess;
+      }>({ url: "/api/dreamer/settings/repo-access" });
+      throwOnApiError(error, { toastOnError: false });
+      return data ?? null;
+    },
+  });
+}
+
+export function useSaveDreamerRepoAccess() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: DreamerRepoAccess) => {
+      const { data, error } = await archestraApiClient.put<{
+        200: DreamerRepoAccess;
+      }>({
+        url: "/api/dreamer/settings/repo-access",
+        body,
+        headers: { "Content-Type": "application/json" },
+      });
+      if (error) {
+        handleApiError(error);
+        throw toApiError(error);
+      }
+      return data;
+    },
+    onSuccess: (data) => {
+      toast.success("Repository access saved");
+      queryClient.setQueryData(dreamerKeys.repoAccess, data);
+    },
+  });
+}
+
+/** The organization's GitHub tokens, for the repository access. */
+export function useGithubPats(enabled: boolean) {
+  return useQuery({
+    enabled,
+    queryKey: ["github-pats"] as const,
+    queryFn: async () => {
+      const { data, error } = await archestraApiSdk.listGithubPats();
+      throwOnApiError(error, { toastOnError: false });
+      return data ?? [];
+    },
+  });
+}
+
+/** The organization's GitHub Apps, for the repository access. */
+export function useGithubAppConfigs(enabled: boolean) {
+  return useQuery({
+    enabled,
+    queryKey: ["github-app-configs"] as const,
+    queryFn: async () => {
+      const { data, error } = await archestraApiSdk.listGithubAppConfigs();
+      throwOnApiError(error, { toastOnError: false });
+      return data ?? [];
+    },
+  });
+}
+
 // === internal ===
 
 /** How often the runs are read again while one is queued or running. */
@@ -484,7 +826,9 @@ const dreamerKeys = {
   insights: ["dreamer", "insights"] as const,
   records: ["dreamer", "records"] as const,
   settings: ["dreamer", "settings"] as const,
+  repoAccess: ["dreamer", "settings", "repo-access"] as const,
   people: ["dreamer", "people"] as const,
+  trajectories: ["dreamer", "trajectories"] as const,
 };
 
 function runItemsQuery(params: {

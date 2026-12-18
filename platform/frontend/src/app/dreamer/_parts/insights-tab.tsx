@@ -4,6 +4,7 @@ import type { ColumnDef } from "@tanstack/react-table";
 import { Lightbulb } from "lucide-react";
 import { useMemo } from "react";
 import { QueryLoadError } from "@/components/query-load-error";
+import { Badge } from "@/components/ui/badge";
 import { DataTable } from "@/components/ui/data-table";
 import { useRouter } from "@/lib/navigation";
 import { RatingCell, TitleCell } from "./dreamer-ui";
@@ -11,7 +12,12 @@ import {
   type DreamerInsightSummary,
   useDreamerInsights,
 } from "./dreamer.query";
-import { entryCountsLabel, formatDay, sessionsLabel } from "./dreamer.utils";
+import {
+  entryCountsLabel,
+  formatDay,
+  INSIGHT_KIND_LABELS,
+  ofLabel,
+} from "./dreamer.utils";
 import { listQuery } from "./item-stepper";
 
 export function InsightsTab({
@@ -77,7 +83,16 @@ const columnsFor = (query: string): ColumnDef<DreamerInsightSummary>[] => [
     header: "Insight",
     cell: ({ row }) => (
       <TitleCell
-        title={row.original.what}
+        title={
+          <span className="flex min-w-0 items-center gap-2">
+            {row.original.kind ? (
+              <Badge variant="outline" className="shrink-0">
+                {INSIGHT_KIND_LABELS[row.original.kind]}
+              </Badge>
+            ) : null}
+            <span className="truncate">{row.original.what}</span>
+          </span>
+        }
         subtitle={entryCountsLabel(row.original)}
         href={`/dreamer/insights/${row.original.id}${query}`}
       />
@@ -86,11 +101,15 @@ const columnsFor = (query: string): ColumnDef<DreamerInsightSummary>[] => [
   {
     id: "sessions",
     header: "Sessions",
+    size: 100,
+    cell: ({ row }) => <span>{row.original.sessions}</span>,
+  },
+  {
+    id: "pieces",
+    header: "Pieces",
     size: 110,
     cell: ({ row }) => (
-      <span>
-        {sessionsLabel(row.original.sessionsN, row.original.sessionsM)}
-      </span>
+      <span>{ofLabel(row.original.pieces, row.original.corpusPieces)}</span>
     ),
   },
   {

@@ -63,7 +63,6 @@ class ClassificationTests(unittest.TestCase):
             AGENT + "bin/gh",
             AGENT + "tests/command-oom-score.py",
             AGENT + "tests/mcp-startup.py",
-            AGENT + "requirements.lock",
             AGENT + "environment.md",
             AGENT + "something-new",
             "platform/backend/src/static/workspace-files.py",
@@ -83,7 +82,7 @@ class ClassificationTests(unittest.TestCase):
         self.assertEqual(selected(inputs.DOCKERFILE, after=edit_stage("uv-hermes")), ["agent-hermes"])
 
     def test_a_shared_stage_edit_builds_every_image(self):
-        for stage in ("agent-base", "rust", "gh-build"):
+        for stage in ("agent-base", "uv", "gh-build"):
             with self.subTest(stage=stage):
                 self.assertEqual(selected(inputs.DOCKERFILE, after=edit_stage(stage)), inputs.ALL)
 

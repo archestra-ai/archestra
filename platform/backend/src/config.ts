@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { isIP } from "node:net";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -1628,6 +1628,23 @@ export function parseConnectorSyncMaxDuration(
   return seconds;
 }
 
+/**
+ * How the Dreamer's curator agent is confined. `process`: an env-scrubbed
+ * child whose only way out is the relay socket. `sandbox`: the same inside
+ * bubblewrap (Linux), which must work or the run fails. A typo must not
+ * quietly weaken the confinement, so other values stop startup.
+ * @public — exported for testability
+ */
+export function parseDreamerCuratorIsolation(
+  value: string | undefined,
+): "process" | "sandbox" {
+  const normalized = value?.trim().toLowerCase() || "process";
+  if (normalized === "process" || normalized === "sandbox") return normalized;
+  throw new Error(
+    `ARCHESTRA_DREAMER_CURATOR_ISOLATION must be "process" or "sandbox", got "${value}"`,
+  );
+}
+
 /** @public — exported for testability */
 export function parseProcessType(value: string | undefined): ProcessType {
   const normalized = value?.toLowerCase();
@@ -1636,6 +1653,19 @@ export function parseProcessType(value: string | undefined): ProcessType {
   }
   return "all";
 }
+
+/** Parses `ARCHESTRA_AGENT_RUNTIME_IMAGE_PREFETCH_SCOPE`: `all` or `in-use`. */
+const parseAgentImagePrefetchScope = (
+  value: string | undefined,
+): "all" | "in-use" => {
+  const scope = value?.trim().toLowerCase();
+  if (!scope || scope === "all") return "all";
+  if (scope === "in-use") return "in-use";
+  logger.warn(
+    `Invalid ARCHESTRA_AGENT_RUNTIME_IMAGE_PREFETCH_SCOPE value "${value}", using "all"`,
+  );
+  return "all";
+};
 
 /**
  * Parse a `*_RETENTION_DAYS` env var into a non-negative integer.
@@ -2714,7 +2744,7 @@ const config = {
   },
   archestraCli: {
     /**
-     * Folder with the `archestra` programs the Device tab offers for
+     * Folder with the `archestra` programs the Connect page offers for
      * download, one file per target named `archestra-<target>` (for example
      * `archestra-darwin-arm64`, or `archestra-windows-x86_64.exe` on Windows),
      * and `manifest.json` with their version. The default is where the
@@ -2722,13 +2752,6 @@ const config = {
      * dev stack) has no such folder and offers no download.
      */
     downloadDir: process.env.ARCHESTRA_CLI_DIR?.trim() || "/app/archestra-cli",
-    /**
-     * BETA gate for the Connect page's `archestra` app experience (desktop
-     * app, tray icon, `archestra connect`). On, it shows the organization's
-     * switch for it in Settings > Connection. Off, the Connect page offers
-     * only the per-agent bash and PowerShell installers. Off unless "true".
-     */
-    connectAppEnabled: process.env.ARCHESTRA_CONNECT_APP_ENABLED === "true",
   },
   mcpServer: {
     /**
@@ -2805,13 +2828,21 @@ const config = {
       ]),
     ) as ReturnType<typeof getAgentCatalogImages>,
     /**
-     * Pre-pull the whole catalog onto every runtime node at startup and on
+     * Pre-pull catalog images onto every runtime node at startup and on
      * each platform version, so a cold-started Agent does not wait on a
-     * multi-GB pull. Off in local development (Tilt), where it would pull
-     * every image for every release onto a laptop.
+     * multi-GB pull. See `imagePrefetchScope` for which images.
      */
     imagePrefetchEnabled:
       process.env.ARCHESTRA_AGENT_RUNTIME_IMAGE_PREFETCH_ENABLED !== "false",
+    /**
+     * Which catalog images the prefetch pulls: `all` (the default) pulls the
+     * whole catalog, so a first run of any template starts warm; `in-use`
+     * pulls only the catalog images some Agent launches, which keeps a
+     * single-node cluster (Tilt) from pulling eight multi-GB images.
+     */
+    imagePrefetchScope: parseAgentImagePrefetchScope(
+      process.env.ARCHESTRA_AGENT_RUNTIME_IMAGE_PREFETCH_SCOPE,
+    ),
     /** Fallback lifetime cap for Agent Runtime runs whose agent sets none. */
     defaultTtlHours: parsePositiveInt(
       process.env.ARCHESTRA_AGENT_RUNTIME_DEFAULT_TTL_HOURS,
@@ -2820,11 +2851,13 @@ const config = {
     /**
      * Fallback idle stop for Agent Runtime runs whose agent sets none. An idle run is
      * stopped rather than scaled to zero: its in-memory session state cannot
-     * survive the pod, so the loss is made explicit instead of silent.
+     * survive the pod, so the loss is made explicit instead of silent. The
+     * workspace volume stays, so continuing the run starts a pod on the same
+     * files; a short default gives an idle run's CPU and memory back soon.
      */
     defaultIdleTimeoutMinutes: parsePositiveInt(
       process.env.ARCHESTRA_AGENT_RUNTIME_DEFAULT_IDLE_TIMEOUT_MINUTES,
-      60,
+      15,
     ),
     /**
      * Continue a turn whose pod was lost (a node reclaimed or drained, an
@@ -4464,6 +4497,19 @@ const config = {
       .split(",")
       .map((email) => email.trim().toLowerCase())
       .filter(Boolean),
+    curatorIsolation: parseDreamerCuratorIsolation(
+      process.env.ARCHESTRA_DREAMER_CURATOR_ISOLATION,
+    ),
+    /**
+     * Where the curator's read-only repository checkouts are cached, one per
+     * (repo, commit). Must be writable: the chart's /tmp emptyDir by default.
+     */
+    repoCacheDir: path.join(tmpdir(), "archestra-dreamer-repos"),
+    /**
+     * The most bytes the cached checkouts may hold. Past it, the least
+     * recently used checkouts no scope is reading are removed.
+     */
+    repoCacheMaxBytes: 5 * 1024 ** 3,
   },
   ngrok: {
     // When set, the backend brings up an ngrok tunnel in-process (via the ngrok

@@ -1,0 +1,99 @@
+name: Merge Queue Flaky Tests
+
+# Retries a merge group that failed only on tests in files the PR does not
+# change, once per commit, and starts the CI Fixer agent for a test that then
+# passes on the retry: a flaky test. The agent's pull request for it is queued
+# by queue-flaky-test-fixes.yml when it changes only tests.
+# .github/scripts/merge-queue-flaky-tests.py says when it does what, and why.
+#
+# workflow_run, because a merge-group run's results are only known once it
+# completes. Only this default-branch workflow and script run: nothing is
+# checked out or downloaded from the observed run, which is read through the
+# API.
+on: # zizmor: ignore[dangerous-triggers] see above: runs trusted default-branch code only and reads the observed run through the API.
+  workflow_run:
+    workflows:
+      - On Pull Requests
+      - Platform E2E Tests
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: ID of a completed merge-group workflow run to check
+        required: true
+        type: string
+      dry_run:
+        description: Report what would happen without commenting, re-queueing or starting the agent
+        type: boolean
+        default: true
+
+permissions: {}
+
+# One decision per group commit at a time: the group's workflows complete one
+# after another, and the first to retry the PR leaves the next one nothing to do.
+concurrency:
+  group: merge-queue-flaky-tests-${{ github.event.workflow_run.head_sha || inputs.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Retry or fix flaky tests
+    if: >-
+      github.repository == 'archestra-ai/archestra' &&
+      (github.event_name == 'workflow_dispatch' || github.event.workflow_run.event == 'merge_group')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read # Check out this workflow's own script from the default branch.
+      actions: read # Read the group's jobs and the failed jobs' logs.
+      pull-requests: read # List the files the PR changes.
+    outputs:
+      fixes: ${{ steps.check.outputs.fixes }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+
+      # A queue entry made with the workflow's own token starts no merge-group
+      # CI, so the PR is re-queued as the Archestra Merge Queue Requeuer App,
+      # as requeue-after-runner-loss.yml does. Its permissions are only
+      # contents, pull requests and merge queues (write); the action cannot
+      # name merge queues, so it names none.
+      - name: Generate a re-queue token
+        id: token
+        uses: actions/create-github-app-token@v3.4.0 # zizmor: ignore[github-app] the App holds only contents, pull requests and merge queues (write); the action cannot name merge queues.
+        with:
+          app-id: ${{ vars.MERGE_QUEUE_APP_ID }}
+          private-key: ${{ secrets.MERGE_QUEUE_APP_PRIVATE_KEY }}
+
+      - name: Retry the PR or start fixing its flaky tests
+        id: check
+        env:
+          ACTIONS_TOKEN: ${{ github.token }}
+          APP_TOKEN: ${{ steps.token.outputs.token }}
+          RUN_ID: ${{ github.event.workflow_run.id || inputs.run_id }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && 'true' || 'false' }}
+        run: python3 .github/scripts/merge-queue-flaky-tests.py
+
+  # One CI Fixer run per flaky test, on its own branch. No Slack alert: the
+  # evicted PR's comment names the tests, and the agent's pull request follows.
+  fix:
+    name: Start the CI Fixer agent
+    needs: check
+    if: needs.check.outputs.fixes != '' && needs.check.outputs.fixes != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        fix: ${{ fromJSON(needs.check.outputs.fixes) }}
+    permissions:
+      contents: read # Check out the scripts.
+      actions: read # List the failed jobs of the group run.
+      id-token: write # Sign in to Google Cloud (staging tunnel), Archestra and Secret Manager.
+    uses: $/.github/workflows/start-alert-fix-agent.yml
+    with:
+      kind: flaky-test
+      source_run_id: ${{ matrix.fix.source_run_id }}
+      passing_run_id: ${{ matrix.fix.passing_run_id }}
+      subject: ${{ matrix.fix.subject }}

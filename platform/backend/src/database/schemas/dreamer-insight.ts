@@ -1,4 +1,14 @@
-import { index, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
+import {
+  check,
+  index,
+  jsonb,
+  pgTable,
+  text,
+  timestamp,
+  uuid,
+} from "drizzle-orm/pg-core";
+import type { DreamerInsightKind, DreamerInsightQuote } from "@/types/dreamer";
 import dreamerRunsTable from "./dreamer-run";
 import organizationsTable from "./organization";
 
@@ -14,6 +24,15 @@ const dreamerInsightsTable = pgTable(
       .notNull()
       .references(() => organizationsTable.id, { onDelete: "cascade" }),
     what: text("what").notNull(),
+    /** Null only for an insight grouped before kinds existed. */
+    kind: text("kind").$type<DreamerInsightKind>(),
+    /** The Grouper's self-standing account of it; empty before descriptions existed. */
+    description: text("description").notNull().default(""),
+    /** A few of its entries, verbatim; a quote leaves with its entry. */
+    quotes: jsonb("quotes")
+      .$type<DreamerInsightQuote[]>()
+      .notNull()
+      .default([]),
     createdRunId: uuid("created_run_id").references(() => dreamerRunsTable.id, {
       onDelete: "set null",
     }),
@@ -27,7 +46,13 @@ const dreamerInsightsTable = pgTable(
       .defaultNow()
       .$onUpdate(() => new Date()),
   },
-  (table) => [index("dreamer_insights_org_idx").on(table.organizationId)],
+  (table) => [
+    index("dreamer_insights_org_idx").on(table.organizationId),
+    check(
+      "dreamer_insights_kind_check",
+      sql`${table.kind} in ('problem', 'chore')`,
+    ),
+  ],
 );
 
 export default dreamerInsightsTable;

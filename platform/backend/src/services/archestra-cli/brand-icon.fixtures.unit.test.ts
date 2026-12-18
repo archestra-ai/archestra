@@ -10,10 +10,10 @@ import { renderBrandIconFile, storedPictureBytes } from "./brand-icon-file";
  * that reads its own icon, and its tests need one such file. Rewrite the file
  * with `UPDATE_PLAN_FIXTURES=1` after a deliberate change of how it is made.
  */
-const CLI_DIR = path.resolve(__dirname, "../../../../archestra-cli");
-const FIXTURE = path.join(CLI_DIR, "tests/fixtures/brand-icon.ico");
+const DESKTOP_DIR = path.resolve(__dirname, "../../../../desktop");
+const FIXTURE = path.join(DESKTOP_DIR, "tests/fixtures/brand-icon.ico");
 /** The program's own icon: a brand icon has the same images. */
-const OWN_ICON = path.join(CLI_DIR, "assets/archestra.ico");
+const OWN_ICON = path.join(DESKTOP_DIR, "assets/archestra.ico");
 const UPDATE = process.env.UPDATE_PLAN_FIXTURES === "1";
 
 /**

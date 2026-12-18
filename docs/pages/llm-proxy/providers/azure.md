@@ -73,11 +73,16 @@ Select an image or audio deployment in Chat to receive a generated file, or call
 | Model type | Proxy path after `/v1/azure` | Chat behavior |
 | --- | --- | --- |
 | Text and code | `/responses` or `/chat/completions`, as supported by the deployment | Streaming conversation and agent tools |
-| Images (`gpt-image-*`) | `/images/generations` | Describe an image; the completed image appears in the conversation |
+| Images (`gpt-image-*`, `MAI-Image-*`, `FLUX*`) | `/images/generations` | Describe an image; the completed image appears in the conversation |
 | Audio (`gpt-audio*`) | `/chat/completions` with `modalities: ["text", "audio"]` and `audio` settings | Type speech or attach WAV/MP3; receive a transcript and playable WAV |
 | Realtime (`gpt-realtime-*`) | `/realtime/turns` | Type speech or attach WAV; receive a completed audio turn |
 | Realtime translation (`gpt-realtime-translate*`) | `/realtime/turns` with `target_language` | Attach WAV and enter a language code such as `es` |
+| Speech (`tts*`, `gpt-*-tts`) | `/audio/speech` | Proxy only |
+| Transcription (`whisper`, `gpt-*-transcribe`) | `/audio/transcriptions` | Proxy only |
 | Embeddings (`text-embedding-*`) | `/embeddings` | Vector output only; excluded from conversational model selection |
+| Rerank (`Cohere-rerank-*`) | `/providers/cohere/v2/rerank`, the path and body of Cohere's v2 rerank API | Proxy only |
+| Document parse (`Cohere-parse-*`) | `/providers/cohere/v2/parse`, the path and body of Cohere's v2 parse API (a page image) | Proxy only |
+| Microsoft Decision (`Microsoft-Decision-*`) | `/providers/microsoft/v1/systemone`, the path of Microsoft's Decision API | Proxy only |
 
 Use your deployment alias in `model`, such as `production-images`. Archestra identifies media support from Azure's deployment metadata for the selected provider key. Refresh provider models after changing a deployment or its connection settings; Chat requires current metadata to select a media API.
 

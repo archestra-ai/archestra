@@ -3,9 +3,11 @@ import { parseISO } from "date-fns/parseISO";
 import type {
   DreamerChangeKind,
   DreamerEntry,
+  DreamerInsightKind,
   DreamerProposal,
   DreamerRun,
   DreamerScope,
+  DreamerSkipReason,
 } from "./dreamer.query";
 
 export const CHANGE_KIND_LABELS: Record<DreamerChangeKind, string> = {
@@ -15,13 +17,23 @@ export const CHANGE_KIND_LABELS: Record<DreamerChangeKind, string> = {
   setup: "Setup change",
 };
 
-export const SCOPE_LABELS: Record<DreamerScope, string> = {
-  personal: "Personal",
-  team: "Shared",
+export const SKIP_REASON_LABELS: Record<DreamerSkipReason, string> = {
+  already_covered: "Already covered",
+  no_matching_sink: "No place to put it yet",
+  not_actionable: "Nothing to act on",
+  insufficient_audience: "Too few people",
+  dismissed: "Dismissed earlier",
 };
 
-/** The scopes in the order the UI lists them. */
-export const SCOPES: DreamerScope[] = ["personal", "team"];
+export const INSIGHT_KIND_LABELS: Record<DreamerInsightKind, string> = {
+  problem: "Problem",
+  chore: "Chore",
+};
+
+export const SCOPE_LABELS: Record<DreamerScope, string> = {
+  personal: "Personal",
+  team: "Team",
+};
 
 /** A commit as the UI shows it: its first seven characters. */
 export function shortSha(sha: string): string {
@@ -38,8 +50,9 @@ export function runLabel(run: DreamerRun): string {
 }
 
 /**
- * Where the run is: "Queued", "Grouper · 12 calls · 300 sessions",
- * "Done · 41 calls · 300 sessions", "Failed: <error>".
+ * Where the run is: "Queued", "Grouper · 12 calls · 300 pieces",
+ * "Done · 41 calls · 300 pieces", "Failed: <error>". A run counts session
+ * records, the pieces of sessions cut at their compactions.
  */
 export function runStatusLabel(run: DreamerRun): string {
   if (run.status === "failed") return `Failed: ${run.error ?? "unknown error"}`;
@@ -56,11 +69,11 @@ export function runStatusLabel(run: DreamerRun): string {
           ? "Grouper"
           : "Reading sessions";
   const calls = `${run.callsDone} ${run.callsDone === 1 ? "call" : "calls"}`;
-  const sessions =
-    run.sessions === null
-      ? null
-      : `${run.sessions} ${run.sessions === 1 ? "session" : "sessions"}`;
-  return [step, calls, sessions].filter(Boolean).join(" · ");
+  const pieces =
+    run.sessions === null ? null : countLabel(run.sessions, "piece", "pieces");
+  // A done run keeps a note of what it could not finish.
+  const notice = run.status === "done" ? run.error : null;
+  return [step, calls, pieces, notice].filter(Boolean).join(" · ");
 }
 
 /** A session day (`YYYY-MM-DD`) or a timestamp as "3 Dec". */
@@ -69,7 +82,7 @@ export function formatDay(day: string): string {
 }
 
 /** "4 of 243"; just "4" when the total is not known. */
-export function sessionsLabel(n: number, m: number | null): string {
+export function ofLabel(n: number, m: number | null): string {
   return m === null ? `${n}` : `${n} of ${m}`;
 }
 
@@ -92,13 +105,9 @@ export function countLabel(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`;
 }
 
-/**
- * How many sessions the entries come from, the names of their people and
- * their repos.
- */
+/** The names of the people the entries come from, and their repos. */
 export function entrySources(entries: DreamerEntry[]) {
   return {
-    sessions: new Set(entries.map((entry) => entry.recordId)).size,
     people: [
       ...new Map(
         entries.map((entry) => [entry.userId, entry.userName]),
@@ -162,11 +171,25 @@ export function proposalDiff(proposal: DreamerProposal): {
   }
 }
 
+/**
+ * A pull request's link as `owner/repo#12`; another link as it is.
+ */
+export function pullRequestLabel(url: string): string {
+  const match = /^https?:\/\/[^/]+\/([^/]+\/[^/]+)\/pull\/(\d+)/.exec(url);
+  return match ? `${match[1]}#${match[2]}` : url;
+}
+
+/** A run's curator trajectories page, open on one scope when given. */
+export function trajectoriesHref(runId: string, scopeKey?: string): string {
+  const base = `/dreamer/runs/${runId}/trajectories`;
+  return scopeKey ? `${base}?scope=${encodeURIComponent(scopeKey)}` : base;
+}
+
 // === The owner filter ===
 
 /**
- * Which items a Dreamer list shows: all, "mine" (with an entry of mine),
- * "shared", or the user id of one person (a dreamer admin's pick).
+ * Which items a Dreamer list shows: all, "mine" (only mine, not the team's),
+ * the team's ("shared"), or the user id of one person (a dreamer admin's pick).
  */
 export const OWNER_ALL = "all";
 
@@ -181,7 +204,7 @@ export function ownerQuery(
   tab: "records" | "items",
 ): string | undefined {
   if (owner === OWNER_ALL) return undefined;
-  // A record is never shared: that pick shows all records.
+  // A record is never the team's: that pick shows all records.
   if (tab === "records" && owner === "shared") return undefined;
   return owner;
 }

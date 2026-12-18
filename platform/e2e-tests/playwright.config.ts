@@ -85,7 +85,6 @@ const uiTestMatch = [
   "**/settings-section-nav-scroll.spec.ts",
   "**/skill-page-editing.spec.ts",
   "**/skill-share.spec.ts",
-  "**/connection-skills.spec.ts",
   "**/skill-version-history.spec.ts",
   "**/skills-bulk-actions.spec.ts",
   "**/static-credentials-management.spec.ts",
@@ -103,6 +102,7 @@ const apiTestMatch = [
   "**/mcp-gateway-jwks-credential-priority.ee.spec.ts",
   "**/mcp-gateway-jwks.ee.spec.ts",
   "**/orchestrator.spec.ts",
+  "**/workload-authorization-grant.ee.spec.ts",
   testPatterns.llmProxy,
 ];
 

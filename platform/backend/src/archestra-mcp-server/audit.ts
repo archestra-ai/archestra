@@ -25,6 +25,7 @@ import ManagedOauthClientModel from "@/models/managed-oauth-client";
 import McpServerModel from "@/models/mcp-server";
 import ModelModel from "@/models/model";
 import ModelPoolModel from "@/models/model-pool";
+import OauthClientFederatedCredentialModel from "@/models/oauth-client-federated-credential";
 import OpenAppaCredentialBindingModel from "@/models/openappa-credential-binding";
 import OpenAppaGithubSyncModel from "@/models/openappa-github-sync";
 import OpenAppaYellModel from "@/models/openappa-yell";
@@ -36,10 +37,12 @@ import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
 import RuntimeCredentialDefinitionModel from "@/models/runtime-credential-definition";
 import ScheduleTriggerModel from "@/models/schedule-trigger";
 import ServiceAccountModel from "@/models/service-account";
+import ServiceAccountFederatedCredentialModel from "@/models/service-account-federated-credential";
 import SkillModel from "@/models/skill";
 import TeamModel from "@/models/team";
 import UserModel from "@/models/user";
 import VirtualApiKeyModel from "@/models/virtual-api-key";
+import WorkloadIdentityProviderModel from "@/models/workload-identity-provider";
 import { reportAuditWriteFailure } from "@/observability/metrics/audit";
 import { parseSkillManifest, SkillParseError } from "@/skills/parser";
 import type { AuditEventName } from "@/types/audit-log";
@@ -290,6 +293,35 @@ export async function recordToolAudit(params: {
 // === Internal: per-tool spec registry
 
 const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
+
+/**
+ * A federated credential tool's spec: the owner's kind decides the event,
+ * as each kind's routes record it. A call naming neither owner is refused
+ * before it changes anything, and writes no row.
+ */
+function federatedCredentialSpec(
+  args: Record<string, unknown>,
+  verb: "created" | "updated" | "deleted",
+): ArchestraToolAuditSpec | null {
+  const kind = args.serviceAccountId
+    ? "serviceAccountFederatedCredential"
+    : args.oauthClientId
+      ? "oauthClientFederatedCredential"
+      : null;
+  if (!kind) return null;
+  const model =
+    kind === "serviceAccountFederatedCredential"
+      ? ServiceAccountFederatedCredentialModel
+      : OauthClientFederatedCredentialModel;
+  return {
+    resourceType: kind,
+    action: `${kind}.${verb}`,
+    ...(verb === "created"
+      ? { idFromResult: (s) => str(s?.id) }
+      : { idFromArgs: (a) => str(a.credentialId) }),
+    fetchById: (id, orgId) => model.findByIdForAudit(id, orgId),
+  };
+}
 
 /**
  * Resolve a skill by the name tools address it with. Only an unambiguous
@@ -637,6 +669,45 @@ const TOOL_AUDIT_SPECS: Record<string, ToolAuditSpecEntry> = {
     idFromArgs: (a) => str(a.id),
     fetchById: (id, orgId) =>
       ManagedOauthClientModel.findByIdForAudit(id, orgId),
+  },
+
+  // Workload identity providers, as their routes record.
+  create_workload_identity_provider: {
+    resourceType: "workloadIdentityProvider",
+    action: "workloadIdentityProvider.created",
+    idFromResult: (s) => str(s?.id),
+    fetchById: (id, orgId) =>
+      WorkloadIdentityProviderModel.findByIdForAudit(id, orgId),
+  },
+  update_workload_identity_provider: {
+    resourceType: "workloadIdentityProvider",
+    action: "workloadIdentityProvider.updated",
+    idFromArgs: (a) => str(a.id),
+    fetchById: (id, orgId) =>
+      WorkloadIdentityProviderModel.findByIdForAudit(id, orgId),
+  },
+  delete_workload_identity_provider: {
+    resourceType: "workloadIdentityProvider",
+    action: "workloadIdentityProvider.deleted",
+    idFromArgs: (a) => str(a.id),
+    fetchById: (id, orgId) =>
+      WorkloadIdentityProviderModel.findByIdForAudit(id, orgId),
+  },
+  // Federated credentials: the event of the owner's kind, as each kind's
+  // routes record. The credential is also the audited resource when one of
+  // its agents is removed.
+  create_federated_credential: (args) =>
+    federatedCredentialSpec(args, "created"),
+  update_federated_credential: (args) =>
+    federatedCredentialSpec(args, "updated"),
+  delete_federated_credential: (args) =>
+    federatedCredentialSpec(args, "deleted"),
+  remove_workload_agent: {
+    resourceType: "oauthClientFederatedCredential",
+    action: "oauthClientFederatedCredential.agent_removed",
+    idFromArgs: (a) => str(a.credentialId),
+    fetchById: (id, orgId) =>
+      OauthClientFederatedCredentialModel.findByIdForAudit(id, orgId),
   },
 
   // Members: one row for the batch, naming only the removed targets, as the

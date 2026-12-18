@@ -322,6 +322,33 @@ pub fn turn_off(config_path: &Path) -> io::Result<bool> {
     Ok(was_on)
 }
 
+/// What the `stopped` file holds when a logout turned the MCP bridge off:
+/// the next login turns it on again ([`link::with_login`]). The file that
+/// `archestra bridge stop` leaves is empty, and a login leaves it. Older
+/// programs only look whether the file is there.
+const SIGNED_OUT: &str = "signed-out";
+
+/// Turns the MCP bridge off for a logout. A bridge that was off already
+/// keeps its `stopped` file: the person stopped it. `false`: it was off
+/// already.
+pub fn turn_off_for_sign_out(config_path: &Path) -> io::Result<bool> {
+    if !is_on(config_path) {
+        return Ok(false);
+    }
+    let path = stopped_path(config_path);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(path, SIGNED_OUT)?;
+    Ok(true)
+}
+
+/// A logout turned the MCP bridge off, and nothing turned it on or off
+/// since.
+pub fn off_for_sign_out(config_path: &Path) -> bool {
+    std::fs::read_to_string(stopped_path(config_path)).is_ok_and(|text| text.trim() == SIGNED_OUT)
+}
+
 /// How a [`Bridge`] runs.
 #[derive(Debug, Clone)]
 pub struct RunOptions {

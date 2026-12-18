@@ -786,7 +786,9 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
             "`{name}` is saved as a context. `archestra context use {name}` makes it the one that commands use."
         ));
     }
-    if !cancelled {
+    // Only a run that ended well: after a failure, the tray icon links the
+    // bridge at its next check.
+    if !cancelled && !any_failed {
         link_bridge(&home, &remote, &runtime, bridge, args.login, terminal);
     }
     Ok(if any_failed { Exit::Failed } else { Exit::Done })

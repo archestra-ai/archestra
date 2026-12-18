@@ -1188,6 +1188,18 @@ pub fn auto_connect(check: &Check, memory: &AutoConnect, seams: &Seams<'_>) -> b
     true
 }
 
+impl AutoConnect {
+    /// The link of the MCP bridge of `base_url` may be tried now: no try
+    /// of it in the last [`AUTO_LINK_RETRY`].
+    pub fn link_due(&self, base_url: &str) -> bool {
+        self.bridge_tried
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .is_none_or(|(url, at)| url != base_url || at.elapsed() >= AUTO_LINK_RETRY)
+    }
+}
+
 /// How long a link of the MCP bridge that did not happen (no answer, a
 /// deployment that registers no device with the sign-in) waits before the
 /// tray icon tries it again.
@@ -1236,22 +1248,13 @@ pub fn auto_link_bridge(
     let Some(base_url) = bridge_to_link(home, check) else {
         return false;
     };
-    if !seams.runs.idle() {
+    if !seams.runs.idle() || !memory.link_due(&base_url) {
         return false;
     }
-    {
-        let mut tried = memory
-            .bridge_tried
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if tried
-            .as_ref()
-            .is_some_and(|(url, at)| *url == base_url && at.elapsed() < AUTO_LINK_RETRY)
-        {
-            return false;
-        }
-        *tried = Some((base_url.clone(), Instant::now()));
-    }
+    *memory
+        .bridge_tried
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = Some((base_url.clone(), Instant::now()));
     // The line of the MCP bridge says that it works meanwhile, and its
     // start waits.
     let Some(_running) = seams.runs.begin(Job::Bridge, Cancel::default()) else {

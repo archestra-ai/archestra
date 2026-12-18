@@ -216,6 +216,7 @@ mod tests {
             name: name.to_owned(),
             state: state.to_owned(),
             error: error.map(str::to_owned),
+            channel: None,
         }
     }
 

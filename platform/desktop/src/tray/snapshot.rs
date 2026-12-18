@@ -853,7 +853,10 @@ fn bridge(home: &Path, current: Option<&Listed>, sources: &Sources<'_>) -> Bridg
             servers
                 .into_iter()
                 .map(|server| McpServer {
-                    channel: channels.get(&server.name).cloned(),
+                    // The file of an older program has no ids: by the name.
+                    channel: server
+                        .channel
+                        .or_else(|| channels.get(&server.name).cloned()),
                     name: server.name,
                     state: server.state,
                     error: server.error,
@@ -864,8 +867,8 @@ fn bridge(home: &Path, current: Option<&Listed>, sources: &Sources<'_>) -> Bridg
 }
 
 /// The id of the catalog item of each MCP server of the config file, by
-/// its name: the line of a server opens the page of its catalog item. The
-/// state file of an MCP bridge does not have the ids.
+/// its name: the line of a server opens the page of its catalog item. For
+/// the state file of an older program, which does not have the ids.
 fn channels(config: &Path) -> std::collections::HashMap<String, String> {
     let Ok(Some(config)) = crate::bridge::config::Config::load(config) else {
         return std::collections::HashMap::new();
@@ -1159,6 +1162,37 @@ mod tests {
     }
 
     const RUNNING: Status = Status { running: true };
+
+    /// Each server line opens the catalog item that the state file names.
+    /// Two servers of the same name keep their own items; the file of an
+    /// older program has no ids, and the config file gives them by name.
+    #[test]
+    fn a_server_line_has_the_catalog_item_of_its_state_file() {
+        let home = home();
+        let config = contexts::current_bridge_config(home.path()).expect("config");
+        std::fs::write(
+            &config,
+            "control_plane:\n  base_url: https://acme.example.com\n  tunnel_id: tunnel_0123456789abcdef0123456789abcdef\n  api_key: archestra_dev_1\nmcp:\n  commands:\n  - channel: by-name\n    name: Old\n    command: old-server\n    enabled: true\n  server_urls: []\n",
+        )
+        .expect("config");
+        std::fs::write(
+            state_file::path_beside(&config),
+            r#"{"servers":[{"name":"Docs","state":"running","error":null,"channel":"first"},{"name":"Docs","state":"running","error":null,"channel":"second"},{"name":"Old","state":"running","error":null}],"update":null}"#,
+        )
+        .expect("state");
+        let state = read_with(home.path(), RUNNING, None, &Runs::default());
+        let Bridge::Running {
+            servers: Some(servers),
+        } = state.bridge
+        else {
+            panic!("a running bridge with servers: {:?}", state.bridge);
+        };
+        let channels: Vec<Option<&str>> = servers
+            .iter()
+            .map(|server| server.channel.as_deref())
+            .collect();
+        assert_eq!(channels, [Some("first"), Some("second"), Some("by-name")]);
+    }
 
     #[test]
     fn the_state_comes_from_the_contexts_the_receipts_and_the_bridge() {

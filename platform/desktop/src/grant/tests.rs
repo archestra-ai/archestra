@@ -422,7 +422,9 @@ impl crate::contexts::BridgeControl for Started {
         Ok(crate::bridge::autostart::Status { running: false })
     }
 
+    /// Turns it on, as the start of the OS does.
     fn start(&self, _: &Path, config: &Path) -> Result<(), String> {
+        crate::bridge::turn_on(config).map_err(|error| error.to_string())?;
         self.0.lock().unwrap().push(config.to_owned());
         Ok(())
     }
@@ -465,11 +467,22 @@ fn a_connect_with_the_sign_in_links_the_bridge_and_starts_it() {
     assert_eq!(fake.lock().unwrap().devices.len(), 1);
 
     // Off after a logout: a login registers the device again and starts it.
-    crate::bridge::turn_off(&path).unwrap();
+    assert!(crate::bridge::turn_off_for_sign_out(&path).unwrap());
     let linked = run(with_login(home.path(), remote.base_url(), &started, true));
     assert_eq!(linked, Linked::Started);
     assert_eq!(fake.lock().unwrap().devices.len(), 2);
     assert_eq!(started.0.lock().unwrap().len(), 2);
+    let config = crate::bridge::config::Config::load(&path).unwrap().unwrap();
+    assert_eq!(config.control_plane.api_key, "archestra_dev_2");
+
+    // Stopped by the person (`archestra bridge stop`): a login leaves it
+    // off, and a logout keeps the person's stop.
+    crate::bridge::turn_off(&path).unwrap();
+    assert!(!crate::bridge::turn_off_for_sign_out(&path).unwrap());
+    let linked = run(with_login(home.path(), remote.base_url(), &started, true));
+    assert_eq!(linked, Linked::Nothing);
+    assert_eq!(fake.lock().unwrap().devices.len(), 2);
+    assert!(!crate::bridge::off_for_sign_out(&path));
 }
 
 /// With no sign-in, or with another deployment connected, the bridge is

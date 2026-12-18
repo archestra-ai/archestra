@@ -376,15 +376,17 @@ fn sign_out_device(home: &Path, origin: &str) -> Option<String> {
     {
         return None;
     }
-    let was_on = crate::bridge::is_on(&path);
-    if let Err(error) = crate::bridge::turn_off(&path) {
+    // Off for the logout: the next login turns it on again. One that the
+    // person stopped stays stopped.
+    let was_on = crate::bridge::turn_off_for_sign_out(&path).unwrap_or_else(|error| {
         tracing::warn!(%error, "the MCP bridge was not turned off");
-    }
+        false
+    });
     // The key stays in the file, refused from now on: the bridge and the
     // uploads sign in again when they meet the refusal.
     let removal = runtime().block_on(crate::bridge::remove::unlink(&path));
     let bridge = if was_on {
-        " The MCP bridge is stopped: `archestra bridge start` starts it again after `archestra login`."
+        " The MCP bridge is stopped: `archestra login` starts it again."
     } else {
         ""
     };

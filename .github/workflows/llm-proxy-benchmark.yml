@@ -1,12 +1,6 @@
 name: LLM Proxy Benchmark
 
 on:
-  pull_request:
-    paths:
-      - platform/benchmarks/**
-      - platform/backend/src/server/llm-proxy-timing*
-      - .github/workflows/llm-proxy-benchmark.yml
-      - .github/scripts/update-proxy-benchmark-docs*
   workflow_dispatch:
     inputs:
       compare_litellm:
@@ -44,35 +38,8 @@ on:
 permissions: {}
 
 jobs:
-  select:
-    name: Select benchmark runs
-    # Release PRs change no benchmark input; the weekly docs refresh measures main.
-    if: ${{ !startsWith(github.head_ref, 'release-please--branches--') }}
-    concurrency:
-      group: llm-proxy-select-${{ github.event.pull_request.number || github.ref }}
-      cancel-in-progress: true
-    runs-on: ubuntu-24.04
-    permissions:
-      pull-requests: read # Read changed paths; no PR code is executed.
-    outputs:
-      run: ${{ steps.select.outputs.run }}
-    steps:
-      - uses: actions/github-script@v9.0.0
-        id: select
-        with:
-          script: |
-            const pr = context.payload.pull_request;
-            let run = context.eventName === 'workflow_dispatch';
-            if (pr && !run) {
-              const files = await github.paginate(github.rest.pulls.listFiles, {...context.repo, pull_number: pr.number, per_page: 100});
-              run = files.some(({filename}) => filename.startsWith('platform/benchmarks/') || filename.startsWith('platform/backend/src/server/llm-proxy-timing') || filename === '.github/workflows/llm-proxy-benchmark.yml' || filename.startsWith('.github/scripts/update-proxy-benchmark-docs'));
-            }
-            core.setOutput('run', String(run));
-
   benchmark:
     name: Measure LLM proxy latency
-    needs: select
-    if: needs.select.outputs.run == 'true'
     # A fixed 16 vCPU size keeps the load client, mock and database off the
     # measured web process. Results record the CPU model; comparisons across
     # different CPUs are suppressed.
@@ -81,7 +48,7 @@ jobs:
     runs-on: ${{ vars.GCE_RUNNERS == 'on' && !github.event.pull_request.head.repo.fork && 'archestra-gce-16core-spot' || 'ubuntu-24.04-16core' }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch; never for fork PRs.
     timeout-minutes: 60
     concurrency:
-      group: llm-proxy-measure-${{ github.event.pull_request.number || github.ref }}
+      group: llm-proxy-measure-${{ github.ref }}
       cancel-in-progress: true
     permissions:
       contents: read
@@ -92,7 +59,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.sha }}
       - uses: pnpm/action-setup@v6.1.1
         with:
           version: 11.9.0
@@ -109,10 +76,6 @@ jobs:
           shared-key: backend-unit-tests
           save-if: 'false'
       - run: pnpm exec oxlint benchmarks/*.mjs && pnpm exec oxfmt --check benchmarks/*.mjs
-      - name: Validate timing and reporting
-        run: node --test benchmarks/*.test.mjs benchmarks/cross-proxy/*.test.mjs ../.github/scripts/*proxy-benchmark*.test.mjs
-      - name: Validate server timing boundaries
-        run: pnpm --dir backend exec vitest run src/server/llm-proxy-timing.unit.test.ts
       - name: Run controlled LiteLLM comparison
         if: github.event_name == 'workflow_dispatch' && inputs.compare_litellm
         env:

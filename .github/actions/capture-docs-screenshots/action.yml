@@ -26,6 +26,7 @@ runs:
         pnpm --filter @archestra/docs-screenshots exec playwright install --with-deps chromium
 
     - name: Check screenshot determinism helpers
+      if: github.event_name == 'merge_group'
       working-directory: ./platform
       shell: bash
       run: pnpm --filter @archestra/docs-screenshots exec playwright test --project=determinism

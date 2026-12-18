@@ -18,8 +18,8 @@ concurrency:
 
 jobs:
   # Fast zero-dependency scope & backport-target classifier (~3s):
-  # - Skips PostgreSQL allocation and workspace install on PRs that do not touch
-  #   database schemas, Drizzle migrations, or migration plumbing.
+  # - Preserve backport label policy on PRs and ordinary merge groups.
+  # - Run the complete upgrade matrix on every platform release.
   # - Emits `backport_targets` (and per-PR `backport_commits_json` on `merge_group`)
   #   whenever a `main` PR modifies database schemas or migrations and carries
   #   `backport release/X.Y`, and fails immediately if any target predates `release/1.3`.
@@ -31,8 +31,7 @@ jobs:
       contents: read # Required to check out repository commits and diff migration inputs.
       pull-requests: read # Required on merge_group to read source PR backport labels via the GitHub API.
     outputs:
-      should_run: ${{ steps.scope.outputs.should_run }}
-      has_migration_plumbing_changes: ${{ steps.scope.outputs.has_migration_plumbing_changes }}
+      should_run: ${{ steps.release.outputs.platform }}
       backport_targets: ${{ steps.scope.outputs.backport_targets }}
       backport_commits_json: ${{ steps.scope.outputs.backport_commits_json }}
     steps:
@@ -41,11 +40,6 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 15
-
-      - name: Run migration CI classifier unit tests
-        run: |
-          python3 .github/scripts/test_pr_migration_check_inputs.py
-          python3 .github/scripts/test_check_migration_upgrades.py
 
       - name: Classify migration diff and backport labels
         id: scope
@@ -82,8 +76,13 @@ jobs:
           printf '%s\n' "${decisions}"
           printf '%s\n' "${decisions}" >> "${GITHUB_OUTPUT}"
 
-  # Full pre-merge database migration & backport verification on real PostgreSQL 18:
-  # - Runs on BOTH `pull_request` (before merge/queue entry) and `merge_group`.
+      # The scope step above has fetched the exact merge-group base, even
+      # when it was outside the shallow checkout.
+      - name: Detect platform release
+        id: release
+        run: python3 .github/scripts/queue-job-inputs.py >> "$GITHUB_OUTPUT"
+
+  # Full release database migration and backport verification on PostgreSQL 18.
   # - Verifies static cross-track upgrade & fork-gap invariants, Drizzle journal
   #   ordering & SQL lint, snapshot parent chain (`drizzle-kit check`) + zero
   #   schema drift (`drizzle-kit generate`), PGlite released-tag matrix, and
@@ -182,7 +181,6 @@ jobs:
             --backport-commits-json "$BACKPORT_COMMITS_JSON"
 
       - name: Run PostgreSQL 18 migration backport verifier self-tests
-        if: ${{ needs.detect.outputs.has_migration_plumbing_changes == 'true' }}
         env:
           ARCHESTRA_MIGRATION_TEST_DATABASE_URL: postgresql://archestra:archestra_ci_password@localhost:5432/archestra_migration_ci
         run: pnpm --dir backend test:pr-migration-backport:postgres
@@ -207,7 +205,7 @@ jobs:
             exit 1
           fi
           if [ "$SHOULD_RUN" = "false" ] && [ "$VALIDATE_RESULT" = "skipped" ]; then
-            echo "✅ No database schema, migration, or migration-backport changes detected; validation skipped."
+            echo "Database migration tests deferred to release."
             exit 0
           fi
           if [ "$SHOULD_RUN" != "true" ] || [ "$VALIDATE_RESULT" != "success" ]; then

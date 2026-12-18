@@ -25,6 +25,19 @@ def gate_script(workflow, job):
 
 
 class RequiredResultTests(unittest.TestCase):
+    def test_release_decision_must_be_consistent_before_running_ci_scripts(self):
+        gate = gate_script("on-pull-requests.yml", "ci-script-tests")
+        for result, platform, desktop, accepted in (
+            ("success", "true", "true", True), ("success", "false", "true", True),
+            ("success", "false", "false", True), ("success", "true", "false", False),
+            ("success", "", "", False), ("failure", "false", "false", False),
+            ("cancelled", "false", "false", False),
+        ):
+            with self.subTest(result=result, platform=platform, desktop=desktop):
+                run = subprocess.run(["bash", "-e", "-c", gate], capture_output=True,
+                                     env=os.environ | {"RESULT": result, "PLATFORM": platform, "DESKTOP": desktop})
+                self.assertEqual(run.returncode == 0, accepted)
+
     def backend(self, **overrides):
         return subprocess.run(
             ["bash", "-e", "-c", gate_script("on-pull-requests.yml", "backend-unit-tests-gate")],
@@ -68,7 +81,7 @@ class RequiredResultTests(unittest.TestCase):
         return subprocess.run(
             ["bash", "-e", "-c", gate_script("on-pull-requests.yml", "desktop-checks-gate")],
             env=os.environ | {
-                "INPUTS_RESULT": "success", "RUN_CHECKS": "true",
+                "INPUTS_RESULT": "success", "RUN_CHECKS": "true", "RUN_STATIC": "false",
                 "CHECKS_RESULT": "success", "CLEAN_IMAGE_RESULT": "success",
             } | overrides,
             capture_output=True, text=True,
@@ -96,6 +109,12 @@ class RequiredResultTests(unittest.TestCase):
                     self.desktop(**skipped | {variable: "failure"}).returncode, 0
                 )
         self.assertNotEqual(self.desktop(**skipped | {"RUN_CHECKS": ""}).returncode, 0)
+
+    def test_desktop_lint_can_run_without_release_tests(self):
+        static = {"RUN_CHECKS": "false", "RUN_STATIC": "true", "CLEAN_IMAGE_RESULT": "skipped"}
+        self.assertEqual(self.desktop(**static).returncode, 0)
+        for result in ("failure", "cancelled", "skipped", ""):
+            self.assertNotEqual(self.desktop(**static, CHECKS_RESULT=result).returncode, 0)
 
     def frontend(self, **overrides):
         return subprocess.run(
@@ -128,8 +147,8 @@ class RequiredResultTests(unittest.TestCase):
             env=os.environ | {
                 "INPUT_RESULT": "success", "RUN_E2E": "true", "BUILD_RESULT": "success",
                 "K8S_RESULT": "success", "LITE_RESULT": "success",
-                "QUICKSTART_RESULT": "success", "HIBERNATION_RESULT": "skipped",
-                "RUN_HIBERNATION": "false",
+                "QUICKSTART_RESULT": "success", "HIBERNATION_RESULT": "success",
+                "MUSL_RESULT": "success",
             } | overrides,
             capture_output=True, text=True,
         )
@@ -139,30 +158,23 @@ class RequiredResultTests(unittest.TestCase):
         self.assertNotEqual(self.e2e(
             K8S_RESULT="skipped", LITE_RESULT="skipped", QUICKSTART_RESULT="skipped",
         ).returncode, 0)
-        for variable in ("INPUT_RESULT", "BUILD_RESULT", "K8S_RESULT", "LITE_RESULT", "QUICKSTART_RESULT"):
+        for variable in ("INPUT_RESULT", "BUILD_RESULT", "K8S_RESULT", "LITE_RESULT", "QUICKSTART_RESULT",
+                         "MUSL_RESULT", "HIBERNATION_RESULT"):
             for result in ("failure", "cancelled", "skipped", ""):
                 with self.subTest(variable=variable, result=result):
                     self.assertNotEqual(self.e2e(**{variable: result}).returncode, 0)
 
     def test_e2e_skip_requires_successful_classification_and_skipped_dependencies(self):
         skip = dict(RUN_E2E="false", BUILD_RESULT="skipped", K8S_RESULT="skipped",
-                    LITE_RESULT="skipped", QUICKSTART_RESULT="skipped", HIBERNATION_RESULT="skipped")
+                    LITE_RESULT="skipped", QUICKSTART_RESULT="skipped", HIBERNATION_RESULT="skipped",
+                    MUSL_RESULT="skipped")
         self.assertEqual(self.e2e(**skip).returncode, 0)
-        for variable in ("INPUT_RESULT", "BUILD_RESULT", "K8S_RESULT", "LITE_RESULT", "QUICKSTART_RESULT", "HIBERNATION_RESULT"):
+        for variable in ("INPUT_RESULT", "BUILD_RESULT", "K8S_RESULT", "LITE_RESULT", "QUICKSTART_RESULT",
+                         "MUSL_RESULT", "HIBERNATION_RESULT"):
             for result in ("failure", "cancelled", ""):
                 with self.subTest(variable=variable, result=result):
                     self.assertNotEqual(self.e2e(**(skip | {variable: result})).returncode, 0)
         self.assertNotEqual(self.e2e(RUN_E2E="").returncode, 0)
-
-    def test_full_e2e_lane_still_requires_hibernation(self):
-        self.assertEqual(self.e2e(
-            RUN_HIBERNATION="true", HIBERNATION_RESULT="success",
-        ).returncode, 0)
-        for result in ("failure", "cancelled", "skipped", ""):
-            with self.subTest(result=result):
-                self.assertNotEqual(self.e2e(
-                    RUN_HIBERNATION="true", HIBERNATION_RESULT=result,
-                ).returncode, 0)
 
     def migrations(self, **overrides):
         return subprocess.run(

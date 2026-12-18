@@ -1,8 +1,10 @@
 """Exercise queue job input classification and release tag selection."""
 
 import importlib.util
+import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import unittest
@@ -17,97 +19,153 @@ def load(name):
     return module
 
 
-inputs = load("queue-job-inputs")
 tags = load("release-upgrade-tags")
-ALL = {"backend": True, "frontend": True, "platform_rust": True, "ai_labs": True, "desktop": True}
-
-
-def runs(*paths):
-    return {name for name, run in inputs.classify(list(paths)).items() if run}
 
 
 class ClassificationTests(unittest.TestCase):
-    def test_empty_diff_runs_everything(self):
-        self.assertEqual(inputs.classify([]), ALL)
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.git("init", "-q", "-b", "main")
+        self.git("config", "user.name", "CI test")
+        self.git("config", "user.email", "test@example.invalid")
+        manifests = self.root / ".github/release-please"
+        manifests.mkdir(parents=True)
+        (self.root / "platform/desktop").mkdir(parents=True)
+        self.platform = manifests / ".release-please-manifest.json"
+        self.desktop = self.root / "platform/desktop/Cargo.toml"
+        self.platform.write_text('{"platform":"1.5.0"}')
+        self.desktop.write_text('[package]\nversion = "0.1.0"')
+        self.base = self.commit()
 
-    def test_backend_only_change_skips_frontend_and_rust(self):
-        self.assertEqual(runs("platform/backend/src/routes/agent.ts"), {"backend"})
+    def git(self, *args):
+        return subprocess.check_output(["git", *args], cwd=self.root, text=True).strip()
 
-    def test_frontend_only_change_skips_backend_and_rust(self):
-        self.assertEqual(runs("platform/frontend/src/app/page.tsx"), {"frontend"})
+    def commit(self):
+        self.git("add", "-A")
+        self.git("commit", "-qm", "fixture", "--allow-empty")
+        return self.git("rev-parse", "HEAD")
 
-    def test_shared_and_lockfile_reach_both_suites(self):
-        for path in ("platform/shared/index.ts", "platform/pnpm-lock.yaml", "platform/package.json"):
-            with self.subTest(path=path):
-                self.assertEqual(runs(path), {"backend", "frontend"})
-
-    def test_generated_openapi_runs_both_suites(self):
-        self.assertEqual(runs("docs/openapi.json"), {"backend", "frontend"})
-
-    def test_docs_catalog_and_prose_skip_everything(self):
-        self.assertEqual(runs("docs/pages/setup.md", "mcp-catalog/github.json",
-                              ".agents/skills/foo/SKILL.md", "README.md"), set())
-
-    def test_e2e_fixtures_reach_backend_but_specs_do_not(self):
-        self.assertEqual(runs("platform/e2e-tests/fixtures/agents.ts"), {"backend"})
-        self.assertEqual(runs("platform/e2e-tests/tests/chat.spec.ts"), set())
-
-    def test_rust_inputs(self):
-        self.assertEqual(runs("platform/archestra-rs/router-core/src/lib.rs"), {"backend", "platform_rust"})
-        self.assertEqual(runs("platform/rust-toolchain.toml"),
-                         {"backend", "frontend", "platform_rust", "desktop"})
-        self.assertEqual(runs("ai-labs/runner/src/main.rs"), {"ai_labs"})
-        self.assertEqual(runs(".agents/skills/archestra-dev-bench-analysis/bin/render-triage.mjs"), {"ai_labs"})
-        # The backend's connect-setup tests build and run the program and
-        # read its fixtures; the frontend never reads platform/desktop.
-        self.assertEqual(runs("platform/desktop/src/main.rs"), {"backend", "desktop"})
-        # The program builds against dreamer-core, so core-only changes run its checks.
-        self.assertIn("desktop", runs("platform/archestra-rs/dreamer-core/src/lib.rs"))
-        # The release lock changes the platform image, not the program's build.
-        self.assertEqual(runs("platform/desktop/release.lock.json"), {"backend"})
-        # The desktop release PR: its manifest is read by release-please only;
-        # its Cargo.toml runs the desktop checks.
-        self.assertEqual(runs(".github/release-please/desktop/.release-please-manifest.json"), set())
-        self.assertEqual(runs(".github/release-please/desktop/.release-please-manifest.json",
-                              "platform/desktop/CHANGELOG.md", "platform/desktop/Cargo.toml",
-                              "platform/desktop/Cargo.lock"), {"backend", "desktop"})
-
-    def test_shared_ci_plumbing_runs_every_family(self):
-        for path in (".github/workflows/on-pull-requests.yml", ".github/actions/setup-env/action.yml",
-                     ".github/scripts/queue-job-inputs.py"):
-            with self.subTest(path=path):
-                self.assertEqual(inputs.classify([path]), ALL)
-
-    def test_unknown_paths_run_the_skip_list_suites(self):
-        self.assertEqual(runs("platform/new-package/index.ts"), {"backend", "frontend"})
-        self.assertEqual(runs(".github/workflows/some-new-workflow.yml"), {"backend", "frontend"})
-
-    def test_cli_handles_renames_deletions_and_invalid_base(self):
-        with tempfile.TemporaryDirectory() as directory:
-            def git(*args):
-                return subprocess.check_output(["git", *args], cwd=directory, stderr=subprocess.DEVNULL).decode().strip()
-            git("init", "-q")
-            git("config", "user.name", "CI test")
-            git("config", "user.email", "test@example.invalid")
-            root = Path(directory)
-            (root / "platform/archestra-rs").mkdir(parents=True)
-            (root / "platform/archestra-rs/lib.rs").write_text("fn main() {}")
-            git("add", ".")
-            git("commit", "-qm", "base")
-            base = git("rev-parse", "HEAD")
-            (root / "docs").mkdir()
-            (root / "platform/archestra-rs/lib.rs").rename(root / "docs/moved.rs")
-            git("add", "-A")
-            git("commit", "-qm", "move")
-            script = ROOT / ".github/scripts/queue-job-inputs.py"
-            result = subprocess.run(["python3", str(script), base, "HEAD"], cwd=directory,
-                                    capture_output=True, text=True, check=True)
-            self.assertEqual(result.stdout.splitlines(), [
-                "backend=true", "frontend=false", "platform_rust=true", "ai_labs=false",
-                "desktop=false",
-            ])
-            result = subprocess.run(["python3", str(script), "missing", "HEAD"], cwd=directory, capture_output=True)
+    def classify(self, branch="main", event="merge_group", error=False, **overrides):
+        head = self.commit()
+        group = {"base_ref": f"refs/heads/{branch}", "base_sha": self.base, "head_sha": head,
+                 "head_ref": f"refs/heads/gh-readonly-queue/{branch}/pr-42-{head}", **overrides}
+        payload = self.root / "event.json"
+        payload.write_text(json.dumps({"merge_group": group} if event == "merge_group" else {}))
+        result = subprocess.run(
+            ["python3", str(ROOT / ".github/scripts/queue-job-inputs.py")], cwd=self.root,
+            capture_output=True, text=True, env=os.environ | {
+                "GITHUB_EVENT_PATH": str(payload), "GITHUB_EVENT_NAME": event, "GITHUB_SHA": head,
+                "BASE_SHA": self.base, "CHECK_STATIC_INPUTS": "true",
+            },
+        )
+        if error:
             self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(result.stdout, "")
+            return
+        self.assertEqual(result.returncode, 0, result.stderr)
+        decisions = dict(line.split("=") for line in result.stdout.splitlines())
+        self.assertEqual(set(decisions), {"platform", "desktop", "platform_rust", "ai_labs", "desktop_static"})
+        self.assertTrue(set(decisions.values()) <= {"true", "false"})
+        return {name for name, value in decisions.items() if value == "true"}
+
+    def test_pr_never_starts_suites_even_with_release_files(self):
+        self.platform.write_text('{"platform":"1.6.0-rc.1"}')
+        self.assertEqual(self.classify(event="pull_request"), set())
+
+    def test_feature_and_backport_only_request_static_checks(self):
+        for path in ("platform/archestra-rs/lib.rs", "ai-labs/main.rs", "platform/desktop/Cargo.lock"):
+            file = self.root / path
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text("changed")
+        self.platform.write_text('{ "platform": "1.5.0" }')
+        for branch in ("main", "release/1.5"):
+            self.assertEqual(self.classify(branch), {"platform_rust", "ai_labs", "desktop_static"})
+
+    def test_rc_and_stable_release_run_all_suites_even_with_only_a_version_bump(self):
+        for branch, version in (("main", "1.6.0-rc.1"), ("release/1.5", "1.5.1")):
+            self.platform.write_text(json.dumps({"platform": version}))
+            self.assertEqual(self.classify(branch), {"platform", "desktop"})
+
+    def test_desktop_only_release(self):
+        self.desktop.write_text('[package]\nversion = "0.1.1"')
+        self.assertEqual(self.classify(), {"desktop", "desktop_static"})
+
+    def test_invalid_group_or_manifest_never_reports_skip(self):
+        self.classify(base_sha="missing", error=True)
+        self.classify(head_sha="a" * 40, error=True)
+        self.classify(head_ref="refs/heads/main", error=True)
+        self.desktop.write_text('[package]')
+        self.classify(error=True)
+        self.platform.unlink()
+        self.classify("release/1.5", error=True)
+
+
+class WorkflowPolicyTests(unittest.TestCase):
+    def test_workflow_conditions_select_suites_only_for_their_release(self):
+        # Evaluate the workflows' actual job and step conditions. Use a diff
+        # that triggers every static job so a missing step guard is visible.
+        conditions = {}
+        for filename, jobs in {
+            "on-pull-requests": {
+                "platform": ["migration-kit-checks", "openappa-native-tests", "backend-test-dependencies",
+                             "backend-usage-limits-tests", "backend-unit-tests", "backend-connect-setup-tests",
+                             "frontend-integration-tests"],
+                "desktop": ["desktop-clean-image"],
+                "mixed": ["ci-script-tests", "platform-lint-and-unit-tests", "platform-rust-checks",
+                          "ai-labs-rust-checks", "desktop-checks", "helm-chart-linting-and-tests"],
+            },
+            "platform-e2e-tests": {
+                "platform": ["platform-e2e-k8s-tests", "platform-e2e-hibernation-tests",
+                             "platform-e2e-lite-tests", "platform-quickstart-e2e-tests",
+                             "docs-screenshot-capture", "platform-rust-napi-musl-smoke"],
+                "images": ["platform-e2e-build"], "placeholder": ["platform-e2e-build-placeholder"],
+            },
+            "database-migration-checks": {"platform": ["validate"]},
+        }.items():
+            source = (ROOT / f".github/workflows/{filename}.yml").read_text()
+            for family, names in jobs.items():
+                for job in names:
+                    section = re.split(r"^  [\w-]+:\n", source.split(f"\n  {job}:\n", 1)[1], maxsplit=1, flags=re.M)[0]
+                    job_if = re.search(r"^    if: (.*)$", section, re.M).group(1)
+                    if family != "mixed":
+                        conditions[job] = [family, job_if]
+                        continue
+                    for step in re.split(r"^      - name: ", section, flags=re.M)[1:]:
+                        command = step.partition("        run: ")[2]
+                        if not re.search(r"--test\b|unittest|\.test\.sh|cargo test|turbo check:ci|pnpm .*test:", command):
+                            continue
+                        name = step.splitlines()[0]
+                        step_if = re.search(r"^        if: (.*)$", step, re.M)
+                        self.assertIsNotNone(step_if, f"{job}: {name}")
+                        target = "desktop" if job == "desktop-checks" or name == "Test CI and release scripts" else "platform"
+                        conditions[f"{job}: {name}"] = [target, job_if, step_if.group(1)]
+        program = r"""
+const vm = require('node:vm');
+const assert = require('node:assert/strict');
+const conditions = JSON.parse(process.argv[1]);
+for (const [event_name, platform, desktop] of [
+  ['pull_request', false, false], ['merge_group', false, false],
+  ['merge_group', true, true], ['merge_group', false, true],
+  ['schedule', false, false], ['workflow_dispatch', false, false],
+]) {
+  const scanner = ['schedule', 'workflow_dispatch'].includes(event_name);
+  const expected = {platform, desktop, images: platform || scanner, placeholder: !platform && !scanner};
+  const outputs = {platform: String(platform), desktop: String(desktop),
+    platform_rust: 'true', ai_labs: 'true', desktop_static: 'true', run: String(platform), should_run: String(platform)};
+  const input = {result: 'success', outputs};
+  const context = {github: {event_name, event: {action: 'labeled', label: {name: 'run-e2e'}}},
+    runner: {os: 'Linux'}, always: () => true, cancelled: () => false,
+    needs: {'changed-inputs': input, 'platform-e2e-inputs': input, detect: input}};
+  for (const [job, [family, ...guards]] of Object.entries(conditions)) {
+    const runs = guards.every(guard => vm.runInNewContext(
+      guard.replace(/^\$\{\{ (.*) \}\}$/, '$1').replace(/needs\.([\w-]+)/g, "needs['$1']"), context));
+    assert.equal(runs, expected[family], `${job} on ${event_name} platform=${platform} desktop=${desktop}`);
+  }
+}
+"""
+        subprocess.run(["node", "-e", program, json.dumps(conditions)], check=True)
 
 
 class ReleaseTagTests(unittest.TestCase):

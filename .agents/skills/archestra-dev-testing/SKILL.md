@@ -55,19 +55,15 @@ you cannot name the bug, there is no test to write.
 
 ## Local checks and merge queue
 
-Ordinary PR pushes run the PR policy checks; the expensive build, lint, test,
-and E2E jobs run on `merge_group`. Their skipped PR status is a queue-entry
-signal, not evidence that the code passed those checks. Before marking a PR
-ready, run the relevant checks locally from `platform/` with `pnpm` (including
-focused tests for changed behavior) and review the PR policy results. Use the
-`run-e2e` label when browser coverage is worth getting before queue entry.
+Ordinary PRs and merge groups skip CI test suites. The queue still runs static
+checks and builds. A platform version change in the merge group runs the full
+suite, including browser tests. Desktop releases run desktop and CI script
+tests. For feedback before release, run focused checks locally from `platform/`.
 
 When asked to add a PR to the merge queue or repair queue CI, load
 [archestra-merge-queue](../archestra-merge-queue/SKILL.md) and follow it through
 merge or an actionable blocker. It covers queue identity, failure diagnosis,
-local reproduction, fixes, publication, and requeueing. Release-please PRs are
-an exception to queue-only validation: their platform lint/build job also runs
-before queue entry so generated release files can be committed.
+local reproduction, fixes, publication, and requeueing.
 
 ## Pick the level
 

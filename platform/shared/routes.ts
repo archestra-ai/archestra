@@ -247,6 +247,7 @@ export const RouteId = {
   InitiateOAuth: "initiateOAuth",
   HandleOAuthCallback: "handleOAuthCallback",
   GetOAuthClientInfo: "getOAuthClientInfo",
+  GetMcpOAuthClientMetadataDocument: "getMcpOAuthClientMetadataDocument",
   SubmitOAuthConsent: "submitOAuthConsent",
 
   // Team Routes

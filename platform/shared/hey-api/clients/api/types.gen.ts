@@ -122136,6 +122136,99 @@ export type BulkDeleteOauthClientsResponses = {
 
 export type BulkDeleteOauthClientsResponse = BulkDeleteOauthClientsResponses[keyof BulkDeleteOauthClientsResponses];
 
+export type GetMcpOAuthClientMetadataDocumentData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/mcp/oauth/client-metadata.json';
+};
+
+export type GetMcpOAuthClientMetadataDocumentErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type GetMcpOAuthClientMetadataDocumentError = GetMcpOAuthClientMetadataDocumentErrors[keyof GetMcpOAuthClientMetadataDocumentErrors];
+
+export type GetMcpOAuthClientMetadataDocumentResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        client_id: string;
+        client_name: string;
+        client_uri: string;
+        redirect_uris: Array<string>;
+        grant_types: Array<string>;
+        response_types: Array<string>;
+        token_endpoint_auth_method: 'none';
+        application_type: 'native';
+    };
+};
+
+export type GetMcpOAuthClientMetadataDocumentResponse = GetMcpOAuthClientMetadataDocumentResponses[keyof GetMcpOAuthClientMetadataDocumentResponses];
+
 export type InitiateOAuthData = {
     body: {
         catalogId: string;

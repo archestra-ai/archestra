@@ -35,7 +35,8 @@ export type DreamerViewer = {
  *   admin (`ARCHESTRA_DREAMER_ADMIN`); the service anonymizes other people's
  *   names for the admin.
  * - Every insight and proposal of the organization, with all its entries,
- *   is visible to everyone in it.
+ *   is visible to everyone in it, but for a personal handoff: a brief about
+ *   one person's own work (their reviews, their permissions) is theirs alone.
  * - A proposal's citations are read as written (the snapshot), less the
  *   pieces withdrawn since.
  */
@@ -103,10 +104,13 @@ export const dreamerVisibility = {
 
   /** A row of the proposals table the viewer may see. */
   proposal(viewer: DreamerViewer): SQL {
-    return eq(
-      schema.dreamerProposalsTable.organizationId,
-      viewer.organizationId,
-    );
+    const proposals = schema.dreamerProposalsTable;
+    return sql`(${eq(proposals.organizationId, viewer.organizationId)} and (
+      ${proposals.changeKind} <> 'handoff' or ${proposals.scope} <> 'personal'
+      or exists (
+        select 1 from (${proposalCitations()}) pc where pc.user_id = ${viewer.userId}
+      )
+    ))`;
   },
 };
 

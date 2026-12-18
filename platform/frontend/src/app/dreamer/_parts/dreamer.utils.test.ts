@@ -1,4 +1,7 @@
-import type { DreamerProposalBody } from "@archestra/shared/dreamer";
+import type {
+  DreamerProposalBody,
+  DreamerProposalFit,
+} from "@archestra/shared/dreamer";
 import { describe, expect, it } from "vitest";
 import type { DreamerProposal, DreamerRun } from "./dreamer.query";
 import {
@@ -12,6 +15,8 @@ import {
   runStatusLabel,
   serializeOwnerFilter,
   serializeRunFilter,
+  sizeLabel,
+  sortProposals,
 } from "./dreamer.utils";
 
 describe("proposalDiff", () => {
@@ -73,6 +78,66 @@ describe("proposalDiff", () => {
       },
     ]);
   });
+
+  it("shows a deletion as removed lines, then each other file of a setup", () => {
+    const diff = proposalDiff(
+      proposal({
+        changeKind: "setup",
+        body: body({
+          edits: [{ old: "Stale line\n", new: "" }],
+          additional_files: [
+            {
+              path: "docs/setup.md",
+              destination:
+                "repo:github.com/archestra-ai/archestra:docs/setup.md",
+              edits: [{ old: "", new: "Run make setup." }],
+              fit: FIT,
+            },
+          ],
+        }),
+      }),
+    );
+
+    expect(diff).toEqual([
+      { path: "AGENTS.md", lines: [{ kind: "remove", text: "Stale line" }] },
+      {
+        path: "docs/setup.md",
+        lines: [{ kind: "add", text: "Run make setup." }],
+      },
+    ]);
+  });
+
+  it("shows no diff for a handoff", () => {
+    expect(proposalDiff(handoffProposal())).toEqual([]);
+  });
+});
+
+describe("sortProposals", () => {
+  it("puts the heaviest first, keeping equal weights in the server's order", () => {
+    const sorted = sortProposals(
+      [
+        ["light", 0.1],
+        ["heavy-a", 0.9],
+        ["mid", 0.5],
+        ["heavy-b", 0.9],
+      ].map(([id, weight]) => ({ id, body: body({ weight: Number(weight) }) })),
+    );
+    expect(sorted.map((item) => item.id)).toEqual([
+      "heavy-a",
+      "heavy-b",
+      "mid",
+      "light",
+    ]);
+  });
+});
+
+describe("sizeLabel", () => {
+  it("shows the file's lines against its context cap, or unbounded", () => {
+    expect(sizeLabel({ ...FIT, base_lines: 120, context_cap: 200 })).toBe(
+      "120 / 200",
+    );
+    expect(sizeLabel({ ...FIT, context_cap: null })).toBe("unbounded");
+  });
 });
 
 describe("proposalTitle", () => {
@@ -90,6 +155,10 @@ describe("proposalTitle", () => {
         proposal({ changeKind: "rule", body: body({ rationale: "" }) }),
       ),
     ).toBe("AGENTS.md");
+  });
+
+  it("names a handoff by its brief's title", () => {
+    expect(proposalTitle(handoffProposal())).toBe("Fix the flaky login test");
   });
 });
 
@@ -190,6 +259,38 @@ describe("run filter", () => {
 
 // === internal ===
 
+const FIT: DreamerProposalFit = {
+  changed_lines: 1,
+  positive_net: 1,
+  net_lines: 1,
+  allowed_growth: 5,
+  base_lines: 40,
+  context_cap: 200,
+};
+
+function handoffProposal(): DreamerProposal {
+  return {
+    ...proposal({
+      changeKind: "handoff",
+      body: body({
+        to: {
+          scope: "team",
+          path: null,
+          destination: "repo:github.com/archestra-ai/archestra",
+        },
+        fit: null,
+        handoff: {
+          title: "Fix the flaky login test",
+          owner: "coding_agent",
+          problem: "It fails one run in five.\nOnly on CI.",
+          recommended_action: "Wait for the session cookie.",
+        },
+      }),
+    }),
+    target: "github.com/archestra-ai/archestra",
+  };
+}
+
 /** A body as the curator writes it, with `fields` over it. */
 function body(fields: Partial<DreamerProposalBody>): DreamerProposalBody {
   return {
@@ -199,7 +300,9 @@ function body(fields: Partial<DreamerProposalBody>): DreamerProposalBody {
     grounding: [],
     weight: 1,
     budget: 20,
-    fit: { changed_lines: 1, positive_net: 1 },
+    fit: FIT,
+    additional_files: [],
+    handoff: null,
     new_skill: null,
     ...fields,
   };
@@ -221,7 +324,7 @@ function proposal(
     runId: "r-1",
     scope: "team",
     repo: "github.com/archestra-ai/archestra",
-    target: fields.body.to.path,
+    target: fields.body.to.path ?? "personal",
     supportPieces: 1,
     corpusPieces: 10,
     peopleCount: 1,

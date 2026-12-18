@@ -1,5 +1,6 @@
 import type {
   DreamerChangeKind,
+  DreamerHandoffOwner,
   DreamerLabelTarget,
   DreamerScope,
 } from "@archestra/shared/dreamer";
@@ -36,6 +37,14 @@ export const dreamerFeedback = {
         labeledAt: labels.updatedAt,
         changeKind: proposals.changeKind,
         proposalTarget: proposals.target,
+        proposalScope: proposals.scope,
+        /** Whom a dismissed handoff was for. */
+        recipient: sql<DreamerHandoffOwner | null>`${proposals.body} -> 'handoff' ->> 'owner'`,
+        /** The other files of a dismissed multi-file setup. */
+        additionalTargets: sql<string[]>`coalesce((
+          select array_agg(f.e ->> 'path') from jsonb_array_elements(
+            coalesce(${proposals.body} -> 'additional_files', '[]'::jsonb)) f(e)
+        ), '{}'::text[])`,
         insightWhat: insights.what,
         recordIds: sql<string[]>`coalesce(case ${labels.targetType}
           when 'insight' then (
@@ -94,13 +103,21 @@ export const dreamerFeedback = {
                 targetId: row.targetId,
                 changeKind: row.changeKind,
                 target: row.proposalTarget,
+                additionalTargets: row.additionalTargets,
+                recipient: row.recipient,
                 pieces: refsOf(row.pieces),
                 prompts: intentPromptsOf(row.pieces),
               },
             ]
           : [],
       ),
+      // A personal handoff's comment is about one person's own work: it may
+      // keep the same handoff from coming back, but no curator reads it.
       rejected: rows
+        .filter(
+          (row) =>
+            !(row.changeKind === "handoff" && row.proposalScope === "personal"),
+        )
         .slice(0, params.limit ?? REJECTED_EDITS_LIMIT)
         .map((row) => ({
           targetType: row.targetType,
@@ -147,8 +164,15 @@ export type DreamerDismissedIntent = {
   targetId: string;
   /** The dismissed proposal's kind; null for an insight or a proposal since deleted. */
   changeKind: DreamerChangeKind | null;
-  /** The dismissed proposal's destination path; null as `changeKind` is. */
+  /**
+   * The dismissed proposal's destination path, or for a handoff its repo or
+   * `personal`; null as `changeKind` is.
+   */
   target: string | null;
+  /** The other files of a dismissed multi-file setup. */
+  additionalTargets: string[];
+  /** Whom a dismissed handoff was for; null for any other item. */
+  recipient: DreamerHandoffOwner | null;
   pieces: DreamerPieceRef[];
   /** The prompts behind the dismissed entries; null when unknown. */
   prompts: DreamerIntentPrompt[] | null;

@@ -1,5 +1,6 @@
 import type {
   DreamerChangeKind,
+  DreamerProposalBody,
   DreamerRunStatus,
   DreamerScope,
 } from "@archestra/shared/dreamer";
@@ -13,6 +14,7 @@ import {
 } from "@/models/dreamer-feedback";
 import { dreamerTransaction } from "@/models/dreamer-write";
 import { describe, expect, test } from "@/test";
+import { dreamerProposalBody } from "@/test/dreamer-proposal-body";
 import { useDreamerTestApp } from "@/test/dreamer-route-app";
 import type {
   DreamerCitation,
@@ -89,6 +91,7 @@ describe("proposals up for review, and what their labels feed back", () => {
     target?: string;
     intentKey?: string;
     fingerprint?: string;
+    body?: DreamerProposalBody;
   }) {
     const scope = params.scope ?? "team";
     return ctx.makeProposal({
@@ -277,6 +280,110 @@ describe("proposals up for review, and what their labels feed back", () => {
       expect(
         await ids(ctx.alice, "/api/dreamer/proposals?owner=shared"),
       ).toEqual([newer]);
+    });
+
+    test("a personal handoff is its owner's alone; a team handoff is everyone's", async () => {
+      await sendSessions();
+      const runId = await run();
+      const handoff = (owner: "human" | "coding_agent") =>
+        dreamerProposalBody({
+          to: { scope: "personal", path: null, destination: "personal" },
+          edits: [],
+          fit: null,
+          handoff: {
+            title: "Reviews block merges",
+            owner,
+            problem: "PRs wait two days for a review.",
+            recommended_action: "Add a second reviewer.",
+          },
+        });
+      const personal = await propose({
+        runId,
+        scope: "personal",
+        changeKind: "handoff",
+        target: "personal",
+        citations: [cite(ctx.alice, "s1"), cite(ctx.alice, "s2")],
+        body: handoff("human"),
+      });
+      const team = await propose({
+        runId,
+        changeKind: "handoff",
+        target: REPO,
+        citations: [cite(ctx.alice, "s3"), cite(ctx.bob, "b1")],
+        body: handoff("coding_agent"),
+      });
+
+      expect(await ids(ctx.alice)).toEqual([personal, team].sort());
+      for (const user of [ctx.bob, ctx.carol]) {
+        expect(await ids(user)).toEqual([team]);
+        const detail = await get(user, `/api/dreamer/proposals/${personal}`);
+        expect(detail.statusCode).toBe(404);
+        const labeled = await label(user, "proposal", personal, "good");
+        expect(labeled.statusCode).toBe(404);
+      }
+
+      // Its owner's comment keeps it from coming back, but no curator reads it.
+      for (const id of [personal, team]) {
+        const labeled = await label(ctx.alice, "proposal", id, "bad", "No");
+        expect(labeled.statusCode).toBe(200);
+      }
+      const feedback = await dreamerFeedback.forCuratorScope({
+        organizationId: ctx.organizationId,
+        canonicalRepo: REPO,
+      });
+      expect(feedback.rejected.map((r) => r.targetId)).toEqual([team]);
+      expect(
+        feedback.dismissed
+          .map((d) => [d.targetId, d.recipient])
+          .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
+      ).toEqual(
+        [
+          [personal, "human"],
+          [team, "coding_agent"],
+        ].sort((a, b) => a[0].localeCompare(b[0])),
+      );
+    });
+
+    test("a newer handoff hides an older one for the same recipient only", async () => {
+      await sendSessions();
+      const citations = [cite(ctx.alice, "s1"), cite(ctx.bob, "b1")];
+      const body = (owner: "human" | "coding_agent") =>
+        dreamerProposalBody({
+          edits: [],
+          fit: null,
+          handoff: {
+            title: "Flaky e2e",
+            owner,
+            problem: "The e2e job fails one run in three.",
+            recommended_action: "Quarantine and fix the test.",
+          },
+        });
+      const first = await run();
+      const forAgent = await propose({
+        runId: first,
+        changeKind: "handoff",
+        target: REPO,
+        citations,
+        body: body("coding_agent"),
+      });
+      const forPerson = await propose({
+        runId: first,
+        changeKind: "handoff",
+        target: REPO,
+        citations,
+        body: body("human"),
+      });
+      const second = await run();
+      const newerForAgent = await propose({
+        runId: second,
+        changeKind: "handoff",
+        target: REPO,
+        citations,
+        body: body("coding_agent"),
+      });
+
+      expect(await ids(ctx.carol)).toEqual([forPerson, newerForAgent].sort());
+      expect(await ids(ctx.carol)).not.toContain(forAgent);
     });
   });
 
@@ -589,6 +696,8 @@ describe("proposals up for review, and what their labels feed back", () => {
           target: null,
           pieces: pieces([ctx.bob, "b2"], [ctx.alice, "s2"]),
           prompts: null,
+          additionalTargets: [],
+          recipient: null,
         },
         {
           targetType: "proposal",
@@ -597,6 +706,8 @@ describe("proposals up for review, and what their labels feed back", () => {
           target: "CLAUDE.md",
           pieces: pieces([ctx.alice, "s3"]),
           prompts: null,
+          additionalTargets: [],
+          recipient: null,
         },
         {
           targetType: "proposal",
@@ -605,6 +716,8 @@ describe("proposals up for review, and what their labels feed back", () => {
           target: "CLAUDE.md",
           pieces: pieces([ctx.bob, "b1"], [ctx.alice, "s1"]),
           prompts: null,
+          additionalTargets: [],
+          recipient: null,
         },
       ]);
     });

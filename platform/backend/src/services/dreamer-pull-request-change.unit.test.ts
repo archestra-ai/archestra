@@ -5,9 +5,12 @@ import { dreamerCore } from "./dreamer-pipeline/core";
 import {
   acceptsPullRequest,
   applyEdits,
+  changedFiles,
+  type DreamerBaseFile,
   hostRepoOf,
   pullRequestText,
   referencePath,
+  utf8TextOf,
 } from "./dreamer-pull-request-change";
 import { DreamerSinkError, type DreamerSinkProposal } from "./dreamer-sink";
 
@@ -31,6 +34,10 @@ describe("acceptsPullRequest", () => {
       acceptsPullRequest(proposal({ target: "~/.claude/CLAUDE.md" })),
     ).toBe(false);
     expect(acceptsPullRequest(proposal({ body: { edits: [] } }))).toBe(false);
+  });
+
+  test("never takes a handoff, which edits no file", () => {
+    expect(acceptsPullRequest(proposal({ changeKind: "handoff" }))).toBe(false);
   });
 });
 
@@ -76,18 +83,27 @@ test("a repo path is relative to the repo's root and nothing else", () => {
 
 test("applyEdits replaces each old text, appends, and adds the new text of the others at the end", () => {
   const file = "# Skill\n\nRun the tests.\n\nCost: $1";
-  const result = applyEdits(file, [
-    { old: "Run the tests.", new: "Run the focused tests first." },
-    { old: "Not in the file", new: "A step that goes somewhere." },
-    { old: "Cost: $1", new: "Cost: $$2" },
-    { old: "", new: "Appended.\n" },
-  ]);
+  const result = applyEdits({
+    path: "SKILL.md",
+    file,
+    edits: [
+      { old: "Run the tests.", new: "Run the focused tests first." },
+      { old: "Not in the file", new: "A step that goes somewhere." },
+      { old: "Cost: $1", new: "Cost: $$2" },
+      { old: "", new: "Appended.\n" },
+    ],
+  });
   expect(result.text).toBe(
     "# Skill\n\nRun the focused tests first.\n\nCost: $$2\nA step that goes somewhere.\nAppended.\n",
   );
   expect(result.atEnd).toEqual([2]);
-  expect(applyEdits("", [{ old: "", new: "# New\n" }]).text).toBe("# New\n");
-  expect(() => applyEdits("x", [])).toThrow(DreamerSinkError);
+  expect(
+    applyEdits({ path: "a.md", file: "", edits: [{ old: "", new: "# New\n" }] })
+      .text,
+  ).toBe("# New\n");
+  expect(() => applyEdits({ path: "a.md", file: "x", edits: [] })).toThrow(
+    DreamerSinkError,
+  );
 });
 
 test("applyEdits lands every edit on the file as it was, not on what another edit wrote", () => {
@@ -95,15 +111,21 @@ test("applyEdits lands every edit on the file as it was, not on what another edi
     { old: "Alpha one", new: "Alpha Beta" },
     { old: "Beta", new: "Gamma" },
   ];
-  expect(applyEdits("Alpha one\nBeta two\n", edits)).toEqual({
+  expect(
+    applyEdits({ path: "a.md", file: "Alpha one\nBeta two\n", edits }),
+  ).toEqual({
     text: "Alpha Beta\nGamma two\n",
     atEnd: [],
   });
   expect(() =>
-    applyEdits("Alpha one\n", [
-      { old: "Alpha", new: "A" },
-      { old: "one", new: "1" },
-    ]),
+    applyEdits({
+      path: "a.md",
+      file: "Alpha one\n",
+      edits: [
+        { old: "Alpha", new: "A" },
+        { old: "one", new: "1" },
+      ],
+    }),
   ).toThrow(DreamerSinkError);
 });
 
@@ -122,8 +144,7 @@ test("pullRequestText has the change, why, counts and link, and names edits to m
       changeKind: "skill_edit",
       target: ".agents/skills/ci-debug/SKILL.md",
     }),
-    path: ".agents/skills/ci-debug/SKILL.md",
-    atEnd: [2, 3],
+    files: [{ path: ".agents/skills/ci-debug/SKILL.md", atEnd: [2, 3] }],
     proposalUrl: "https://archestra.example/dreamer/proposals/p1",
   });
   expect(text.title).toBe("chore: update the ci-debug skill");
@@ -132,14 +153,14 @@ test("pullRequestText has the change, why, counts and link, and names edits to m
       "**Change.** Edits the skill in `.agents/skills/ci-debug/SKILL.md`.",
       "**Why.** People asked before every push.",
       "Seen in 2 of the 5 pieces the run looked at, by 2 people.",
-      "**To move by hand.** Edits 2 and 3: the text to replace is no longer in the file, so the new text is added at its end. Move it to where it belongs.",
+      "**To move by hand.** Edits 2 and 3 of `.agents/skills/ci-debug/SKILL.md`: the text to replace is no longer in the file, so the new text is added at its end. Move it to where it belongs.",
       "[The proposal in Dreamer](https://archestra.example/dreamer/proposals/p1)",
     ].join("\n\n"),
   );
 
   const rule = pullRequestText({
     proposal: proposal(),
-    path: "AGENTS.md",
+    files: [{ path: "AGENTS.md", atEnd: [] }],
     proposalUrl: "https://archestra.example/dreamer/proposals/p1",
   });
   expect(rule.title).toBe("chore: add a rule to AGENTS.md");
@@ -157,7 +178,10 @@ test("pullRequestText has the change, why, counts and link, and names edits to m
         },
       },
     }),
-    path: ".agents/skills/release-notes/SKILL.md",
+    files: [
+      { path: ".agents/skills/release-notes/SKILL.md", atEnd: [] },
+      { path: ".agents/skills/release-notes/references/a.md", atEnd: [] },
+    ],
     proposalUrl: "https://archestra.example/dreamer/proposals/p1",
   });
   expect(skill.title).toBe("chore: add the release-notes skill");
@@ -166,14 +190,142 @@ test("pullRequestText has the change, why, counts and link, and names edits to m
   );
   const setup = pullRequestText({
     proposal: proposal({ changeKind: "setup" }),
-    path: ".gitignore",
+    files: [
+      { path: ".gitignore", atEnd: [] },
+      { path: ".claude/settings.json", atEnd: [1] },
+      { path: ".claude/hooks/check.sh", atEnd: [] },
+    ],
     proposalUrl: "https://archestra.example/dreamer/proposals/p1",
   });
-  expect(setup.title).toBe("chore: update .gitignore");
-  expect(setup.body).toContain(
-    "**Change.** Changes the setup in `.gitignore`.",
-  );
+  expect(setup.title).toBe("chore: update .gitignore and 2 other files");
+  expect(setup.body.split("\n\n")).toEqual([
+    "**Change.** Changes the setup in `.gitignore`, `.claude/settings.json` and `.claude/hooks/check.sh`.",
+    "**Why.** People asked before every push.",
+    "Seen in 2 of the 5 pieces the run looked at, by 2 people.",
+    "**To move by hand.** Edit 1 of `.claude/settings.json`: the text to replace is no longer in the file, so the new text is added at its end. Move it to where it belongs.",
+    "[The proposal in Dreamer](https://archestra.example/dreamer/proposals/p1)",
+  ]);
+
+  expect(() =>
+    pullRequestText({
+      proposal: proposal({ changeKind: "handoff" }),
+      files: [{ path: "AGENTS.md", atEnd: [] }],
+      proposalUrl: "https://archestra.example/dreamer/proposals/p1",
+    }),
+  ).toThrow(DreamerSinkError);
 });
+
+test("utf8TextOf reads UTF-8 text and refuses other bytes rather than rewrite them", () => {
+  expect(utf8TextOf(Buffer.from("\uFEFFcafé\n"))).toBe("\uFEFFcafé\n");
+  expect(utf8TextOf(Buffer.from([0x68, 0xff]))).toBeNull();
+  expect(utf8TextOf(Buffer.from("a\0b"))).toBeNull();
+});
+
+describe("changedFiles", () => {
+  const repo: Record<string, DreamerBaseFile> = {
+    ".claude/settings.json": { text: "{}\n", mode: "100644" },
+    "scripts/check.sh": { text: "exit 0\n", mode: "100755" },
+  };
+  const readBase = async (path: string) => repo[path] ?? null;
+  const setup = (additional: Array<{ path: string; old: string }>) =>
+    proposal({
+      changeKind: "setup",
+      target: ".claude/settings.json",
+      body: {
+        edits: [{ old: "{}", new: '{ "a": 1 }' }],
+        additional_files: additional.map(({ path, old }) => ({
+          path,
+          destination: `repo:github.com/archestra-ai/archestra:${path}`,
+          edits: [{ old, new: "exit 1" }],
+          fit: dreamerProposalBody().fit ?? never(),
+        })),
+      },
+    });
+
+  test("edits a setup change's target and other files, each keeping its mode and its own edits to move", async () => {
+    expect(
+      await changedFiles({
+        proposal: setup([{ path: "./scripts/check.sh", old: "exit 2" }]),
+        readBase,
+        branch: "main",
+      }),
+    ).toEqual([
+      {
+        path: ".claude/settings.json",
+        text: '{ "a": 1 }\n',
+        mode: "100644",
+        atEnd: [],
+      },
+      {
+        path: "scripts/check.sh",
+        text: "exit 0\nexit 1\n",
+        mode: "100755",
+        atEnd: [1],
+      },
+    ]);
+  });
+
+  test("refuses a file twice, a file not on the branch, and other files outside a setup change", async () => {
+    for (const refused of [
+      setup([{ path: "./.claude/settings.json", old: "{}" }]),
+      setup([{ path: "scripts/missing.sh", old: "exit 0" }]),
+      setup([{ path: "../outside.sh", old: "exit 0" }]),
+      {
+        ...setup([{ path: "scripts/check.sh", old: "exit 0" }]),
+        changeKind: "rule" as const,
+      },
+      proposal({ changeKind: "handoff" }),
+    ]) {
+      await expect(
+        changedFiles({ proposal: refused, readBase, branch: "main" }),
+      ).rejects.toThrow(DreamerSinkError);
+    }
+  });
+
+  test("refuses a new skill whose reference files collide with each other or the branch", async () => {
+    const newSkill = (references: string[]) =>
+      proposal({
+        changeKind: "new_skill",
+        target: "skills/x/SKILL.md",
+        body: {
+          edits: [{ old: "", new: "# X\n" }],
+          new_skill: {
+            name: "x",
+            references: references.map((file) => ({ file, text: "" })),
+          },
+        },
+      });
+    const withReference = async (path: string) =>
+      path === "skills/x/references/b.md"
+        ? { text: "", mode: "100644" as const }
+        : null;
+    expect(
+      (
+        await changedFiles({
+          proposal: newSkill(["a.md"]),
+          readBase: withReference,
+          branch: "main",
+        })
+      ).map((file) => [file.path, file.mode]),
+    ).toEqual([
+      ["skills/x/SKILL.md", "100644"],
+      ["skills/x/references/a.md", "100644"],
+    ]);
+    for (const references of [["a.md", "a.md "], ["b.md"]]) {
+      await expect(
+        changedFiles({
+          proposal: newSkill(references),
+          readBase: withReference,
+          branch: "main",
+        }),
+      ).rejects.toThrow(DreamerSinkError);
+    }
+  });
+});
+
+function never(): never {
+  throw new Error("unreachable");
+}
 
 function proposal(
   overrides: Partial<Omit<DreamerSinkProposal, "body">> & {

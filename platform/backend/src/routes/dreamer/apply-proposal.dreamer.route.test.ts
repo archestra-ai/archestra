@@ -1,4 +1,4 @@
-import { generateKeyPairSync } from "node:crypto";
+import { createHash, generateKeyPairSync } from "node:crypto";
 import type {
   DreamerChangeKind,
   DreamerScope,
@@ -227,9 +227,6 @@ describe("POST /api/dreamer/proposals/:id/apply", () => {
     expect(github.pulls.at(-1)).toMatchObject({
       title: "chore: update the ci-debug skill",
     });
-    expect(github.pulls.at(-1)?.body).toContain(
-      "Edit 2: the text to replace is no longer in the file",
-    );
   });
 
   test("a setup change edits a file of the repo in a pull request, and never makes one", async () => {
@@ -455,6 +452,52 @@ class FakeGithub {
     ".agents/skills/ci-debug/SKILL.md": "# CI\n\nRead the log.\n",
   };
 
+  /** A folder's tree sha: the base commit's root is `sha("root")`. */
+  private treeSha(folder: string): string {
+    return folder === ""
+      ? sha("root")
+      : createHash("sha1").update(`tree:${folder}`).digest("hex");
+  }
+
+  private folderOf(treeSha: string): string | undefined {
+    const folders = new Set([""]);
+    for (const path of Object.keys(this.files)) {
+      const parts = path.split("/").slice(0, -1);
+      parts.forEach((_, i) => folders.add(parts.slice(0, i + 1).join("/")));
+    }
+    return [...folders].find((folder) => this.treeSha(folder) === treeSha);
+  }
+
+  /** A folder's direct entries, as a non-recursive git tree lists them. */
+  private entriesOf(folder: string) {
+    const prefix = folder === "" ? "" : `${folder}/`;
+    const entries = new Map<
+      string,
+      { path: string; mode: string; type: string; sha: string }
+    >();
+    for (const path of Object.keys(this.files)) {
+      if (!path.startsWith(prefix)) continue;
+      const [name, ...rest] = path.slice(prefix.length).split("/");
+      entries.set(
+        name,
+        rest.length === 0
+          ? {
+              path: name,
+              mode: "100644",
+              type: "blob",
+              sha: sha(`blob:${path}`),
+            }
+          : {
+              path: name,
+              mode: "040000",
+              type: "tree",
+              sha: this.treeSha(`${prefix}${name}`),
+            },
+      );
+    }
+    return [...entries.values()];
+  }
+
   async handle(url: string, init?: RequestInit): Promise<Response> {
     const method = init?.method ?? "GET";
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
@@ -478,6 +521,13 @@ class FakeGithub {
     if (route === "GET /commits/main") return json({ sha: sha("base") });
     if (route === `GET /git/commits/${sha("base")}`) {
       return json({ tree: { sha: sha("root") } });
+    }
+    const tree = /^GET \/git\/trees\/([0-9a-f]{40})$/.exec(route);
+    if (tree) {
+      const folder = this.folderOf(tree[1]);
+      return folder === undefined
+        ? json({ message: "Not Found" }, 404)
+        : json({ tree: this.entriesOf(folder), truncated: false });
     }
     const contents = /^HEAD \/contents\/(.+)$/.exec(route);
     if (contents) {

@@ -10,8 +10,8 @@ use dreamer_core::fit::{Applied, Edit, FitRejection};
 use dreamer_core::lanes::{InsightFacts, LaneConfig, LanePlan, UnseenEntry};
 use dreamer_core::partition::InsightId;
 use dreamer_core::sink::{
-    Abstain, BatchContext, Checkout, ProposalDraft, Rejected, Resolved, Routed, SinkLedger,
-    TargetRef,
+    Abstain, BatchContext, Checkout, ProposalDraft, Rejected, Resolved, ResolvedScope, Routed,
+    SinkLedger, TargetRef,
 };
 use dreamer_core::weight::{LineBudget, PieceFriction, Support, Weight};
 use serde::{Deserialize, Serialize};
@@ -146,19 +146,37 @@ pub struct SinkResolveRequest {
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum SinkResolveOutcome {
+    /// A file target.
     Resolved(Box<Resolved>),
+    /// A handoff target: a scope, no file.
+    ResolvedScope(Box<ResolvedScope>),
     Abstain(Abstain),
 }
 
-/// `sinkSubmit`'s input; `resolved` is what `sinkResolve` returned for the draft's target.
+/// `sinkSubmit`'s input; `receipt` is what `sinkResolve` returned for the draft's targets.
 #[derive(Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct SinkSubmitRequest {
     pub draft: ProposalDraft,
-    pub resolved: Resolved,
+    pub receipt: SinkReceipt,
     pub ledger: SinkLedger,
     pub context: BatchContext,
     pub team_people: u32,
+}
+
+/// The resolves a draft rests on: its file's, with those of a multi-file setup's other files in
+/// draft order, or its handoff scope's, which leaves the ledger as it is.
+#[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum SinkReceipt {
+    File {
+        resolved: Box<Resolved>,
+        #[serde(default)]
+        #[cfg_attr(test, ts(optional = nullable))]
+        additional: Vec<Resolved>,
+    },
+    Scope(Box<ResolvedScope>),
 }
 
 #[derive(Serialize)]

@@ -1,7 +1,11 @@
 import type {
   DreamerChangeKind,
   DreamerEntry,
+  DreamerHandoff,
+  DreamerHandoffOwner,
   DreamerInsightKind,
+  DreamerProposalBody,
+  DreamerProposalFit,
   DreamerScope,
   DreamerSkipReason,
 } from "@archestra/shared/dreamer";
@@ -14,6 +18,12 @@ export const CHANGE_KIND_LABELS: Record<DreamerChangeKind, string> = {
   skill_edit: "Skill edit",
   new_skill: "New skill",
   setup: "Setup change",
+  handoff: "Handoff",
+};
+
+export const HANDOFF_OWNER_LABELS: Record<DreamerHandoffOwner, string> = {
+  coding_agent: "Coding agent",
+  human: "Human",
 };
 
 export const SKIP_REASON_LABELS: Record<DreamerSkipReason, string> = {
@@ -118,9 +128,11 @@ export function entrySources(entries: DreamerEntry[]) {
   };
 }
 
-/** The proposal's name: the curator's rationale, or what it changes. */
+/** The proposal's name: a handoff's title, the curator's rationale, or what it changes. */
 export function proposalTitle(proposal: DreamerProposal): string {
-  return proposal.body.rationale || proposal.target;
+  return (
+    proposal.body.handoff?.title || proposal.body.rationale || proposal.target
+  );
 }
 
 type DiffLine = { kind: "add" | "remove"; text: string };
@@ -131,29 +143,76 @@ export type DiffFile = { path: string; lines: DiffLine[] };
 /**
  * The change as a diff per file: the file it goes to, with each edit's `old`
  * lines removed and its `new` lines added, in order (an edit with an empty
- * `old` only adds); then each reference file of a new skill, added whole in
- * `references/` beside its SKILL.md, where apply writes it.
+ * `old` only adds, one with an empty `new` only removes); then each other
+ * file of a multi-file setup; then each reference file of a new skill, added
+ * whole in `references/` beside its SKILL.md, where apply writes it. A
+ * handoff goes to no file, so it has no diff.
  */
 export function proposalDiff(proposal: DreamerProposal): DiffFile[] {
   const lines = (kind: DiffLine["kind"], text: string): DiffLine[] =>
     splitLines(text).map((line) => ({ kind, text: line }));
-  const { to, edits, new_skill } = proposal.body;
+  const editLines = (edits: DreamerProposalBody["edits"]): DiffLine[] =>
+    edits.flatMap((edit) => [
+      ...lines("remove", edit.old),
+      ...lines("add", edit.new),
+    ]);
+  const { to, edits, additional_files, new_skill } = proposal.body;
+  if (to.path === null) return [];
   const skillFolder = to.path.split("/").slice(0, -1).join("/");
   const references =
     proposal.changeKind === "new_skill" ? (new_skill?.references ?? []) : [];
   return [
-    {
-      path: to.path,
-      lines: edits.flatMap((edit) => [
-        ...lines("remove", edit.old),
-        ...lines("add", edit.new),
-      ]),
-    },
+    { path: to.path, lines: editLines(edits) },
+    ...additional_files.map((file) => ({
+      path: file.path,
+      lines: editLines(file.edits),
+    })),
     ...references.map((reference) => ({
       path: `${skillFolder}/references/${reference.file.trim()}`,
       lines: lines("add", reference.text),
     })),
   ];
+}
+
+/**
+ * The order proposals are listed and stepped through: the heaviest first;
+ * equal weights keep the server's order (the sort is stable).
+ */
+export function sortProposals<T extends Pick<DreamerProposal, "body">>(
+  proposals: T[],
+): T[] {
+  return [...proposals].sort((a, b) => b.body.weight - a.body.weight);
+}
+
+/** "0.42" */
+export function weightLabel(weight: number): string {
+  return weight.toFixed(2);
+}
+
+/** "12 lines" */
+export function budgetLabel(budget: number): string {
+  return countLabel(budget, "line", "lines");
+}
+
+/** "+3", "-2", "0" */
+export function netLinesLabel(fit: DreamerProposalFit): string {
+  return fit.net_lines > 0 ? `+${fit.net_lines}` : `${fit.net_lines}`;
+}
+
+/** The file's lines against its context cap: "120 / 200", or "unbounded". */
+export function sizeLabel(fit: DreamerProposalFit): string {
+  return fit.context_cap === null
+    ? "unbounded"
+    : `${fit.base_lines} / ${fit.context_cap}`;
+}
+
+/** A handoff as a plain-text prompt to paste into a coding agent. */
+export function handoffPrompt(handoff: DreamerHandoff): string {
+  return [
+    handoff.title,
+    `Problem:\n${handoff.problem}`,
+    `Recommended action:\n${handoff.recommended_action}`,
+  ].join("\n\n");
 }
 
 /** A pull request's link as `owner/repo#12`; another link as it is. */

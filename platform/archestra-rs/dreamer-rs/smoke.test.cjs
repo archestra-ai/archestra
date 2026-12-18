@@ -270,11 +270,11 @@ const draft = {
   insight_ids: ["i-1"],
   rationale: "seen three times",
 };
-const submitted = sink("sinkSubmit", { draft, resolved });
+const submitted = sink("sinkSubmit", { draft, receipt: { file: { resolved } } });
 assert.match(submitted.routed.fingerprint, /^[0-9a-f]{64}$/);
 assert.match(submitted.routed.intent_key, /^[0-9a-f]{64}$/);
 assert.equal(submitted.ledger.targets.length, 1);
-const ungrounded = sink("sinkSubmit", { draft: { ...draft, grounding: [] }, resolved });
+const ungrounded = sink("sinkSubmit", { draft: { ...draft, grounding: [] }, receipt: { file: { resolved } } });
 assert.equal(ungrounded.rejected.code, "no_grounding");
 assert.deepEqual(ungrounded.ledger, ledger);
 assert.equal(sink("sinkResolve", { target, citations: [] }).abstain.code, "no_citations");

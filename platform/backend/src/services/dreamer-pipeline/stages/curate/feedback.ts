@@ -117,19 +117,27 @@ function dismissalsOn(
     ) {
       continue;
     }
-    // A dismissed insight stands for every kind of change.
+    // A dismissed insight stands for every kind of change, for anyone.
     const kinds = item.changeKind
       ? [item.changeKind]
       : DreamerChangeKindSchema.options;
-    const destination = dismissedDestination(item, sourceRepo);
+    // A multi-file setup was dismissed on each of its files.
+    const destinations = new Map(
+      [item.target, ...item.additionalTargets]
+        .map((target) => dismissedDestination({ ...item, target }, sourceRepo))
+        .map((d) => [JSON.stringify(d), d] as const),
+    );
     for (const kind of kinds) {
-      dismissals.push({
-        canonical_repo: sourceRepo,
-        kind,
-        destination,
-        pieces: item.pieces.map(dreamerPieceId),
-        prompts: item.prompts,
-      });
+      for (const destination of destinations.values()) {
+        dismissals.push({
+          canonical_repo: sourceRepo,
+          kind,
+          destination,
+          pieces: item.pieces.map(dreamerPieceId),
+          prompts: item.prompts,
+          recipient: item.recipient,
+        });
+      }
     }
   }
   return { dismissals, insights };
@@ -150,6 +158,15 @@ function dismissedDestination(
   const path = item.target;
   if (item.targetType !== "proposal" || path === null) return null;
   const owners = unique(item.pieces.map((piece) => piece.userId));
+  if (item.changeKind === "handoff") {
+    // A handoff went to a scope: the person's own, or the repository's team.
+    if (path === "personal") {
+      return owners.length === 1
+        ? { kind: "personal_scope", owner: owners[0] }
+        : null;
+    }
+    return repo !== null ? { kind: "repo_scope", repo } : null;
+  }
   if (path.startsWith("~/")) {
     return owners.length === 1 && dreamerCore.sinkPath(path, true) === path
       ? { kind: "personal", owner: owners[0], path }

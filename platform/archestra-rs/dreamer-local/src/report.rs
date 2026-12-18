@@ -126,20 +126,39 @@ fn markdown(run: &RunResult, top: usize) -> String {
                 .collect();
             let _ = writeln!(md, "Grounding: {}\n", facts.join(", "));
         }
-        md.push_str("```diff\n");
-        for edit in &r.edits {
-            match edit {
-                Edit::Replace { anchor, with } => {
-                    push_lines(&mut md, '-', anchor);
-                    push_lines(&mut md, '+', with);
-                }
-                Edit::Append { text } => push_lines(&mut md, '+', text),
-            }
-            md.push_str("@@\n");
+        if let Some(h) = &r.handoff {
+            let _ = writeln!(
+                md,
+                "**Handoff to {:?}: {}**\n\nProblem: {}\n\nRecommended action: {}\n",
+                h.owner,
+                h.title.trim(),
+                h.problem.trim(),
+                h.recommended_action.trim()
+            );
+            continue;
         }
-        md.push_str("```\n\n");
+        push_diff(&mut md, &r.destination.to_string(), &r.edits);
+        for f in &r.additional_files {
+            push_diff(&mut md, &f.destination.to_string(), &f.edits);
+        }
     }
     md
+}
+
+fn push_diff(md: &mut String, file: &str, edits: &[Edit]) {
+    let _ = writeln!(md, "`{file}`\n");
+    md.push_str("```diff\n");
+    for edit in edits {
+        match edit {
+            Edit::Replace { anchor, with } => {
+                push_lines(md, '-', anchor);
+                push_lines(md, '+', with);
+            }
+            Edit::Append { text } => push_lines(md, '+', text),
+        }
+        md.push_str("@@\n");
+    }
+    md.push_str("```\n\n");
 }
 
 /// `- I001 (problem; 2 sessions, 3 pieces): what`, then its description indented under it.

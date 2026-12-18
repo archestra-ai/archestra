@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { gzipSync } from "node:zlib";
+import { DreamerProposalBodySchema } from "@archestra/shared/dreamer";
 import { eq, sql } from "drizzle-orm";
 import { HttpResponse, http } from "msw";
 import { vi } from "vitest";
@@ -2852,8 +2853,12 @@ describe("the Curator stage", () => {
     const lines = (k: number, word: string) =>
       Array.from({ length: k }, (_, i) => `- ${word} ${i}\n`).join("");
     const model = serveModel(undefined, ({ n, brief, results }) => {
-      // Each edit alone fits; together they exceed the budget.
-      const each = Number(results[0]?.remaining_budget_lines ?? 0) - 2;
+      // Each edit alone fits, its growth too; together they exceed the budget.
+      const each =
+        Math.min(
+          Number(results[0]?.remaining_budget_lines ?? 0),
+          Number(results[0]?.allowed_growth_lines ?? 0),
+        ) - 2;
       return (
         [
           [resolve(brief, DEPLOY_SKILL)],
@@ -2886,6 +2891,119 @@ describe("the Curator stage", () => {
     expect(await db.select().from(schema.dreamerProposalsTable)).toHaveLength(
       1,
     );
+  });
+
+  test("a setup change of two files and a handoff go through the hosted sink and read back typed", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const world = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    await threeSessions(world);
+    const makefile = { kind: "repo_file", rel_path: "Makefile" };
+    const script = { kind: "repo_file", rel_path: "scripts/release.sh" };
+    const handoff = { kind: "repo_handoff" };
+    const setupChange = (brief: AgentBrief, extra: object[]) =>
+      submit(brief, {
+        change: "setup",
+        target: makefile,
+        edits: [{ old: "deploy:\n", new: "deploy: deploy-login\n" }],
+        additional_files: extra,
+      });
+    const model = serveModel(undefined, ({ n, brief }) => {
+      const scriptEdit = {
+        target: script,
+        edits: [{ old: "make deploy\n", new: "make deploy || exit 1\n" }],
+      };
+      return (
+        [
+          [resolve(brief, makefile), resolve(brief, handoff)],
+          [setupChange(brief, [scriptEdit])],
+          [resolve(brief, script)],
+          [setupChange(brief, [scriptEdit])],
+          // Asked again in other words: the same call twice is answered once.
+          [
+            {
+              ...resolve(brief, script),
+              args: { target: script, citations: piecesOf(brief).toReversed() },
+            },
+          ],
+          [
+            submit(brief, {
+              change: "handoff",
+              target: handoff,
+              edits: [],
+              handoff: {
+                title: "Deploy login expires mid-release",
+                owner: "coding_agent",
+                problem: "The deploy login expires during releases.",
+                recommended_action:
+                  "Renew the login in `make deploy-login` before every release.",
+              },
+            }),
+          ],
+        ][n] ?? [FINISH]
+      );
+    });
+
+    await world.run();
+
+    const [
+      makefileReceipt,
+      handoffReceipt,
+      withoutReceipt,
+      before,
+      accepted,
+      after,
+      handedOff,
+    ] = model.turns.at(-1)?.results ?? [];
+    expect(makefileReceipt).toMatchObject({ status: "resolved" });
+    expect(handoffReceipt).toMatchObject({ status: "resolved_scope" });
+    // Without a receipt for the second file, nothing of it is taken.
+    expect(withoutReceipt).toMatchObject({ status: "rejected" });
+    expect(accepted).toMatchObject({ status: "accepted" });
+    // The second file's budget answers for what the setup spent of it.
+    expect(Number(after.remaining_budget_lines)).toBe(
+      Number(before.remaining_budget_lines) - 1,
+    );
+    expect(handedOff).toMatchObject({ status: "accepted" });
+
+    const rows = await db.select().from(schema.dreamerProposalsTable);
+    const byKind = new Map(
+      rows.map((row) => [
+        row.changeKind,
+        DreamerProposalBodySchema.parse(row.body),
+      ]),
+    );
+    expect(byKind.get("setup")).toMatchObject({
+      weight: expect.any(Number),
+      budget: expect.any(Number),
+      fit: { changed_lines: 1, context_cap: null },
+      additional_files: [
+        {
+          path: "scripts/release.sh",
+          edits: [{ old: "make deploy\n", new: "make deploy || exit 1\n" }],
+          fit: { changed_lines: 1, net_lines: 0 },
+        },
+      ],
+      handoff: null,
+    });
+    expect(byKind.get("handoff")).toMatchObject({
+      weight: expect.any(Number),
+      budget: expect.any(Number),
+      fit: null,
+      additional_files: [],
+      handoff: {
+        owner: "coding_agent",
+        title: "Deploy login expires mid-release",
+      },
+    });
   });
 });
 
@@ -2921,6 +3039,8 @@ function submit(
     edits: Array<{ old: string; new: string }>;
     references?: Array<{ file: string; text: string }>;
     grounding?: Array<{ kind: string; value: string }>;
+    additional_files?: object[];
+    handoff?: object;
   },
 ): AgentCall {
   return {

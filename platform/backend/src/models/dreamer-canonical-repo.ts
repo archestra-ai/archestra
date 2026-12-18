@@ -6,15 +6,16 @@ import { type SQL, type SQLWrapper, sql } from "drizzle-orm";
  * remote, or null for a remote that names no `owner/repo` on a host (a bare
  * name, a local path, a `file://` URL).
  *
- * Mirrors `canonical_repo` in dreamer-core, and `canonicalRepoSql` mirrors
- * both; `archestra-rs/dreamer-core/src/canonical_repo_cases.json` holds the
- * three to the same answers. Change all three together.
+ * `canonicalRepoSql` mirrors `canonical_repo` in dreamer-core (which the
+ * backend calls through `dreamerCore.canonicalRepo`);
+ * `archestra-rs/dreamer-core/src/canonical_repo_cases.json` holds both to
+ * the same answers. Change them together.
  */
 export type CanonicalRepo = string & { readonly __brand: "CanonicalRepo" };
 
-/** `canonicalRepoOf` as a Postgres expression over a text value. */
+/** dreamer-core's `canonical_repo` as a Postgres expression over a text value. */
 export function canonicalRepoSql(raw: SQLWrapper): SQL<CanonicalRepo | null> {
-  // Same steps as `canonicalRepoOf`: trim, split into host and path (URL or
+  // Same steps as `canonical_repo`: trim, split into host and path (URL or
   // scp-like `[user@]host:path`), drop trailing slashes and `.git`, keep
   // non-empty segments, need at least two.
   return sql<CanonicalRepo | null>`(

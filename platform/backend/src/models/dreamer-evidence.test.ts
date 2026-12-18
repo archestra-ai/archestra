@@ -750,8 +750,7 @@ describe("dreamerEvidence", () => {
       organizationId,
       evidence,
       insights: [],
-      proposals: [],
-      noChanges: [],
+      decisions: [],
       state: (standing) => ({ stage: "done", seen: [...standing] }),
     });
     const [done] = await db
@@ -1055,9 +1054,9 @@ describe("dreamerEvidence", () => {
         [await recordOf("s2")]: await versionOf("s2"),
       },
       insights: [],
-      noChanges: [],
-      proposals: [
+      decisions: [
         {
+          kind: "change",
           changeKind: "rule",
           scope: "personal",
           repo: null,
@@ -1071,7 +1070,7 @@ describe("dreamerEvidence", () => {
             { ...cite(userId, "s1"), recordId: await recordOf("s1") },
             { ...cite(userId, "s2"), recordId: await recordOf("s2") },
           ],
-          insightKeys: [],
+          insightIds: [],
         },
       ],
       state: () => ({ stage: "done" }),
@@ -1131,6 +1130,7 @@ describe("dreamerEvidence", () => {
     // The second record changes after the run routed its proposals.
     await publish(piece("s2"), [task("t0", "b, again")]);
     const proposalOf = (target: string, sessionIds: string[]) => ({
+      kind: "change" as const,
       changeKind: "rule" as const,
       scope: "personal" as const,
       repo: null,
@@ -1144,7 +1144,7 @@ describe("dreamerEvidence", () => {
         ...cite(userId, sessionId),
         recordId: records[sessionId],
       })),
-      insightKeys: [],
+      insightIds: [],
     });
 
     await DreamerRunModel.saveOutput({
@@ -1152,8 +1152,7 @@ describe("dreamerEvidence", () => {
       organizationId,
       evidence,
       insights: [],
-      noChanges: [],
-      proposals: [
+      decisions: [
         proposalOf("BOTH.md", ["s1", "s2"]),
         proposalOf("ONE.md", ["s1"]),
       ],
@@ -1274,11 +1273,10 @@ describe("dreamerEvidence", () => {
           ...cite(userId, sessionId),
           recordId: records[sessionId],
         }));
-      const insight = (key: string, sessionIds: string[]) => ({
-        key,
+      const insight = (what: string, sessionIds: string[]) => ({
         id: crypto.randomUUID(),
         existing: false,
-        what: key,
+        what,
         kind: "problem" as const,
         description: "",
         quotes: [],
@@ -1288,8 +1286,9 @@ describe("dreamerEvidence", () => {
       const proposalOf = (
         target: string,
         sessionIds: string[],
-        insightKey: string,
+        insightId: string,
       ) => ({
+        kind: "change" as const,
         changeKind: "rule" as const,
         scope: "personal" as const,
         repo: null,
@@ -1300,7 +1299,7 @@ describe("dreamerEvidence", () => {
         fingerprint: target,
         intentKey: target,
         citations: citing(sessionIds),
-        insightKeys: [insightKey],
+        insightIds: [insightId],
       });
       const first = insight("i0", ["s1"]);
       const second = insight("i1", ["s2", "s3", "s4"]);
@@ -1310,13 +1309,12 @@ describe("dreamerEvidence", () => {
         organizationId,
         evidence,
         insights: [first, second],
-        proposals: [
-          proposalOf("LOST-ONE.md", ["s2", "s3"], "i1"),
-          proposalOf("KEPT-1.md", ["s1", "s3"], "i0"),
-          proposalOf("LOST-ALL.md", ["s2"], "i1"),
-          proposalOf("KEPT-3.md", ["s4"], "i1"),
+        decisions: [
+          proposalOf("LOST-ONE.md", ["s2", "s3"], second.id),
+          proposalOf("KEPT-1.md", ["s1", "s3"], first.id),
+          proposalOf("LOST-ALL.md", ["s2"], second.id),
+          proposalOf("KEPT-3.md", ["s4"], second.id),
         ],
-        noChanges: [],
         state: () => ({ stage: "done" }),
       });
 
@@ -1410,7 +1408,6 @@ describe("dreamerEvidence", () => {
         evidence,
         insights: [
           {
-            key: "i0",
             id: insightId,
             existing: false,
             what: "w",
@@ -1424,8 +1421,9 @@ describe("dreamerEvidence", () => {
             })),
           },
         ],
-        proposals: [
+        decisions: [
           {
+            kind: "change",
             changeKind: "rule",
             scope: "personal",
             repo: null,
@@ -1436,10 +1434,9 @@ describe("dreamerEvidence", () => {
             fingerprint: "f",
             intentKey: "i",
             citations: [{ ...cite(userId, "s2"), recordId: records.s2 }],
-            insightKeys: ["i0"],
+            insightIds: [insightId],
           },
         ],
-        noChanges: [],
         state: () => ({ stage: "done" }),
       });
 
@@ -1617,7 +1614,6 @@ describe("dreamerEvidence", () => {
       // The proposal cites s4, which is gone by publication: it is skipped.
       await dreamerEvidence.retract({ ...piece("s4"), reason: "deleted" });
       const kept = (key: keyof typeof ids, sessionIds: string[]) => ({
-        key,
         id: ids[key],
         existing: true,
         what: "w",
@@ -1638,8 +1634,9 @@ describe("dreamerEvidence", () => {
           kept("proposedFrom", ["s3"]),
           kept("untouched", ["s3"]),
         ],
-        proposals: [
+        decisions: [
           {
+            kind: "change",
             changeKind: "rule",
             scope: "personal",
             repo: null,
@@ -1650,12 +1647,11 @@ describe("dreamerEvidence", () => {
             fingerprint: "f",
             intentKey: "i",
             citations: [{ ...cite(userId, "s4"), recordId: records.s4 }],
-            insightKeys: ["proposedFrom"],
+            insightIds: [ids.proposedFrom],
           },
-        ],
-        noChanges: [
           {
-            insightKey: "redecided",
+            kind: "no_change",
+            insightId: ids.redecided,
             reason: "Too rare to act on",
             category: "not_actionable",
           },
@@ -1703,7 +1699,11 @@ describe("dreamerEvidence", () => {
         minerVersion: "v1",
         pieces: {
           "s1-c1": { checkpoint: null, record: null, skipped: "private" },
-          "s1-c2": { checkpoint: null, record: { tasks: [] }, skipped: null },
+          "s1-c2": {
+            checkpoint: null,
+            record: { tasks: [], problems: [] },
+            skipped: null,
+          },
         },
       },
     });

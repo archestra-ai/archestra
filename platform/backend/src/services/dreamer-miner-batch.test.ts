@@ -29,7 +29,7 @@ import { enqueueDreamerRun } from "./dreamer";
 import { handleDreamerRun } from "./dreamer-job";
 import {
   advanceMinerBatch,
-  isMinerBatchState,
+  MinerBatchStateSchema,
   startMinerBatch,
 } from "./dreamer-miner-batch";
 import { getDreamerSettings } from "./dreamer-settings";
@@ -1015,15 +1015,17 @@ describe("the Miner in batches", () => {
 
     // The step as the job takes it, with a worker that stops at the save
     // that would show the batch collected.
-    const { claimToken: claim, state } = await runRow(runId);
-    if (!claim || !isMinerBatchState(state)) throw new Error("no batch stage");
+    const { claimToken: claim, state: saved } = await runRow(runId);
+    const batch = MinerBatchStateSchema.safeParse(saved);
+    if (!claim || !batch.success) throw new Error("no batch stage");
+    const state = batch.data;
     const crash = new Error("the worker stopped");
     await expect(
       advanceMinerBatch({
         organizationId: world.organization.id,
         lease: { id: runId, claim },
         state,
-        save: async (addTokens) => {
+        save: async (counted) => {
           if (state.minerBatch.slots.some((s) => s.status === "collected")) {
             throw crash;
           }
@@ -1032,7 +1034,7 @@ describe("the Miner in batches", () => {
             claim,
             state,
             records: [],
-            addTokens,
+            counted,
           });
         },
         heartbeat: async () => {},
@@ -1041,8 +1043,9 @@ describe("the Miner in batches", () => {
     ).rejects.toBe(crash);
     expect(await minerRows()).toHaveLength(3);
     expect(await recordedSessions()).toEqual(SESSIONS);
-    expect((await runRow(runId)).stageTokens).toMatchObject({
-      miner: { input: 300, output: 60 },
+    expect(await runRow(runId)).toMatchObject({
+      callsDone: 3,
+      stageTokens: { miner: { input: 300, output: 60 } },
     });
 
     expect(await stepUntilEnded(runId)).toBeLessThan(5);
@@ -1365,7 +1368,7 @@ describe("the Miner in batches", () => {
         organizationId: world.organization.id,
         lease: { id: runId, claim },
         state,
-        save: async (addTokens) => {
+        save: async (counted) => {
           if (state.minerBatch.slots.some((s) => s.status === "submitted")) {
             throw crash;
           }
@@ -1374,7 +1377,7 @@ describe("the Miner in batches", () => {
             claim,
             state,
             records: [],
-            addTokens,
+            counted,
           });
         },
         heartbeat: async () => {},
@@ -1598,21 +1601,23 @@ describe("the Miner in batches, when its key fails", () => {
     });
 
     // The worker stops right after the save that gives the batches up.
-    const { claimToken: claim, state } = await runRow(runId);
-    if (!claim || !isMinerBatchState(state)) throw new Error("no batch stage");
+    const { claimToken: claim, state: saved } = await runRow(runId);
+    const batch = MinerBatchStateSchema.safeParse(saved);
+    if (!claim || !batch.success) throw new Error("no batch stage");
+    const state = batch.data;
     const crash = new Error("the worker stopped");
     await expect(
       advanceMinerBatch({
         organizationId: world.organization.id,
         lease: { id: runId, claim },
         state,
-        save: async (addTokens) => {
+        save: async (counted) => {
           await DreamerRunModel.saveState({
             id: runId,
             claim,
             state,
             records: [],
-            addTokens,
+            counted,
           });
           if (
             state.minerBatch.slots.every((s) => s.status === "failed_closed")

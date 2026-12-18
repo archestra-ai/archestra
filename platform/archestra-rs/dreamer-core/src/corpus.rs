@@ -15,7 +15,9 @@ use crate::weight::{PieceFriction, Support};
 
 /// A calendar day in UTC, as `YYYY-MM-DD` on the wire.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(try_from = "String", into = "String")]
+#[cfg_attr(feature = "ts", ts(as = "String"))]
 pub struct Day(i64);
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
@@ -99,6 +101,7 @@ impl From<Day> for String {
 
 /// How far back the active window reaches from the run start.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Window {
     pub days: u32,
 }
@@ -119,13 +122,16 @@ impl Window {
 
 /// The key of a compaction piece, as the host stores it.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct PieceKey(pub String);
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct UserId(pub String);
 
 /// The host's classification of a recurring error signature in a piece.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum FailureClass {
     Environment,
@@ -135,6 +141,7 @@ pub enum FailureClass {
 
 /// What the host knows about one piece of the window.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct PieceFacts {
     pub key: PieceKey,
     pub owner: UserId,
@@ -153,6 +160,7 @@ pub struct PieceFacts {
 
 /// The population an insight's support is measured against.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum Scope {
     Repo(CanonicalRepo),
@@ -163,6 +171,7 @@ pub enum Scope {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ScopeStats {
     /// `M`: eligible pieces, task-only ones included.
     pub eligible_pieces: u64,

@@ -1,3 +1,4 @@
+import type { DreamerLabelTarget } from "@archestra/shared/dreamer";
 import { and, asc, eq, sql } from "drizzle-orm";
 import db, { schema } from "@/database";
 import type {
@@ -6,7 +7,6 @@ import type {
   DreamerCuratorTurnInput,
   DreamerCuratorTurnOutput,
   DreamerCuratorTurnPurpose,
-  DreamerLabelTarget,
   DreamerTrajectory,
   DreamerTrajectorySummary,
 } from "@/types/dreamer";

@@ -1,4 +1,4 @@
-import { canonicalRepoOf } from "./dreamer-canonical-repo";
+import { dreamerCore } from "./dreamer-pipeline/core";
 import { DreamerSinkError, type DreamerSinkProposal } from "./dreamer-sink";
 
 /**
@@ -147,20 +147,10 @@ export function pullRequestText(params: {
 
 // === internal ===
 
-/**
- * The repo as `host/owner/repo`: the Curator stores it so; a git remote
- * (a proposal from before) is read the same way.
- */
-/** The canonical `host/owner/repo` of a proposal's repo, or null. */
+/** The proposal's repo as the Curator stored it, `host/owner/repo`, or null. */
 export function canonicalOf(repo: string | null): string | null {
-  if (repo === null) return null;
-  return (
-    canonicalRepoOf(repo) ??
-    (CANONICAL_REPO.test(repo) ? repo.toLowerCase() : null)
-  );
+  return repo === null ? null : dreamerCore.canonicalRepo({ canonical: repo });
 }
-
-const CANONICAL_REPO = /^[^\s/:@]+(\/[^\s/:]+){2,}$/;
 
 function parentOf(path: string): string {
   return path.split("/").slice(0, -1).join("/");

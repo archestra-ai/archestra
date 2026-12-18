@@ -181,11 +181,17 @@ class DreamerRecordModel {
   static async findPlaces(
     organizationId: string,
     recordIds: string[],
-  ): Promise<Array<{ id: string; repo: string; day: string }>> {
+  ): Promise<
+    Array<{ id: string; canonicalRepo: CanonicalRepo | null; day: string }>
+  > {
     if (recordIds.length === 0) return [];
     const table = schema.dreamerRecordsTable;
     return db
-      .select({ id: table.id, repo: table.repo, day: table.day })
+      .select({
+        id: table.id,
+        canonicalRepo: canonicalRepoSql(table.repo),
+        day: table.day,
+      })
       .from(table)
       .where(
         and(

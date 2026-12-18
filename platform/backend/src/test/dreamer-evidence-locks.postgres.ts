@@ -122,7 +122,6 @@ test(
         evidence: { [record.id]: version },
         insights: [
           {
-            key: insightId,
             id: insightId,
             existing: false,
             what: "Deploys need a login",
@@ -133,9 +132,9 @@ test(
             entries: [{ recordId: record.id, entryId: "t0" }],
           },
         ],
-        noChanges: [],
-        proposals: [
+        decisions: [
           {
+            kind: "change",
             changeKind: "rule",
             scope: "personal",
             repo: null,
@@ -155,7 +154,7 @@ test(
                 recordId: record.id,
               },
             ],
-            insightKeys: [insightId],
+            insightIds: [insightId],
           },
         ],
         state: () => ({ stage: "done" }),
@@ -283,7 +282,6 @@ test(
         evidence: { [record.id]: version },
         insights: [
           {
-            key: insightId,
             id: insightId,
             existing: false,
             what: "Deploys need a login",
@@ -294,8 +292,7 @@ test(
             entries: [{ recordId: record.id, entryId: "t0" }],
           },
         ],
-        noChanges: [],
-        proposals: [],
+        decisions: [],
         state: () => ({ stage: "done" }),
       });
       void publication.catch(() => {});

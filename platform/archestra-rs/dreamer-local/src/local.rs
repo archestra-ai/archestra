@@ -13,7 +13,7 @@ use dreamer_core::sink::{
     self, ContentHash, Destination, FrozenTarget, OwnerId, PersonalInventory, PersonalPath,
     RepoPath, SkillName,
 };
-use dreamer_core::{CanonicalRepo, ClaudeCode, Role, Session, SessionSource, canonical_repo};
+use dreamer_core::{CanonicalRepo, Role, Session, canonical_repo};
 use serde::Serialize;
 
 #[derive(Debug, thiserror::Error)]
@@ -198,7 +198,7 @@ pub fn read_sessions(query: &SessionQuery, repos: &RepoMap) -> Result<SessionSet
     let mut undated = 0;
     for file in &files {
         let bytes = std::fs::read(&file.path).map_err(io_error(&file.path))?;
-        let session = ClaudeCode.read(&file.id, &bytes);
+        let session = Session::read_claude_code(&file.id, &bytes);
         let remote = remotes
             .entry(session.cwd.clone())
             .or_insert_with(|| repos.remote_of(&session.cwd))
@@ -465,10 +465,7 @@ fn read_text(file: &Path) -> Option<String> {
 
 /// The person's setup as the sink sees it, and the texts edits may anchor on. Settings files
 /// are listed but never read: they hold tokens, and the base goes to the model.
-pub fn personal_setup(
-    home: &Path,
-    hash: fn(&[u8]) -> String,
-) -> (PersonalInventory, Vec<FrozenTarget>) {
+pub fn personal_setup(home: &Path) -> (PersonalInventory, Vec<FrozenTarget>) {
     let owner = OwnerId(OWNER.to_owned());
     let mut frozen = Vec::new();
     let mut freeze = |path: &PersonalPath, file: &Path| {
@@ -478,7 +475,7 @@ pub fn personal_setup(
                     owner: owner.clone(),
                     path: path.clone(),
                 },
-                hash: ContentHash(hash(text.as_bytes())),
+                hash: ContentHash::of_text(&text),
                 text,
                 protected: Vec::new(),
             });

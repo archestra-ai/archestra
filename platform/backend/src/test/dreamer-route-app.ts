@@ -21,7 +21,7 @@ import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import DreamerRunModel from "@/models/dreamer-run";
 import { dreamerTransaction } from "@/models/dreamer-write";
 import dreamerRoutes from "@/routes/dreamer/dreamer.routes";
-import { canonicalRepoOf } from "@/services/dreamer-canonical-repo";
+import { dreamerCore } from "@/services/dreamer-pipeline/core";
 import type { User } from "@/types";
 import { type DreamerCitation } from "@/types/dreamer";
 import { authenticatedRouteApp, USER_HEADER } from "./authenticated-route-app";
@@ -106,7 +106,7 @@ async function citationsOf(insightIds: string[]): Promise<DreamerCitation[]> {
     .orderBy(records.userId, records.sessionId);
   return rows.map(({ repo, promptHashes, ...row }) => ({
     ...row,
-    canonicalRepo: canonicalRepoOf(repo),
+    canonicalRepo: dreamerCore.canonicalRepo({ remote: repo }),
     contentHash: null,
     promptHashes,
   }));
@@ -247,7 +247,11 @@ export function useDreamerTestApp(): DreamerTestApp {
           runId: params.runId,
           changeKind: params.changeKind ?? "rule",
           scope: params.scope,
-          repo: params.scope === "team" ? DREAMER_TEST_REPO : null,
+          // As the Curator stores it: canonical.
+          repo:
+            params.scope === "team"
+              ? "github.com/archestra-ai/archestra"
+              : null,
           target: params.target ?? "CLAUDE.md",
           body: params.body ?? {
             rule: "Check the runner image before rerunning CI.",

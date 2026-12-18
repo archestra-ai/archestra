@@ -7,7 +7,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import type * as Wire from "@archestra/dreamer-rs/wire";
 import {
+  type JSONSchema7,
   jsonSchema,
   type ModelMessage,
   type ToolChoice,
@@ -19,23 +21,16 @@ import type { DreamerCuratorTurnInput } from "@/types/dreamer";
 import { holdsLoneSurrogate } from "@/utils/lone-surrogates";
 import {
   type AskedTurn,
-  type ChatTurnReply,
-  type ChatTurnRequest,
   ChatTurnRequestSchema,
   type CompactionFailure,
   type CuratorHostTools,
-  type CuratorOutput,
   CuratorOutputSchema,
-  type CuratorScopeInput,
   type CuratorTurnRecord,
   type CuratorTurnStore,
   HostToolRequestSchema,
-  type ProviderMeta,
+  type ProviderTurn,
   ResolveTargetArgsSchema,
   SubmitProposalArgsSchema,
-  type WireMessage,
-  type WireTool,
-  type WireToolChoice,
 } from "./dreamer-curator-ipc";
 import {
   type DreamerModelParams,
@@ -43,6 +38,11 @@ import {
   dreamerChatTurn,
 } from "./dreamer-llm";
 import { DreamerRunError } from "./dreamer-run-support";
+
+/** What the host decides per scope; the relay adds the socket and the token. */
+export type CuratorScopeInput = Required<
+  Omit<Wire.CuratorInput, "socket_path" | "token">
+>;
 
 /** `config.dreamer.curatorIsolation`. */
 export type CuratorIsolation = "process" | "sandbox";
@@ -68,7 +68,7 @@ export type CuratorRunFailure =
   | { kind: "spawn_failed"; cause: unknown };
 
 export type CuratorRunResult =
-  | { ok: true; output: CuratorOutput }
+  | { ok: true; output: Wire.CuratorOutput }
   | { ok: false; failure: CuratorRunFailure };
 
 /** The model of the scope; the relay serves the agent's turns with it. */
@@ -278,7 +278,7 @@ export async function startCuratorRelay(params: {
   // sent them. Keyed by content, since compaction drops earlier answers from
   // the conversation. They never leave the host; an agent started again
   // rebuilds them turn by turn from the store.
-  const providerTurns = new Map<string, ProviderMeta["turns"][number]>();
+  const providerTurns = new Map<string, ProviderTurn>();
 
   const fail = (reason: CuratorRunFailure) => {
     // Once the run is ending, a call cut short is a consequence, not a cause.
@@ -509,7 +509,7 @@ class ProtocolError extends Error {}
  * answer: a summary's too, since the tool results of the turn before it may
  * reach no later turn once the summary replaces the history.
  */
-function askedOf(request: ChatTurnRequest): AskedTurn {
+function askedOf(request: Wire.ChatTurnRequest): AskedTurn {
   const lastAnswer = request.messages.findLastIndex(
     (message) => message.role === "assistant",
   );
@@ -553,7 +553,7 @@ function errorReply(message: string) {
 }
 
 /** The conversation of a turn as the store keys it. */
-function requestHash(request: ChatTurnRequest): string {
+function requestHash(request: Wire.ChatTurnRequest): string {
   const { messages, tools, toolChoice } = request;
   return createHash("sha256")
     .update(
@@ -580,7 +580,7 @@ export function sortedKeys<T>(value: T): T {
 }
 
 /** The reply with each tool call's arguments in sorted key order. */
-function sortedReply(reply: ChatTurnReply): ChatTurnReply {
+function sortedReply(reply: Wire.ChatTurnReply): Wire.ChatTurnReply {
   return {
     ...reply,
     toolCalls: reply.toolCalls.map((call) => ({
@@ -591,7 +591,7 @@ function sortedReply(reply: ChatTurnReply): ChatTurnReply {
 }
 
 /** An answer as the agent sends it back in a later turn's conversation. */
-function answerKey(answer: Pick<ChatTurnReply, "content" | "toolCalls">) {
+function answerKey(answer: Pick<Wire.ChatTurnReply, "content" | "toolCalls">) {
   const { content, toolCalls } = answer;
   return createHash("sha256")
     .update(JSON.stringify(sortedKeys({ content, toolCalls })))
@@ -601,7 +601,7 @@ function answerKey(answer: Pick<ChatTurnReply, "content" | "toolCalls">) {
 const COMPACTION_FAILED = "the summary failed; go on without it";
 
 /** A kept turn as the agent reads it: the provider's own messages stay here. */
-export function replyOf(turn: CuratorTurnRecord): ChatTurnReply {
+export function replyOf(turn: CuratorTurnRecord): Wire.ChatTurnReply {
   return {
     content: turn.content,
     toolCalls: turn.toolCalls,
@@ -661,13 +661,16 @@ class TruncatedTurn extends Error {
 }
 
 async function relayChatTurn(
-  request: ChatTurnRequest,
-  earlier: ReadonlyMap<string, ProviderMeta["turns"][number]>,
+  request: Wire.ChatTurnRequest,
+  earlier: ReadonlyMap<string, ProviderTurn>,
   chat: CuratorChatParams,
   abortSignal: AbortSignal,
 ): Promise<CuratorTurnRecord> {
   const { system, messages } = toModelMessages(request.messages, earlier);
-  const { tools, toolChoice } = toToolSet(request.tools, request.toolChoice);
+  const { tools, toolChoice } = toToolSet(
+    request.tools,
+    request.toolChoice ?? undefined,
+  );
   const turn = await dreamerChatTurn({
     ...chat,
     system,
@@ -685,14 +688,15 @@ async function relayChatTurn(
     return {
       id: toolCallId,
       name: toolName,
-      arguments: input as Record<string, unknown>,
+      // The provider SDK parsed it from JSON.
+      arguments: input as Record<string, Wire.JsonValue>,
     };
   });
   return {
     content: turn.content,
     toolCalls,
     usage: turn.usage,
-    providerTurn: turn.providerMeta as ProviderMeta["turns"][number],
+    providerTurn: turn.providerMeta as ProviderTurn,
   };
 }
 
@@ -702,8 +706,8 @@ async function relayChatTurn(
  * it answered, reasoning included.
  */
 function toModelMessages(
-  wire: WireMessage[],
-  earlier: ReadonlyMap<string, ProviderMeta["turns"][number]>,
+  wire: Wire.WireMessage[],
+  earlier: ReadonlyMap<string, ProviderTurn>,
 ): { system: string; messages: ModelMessage[] } {
   const systemParts: string[] = [];
   const messages: ModelMessage[] = [];
@@ -746,8 +750,8 @@ function toModelMessages(
 }
 
 function toToolSet(
-  wire: WireTool[],
-  choice: WireToolChoice | undefined,
+  wire: Wire.WireTool[],
+  choice: Wire.WireToolChoice | undefined,
 ): { tools: ToolSet; toolChoice: ToolChoice<ToolSet> | undefined } {
   const only =
     choice?.type === "tools" && choice.names.length > 1
@@ -758,7 +762,7 @@ function toToolSet(
     if (only && !only.has(definition.name)) continue;
     tools[definition.name] = tool({
       description: definition.description,
-      inputSchema: jsonSchema(definition.parameters),
+      inputSchema: jsonSchema(definition.parameters as JSONSchema7),
     });
   }
   switch (choice?.type) {
@@ -864,7 +868,7 @@ async function runChild(params: {
   });
 }
 
-function parseOutput(stdout: string): CuratorOutput | undefined {
+function parseOutput(stdout: string): Wire.CuratorOutput | undefined {
   try {
     const parsed = CuratorOutputSchema.safeParse(JSON.parse(stdout));
     return parsed.success ? parsed.data : undefined;

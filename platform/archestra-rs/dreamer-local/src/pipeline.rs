@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use dreamer_core::corpus::{Corpus, Day, PieceFacts, PieceKey, Scope, UserId, Window};
+use dreamer_core::eligibility::TeamFloor;
 use dreamer_core::evidence::{
     EvidenceEntry, EvidenceFile, EvidenceInput, InsightEvidence, InsightIndexFacts, InsightQuote,
     PieceEvidence, base_session, evidence,
@@ -113,8 +114,7 @@ pub struct Counts {
 #[derive(Clone, Debug, Serialize)]
 pub struct InsightSummary {
     pub id: String,
-    /// `None` only for an insight stored before kinds existed.
-    pub kind: Option<InsightKind>,
+    pub kind: InsightKind,
     pub what: String,
     pub description: String,
     pub weight: f64,
@@ -424,9 +424,8 @@ pub async fn run<L: Llm>(config: &Config, llm: Arc<Metered<L>>) -> Result<RunRes
     counts.insights = insights.len();
     for i in &insights {
         match i.kind {
-            Some(InsightKind::Problem) => counts.insights_problem += 1,
-            Some(InsightKind::Chore) => counts.insights_chore += 1,
-            None => {}
+            InsightKind::Problem => counts.insights_problem += 1,
+            InsightKind::Chore => counts.insights_chore += 1,
         }
     }
     config.artifacts.write("insights.json", &insights);
@@ -447,7 +446,6 @@ pub async fn run<L: Llm>(config: &Config, llm: Arc<Metered<L>>) -> Result<RunRes
                     canonical_repo: m.canonical.clone(),
                     content_hash: m.hash.clone(),
                     friction: m.friction,
-                    severities: Vec::new(),
                     evidence: match (cited.contains(&m.key), &m.outcome) {
                         (true, PieceOutcome::Record(record)) => record_texts(record),
                         _ => String::new(),
@@ -456,7 +454,7 @@ pub async fn run<L: Llm>(config: &Config, llm: Arc<Metered<L>>) -> Result<RunRes
             )
         })
         .collect();
-    let (inventory, personal_frozen) = personal_setup(&config.home, dreamer_core::sha256_hex);
+    let (inventory, personal_frozen) = personal_setup(&config.home);
     let curation = Curation {
         llm: &llm,
         config,
@@ -467,7 +465,10 @@ pub async fn run<L: Llm>(config: &Config, llm: Arc<Metered<L>>) -> Result<RunRes
         snapshots: &snapshots,
         inventory: &inventory,
         frozen: &personal_frozen,
-        team_people: u32::try_from(thresholds.team_people).unwrap_or(u32::MAX),
+        floor: match config.min_people {
+            Some(people) => TeamFloor::local(people),
+            None => TeamFloor::hosted(u32::try_from(thresholds.team_people).unwrap_or(u32::MAX)),
+        },
         now,
         owner: owner.clone(),
     };
@@ -590,7 +591,6 @@ impl Weigher<'_> {
                 distinct_days: u32::try_from(p.days.len()).unwrap_or(u32::MAX),
                 age_days: self.now.days_since(newest) as f64,
                 frictions: self.corpus.frictions(scope, &p.cited),
-                severities: Vec::new(),
             },
             &self.config,
         )
@@ -625,7 +625,7 @@ struct Curation<'a, L> {
     snapshots: &'a BTreeMap<CanonicalRepo, Arc<Snapshot>>,
     inventory: &'a PersonalInventory,
     frozen: &'a [FrozenTarget],
-    team_people: u32,
+    floor: TeamFloor,
     now: Day,
     owner: UserId,
 }
@@ -693,8 +693,6 @@ impl<L: Llm> Curation<'_, L> {
                 uploaders: stats.users,
             },
             weight: self.weigher.config,
-            team_people: self.team_people,
-            local_team_floor: self.config.min_people,
             batch_budget: budgets
                 .values()
                 .map(|(_, b)| *b)
@@ -727,6 +725,7 @@ impl<L: Llm> Curation<'_, L> {
                 insights: briefs,
                 evidence: rendered.files,
                 carried,
+                floor: self.floor,
             },
         )
         .await;
@@ -954,6 +953,7 @@ struct ScopeWork {
     evidence: Vec<EvidenceFile>,
     /// The insights a repository scope left over for this one.
     carried: Vec<String>,
+    floor: TeamFloor,
 }
 
 async fn curate<L: Llm>(
@@ -968,6 +968,7 @@ async fn curate<L: Llm>(
         insights,
         evidence,
         carried,
+        floor,
     } = work;
     let ids: Vec<String> = insights.iter().map(|b| b.insight_id.0.clone()).collect();
     let corpus_stats = json!({
@@ -981,6 +982,7 @@ async fn curate<L: Llm>(
     });
     let host = Arc::new(Mutex::new(ScopeHost::new(
         ctx,
+        floor,
         OwnerId(OWNER.to_owned()),
         snapshot.clone(),
     )));

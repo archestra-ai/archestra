@@ -693,6 +693,32 @@ async function runRow(id: string) {
   return row;
 }
 
+/** Five of Alice's sessions, each long enough for the Miner to review. */
+async function fiveLongSessions(world: Awaited<ReturnType<typeof setup>>) {
+  for (const [k, session] of ENTRIES.slice(0, 5).entries()) {
+    await world.upload({
+      user: world.alice,
+      sessionId: `${session.split(":")[0]}-000${k + 1}`,
+      day: daysAgo(10 + k),
+      prompts: 3,
+    });
+  }
+}
+
+/** Resolves once `condition` holds, or after three seconds. */
+async function waitFor(condition: () => boolean): Promise<void> {
+  for (let k = 0; k < 150 && !condition(); k++) await tick();
+}
+
+function tick(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 20));
+}
+
+/** Time for a worker that kept going to show it: a call, or a write. */
+function settle(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 500));
+}
+
 async function threeSessions(world: Awaited<ReturnType<typeof setup>>) {
   await world.record({
     user: world.alice,
@@ -973,6 +999,8 @@ describe("handleDreamerRun", () => {
       },
       curator: { input: 10 * calls(MODEL), output: 5 * calls(MODEL) },
     });
+    // One call counted for each answer of each step.
+    expect(row.callsDone).toBe(model.models.length);
     const records = new Map(
       (await db.select().from(schema.dreamerRecordsTable)).map((record) => [
         record.id,
@@ -987,6 +1015,155 @@ describe("handleDreamerRun", () => {
     // run took only three sessions.
     const [proposal] = await db.select().from(schema.dreamerProposalsTable);
     expect(proposal).toMatchObject({ sessionsN: 3, sessionsM: 5 });
+  });
+
+  test("a session whose review fails counts as failed and the run goes on; every answer the Miner paid for is counted", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const world = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    await world.upload({
+      user: world.alice,
+      sessionId: "aaaa1111-0001",
+      day: daysAgo(3),
+      prompts: 3,
+    });
+    await world.upload({
+      user: world.bob,
+      sessionId: "bbbb2222-0002",
+      day: daysAgo(3),
+    });
+    const model = serveModel((_, model) =>
+      model === MINER_MODEL ? "I would rather not." : undefined,
+    );
+
+    const id = await world.run();
+
+    // Asked once more after its first answer held no JSON, then given up.
+    expect(model.models).toEqual([MINER_MODEL, MINER_MODEL]);
+    const row = await runRow(id);
+    expect(row).toMatchObject({
+      status: "done",
+      sessions: 2,
+      sessionsMined: 2,
+      sessionsSucceeded: 0,
+      sessionsSkipped: 1,
+      sessionsFailed: 1,
+      callsDone: 2,
+    });
+    expect(row.stageTokens).toEqual({ miner: { input: 20, output: 10 } });
+  });
+
+  test("a Miner write that fails stops the Miner: no session starts after it, and the reviews out are stopped and write nothing", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const world = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    await fiveLongSessions(world);
+    serveModel();
+    let asked = 0;
+    let out = 0;
+    let stopped = 0;
+    // Once four reviews are out, the first answer comes back to a run whose
+    // count can take no more, so the write after its review fails; the
+    // others wait for their stop.
+    server.use(
+      http.post(`${BASE_URL}/chat/completions`, async ({ request }) => {
+        if ((await modelOf(request)) !== MINER_MODEL) return undefined;
+        asked += 1;
+        if (asked === 1) {
+          await waitFor(() => asked === 4);
+          await db.execute(sql`
+            update dreamer_runs set sessions_mined = 2147483647
+            where organization_id = ${world.organization.id}`);
+          return completion(MINED);
+        }
+        out += 1;
+        await waitFor(() => request.signal.aborted);
+        if (request.signal.aborted) stopped += 1;
+        out -= 1;
+        return completion(MINED);
+      }),
+    );
+
+    const id = await world.run();
+
+    expect(await runRow(id)).toMatchObject({
+      status: "failed",
+      error: expect.stringMatching(/^The run failed unexpectedly/),
+    });
+    // Whatever the answers still out say, nothing takes them any more.
+    await waitFor(() => out === 0);
+    await settle();
+    // Every review out was stopped, the fifth session was never sent, and
+    // no stopped review wrote a record.
+    expect(stopped).toBe(3);
+    expect(asked).toBe(4);
+    expect(await db.select().from(schema.dreamerRecordsTable)).toHaveLength(1);
+  });
+
+  test("a worker that loses the run while the Miner's calls are out makes no further call and leaves the run to the worker that took it", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const world = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    await fiveLongSessions(world);
+    serveModel();
+    let asked = 0;
+    let out = 0;
+    const taker = crypto.randomUUID();
+    // Another worker takes the run while the first answer is out; the
+    // others wait for their stop.
+    server.use(
+      http.post(`${BASE_URL}/chat/completions`, async ({ request }) => {
+        if ((await modelOf(request)) !== MINER_MODEL) return undefined;
+        asked += 1;
+        if (asked === 1) {
+          await db.execute(sql`
+            update dreamer_runs set claim_token = ${taker}
+            where organization_id = ${world.organization.id}`);
+          return completion(MINED);
+        }
+        out += 1;
+        await waitFor(() => request.signal.aborted);
+        out -= 1;
+        return completion(MINED);
+      }),
+    );
+
+    const id = await world.run();
+    await waitFor(() => out === 0);
+    await settle();
+
+    expect(asked).toBeLessThan(5);
+    expect(await runRow(id)).toMatchObject({
+      status: "running",
+      claimToken: taker,
+      sessionsMined: 0,
+      callsDone: 0,
+    });
+    expect(await db.select().from(schema.dreamerRecordsTable)).toEqual([]);
   });
 
   test("a Grouper call marks only its instructions, the system prompt, for the provider's cache", async ({
@@ -1074,6 +1251,9 @@ describe("handleDreamerRun", () => {
       error: expect.stringMatching(
         /^The model answered grouper:\S+ twice with no JSON object$/,
       ),
+      // Both answers were paid for: each is counted.
+      callsDone: 2,
+      stageTokens: { grouper: { input: 20, output: 10 } },
     });
     expect(await db.select().from(schema.dreamerInsightsTable)).toEqual([]);
   });

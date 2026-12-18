@@ -18,12 +18,15 @@ const MAX_ITERATIONS: usize = 32;
 
 /// The stable global id of an insight.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct InsightId(pub String);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Tokens(pub u64);
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct PartitionItem {
     pub id: InsightId,
     /// The estimated tokens of the insight in the Grouper prompt.
@@ -33,6 +36,7 @@ pub struct PartitionItem {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum Branch {
     Left,
@@ -41,6 +45,7 @@ pub enum Branch {
 
 /// Where a leaf sits in the bisection tree. Stable for the same input.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum LeafId {
     Embedded(Vec<Branch>),
@@ -49,6 +54,7 @@ pub enum LeafId {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Leaf {
     pub id: LeafId,
     /// Sorted.
@@ -346,13 +352,16 @@ impl SplitMix64 {
 
 /// A Grouper lane, such as `(repo, leaf)`, named by the host.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct LaneId(pub String);
 
 /// A problem the Miner found, by its stable id.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ProblemId(pub String);
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct LaneOutput<V> {
     pub lane: LaneId,
     /// What the lane did with each problem, such as the insight it put the problem in.
@@ -360,6 +369,7 @@ pub struct LaneOutput<V> {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Claim<V> {
     pub lane: LaneId,
     pub value: V,

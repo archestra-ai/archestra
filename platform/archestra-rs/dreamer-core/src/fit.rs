@@ -18,6 +18,7 @@ use crate::weight::{LineBudget, Weight, WeightConfig};
 
 /// What the target file is; picks the cap on the budget.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum TargetKind {
     /// At most `min(B, rule_max_lines)`.
@@ -32,6 +33,7 @@ pub enum TargetKind {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum Edit {
     /// Replace `anchor`, which occurs exactly once in the frozen base, by `with`.
@@ -41,12 +43,14 @@ pub enum Edit {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct FitOutcome {
     pub changed_lines: u32,
     pub positive_net: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum FitRejection {
     #[error("the proposal has no edits")]

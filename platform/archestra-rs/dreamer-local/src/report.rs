@@ -156,9 +156,8 @@ fn markdown(run: &RunResult, top: usize) -> String {
 /// `- I001 (problem; 2 sessions, 3 pieces): what`, then its description indented under it.
 fn push_insight(md: &mut String, i: &InsightSummary) {
     let kind = match i.kind {
-        Some(InsightKind::Problem) => "problem",
-        Some(InsightKind::Chore) => "chore",
-        None => "unkinded",
+        InsightKind::Problem => "problem",
+        InsightKind::Chore => "chore",
     };
     let _ = writeln!(
         md,

@@ -18,7 +18,7 @@ use crate::lanes::{LaneError, LanePlan};
 use crate::partition::{InsightId, LaneId, LaneOutput, ProblemId};
 use crate::prompts::{GROUPER, Prompt};
 use crate::search::Search;
-use crate::text::{flat, json_object, objects, raw_str, str_list};
+use crate::text::{flat, json_object, objects, raw_str, str_list, variant_name};
 use crate::{Call, DreamerError, Thresholds};
 
 // Threshold of the Grouper: a new insight needs entries from 2 sessions, and at least one of the entries is new.
@@ -35,15 +35,12 @@ pub(crate) const QUOTES_MAX: usize = 3;
 
 /// An insight of the host, as one lane sees it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct LaneInsight {
     pub id: InsightId,
-    /// `None` for an insight stored before kinds existed.
-    #[serde(default)]
-    pub kind: Option<InsightKind>,
+    pub kind: InsightKind,
     pub what: String,
-    #[serde(default)]
     pub description: String,
-    #[serde(default)]
     pub quotes: Vec<InsightQuote>,
     /// The ids of its entries; those the lane's input does not have are left out.
     pub entries: Vec<String>,
@@ -51,6 +48,7 @@ pub struct LaneInsight {
 
 /// What one lane of the plan starts from.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct GrouperLaneInput {
     pub lane: LaneId,
     /// The lane's active insights (`Lane::insights`).
@@ -61,11 +59,13 @@ pub struct GrouperLaneInput {
     /// The lane's unseen entries, one call per chunk (`Lane::calls`).
     pub calls: Vec<Vec<Entry>>,
     #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub thresholds: Thresholds,
 }
 
 /// An insight the host stores already, or one this run made.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum InsightKey {
     Existing {
@@ -79,19 +79,16 @@ pub enum InsightKey {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct GroupedInsight {
     pub key: InsightKey,
-    /// `None` only for an existing insight stored before kinds existed: every new one has one.
-    #[serde(default)]
-    pub kind: Option<InsightKind>,
+    pub kind: InsightKind,
     pub what: String,
     /// What the insight is, self-standing: the variants seen and, for a problem, its trigger,
     /// failure and the fix that worked; for a chore, the task, how it is done and what could be
     /// automated.
-    #[serde(default)]
     pub description: String,
     /// At most `QUOTES_MAX` of its entries, verbatim.
-    #[serde(default)]
     pub quotes: Vec<InsightQuote>,
     /// All its entries.
     pub entries: Vec<String>,
@@ -99,16 +96,15 @@ pub struct GroupedInsight {
     pub added: Vec<String>,
     /// This run rewrote `description` and `quotes`: what the host updates of an existing
     /// insight besides `added`.
-    #[serde(default)]
     pub revised: bool,
 }
 
 /// What `merge` needs to know of an entry.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct EntryFacts {
     pub session: String,
-    /// Whose session: two people may name a session alike. Empty in output of an older lane.
-    #[serde(default)]
+    /// Whose session: two people may name a session alike.
     pub person: String,
     pub kind: EntryKind,
     /// One of this run's unseen entries.
@@ -117,6 +113,7 @@ pub struct EntryFacts {
 
 /// A finished lane.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct GrouperLaneOutput {
     pub lane: LaneId,
     pub insights: Vec<GroupedInsight>,
@@ -126,6 +123,7 @@ pub struct GrouperLaneOutput {
 
 /// One lane of the Grouper between its calls.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct GrouperState {
     lane: LaneId,
     entries: BTreeMap<String, Entry>,
@@ -197,14 +195,10 @@ impl GrouperState {
             .iter()
             .enumerate()
             .map(|(k, i)| {
-                let kind = match i.kind {
-                    Some(InsightKind::Problem) => "problem, ",
-                    Some(InsightKind::Chore) => "chore, ",
-                    None => "",
-                };
                 let mut s = format!(
-                    "- G{} ({kind}{} entries, {} sessions): {}",
+                    "- G{} ({}, {} entries, {} sessions): {}",
                     k + 1,
+                    variant_name(&i.kind),
                     i.entries.len(),
                     self.sessions(&i.entries),
                     i.what
@@ -328,7 +322,7 @@ impl GrouperState {
                     lane: self.lane.clone(),
                     n: self.next_new,
                 },
-                kind: Some(kind),
+                kind,
                 what: raw_str(x.get("what")),
                 description: raw_str(x.get("description")).trim().to_owned(),
                 quotes,
@@ -623,7 +617,7 @@ mod tests {
     fn insight(id: &str, entries: &[&str]) -> LaneInsight {
         LaneInsight {
             id: InsightId(id.into()),
-            kind: None,
+            kind: InsightKind::Chore,
             what: format!("insight {id}"),
             description: String::new(),
             quotes: Vec::new(),
@@ -891,7 +885,7 @@ mod tests {
     fn grouped(key: InsightKey, entries: &[&str], added: &[&str]) -> GroupedInsight {
         GroupedInsight {
             key,
-            kind: Some(InsightKind::Chore),
+            kind: InsightKind::Chore,
             what: "w".into(),
             description: String::new(),
             quotes: Vec::new(),
@@ -974,7 +968,7 @@ mod tests {
                 vec!["aaaa:p0", "bbbb:p0"]
             )]
         );
-        assert_eq!(out.insights[0].kind, Some(InsightKind::Problem));
+        assert_eq!(out.insights[0].kind, InsightKind::Problem);
     }
 
     #[test]
@@ -1025,7 +1019,7 @@ mod tests {
             LANE,
             vec![
                 LaneInsight {
-                    kind: Some(InsightKind::Chore),
+                    kind: InsightKind::Chore,
                     description: "OLD-DESCRIPTION".into(),
                     ..insight("0190-uuid-a", &["aaaa:t0"])
                 },
@@ -1061,7 +1055,7 @@ mod tests {
         };
         assert_eq!(
             (a.description.as_str(), a.revised, a.kind),
-            ("new variant", true, Some(InsightKind::Chore))
+            ("new variant", true, InsightKind::Chore)
         );
         assert_eq!(
             a.quotes
@@ -1072,29 +1066,6 @@ mod tests {
         );
         assert!(!b.revised && b.description.is_empty());
         assert!(!fresh.revised && fresh.description.is_empty());
-    }
-
-    #[test]
-    fn a_stored_insight_without_kind_description_or_quotes_parses() {
-        let stored: LaneInsight =
-            serde_json::from_str(r#"{"id": "0190-uuid-a", "what": "w", "entries": ["a:t0"]}"#)
-                .unwrap();
-        assert_eq!(stored, insight_with_what("0190-uuid-a", "w", &["a:t0"]));
-        let grouped: GroupedInsight = serde_json::from_str(
-            r#"{"key": {"kind": "existing", "id": "x"}, "what": "w", "entries": [], "added": []}"#,
-        )
-        .unwrap();
-        assert_eq!((grouped.kind, grouped.revised), (None, false));
-        let back: LaneInsight =
-            serde_json::from_str(&serde_json::to_string(&stored).unwrap()).unwrap();
-        assert_eq!(back, stored);
-    }
-
-    fn insight_with_what(id: &str, what: &str, entries: &[&str]) -> LaneInsight {
-        LaneInsight {
-            what: what.into(),
-            ..insight(id, entries)
-        }
     }
 
     #[test]

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createOpenAI } from "@ai-sdk/openai";
+import type * as Wire from "@archestra/dreamer-rs/wire";
 import type { SupportedProvider } from "@archestra/shared";
 import {
   APICallError,
@@ -25,7 +26,6 @@ import { metrics } from "@/observability";
 import { startActiveLlmSpan } from "@/observability/tracing/llm";
 import { applyPromptCacheBreakpoints } from "@/routes/chat/normalization/apply-prompt-cache";
 import { getSecretValueForLlmProviderApiKey } from "@/secrets-manager";
-import type { DreamerCacheBreakpoints } from "@/services/dreamer-curator-ipc";
 import {
   decodeOpenAiCodexCredential,
   type OpenAiCodexCredential,
@@ -38,7 +38,7 @@ import {
 } from "@/utils/llm-resolution";
 import { uuidv7 } from "@/utils/uuid";
 
-type DreamerSource = "dreamer:miner" | "dreamer:run";
+export type DreamerSource = "dreamer:miner" | "dreamer:run";
 
 /** The model of a dreamer step (Miner, Grouper, Curator) and how it is reached. */
 export interface DreamerModel {
@@ -123,14 +123,12 @@ export interface DreamerTurnInput {
   messages: ModelMessage[];
   tools?: ToolSet;
   toolChoice?: ToolChoice<ToolSet>;
-  cache: DreamerCacheBreakpoints;
+  /**
+   * Breakpoints at the 5-minute TTL: calls follow within minutes and each
+   * read refreshes the entry, so a 1-hour write (2x input) buys nothing.
+   */
+  cache: Wire.ChatTurnRequest["cache"];
 }
-
-/**
- * The core's `Prompt` of a one-shot stage: its instructions as the system
- * prompt, the same for every call, and the call's data as the user message.
- */
-export type DreamerPrompt = { system: string; user: string };
 
 export interface DreamerToolCall {
   toolCallId: string;

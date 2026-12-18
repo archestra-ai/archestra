@@ -75,8 +75,8 @@ export class DreamerSinkError extends Error {
 
 /**
  * The fields of a proposal's body a Sink reads, as the Curator writes them
- * (`bodyOf` in `services/dreamer-curator.ts`). A field that is missing or of
- * another shape reads as empty.
+ * (`bodyOf` in `dreamer-pipeline/stages/publish.ts`). A field
+ * that is missing or of another shape reads as empty.
  */
 export const DreamerProposalChangeSchema = z.object({
   /** Why: the Curator's rationale. */

@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { pipelineVersion } from "@archestra/dreamer-rs";
 import { calculatePaginationMeta } from "@archestra/shared";
 import type {
@@ -43,11 +42,11 @@ import type {
   DreamerOwnerFilter,
   DreamerViewer,
 } from "@/models/dreamer-visibility";
-import { canonicalRepoOf } from "@/services/dreamer-canonical-repo";
 import {
   deviceApplies,
   dreamerDeviceSink,
 } from "@/services/dreamer-device-sink";
+import { dreamerCore } from "@/services/dreamer-pipeline/core";
 import { dreamerPullRequestSink } from "@/services/dreamer-pull-request-sink";
 import {
   type DreamerApplyStanding,
@@ -1128,7 +1127,7 @@ function toEntry(
     day: record.day,
     // One repo under any spelling of its remote (ssh vs https), so the
     // sources of an item list it once.
-    repo: canonicalRepoOf(record.repo) ?? record.repo,
+    repo: dreamerCore.canonicalRepo({ remote: record.repo }) ?? record.repo,
     userId: record.userId,
     userName: nameFor(viewer, record.userId, record.userName),
   };
@@ -1171,8 +1170,7 @@ function requireAdmin(caller: DreamerCaller): void {
  */
 function nameFor(viewer: DreamerViewer, userId: string, name: string): string {
   if (!viewer.admin || userId === viewer.userId) return name;
-  const hash = createHash("sha256").update(userId).digest("hex").slice(0, 6);
-  return `Person ${hash}`;
+  return dreamerCore.personAlias(userId).display_name;
 }
 
 function withStarterName(viewer: DreamerViewer, run: DreamerRun): DreamerRun {

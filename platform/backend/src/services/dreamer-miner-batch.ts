@@ -1,7 +1,9 @@
+import { z } from "zod";
 import config from "@/config";
 import { resolveApiKeyFromChatApiKey } from "@/knowledge-base/kb-llm-client";
 import logger from "@/logging";
 import DreamerMinerBatchModel from "@/models/dreamer-miner-batch";
+import type { DreamerCalls } from "@/models/dreamer-run";
 import { DreamerLostClaim, type DreamerRunLease } from "@/models/dreamer-write";
 import { storeDreamerAttempt } from "@/services/dreamer-llm";
 import { getDreamerSettings } from "@/services/dreamer-settings";
@@ -17,10 +19,10 @@ import {
   type MinerRequest,
   type MinerSessionOutcome,
   minerRequests,
-  resolveMinerModel,
 } from "@/services/session-upload-dreamer";
 import { uuidv7 } from "@/utils/uuid";
-import { eachLimited } from "./dreamer-run-support";
+import { resolveModel } from "./dreamer-pipeline/run/calls";
+import { pool } from "./dreamer-pipeline/run/pool";
 
 /**
  * The Miner through OpenRouter's Batch API: about half the price, answers
@@ -64,7 +66,7 @@ export async function startMinerBatch(params: {
   const { organizationId, sessions, lease } = params;
   if (sessions.length === 0) return null;
   if (!(await getDreamerSettings(organizationId)).minerBatch) return null;
-  const miner = await resolveMinerModel(organizationId);
+  const miner = await resolveModel(organizationId, "miner");
   // Only an OpenRouter API key sends batches; a ChatGPT subscription (or any
   // other key) leaves its sessions to the Miner's own calls.
   if (miner.provider !== "openrouter" || miner.route.kind !== "direct") {
@@ -131,10 +133,10 @@ export async function advanceMinerBatch(params: {
   lease: DreamerRunLease;
   state: MinerBatchState;
   /**
-   * Save the state, with the tokens it newly counts, or throw when the run
+   * Save the state, with the answers it newly counts, or throw when the run
    * is no longer the worker's.
    */
-  save: (addTokens?: TokenUsage) => Promise<void>;
+  save: (counted?: DreamerCalls) => Promise<void>;
   /** The step changed nothing: show the run still moves, or throw as `save`. */
   heartbeat: () => Promise<void>;
   /** The worker shuts down: the step stops before its next write. */
@@ -151,9 +153,9 @@ export async function advanceMinerBatch(params: {
   const { state } = params;
   const batch = state.minerBatch;
   let saved = false;
-  const save = async (addTokens?: TokenUsage) => {
+  const save = async (counted?: DreamerCalls) => {
     saved = true;
-    await params.save(addTokens);
+    await params.save(counted);
   };
   // The key that sent the batches is gone, reaches another account now,
   // or has failed too long: nothing more can be sent or read. The rows
@@ -255,22 +257,18 @@ export async function advanceMinerBatch(params: {
   return { done: false, at: nextStepAt(waiting) };
 }
 
-export type MinerBatchState = {
-  version: typeof MINER_BATCH_VERSION;
-  /** The run's step, as the run shows it. */
-  stage: "miner";
-  minerBatch: MinerBatch;
-};
+/** A run saved by any other version of the batch stage fails rather than resumes. */
+const MINER_BATCH_VERSION = 3;
 
-export function isMinerBatchState(state: unknown): state is MinerBatchState {
-  const s = state as Partial<MinerBatchState> | null;
-  return (
-    s?.version === MINER_BATCH_VERSION &&
-    s.stage === "miner" &&
-    typeof s.minerBatch === "object" &&
-    s.minerBatch !== null
-  );
-}
+export type MinerBatchState = z.infer<typeof MinerBatchStateSchema>;
+
+export const MinerBatchStateSchema = z.object({
+  version: z.literal(MINER_BATCH_VERSION),
+  stage: z.literal("miner"),
+  minerBatch: z.custom<MinerBatch>(
+    (batch) => typeof batch === "object" && batch !== null,
+  ),
+});
 
 /**
  * Delete the organization's batches no run waits on any more: those of a
@@ -333,8 +331,6 @@ export async function deleteOrphanMinerBatches(
 
 // === internal ===
 
-/** A run saved by any other version of the batch stage fails rather than resumes. */
-const MINER_BATCH_VERSION = 3;
 /** Requests and prompt characters of one batch (the API takes up to 200 MB). */
 const MAX_BATCH_REQUESTS = 5_000;
 const MAX_BATCH_CHARS = 64 * 1024 * 1024;
@@ -494,7 +490,7 @@ class Step {
       batch: MinerBatch;
       client: OpenRouterBatchClient;
       signal: AbortSignal;
-      save: (addTokens?: TokenUsage) => Promise<void>;
+      save: (counted?: DreamerCalls) => Promise<void>;
     },
   ) {}
 
@@ -885,37 +881,46 @@ class Step {
         .slice(at, at + COUNT_CHUNK)
         .filter((customId) => batch.requests[customId].outcome === "pending");
       if (uncounted.length === 0) continue;
-      const tokens: TokenUsage = { inputTokens: 0, outputTokens: 0 };
-      await eachLimited(uncounted, ROW_WRITES, async (customId) => {
-        const answer = answerOf(byId.get(customId));
-        if (!answer.ok) {
+      const counted: DreamerCalls = {
+        calls: 0,
+        usage: { inputTokens: 0, outputTokens: 0 },
+      };
+      await pool({
+        items: uncounted,
+        limit: ROW_WRITES,
+        signal: this.params.signal,
+        fn: async (customId) => {
+          const answer = answerOf(byId.get(customId));
+          if (!answer.ok) {
+            await storeDreamerAttempt(customId, rowParams(batch), {
+              ok: false,
+              failure: answer.failure,
+            });
+            return;
+          }
+          const usage = answer.usage ?? share.usage;
           await storeDreamerAttempt(customId, rowParams(batch), {
-            ok: false,
-            failure: answer.failure,
+            ok: true,
+            usage,
+            cost:
+              answer.reportedCost ??
+              (answer.usage
+                ? usage.inputTokens * batch.price.prompt +
+                  usage.outputTokens * batch.price.completion
+                : share.cost),
+            finishReason: "stop",
           });
-          return;
-        }
-        const usage = answer.usage ?? share.usage;
-        await storeDreamerAttempt(customId, rowParams(batch), {
-          ok: true,
-          usage,
-          cost:
-            answer.reportedCost ??
-            (answer.usage
-              ? usage.inputTokens * batch.price.prompt +
-                usage.outputTokens * batch.price.completion
-              : share.cost),
-          finishReason: "stop",
-        });
-        tokens.inputTokens += usage.inputTokens;
-        tokens.outputTokens += usage.outputTokens;
+          counted.calls += 1;
+          counted.usage.inputTokens += usage.inputTokens;
+          counted.usage.outputTokens += usage.outputTokens;
+        },
       });
       for (const customId of uncounted) {
         batch.requests[customId].outcome = answerOf(byId.get(customId)).ok
           ? "answered"
           : "failed";
       }
-      await save(tokens);
+      await save(counted);
     }
 
     const answers = new Map<
@@ -973,8 +978,9 @@ function isAwaited(row: {
   runState: unknown;
 }): boolean {
   if (row.runStatus !== "queued" && row.runStatus !== "running") return false;
-  if (!isMinerBatchState(row.runState)) return false;
-  const { slots, deletes } = row.runState.minerBatch;
+  const state = MinerBatchStateSchema.safeParse(row.runState);
+  if (!state.success) return false;
+  const { slots, deletes } = state.data.minerBatch;
   return (
     slots.some(
       (slot) =>

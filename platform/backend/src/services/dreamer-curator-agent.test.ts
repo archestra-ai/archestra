@@ -3,6 +3,7 @@ import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import type * as Wire from "@archestra/dreamer-rs/wire";
 import { asc, eq, sql } from "drizzle-orm";
 import { delay, HttpResponse, http } from "msw";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
@@ -10,6 +11,7 @@ import { createDirectLLMModel } from "@/clients/llm-client";
 import db, { schema } from "@/database";
 import { useMswServer } from "@/test/msw";
 import {
+  type CuratorScopeInput,
   resolveCuratorAgentBinary,
   runCuratorAgent,
   startCuratorRelay,
@@ -17,10 +19,8 @@ import {
 import type {
   AskedTurn,
   CuratorHostTools,
-  CuratorScopeInput,
   CuratorTurnStore,
   HostToolCall,
-  ResolveTargetArgs,
   StoredTurn,
 } from "./dreamer-curator-ipc";
 
@@ -79,7 +79,7 @@ describe("runCuratorAgent", () => {
   });
 
   test("a multi-turn tool loop: repo tools, a host tool, one row per provider attempt", async () => {
-    const resolveArgs: ResolveTargetArgs = {
+    const resolveArgs: Wire.ResolveTargetArgs = {
       target: { kind: "repo_file", rel_path: "AGENTS.md" },
       citations: ["p1"],
     };
@@ -981,11 +981,13 @@ function markedMessages(body: ProviderBody) {
 
 /** Host tools that abstain and remember what they were asked. */
 function stubHostTools(onResolve?: () => void) {
-  const resolveCalls: Array<{ args: ResolveTargetArgs; call: HostToolCall }> =
-    [];
+  const resolveCalls: Array<{
+    args: Wire.ResolveTargetArgs;
+    call: HostToolCall;
+  }> = [];
   return {
     resolveCalls,
-    async resolveTarget(args: ResolveTargetArgs, call: HostToolCall) {
+    async resolveTarget(args: Wire.ResolveTargetArgs, call: HostToolCall) {
       resolveCalls.push({ args, call });
       onResolve?.();
       return { status: "abstain" as const, reason: "no such target" };

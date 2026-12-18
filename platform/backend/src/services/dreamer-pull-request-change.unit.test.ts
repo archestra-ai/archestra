@@ -43,9 +43,10 @@ test("hostRepoOf gives owner/repo on the credential's host, or explains", () => 
       hostname: "github.com",
     }),
   ).toBe("archestra-ai/archestra");
-  expect(
+  // The Curator stores the canonical form: a raw remote names no repo.
+  expect(() =>
     hostRepoOf({ repo: "git@github.com:Acme/App.git", hostname: "github.com" }),
-  ).toBe("acme/app");
+  ).toThrow("The proposal is for no repo, not a repo on github.com.");
   expect(() =>
     hostRepoOf({ repo: "gitlab.com/acme/app", hostname: "github.com" }),
   ).toThrow(

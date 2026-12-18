@@ -22,7 +22,8 @@ import { publishOver } from "@/test/dreamer-evidence";
 import { useMswServer } from "@/test/msw";
 import type { DreamerCitation } from "@/types/dreamer";
 import { dreamerService } from "./dreamer";
-import { mineSession, resolveMiner } from "./session-upload-dreamer";
+import { askOf, resolveModel } from "./dreamer-pipeline/run/calls";
+import { mineSession } from "./session-upload-dreamer";
 
 const BASE_URL = "https://llm.test/v1";
 const MODEL = "dreamer-model";
@@ -735,7 +736,10 @@ async function mine(codingSessionId: string) {
   if (!claimed) throw new Error("the run was not claimed");
   await mineSession({
     codingSessionId,
-    ask: await resolveMiner(session.organizationId),
+    ask: askOf(
+      await resolveModel(session.organizationId, "miner"),
+      "dreamer:miner",
+    ),
     signal: new AbortController().signal,
     lease: { id: run.id, claim: claimed.claim },
   });

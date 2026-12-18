@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import db, { schema } from "@/database";
 import { describe, expect, test } from "@/test";
+import { publishOver } from "@/test/dreamer-evidence";
 import { dreamerEvidence } from "./dreamer-evidence";
 import DreamerRunModel from "./dreamer-run";
 import DreamerTrajectoryModel from "./dreamer-trajectory";
@@ -13,7 +14,7 @@ describe("DreamerTrajectoryModel", () => {
     userId: string;
     pieceKey: string;
   }) =>
-    dreamerEvidence.publish({
+    publishOver({
       piece,
       record: {
         repo: "git@github.com:Acme/App.git",

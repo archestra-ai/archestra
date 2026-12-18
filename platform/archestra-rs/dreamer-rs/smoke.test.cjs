@@ -187,7 +187,6 @@ const weighed = JSON.parse(
       distinct_days: 3,
       age_days: 2,
       frictions: [friction],
-      severities: ["major"],
     }),
   ),
 );
@@ -219,7 +218,6 @@ const live = (owner, day) => ({
   repo: "git@github.com:archestra-ai/archestra.git",
   content_hash: `h-${owner}-${day}`,
   friction,
-  severities: ["major"],
 });
 const context = {
   org: "org-1",
@@ -232,7 +230,6 @@ const context = {
   insights: { "i-1": ["a1", "a2", "b1"] },
   corpus: { eligible_pieces: 20, uploaders: 2 },
   weight: {},
-  team_people: 2,
   batch_budget: 60,
   checkout: {
     repo: REPO,
@@ -255,7 +252,7 @@ const citations = ["a1", "a2", "b1"];
 const ledger = JSON.parse(dreamer.sinkLedgerNew());
 assert.deepEqual(ledger, { targets: [] });
 const resolved = JSON.parse(
-  dreamer.sinkResolve(JSON.stringify({ target, citations, ledger, context })),
+  dreamer.sinkResolve(JSON.stringify({ target, citations, ledger, context, team_people: 2 })),
 ).resolved;
 assert.equal(resolved.audience, "team");
 const draft = {
@@ -275,21 +272,30 @@ const draft = {
   rationale: "seen three times",
 };
 const submitted = JSON.parse(
-  dreamer.sinkSubmit(JSON.stringify({ draft, resolved, ledger, context })),
+  dreamer.sinkSubmit(JSON.stringify({ draft, resolved, ledger, context, team_people: 2 })),
 );
 assert.match(submitted.routed.fingerprint, /^[0-9a-f]{64}$/);
 assert.match(submitted.routed.intent_key, /^[0-9a-f]{64}$/);
 assert.equal(submitted.ledger.targets.length, 1);
 const ungrounded = JSON.parse(
   dreamer.sinkSubmit(
-    JSON.stringify({ draft: { ...draft, grounding: [] }, resolved, ledger, context }),
+    JSON.stringify({
+      draft: { ...draft, grounding: [] },
+      resolved,
+      ledger,
+      context,
+      team_people: 2,
+    }),
   ),
 );
 assert.equal(ungrounded.rejected.code, "no_grounding");
 assert.deepEqual(ungrounded.ledger, ledger);
 assert.equal(
-  JSON.parse(dreamer.sinkResolve(JSON.stringify({ target, citations: [], ledger, context })))
-    .abstain.code,
+  JSON.parse(
+    dreamer.sinkResolve(
+      JSON.stringify({ target, citations: [], ledger, context, team_people: 2 }),
+    ),
+  ).abstain.code,
   "no_citations",
 );
 
@@ -372,6 +378,28 @@ assert.equal(rendered.index[0].evidence_file, "/evidence/i-1.md");
 assert.equal(rendered.index[0].evidence_lines, rendered.files[0].lines);
 assert.deepEqual([rendered.index[0].sessions, rendered.index[0].pieces], [1, 1]);
 assert.equal(dreamer.evidenceFiles(evidenceInput), evidenceJson);
+
+// --- Canonical repos, frozen-target hashes and person aliases
+const repoCases = require("../dreamer-core/src/canonical_repo_cases.json");
+const canonicalRepo = (request) => JSON.parse(dreamer.canonicalRepo(JSON.stringify(request)));
+for (const { raw, expected } of repoCases) {
+  assert.equal(canonicalRepo({ remote: raw }), expected, raw);
+  if (expected !== null) {
+    assert.equal(canonicalRepo({ canonical: expected }), expected, expected);
+  }
+}
+// A stored value is checked, not parsed again: a raw remote or another spelling is no value.
+assert.equal(canonicalRepo({ canonical: "git@github.com:archestra-ai/archestra.git" }), null);
+assert.equal(canonicalRepo({ canonical: "GitHub.com/archestra-ai/archestra" }), null);
+// Expected values from Node's `createHash("sha256")`.
+assert.equal(
+  dreamer.frozenTargetHash("zażółć gęślą jaźń\r\n"),
+  "d4e24117580060d7f62aef89f6abd1c2af797135389eef842278d4e523c01d65",
+);
+assert.deepEqual(JSON.parse(dreamer.personAlias("Łukasz Ćwik 日本")), {
+  pseudonym: "person-e1f639",
+  display_name: "Person e1f639",
+});
 
 // --- Prompts and versions
 const repoPrompt = dreamer.curatorAgentSystemPrompt("repo");

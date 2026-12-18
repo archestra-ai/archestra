@@ -940,7 +940,7 @@ function problemHash(problem: DreamerProblem): string {
 }
 
 /** SHA-256 of the text, lowercase hex. */
-export function sha256(text: string): string {
+function sha256(text: string): string {
   return createHash("sha256").update(text).digest("hex");
 }
 

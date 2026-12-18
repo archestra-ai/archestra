@@ -26,6 +26,7 @@ pub(crate) const CHECKPOINT_FORMAT: usize = 2;
 
 /// One review of a piece: its events `from..to`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Part {
     pub from: usize,
     pub to: usize,
@@ -34,6 +35,7 @@ pub struct Part {
 /// The positions in the whole session of the prompts a part shows, `from..to`: the labels an
 /// answer may name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct PromptLabels {
     pub from: u32,
     pub to: u32,
@@ -74,6 +76,7 @@ impl PromptLabels {
 /// What the Miner has reviewed of a piece: its first `events` events, which hash to `hash`,
 /// under `miner_version`. The host stores it with the record once the review is saved.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct MinerCheckpoint {
     pub miner_version: String,
     pub events: usize,
@@ -82,6 +85,7 @@ pub struct MinerCheckpoint {
 
 /// What to do with a piece, from its last checkpoint.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(tag = "plan", rename_all = "snake_case")]
 pub enum MinerPlan {
     /// The checkpoint covers every event, under this Miner: no call.
@@ -104,13 +108,16 @@ pub enum MinerPlan {
 
 /// A task of a record: a piece of work the person asked for.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Task {
     pub id: String,
     pub did: String,
     pub skill: String,
     pub steps: String,
-    /// Of the other fields but `prompts`; set by `parse_miner_answer`, never read back.
+    /// Of the other fields but `prompts`; set by `parse_miner_answer`, never read back, so a
+    /// record the host builds (evidence, stored rows) leaves it out.
     #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub content_hash: ContentHash,
     /// The positions in the session of the prompts it comes from.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -119,14 +126,17 @@ pub struct Task {
 
 /// A problem of a record: something that went wrong, or how the person wants the work done.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Problem {
     pub id: String,
     pub what: String,
     pub quote: String,
     pub skill: String,
     pub needed: String,
-    /// Of the other fields but `prompts`; set by `parse_miner_answer`, never read back.
+    /// Of the other fields but `prompts`; set by `parse_miner_answer`, never read back, so a
+    /// record the host builds (evidence, stored rows) leaves it out.
     #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub content_hash: ContentHash,
     /// The positions in the session of the prompts it comes from.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -163,16 +173,20 @@ fn content_hash(fields: &[&str]) -> ContentHash {
 
 /// The record of one session: its tasks and its problems.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Record {
     pub tasks: Vec<Task>,
     pub problems: Vec<Problem>,
     /// The numbers of the next new ids, `t<task>` and `p<problem>`: an id is never given twice
-    /// in one session, also when the model drops an entry.
+    /// in one session, also when the model drops an entry. Only the Miner reads it: a record
+    /// the host builds (evidence, stored rows) leaves it out.
     #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub next_ids: NextIds,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct NextIds {
     pub task: u32,
     pub problem: u32,
@@ -189,6 +203,7 @@ impl NextIds {
 
 /// Why the Miner skipped a session. Nothing of a skipped session is kept.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub enum SkipReason {
     #[serde(rename = "medical")]
     Medical,
@@ -207,6 +222,7 @@ pub enum SkipReason {
 
 /// The Miner's answer for one part.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum MinerOutcome {
     /// The whole record so far, new entries with their ids.
@@ -436,12 +452,14 @@ impl Record {
 
 /// The record as the prompt shows it: without `next_ids` and the hashes.
 #[derive(Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 struct RecordView<'a> {
     tasks: Vec<TaskView<'a>>,
     problems: Vec<ProblemView<'a>>,
 }
 
 #[derive(Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 struct TaskView<'a> {
     id: &'a str,
     did: &'a str,
@@ -450,6 +468,7 @@ struct TaskView<'a> {
 }
 
 #[derive(Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 struct ProblemView<'a> {
     id: &'a str,
     what: &'a str,

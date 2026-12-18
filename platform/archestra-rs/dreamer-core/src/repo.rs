@@ -11,7 +11,9 @@ use serde::{Deserialize, Serialize};
 /// Only `canonical_repo` makes one, and JSON gives one only in canonical form, so a value always
 /// is canonical.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(try_from = "String", into = "String")]
+#[cfg_attr(feature = "ts", ts(as = "String"))]
 pub struct CanonicalRepo(String);
 
 impl CanonicalRepo {

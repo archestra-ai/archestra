@@ -175,9 +175,13 @@ mod os {
     /// Signed with a certificate that Apple issued to a team. An ad-hoc or
     /// self-signed signature has no team.
     pub(super) const TEAM: &str = "anchor apple generic";
-    /// The release: a Developer ID Application certificate, and the
-    /// identifier of the release's binaries or of its app.
-    pub(super) const RELEASE: &str = "anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and (identifier \"ai.archestra.cli\" or identifier \"ai.archestra.connect\")";
+    /// The release: a Developer ID Application certificate. Not pinned to
+    /// the release's team or identifier, which are settings of its signing
+    /// job: a value there that the program did not know would make every
+    /// release a dev build, with no sign-in. A Developer ID is for programs
+    /// that are given out, so a local build has none.
+    pub(super) const RELEASE: &str =
+        "anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists";
 
     pub fn available() -> bool {
         true

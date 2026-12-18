@@ -108,7 +108,10 @@ fn main() -> ExitCode {
     // A process that runs for long settles who signed it before an update
     // can replace the program on disk: the check reads the signature of the
     // program that runs. A short command checks when it needs a sign-in.
-    if matches!(&command, Command::Background(_) | Command::Tray(_)) {
+    if matches!(
+        &command,
+        Command::Background(_) | Command::Tray(_) | Command::BridgeStart(_)
+    ) {
         archestra_desktop::grant::secrets::settle();
     }
 

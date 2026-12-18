@@ -8,6 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type * as Wire from "@archestra/dreamer-rs/wire";
+import type { DreamerCuratorTurnInput } from "@archestra/shared/dreamer";
 import {
   type JSONSchema7,
   jsonSchema,
@@ -18,7 +19,6 @@ import {
 } from "ai";
 import logger from "@/logging";
 import { DreamerLostClaim } from "@/models/dreamer-write";
-import type { DreamerCuratorTurnInput } from "@/types/dreamer";
 import { holdsLoneSurrogate } from "@/utils/lone-surrogates";
 import {
   type AskedTurn,

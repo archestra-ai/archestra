@@ -10,6 +10,7 @@ import { DreamerCard, DreamerSection } from "../../_parts/dreamer-ui";
 import {
   useDreamerInsight,
   useDreamerInsights,
+  useDreamerPeople,
   useDreamerRuns,
 } from "../../_parts/dreamer.query";
 import {
@@ -30,6 +31,7 @@ export function InsightPage({ id }: { id: string }) {
   const router = useRouter();
   const insight = useDreamerInsight(id);
   const runs = useDreamerRuns();
+  const people = useDreamerPeople();
   // The list it was opened from; opened from elsewhere, every insight.
   const searchParams = useSearchParams();
   const list = useDreamerInsights({
@@ -60,6 +62,8 @@ export function InsightPage({ id }: { id: string }) {
       repos={sources.repos}
       run={runs.data?.find((item) => item.id === data.updatedRunId)}
       runHint="The Dreamer run that last changed this insight: its number, its day and the version of Dreamer it ran."
+      admin={people.data?.admin === true}
+      repo={data.repo}
       sessions={data.sessions}
       pieces={data.pieces}
       corpusPieces={data.corpusPieces}

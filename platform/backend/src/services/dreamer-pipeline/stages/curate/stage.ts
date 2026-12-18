@@ -23,6 +23,7 @@ import {
 
 import { rm } from "node:fs/promises";
 import { curatorAgentSystemPrompt } from "@archestra/dreamer-rs";
+import type { DreamerCuratorScopeOutcome } from "@archestra/shared/dreamer";
 import config from "@/config";
 import logger from "@/logging";
 import type { CanonicalRepo } from "@/models/dreamer-canonical-repo";
@@ -256,8 +257,9 @@ async function runScopeAgent(
   }
   // A write the run lost its claim for ends the attempt, not the scope.
   if (host.lost) throw host.lost;
+  let outcome: DreamerCuratorScopeOutcome;
   if (result.ok) {
-    scope.outcome = { kind: "done", skipped: result.output.skipped };
+    outcome = { kind: "done", skipped: result.output.skipped };
   } else {
     if (params.signal.aborted) throw params.signal.reason;
     // The deployment's binary or sandbox is broken: no scope would run.
@@ -268,8 +270,10 @@ async function runScopeAgent(
     }
     // A turn the run could not account for is the run's failure, not the scope's.
     if (result.failure.kind === "store_failed") throw result.failure.cause;
-    scope.outcome = { kind: "failed", reason: result.failure.kind };
+    outcome = { kind: "failed", reason: result.failure.kind };
   }
+  scope.outcome = outcome;
+  await host.logOutcome(outcome);
   logger.info(
     {
       runId: run.runId,

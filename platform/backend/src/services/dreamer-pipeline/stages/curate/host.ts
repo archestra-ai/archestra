@@ -1,4 +1,8 @@
 import type * as Wire from "@archestra/dreamer-rs/wire";
+import type {
+  DreamerCuratorHostResult,
+  DreamerCuratorScopeOutcome,
+} from "@archestra/shared/dreamer";
 import logger from "@/logging";
 import { dreamerFeedback } from "@/models/dreamer-feedback";
 import DreamerTrajectoryModel from "@/models/dreamer-trajectory";
@@ -106,19 +110,25 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
     await this.log(ordinal, stored, asked);
   }
 
+  /** Record how the scope's agent ended; failing, stop logging. */
+  async logOutcome(outcome: DreamerCuratorScopeOutcome): Promise<void> {
+    await this.logging((trajectoryId) =>
+      DreamerTrajectoryModel.setOutcome({ trajectoryId, outcome }),
+    );
+  }
+
   /**
-   * Append the kept turn to the scope's trajectory. The trajectory is for
-   * debugging: a failed write ends the logging, never the scope.
+   * Append the kept turn to the scope's trajectory. Its billed usage, when
+   * it failed, is the run's per-attempt accounting, not the turn's.
    */
   private async log(
     ordinal: number,
     stored: StoredTurn,
     asked: AskedTurn,
   ): Promise<void> {
-    if (this.trajectoryId === null) return;
-    try {
-      await DreamerTrajectoryModel.appendTurn({
-        trajectoryId: this.trajectoryId,
+    await this.logging((trajectoryId) =>
+      DreamerTrajectoryModel.appendTurn({
+        trajectoryId,
         ordinal,
         purpose: asked.purpose,
         input: asked.input,
@@ -126,7 +136,34 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
           stored.kind === "answered"
             ? { kind: "answered", ...replyOf(stored.turn) }
             : { kind: "failed", reason: stored.reason },
-      });
+      }),
+    );
+  }
+
+  /** Add a host-tool answer to its turn in the trajectory; failing, stop logging. */
+  private async logHostResult(
+    call: HostToolCall,
+    tool: DreamerCuratorHostResult["tool"],
+    result: Wire.ResolveTargetResult | Wire.SubmitProposalResult,
+  ): Promise<void> {
+    await this.logging((trajectoryId) =>
+      DreamerTrajectoryModel.appendHostResult({
+        trajectoryId,
+        hostResult: { callId: call.toolCallId, tool, result },
+      }),
+    );
+  }
+
+  /**
+   * Write to the trajectory while it is kept. It is for debugging: a failed
+   * write ends the logging, never the scope.
+   */
+  private async logging(
+    write: (trajectoryId: string) => Promise<void>,
+  ): Promise<void> {
+    if (this.trajectoryId === null) return;
+    try {
+      await write(this.trajectoryId);
     } catch (error) {
       this.trajectoryId = null;
       logger.warn(
@@ -150,7 +187,12 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
     const unreadable =
       typeof target === "string" ? undefined : await this.bases.freeze(target);
     const kept = this.receipt("resolve_target", call);
-    if (kept?.tool === "resolve_target") return this.replayResolve(kept);
+    if (kept?.tool === "resolve_target") {
+      // Logged again: a stop between the receipt and its log lost it.
+      const replayed = this.replayResolve(kept);
+      await this.logHostResult(call, "resolve_target", replayed);
+      return replayed;
+    }
     let result: Wire.ResolveTargetResult;
     let resolved: KeptResolved | null = null;
     if (typeof target === "string") {
@@ -202,6 +244,7 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
       resolved,
     });
     await this.fenced(this.params.save);
+    await this.logHostResult(call, "resolve_target", result);
     return result;
   }
 
@@ -210,7 +253,11 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
     call: HostToolCall,
   ): Promise<Wire.SubmitProposalResult> {
     const kept = this.receipt("submit_proposal", call);
-    if (kept?.tool === "submit_proposal") return kept.result;
+    if (kept?.tool === "submit_proposal") {
+      // Logged again: a stop between the receipt and its log lost it.
+      await this.logHostResult(call, "submit_proposal", kept.result);
+      return kept.result;
+    }
     const finish = async (
       result: Wire.SubmitProposalResult,
       routed: Wire.Routed | null,
@@ -225,6 +272,7 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
         ledger,
       });
       await this.fenced(this.params.save);
+      await this.logHostResult(call, "submit_proposal", result);
       return result;
     };
     const reject = (reason: string) =>

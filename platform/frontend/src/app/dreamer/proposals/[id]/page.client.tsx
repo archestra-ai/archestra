@@ -10,6 +10,7 @@ import { DreamerCard, DreamerSection } from "../../_parts/dreamer-ui";
 import {
   type DreamerProposalDetail,
   useDreamerProposal,
+  useDreamerPeople,
   useDreamerProposals,
   useDreamerRuns,
 } from "../../_parts/dreamer.query";
@@ -21,6 +22,7 @@ import { RatingCard } from "../../_parts/rating-card";
 export function ProposalPage({ id }: { id: string }) {
   const proposal = useDreamerProposal(id);
   const runs = useDreamerRuns();
+  const people = useDreamerPeople();
   // The list it was opened from: a run's, or (without one) what is up for
   // review.
   const searchParams = useSearchParams();
@@ -53,6 +55,8 @@ export function ProposalPage({ id }: { id: string }) {
       repos={data.repos}
       run={run}
       runHint="The Dreamer run that made this proposal: its number, its day and the version of Dreamer it ran."
+      admin={people.data?.admin === true}
+      repo={data.repo}
       sessions={null}
       pieces={data.supportPieces}
       corpusPieces={data.corpusPieces}

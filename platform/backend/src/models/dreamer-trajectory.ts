@@ -1,15 +1,15 @@
-import type { DreamerLabelTarget } from "@archestra/shared/dreamer";
-import { and, asc, eq, sql } from "drizzle-orm";
-import db, { schema } from "@/database";
 import type {
   DreamerCuratorHostResult,
   DreamerCuratorScopeOutcome,
   DreamerCuratorTurnInput,
   DreamerCuratorTurnOutput,
   DreamerCuratorTurnPurpose,
+  DreamerLabelTarget,
   DreamerTrajectory,
   DreamerTrajectorySummary,
-} from "@/types/dreamer";
+} from "@archestra/shared/dreamer";
+import { and, asc, eq, sql } from "drizzle-orm";
+import db, { schema } from "@/database";
 import { uuidv7 } from "@/utils/uuid";
 import {
   pieceRefsOf,

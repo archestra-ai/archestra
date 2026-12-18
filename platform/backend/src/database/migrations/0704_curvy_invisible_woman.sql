@@ -85,9 +85,9 @@ DROP TABLE "dreamer_lessons" CASCADE;--> statement-breakpoint
 DROP TABLE "dreamer_proposal_lessons" CASCADE;--> statement-breakpoint
 DROP TABLE "dreamer_setups" CASCADE;--> statement-breakpoint
 ALTER TABLE "dreamer_insights" ALTER COLUMN "kind" SET NOT NULL;--> statement-breakpoint
-ALTER TABLE "dreamer_proposals" ALTER COLUMN "citations" SET NOT NULL;--> statement-breakpoint
 ALTER TABLE "dreamer_labels" ALTER COLUMN "scope" SET NOT NULL;--> statement-breakpoint
 ALTER TABLE "dreamer_labels" ALTER COLUMN "pieces" SET NOT NULL;--> statement-breakpoint
+ALTER TABLE "dreamer_proposals" ALTER COLUMN "citations" SET NOT NULL;--> statement-breakpoint
 ALTER TABLE "dreamer_records" ALTER COLUMN "friction" SET NOT NULL;--> statement-breakpoint
 ALTER TABLE "dreamer_records" ALTER COLUMN "entry_id_floor" SET NOT NULL;--> statement-breakpoint
 ALTER TABLE "dreamer_records" ALTER COLUMN "prompt_hashes" SET NOT NULL;--> statement-breakpoint

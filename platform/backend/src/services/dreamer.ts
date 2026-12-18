@@ -16,6 +16,8 @@ import type {
   DreamerProposalDetail,
   DreamerRecord,
   DreamerRun,
+  DreamerTrajectory,
+  DreamerTrajectorySummary,
   PutDreamerDeviceApplyBody,
 } from "@archestra/shared/dreamer";
 import config from "@/config";
@@ -250,7 +252,7 @@ class DreamerService {
 
   /** A run's curator trajectories; dreamer admins only, as they quote sessions. */
   async listTrajectories(params: {
-    caller: DreamerCaller;
+    caller: DreamerViewer;
     runId: string;
   }): Promise<DreamerTrajectorySummary[]> {
     requireAdmin(params.caller);
@@ -261,7 +263,7 @@ class DreamerService {
   }
 
   async getTrajectory(params: {
-    caller: DreamerCaller;
+    caller: DreamerViewer;
     id: string;
   }): Promise<DreamerTrajectory> {
     requireAdmin(params.caller);
@@ -1143,7 +1145,7 @@ function toEntry(
   return null;
 }
 
-function requireAdmin(caller: DreamerCaller): void {
+function requireAdmin(caller: DreamerViewer): void {
   if (!caller.admin) {
     throw new ApiError(403, "Only a dreamer admin reads curator trajectories");
   }

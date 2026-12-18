@@ -1,11 +1,12 @@
 "use client";
 
-import { ChevronDown, Loader2, Play, Square } from "lucide-react";
+import { ChevronDown, Loader2, Play, Route, Square } from "lucide-react";
 import {
   CollectionFilters,
   FilterBar,
   FilterSelect,
 } from "@/components/filter-bar";
+import Link from "@/components/link";
 import { PageLayout } from "@/components/page-layout";
 import { QueryLoadError } from "@/components/query-load-error";
 import { Button } from "@/components/ui/button";
@@ -37,6 +38,7 @@ import {
   runStatusLabel,
   serializeOwnerFilter,
   serializeRunFilter,
+  trajectoriesHref,
 } from "./_parts/dreamer.utils";
 import { InsightsTab } from "./_parts/insights-tab";
 import { ProposalsTab } from "./_parts/proposals-tab";
@@ -65,6 +67,12 @@ export default function DreamerPage() {
       run !== null &&
       serializeRunFilter(run, runTab, runIds) !== null);
   const clearFilters = () => setFilters({ owner: null, run: null });
+  // With Up for review picked there is no run: the latest one is offered.
+  const trajectoryRunId = admin
+    ? run?.kind === "run"
+      ? run.id
+      : lastRun?.id
+    : undefined;
   // A person to pick is offered only to a dreamer admin; a record is never
   // the team's, so the records tab has no Team.
   const ownerItems = [
@@ -167,7 +175,19 @@ export default function DreamerPage() {
     >
       {runTab && run && (
         <CollectionFilters>
-          <FilterBar leading>
+          <FilterBar
+            leading
+            actions={
+              trajectoryRunId && (
+                <Button asChild size="sm" variant="ghost">
+                  <Link href={trajectoriesHref(trajectoryRunId)}>
+                    <Route className="size-4" />
+                    <span>Trajectories</span>
+                  </Link>
+                </Button>
+              )
+            }
+          >
             <FilterSelect
               value={runs.data?.length ? runValue(run) : ""}
               inactiveValue={

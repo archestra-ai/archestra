@@ -100,7 +100,7 @@ export function entryCountsLabel(item: {
 }
 
 /** "1 repo", "2 people" */
-function countLabel(n: number, one: string, many: string): string {
+export function countLabel(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`;
 }
 
@@ -160,6 +160,12 @@ export function proposalDiff(proposal: DreamerProposal): DiffFile[] {
 export function pullRequestLabel(url: string): string {
   const match = /^https?:\/\/[^/]+\/([^/]+\/[^/]+)\/pull\/(\d+)/.exec(url);
   return match ? `${match[1]}#${match[2]}` : url;
+}
+
+/** A run's curator trajectories page, open on one scope when given. */
+export function trajectoriesHref(runId: string, scopeKey?: string): string {
+  const base = `/dreamer/runs/${runId}/trajectories`;
+  return scopeKey ? `${base}?scope=${encodeURIComponent(scopeKey)}` : base;
 }
 
 /** The query a list adds to an item's link, so its page steps over that list. */

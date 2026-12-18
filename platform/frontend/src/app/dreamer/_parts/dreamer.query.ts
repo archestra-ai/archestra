@@ -308,87 +308,25 @@ export function useDreamerPeople() {
   });
 }
 
-/** How a curator scope's agent ended; null while it runs (or if it never ended). */
+/** How a curator scope's agent ended. */
 export type DreamerScopeOutcome =
-  | {
-      kind: "done";
-      skipped: {
-        insight_id: string;
-        category: DreamerSkipReason;
-        detail: string;
-      }[];
-    }
-  | { kind: "failed"; reason: string };
-
+  shared.DreamerJson<shared.DreamerCuratorScopeOutcome>;
 /** A curator scope's trajectory as a run lists it. Dreamer admins only. */
-export type DreamerTrajectorySummary = {
-  id: string;
-  /** `repo:<host/owner/repo>` or `personal:<user id>`. */
-  scopeKey: string;
-  turnCount: number;
-  inputTokens: number;
-  outputTokens: number;
-  outcome: DreamerScopeOutcome | null;
-  createdAt: string;
-};
-
+export type DreamerTrajectorySummary =
+  shared.DreamerJson<shared.DreamerTrajectorySummary>;
+export type DreamerTrajectory = shared.DreamerJson<shared.DreamerTrajectory>;
+export type DreamerTrajectoryTurn = DreamerTrajectory["turns"][number];
 /** The messages a turn added: the brief of the first turn, then tool results. */
-export type DreamerTurnInputMessage =
-  | { role: "user"; content: string }
-  | {
-      role: "tool";
-      toolCallId: string;
-      name: string;
-      content: string;
-      isError: boolean;
-    };
-
-export type DreamerToolCall = {
-  id: string;
-  name: string;
-  arguments: Record<string, unknown>;
-};
-
-export type DreamerTurnFailure = "model_failed" | "truncated" | "unstorable";
-
-export type DreamerTurnOutput =
-  | {
-      kind: "answered";
-      content: string;
-      toolCalls: DreamerToolCall[];
-      usage: { inputTokens: number; outputTokens: number };
-    }
-  | {
-      kind: "failed";
-      reason: DreamerTurnFailure;
-      /** What the provider billed for the call, when it answered. */
-      usage?: { inputTokens: number; outputTokens: number } | null;
-    };
-
+export type DreamerTurnInputMessage = NonNullable<
+  DreamerTrajectoryTurn["input"]
+>[number];
+export type DreamerToolCall = Extract<
+  DreamerTrajectoryTurn["output"],
+  { kind: "answered" }
+>["toolCalls"][number];
+export type DreamerTurnFailure = shared.DreamerCuratorCompactionFailure;
 /** What the host answered a host-tool call with; `result` carries a `status`. */
-export type DreamerHostResult = {
-  callId: string;
-  tool: "resolve_target" | "submit_proposal";
-  result: Record<string, unknown>;
-};
-
-export type DreamerTrajectoryTurn = {
-  id: string;
-  /** A turn asked again after a restart repeats its ordinal. */
-  ordinal: number;
-  /** `compaction`: a summary turn. */
-  purpose: "agent" | "compaction";
-  input: DreamerTurnInputMessage[] | null;
-  output: DreamerTurnOutput;
-  hostResults: DreamerHostResult[];
-  createdAt: string;
-};
-
-export type DreamerTrajectory = DreamerTrajectorySummary & {
-  runId: string;
-  /** In the order they were kept. */
-  turns: DreamerTrajectoryTurn[];
-};
+export type DreamerHostResult = DreamerTrajectoryTurn["hostResults"][number];
 
 /** A run's curator trajectories, one per scope, by scope key. */
 export function useDreamerRunTrajectories(params: {

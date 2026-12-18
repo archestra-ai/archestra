@@ -1,32 +1,22 @@
 import type * as Wire from "@archestra/dreamer-rs/wire";
 import {
   DreamerChangeKindSchema,
+  type DreamerCuratorCompactionFailure,
+  DreamerCuratorSkippedSchema,
+  type DreamerCuratorTurnInput,
+  type DreamerCuratorTurnPurpose,
   DreamerGroundingSchema,
   DreamerProposalEditSchema,
   DreamerSkillReferenceSchema,
-  DreamerSkipReasonSchema,
 } from "@archestra/shared/dreamer";
 import { z } from "zod";
-import type {
-  DreamerCuratorCompactionFailure,
-  DreamerCuratorTurnInput,
-  DreamerCuratorTurnPurpose,
-} from "@/types/dreamer";
 
 // The frames the `dreamer-curator-agent` binary sends, parsed strictly: it
 // reads repo content chosen by a model. Each schema is pinned to its
 // generated wire type; what the host sends is typed by `wire.d.ts` alone.
 
 export const CuratorOutputSchema: z.ZodType<Wire.CuratorOutput> =
-  z.strictObject({
-    skipped: z.array(
-      z.strictObject({
-        insight_id: z.string(),
-        category: DreamerSkipReasonSchema,
-        detail: z.string(),
-      }),
-    ),
-  });
+  z.strictObject({ skipped: z.array(DreamerCuratorSkippedSchema) });
 
 // ===== Socket: model turns =====
 

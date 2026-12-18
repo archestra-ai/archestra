@@ -2,6 +2,7 @@
 
 import type { DreamerScope } from "@archestra/shared/dreamer";
 import type { ReactNode } from "react";
+import Link from "@/components/link";
 import { PageBackLink } from "@/components/page-back-link";
 import { PageLayout } from "@/components/page-layout";
 import {
@@ -12,7 +13,12 @@ import {
   SourceChips,
 } from "./dreamer-ui";
 import type { DreamerRun } from "./dreamer.query";
-import { ofLabel, runLabel, SCOPE_LABELS } from "./dreamer.utils";
+import {
+  ofLabel,
+  runLabel,
+  SCOPE_LABELS,
+  trajectoriesHref,
+} from "./dreamer.utils";
 import { ItemStepper } from "./item-stepper";
 
 /**
@@ -29,6 +35,10 @@ export function ItemPageLayout(params: {
   run: DreamerRun | undefined;
   /** What the run did to this item, for the Run hint. */
   runHint: string;
+  /** A dreamer admin gets a link to the run's curator trajectories. */
+  admin: boolean;
+  /** The item's one canonical repo; a team item's trajectories open on its scope. */
+  repo: string | null;
   /** The sessions it comes from; null where only its pieces are counted. */
   sessions: number | null;
   /** The pieces (session records) it comes from. */
@@ -66,7 +76,24 @@ export function ItemPageLayout(params: {
               <SourceChips repos={params.repos} />
             </Fact>
             <Fact label="Run" hint={params.runHint}>
-              {run ? runLabel(run) : "—"}
+              <span className="flex flex-wrap items-baseline gap-x-2">
+                <span>{run ? runLabel(run) : "—"}</span>
+                {run && params.admin && (
+                  <Link
+                    href={trajectoriesHref(
+                      run.id,
+                      // A team item's repo is curated as the scope `repo:<repo>`;
+                      // a personal item's scope is its owner's, so no scope.
+                      params.scope === "team" && params.repo
+                        ? `repo:${params.repo}`
+                        : undefined,
+                    )}
+                    className="text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground"
+                  >
+                    Trajectory
+                  </Link>
+                )}
+              </span>
             </Fact>
             {params.sessions === null ? null : (
               <Fact

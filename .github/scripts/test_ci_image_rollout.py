@@ -1,8 +1,11 @@
 import datetime as dt
+import hashlib
 import importlib.util
+import io
 import json
 import os
 import subprocess
+import tarfile
 import tempfile
 import time
 import unittest
@@ -20,6 +23,13 @@ SPEC.loader.exec_module(staging)
 
 
 class StagingInputsTests(unittest.TestCase):
+    def test_staging_excludes_only_the_quickstart_image_from_the_release(self):
+        sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=SCRIPTS, text=True).strip()
+        release = {row["image"] for row in staging.handoff.inventory(sha)["include"]}
+        self.assertIn("platform", release)
+        self.assertIn("platform-slim", release)
+        self.assertEqual(staging.inventory(sha), sorted(release - {"platform"}))
+
     def deploys(self, *paths):
         return any(map(staging.affects_staging, paths))
 
@@ -76,10 +86,70 @@ class StagingInputsTests(unittest.TestCase):
                     self.assertEqual(output.strip(), f"deploy={deploy}")
 
 
+class StagingAssetTests(unittest.TestCase):
+    def test_selects_only_the_final_amd64_layer_and_handles_older_images(self):
+        sha = "a" * 40
+        index, amd64, assets = ("sha256:" + c * 64 for c in "bcd")
+        layer = {"digest": assets, "size": 12000, "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip"}
+        manifests = {
+            index: {"manifests": [{"platform": {"os": "unknown", "architecture": "unknown"}},
+                                  {"platform": {"os": "linux", "architecture": "arm64"}},
+                                  {"platform": {"os": "linux", "architecture": "amd64"}, "digest": amd64}]},
+            amd64: {"layers": [{"digest": "previous-assets"}, layer]},
+        }
+
+        def read(*args):
+            self.assertEqual(args[:4], ("docker", "buildx", "imagetools", "inspect"))
+            self.assertTrue(args[4].startswith(staging.SLIM + "@"))
+            return json.dumps(manifests[args[4].split("@")[1]])
+
+        with mock.patch.object(staging.handoff, "command", side_effect=read):
+            self.assertEqual(staging.previous_assets(sha, index), f"previous-assets-digest={assets}")
+            with mock.patch.dict(layer, digest="latest"), self.assertRaises(ValueError):
+                staging.previous_assets(sha, index)
+            with mock.patch.dict(layer, size=32), mock.patch.object(staging, "inspect", return_value=amd64) as inspect:
+                self.assertEqual(staging.previous_assets(sha, index), f"previous-image={staging.REGISTRY}/platform@{amd64}")
+                inspect.assert_called_once_with(f"{staging.REGISTRY}/platform:{sha}")
+
+    def test_restores_only_verified_flat_chunks_and_never_extracts_links_or_paths(self):
+        data = io.BytesIO()
+        prefix = "app/frontend/dist/assets/"
+        with tarfile.open(fileobj=data, mode="w:gz") as layer:
+            for name in ["app.js", "app.js.br", "foo.css", "foo.js.map", "../escape.js", "nested/old.js",
+                         ".wh.app.js", "link.js", "/absolute.js"]:
+                info = tarfile.TarInfo(prefix + name)
+                if name == "link.js":
+                    info.type = tarfile.SYMTYPE
+                    info.linkname = "app.js"
+                else:
+                    info.size = 5
+                layer.addfile(info, io.BytesIO(b"test!"))
+        digest = "sha256:" + hashlib.sha256(data.getvalue()).hexdigest()
+
+        def open_blob(request, timeout):
+            if isinstance(request, str):
+                self.assertTrue(request.startswith("https://ghcr.io/token?"))
+                return io.BytesIO(b'{"token": "anonymous"}')
+            self.assertEqual(request.full_url, f"https://ghcr.io/v2/archestra-ai/ci/platform-slim/blobs/{digest}")
+            return io.BytesIO(data.getvalue())
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "chunks"
+            with self.assertRaises(ValueError):
+                staging.restore_assets("latest", dest, opener=open_blob)
+            with mock.patch.object(staging.handoff, "digest", return_value="wrong"), self.assertRaises(ValueError):
+                staging.restore_assets(digest, dest, opener=open_blob)
+            self.assertFalse(dest.exists())
+            staging.restore_assets(digest, dest, opener=open_blob)
+            self.assertEqual(sorted(p.name for p in dest.iterdir()), ["app.js", "app.js.br", "foo.css"])
+            self.assertEqual((dest / "app.js").read_bytes(), b"test!")
+            self.assertFalse((Path(tmp) / "escape.js").exists())
+
+
 class StagingImageHandoffTests(unittest.TestCase):
     def setUp(self):
         self.sha = "a" * 40
-        self.digests = {"platform": "sha256:" + "c" * 64, "platform-slim": "sha256:" + "d" * 64}
+        self.digests = {"mcp-server-base": "sha256:" + "c" * 64, "platform-slim": "sha256:" + "d" * 64}
         self.receipt = dict(sha=self.sha, run=12, attempt=2, images=self.digests.copy())
         self.run = dict(id=12, run_number=25, run_attempt=2, head_sha=self.sha, event="merge_group",
                         path=".github/workflows/platform-e2e-tests.yml", head_branch="gh-readonly-queue/main/pr-7-base",
@@ -116,8 +186,8 @@ class StagingImageHandoffTests(unittest.TestCase):
             (self.run, {"path": ".github/workflows/other.yml"}), (self.artifact, {"expired": True}),
             (self.artifact, {"name": "staging-images-1"}), (self.receipt, {"sha": "b" * 40}),
             (self.receipt, {"attempt": 1}), (self.receipt, {"run": 11}), (self.receipt, {"images": {}}),
-            (self.receipt, {"images": dict(self.digests, platform="latest")}),
-            (self.receipt, {"images": dict(self.digests, other=self.digests["platform"])}),
+            (self.receipt, {"images": self.digests | {"platform-slim": "latest"}}),
+            (self.receipt, {"images": dict(self.digests, other=self.digests["platform-slim"])}),
             *((self.gate, {"conclusion": result}) for result in ("failure", "skipped", "cancelled", None)),
         ]:
             with self.subTest(changes=changes), mock.patch.dict(item, changes), self.assertRaises(ValueError):
@@ -144,12 +214,12 @@ class StagingImageHandoffTests(unittest.TestCase):
 
     def test_cache_is_optional_and_bound_to_the_last_published_platform_digest(self):
         cache = "sha256:" + "e" * 64
-        platform = self.digests["platform"]
+        platform = self.digests["platform-slim"]
         with mock.patch.object(staging, "inspect", return_value=platform):
             receipt = staging.record(self.sha, 12, 2, cache)
         with mock.patch.object(staging, "load_receipt", return_value=receipt):
             self.assertEqual(staging.previous_cache(self.sha, platform), cache)
-            self.assertEqual(staging.previous_cache(self.sha, self.digests["platform-slim"]), "")
+            self.assertEqual(staging.previous_cache(self.sha, self.digests["mcp-server-base"]), "")
             receipt["cache"] = "latest"
             self.assertEqual(staging.previous_cache(self.sha, platform), "")
             del receipt["cache"]

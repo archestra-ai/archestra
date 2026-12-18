@@ -40,11 +40,11 @@ class CachePolicyTests(unittest.TestCase):
         staging = "registry.test/ci/platform"
         digest = "sha256:" + "a" * 64
         for image, event, branch, source, enabled in (
-            ("platform", "merge_group", "main", digest, True),
+            ("platform", "merge_group", "main", digest, False),
             ("platform-slim", "merge_group", "main", digest, True),
-            ("platform", "merge_group", "main", "latest", True),
-            ("platform", "merge_group", "release/1.5", digest, False),
-            ("platform", "pull_request", "main", digest, False),
+            ("platform-slim", "merge_group", "main", "latest", True),
+            ("platform-slim", "merge_group", "release/1.5", digest, False),
+            ("platform-slim", "pull_request", "main", digest, False),
             ("p4-shim", "merge_group", "main", digest, False),
         ):
             with self.subTest(image=image, event=event, branch=branch, source=source), tempfile.TemporaryDirectory() as tmp:
@@ -56,13 +56,13 @@ class CachePolicyTests(unittest.TestCase):
                 subprocess.run(["bash", "-e", "-c", script], check=True, env=os.environ | {
                     "GITHUB_OUTPUT": str(output), "USE_REGISTRY_CACHE": "true", "CAN_EXPORT_CACHE": "false",
                     "CACHE_REF": trusted, "STAGING_BUILD": str(enabled).lower(), "STAGING_CACHE": staging,
-                    "PREVIOUS_CACHE": source, "IMAGE_NAME": image,
+                    "PREVIOUS_CACHE": source,
                 })
                 refs = output.read_text()
                 self.assertIn(f"type=registry,ref={trusted}", refs)
                 self.assertEqual(f"type=registry,ref={staging}@{digest}" in refs, enabled and source == digest)
                 self.assertNotIn("latest", refs)
-                if enabled and image == "platform":
+                if enabled:
                     self.assertRegex(refs, rf"cache-to=type=registry,ref={staging}:staging-cache-[0-9a-f]{{32}},mode=max,ignore-error=true")
                 else:
                     self.assertNotIn("cache-to=type=", refs)

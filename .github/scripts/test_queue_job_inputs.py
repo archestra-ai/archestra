@@ -107,6 +107,7 @@ class WorkflowPolicyTests(unittest.TestCase):
         conditions = {}
         for filename, jobs in {
             "platform-e2e-tests": ["staging-images"],
+            "deploy-dev-platform-images": ["publish-dev-platform-image"],
             "on-commits-to-main": ["promote-staging-images", "deploy-dev-platform-images", "deploy-to-staging-and-demo"],
         }.items():
             source = (ROOT / f".github/workflows/{filename}.yml").read_text()
@@ -129,6 +130,7 @@ function runs(job, event_name, {ref = main, repository = repo, staging = 'true',
 }
 for (const event of ['pull_request', 'merge_group', 'push', 'workflow_dispatch', 'schedule']) {
   assert.equal(runs('staging-images', event), event === 'merge_group');
+  assert.equal(runs('publish-dev-platform-image', event), event === 'workflow_dispatch');
   assert.equal(runs('promote-staging-images', event), event === 'push');
   assert.equal(runs('deploy-dev-platform-images', event), event === 'workflow_dispatch');
   for (const result of ['success', 'failure', 'cancelled', 'skipped', '']) {

@@ -3,14 +3,18 @@
 
 from concurrent.futures import ThreadPoolExecutor
 import datetime as dt
+import gzip
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
 import sys
+import tarfile
 import tempfile
+import urllib.request
 
 
 # Share the release publisher's GitHub pagination, retries, artifact checksum
@@ -24,6 +28,8 @@ WORKFLOW = 'platform-e2e-tests.yml'
 FILENAME = 'staging-images.json'
 SHA = handoff.SHA
 DIGEST = handoff.DIGEST
+SLIM = f'{REGISTRY}/platform-slim'
+MAX_LAYER = 128 * 1024**2
 
 
 def affects_staging(path):
@@ -59,7 +65,9 @@ def changed(base, head):
 
 
 def inventory(sha):
-    return sorted(row['image'] for row in handoff.inventory(sha)['include'])
+    # Staging uses an external database. Only releases and manual builds
+    # also need the quickstart image with its bundled database and tools.
+    return sorted(row['image'] for row in handoff.inventory(sha)['include'] if row['image'] != 'platform')
 
 
 def inspect(ref):
@@ -68,6 +76,69 @@ def inspect(ref):
     if not DIGEST.fullmatch(digest):
         raise ValueError(f'Invalid image digest for {ref}')
     return digest
+
+
+def previous_assets(sha, digest):
+    """Resolve the preceding slim frontend without pulling the runtime layers."""
+    if not SHA.fullmatch(sha) or not DIGEST.fullmatch(digest):
+        raise ValueError('Expected a published staging revision and digest')
+
+    def manifest(value):
+        if not DIGEST.fullmatch(value):
+            raise ValueError('Invalid slim manifest digest')
+        return json.loads(handoff.command('docker', 'buildx', 'imagetools', 'inspect', f'{SLIM}@{value}', '--raw'))
+
+    index = manifest(digest)
+    amd64, = [row['digest'] for row in index['manifests']
+              if row.get('platform', {}).get('os') == 'linux' and row['platform'].get('architecture') == 'amd64']
+    layer = manifest(amd64)['layers'][-1]
+    # Older builds ended with a tiny WORKDIR layer or the entire rootfs.
+    # Use their matching full image during the transition.
+    if not 1024 <= layer['size'] <= MAX_LAYER:
+        full = inspect(f'{REGISTRY}/platform:{sha}')
+        return f'previous-image={REGISTRY}/platform@{full}'
+    if not DIGEST.fullmatch(layer['digest']) or not layer['mediaType'].endswith('gzip'):
+        raise ValueError('Unexpected frontend layer')
+    return f"previous-assets-digest={layer['digest']}"
+
+
+def restore_assets(digest, directory, opener=urllib.request.urlopen):
+    """Read only flat regular assets from a verified, bounded GHCR blob."""
+    if not DIGEST.fullmatch(digest):
+        raise ValueError('Invalid frontend layer digest')
+    repo = SLIM.removeprefix('ghcr.io/')
+    with opener(f'https://ghcr.io/token?service=ghcr.io&scope=repository:{repo}:pull', timeout=10) as response:
+        bearer = json.load(response)['token']
+    blob = urllib.request.Request(f'https://ghcr.io/v2/{repo}/blobs/{digest}')
+    blob.add_unredirected_header('Authorization', f'Bearer {bearer}')
+    if directory.is_symlink():
+        raise ValueError('Invalid frontend asset destination')
+    with tempfile.TemporaryDirectory(dir=directory.parent) as tmp:
+        archive = Path(tmp) / 'assets.tar.gz'
+        with opener(blob, timeout=30) as response:
+            archive.write_bytes(response.read(MAX_LAYER + 1))
+        if archive.stat().st_size > MAX_LAYER or handoff.digest(archive) != digest:
+            raise ValueError('Invalid frontend layer bytes')
+        with gzip.open(archive) as source:
+            data = source.read(3 * MAX_LAYER + 1)
+        if len(data) > 3 * MAX_LAYER:
+            raise ValueError('Oversized frontend layer')
+        assets = Path(tmp) / 'assets'
+        assets.mkdir()
+        with tarfile.open(fileobj=io.BytesIO(data), mode='r:') as files:
+            for member in files:
+                name = member.name.removeprefix('./')
+                if member.type not in (tarfile.REGTYPE, tarfile.AREGTYPE) or member.sparse is not None:
+                    continue
+                if not re.fullmatch(r'app/frontend/dist/assets/[^./][^/]*', name) or name.endswith('.map'):
+                    continue
+                with (assets / Path(name).name).open('xb') as output:
+                    output.write(files.extractfile(member).read())
+        if not any(assets.glob('*.js')):
+            raise ValueError('Missing frontend chunks')
+        directory.mkdir(parents=True, exist_ok=True)
+        for chunk in assets.iterdir():
+            chunk.replace(directory / chunk.name)
 
 
 def record(sha, run, attempt, cache_digest=''):
@@ -126,7 +197,7 @@ def previous_cache(sha, image_digest):
         return ''
     receipt = load_receipt(sha, handoff.api, handoff.download)
     digest = receipt.get('cache', '')
-    return digest if receipt['images']['platform'] == image_digest and DIGEST.fullmatch(digest) else ''
+    return digest if receipt['images']['platform-slim'] == image_digest and DIGEST.fullmatch(digest) else ''
 
 
 def promote(sha, images):
@@ -149,6 +220,10 @@ def main(command):
         print(f"staging={str(changed(os.environ['BASE_SHA'], sha)).lower()}")
     elif command == 'current' and os.environ['GITHUB_EVENT_NAME'] == 'push':
         print(f"deploy={str(not changed(sha, os.environ['MAIN_SHA'])).lower()}")
+    elif command == 'previous-assets':
+        print(previous_assets(os.environ['PREVIOUS_SHA'], os.environ['PREVIOUS_DIGEST']))
+    elif command == 'restore-assets':
+        restore_assets(os.environ['ASSETS_DIGEST'], Path('platform/docker/prev-static-assets'))
     elif command == 'previous-cache' and os.environ['GITHUB_EVENT_NAME'] == 'merge_group':
         digest = previous_cache(os.environ['PREVIOUS_SHA'], os.environ['PREVIOUS_DIGEST'])
         print(f'cache-digest={digest}')

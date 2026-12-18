@@ -46,6 +46,11 @@ on:
         required: false
         type: string
         default: ""
+      previous_assets_digest:
+        description: "Optional content digest of the preceding staging frontend layer"
+        required: false
+        type: string
+        default: ""
       staging_cache_digest:
         description: "Optional BuildKit cache from the previous main image's queue run"
         required: false
@@ -92,7 +97,7 @@ on:
         type: string
         default: "ubuntu-24.04-arm-32core"
       cache_image_name:
-        description: "Optional image whose registry build cache this build reads instead of its own (e.g. platform for platform-slim, which shares its build stages). When set, this build exports no cache."
+        description: "Optional image whose registry build cache this build reads instead of its own (e.g. platform for platform-slim, which shares its build stages). Only the owner writes that cache."
         required: false
         type: string
         default: ""
@@ -243,10 +248,9 @@ jobs:
           CAN_EXPORT_CACHE: ${{ inputs.push_image && inputs.auth_provider != 'none' && inputs.cache_image_name == '' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')) }}
           CACHE_COMPRESSION: ${{ inputs.cache_compression }}
           # Keep the queue's intermediate layers separate from release inputs.
-          STAGING_BUILD: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_ref == 'refs/heads/main' && inputs.environment == 'merge-queue-build' && inputs.auth_provider == 'ghcr' && inputs.amd64_only && inputs.push_image && (inputs.image_name == 'platform' || inputs.image_name == 'platform-slim') }}
+          STAGING_BUILD: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_ref == 'refs/heads/main' && inputs.environment == 'merge-queue-build' && inputs.auth_provider == 'ghcr' && inputs.amd64_only && inputs.push_image && inputs.image_name == 'platform-slim' }}
           STAGING_CACHE: ${{ steps.build-cache.outputs.backend == 'artifact-registry' && 'us-docker.pkg.dev/friendly-path-465518-r6/ci-build-cache' || inputs.image_registry }}/platform
           PREVIOUS_CACHE: ${{ inputs.staging_cache_digest }}
-          IMAGE_NAME: ${{ inputs.image_name }}
         run: |
           if [ "${USE_REGISTRY_CACHE}" != "true" ]; then
             echo "cache-from=" >> "$GITHUB_OUTPUT"
@@ -264,12 +268,10 @@ jobs:
               echo "type=registry,ref=${CACHE_REF}"
               echo "EOF"
             } >> "$GITHUB_OUTPUT"
-            if [[ "$IMAGE_NAME" == platform ]]; then
-              # Give each export a fresh name, even on concurrent builds and retries.
-              ref="${STAGING_CACHE}:staging-cache-$(openssl rand -hex 16)"
-              echo "staging-ref=$ref" >> "$GITHUB_OUTPUT"
-              echo "cache-to=type=registry,ref=$ref,mode=max,ignore-error=true" >> "$GITHUB_OUTPUT"
-            fi
+            # Give each export a fresh name, even on concurrent builds and retries.
+            ref="${STAGING_CACHE}:staging-cache-$(openssl rand -hex 16)"
+            echo "staging-ref=$ref" >> "$GITHUB_OUTPUT"
+            echo "cache-to=type=registry,ref=$ref,mode=max,ignore-error=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           echo "cache-from=type=registry,ref=${CACHE_REF}" >> "$GITHUB_OUTPUT"
@@ -373,6 +375,14 @@ jobs:
         with:
           dockerfile: ${{ inputs.dockerfile || format('{0}/Dockerfile', inputs.image_directory) }}
           dockerhub-oidc-connection-id: ${{ vars.DOCKERHUB_OIDC_CONNECTION_ID }}
+      - name: Restore previous staging frontend chunks
+        if: inputs.previous_assets_digest != '' && inputs.auth_provider == 'ghcr' && !startsWith(inputs.checkout_ref, 'platform-v')
+        env:
+          ASSETS_DIGEST: ${{ inputs.previous_assets_digest }}
+        run: |
+          timeout 45 python3 .github/scripts/staging-images.py restore-assets ||
+            echo "::warning::Could not restore previous staging chunks."
+
       - name: Build Docker image
         if: ${{ !startsWith(inputs.checkout_ref, 'platform-v') }}
         id: build

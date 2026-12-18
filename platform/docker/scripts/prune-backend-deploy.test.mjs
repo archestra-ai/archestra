@@ -88,6 +88,17 @@ test("fails without touching the tree when the bundle imports a removed peer", (
   assert.ok(existsSync(path.join(root, "node_modules/.pnpm/next@16/node_modules/next/index.js")));
 });
 
+test("checks the new bundle independently of the cached dependency tree", () => {
+  const root = deployTree();
+  rmSync(path.join(root, "node_modules"), { recursive: true });
+  const check = () => spawnSync(process.execPath, [script, root, "--check-bundle"], { encoding: "utf8" });
+  assert.equal(check().status, 0);
+  writeFileSync(path.join(root, "dist/chunk.mjs"), 'await import("vitest");\n');
+  assert.match(check().stderr, /imports vitest/);
+  rmSync(path.join(root, "dist"), { recursive: true });
+  assert.match(check().stderr, /Missing compiled backend/);
+});
+
 // === Internal helpers
 
 function prune(root) {

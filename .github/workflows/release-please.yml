@@ -781,7 +781,7 @@ jobs:
       id-token: write # sign the image contents attestations (release-publish.yml)
       attestations: write # store them
       packages: read # pull the staged images to scan them
-    uses: archestra-ai/.github/.github/workflows/release-publish.yml@4bdcab608c379908ba10ad970a9b4c4ad73be342 # v1.50.0
+    uses: archestra-ai/.github/.github/workflows/release-publish.yml@d00ca0be08b334d84e496552a4d253887fdc8989 # v1.53.2
     with:
       # Holds the archestra-releaser App's key; main and release/* only.
       environment: releaser
@@ -915,7 +915,7 @@ jobs:
       id-token: write # sign the image contents attestations (release-publish.yml)
       attestations: write # store them
       packages: read # pull the staged images to scan them
-    uses: archestra-ai/.github/.github/workflows/release-publish.yml@4bdcab608c379908ba10ad970a9b4c4ad73be342 # v1.50.0
+    uses: archestra-ai/.github/.github/workflows/release-publish.yml@d00ca0be08b334d84e496552a4d253887fdc8989 # v1.53.2
     with:
       # Holds the archestra-releaser App's key; main and release/* only.
       environment: releaser

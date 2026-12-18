@@ -39,6 +39,19 @@ cargo test --locked    # needs python3
 - With Tilt, the `desktop-build` resource builds this checkout and serves it from the local Archestra (`ARCHESTRA_CLI_DIR`).
 - CI: `Desktop Checks` (macOS, Linux, Windows) runs on PRs that touch this folder and in the merge queue.
 
+### Keychain access for macOS dev builds
+
+Why: the Keychain ties a sign-in to the signature of the program that saved it. Only a program signed with a certificate Apple issued to a team (the release, or your Apple Development certificate) keeps access across rebuilds. Any other build (plain `cargo build`, tests, CI) keeps the sign-in in `~/.archestra/grants` (mode 0600) and never calls the Keychain. Windows and Linux use their credential store in every build.
+
+Once per Mac:
+
+1. Xcode > Settings > Accounts > **+** > Apple ID (a free one works).
+2. Select the team > **Manage Certificates…** > **+** > **Apple Development**.
+3. Check that `security find-identity -v -p codesigning` lists `Apple Development: …`. If it says `0 valid identities found`, open Apple's [WWDR G3 intermediate certificate](https://www.apple.com/certificateauthority/AppleWWDRCAG3.cer) to add it to the login keychain.
+4. On the first signed build, enter your login password and choose **Always Allow**.
+
+Then `platform/dev/build-desktop-dev.sh` (Tilt `desktop-build`) signs every build as `ai.archestra.cli.dev`. Sign a plain build with `sh scripts/sign-macos-dev.sh target/release/archestra`.
+
 ## Compatibility
 
 One program serves several Archestras of several versions. Every change keeps three rules:

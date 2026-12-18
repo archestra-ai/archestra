@@ -75,6 +75,20 @@ describe("loginCommand", () => {
       );
     }
   });
+
+  it("carries the setup code of the page, so the login needs no browser", () => {
+    expect(loginCommand("http://localhost:3000", false, "s3tup_C0de")).toBe(
+      "curl -fsSL http://localhost:3000/api/archestra-cli/install.sh \\\n" +
+        "  | sh -s -- --url http://localhost:3000 && \\\n" +
+        "  ~/.archestra/bin/archestra login --url http://localhost:3000 \\\n" +
+        "    --setup-code s3tup_C0de",
+    );
+    expect(
+      loginCommand("https://archestra.example.com/v1", true, "s3tup_C0de"),
+    ).toMatch(
+      /login --url https:\/\/archestra\.example\.com --setup-code s3tup_C0de$/,
+    );
+  });
 });
 
 describe("bridgeCommand", () => {

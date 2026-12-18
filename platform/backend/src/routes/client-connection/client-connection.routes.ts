@@ -39,6 +39,10 @@ import {
   revokeConnectionSetup,
 } from "@/services/connection-setup-revocation";
 import {
+  LoopbackStartFields,
+  LoopbackTokenBodySchema,
+} from "@/services/loopback-sign-in";
+import {
   ApiError,
   constructResponseSchema,
   ErrorResponsesSchema,
@@ -69,7 +73,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
         operationId: RouteId.StartClientConnection,
         tags: ["Connection Setups"],
         description:
-          "Starts a browser approval: for one app (the Node installer) or for several apps of one computer (`archestra connect`).",
+          "Starts a browser approval: for one app (the Node installer) or for several apps of one computer (`archestra connect`). The browser then takes the answer to the program's loopback `redirectUri` as an authorization code (PKCE). A sign-in with the setup code of a login command copied from Archestra is approved at once, and the answer has the request's secret.",
         body: z.union([
           z.strictObject({
             clientId: ConnectionSetupClientIdSchema,
@@ -85,18 +89,26 @@ const routes: FastifyPluginAsyncZod = async (app) => {
               .optional(),
             /** Hostname of the machine running the installer, shown on approval. */
             deviceName: z.string().trim().min(1).max(64).optional(),
+            ...LoopbackStartFields,
           }),
-          BatchClientConnectionStartSchema,
+          BatchClientConnectionStartSchema.extend(LoopbackStartFields),
         ]),
         response: constructResponseSchema(
-          z.object({
-            id: z.string(),
-            deviceCode: z.string(),
-            userCode: z.string(),
-            verificationPath: z.string(),
-            expiresAt: z.string(),
-            interval: z.number(),
-          }),
+          z.union([
+            z.object({
+              id: z.string(),
+              /** Half of the request's secret, for the token exchange. */
+              exchangeKey: z.string(),
+              verificationPath: z.string(),
+              expiresAt: z.string(),
+            }),
+            z.object({
+              /** A sign-in approved with a setup code. */
+              status: z.literal("approved"),
+              deviceCode: z.string(),
+              clients: z.array(BoundConnectClientSchema),
+            }),
+          ]),
         ),
       },
     },
@@ -113,20 +125,26 @@ const routes: FastifyPluginAsyncZod = async (app) => {
           "connect: archestra started a request",
         );
       }
-      return clientConnectionService.start(request.body);
+      return clientConnectionService.start(
+        request.body,
+        getPublicRequestOrigin(request),
+      );
     },
   );
 
   app.post(
-    "/api/client-connections/poll",
+    "/api/client-connections/token",
     {
       schema: {
-        operationId: RouteId.PollClientConnection,
+        operationId: RouteId.ExchangeClientConnectionCode,
         tags: ["Connection Setups"],
-        body: z.object({ deviceCode: DeviceCodeSchema }),
+        description:
+          "Exchanges the authorization code that the browser brought to the program's loopback address, with its PKCE verifier and the exchange key of the start, for the request's secret (`deviceCode`) and the apps the approval bound. Single use.",
+        body: LoopbackTokenBodySchema,
         response: constructResponseSchema(
           z.object({
-            status: z.enum(["pending", "approved", "denied", "expired"]),
+            status: z.literal("approved"),
+            deviceCode: z.string(),
             /** An approved request for several apps: the apps it bound. */
             clients: z.array(BoundConnectClientSchema).optional(),
           }),
@@ -134,9 +152,9 @@ const routes: FastifyPluginAsyncZod = async (app) => {
       },
     },
     async (request, reply) => {
-      await rateLimit({ ip: request.ip, action: "poll", maxRequests: 120 });
+      await rateLimit({ ip: request.ip, action: "token", maxRequests: 30 });
       reply.header("Cache-Control", "no-store");
-      return clientConnectionService.poll(request.body.deviceCode);
+      return clientConnectionService.exchange(request.body);
     },
   );
 
@@ -623,6 +641,8 @@ const routes: FastifyPluginAsyncZod = async (app) => {
             platform: ConnectionSetupPlatformSchema,
             /** A request for several apps: the apps answered. */
             clientIds: z.array(ConnectionSetupClientIdSchema).optional(),
+            /** The program's loopback address, with the answer. */
+            redirectTo: z.string(),
           }),
         ),
       },
@@ -645,6 +665,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
         organizationId: request.organizationId,
       });
       request.auditBefore = { status: "pending" };
+      // `redirectTo` carries the authorization code: never audited.
       request.auditAfter =
         "clientIds" in result
           ? {
@@ -652,7 +673,11 @@ const routes: FastifyPluginAsyncZod = async (app) => {
               clientIds: result.clientIds,
               platform: result.platform,
             }
-          : result;
+          : {
+              status: result.status,
+              clientId: result.clientId,
+              platform: result.platform,
+            };
       return result;
     },
   );

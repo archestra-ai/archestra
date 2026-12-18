@@ -660,7 +660,6 @@ describe("ConnectPage (the app's sign-in request)", () => {
           gateway: null,
           plugins: null,
           deviceName: "work-laptop",
-          userCode: "WXYZ-2345",
           expiresAt: "2099-01-01T00:00:00Z",
           kind: "batch",
           signIn: true,
@@ -700,16 +699,15 @@ describe("ConnectPage (the app's sign-in request)", () => {
     const approval = screen.getByRole("region", {
       name: "Approve the sign-in",
     });
-    expect(await within(approval).findByText("WXYZ-2345")).toBeVisible();
-    expect(within(approval).getByText("work-laptop")).toBeVisible();
+    expect(await within(approval).findByText("work-laptop")).toBeVisible();
     expect(
       screen.queryByRole("link", { name: "Get the Archestra app" }),
     ).not.toBeInTheDocument();
     // Nothing is chosen per agent here.
     expect(screen.queryByText(/Setup options/)).not.toBeInTheDocument();
-    expect(screen.getAllByRole("checkbox")).toHaveLength(1);
+    // Nothing is compared with the computer either.
+    expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
 
-    await userEvent.click(within(approval).getByRole("checkbox"));
     await userEvent.click(
       within(approval).getByRole("button", { name: "Connect this computer" }),
     );
@@ -760,7 +758,7 @@ describe("ConnectPage (the app's sign-in request)", () => {
       const approval = await screen.findByRole("region", {
         name: "Approve the sign-in",
       });
-      await user.click(within(approval).getByRole("checkbox"));
+      await within(approval).findByText("work-laptop");
       await user.click(
         within(approval).getByRole("button", { name: "Connect this computer" }),
       );

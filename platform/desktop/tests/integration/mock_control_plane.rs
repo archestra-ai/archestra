@@ -69,7 +69,8 @@ struct Inner {
     /// The removal of the device answers with this status.
     device_removal_failure: Option<StatusCode>,
     sign_in_starts: Vec<Value>,
-    sign_in_polls: u32,
+    /// The PKCE challenge of the last sign-in.
+    sign_in_challenge: Option<String>,
 }
 
 type Shared = Arc<Mutex<Inner>>;
@@ -95,7 +96,7 @@ impl MockControlPlane {
             .route("/api/archestra-cli/{target}", get(download_program))
             .route("/api/archestra-cli/{target}/info", get(program_info))
             .route("/api/desktop-devices/sign-in", post(sign_in_start))
-            .route("/api/desktop-devices/sign-in/poll", post(sign_in_poll))
+            .route("/api/desktop-devices/sign-in/token", post(sign_in_token))
             .with_state(Arc::clone(&inner));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
@@ -517,38 +518,59 @@ async fn response(
     Json(json!({"status": "ok"})).into_response()
 }
 
-async fn sign_in_start(State(inner): State<Shared>, Json(body): Json<Value>) -> Json<Value> {
-    // A setup code is known to the mock when it has the right shape.
-    let approve_in_archestra = body["setupCode"]
-        .as_str()
-        .is_some_and(|code| code.len() == 22);
-    inner
-        .lock()
-        .expect("the mock state")
-        .sign_in_starts
-        .push(body);
+/// The program's half of the sign-in's secret.
+const EXCHANGE_KEY: &str = "KKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKK";
+/// The one-time code the browser brings back.
+const AUTH_CODE: &str = "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC";
+
+/// A setup code that the mock knows (one of the right shape) links the
+/// device at once. With none, the person approves in the browser, which
+/// comes back to the program's loopback address.
+async fn sign_in_start(State(inner): State<Shared>, Json(body): Json<Value>) -> Response {
+    let mut inner = inner.lock().expect("the mock state");
+    let setup_code = body["setupCode"].as_str().map(str::len);
+    let redirect_uri = body["redirectUri"].as_str().map(str::to_owned);
+    let state = body["state"].as_str().map(str::to_owned);
+    inner.sign_in_challenge = body["codeChallenge"].as_str().map(str::to_owned);
+    inner.sign_in_starts.push(body);
+    match setup_code {
+        Some(22) => {
+            inner.accepted_key = DEVICE_KEY.to_owned();
+            return Json(json!({
+                "approved": { "deviceKey": DEVICE_KEY, "tunnelId": TUNNEL_ID },
+            }))
+            .into_response();
+        }
+        Some(_) => return StatusCode::GONE.into_response(),
+        None => {}
+    }
+    let (Some(redirect_uri), Some(state)) = (redirect_uri, state) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    tokio::spawn(async move {
+        let _ = reqwest::get(format!("{redirect_uri}?code={AUTH_CODE}&state={state}")).await;
+    });
     Json(json!({
         "id": "signin-1",
-        "deviceCode": DEVICE_CODE,
-        "userCode": "ABCD-1234",
-        "verificationPath": "/devices/approve?id=signin-1",
-        "expiresAt": "2026-11-10T12:10:00Z",
-        "interval": 0,
-        "approveInArchestra": approve_in_archestra,
+        "exchangeKey": EXCHANGE_KEY,
+        "verificationPath": "/devices/approve?request=signin-1",
+        "expiresAt": "2099-01-01T00:00:00.000Z",
     }))
+    .into_response()
 }
 
-/// The first poll is `pending`. The second is `approved`: from then on the
-/// tunnel endpoints accept the key of this sign-in.
-async fn sign_in_poll(State(inner): State<Shared>, Json(body): Json<Value>) -> Response {
+/// The exchange of the code: from then on the tunnel endpoints accept the
+/// key of this sign-in.
+async fn sign_in_token(State(inner): State<Shared>, Json(body): Json<Value>) -> Response {
     let mut inner = inner.lock().expect("the mock state");
-    if body["deviceCode"] != json!(DEVICE_CODE) {
-        return StatusCode::NOT_FOUND.into_response();
-    }
-    inner.sign_in_polls += 1;
-    if inner.sign_in_polls < 2 {
-        return Json(json!({"status": "pending"})).into_response();
+    let verifier = body["codeVerifier"].as_str().unwrap_or_default();
+    let challenge = archestra_desktop::loopback::challenge_of(verifier);
+    if body["code"] != json!(AUTH_CODE)
+        || body["exchangeKey"] != json!(EXCHANGE_KEY)
+        || inner.sign_in_challenge.as_deref() != Some(challenge.as_str())
+    {
+        return StatusCode::BAD_REQUEST.into_response();
     }
     inner.accepted_key = DEVICE_KEY.to_owned();
-    Json(json!({"status": "approved", "tunnelId": TUNNEL_ID})).into_response()
+    Json(json!({ "deviceKey": DEVICE_KEY, "tunnelId": TUNNEL_ID })).into_response()
 }

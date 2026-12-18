@@ -244,21 +244,13 @@ async fn put_setup(
     axum::Json(json!({ "missing": missing })).into_response()
 }
 
-/// A sign-in that the person approves at once.
+/// A sign-in that Archestra approves at once, as for a setup code.
 async fn start_sign_in(State(mock): State<Shared>) -> Response {
     let mut mock = lock(&mock);
     mock.sign_ins += 1;
-    let code = format!("signed-{}", mock.sign_ins);
-    mock.tokens.insert(format!("archestra_dev_{code}"));
-    axum::Json(json!({
-        "deviceCode": code, "userCode": "ABCD-EFGH",
-        "verificationPath": "/desktop/approve", "interval": 0.01,
-    }))
-    .into_response()
-}
-
-async fn poll_sign_in() -> Response {
-    axum::Json(json!({"status": "approved", "tunnelId": "tunnel_t1"})).into_response()
+    let key = format!("archestra_dev_signed-{}", mock.sign_ins);
+    mock.tokens.insert(key.clone());
+    axum::Json(json!({ "approved": { "deviceKey": key, "tunnelId": "tunnel_t1" } })).into_response()
 }
 
 async fn mock_archestra(tokens: &[&str]) -> (String, Shared) {
@@ -266,7 +258,6 @@ async fn mock_archestra(tokens: &[&str]) -> (String, Shared) {
     lock(&mock).tokens = tokens.iter().map(|token| (*token).to_owned()).collect();
     let app = Router::new()
         .route("/api/desktop-devices/sign-in", post(start_sign_in))
-        .route("/api/desktop-devices/sign-in/poll", post(poll_sign_in))
         .route("/api/session-uploads/state", get(state))
         .route("/api/session-uploads/setup", put(put_setup))
         .route(

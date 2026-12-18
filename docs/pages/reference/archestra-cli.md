@@ -16,7 +16,7 @@ You do not download it by hand: Archestra gives you a command made for your acco
 
 The first start on a device does three things:
 
-- It links the device to your account, after you approve it in Archestra.
+- It links the device to your account. The command from Archestra links it by itself. Without that command, `archestra bridge start` opens Archestra in your browser, you click **Approve**, and the browser hands the sign-in back to the program. There is no code to compare.
 - It puts the `archestra` command on your `PATH`. Open a new terminal to use it.
 - It turns auto-start on, so the MCP bridge starts each time you log in.
 
@@ -41,7 +41,7 @@ Every command acts on your own device. Add `--help` to any of them for details.
 | `--url <url>` | The address of your Archestra. Needed for the first start only. |
 | `--config <path>` | Another config file than `~/.archestra/mcp-bridge/config.yaml`. |
 | `--foreground` | Runs the MCP bridge in this terminal. Stop it with Ctrl-C. |
-| `--no-open` | Prints the approval link, and does not open the browser. |
+| `--no-open` | Prints the approval link, and does not open the browser. Open the link in a browser on the same device: the approval comes back to the program through it. On a device with no browser, use the command from Archestra instead. |
 
 ## Update
 

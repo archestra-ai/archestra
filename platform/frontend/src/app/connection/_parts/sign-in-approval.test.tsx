@@ -17,6 +17,7 @@ import { postConnected } from "@/lib/connect-signal";
 import { SignInApproval, useSignInRequestProblem } from "./sign-in-approval";
 
 const onApproved = vi.fn();
+const assign = vi.fn();
 const onDenied = vi.fn();
 
 vi.mock("sonner");
@@ -33,12 +34,15 @@ afterAll(() => {
 afterEach(() => {
   cleanup();
   server.resetHandlers();
+  vi.unstubAllGlobals();
 });
 beforeEach(() => {
   decisions.length = 0;
   vi.mocked(postConnected).mockClear();
   onApproved.mockClear();
   onDenied.mockClear();
+  assign.mockClear();
+  vi.stubGlobal("location", { ...window.location, assign });
   vi.mocked(useSession).mockReturnValue({
     data: { user: { email: "ada@example.com" } },
   } as ReturnType<typeof useSession>);
@@ -53,7 +57,6 @@ beforeEach(() => {
         gateway: null,
         plugins: null,
         deviceName: "work-laptop",
-        userCode: "ABCD-1234",
         expiresAt: "2099-01-01T00:00:00Z",
         kind: "batch",
         signIn: true,
@@ -76,6 +79,10 @@ beforeEach(() => {
           status: body.decision === "approve" ? "approved" : "denied",
           clientId: "claude-code",
           platform: "linux",
+          redirectTo:
+            body.decision === "approve"
+              ? "http://127.0.0.1:53682/callback?code=abc&state=xyz"
+              : "http://127.0.0.1:53682/callback?error=access_denied&state=xyz",
         });
       },
     ),
@@ -104,36 +111,42 @@ function show() {
   );
 }
 
-test("shows the sign-in alone, with no app, and approves it once the code is confirmed", async () => {
+test("shows the computer that asks, with no code to compare, and hands the approval back to the app", async () => {
   show();
-  await screen.findByText("ABCD-1234");
-  // One line under the code: the computer it connects.
+  expect(await screen.findByText("work-laptop")).toBeVisible();
   expect(screen.getByText("work-laptop").closest("p")).toHaveTextContent(
-    "Connect work-laptop.",
+    "Connect work-laptop",
   );
+  expect(screen.queryByText("ABCD-1234")).not.toBeInTheDocument();
+  expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
   expect(screen.queryByText(/signs in as/)).not.toBeInTheDocument();
-  expect(screen.queryByText(/Sign-in code/)).not.toBeInTheDocument();
   expect(screen.queryByText("Claude Code")).not.toBeInTheDocument();
-  const approve = screen.getByRole("button", { name: "Connect this computer" });
-  expect(approve).toBeDisabled();
 
-  fireEvent.click(screen.getByRole("checkbox"));
+  // Nothing to confirm first.
+  const approve = screen.getByRole("button", { name: "Connect this computer" });
   expect(approve).toBeEnabled();
   fireEvent.click(approve);
 
-  // The page is told, and so is any other open Connect page.
+  // The page is told, so is any other open Connect page, and the browser
+  // goes to the address the app listens on.
   await vi.waitFor(() => expect(onApproved).toHaveBeenCalledOnce());
   expect(decisions).toEqual([{ decision: "approve", signIn: true }]);
   expect(postConnected).toHaveBeenCalledOnce();
+  expect(assign).toHaveBeenCalledWith(
+    "http://127.0.0.1:53682/callback?code=abc&state=xyz",
+  );
 });
 
-test("a denial is sent, and the card is told", async () => {
+test("a denial is sent, the card is told, and the app stops waiting", async () => {
   show();
-  await screen.findByText("ABCD-1234");
+  await screen.findByText("work-laptop");
   fireEvent.click(screen.getByRole("button", { name: "Deny" }));
   await vi.waitFor(() => expect(onDenied).toHaveBeenCalledOnce());
   expect(decisions).toEqual([{ decision: "deny" }]);
   expect(onApproved).not.toHaveBeenCalled();
+  expect(assign).toHaveBeenCalledWith(
+    "http://127.0.0.1:53682/callback?error=access_denied&state=xyz",
+  );
 });
 
 function Problem() {
@@ -183,7 +196,6 @@ test("a request of an older app, for each agent's setup, is not approved here", 
         gateway: null,
         plugins: null,
         deviceName: "work-laptop",
-        userCode: "ABCD-1234",
         expiresAt: "2099-01-01T00:00:00Z",
         kind: "batch",
         clients: [

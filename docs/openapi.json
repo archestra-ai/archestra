@@ -217469,7 +217469,7 @@
         "tags": [
           "Connection Setups"
         ],
-        "description": "Starts a browser approval: for one app (the Node installer) or for several apps of one computer (`archestra connect`).\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
+        "description": "Starts a browser approval: for one app (the Node installer) or for several apps of one computer (`archestra connect`). The browser then takes the answer to the program's loopback `redirectUri` as an authorization code (PKCE). A sign-in with the setup code of a login command copied from Archestra is approved at once, and the answer has the request's secret.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
         "requestBody": {
           "required": true,
           "content": {
@@ -217532,11 +217532,26 @@
                         "type": "string",
                         "minLength": 1,
                         "maxLength": 64
+                      },
+                      "redirectUri": {
+                        "type": "string",
+                        "maxLength": 128
+                      },
+                      "codeChallenge": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9_-]{43}$"
+                      },
+                      "state": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9._~-]{16,128}$"
                       }
                     },
                     "required": [
                       "clientId",
-                      "platform"
+                      "platform",
+                      "redirectUri",
+                      "codeChallenge",
+                      "state"
                     ],
                     "additionalProperties": false
                   },
@@ -217619,11 +217634,30 @@
                       },
                       "signIn": {
                         "type": "boolean"
+                      },
+                      "setupCode": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9_-]{22}$"
+                      },
+                      "redirectUri": {
+                        "type": "string",
+                        "maxLength": 128
+                      },
+                      "codeChallenge": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9_-]{43}$"
+                      },
+                      "state": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9._~-]{16,128}$"
                       }
                     },
                     "required": [
                       "clients",
-                      "platform"
+                      "platform",
+                      "redirectUri",
+                      "codeChallenge",
+                      "state"
                     ],
                     "additionalProperties": false
                   }
@@ -217638,36 +217672,84 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "id": {
-                      "type": "string"
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "exchangeKey": {
+                          "type": "string"
+                        },
+                        "verificationPath": {
+                          "type": "string"
+                        },
+                        "expiresAt": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "exchangeKey",
+                        "verificationPath",
+                        "expiresAt"
+                      ],
+                      "additionalProperties": false
                     },
-                    "deviceCode": {
-                      "type": "string"
-                    },
-                    "userCode": {
-                      "type": "string"
-                    },
-                    "verificationPath": {
-                      "type": "string"
-                    },
-                    "expiresAt": {
-                      "type": "string"
-                    },
-                    "interval": {
-                      "type": "number"
+                    {
+                      "type": "object",
+                      "properties": {
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "approved"
+                          ]
+                        },
+                        "deviceCode": {
+                          "type": "string"
+                        },
+                        "clients": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "clientId": {
+                                "type": "string",
+                                "enum": [
+                                  "claude-code",
+                                  "cursor",
+                                  "codex",
+                                  "chatgpt",
+                                  "claude-desktop",
+                                  "copilot-cli",
+                                  "opencode",
+                                  "kilo",
+                                  "pi",
+                                  "kimi-code",
+                                  "grok-build"
+                                ]
+                              },
+                              "expiresAt": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "clientId",
+                              "expiresAt"
+                            ],
+                            "additionalProperties": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "status",
+                        "deviceCode",
+                        "clients"
+                      ],
+                      "additionalProperties": false
                     }
-                  },
-                  "required": [
-                    "id",
-                    "deviceCode",
-                    "userCode",
-                    "verificationPath",
-                    "expiresAt",
-                    "interval"
-                  ],
-                  "additionalProperties": false
+                  ]
                 }
               }
             }
@@ -217912,12 +217994,13 @@
         }
       }
     },
-    "/api/client-connections/poll": {
+    "/api/client-connections/token": {
       "post": {
-        "operationId": "pollClientConnection",
+        "operationId": "exchangeClientConnectionCode",
         "tags": [
           "Connection Setups"
         ],
+        "description": "Exchanges the authorization code that the browser brought to the program's loopback address, with its PKCE verifier and the exchange key of the start, for the request's secret (`deviceCode`) and the apps the approval bound. Single use.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
         "requestBody": {
           "required": true,
           "content": {
@@ -217925,14 +218008,25 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "deviceCode": {
+                  "code": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{43}$"
+                  },
+                  "codeVerifier": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9._~-]{43,128}$"
+                  },
+                  "exchangeKey": {
                     "type": "string",
                     "pattern": "^[A-Za-z0-9_-]{43}$"
                   }
                 },
                 "required": [
-                  "deviceCode"
-                ]
+                  "code",
+                  "codeVerifier",
+                  "exchangeKey"
+                ],
+                "additionalProperties": false
               }
             }
           }
@@ -217948,11 +218042,11 @@
                     "status": {
                       "type": "string",
                       "enum": [
-                        "pending",
-                        "approved",
-                        "denied",
-                        "expired"
+                        "approved"
                       ]
+                    },
+                    "deviceCode": {
+                      "type": "string"
                     },
                     "clients": {
                       "type": "array",
@@ -217988,7 +218082,8 @@
                     }
                   },
                   "required": [
-                    "status"
+                    "status",
+                    "deviceCode"
                   ],
                   "additionalProperties": false
                 }
@@ -218232,8 +218327,7 @@
           "kind": "none",
           "note": "None (no additional RBAC permission required)",
           "permissions": []
-        },
-        "description": "Authentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)"
+        }
       }
     },
     "/api/client-connections/grant": {
@@ -223419,9 +223513,6 @@
                       "nullable": true,
                       "type": "string"
                     },
-                    "userCode": {
-                      "type": "string"
-                    },
                     "expiresAt": {
                       "type": "string"
                     },
@@ -223612,7 +223703,6 @@
                     "gateway",
                     "plugins",
                     "deviceName",
-                    "userCode",
                     "expiresAt",
                     "kind",
                     "clients",
@@ -224054,12 +224144,16 @@
                           "grok-build"
                         ]
                       }
+                    },
+                    "redirectTo": {
+                      "type": "string"
                     }
                   },
                   "required": [
                     "status",
                     "clientId",
-                    "platform"
+                    "platform",
+                    "redirectTo"
                   ],
                   "additionalProperties": false
                 }
@@ -235368,7 +235462,7 @@
         "tags": [
           "Desktop Devices"
         ],
-        "description": "Called by the tunnel client: start a sign-in that its user approves in the browser.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
+        "description": "Called by the tunnel client: start a sign-in that its user approves in the browser, which then redirects to the tunnel client's loopback `redirectUri` with an authorization code (PKCE). With the setup code of a command copied from Archestra, the sign-in is approved at once and the answer has the device key.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
         "requestBody": {
           "required": true,
           "content": {
@@ -235392,11 +235486,26 @@
                   "setupCode": {
                     "type": "string",
                     "pattern": "^[A-Za-z0-9_-]{22}$"
+                  },
+                  "redirectUri": {
+                    "type": "string",
+                    "maxLength": 128
+                  },
+                  "codeChallenge": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{43}$"
+                  },
+                  "state": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9._~-]{16,128}$"
                   }
                 },
                 "required": [
                   "deviceName",
-                  "platform"
+                  "platform",
+                  "redirectUri",
+                  "codeChallenge",
+                  "state"
                 ]
               }
             }
@@ -235408,40 +235517,57 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "id": {
-                      "type": "string"
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "exchangeKey": {
+                          "type": "string"
+                        },
+                        "verificationPath": {
+                          "type": "string"
+                        },
+                        "expiresAt": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "exchangeKey",
+                        "verificationPath",
+                        "expiresAt"
+                      ],
+                      "additionalProperties": false
                     },
-                    "deviceCode": {
-                      "type": "string"
-                    },
-                    "userCode": {
-                      "type": "string"
-                    },
-                    "verificationPath": {
-                      "type": "string"
-                    },
-                    "expiresAt": {
-                      "type": "string"
-                    },
-                    "interval": {
-                      "type": "number"
-                    },
-                    "approveInArchestra": {
-                      "type": "boolean"
+                    {
+                      "type": "object",
+                      "properties": {
+                        "approved": {
+                          "type": "object",
+                          "properties": {
+                            "deviceKey": {
+                              "type": "string"
+                            },
+                            "tunnelId": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "deviceKey",
+                            "tunnelId"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "approved"
+                      ],
+                      "additionalProperties": false
                     }
-                  },
-                  "required": [
-                    "id",
-                    "deviceCode",
-                    "userCode",
-                    "verificationPath",
-                    "expiresAt",
-                    "interval",
-                    "approveInArchestra"
-                  ],
-                  "additionalProperties": false
+                  ]
                 }
               }
             }
@@ -235692,7 +235818,7 @@
         "tags": [
           "Desktop Devices"
         ],
-        "description": "A setup code for the MCP bridge setup dialog of the signed-in user. Its command carries the code, and the dialog then shows the sign-in that the command starts.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
+        "description": "A setup code of the signed-in user, for a command they copy from Archestra (the MCP bridge setup dialog, the login command). The command's start uses it once and signs the computer in with no browser approval.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
         "responses": {
           "200": {
             "description": "Default Response",
@@ -235963,7 +236089,7 @@
         "tags": [
           "Desktop Devices"
         ],
-        "description": "The sign-in that the command of this setup code started, for the signed-in user who got the code. Null while there is none.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
+        "description": "The device that the command of this setup code signed in, for the signed-in user who got the code. Null while the code is unused.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
         "parameters": [
           {
             "schema": {
@@ -235984,9 +236110,6 @@
                   "nullable": true,
                   "type": "object",
                   "properties": {
-                    "id": {
-                      "type": "string"
-                    },
                     "deviceName": {
                       "type": "string"
                     },
@@ -235997,20 +236120,11 @@
                         "linux",
                         "windows"
                       ]
-                    },
-                    "userCode": {
-                      "type": "string"
-                    },
-                    "expiresAt": {
-                      "type": "string"
                     }
                   },
                   "required": [
-                    "id",
                     "deviceName",
-                    "platform",
-                    "userCode",
-                    "expiresAt"
+                    "platform"
                   ],
                   "additionalProperties": false
                 }
@@ -236257,13 +236371,13 @@
         }
       }
     },
-    "/api/desktop-devices/sign-in/poll": {
+    "/api/desktop-devices/sign-in/token": {
       "post": {
-        "operationId": "pollDesktopDeviceSignIn",
+        "operationId": "exchangeDesktopDeviceSignInCode",
         "tags": [
           "Desktop Devices"
         ],
-        "description": "Called by the tunnel client: poll for the user's answer to its sign-in.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
+        "description": "Called by the tunnel client: exchange the authorization code that the browser brought to its loopback address, with its PKCE verifier and the exchange key of the start, for its device key. Single use.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
         "requestBody": {
           "required": true,
           "content": {
@@ -236271,14 +236385,25 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "deviceCode": {
+                  "code": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{43}$"
+                  },
+                  "codeVerifier": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9._~-]{43,128}$"
+                  },
+                  "exchangeKey": {
                     "type": "string",
                     "pattern": "^[A-Za-z0-9_-]{43}$"
                   }
                 },
                 "required": [
-                  "deviceCode"
-                ]
+                  "code",
+                  "codeVerifier",
+                  "exchangeKey"
+                ],
+                "additionalProperties": false
               }
             }
           }
@@ -236291,21 +236416,16 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "status": {
-                      "type": "string",
-                      "enum": [
-                        "pending",
-                        "approved",
-                        "denied",
-                        "expired"
-                      ]
+                    "deviceKey": {
+                      "type": "string"
                     },
                     "tunnelId": {
                       "type": "string"
                     }
                   },
                   "required": [
-                    "status"
+                    "deviceKey",
+                    "tunnelId"
                   ],
                   "additionalProperties": false
                 }
@@ -236589,9 +236709,6 @@
                         "windows"
                       ]
                     },
-                    "userCode": {
-                      "type": "string"
-                    },
                     "expiresAt": {
                       "type": "string"
                     }
@@ -236599,7 +236716,6 @@
                   "required": [
                     "deviceName",
                     "platform",
-                    "userCode",
                     "expiresAt"
                   ],
                   "additionalProperties": false
@@ -236853,7 +236969,7 @@
         "tags": [
           "Desktop Devices"
         ],
-        "description": "Approve or deny a device sign-in. Approval registers the device for the signed-in user and replaces their earlier device.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
+        "description": "Approve or deny a device sign-in. Approval registers the device for the signed-in user and replaces their earlier device. The browser then goes to `redirectTo`, which takes the answer to the tunnel client.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
         "requestBody": {
           "required": true,
           "content": {
@@ -236901,10 +237017,14 @@
                         "approved",
                         "denied"
                       ]
+                    },
+                    "redirectTo": {
+                      "type": "string"
                     }
                   },
                   "required": [
-                    "status"
+                    "status",
+                    "redirectTo"
                   ],
                   "additionalProperties": false
                 }

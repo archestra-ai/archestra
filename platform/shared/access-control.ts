@@ -652,13 +652,13 @@ export const requiredEndpointPermissionsMap: Partial<
   // skill admin) are conditional on what the setup includes and enforced in
   // the route handler.
   [RouteId.StartClientConnection]: {},
-  [RouteId.PollClientConnection]: {},
+  [RouteId.ExchangeClientConnectionCode]: {},
   // Any signed-in user may review a request and approve their own setup.
   // The decision service verifies setup ownership and revalidates its scope.
   [RouteId.GetClientConnection]: {},
   [RouteId.DecideClientConnection]: {},
-  // Public calls of the `archestra` program, authenticated by a ticket, the
-  // device code, a setup's legacy token or the CLI grant's connect token.
+  // Public calls of the `archestra` program, authenticated by an authorization
+  // code with its PKCE verifier, a ticket, the device code, a setup's legacy token or the CLI grant's connect token.
   [RouteId.RedeemClientConnectionGrant]: {},
   [RouteId.GetClientConnectionAccount]: {},
   [RouteId.GetClientConnectionPlan]: {},
@@ -681,12 +681,12 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.GetDreamerDeviceWaitingProposals]: {},
   [RouteId.PutDreamerDeviceApply]: {},
   [RouteId.PutDreamerDeviceUndo]: {},
-  // Desktop devices. The tunnel client's own calls are public: sign-in start and
-  // poll carry a polling proof, the program download and its install scripts
+  // Desktop devices. The tunnel client's own calls are public: the sign-in's
+  // token exchange carries the authorization code and its PKCE verifier, the program download and its install scripts
   // are not secret, and the tunnel endpoints authenticate with the device key.
   [RouteId.StartDesktopDeviceSignIn]: {},
   [RouteId.RegisterDesktopDeviceWithGrant]: {},
-  [RouteId.PollDesktopDeviceSignIn]: {},
+  [RouteId.ExchangeDesktopDeviceSignInCode]: {},
   [RouteId.DownloadArchestraCli]: {},
   [RouteId.DownloadArchestraCliApp]: {},
   [RouteId.GetArchestraCliInfo]: {},

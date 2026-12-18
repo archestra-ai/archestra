@@ -85,6 +85,10 @@ pub struct ConnectArgs {
     pub json: bool,
     /// Print the approval address; do not open the browser.
     pub no_open: bool,
+    /// `archestra login --setup-code`: from the login command copied from
+    /// Archestra. It is the approval of this computer's sign-in: no browser
+    /// opens. Sent only when the run signs in.
+    pub setup_code: Option<String>,
     /// Leave out the sign-in to the MCP gateway.
     pub no_sign_in: bool,
     /// Only the sign-in of the named app, which is set up.

@@ -114,7 +114,7 @@ async fn the_first_run_signs_in_and_syncs_the_config_file() {
 }
 
 #[tokio::test]
-async fn a_setup_code_goes_with_the_sign_in_for_the_dialog_to_approve() {
+async fn a_setup_code_links_the_device_with_no_browser() {
     let mock = MockControlPlane::start().await;
     let dir = TestDir::new();
     let with_code = StartOptions {
@@ -122,20 +122,52 @@ async fn a_setup_code_goes_with_the_sign_in_for_the_dialog_to_approve() {
         ..options(&mock, &dir)
     };
 
-    archestra_desktop::bridge::prepare(&with_code)
+    let prepared = archestra_desktop::bridge::prepare(&with_code)
         .await
         .expect("signs in");
+    assert_eq!(
+        prepared.config.control_plane.api_key,
+        format!("archestra_dev_{DEVICE_CODE}")
+    );
 
     let starts = mock.sign_in_starts();
     assert_eq!(starts.len(), 1);
     assert_eq!(starts[0]["setupCode"], json!("AbCdEfGhIjKlMnOpQrStUv"));
-    // With no setup code, the request has none.
+    // With no setup code, the request has none, and names the address on
+    // this computer that the browser comes back to, with its challenge.
     let mock = MockControlPlane::start().await;
     let dir = TestDir::new();
     archestra_desktop::bridge::prepare(&options(&mock, &dir))
         .await
         .expect("signs in");
-    assert!(mock.sign_in_starts()[0].get("setupCode").is_none());
+    let start = &mock.sign_in_starts()[0];
+    assert!(start.get("setupCode").is_none());
+    let redirect = start["redirectUri"].as_str().expect("redirectUri");
+    assert!(redirect.starts_with("http://127.0.0.1:"), "{redirect}");
+    assert!(redirect.ends_with("/callback"), "{redirect}");
+    assert_eq!(start["codeChallenge"].as_str().map(str::len), Some(43));
+    assert!(
+        start["state"]
+            .as_str()
+            .is_some_and(|state| !state.is_empty())
+    );
+}
+
+#[tokio::test]
+async fn a_setup_code_that_expired_says_to_copy_a_new_one() {
+    let mock = MockControlPlane::start().await;
+    let dir = TestDir::new();
+    let with_code = StartOptions {
+        setup_code: Some("expired".to_owned()),
+        ..options(&mock, &dir)
+    };
+    let error = archestra_desktop::bridge::prepare(&with_code)
+        .await
+        .expect_err("refused");
+    assert!(
+        error.to_string().contains("copy a new one from Archestra"),
+        "{error}"
+    );
 }
 
 #[tokio::test]

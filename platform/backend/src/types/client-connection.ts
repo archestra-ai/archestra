@@ -71,6 +71,15 @@ export const BatchClientConnectionStartSchema = z.strictObject({
    * sends it.
    */
   signIn: z.boolean().optional(),
+  /**
+   * From a login command copied from Archestra: the person's approval of a
+   * sign-in. The start answers approved, with no browser approval. 16
+   * random bytes, base64url.
+   */
+  setupCode: z
+    .string()
+    .regex(/^[A-Za-z0-9_-]{22}$/)
+    .optional(),
 });
 
 export type BatchClientConnectionStart = z.infer<
@@ -131,7 +140,6 @@ export const ClientConnectionReviewSchema = z.object({
   gateway: z.string().nullable(),
   plugins: z.array(z.string()).nullable(),
   deviceName: z.string().nullable(),
-  userCode: z.string(),
   expiresAt: z.string(),
   kind: z.enum(["single", "batch"]),
   clients: z.array(ConnectionRequestClientSchema),

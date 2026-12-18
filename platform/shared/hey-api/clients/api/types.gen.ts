@@ -57866,6 +57866,9 @@ export type StartClientConnectionData = {
         gateway?: string;
         plugins?: Array<string>;
         deviceName?: string;
+        redirectUri: string;
+        codeChallenge: string;
+        state: string;
     } | {
         clients: Array<{
             clientId: 'claude-code' | 'cursor' | 'codex' | 'chatgpt' | 'claude-desktop' | 'copilot-cli' | 'opencode' | 'kilo' | 'pi' | 'kimi-code' | 'grok-build';
@@ -57877,6 +57880,10 @@ export type StartClientConnectionData = {
         deviceName?: string;
         programVersion?: string;
         signIn?: boolean;
+        setupCode?: string;
+        redirectUri: string;
+        codeChallenge: string;
+        state: string;
     };
     path?: never;
     query?: never;
@@ -57957,26 +57964,33 @@ export type StartClientConnectionResponses = {
      */
     200: {
         id: string;
-        deviceCode: string;
-        userCode: string;
+        exchangeKey: string;
         verificationPath: string;
         expiresAt: string;
-        interval: number;
+    } | {
+        status: 'approved';
+        deviceCode: string;
+        clients: Array<{
+            clientId: 'claude-code' | 'cursor' | 'codex' | 'chatgpt' | 'claude-desktop' | 'copilot-cli' | 'opencode' | 'kilo' | 'pi' | 'kimi-code' | 'grok-build';
+            expiresAt: string;
+        }>;
     };
 };
 
 export type StartClientConnectionResponse = StartClientConnectionResponses[keyof StartClientConnectionResponses];
 
-export type PollClientConnectionData = {
+export type ExchangeClientConnectionCodeData = {
     body: {
-        deviceCode: string;
+        code: string;
+        codeVerifier: string;
+        exchangeKey: string;
     };
     path?: never;
     query?: never;
-    url: '/api/client-connections/poll';
+    url: '/api/client-connections/token';
 };
 
-export type PollClientConnectionErrors = {
+export type ExchangeClientConnectionCodeErrors = {
     /**
      * Default Response
      */
@@ -58042,14 +58056,15 @@ export type PollClientConnectionErrors = {
     };
 };
 
-export type PollClientConnectionError = PollClientConnectionErrors[keyof PollClientConnectionErrors];
+export type ExchangeClientConnectionCodeError = ExchangeClientConnectionCodeErrors[keyof ExchangeClientConnectionCodeErrors];
 
-export type PollClientConnectionResponses = {
+export type ExchangeClientConnectionCodeResponses = {
     /**
      * Default Response
      */
     200: {
-        status: 'pending' | 'approved' | 'denied' | 'expired';
+        status: 'approved';
+        deviceCode: string;
         clients?: Array<{
             clientId: 'claude-code' | 'cursor' | 'codex' | 'chatgpt' | 'claude-desktop' | 'copilot-cli' | 'opencode' | 'kilo' | 'pi' | 'kimi-code' | 'grok-build';
             expiresAt: string;
@@ -58057,7 +58072,7 @@ export type PollClientConnectionResponses = {
     };
 };
 
-export type PollClientConnectionResponse = PollClientConnectionResponses[keyof PollClientConnectionResponses];
+export type ExchangeClientConnectionCodeResponse = ExchangeClientConnectionCodeResponses[keyof ExchangeClientConnectionCodeResponses];
 
 export type RedeemClientConnectionGrantData = {
     body: {
@@ -59307,7 +59322,6 @@ export type GetClientConnectionResponses = {
         gateway: string | null;
         plugins: Array<string> | null;
         deviceName: string | null;
-        userCode: string;
         expiresAt: string;
         kind: 'single' | 'batch';
         clients: Array<{
@@ -59436,6 +59450,7 @@ export type DecideClientConnectionResponses = {
         clientId: 'claude-code' | 'cursor' | 'codex' | 'chatgpt' | 'claude-desktop' | 'copilot-cli' | 'opencode' | 'kilo' | 'pi' | 'kimi-code' | 'grok-build';
         platform: 'macos' | 'linux' | 'windows';
         clientIds?: Array<'claude-code' | 'cursor' | 'codex' | 'chatgpt' | 'claude-desktop' | 'copilot-cli' | 'opencode' | 'kilo' | 'pi' | 'kimi-code' | 'grok-build'>;
+        redirectTo: string;
     };
 };
 
@@ -62648,6 +62663,9 @@ export type StartDesktopDeviceSignInData = {
         deviceName: string;
         platform: 'macos' | 'linux' | 'windows';
         setupCode?: string;
+        redirectUri: string;
+        codeChallenge: string;
+        state: string;
     };
     path?: never;
     query?: never;
@@ -62728,12 +62746,14 @@ export type StartDesktopDeviceSignInResponses = {
      */
     200: {
         id: string;
-        deviceCode: string;
-        userCode: string;
+        exchangeKey: string;
         verificationPath: string;
         expiresAt: string;
-        interval: number;
-        approveInArchestra: boolean;
+    } | {
+        approved: {
+            deviceKey: string;
+            tunnelId: string;
+        };
     };
 };
 
@@ -62908,26 +62928,25 @@ export type GetDesktopDeviceSetupSignInResponses = {
      * Default Response
      */
     200: {
-        id: string;
         deviceName: string;
         platform: 'macos' | 'linux' | 'windows';
-        userCode: string;
-        expiresAt: string;
     } | null;
 };
 
 export type GetDesktopDeviceSetupSignInResponse = GetDesktopDeviceSetupSignInResponses[keyof GetDesktopDeviceSetupSignInResponses];
 
-export type PollDesktopDeviceSignInData = {
+export type ExchangeDesktopDeviceSignInCodeData = {
     body: {
-        deviceCode: string;
+        code: string;
+        codeVerifier: string;
+        exchangeKey: string;
     };
     path?: never;
     query?: never;
-    url: '/api/desktop-devices/sign-in/poll';
+    url: '/api/desktop-devices/sign-in/token';
 };
 
-export type PollDesktopDeviceSignInErrors = {
+export type ExchangeDesktopDeviceSignInCodeErrors = {
     /**
      * Default Response
      */
@@ -62993,19 +63012,19 @@ export type PollDesktopDeviceSignInErrors = {
     };
 };
 
-export type PollDesktopDeviceSignInError = PollDesktopDeviceSignInErrors[keyof PollDesktopDeviceSignInErrors];
+export type ExchangeDesktopDeviceSignInCodeError = ExchangeDesktopDeviceSignInCodeErrors[keyof ExchangeDesktopDeviceSignInCodeErrors];
 
-export type PollDesktopDeviceSignInResponses = {
+export type ExchangeDesktopDeviceSignInCodeResponses = {
     /**
      * Default Response
      */
     200: {
-        status: 'pending' | 'approved' | 'denied' | 'expired';
-        tunnelId?: string;
+        deviceKey: string;
+        tunnelId: string;
     };
 };
 
-export type PollDesktopDeviceSignInResponse = PollDesktopDeviceSignInResponses[keyof PollDesktopDeviceSignInResponses];
+export type ExchangeDesktopDeviceSignInCodeResponse = ExchangeDesktopDeviceSignInCodeResponses[keyof ExchangeDesktopDeviceSignInCodeResponses];
 
 export type GetDesktopDeviceSignInData = {
     body?: never;
@@ -63091,7 +63110,6 @@ export type GetDesktopDeviceSignInResponses = {
     200: {
         deviceName: string;
         platform: 'macos' | 'linux' | 'windows';
-        userCode: string;
         expiresAt: string;
     };
 };
@@ -63183,6 +63201,7 @@ export type DecideDesktopDeviceSignInResponses = {
      */
     200: {
         status: 'approved' | 'denied';
+        redirectTo: string;
     };
 };
 

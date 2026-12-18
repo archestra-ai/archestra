@@ -22,6 +22,10 @@ import {
 } from "@/services/desktop-mcp/desktop-device";
 import { desktopDeviceSignInService } from "@/services/desktop-mcp/desktop-device-sign-in";
 import {
+  LoopbackStartFields,
+  LoopbackTokenBodySchema,
+} from "@/services/loopback-sign-in";
+import {
   ApiError,
   ConnectionSetupPlatformSchema,
   constructResponseSchema,
@@ -191,26 +195,33 @@ const desktopDeviceRoutes: FastifyPluginAsyncZod = async (fastify) => {
       schema: {
         operationId: RouteId.StartDesktopDeviceSignIn,
         description:
-          "Called by the tunnel client: start a sign-in that its user approves in the browser.",
+          "Called by the tunnel client: start a sign-in that its user approves in the browser, which then redirects to the tunnel client's loopback `redirectUri` with an authorization code (PKCE). With the setup code of a command copied from Archestra, the sign-in is approved at once and the answer has the device key.",
         tags: ["Desktop Devices"],
         body: z.object({
           /** Hostname of the computer, shown on the approval page. */
           deviceName: z.string().trim().min(1).max(64),
           platform: ConnectionSetupPlatformSchema,
-          /** From the command of a setup dialog, which then approves it. */
+          /** From the command of a setup dialog: the user's approval. */
           setupCode: SetupCodeSchema.optional(),
+          ...LoopbackStartFields,
         }),
         response: constructResponseSchema(
-          z.object({
-            id: z.string(),
-            deviceCode: z.string(),
-            userCode: z.string(),
-            verificationPath: z.string(),
-            expiresAt: z.string(),
-            interval: z.number(),
-            /** The setup dialog shows the request: no approval page needed. */
-            approveInArchestra: z.boolean(),
-          }),
+          z.union([
+            z.object({
+              id: z.string(),
+              /** Half of the request's secret, for the token exchange. */
+              exchangeKey: z.string(),
+              verificationPath: z.string(),
+              expiresAt: z.string(),
+            }),
+            z.object({
+              /** Approved with a setup code. */
+              approved: z.object({
+                deviceKey: z.string(),
+                tunnelId: z.string(),
+              }),
+            }),
+          ]),
         ),
       },
     },
@@ -227,7 +238,7 @@ const desktopDeviceRoutes: FastifyPluginAsyncZod = async (fastify) => {
       schema: {
         operationId: RouteId.CreateDesktopDeviceSetupCode,
         description:
-          "A setup code for the MCP bridge setup dialog of the signed-in user. Its command carries the code, and the dialog then shows the sign-in that the command starts.",
+          "A setup code of the signed-in user, for a command they copy from Archestra (the MCP bridge setup dialog, the login command). The command's start uses it once and signs the computer in with no browser approval.",
         tags: ["Desktop Devices"],
         response: constructResponseSchema(
           z.object({ setupCode: z.string(), expiresAt: z.string() }),
@@ -238,6 +249,7 @@ const desktopDeviceRoutes: FastifyPluginAsyncZod = async (fastify) => {
       reply.header("Cache-Control", "no-store");
       return desktopDeviceSignInService.createSetupCode({
         userId: request.user.id,
+        organizationId: request.organizationId,
       });
     },
   );
@@ -248,17 +260,14 @@ const desktopDeviceRoutes: FastifyPluginAsyncZod = async (fastify) => {
       schema: {
         operationId: RouteId.GetDesktopDeviceSetupSignIn,
         description:
-          "The sign-in that the command of this setup code started, for the signed-in user who got the code. Null while there is none.",
+          "The device that the command of this setup code signed in, for the signed-in user who got the code. Null while the code is unused.",
         tags: ["Desktop Devices"],
         params: z.object({ setupCode: SetupCodeSchema }),
         response: constructResponseSchema(
           z
             .object({
-              id: z.string(),
               deviceName: z.string(),
               platform: ConnectionSetupPlatformSchema,
-              userCode: z.string(),
-              expiresAt: z.string(),
             })
             .nullable(),
         ),
@@ -266,7 +275,7 @@ const desktopDeviceRoutes: FastifyPluginAsyncZod = async (fastify) => {
     },
     async (request, reply) => {
       reply.header("Cache-Control", "no-store");
-      return desktopDeviceSignInService.pendingForSetupCode({
+      return desktopDeviceSignInService.linkedForSetupCode({
         setupCode: request.params.setupCode,
         userId: request.user.id,
       });
@@ -274,26 +283,23 @@ const desktopDeviceRoutes: FastifyPluginAsyncZod = async (fastify) => {
   );
 
   fastify.post(
-    `${DESKTOP_DEVICE_SIGN_IN_PATH}/poll`,
+    `${DESKTOP_DEVICE_SIGN_IN_PATH}/token`,
     {
       schema: {
-        operationId: RouteId.PollDesktopDeviceSignIn,
+        operationId: RouteId.ExchangeDesktopDeviceSignInCode,
         description:
-          "Called by the tunnel client: poll for the user's answer to its sign-in.",
+          "Called by the tunnel client: exchange the authorization code that the browser brought to its loopback address, with its PKCE verifier and the exchange key of the start, for its device key. Single use.",
         tags: ["Desktop Devices"],
-        body: z.object({ deviceCode: z.string().regex(/^[A-Za-z0-9_-]{43}$/) }),
+        body: LoopbackTokenBodySchema,
         response: constructResponseSchema(
-          z.object({
-            status: z.enum(["pending", "approved", "denied", "expired"]),
-            tunnelId: z.string().optional(),
-          }),
+          z.object({ deviceKey: z.string(), tunnelId: z.string() }),
         ),
       },
     },
     async (request, reply) => {
-      await rateLimit({ ip: request.ip, action: "poll", maxRequests: 120 });
+      await rateLimit({ ip: request.ip, action: "token", maxRequests: 30 });
       reply.header("Cache-Control", "no-store");
-      return desktopDeviceSignInService.poll(request.body.deviceCode);
+      return desktopDeviceSignInService.exchange(request.body);
     },
   );
 
@@ -309,7 +315,6 @@ const desktopDeviceRoutes: FastifyPluginAsyncZod = async (fastify) => {
           z.object({
             deviceName: z.string(),
             platform: ConnectionSetupPlatformSchema,
-            userCode: z.string(),
             expiresAt: z.string(),
           }),
         ),
@@ -327,12 +332,16 @@ const desktopDeviceRoutes: FastifyPluginAsyncZod = async (fastify) => {
       schema: {
         operationId: RouteId.DecideDesktopDeviceSignIn,
         description:
-          "Approve or deny a device sign-in. Approval registers the device for the signed-in user and replaces their earlier device.",
+          "Approve or deny a device sign-in. Approval registers the device for the signed-in user and replaces their earlier device. The browser then goes to `redirectTo`, which takes the answer to the tunnel client.",
         tags: ["Desktop Devices"],
         params: SignInIdSchema,
         body: z.object({ decision: z.enum(["approve", "deny"]) }),
         response: constructResponseSchema(
-          z.object({ status: z.enum(["approved", "denied"]) }),
+          z.object({
+            status: z.enum(["approved", "denied"]),
+            /** The tunnel client's loopback address, with the answer. */
+            redirectTo: z.string(),
+          }),
         ),
       },
     },
@@ -345,8 +354,11 @@ const desktopDeviceRoutes: FastifyPluginAsyncZod = async (fastify) => {
         organizationId: request.organizationId,
       });
       request.auditBefore = { status: "pending" };
-      request.auditAfter = result;
-      return { status: result.status };
+      request.auditAfter = {
+        status: result.status,
+        deviceName: result.deviceName,
+      };
+      return { status: result.status, redirectTo: result.redirectTo };
     },
   );
 };

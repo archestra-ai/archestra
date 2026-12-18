@@ -25,7 +25,7 @@ use axum::http::StatusCode;
 use serde_json::{Value, json};
 
 use crate::connect::{Computer, FIXTURES};
-use crate::mock_deployment::{APPROVAL_PATH, MockDeployment, USER_CODE};
+use crate::mock_deployment::{APPROVAL_PATH, MockDeployment};
 
 const EVERYTHING: &str = "claude-code-all-macos.json";
 const FIXTURE_ORIGIN: &str = "https://archestra.example.com";
@@ -622,7 +622,18 @@ fn a_run_connects_the_ticked_apps_with_one_approval() {
         std::slice::from_ref(&approval_url)
     );
     assert!(text.contains(&approval_url));
-    assert!(text.contains(&format!("Make sure the code {USER_CODE} matches")));
+    assert!(!text.contains("code"), "no code to compare: {text}");
+    // The request names this computer's loopback address and a challenge,
+    // and the code the browser brought back goes with the verifier.
+    let (redirect, challenge, _) = world.mock.loopbacks()[0].clone();
+    assert!(redirect.starts_with("http://127.0.0.1:"), "{redirect}");
+    let exchange = &world.mock.exchanges()[0];
+    assert_eq!(
+        archestra_desktop::loopback::challenge_of(
+            exchange["codeVerifier"].as_str().expect("the verifier")
+        ),
+        challenge
+    );
     assert_eq!(machine.installs.get(), 1);
 
     // The app is set up, and Archestra knows it.
@@ -996,7 +1007,7 @@ fn a_run_with_no_person_opens_the_approval_page_and_signs_in_with_no_terminal() 
     let approval_url = format!("{}{APPROVAL_PATH}", world.mock.base_url);
     assert_eq!(*machine.opened.borrow(), [approval_url]);
     let text = person.text();
-    assert!(text.contains(&format!("Make sure the code {USER_CODE} matches")));
+    assert!(!text.contains("Make sure the code"), "{text}");
     // With no person to ask, the sign-in runs with no terminal: no
     // question, and no command for a terminal in what it says.
     assert!(machine.sign_ins.borrow().is_empty());
@@ -1257,24 +1268,16 @@ fn a_connect_with_no_sign_in_still_signs_out_and_the_sign_in_alone_asks_nothing(
 }
 
 #[test]
-fn a_deployment_that_restarts_during_the_wait_is_waited_for() {
-    // A few polls with no answer, or with 502, 503 or 504, pass.
+fn an_exchange_that_fails_changes_nothing() {
     let world = World::new();
-    world.mock.answer_polls_busy(3);
-    let (mut person, machine) = (Person::away(), Machine::default());
-    let args = world.args(named("claude-code"));
-    assert_eq!(world.connect(args, &mut person, &machine), Exit::Done);
-    assert!(world.receipt().is_some());
-
-    // A deployment that stays down ends the run, with nothing changed.
-    let world = World::new();
-    world.mock.answer_polls_busy(100);
+    world.mock.refuse_exchange(StatusCode::SERVICE_UNAVAILABLE);
     let (mut person, machine) = (Person::away(), Machine::default());
     let args = world.args(named("claude-code"));
     assert_eq!(world.connect(args, &mut person, &machine), Exit::Failed);
     let warned = person.warned.join("\n");
     assert!(warned.contains("(503)"), "{warned}");
     assert!(warned.contains("Nothing was changed."), "{warned}");
+    assert!(world.mock.redeemed().is_empty());
     assert_eq!(world.computer.tree(), world.before);
 }
 

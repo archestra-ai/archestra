@@ -6,7 +6,7 @@
 //! The tray icon shows no notifications: a notice goes to the log
 //! ([`actions::log_notice`]). The menu of an app lists every step of its
 //! run, with the step that a person must act on (the approval in the
-//! browser with its code, the sign-in to the MCP gateway). A link on a
+//! browser, the sign-in to the MCP gateway). A link on a
 //! desktop with no tray has no menu: that step and the end of the run show
 //! in dialogs of the helper.
 
@@ -43,7 +43,7 @@ pub(super) struct Screen {
     /// run, by its key, so each text shows once.
     shown: Mutex<HashMap<String, String>>,
     /// With no tray icon: the open dialog of the step that waits for the
-    /// person, for each run. It closes when the run goes on, so an old code
+    /// person, for each run. It closes when the run goes on, so an old step
     /// never stays beside the next step.
     prompts: Mutex<HashMap<String, std::process::Child>>,
 }
@@ -88,7 +88,7 @@ impl Screen {
 
 impl Screen {
     /// A run with no tray icon has no menu to show its steps: the step that
-    /// waits for the person (the code to compare, the address to open, the
+    /// waits for the person (the approval, the address to open, the
     /// sign-in) and the end of the run show in a dialog of the helper, once
     /// for each text. The dialog does not hold the run up. These are dialogs,
     /// not notifications.

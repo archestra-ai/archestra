@@ -9,6 +9,7 @@ import {
 } from "@/services/desktop-mcp/desktop-tunnel";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { setupTestCacheManager } from "@/test/cache-manager";
+import { loopbackProgram } from "@/test/loopback-program";
 import type { User } from "@/types";
 import { buildDesktopDeviceTestApp } from "./desktop-device.test-helpers";
 
@@ -32,27 +33,21 @@ describe("POST /api/desktop-devices/sign-in/:id/decision", () => {
     deviceName = "MBP-0142",
     platform: "macos" | "windows" | "linux" = "macos",
   ) {
+    const program = loopbackProgram();
     const response = await app.inject({
       method: "POST",
       url: "/api/desktop-devices/sign-in",
-      payload: { deviceName, platform },
+      payload: { deviceName, platform, ...program.startFields },
     });
     expect(response.statusCode).toBe(200);
-    return response.json<{
-      id: string;
-      deviceCode: string;
-      userCode: string;
-      verificationPath: string;
-    }>();
-  }
-
-  async function poll(deviceCode: string) {
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/desktop-devices/sign-in/poll",
-      payload: { deviceCode },
-    });
-    return response.json<{ status: string; tunnelId?: string }>();
+    return {
+      ...response.json<{
+        id: string;
+        exchangeKey: string;
+        verificationPath: string;
+      }>(),
+      program,
+    };
   }
 
   function decide(id: string, decision: "approve" | "deny") {
@@ -60,6 +55,21 @@ describe("POST /api/desktop-devices/sign-in/:id/decision", () => {
       method: "POST",
       url: `/api/desktop-devices/sign-in/${id}/decision`,
       payload: { decision },
+    });
+  }
+
+  /** The tunnel client's exchange of the code the browser brought it. */
+  function exchange(
+    signIn: Awaited<ReturnType<typeof start>>,
+    decision: { json(): { redirectTo: string } },
+  ) {
+    return app.inject({
+      method: "POST",
+      url: "/api/desktop-devices/sign-in/token",
+      payload: signIn.program.tokenBody(
+        decision.json().redirectTo,
+        signIn.exchangeKey,
+      ),
     });
   }
 
@@ -88,40 +98,51 @@ describe("POST /api/desktop-devices/sign-in/:id/decision", () => {
     expect(signIn.verificationPath).toBe(
       `/devices/approve?request=${signIn.id}`,
     );
-    expect(await poll(signIn.deviceCode)).toEqual({ status: "pending" });
 
-    // The approval page shows the code and the computer, never the secret.
+    // The approval page shows the computer, with no code and no secret.
     const details = await app.inject({
       url: `/api/desktop-devices/sign-in/${signIn.id}`,
     });
-    expect(details.json()).toMatchObject({
+    expect(details.json()).toEqual({
       deviceName: "MBP-0142",
       platform: "macos",
-      userCode: signIn.userCode,
+      expiresAt: expect.any(String),
     });
-    expect(details.body).not.toContain(signIn.deviceCode);
+    expect(details.body).not.toContain(signIn.exchangeKey);
 
     const approved = await decide(signIn.id, "approve");
 
     expect(approved.statusCode).toBe(200);
-    expect(approved.json()).toEqual({ status: "approved" });
+    expect(approved.json()).toEqual({
+      status: "approved",
+      redirectTo: expect.stringMatching(
+        /^http:\/\/127\.0\.0\.1:43123\/callback\?code=/,
+      ),
+    });
     const device = await DesktopDeviceModel.findByUserId(user.id);
     expect(device).toMatchObject({ name: "MBP-0142", organizationId });
     const tunnelId = desktopTunnelService.tunnelIdForDevice(device?.id ?? "");
-    expect(await poll(signIn.deviceCode)).toEqual({
-      status: "approved",
-      tunnelId,
-    });
-    // The tunnel client derives its key from the device code it already has.
+    const exchanged = await exchange(signIn, approved);
+    expect(exchanged.statusCode).toBe(200);
+    const { deviceKey } = exchanged.json<{ deviceKey: string }>();
+    expect(exchanged.json()).toEqual({ deviceKey, tunnelId });
+    expect(deviceKey.startsWith(DESKTOP_DEVICE_KEY_PREFIX)).toBe(true);
+    await expect(
+      desktopTunnelService.authenticate({ tunnelId, deviceKey }),
+    ).resolves.toMatchObject({ id: device?.id });
+    // The code works once.
+    expect((await exchange(signIn, approved)).statusCode).toBe(400);
+    // The exchange key alone is no device key.
     await expect(
       desktopTunnelService.authenticate({
         tunnelId,
-        deviceKey: `${DESKTOP_DEVICE_KEY_PREFIX}${signIn.deviceCode}`,
+        deviceKey: `${DESKTOP_DEVICE_KEY_PREFIX}${signIn.exchangeKey}`,
       }),
-    ).resolves.toMatchObject({ id: device?.id });
+    ).rejects.toMatchObject({ statusCode: 401 });
     // An answered request cannot be answered again.
     expect((await decide(signIn.id, "approve")).statusCode).toBe(410);
 
+    const code = signIn.program.callback(approved.json().redirectTo).code;
     await vi.waitFor(async () => {
       const rows = await db
         .select()
@@ -138,23 +159,46 @@ describe("POST /api/desktop-devices/sign-in/:id/decision", () => {
         before: { status: "pending" },
         after: { status: "approved", deviceName: "MBP-0142" },
       });
-      expect(JSON.stringify(rows)).not.toContain(signIn.deviceCode);
+      for (const secret of [deviceKey, signIn.exchangeKey, code ?? ""]) {
+        expect(JSON.stringify(rows)).not.toContain(secret);
+      }
     });
   });
 
-  test("a denied sign-in registers nothing", async () => {
+  test("a wrong verifier gets no device key", async () => {
+    const signIn = await start();
+    const approved = await decide(signIn.id, "approve");
+    const body = signIn.program.tokenBody(
+      approved.json().redirectTo,
+      signIn.exchangeKey,
+    );
+    const wrong = await app.inject({
+      method: "POST",
+      url: "/api/desktop-devices/sign-in/token",
+      payload: { ...body, codeVerifier: loopbackProgram().codeVerifier },
+    });
+    expect(wrong.statusCode).toBe(400);
+    expect((await exchange(signIn, approved)).statusCode).toBe(400);
+  });
+
+  test("a denied sign-in registers nothing and takes no code to the tunnel client", async () => {
     const signIn = await start();
 
     const denied = await decide(signIn.id, "deny");
 
-    expect(denied.json()).toEqual({ status: "denied" });
-    expect(await poll(signIn.deviceCode)).toEqual({ status: "denied" });
+    expect(denied.json().status).toBe("denied");
+    expect(signIn.program.callback(denied.json().redirectTo)).toEqual({
+      code: undefined,
+      error: "access_denied",
+    });
     expect(await DesktopDeviceModel.findByUserId(user.id)).toBeNull();
   });
 
   test("a second approved sign-in replaces the user's first device", async () => {
     const first = await start("Old laptop");
-    await decide(first.id, "approve");
+    const firstKey = (
+      await exchange(first, await decide(first.id, "approve"))
+    ).json<{ deviceKey: string }>().deviceKey;
     const firstDevice = await DesktopDeviceModel.findByUserId(user.id);
     const second = await start("New laptop");
 
@@ -165,16 +209,41 @@ describe("POST /api/desktop-devices/sign-in/:id/decision", () => {
     await expect(
       desktopTunnelService.authenticate({
         tunnelId: desktopTunnelService.tunnelIdForDevice(firstDevice?.id ?? ""),
-        deviceKey: `${DESKTOP_DEVICE_KEY_PREFIX}${first.deviceCode}`,
+        deviceKey: firstKey,
       }),
     ).rejects.toMatchObject({ statusCode: 401 });
   });
 
-  test("an unknown device code is expired, and an unknown request is gone", async () => {
-    const unknownCode = "A".repeat(43);
-    const unknownRequest = "a".repeat(48);
+  test("a start needs a loopback redirect", async () => {
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/desktop-devices/sign-in",
+      payload: {
+        deviceName: "MBP-0142",
+        platform: "macos",
+        ...loopbackProgram().startFields,
+        redirectUri: "https://attacker.example/callback",
+      },
+    });
+    expect(response.statusCode).toBe(400);
+  });
 
-    expect(await poll(unknownCode)).toEqual({ status: "expired" });
+  test("an unknown code is refused, and an unknown request is gone", async () => {
+    const unknownRequest = "a".repeat(48);
+    const program = loopbackProgram();
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: "/api/desktop-devices/sign-in/token",
+          payload: {
+            code: "A".repeat(43),
+            codeVerifier: program.codeVerifier,
+            exchangeKey: "B".repeat(43),
+          },
+        })
+      ).statusCode,
+    ).toBe(400);
     expect((await decide(unknownRequest, "approve")).statusCode).toBe(410);
     expect(
       (

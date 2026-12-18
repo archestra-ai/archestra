@@ -12,6 +12,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
+import { useDesktopDeviceSetupCode } from "@/lib/desktop-device.query";
 import { loginCommand } from "@/lib/mcp/mcp-bridge-command";
 import { cn } from "@/lib/utils/tailwind";
 import { ClientIcon } from "../client-icon";
@@ -193,7 +194,7 @@ export function AppHero({
  * The CLI's prompt, in the card where the download's line was: one command
  * that installs the app and signs it in to this deployment, which connects
  * the agents on the computer. A computer that has the app runs the same
- * command.
+ * command. It carries a setup code, so it signs in with no browser.
  */
 function CliPrompt({
   windows,
@@ -203,7 +204,15 @@ function CliPrompt({
   onCopy: () => void;
 }) {
   const { copied, copy } = useCopy();
-  const command = loginCommand(window.location.origin, windows);
+  const { data: setupCode } = useDesktopDeviceSetupCode({
+    enabled: true,
+    command: "login",
+  });
+  const command = loginCommand(
+    window.location.origin,
+    windows,
+    setupCode ?? undefined,
+  );
   return (
     <section aria-label="CLI installation">
       <ScriptBlock

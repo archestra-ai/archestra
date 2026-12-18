@@ -14,6 +14,7 @@ import {
   archestraCliGrantOrganizationId,
   issueArchestraCliGrantForSetups,
 } from "@/services/archestra-cli-grant";
+import { cliSetupCodeService } from "@/services/cli-setup-code";
 import { reviewConnectClients } from "@/services/client-connection-previous";
 import {
   connectTicket,
@@ -23,6 +24,15 @@ import {
 } from "@/services/connect-tickets";
 import { createConnectionSetup } from "@/services/connection-setup-create";
 import { defaultConnectionSetupBody } from "@/services/connection-setup-defaults";
+import {
+  deniedRedirect,
+  type ExchangeRecord,
+  exchangeAuthorizationCode,
+  exchangeRecord,
+  issueAuthorizationCode,
+  type LoopbackRedirect,
+  newRequestSecret,
+} from "@/services/loopback-sign-in";
 import { ApiError } from "@/types";
 import type {
   BatchClientConnectionStart,
@@ -40,35 +50,45 @@ import type {
  * Browser approval of a client connection. The Node installer starts a
  * request for one app; `archestra connect` starts one for several apps of one
  * computer (a batch). The user approves in the browser, binding a setup they
- * prepared to each app's ticket; the terminal polls, redeems one CLI grant,
- * then redeems each ticket with the grant's connect token. See
- * `routes/client-connection/README.md`.
+ * prepared to each app's ticket; the browser takes an authorization code to
+ * the program's loopback address (`services/loopback-sign-in.ts`), and the
+ * program exchanges it for the request's secret, redeems one CLI grant, then
+ * redeems each ticket with the grant's connect token. With the setup code of
+ * a login command copied from Archestra, a sign-in is approved at its start.
+ * See `routes/client-connection/README.md`.
  */
 class ClientConnectionService {
-  async start(params: SingleStart | BatchClientConnectionStart) {
-    if ("clients" in params) return this.startBatch(params);
+  async start(
+    params: (SingleStart | BatchClientConnectionStart) & LoopbackRedirect,
+    /** The origin the program reached this deployment on. */
+    origin?: string,
+  ): Promise<StartAnswer> {
+    if ("clients" in params) return this.startBatch(params, origin ?? null);
     const id = randomBytes(24).toString("hex");
-    const deviceCode = randomBytes(32).toString("base64url");
+    const secret = newRequestSecret();
+    const { deviceCode } = secret;
     const expiresAt = Date.now() + TTL;
+    const { redirectUri, codeChallenge, state, ...start } = params;
+    const redirect = { redirectUri, codeChallenge, state };
     const pending: SinglePending = {
-      ...params,
+      ...start,
       id,
       expiresAt,
       pollHash: sha256Hex(deviceCode),
+      redirect,
+      exchange: exchangeRecord(secret, redirect),
       ...ticketRecord(singleAppTicket(deviceCode)),
     };
-    await cacheManager.set(pendingKey(id), pending, TTL);
-    await cacheManager.set(
+    await writeConnectionState(pendingKey(id), pending, TTL);
+    await writeConnectionState(
       pollKey(pending.pollHash),
       { status: "pending", expiresAt } satisfies SinglePollState,
       TTL,
     );
     return {
       id,
-      deviceCode,
-      userCode: userCode(id),
+      exchangeKey: secret.exchangeKey,
       expiresAt: new Date(expiresAt).toISOString(),
-      interval: POLL_INTERVAL_SECONDS,
       verificationPath: `/connection?clientId=${params.clientId}&platform=${params.platform}&connectRequest=${id}`,
     };
   }
@@ -83,23 +103,84 @@ class ClientConnectionService {
     return this.review(pending, params.viewer);
   }
 
-  async decide(params: {
-    id: string;
-    setupId?: string;
-    /** A batch approval: the setup of each app to bind, a subset of the request's apps. */
-    setups?: Array<{ clientId: ConnectionSetupClientId; setupId: string }>;
-    /** The approval of a sign-in: the server builds each app's setup. */
-    signIn?: {
-      user: { id: string; email: string };
-      /** The origin the approving browser is on. */
-      pageOrigin: string | null;
+  /**
+   * The person's answer. `redirectTo`: where the browser takes it to the
+   * program, with an authorization code on approval.
+   */
+  async decide(params: DecideParams) {
+    const { pending, result } = await this.answer(params);
+    let redirectTo: string;
+    if (result.status === "denied") {
+      redirectTo = deniedRedirect(pending.redirect);
+    } else {
+      try {
+        redirectTo = await issueAuthorizationCode({
+          keyOf: codeKey,
+          redirect: pending.redirect,
+          exchange: pending.exchange,
+          extra: { pollHash: pending.pollHash } satisfies CodeExtra,
+          requestExpiresAt: pending.expiresAt,
+        });
+      } catch (error) {
+        throw unavailable(error);
+      }
+    }
+    return { ...result, redirectTo };
+  }
+
+  /**
+   * The program's exchange of the authorization code the browser brought
+   * it: the request's secret (`deviceCode`) and what the approval bound.
+   * Single use.
+   */
+  async exchange(params: {
+    code: string;
+    codeVerifier: string;
+    exchangeKey: string;
+  }): Promise<{
+    status: "approved";
+    deviceCode: string;
+    clients?: BoundConnectClient[];
+  }> {
+    const { deviceCode } = await exchangeAuthorizationCode<CodeExtra>({
+      ...params,
+      keyOf: codeKey,
+      refusal: CODE_REFUSED,
+      unavailable: CACHE_UNAVAILABLE,
+    });
+    const polled = await this.poll(deviceCode);
+    if (polled.status !== "approved") throw new ApiError(400, CODE_REFUSED);
+    return {
+      status: "approved",
+      deviceCode,
+      ...(polled.clients ? { clients: polled.clients } : {}),
     };
-    userId: string;
-    organizationId: string;
-  }) {
-    // Consuming the browser request serializes competing approvals and denials across replicas.
+  }
+
+  /** Answers a pending request; the pending request it took with it. */
+  private async answer(params: DecideParams): Promise<{
+    pending: Pending;
+    result: {
+      status: "approved" | "denied";
+      clientId: ConnectionSetupClientId;
+      platform: ConnectionSetupPlatform;
+      clientIds?: ConnectionSetupClientId[];
+    };
+  }> {
     const pending = await takeConnectionState<Pending>(pendingKey(params.id));
     if (!pending || pending.expiresAt <= Date.now()) throw requestGone();
+    return { pending, result: await this.answerTaken(pending, params) };
+  }
+
+  private async answerTaken(
+    pending: Pending,
+    params: DecideParams,
+  ): Promise<{
+    status: "approved" | "denied";
+    clientId: ConnectionSetupClientId;
+    platform: ConnectionSetupPlatform;
+    clientIds?: ConnectionSetupClientId[];
+  }> {
     if (
       (pending.kind === "batch" && pending.signIn === true) !== !!params.signIn
     ) {
@@ -181,7 +262,8 @@ class ClientConnectionService {
     };
   }
 
-  async poll(deviceCode: string): Promise<{
+  /** The state of a request, by its secret. */
+  private async poll(deviceCode: string): Promise<{
     status: "pending" | "approved" | "denied" | "expired";
     clients?: BoundConnectClient[];
   }> {
@@ -325,7 +407,10 @@ class ClientConnectionService {
     return { expiresAt: expiresAt.toISOString() };
   }
 
-  private async startBatch(params: BatchClientConnectionStart) {
+  private async startBatch(
+    params: BatchClientConnectionStart & LoopbackRedirect,
+    origin: string | null,
+  ): Promise<StartAnswer> {
     const withoutPlan = params.clients.find(
       (client) => !CONNECT_PLAN_BUILDERS[client.clientId],
     );
@@ -335,8 +420,24 @@ class ClientConnectionService {
         `archestra cannot set up ${INSTALLER_CLIENT_LABELS[withoutPlan.clientId]} from the terminal yet. Use the Connect page for it.`,
       );
     }
+    if (params.setupCode && !params.signIn) {
+      throw new ApiError(400, "A setup code is only for a sign-in.");
+    }
+    // A setup code is the person's approval: it is used before anything
+    // else, so a second start with it fails.
+    const owner = params.setupCode
+      ? await cliSetupCodeService.use({
+          setupCode: params.setupCode,
+          device: {
+            deviceName: params.deviceName ?? "unknown-device",
+            platform: params.platform,
+          },
+          expired: SETUP_CODE_EXPIRED,
+        })
+      : null;
     const id = randomBytes(24).toString("hex");
-    const deviceCode = randomBytes(32).toString("base64url");
+    const secret = newRequestSecret();
+    const { deviceCode } = secret;
     const expiresAt = Date.now() + TTL;
     const tokens = Object.fromEntries(
       params.clients.map((client) => [
@@ -344,6 +445,11 @@ class ClientConnectionService {
         ticketRecord(connectTicket({ deviceCode, clientId: client.clientId })),
       ]),
     );
+    const redirect: LoopbackRedirect = {
+      redirectUri: params.redirectUri,
+      codeChallenge: params.codeChallenge,
+      state: params.state,
+    };
     const pending: BatchPending = {
       id,
       kind: "batch",
@@ -353,10 +459,11 @@ class ClientConnectionService {
       expiresAt,
       pollHash: sha256Hex(deviceCode),
       tokens,
+      redirect,
+      exchange: exchangeRecord(secret, redirect),
       ...(params.signIn ? { signIn: true } : {}),
     };
-    await cacheManager.set(pendingKey(id), pending, TTL);
-    await cacheManager.set(
+    await writeConnectionState(
       pollKey(pending.pollHash),
       {
         status: "pending",
@@ -370,13 +477,55 @@ class ClientConnectionService {
       } satisfies BatchPollState,
       TTL,
     );
+    if (owner)
+      return this.signInWithSetupCode({ pending, deviceCode, owner, origin });
+    await writeConnectionState(pendingKey(id), pending, TTL);
     return {
       id,
-      deviceCode,
-      userCode: userCode(id),
+      exchangeKey: secret.exchangeKey,
       expiresAt: new Date(expiresAt).toISOString(),
-      interval: POLL_INTERVAL_SECONDS,
       verificationPath: `/connection?platform=${params.platform}&connectRequest=${id}`,
+    };
+  }
+
+  /**
+   * Approves a sign-in at its start, for the person of its setup code, as
+   * their approval in the browser would: the server builds and binds each
+   * app's setup. The answer has the request's secret.
+   */
+  private async signInWithSetupCode(params: {
+    pending: BatchPending;
+    deviceCode: string;
+    owner: { userId: string; organizationId: string };
+    origin: string | null;
+  }): Promise<StartAnswer> {
+    const { owner } = params;
+    const user = await UserModel.getById(owner.userId);
+    if (!user) throw new ApiError(410, SETUP_CODE_EXPIRED);
+    const result = await this.answerTaken(params.pending, {
+      id: params.pending.id,
+      signIn: {
+        user: { id: user.id, email: user.email },
+        pageOrigin: params.origin,
+      },
+      userId: user.id,
+      organizationId: owner.organizationId,
+    });
+    const polled = await this.poll(params.deviceCode);
+    if (result.status !== "approved" || polled.status !== "approved") {
+      throw new ApiError(400, NOTHING_TO_SET_UP);
+    }
+    logger.info(
+      {
+        platform: params.pending.platform,
+        clientIds: result.clientIds ?? [],
+      },
+      "connect: a setup code signed archestra in",
+    );
+    return {
+      status: "approved",
+      deviceCode: params.deviceCode,
+      clients: polled.clients ?? [],
     };
   }
 
@@ -478,7 +627,6 @@ class ClientConnectionService {
       id: pending.id,
       platform: pending.platform,
       deviceName: pending.deviceName ?? null,
-      userCode: userCode(pending.id),
       expiresAt: new Date(pending.expiresAt).toISOString(),
     };
     if (pending.kind !== "batch") {
@@ -529,7 +677,10 @@ export const clientConnectionService = new ClientConnectionService();
 // === Internal helpers
 
 const TTL = 10 * 60 * 1000;
-const POLL_INTERVAL_SECONDS = 3;
+const CODE_REFUSED =
+  "This sign-in expired or was already used. Run archestra login again.";
+const SETUP_CODE_EXPIRED =
+  "This login command expired. Copy a new one from Archestra.";
 const CACHE_UNAVAILABLE =
   "Connection status is temporarily unavailable. Retry this request. Do not start a new installer.";
 const BIND_REFUSED =
@@ -537,6 +688,36 @@ const BIND_REFUSED =
 /** The request stays open after a refused batch bind, so the person can approve again. */
 const BATCH_BIND_REFUSED =
   "Each setup must be unused, belong to you, and match its app and operating system. Check the apps, then approve again.";
+
+interface DecideParams {
+  id: string;
+  setupId?: string;
+  /** A batch approval: the setup of each app to bind, a subset of the request's apps. */
+  setups?: Array<{ clientId: ConnectionSetupClientId; setupId: string }>;
+  /** The approval of a sign-in: the server builds each app's setup. */
+  signIn?: {
+    user: { id: string; email: string };
+    /** The origin the approving browser is on. */
+    pageOrigin: string | null;
+  };
+  userId: string;
+  organizationId: string;
+}
+
+type StartAnswer =
+  | {
+      id: string;
+      /** Half of the request's secret, for the token exchange. */
+      exchangeKey: string;
+      expiresAt: string;
+      verificationPath: string;
+    }
+  | {
+      /** A sign-in approved with a setup code. */
+      status: "approved";
+      deviceCode: string;
+      clients: BoundConnectClient[];
+    };
 
 interface SingleStart {
   clientId: ConnectionSetupClientId;
@@ -555,6 +736,9 @@ interface SinglePending extends SingleStart {
   pollHash: string;
   tokenHash: string;
   tokenStart: string;
+  /** Where the browser takes the answer to the program. */
+  redirect: LoopbackRedirect;
+  exchange: ExchangeRecord;
 }
 
 interface BatchPending {
@@ -577,6 +761,14 @@ interface BatchPending {
   >;
   /** The approval signs the program in: the server builds the setups. */
   signIn?: boolean;
+  /** Where the browser takes the answer to the program. */
+  redirect: LoopbackRedirect;
+  exchange: ExchangeRecord;
+}
+
+/** What an authorization code is kept with, beside its exchange record. */
+interface CodeExtra {
+  pollHash: string;
 }
 
 type Pending = SinglePending | BatchPending;
@@ -613,6 +805,10 @@ function pollKey(pollHash: string): AllowedCacheKey {
   return `${CacheKey.ClientConnection}-poll-${pollHash}`;
 }
 
+function codeKey(codeHash: string): AllowedCacheKey {
+  return `${CacheKey.ClientConnection}-code-${codeHash}`;
+}
+
 function requestGone(): ApiError {
   return new ApiError(
     410,
@@ -642,6 +838,18 @@ async function takeConnectionState<T>(
 ): Promise<T | undefined> {
   try {
     return await cacheManager.getAndDelete<T>(key, { throwOnError: true });
+  } catch (error) {
+    throw unavailable(error);
+  }
+}
+
+async function writeConnectionState<T>(
+  key: AllowedCacheKey,
+  value: T,
+  ttl: number,
+): Promise<void> {
+  try {
+    await cacheManager.set(key, value, ttl);
   } catch (error) {
     throw unavailable(error);
   }
@@ -746,11 +954,6 @@ async function pollBatch(
     if (error instanceof ApiError) throw error;
   }
   return { status: "approved", clients: bound };
-}
-
-/** The short code the user compares between the terminal and the browser. */
-function userCode(id: string): string {
-  return `${id.slice(0, 4)}-${id.slice(4, 8)}`.toUpperCase();
 }
 
 const NOTHING_TO_SET_UP =

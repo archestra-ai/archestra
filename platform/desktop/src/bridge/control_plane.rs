@@ -18,7 +18,7 @@ use crate::bridge::config::ControlPlaneConfig;
 /// item has this channel.
 pub(crate) const BRIDGE_CHANNEL: &str = "archestra-bridge";
 
-/// The device key is this prefix + the `deviceCode` of the sign-in.
+/// Every device key starts with this prefix.
 pub const DEVICE_KEY_PREFIX: &str = "archestra_dev_";
 
 const CLIENT_NAME: &str = "archestra-mcp-bridge";
@@ -469,49 +469,40 @@ async fn decode_json<T: serde::de::DeserializeOwned>(
     Ok(serde_json::from_slice(&body)?)
 }
 
-/// The answer of `POST /api/desktop-devices/sign-in`.
+/// The answer of `POST /api/desktop-devices/sign-in`: a request that waits
+/// for the person in the browser, or, with a setup code that Archestra
+/// knows, the device it linked at once.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SignInStart {
-    pub device_code: String,
-    pub user_code: String,
-    pub verification_path: String,
-    /// Seconds between two polls for the result.
-    pub interval: f64,
-    /// The setup code was known: the setup dialog in Archestra shows the
-    /// request, so no approval page is opened.
+    /// The program's half of the request's secret, for the exchange.
     #[serde(default)]
-    pub approve_in_archestra: bool,
+    pub exchange_key: Option<String>,
+    #[serde(default)]
+    pub verification_path: Option<String>,
+    /// When Archestra drops the request.
+    #[serde(default)]
+    pub expires_at: Option<String>,
+    /// The setup code was the approval.
+    #[serde(default)]
+    pub approved: Option<GrantDevice>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum SignInStatus {
-    Pending,
-    Approved,
-    Denied,
-    Expired,
-}
-
-/// The answer of `POST /api/desktop-devices/sign-in/poll`.
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct SignInPoll {
-    pub status: SignInStatus,
-    pub tunnel_id: Option<String>,
-}
-
+/// Starts a sign-in. `loopback`: where the browser comes back to.
+/// `setup_code`: from the command of a setup dialog in Archestra.
 pub(crate) async fn start_sign_in(
     http: &reqwest::Client,
     base_url: &str,
     device_name: &str,
     platform: &str,
     setup_code: Option<&str>,
+    loopback: &crate::loopback::Loopback,
 ) -> Result<SignInStart, ControlPlaneError> {
     let mut body = json!({ "deviceName": device_name, "platform": platform });
     if let Some(setup_code) = setup_code {
         body["setupCode"] = json!(setup_code);
     }
+    loopback.add_start_fields(&mut body);
     post_json(
         http,
         format!("{base_url}/api/desktop-devices/sign-in"),
@@ -520,7 +511,26 @@ pub(crate) async fn start_sign_in(
     .await
 }
 
-/// The device that the CLI grant registered, with no approval.
+/// Exchanges the code that the browser brought back for the device's key.
+/// A code works one time.
+pub(crate) async fn exchange_sign_in(
+    http: &reqwest::Client,
+    base_url: &str,
+    code: &str,
+    verifier: &str,
+    exchange_key: &str,
+) -> Result<GrantDevice, ControlPlaneError> {
+    let body = json!({ "code": code, "codeVerifier": verifier, "exchangeKey": exchange_key });
+    post_json(
+        http,
+        format!("{base_url}/api/desktop-devices/sign-in/token"),
+        &body,
+    )
+    .await
+}
+
+/// A device that Archestra registered: by the CLI grant, by a setup code, or
+/// by the exchange of an approval.
 #[derive(Debug, Clone, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct GrantDevice {
@@ -539,20 +549,6 @@ pub(crate) async fn register_with_grant(
 ) -> Result<GrantDevice, ControlPlaneError> {
     let body = json!({ "token": token, "deviceName": device_name, "platform": platform });
     post_json(http, format!("{base_url}/api/desktop-devices/grant"), &body).await
-}
-
-pub(crate) async fn poll_sign_in(
-    http: &reqwest::Client,
-    base_url: &str,
-    device_code: &str,
-) -> Result<SignInPoll, ControlPlaneError> {
-    let body = json!({ "deviceCode": device_code });
-    post_json(
-        http,
-        format!("{base_url}/api/desktop-devices/sign-in/poll"),
-        &body,
-    )
-    .await
 }
 
 async fn post_json<T: serde::de::DeserializeOwned>(
@@ -839,28 +835,24 @@ mod tests {
     fn sign_in_answers_decode() {
         let start: SignInStart = serde_json::from_value(json!({
             "id": "s1",
-            "deviceCode": "code",
-            "userCode": "ABCD-1234",
-            "verificationPath": "/devices/approve?id=s1",
-            "expiresAt": "2026-11-10T12:10:00Z",
-            "interval": 2,
+            "exchangeKey": "half",
+            "verificationPath": "/devices/approve?request=s1",
+            "expiresAt": "2026-11-10T12:10:00.000Z",
         }))
         .expect("decodes");
-        assert_eq!(start.device_code, "code");
-        assert_eq!(start.verification_path, "/devices/approve?id=s1");
-        // An older Archestra sends no such field: the approval page, as before.
-        assert!(!start.approve_in_archestra);
-        assert!((start.interval - 2.0).abs() < f64::EPSILON);
+        assert_eq!(start.exchange_key.as_deref(), Some("half"));
+        assert_eq!(
+            start.verification_path.as_deref(),
+            Some("/devices/approve?request=s1")
+        );
+        assert!(start.approved.is_none());
 
-        let poll: SignInPoll =
-            serde_json::from_value(json!({"status": "approved", "tunnelId": "tunnel_ab"}))
-                .expect("decodes");
-        assert_eq!(poll.status, SignInStatus::Approved);
-        assert_eq!(poll.tunnel_id.as_deref(), Some("tunnel_ab"));
-
-        let poll: SignInPoll =
-            serde_json::from_value(json!({"status": "pending"})).expect("decodes");
-        assert_eq!(poll.status, SignInStatus::Pending);
-        assert_eq!(poll.tunnel_id, None);
+        let start: SignInStart = serde_json::from_value(json!({
+            "approved": {"deviceKey": "archestra_dev_k", "tunnelId": "tunnel_ab"},
+        }))
+        .expect("decodes");
+        let device = start.approved.expect("approved");
+        assert_eq!(device.device_key, "archestra_dev_k");
+        assert_eq!(device.tunnel_id, "tunnel_ab");
     }
 }

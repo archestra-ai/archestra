@@ -20,9 +20,11 @@ import {
   type ConnectPlanBuilder,
 } from "@/services/agent-connection-setup/plans";
 import { issueArchestraCliGrantForSetups } from "@/services/archestra-cli-grant";
+import { cliSetupCodeService } from "@/services/cli-setup-code";
 import { connectTicket } from "@/services/connect-tickets";
 import { marketplaceMaterializer } from "@/skills/marketplace";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
+import { type LoopbackProgram, loopbackProgram } from "@/test/loopback-program";
 import {
   type ConnectionSetupClientId,
   readConnectionSetupResult,
@@ -68,7 +70,10 @@ describe("archestra connect: one approval for several apps", () => {
     await app.close();
   });
 
-  function startBatch(payload: Record<string, unknown> = {}) {
+  function startBatch(
+    payload: Record<string, unknown> = {},
+    program: LoopbackProgram = loopbackProgram(),
+  ) {
     return app.inject({
       method: "POST",
       url: "/api/client-connections",
@@ -79,18 +84,80 @@ describe("archestra connect: one approval for several apps", () => {
         ],
         platform: "linux",
         deviceName: "work-laptop",
+        ...program.startFields,
         ...payload,
       },
     });
   }
+  /**
+   * A started request, as the program holds it: `deviceCode` and `answer`
+   * are what it learns once the browser brings it the decision.
+   */
+  interface Started {
+    id: string;
+    exchangeKey: string;
+    verificationPath: string;
+    program: LoopbackProgram;
+    deviceCode: string;
+    answer: {
+      status: "pending" | "approved" | "denied";
+      clients?: Array<{ clientId: string; expiresAt: string }>;
+    };
+  }
+  const startedById = new Map<string, Started>();
   async function started(payload: Record<string, unknown> = {}) {
-    const response = await startBatch(payload);
+    const program = loopbackProgram();
+    const response = await startBatch(payload, program);
     expect(response.statusCode, response.body).toBe(200);
-    return response.json<{
-      id: string;
+    const pending: Started = {
+      ...response.json<{
+        id: string;
+        exchangeKey: string;
+        verificationPath: string;
+      }>(),
+      program,
+      deviceCode: "",
+      answer: { status: "pending" },
+    };
+    startedById.set(pending.id, pending);
+    return pending;
+  }
+  /**
+   * A decision in the browser. When it is answered, the browser takes the
+   * answer to the program, which exchanges an approval's code.
+   */
+  async function decide(
+    id: string,
+    payload: Record<string, unknown>,
+    headers: Record<string, string> = {},
+  ) {
+    const response = await app.inject({
+      method: "POST",
+      url: `/api/client-connections/${id}/decision`,
+      headers,
+      payload,
+    });
+    const pending = startedById.get(id);
+    if (response.statusCode !== 200 || !pending) return response;
+    const redirectTo = response.json<{ redirectTo: string }>().redirectTo;
+    if (pending.program.callback(redirectTo).error === "access_denied") {
+      pending.answer = { status: "denied" };
+      return response;
+    }
+    const exchanged = await app.inject({
+      method: "POST",
+      url: "/api/client-connections/token",
+      payload: pending.program.tokenBody(redirectTo, pending.exchangeKey),
+    });
+    expect(exchanged.statusCode, exchanged.body).toBe(200);
+    const answer = exchanged.json<{
+      status: "approved";
       deviceCode: string;
-      verificationPath: string;
+      clients?: Array<{ clientId: string; expiresAt: string }>;
     }>();
+    pending.deviceCode = answer.deviceCode;
+    pending.answer = { status: answer.status, clients: answer.clients };
+    return response;
   }
   async function setup(
     overrides: {
@@ -116,23 +183,7 @@ describe("archestra connect: one approval for several apps", () => {
     id: string,
     setups: Array<{ clientId: ConnectionSetupClientId; setupId: string }>,
   ) {
-    return app.inject({
-      method: "POST",
-      url: `/api/client-connections/${id}/decision`,
-      payload: { decision: "approve", setups },
-    });
-  }
-  async function poll(deviceCode: string) {
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/client-connections/poll",
-      payload: { deviceCode },
-    });
-    expect(response.statusCode).toBe(200);
-    return response.json<{
-      status: string;
-      clients?: Array<{ clientId: string; expiresAt: string }>;
-    }>();
+    return decide(id, { decision: "approve", setups });
   }
   function plan(ticket: string, token = connectToken) {
     return app.inject({
@@ -313,7 +364,11 @@ describe("archestra connect: one approval for several apps", () => {
       const single = await app.inject({
         method: "POST",
         url: "/api/client-connections",
-        payload: { clientId: "codex", platform: "linux" },
+        payload: {
+          clientId: "codex",
+          platform: "linux",
+          ...loopbackProgram().startFields,
+        },
       });
       expect((await review(single.json().id)).json()).toMatchObject({
         kind: "single",
@@ -329,12 +384,12 @@ describe("archestra connect: one approval for several apps", () => {
     });
   });
 
-  describe("decision and poll", () => {
+  describe("decision and exchange", () => {
     test("binds every app's setup at once, audited without secrets", async () => {
       const pending = await started();
       const claude = await setup();
       const codex = await setup({ clientId: "codex" });
-      expect((await poll(pending.deviceCode)).status).toBe("pending");
+      expect(pending.answer.status).toBe("pending");
       const response = await approve(pending.id, [
         { clientId: "claude-code", setupId: claude.setup.id },
         { clientId: "codex", setupId: codex.setup.id },
@@ -344,7 +399,7 @@ describe("archestra connect: one approval for several apps", () => {
         status: "approved",
         clientIds: ["claude-code", "codex"],
       });
-      const answer = await poll(pending.deviceCode);
+      const answer = pending.answer;
       expect(answer.status).toBe("approved");
       expect(answer.clients?.map((client) => client.clientId)).toEqual([
         "claude-code",
@@ -390,28 +445,21 @@ describe("archestra connect: one approval for several apps", () => {
       });
     });
 
-    test("one approval and one code bind every app the deployment could set up, and each app redeems its own plan", async () => {
+    test("one approval binds every app the deployment could set up, and each app redeems its own plan", async () => {
       // Every app with a plan builder, as a later deployment may have them.
       const before = { ...CONNECT_PLAN_BUILDERS };
       for (const clientId of INSTALLER_CLIENT_IDS) {
         CONNECT_PLAN_BUILDERS[clientId] = testBuilder;
       }
       try {
-        const response = await startBatch({
+        const pending = await started({
           clients: INSTALLER_CLIENT_IDS.map((clientId) => ({
             clientId,
             mode: "new",
           })),
         });
-        expect(response.statusCode, response.body).toBe(200);
-        const pending = response.json<{
-          id: string;
-          deviceCode: string;
-          userCode: string;
-        }>();
-        expect(pending.userCode).toMatch(/^[0-9A-F]{4}-[0-9A-F]{4}$/);
         const reviewed = (await review(pending.id)).json();
-        expect(reviewed.userCode).toBe(pending.userCode);
+        expect(reviewed).not.toHaveProperty("userCode");
         expect(
           reviewed.clients.map(
             (client: { clientId: string }) => client.clientId,
@@ -428,7 +476,7 @@ describe("archestra connect: one approval for several apps", () => {
         const approved = await approve(pending.id, setups);
         expect(approved.statusCode, approved.body).toBe(200);
         expect(approved.json().clientIds).toEqual([...INSTALLER_CLIENT_IDS]);
-        const answer = await poll(pending.deviceCode);
+        const answer = pending.answer;
         expect(answer.clients?.map((client) => client.clientId)).toEqual([
           ...INSTALLER_CLIENT_IDS,
         ]);
@@ -486,7 +534,7 @@ describe("archestra connect: one approval for several apps", () => {
         await ConnectionSetupModel.findByToken(claude.rawToken),
       ).not.toBeNull();
       // Nothing is published: the terminal keeps waiting.
-      expect((await poll(pending.deviceCode)).status).toBe("pending");
+      expect(pending.answer.status).toBe("pending");
 
       const used = await setup({ clientId: "codex" });
       await ConnectionSetupModel.claimByToken({ rawToken: used.rawToken });
@@ -505,7 +553,7 @@ describe("archestra connect: one approval for several apps", () => {
         { clientId: "codex", setupId: codex.setup.id },
       ]);
       expect(approved.statusCode, approved.body).toBe(200);
-      expect((await poll(pending.deviceCode)).clients).toHaveLength(2);
+      expect(pending.answer.clients).toHaveLength(2);
     });
 
     test("binds a subset of the apps, and only apps the request named, each once", async () => {
@@ -527,10 +575,9 @@ describe("archestra connect: one approval for several apps", () => {
           ])
         ).statusCode,
       ).toBe(400);
-      const single = await app.inject({
-        method: "POST",
-        url: `/api/client-connections/${pending.id}/decision`,
-        payload: { decision: "approve", setupId: claude.setup.id },
+      const single = await decide(pending.id, {
+        decision: "approve",
+        setupId: claude.setup.id,
       });
       expect(single.statusCode).toBe(400);
 
@@ -539,25 +586,25 @@ describe("archestra connect: one approval for several apps", () => {
       ]);
       expect(approved.statusCode, approved.body).toBe(200);
       expect(approved.json().clientIds).toEqual(["claude-code"]);
-      const answer = await poll(pending.deviceCode);
+      const answer = pending.answer;
       expect(answer.clients?.map((client) => client.clientId)).toEqual([
         "claude-code",
       ]);
     });
 
-    test("the bound apps survive a lost poll publication", async () => {
+    test("the bound apps survive a lost publication of the approval", async () => {
       const pending = await started();
       const claude = await setup();
-      const key =
-        `${CacheKey.ClientConnection}-poll-${createHash("sha256").update(pending.deviceCode).digest("hex")}` as const;
+      const pollPrefix = `${CacheKey.ClientConnection}-poll-`;
       const originalSet = cacheManager.set.bind(cacheManager);
       const publication = vi
         .spyOn(cacheManager, "set")
         .mockImplementation(async (cacheKey, value, ttl) => {
-          if (cacheKey === key && (value as { status?: string }).status) {
-            if ((value as { status: string }).status === "approved") {
-              throw new Error("cache write failed");
-            }
+          if (
+            cacheKey.startsWith(pollPrefix) &&
+            (value as { status?: string }).status === "approved"
+          ) {
+            throw new Error("cache write failed");
           }
           return originalSet(cacheKey, value, ttl);
         });
@@ -570,16 +617,16 @@ describe("archestra connect: one approval for several apps", () => {
         publication.mockRestore();
       }
       expect(response.statusCode, response.body).toBe(200);
-      expect((await cacheManager.get<{ status: string }>(key))?.status).toBe(
-        "pending",
-      );
-      const answer = await poll(pending.deviceCode);
-      expect(answer).toMatchObject({
+      // The exchange, while the publication failed, found the bound apps
+      // through their setups.
+      expect(pending.answer).toMatchObject({
         status: "approved",
         clients: [{ clientId: "claude-code" }],
       });
+      const key =
+        `${CacheKey.ClientConnection}-poll-${createHash("sha256").update(pending.deviceCode).digest("hex")}` as const;
       expect((await cacheManager.get<{ status: string }>(key))?.status).toBe(
-        "approved",
+        "pending",
       );
     });
 
@@ -587,7 +634,11 @@ describe("archestra connect: one approval for several apps", () => {
       const single = await app.inject({
         method: "POST",
         url: "/api/client-connections",
-        payload: { clientId: "claude-code", platform: "linux" },
+        payload: {
+          clientId: "claude-code",
+          platform: "linux",
+          ...loopbackProgram().startFields,
+        },
       });
       const claude = await setup();
       expect(
@@ -598,10 +649,9 @@ describe("archestra connect: one approval for several apps", () => {
         ).statusCode,
       ).toBe(400);
       // The request is still there for its own shape.
-      const approved = await app.inject({
-        method: "POST",
-        url: `/api/client-connections/${single.json().id}/decision`,
-        payload: { decision: "approve", setupId: claude.setup.id },
+      const approved = await decide(single.json().id, {
+        decision: "approve",
+        setupId: claude.setup.id,
       });
       expect(approved.statusCode).toBe(200);
     });
@@ -609,12 +659,11 @@ describe("archestra connect: one approval for several apps", () => {
 
   describe("sign-in", () => {
     function approveSignIn(id: string) {
-      return app.inject({
-        method: "POST",
-        url: `/api/client-connections/${id}/decision`,
-        headers: { origin: "http://localhost:3000" },
-        payload: { decision: "approve", signIn: true },
-      });
+      return decide(
+        id,
+        { decision: "approve", signIn: true },
+        { origin: "http://localhost:3000" },
+      );
     }
 
     test("approves the sign-in alone and builds each app's setup from the Connect page defaults", async ({
@@ -634,7 +683,7 @@ describe("archestra connect: one approval for several apps", () => {
         status: "approved",
         clientIds: ["claude-code", "codex"],
       });
-      const polled = await poll(pending.deviceCode);
+      const polled = pending.answer;
       expect(polled.status).toBe("approved");
       expect(polled.clients?.map((client) => client.clientId)).toEqual([
         "claude-code",
@@ -734,13 +783,9 @@ describe("archestra connect: one approval for several apps", () => {
       expect((await review(apps.id)).json()).toMatchObject({ signIn: false });
 
       const denied = await started({ signIn: true });
-      const answer = await app.inject({
-        method: "POST",
-        url: `/api/client-connections/${denied.id}/decision`,
-        payload: { decision: "deny" },
-      });
+      const answer = await decide(denied.id, { decision: "deny" });
       expect(answer.json()).toMatchObject({ status: "denied" });
-      expect((await poll(denied.deviceCode)).status).toBe("denied");
+      expect(denied.answer.status).toBe("denied");
     });
 
     test("with nothing offered, the sign-in is refused and stays open", async () => {
@@ -757,7 +802,87 @@ describe("archestra connect: one approval for several apps", () => {
       expect(refused.statusCode).toBe(400);
       expect(refused.json().error.message).toMatch(/nothing to set up/);
       expect((await review(pending.id)).statusCode).toBe(200);
-      expect((await poll(pending.deviceCode)).status).toBe("pending");
+      expect(pending.answer.status).toBe("pending");
+    });
+  });
+
+  describe("sign-in with the setup code of a login command", () => {
+    test("is approved at its start, for the person of the code, with no browser", async () => {
+      const { setupCode } = await cliSetupCodeService.create({
+        userId: user.id,
+        organizationId,
+      });
+      const response = await startBatch({ signIn: true, setupCode });
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.headers["cache-control"]).toBe("no-store");
+      const answer = response.json<{
+        status: string;
+        deviceCode: string;
+        clients: Array<{ clientId: string }>;
+      }>();
+      expect(answer).toMatchObject({
+        status: "approved",
+        clients: [{ clientId: "claude-code" }, { clientId: "codex" }],
+      });
+      expect(answer).not.toHaveProperty("verificationPath");
+      expect(answer).not.toHaveProperty("exchangeKey");
+
+      await redeemGrant(answer.deviceCode);
+      const redeemedPlan = await plan(
+        connectTicket({ deviceCode: answer.deviceCode, clientId: "codex" }),
+      );
+      expect(redeemedPlan.statusCode, redeemedPlan.body).toBe(200);
+      const row = await ConnectionSetupModel.findById(
+        redeemedPlan.json<{ plan: { setupId: string } }>().plan.setupId,
+      );
+      expect(row).toMatchObject({
+        userId: user.id,
+        organizationId,
+        clientId: "codex",
+        deviceName: "work-laptop",
+      });
+      expect(
+        await cliSetupCodeService.linkedDevice({ setupCode, userId: user.id }),
+      ).toEqual({ deviceName: "work-laptop", platform: "linux" });
+    });
+
+    test("works once, for whichever start comes first", async () => {
+      const { setupCode } = await cliSetupCodeService.create({
+        userId: user.id,
+        organizationId,
+      });
+      expect((await startBatch({ signIn: true, setupCode })).statusCode).toBe(
+        200,
+      );
+      const again = await startBatch({ signIn: true, setupCode });
+      expect(again.statusCode).toBe(410);
+      expect(again.json().error.message).toBe(
+        "This login command expired. Copy a new one from Archestra.",
+      );
+      // Nor does the MCP bridge get a second use of it.
+      await expect(
+        cliSetupCodeService.use({
+          setupCode,
+          device: { deviceName: "other", platform: "linux" },
+          expired: "expired",
+        }),
+      ).rejects.toMatchObject({ statusCode: 410 });
+    });
+
+    test("is only for a sign-in, and an unknown code is refused", async () => {
+      const { setupCode } = await cliSetupCodeService.create({
+        userId: user.id,
+        organizationId,
+      });
+      expect((await startBatch({ setupCode })).statusCode).toBe(400);
+      expect(
+        (await startBatch({ signIn: true, setupCode: "A".repeat(22) }))
+          .statusCode,
+      ).toBe(410);
+      // The refused app request did not use the code up.
+      expect((await startBatch({ signIn: true, setupCode })).statusCode).toBe(
+        200,
+      );
     });
   });
 
@@ -768,12 +893,11 @@ describe("archestra connect: one approval for several apps", () => {
         signIn: true,
         clients: [{ clientId: "claude-code", mode: "new" }],
       });
-      const approved = await app.inject({
-        method: "POST",
-        url: `/api/client-connections/${pending.id}/decision`,
-        headers: { origin: "http://localhost:3000" },
-        payload: { decision: "approve", signIn: true },
-      });
+      const approved = await decide(
+        pending.id,
+        { decision: "approve", signIn: true },
+        { origin: "http://localhost:3000" },
+      );
       expect(approved.statusCode, approved.body).toBe(200);
       await redeemGrant(pending.deviceCode);
     }
@@ -999,14 +1123,24 @@ describe("archestra connect: one approval for several apps", () => {
       );
     });
 
-    test("does not redeem a grant before approval", async () => {
+    test("the start's exchange key alone redeems no grant, before or after approval", async () => {
       const pending = await started();
-      const response = await app.inject({
-        method: "POST",
-        url: "/api/client-connections/grant",
-        payload: { deviceCode: pending.deviceCode },
-      });
-      expect(response.statusCode).toBe(409);
+      const grant = () =>
+        app.inject({
+          method: "POST",
+          url: "/api/client-connections/grant",
+          payload: { deviceCode: pending.exchangeKey },
+        });
+      expect((await grant()).statusCode).toBe(410);
+      const claude = await setup();
+      const codex = await setup({ clientId: "codex" });
+      const approved = await approve(pending.id, [
+        { clientId: "claude-code", setupId: claude.setup.id },
+        { clientId: "codex", setupId: codex.setup.id },
+      ]);
+      expect(approved.statusCode, approved.body).toBe(200);
+      expect((await grant()).statusCode).toBe(410);
+      await redeemGrant(pending.deviceCode);
     });
   });
 

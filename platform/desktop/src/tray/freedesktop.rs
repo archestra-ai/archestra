@@ -896,7 +896,7 @@ mod tests {
                         label: "Approval in the browser".to_owned(),
                         state: "Working".to_owned(),
                         sign: Sign::Working,
-                        note: Some("Check that the page shows the code ABCD-1234.".to_owned()),
+                        note: Some("Open https://acme.example.com/a in the browser.".to_owned()),
                         part: None,
                     }],
                     part_run: None,
@@ -1029,8 +1029,8 @@ mod tests {
 
     /// A connect that waits for the approval turns the line of its host into
     /// the submenu of Approve and Cancel. The host keeps its id, and the
-    /// code that comes later, a line of its own here, moves no other line
-    /// to a new id.
+    /// approval line that comes once the run says its page moves no other
+    /// line to a new id.
     #[test]
     fn a_waiting_connect_keeps_the_ids_of_its_host_and_its_cancel() {
         let host = ContextLine {
@@ -1044,10 +1044,8 @@ mod tests {
         idle.apps[0].status = AppStatus::Connected;
         idle.apps[0].run = Vec::new();
         idle.account = model::Account::SignedOut;
-        let waiting = |code: Option<&str>| State {
-            account: model::Account::LoggingIn {
-                code: code.map(str::to_owned),
-            },
+        let waiting = |waiting: bool| State {
+            account: model::Account::LoggingIn { waiting },
             host_run: Some((
                 "http://127.0.0.1:3611".to_owned(),
                 model::HostRun::Connecting,
@@ -1071,37 +1069,30 @@ mod tests {
         };
 
         let before = tree(&idle);
-        let no_code = tree(&waiting(None));
-        let with_code = tree(&waiting(Some("ABCD-1234")));
+        let no_page = tree(&waiting(false));
+        let with_page = tree(&waiting(true));
         let after = tree(&idle);
         let host_id = |tree: &Node| tree.children[0].id;
-        assert_eq!(host_id(&no_code), host_id(&before));
-        assert_eq!(host_id(&with_code), host_id(&before));
+        assert_eq!(host_id(&no_page), host_id(&before));
+        assert_eq!(host_id(&with_page), host_id(&before));
         assert_eq!(host_id(&after), host_id(&before));
-        assert!(with_code.children[0].submenu);
-        let behind: Vec<&str> = with_code.children[0]
+        assert!(with_page.children[0].submenu);
+        let behind: Vec<&str> = with_page.children[0]
             .children
             .iter()
             .map(|node| node.label.as_str())
             .collect();
+        assert_eq!(behind, ["Approve connection in the browser", "Cancel"]);
+        // Cancel and Quit keep their ids when the approval line comes.
+        assert_eq!(find(&no_page, &cancel), find(&with_page, &cancel));
+        assert!(find(&no_page, &cancel).is_some());
         assert_eq!(
-            behind,
-            [
-                "Approve connection in the browser",
-                "Your connection code ABCD-1234",
-                "Cancel"
-            ]
-        );
-        // Cancel and Quit keep their ids when the code comes.
-        assert_eq!(find(&no_code, &cancel), find(&with_code, &cancel));
-        assert!(find(&no_code, &cancel).is_some());
-        assert_eq!(
-            find(&no_code, &Action::Quit),
-            find(&with_code, &Action::Quit)
+            find(&no_page, &Action::Quit),
+            find(&with_page, &Action::Quit)
         );
         assert_eq!(
             find(&before, &Action::Quit),
-            find(&with_code, &Action::Quit)
+            find(&with_page, &Action::Quit)
         );
     }
 

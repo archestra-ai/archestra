@@ -1,12 +1,10 @@
 "use client";
 
 import { CheckCircle2, TriangleAlert } from "lucide-react";
-import { useId, useState } from "react";
 import Link from "@/components/link";
 import { McpCatalogIcon } from "@/components/mcp-catalog-icon";
 import { PageLayout } from "@/components/page-layout";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useSession } from "@/lib/auth/auth.query";
@@ -22,13 +20,18 @@ import {
 } from "@/lib/mcp/desktop-mcp";
 import { useMcpRegistryIssueIndex } from "@/lib/mcp/mcp-registry.query";
 import { useSearchParams } from "@/lib/navigation";
+import { followLoopbackRedirect } from "@/lib/utils/loopback-redirect";
 
 export default function DeviceApprovalPage() {
   const requestId = useSearchParams().get("request") ?? "";
   const request = useDesktopDeviceSignIn(requestId);
   const decision = useDecideDesktopDeviceSignIn(requestId);
-  const [confirmed, setConfirmed] = useState(false);
-  const checkboxId = useId();
+  const decide = (choice: "approve" | "deny") =>
+    decision.mutate(
+      { decision: choice },
+      // The program that asked finishes the sign-in, or stops waiting.
+      { onSuccess: (result) => followLoopbackRedirect(result?.redirectTo) },
+    );
 
   return (
     <PageLayout
@@ -67,38 +70,20 @@ export default function DeviceApprovalPage() {
           </div>
         ) : (
           <>
-            <div className="space-y-3 p-5">
-              <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-1 rounded-lg border bg-muted/40 px-3 py-2">
-                <div className="min-w-0">
-                  <p className="text-xs text-muted-foreground">Terminal code</p>
-                  <p className="break-all font-mono text-xl font-semibold tracking-wider">
-                    {request.data.userCode}
-                  </p>
-                </div>
-                <p className="break-words pb-1 text-xs text-muted-foreground">
-                  <span>from </span>
-                  <span className="font-medium text-foreground">
-                    {request.data.deviceName}
-                  </span>
-                </p>
-              </div>
-              <label
-                htmlFor={checkboxId}
-                className="flex items-center gap-2.5 text-sm"
-              >
-                <Checkbox
-                  id={checkboxId}
-                  checked={confirmed}
-                  onCheckedChange={(checked) => setConfirmed(checked === true)}
-                />
-                <span>This code matches the code in my terminal.</span>
-              </label>
+            <div className="space-y-1 p-5 text-sm">
+              <p>
+                <span className="font-medium">{request.data.deviceName}</span>
+                <span> asks to be linked to your account.</span>
+              </p>
+              <p className="text-muted-foreground">
+                Approve only if you just started the MCP bridge on that device.
+              </p>
             </div>
             <div className="flex flex-wrap gap-2 border-t bg-muted/20 px-5 py-3">
               <Button
                 size="sm"
-                disabled={!confirmed || decision.isPending}
-                onClick={() => decision.mutate({ decision: "approve" })}
+                disabled={decision.isPending}
+                onClick={() => decide("approve")}
               >
                 Link this device
               </Button>
@@ -106,7 +91,7 @@ export default function DeviceApprovalPage() {
                 size="sm"
                 variant="outline"
                 disabled={decision.isPending}
-                onClick={() => decision.mutate({ decision: "deny" })}
+                onClick={() => decide("deny")}
               >
                 Deny
               </Button>

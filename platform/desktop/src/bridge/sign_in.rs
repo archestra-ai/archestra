@@ -1,30 +1,31 @@
-//! Sign-in of a device: start, open the approval page, wait for the decision
-//! of the user, and make the device key.
-
-use std::time::Duration;
+//! Sign-in of a device: start, open the approval page, wait for the browser
+//! to come back to this computer ([`crate::loopback`]), and exchange its
+//! code for the device key. A setup code of the setup dialog in Archestra
+//! is the approval itself: no browser.
 
 use tracing::warn;
 
 use crate::bridge::config::{ControlPlaneConfig, is_valid_tunnel_id};
-use crate::bridge::control_plane::{
-    self, ControlPlaneError, DEVICE_KEY_PREFIX, SignInPoll, SignInStatus,
-};
+use crate::bridge::control_plane::{self, ControlPlaneError, DEVICE_KEY_PREFIX, GrantDevice};
 use crate::bridge::open_url::open_url;
-
-/// The time between two polls is what Archestra asks for, inside these bounds.
-const MIN_POLL_INTERVAL: Duration = Duration::from_millis(250);
-const MAX_POLL_INTERVAL: Duration = Duration::from_secs(10);
+use crate::loopback::{Answer, Loopback, deadline_of};
 
 #[derive(Debug, thiserror::Error)]
 pub enum SignInError {
     #[error(transparent)]
     ControlPlane(#[from] ControlPlaneError),
+    #[error("archestra could not listen for the browser on this computer: {0}")]
+    Listen(#[from] std::io::Error),
     #[error("the sign-in was denied in the browser")]
     Denied,
     #[error("the sign-in was not approved in time; start the tunnel client again")]
     Expired,
+    #[error("this setup command expired or was already used; copy a new one from Archestra")]
+    SetupCodeExpired,
     #[error("Archestra approved the sign-in but sent no valid tunnel id")]
     NoTunnelId,
+    #[error("Archestra sent a sign-in answer that this program cannot read")]
+    Unreadable,
 }
 
 /// How the sign-in asks for the approval.
@@ -36,14 +37,11 @@ pub(crate) struct SignInOptions<'a> {
     pub setup_code: Option<&'a str>,
 }
 
-/// After this long with no answer in the setup dialog, the approval page is
-/// offered as well: the dialog may be closed.
-const APPROVAL_PAGE_FALLBACK_AFTER: Duration = Duration::from_secs(60);
-
 /// Runs the sign-in at `base_url`. With a setup code that Archestra knows,
-/// the user approves in the setup dialog the command came from, and no
-/// browser page opens. Else it prints the approval URL and opens it in the
-/// browser when `open_browser` is set. It returns when the user approves.
+/// the command is the approval, and no browser page opens. Else it prints
+/// the approval URL, opens it in the browser when `open_browser` is set,
+/// and waits for the browser to come back. It returns when the user
+/// approves.
 pub(crate) async fn sign_in(
     http: &reqwest::Client,
     base_url: &str,
@@ -54,52 +52,66 @@ pub(crate) async fn sign_in(
     {
         return Ok(config);
     }
+    let loopback = Loopback::bind().await?;
     let start = control_plane::start_sign_in(
         http,
         base_url,
         &device_name(),
         std::env::consts::OS,
         options.setup_code,
+        &loopback,
     )
-    .await?;
-    let approval_url = format!("{base_url}{}", start.verification_path);
+    .await
+    .map_err(|error| match error {
+        ControlPlaneError::Status(400 | 404 | 410) if options.setup_code.is_some() => {
+            SignInError::SetupCodeExpired
+        }
+        error => error.into(),
+    })?;
+    if let Some(device) = start.approved {
+        return config_of(base_url, device);
+    }
+    let (Some(exchange_key), Some(verification_path)) = (
+        start.exchange_key.as_deref(),
+        start.verification_path.as_deref(),
+    ) else {
+        return Err(SignInError::Unreadable);
+    };
+    let approval_url = format!("{base_url}{verification_path}");
 
-    println!(
-        "{}",
-        approval_text(&start.user_code, &approval_url, start.approve_in_archestra)
-    );
-    if !start.approve_in_archestra && options.open_browser && !open_url(&approval_url) {
+    println!("{}", approval_text(&approval_url));
+    if options.open_browser && !open_url(&approval_url) {
         warn!("could not open the browser; open the URL by hand");
     }
 
-    let interval = poll_interval(start.interval);
-    let started = tokio::time::Instant::now();
-    let mut offered_the_page = !start.approve_in_archestra;
-    loop {
-        tokio::time::sleep(interval).await;
-        let SignInPoll { status, tunnel_id } =
-            control_plane::poll_sign_in(http, base_url, &start.device_code).await?;
-        match status {
-            SignInStatus::Pending => {
-                if !offered_the_page && started.elapsed() >= APPROVAL_PAGE_FALLBACK_AFTER {
-                    offered_the_page = true;
-                    println!("{}", fallback_text(&approval_url));
-                }
-            }
-            SignInStatus::Denied => return Err(SignInError::Denied),
-            SignInStatus::Expired => return Err(SignInError::Expired),
-            SignInStatus::Approved => {
-                let tunnel_id = tunnel_id
-                    .filter(|tunnel_id| is_valid_tunnel_id(tunnel_id))
-                    .ok_or(SignInError::NoTunnelId)?;
-                return Ok(ControlPlaneConfig {
-                    base_url: base_url.to_owned(),
-                    tunnel_id,
-                    api_key: format!("{DEVICE_KEY_PREFIX}{}", start.device_code),
-                });
-            }
+    let deadline = deadline_of(start.expires_at.as_deref());
+    match loopback.wait(deadline, &|| false).await? {
+        Answer::Code(code) => {
+            let device = control_plane::exchange_sign_in(
+                http,
+                base_url,
+                &code,
+                loopback.verifier(),
+                exchange_key,
+            )
+            .await?;
+            config_of(base_url, device)
         }
+        Answer::Denied => Err(SignInError::Denied),
+        Answer::Expired | Answer::Cancelled => Err(SignInError::Expired),
     }
+}
+
+/// The config of a device that Archestra registered.
+fn config_of(base_url: &str, device: GrantDevice) -> Result<ControlPlaneConfig, SignInError> {
+    if !is_valid_tunnel_id(&device.tunnel_id) || !device.device_key.starts_with(DEVICE_KEY_PREFIX) {
+        return Err(SignInError::NoTunnelId);
+    }
+    Ok(ControlPlaneConfig {
+        base_url: base_url.to_owned(),
+        tunnel_id: device.tunnel_id,
+        api_key: device.device_key,
+    })
 }
 
 /// The device signed in with the sign-in of `archestra login`, when this
@@ -142,32 +154,12 @@ pub(crate) async fn with_grant(
 }
 
 /// What the terminal says while the sign-in waits for the user.
-fn approval_text(user_code: &str, approval_url: &str, approve_in_archestra: bool) -> String {
-    if approve_in_archestra {
-        format!(
-            "\nGo back to Archestra to approve this device, in the window where you copied this command.\n\
-             Make sure the code there is {user_code}.\n\
-             \n\
-             Waiting for approval..."
-        )
-    } else {
-        format!(
-            "This device is not authorized. Approve it in the browser:\n\
-             {approval_url}\n\
-             Make sure the code {user_code} matches the code in the browser."
-        )
-    }
-}
-
-/// The approval page, for a user who closed the setup dialog.
-fn fallback_text(approval_url: &str) -> String {
-    format!("Or approve it here: {approval_url}")
-}
-
-fn poll_interval(seconds: f64) -> Duration {
-    Duration::try_from_secs_f64(seconds)
-        .unwrap_or(MIN_POLL_INTERVAL)
-        .clamp(MIN_POLL_INTERVAL, MAX_POLL_INTERVAL)
+fn approval_text(approval_url: &str) -> String {
+    format!(
+        "This device is not authorized. Approve it in the browser on this computer:\n\
+         {approval_url}\n\
+         On a computer with no browser, copy the command of the MCP bridge setup in Archestra instead."
+    )
 }
 
 /// The name of the device in Archestra: the hostname, with no domain.
@@ -205,30 +197,29 @@ mod tests {
     #[test]
     fn the_terminal_names_where_to_approve() {
         let url = "https://archestra.example.com/devices/approve?request=r1";
-        let in_archestra = approval_text("ABCD-1234", url, true);
-        assert_eq!(
-            in_archestra,
-            "\nGo back to Archestra to approve this device, in the window where you copied this command.\n\
-             Make sure the code there is ABCD-1234.\n\
-             \n\
-             Waiting for approval..."
-        );
-        // No page to open: the setup dialog shows the request.
-        assert!(!in_archestra.contains(url));
-
-        let in_browser = approval_text("ABCD-1234", url, false);
-        assert!(in_browser.contains(url));
-        assert!(in_browser.contains("Make sure the code ABCD-1234 matches"));
-
-        assert_eq!(fallback_text(url), format!("Or approve it here: {url}"));
+        let text = approval_text(url);
+        assert!(text.contains(url));
+        assert!(!text.contains("code "));
     }
 
     #[test]
-    fn poll_interval_stays_in_bounds() {
-        assert_eq!(poll_interval(2.0), Duration::from_secs(2));
-        assert_eq!(poll_interval(0.0), MIN_POLL_INTERVAL);
-        assert_eq!(poll_interval(-1.0), MIN_POLL_INTERVAL);
-        assert_eq!(poll_interval(f64::NAN), MIN_POLL_INTERVAL);
-        assert_eq!(poll_interval(5000.0), MAX_POLL_INTERVAL);
+    fn a_device_needs_a_tunnel_id_and_a_device_key() {
+        let device = |device_key: &str, tunnel_id: &str| GrantDevice {
+            device_key: device_key.to_owned(),
+            tunnel_id: tunnel_id.to_owned(),
+        };
+        let base = "https://archestra.example.com";
+        let tunnel = "tunnel_0123456789abcdef0123456789abcdef";
+        let config = config_of(base, device("archestra_dev_k", tunnel)).expect("valid");
+        assert_eq!(config.api_key, "archestra_dev_k");
+        assert_eq!(config.tunnel_id, tunnel);
+        assert!(matches!(
+            config_of(base, device("k", tunnel)),
+            Err(SignInError::NoTunnelId)
+        ));
+        assert!(matches!(
+            config_of(base, device("archestra_dev_k", "nope")),
+            Err(SignInError::NoTunnelId)
+        ));
     }
 }

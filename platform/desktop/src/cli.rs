@@ -93,7 +93,8 @@ Usage: archestra login [options]
 Signs this device in to Archestra, and connects its apps.
 - It finds the apps on this device that Archestra can set up.
 - You approve all of them one time in Archestra, in the browser. The
-  approval signs this device in.
+  approval signs this device in. The login command copied from Archestra
+  carries a setup code: it signs this device in with no browser.
 - It sets the apps up. They get their access from archestra each time they
   start, so no app keeps a key of its own.
 
@@ -106,6 +107,10 @@ Options:
   --context <name>  The context to sign in to, when it is not the current one.
   --host <host>     The context to sign in to, by its host.
   --no-open         Print the approval address; do not open the browser.
+                    Open it in a browser on this computer.
+  --setup-code <code>
+                    From the login command copied from Archestra: signs
+                    this device in with no browser. It works one time.
   -h, --help        Show this text.";
 
 const PARTS_HELP: &str = "\
@@ -210,6 +215,7 @@ Options:
                     nothing.
   --json            With --list: as JSON.
   --no-open         Print the approval URL; do not open the browser.
+                    Open it in a browser on this computer.
   --no-sign-in      Leave out the sign-in to the MCP gateway.
   --sign-in         With <app>: only the sign-in to the MCP gateway, for
                     an app that is connected.
@@ -304,9 +310,10 @@ Options:
   --config <path>   The config file. Default: the current context's.
   --foreground      Run in this terminal, not in the background.
   --no-open         Print the approval URL; do not open the browser.
+                    Open it in a browser on this computer.
   --setup-code <code>
-                    From the setup dialog in Archestra, which shows the
-                    approval: no browser page opens.
+                    From the command of the setup dialog in Archestra: it
+                    links this device with no browser. It works one time.
   -h, --help        Show this text.
 
 The program signs in, installs itself as `archestra install` does, and turns
@@ -1439,6 +1446,13 @@ fn parse_login(mut arguments: impl Iterator<Item = String>) -> Result<Invocation
             }
             "--host" => args.host = Some(arguments.next().ok_or(refuse("--host needs a host"))?),
             "--no-open" => args.no_open = true,
+            "--setup-code" => {
+                args.setup_code = Some(
+                    arguments
+                        .next()
+                        .ok_or(refuse("--setup-code needs the code"))?,
+                );
+            }
             // For the tray icon: not in the help.
             "--events" => args.events = true,
             CANCEL_OPTION => args.cancel_on_stdin = true,
@@ -3162,6 +3176,30 @@ mod tests {
                 ..ConnectArgs::default()
             })))
         );
+        // The login command copied from Archestra carries a setup code.
+        assert_eq!(
+            parse_strs(&[
+                "login",
+                "--url",
+                "https://a.example.com",
+                "--setup-code",
+                "AbCdEfGhIjKlMnOpQrSt_-"
+            ]),
+            Ok(Invocation::Run(Command::Connect(ConnectArgs {
+                login: true,
+                yes: true,
+                url: Some("https://a.example.com".to_owned()),
+                setup_code: Some("AbCdEfGhIjKlMnOpQrSt_-".to_owned()),
+                ..ConnectArgs::default()
+            })))
+        );
+        assert!(matches!(
+            parse_strs(&["login", "--setup-code"]),
+            Err(CliError::Apps {
+                command: Help::Login,
+                ..
+            })
+        ));
         assert_eq!(
             parse_strs(&["login", "-h"]),
             Ok(Invocation::Help(Help::Login))

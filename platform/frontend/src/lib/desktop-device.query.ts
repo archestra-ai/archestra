@@ -178,16 +178,26 @@ export function useDesktopDeviceSignIn(id: string) {
 }
 
 /**
- * A setup code for the MCP bridge setup dialog while it is open. A new one
- * comes before it expires; a dialog opened again gets a new one.
+ * A setup code for a command copied from Archestra: the MCP bridge setup
+ * dialog's and the Connect page's login command. Copying the command is the
+ * approval: the program signs in with the code, once, with no browser page.
+ * A new one comes before it expires; a place opened again gets a new one.
+ * Each command has a code of its own (`command`), so running one leaves the
+ * other's working. The login command also gets a new one when the reader
+ * comes back to the page, since the one they copied may have been used; the
+ * bridge dialog keeps its code, which it watches for the linked device.
  */
-export function useDesktopDeviceSetupCode(options: { enabled: boolean }) {
+export function useDesktopDeviceSetupCode(options: {
+  enabled: boolean;
+  command: "login" | "bridge";
+}) {
+  const renewOnFocus = options.command === "login";
   return useQuery({
-    queryKey: ["desktop-device-setup-code"] as const,
+    queryKey: ["desktop-device-setup-code", options.command] as const,
     enabled: options.enabled,
     staleTime: SETUP_CODE_REFRESH_MS,
     refetchInterval: SETUP_CODE_REFRESH_MS,
-    refetchOnWindowFocus: false,
+    refetchOnWindowFocus: renewOnFocus ? "always" : false,
     gcTime: 0,
     queryFn: async () => {
       const { data, error } =
@@ -199,8 +209,8 @@ export function useDesktopDeviceSetupCode(options: { enabled: boolean }) {
 }
 
 /**
- * The sign-in that the command of the setup dialog started, read every 2
- * seconds while the dialog waits for it; null while there is none.
+ * The device that the setup dialog's command linked, read every 2 seconds
+ * while the dialog waits for it; null until the command ran.
  */
 export function useDesktopDeviceSetupSignIn(params: {
   setupCode: string | null | undefined;

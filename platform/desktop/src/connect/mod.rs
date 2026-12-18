@@ -43,7 +43,7 @@
 
 pub mod approval;
 pub mod apps;
-mod base64;
+pub(crate) mod base64;
 pub mod cancel;
 pub mod choice;
 mod codex_marketplace;

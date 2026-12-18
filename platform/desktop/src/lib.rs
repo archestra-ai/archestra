@@ -28,6 +28,7 @@ pub mod grant;
 pub mod install;
 pub mod layout;
 pub mod links;
+pub mod loopback;
 pub(crate) mod pipes;
 pub mod program;
 pub mod rooms;

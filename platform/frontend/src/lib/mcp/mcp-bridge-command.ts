@@ -36,25 +36,35 @@ export function installCommand(baseUrl: string, windows: boolean): string {
  * The command that installs the `archestra` CLI and signs it in to this
  * deployment: {@link installCommand}, then `archestra login`, by the full
  * path of the installed program (the terminal does not have the new PATH
- * yet). The login opens the approval in the browser, then connects the
- * agents on the computer. A computer that has the CLI runs the same command:
- * the install brings the program up to date, and the login connects it.
+ * yet). The login then connects the agents on the computer. A computer that
+ * has the CLI runs the same command: the install brings the program up to
+ * date, and the login connects it.
  *
  * - `--url` names this deployment for the login, whatever context is current.
+ * - `setupCode`, from the page that shows the command: copying the command is
+ *   the approval, so the login signs in with no browser, which also works on
+ *   a computer that has none. Without it the login opens the approval in the
+ *   browser. It goes on a line of its own, so it is never broken in the
+ *   middle.
  * - Windows PowerShell 5.1 has no `&&`: the parts go one after the other.
  */
-export function loginCommand(baseUrl: string, windows: boolean): string {
+export function loginCommand(
+  baseUrl: string,
+  windows: boolean,
+  setupCode?: string,
+): string {
   const origin = deploymentAddress(baseUrl);
   if (windows) {
     return (
       `${installCommand(baseUrl, true)}; \`\n` +
       `  & "$env:USERPROFILE\\.archestra\\bin\\archestra.exe" \`\n` +
-      `    login --url ${origin}`
+      `    login --url ${origin}${setupCode ? ` --setup-code ${setupCode}` : ""}`
     );
   }
   return (
     `${installCommand(baseUrl, false)} && \\\n` +
-    `  ~/.archestra/bin/archestra login --url ${origin}`
+    `  ~/.archestra/bin/archestra login --url ${origin}` +
+    (setupCode ? ` \\\n    --setup-code ${setupCode}` : "")
   );
 }
 
@@ -64,10 +74,10 @@ export function loginCommand(baseUrl: string, windows: boolean): string {
  * (the terminal does not have the new PATH yet). That signs in and turns the
  * MCP bridge on.
  *
- * - `setupCode`, from the setup dialog that shows the command: the program
- *   sends it with its sign-in, and the dialog approves that sign-in in place,
- *   so no approval page opens. It goes on a line of its own, so the code is
- *   never broken in the middle.
+ * - `setupCode`, from the setup dialog that shows the command: copying the
+ *   command is the approval, so the program signs in with it and no approval
+ *   page opens. It goes on a line of its own, so the code is never broken in
+ *   the middle.
  * - Windows PowerShell 5.1 has no `&&`: the parts go one after the other.
  */
 export function bridgeCommand(

@@ -1277,7 +1277,7 @@ export const RouteId = {
 
   // Connection Setup Routes
   StartClientConnection: "startClientConnection",
-  PollClientConnection: "pollClientConnection",
+  ExchangeClientConnectionCode: "exchangeClientConnectionCode",
   GetClientConnection: "getClientConnection",
   DecideClientConnection: "decideClientConnection",
   RedeemClientConnectionGrant: "redeemClientConnectionGrant",
@@ -1328,7 +1328,7 @@ export const RouteId = {
   GetArchestraCliIcon: "getArchestraCliIcon",
   StartDesktopDeviceSignIn: "startDesktopDeviceSignIn",
   RegisterDesktopDeviceWithGrant: "registerDesktopDeviceWithGrant",
-  PollDesktopDeviceSignIn: "pollDesktopDeviceSignIn",
+  ExchangeDesktopDeviceSignInCode: "exchangeDesktopDeviceSignInCode",
   GetDesktopDeviceSignIn: "getDesktopDeviceSignIn",
   DecideDesktopDeviceSignIn: "decideDesktopDeviceSignIn",
   CreateDesktopDeviceSetupCode: "createDesktopDeviceSetupCode",

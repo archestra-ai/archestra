@@ -1,6 +1,16 @@
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { type AllowedCacheKey, CacheKey, cacheManager } from "@/cache-manager";
 import DesktopDeviceModel from "@/models/desktop-device";
+import { cliSetupCodeService } from "@/services/cli-setup-code";
+import {
+  deniedRedirect,
+  type ExchangeRecord,
+  exchangeAuthorizationCode,
+  exchangeRecord,
+  issueAuthorizationCode,
+  type LoopbackRedirect,
+  newRequestSecret,
+} from "@/services/loopback-sign-in";
 import { ApiError, type ConnectionSetupPlatform } from "@/types";
 import {
   DESKTOP_DEVICE_KEY_PREFIX,
@@ -8,18 +18,20 @@ import {
 } from "./desktop-tunnel";
 
 /**
- * Sign-in of a tunnel client, approved by its user in the browser.
+ * Sign-in of a tunnel client (the MCP bridge), approved by its user in the
+ * browser, with no code to compare: an authorization code with PKCE over a
+ * loopback redirect (`services/loopback-sign-in.ts`).
  *
- * The tunnel client starts a request and opens the approval page. The user
- * signs in, checks the displayed code, and approves. The tunnel client polls
- * with its device code until then. Its device key is derived from that device
- * code, so the raw key exists only on the device: this service stores hashes.
+ * The tunnel client starts a request with its loopback `redirectUri` and
+ * opens the approval page. The user approves; the browser takes an
+ * authorization code to the tunnel client, which exchanges it for its device
+ * key. The device key is derived from the request's secret, which only the
+ * exchange reveals, so the raw key exists only on the device: this service
+ * stores hashes.
  *
- * A setup code lets the MCP bridge setup dialog take the place of the
- * approval page. The dialog gets a code for its user and puts it in the
- * command it shows; the tunnel client sends it with its request; the dialog
- * then finds that request and approves it in place. The code only links the
- * request to the dialog: the user still approves, and compares the code.
+ * A setup code (`services/cli-setup-code.ts`), from the command of the MCP
+ * bridge setup dialog, is the user's approval itself: the start registers
+ * the device right away, and the dialog shows it linked.
  *
  * Pending requests live in the shared cache, so each step can land on a
  * different backend copy. The flow mirrors the coding-agent approval in
@@ -28,17 +40,10 @@ import {
 class DesktopDeviceSignInService {
   /**
    * A setup code for the signed-in user's setup dialog. It goes into the
-   * command the dialog shows, and expires after {@link SETUP_CODE_TTL_MS}.
+   * command the dialog shows; the command's start then signs the device in.
    */
-  async createSetupCode(params: { userId: string }) {
-    const setupCode = randomBytes(16).toString("base64url");
-    const expiresAt = Date.now() + SETUP_CODE_TTL_MS;
-    await cacheManager.set(
-      setupKey(setupCode),
-      { userId: params.userId, expiresAt, requestId: null } satisfies Setup,
-      SETUP_CODE_TTL_MS,
-    );
-    return { setupCode, expiresAt: new Date(expiresAt).toISOString() };
+  async createSetupCode(params: { userId: string; organizationId: string }) {
+    return cliSetupCodeService.create(params);
   }
 
   /**
@@ -66,68 +71,76 @@ class DesktopDeviceSignInService {
     };
   }
 
-  async start(params: {
-    deviceName: string;
-    platform: ConnectionSetupPlatform;
-    /** From the command of a setup dialog; unknown or expired is ignored. */
-    setupCode?: string;
-  }) {
+  /**
+   * Starts a sign-in. With a setup code it is approved at once: the answer
+   * has the device key. Without one, the user approves it on the page at
+   * `verificationPath`.
+   */
+  async start(
+    params: {
+      deviceName: string;
+      platform: ConnectionSetupPlatform;
+      /** From the command of a setup dialog: the user's approval. */
+      setupCode?: string;
+    } & LoopbackRedirect,
+  ): Promise<
+    | { approved: { deviceKey: string; tunnelId: string } }
+    | {
+        id: string;
+        exchangeKey: string;
+        verificationPath: string;
+        expiresAt: string;
+      }
+  > {
+    if (params.setupCode) {
+      const owner = await cliSetupCodeService.use({
+        setupCode: params.setupCode,
+        device: { deviceName: params.deviceName, platform: params.platform },
+        expired: SETUP_CODE_EXPIRED,
+      });
+      return {
+        approved: await this.registerForGrant({
+          ...owner,
+          deviceName: params.deviceName,
+          platform: params.platform,
+        }),
+      };
+    }
     const id = randomBytes(24).toString("hex");
-    const deviceCode = randomBytes(32).toString("base64url");
-    const deviceKey = `${DESKTOP_DEVICE_KEY_PREFIX}${deviceCode}`;
+    const secret = newRequestSecret();
     const expiresAt = Date.now() + TTL_MS;
+    const redirect: LoopbackRedirect = {
+      redirectUri: params.redirectUri,
+      codeChallenge: params.codeChallenge,
+      state: params.state,
+    };
     const pending: Pending = {
       deviceName: params.deviceName,
       platform: params.platform,
       id,
       expiresAt,
-      pollHash: hash(deviceCode),
-      keyHash: desktopTunnelService.hashDeviceKey(deviceKey),
+      keyHash: desktopTunnelService.hashDeviceKey(
+        `${DESKTOP_DEVICE_KEY_PREFIX}${secret.deviceCode}`,
+      ),
+      redirect,
+      exchange: exchangeRecord(secret, redirect),
     };
-    await cacheManager.set(pendingKey(id), pending, TTL_MS);
-    await cacheManager.set(
-      pollKey(pending.pollHash),
-      { status: "pending", expiresAt } satisfies PollState,
-      TTL_MS,
-    );
-    const approveInArchestra = params.setupCode
-      ? await this.linkToSetup(params.setupCode, id)
-      : false;
+    await writeState(pendingKey(id), pending, TTL_MS);
     return {
       id,
-      deviceCode,
-      userCode: userCode(id),
+      exchangeKey: secret.exchangeKey,
       verificationPath: `/devices/approve?request=${id}`,
       expiresAt: new Date(expiresAt).toISOString(),
-      interval: POLL_INTERVAL_SECONDS,
-      approveInArchestra,
     };
   }
 
   /**
-   * The sign-in that the command of this setup code started, for the dialog
-   * of the user who got the code; null while there is none, and for a code
-   * that is not theirs or expired.
+   * The device a setup code signed in, for the dialog of the user who got
+   * the code; null while there is none, and for a code that is not theirs
+   * or expired.
    */
-  async pendingForSetupCode(params: { setupCode: string; userId: string }) {
-    const setup = await readState<Setup>(setupKey(params.setupCode));
-    if (
-      !setup ||
-      setup.expiresAt <= Date.now() ||
-      setup.userId !== params.userId ||
-      !setup.requestId
-    ) {
-      return null;
-    }
-    const pending = await readState<Pending>(pendingKey(setup.requestId));
-    if (!pending || pending.expiresAt <= Date.now()) return null;
-    return {
-      id: pending.id,
-      deviceName: pending.deviceName,
-      platform: pending.platform,
-      userCode: userCode(pending.id),
-      expiresAt: new Date(pending.expiresAt).toISOString(),
-    };
+  async linkedForSetupCode(params: { setupCode: string; userId: string }) {
+    return cliSetupCodeService.linkedDevice(params);
   }
 
   /** What the approval page shows about a pending request. */
@@ -139,14 +152,14 @@ class DesktopDeviceSignInService {
     return {
       deviceName: pending.deviceName,
       platform: pending.platform,
-      userCode: userCode(id),
       expiresAt: new Date(pending.expiresAt).toISOString(),
     };
   }
 
   /**
    * The user's answer. Approval registers the device for that user, which
-   * replaces an earlier device of the same user.
+   * replaces an earlier device of the same user. `redirectTo`: where the
+   * browser takes the answer to the tunnel client.
    */
   async decide(params: {
     id: string;
@@ -160,8 +173,11 @@ class DesktopDeviceSignInService {
       throw new ApiError(410, REQUEST_GONE);
     }
     if (params.decision === "deny") {
-      await publishPoll(pending, { status: "denied" });
-      return { status: "denied" as const, deviceName: pending.deviceName };
+      return {
+        status: "denied" as const,
+        deviceName: pending.deviceName,
+        redirectTo: deniedRedirect(pending.redirect),
+      };
     }
     const device = await DesktopDeviceModel.replaceForUser({
       organizationId: params.organizationId,
@@ -170,53 +186,46 @@ class DesktopDeviceSignInService {
       platform: pending.platform,
       keyHash: pending.keyHash,
     });
-    // The device row is durable: if this write fails, the next poll of the
-    // tunnel client still finds the approval through the row.
-    await publishPoll(pending, {
-      status: "approved",
-      tunnelId: desktopTunnelService.tunnelIdForDevice(device.id),
-    }).catch(() => undefined);
-    return { status: "approved" as const, deviceName: pending.deviceName };
-  }
-
-  /** The tunnel client's poll for the user's answer. */
-  async poll(deviceCode: string): Promise<{
-    status: "pending" | "approved" | "denied" | "expired";
-    tunnelId?: string;
-  }> {
-    const state = await readState<PollState>(pollKey(hash(deviceCode)));
-    if (!state || state.expiresAt <= Date.now()) return { status: "expired" };
-    if (state.status === "approved") {
-      return { status: "approved", tunnelId: state.tunnelId };
+    let redirectTo: string;
+    try {
+      redirectTo = await issueAuthorizationCode({
+        keyOf: codeKey,
+        redirect: pending.redirect,
+        exchange: pending.exchange,
+        extra: {
+          tunnelId: desktopTunnelService.tunnelIdForDevice(device.id),
+        } satisfies CodeExtra,
+        requestExpiresAt: pending.expiresAt,
+      });
+    } catch {
+      throw new ApiError(503, CACHE_UNAVAILABLE);
     }
-    if (state.status === "denied") return { status: "denied" };
-    const device = await DesktopDeviceModel.findByKeyHash(
-      desktopTunnelService.hashDeviceKey(
-        `${DESKTOP_DEVICE_KEY_PREFIX}${deviceCode}`,
-      ),
-    );
-    if (!device) return { status: "pending" };
     return {
-      status: "approved",
-      tunnelId: desktopTunnelService.tunnelIdForDevice(device.id),
+      status: "approved" as const,
+      deviceName: pending.deviceName,
+      redirectTo,
     };
   }
 
   /**
-   * Links a new request to the setup code it came with, so the dialog of the
-   * code finds it. A later request with the same code takes its place: the
-   * user ran the command again. False: no such code, or it expired.
+   * The tunnel client's exchange of the authorization code the browser
+   * brought it: its device key and tunnel id. Single use.
    */
-  private async linkToSetup(setupCode: string, id: string): Promise<boolean> {
-    const key = setupKey(setupCode);
-    const setup = await readState<Setup>(key);
-    if (!setup || setup.expiresAt <= Date.now()) return false;
-    await cacheManager.set(
-      key,
-      { ...setup, requestId: id } satisfies Setup,
-      Math.max(1, setup.expiresAt - Date.now()),
-    );
-    return true;
+  async exchange(params: {
+    code: string;
+    codeVerifier: string;
+    exchangeKey: string;
+  }): Promise<{ deviceKey: string; tunnelId: string }> {
+    const { record, deviceCode } = await exchangeAuthorizationCode<CodeExtra>({
+      ...params,
+      keyOf: codeKey,
+      refusal: CODE_REFUSED,
+      unavailable: CACHE_UNAVAILABLE,
+    });
+    return {
+      deviceKey: `${DESKTOP_DEVICE_KEY_PREFIX}${deviceCode}`,
+      tunnelId: record.tunnelId,
+    };
   }
 }
 
@@ -225,46 +234,35 @@ export const desktopDeviceSignInService = new DesktopDeviceSignInService();
 // === Internal helpers
 
 const TTL_MS = 10 * 60 * 1000;
-/** A setup dialog gets a new code when this one has half its time left. */
-const SETUP_CODE_TTL_MS = 30 * 60 * 1000;
-const POLL_INTERVAL_SECONDS = 2;
 const REQUEST_GONE =
   "This sign-in request expired or was already answered. Start the MCP bridge again.";
 const CACHE_UNAVAILABLE =
-  "Sign-in status is temporarily unavailable. Retry this request. Do not start the MCP bridge again.";
+  "Sign-in status is temporarily unavailable. Start the MCP bridge again.";
+const CODE_REFUSED =
+  "This sign-in expired or was already used. Start the MCP bridge again.";
+const SETUP_CODE_EXPIRED =
+  "This setup command expired. Copy a new one from Archestra.";
 
 interface Pending {
   id: string;
   deviceName: string;
   platform: ConnectionSetupPlatform;
   expiresAt: number;
-  pollHash: string;
   keyHash: string;
+  redirect: LoopbackRedirect;
+  exchange: ExchangeRecord;
 }
 
-interface Setup {
-  userId: string;
-  expiresAt: number;
-  /** The last sign-in that came with the code. */
-  requestId: string | null;
+interface CodeExtra {
+  tunnelId: string;
 }
-
-type PollState = { expiresAt: number } & (
-  | { status: "pending" | "denied" }
-  | { status: "approved"; tunnelId: string }
-);
 
 function pendingKey(id: string): AllowedCacheKey {
   return `${CacheKey.DesktopDeviceSignIn}-pending-${id}`;
 }
 
-/** By the code's hash: the cache does not keep the code itself. */
-function setupKey(setupCode: string): AllowedCacheKey {
-  return `${CacheKey.DesktopDeviceSignIn}-setup-${hash(setupCode)}`;
-}
-
-function pollKey(pollHash: string): AllowedCacheKey {
-  return `${CacheKey.DesktopDeviceSignIn}-poll-${pollHash}`;
+function codeKey(codeHash: string): AllowedCacheKey {
+  return `${CacheKey.DesktopDeviceSignIn}-code-${codeHash}`;
 }
 
 async function readState<T>(key: AllowedCacheKey): Promise<T | undefined> {
@@ -283,22 +281,14 @@ async function takeState<T>(key: AllowedCacheKey): Promise<T | undefined> {
   }
 }
 
-async function publishPoll(
-  pending: Pending,
-  answer: { status: "denied" } | { status: "approved"; tunnelId: string },
+async function writeState<T>(
+  key: AllowedCacheKey,
+  value: T,
+  ttl: number,
 ): Promise<void> {
-  await cacheManager.set(
-    pollKey(pending.pollHash),
-    { ...answer, expiresAt: pending.expiresAt } satisfies PollState,
-    Math.max(1, pending.expiresAt - Date.now()),
-  );
-}
-
-function hash(value: string): string {
-  return createHash("sha256").update(value).digest("hex");
-}
-
-/** The short code the user compares between the terminal and the browser. */
-function userCode(id: string): string {
-  return `${id.slice(0, 4)}-${id.slice(4, 8)}`.toUpperCase();
+  try {
+    await cacheManager.set(key, value, ttl);
+  } catch {
+    throw new ApiError(503, CACHE_UNAVAILABLE);
+  }
 }

@@ -200,13 +200,9 @@ function whyNoChange(
   }
 }
 
-/** The body the proposals UI reads: `lesson`, `to.path`, and the change by its kind. */
 function bodyOf(routed: Wire.Routed): DreamerProposalBody {
-  const added = routed.edits.map((edit) =>
-    "append" in edit ? edit.append.text : edit.replace.with,
-  );
   return {
-    lesson: routed.rationale,
+    rationale: routed.rationale,
     to: {
       scope: routed.audience,
       path: routed.destination.path,
@@ -217,19 +213,14 @@ function bodyOf(routed: Wire.Routed): DreamerProposalBody {
         ? { old: "", new: edit.append.text }
         : { old: edit.replace.anchor, new: edit.replace.with },
     ),
-    text: added.join("\n"),
-    new_skill:
-      routed.change === "new_skill"
-        ? {
-            name: routed.skill ?? null,
-            text: added.join("\n"),
-            references: routed.references,
-          }
-        : null,
     grounding: routed.grounding,
     weight: routed.weight,
     budget: routed.budget,
     fit: routed.fit,
+    new_skill:
+      routed.change === "new_skill"
+        ? { name: routed.skill, references: routed.references }
+        : null,
   };
 }
 

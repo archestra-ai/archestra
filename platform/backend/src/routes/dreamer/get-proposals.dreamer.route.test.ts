@@ -1,6 +1,6 @@
-import { eq } from "drizzle-orm";
 import db, { schema } from "@/database";
 import { describe, expect, test } from "@/test";
+import { dreamerProposalBody } from "@/test/dreamer-proposal-body";
 import { useDreamerTestApp } from "@/test/dreamer-route-app";
 import type { DreamerCitation } from "@/types/dreamer";
 
@@ -152,7 +152,7 @@ describe("GET /api/dreamer/proposals", () => {
       changeKind: "rule",
       scope: "team",
       target: "CLAUDE.md",
-      body: { rule: "Check the runner image before rerunning CI." },
+      body: dreamerProposalBody(),
       supportPieces: 2,
       corpusPieces: 5,
       label: null,
@@ -398,26 +398,9 @@ describe("GET /api/dreamer/proposals", () => {
         }),
       ],
     });
-    await db
-      .update(schema.dreamerProposalsTable)
-      .set({
-        body: {
-          text: "Pin the runner image.",
-          to: { scope: "team", path: "CLAUDE.md" },
-        },
-      })
-      .where(eq(schema.dreamerProposalsTable.id, id));
-
     const read = await get(ctx.carol, `/api/dreamer/proposals/${id}`);
     expect(read.statusCode, read.body).toBe(200);
-    expect(read.json()).toMatchObject({
-      scope: "team",
-      peopleCount: 1,
-      body: {
-        text: "Pin the runner image.",
-        to: { scope: "team", path: "CLAUDE.md" },
-      },
-    });
+    expect(read.json()).toMatchObject({ scope: "team", peopleCount: 1 });
     expect(
       ids(await get(ctx.carol, "/api/dreamer/proposals?owner=shared")),
     ).toEqual([id]);

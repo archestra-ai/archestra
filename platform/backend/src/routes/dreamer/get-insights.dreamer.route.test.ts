@@ -1,4 +1,5 @@
 import { describe, expect, test } from "@/test";
+import { dreamerProposalBody } from "@/test/dreamer-proposal-body";
 import { useDreamerTestApp } from "@/test/dreamer-route-app";
 
 describe("GET /api/dreamer/insights", () => {
@@ -222,7 +223,7 @@ describe("GET /api/dreamer/insights", () => {
     expect(alices.proposals[0]).toMatchObject({
       changeKind: "rule",
       target: "CLAUDE.md",
-      body: { rule: "Check the runner image before rerunning CI." },
+      body: dreamerProposalBody(),
       label: null,
     });
     expect(proposalIds(await read(ctx.carol))).toEqual([team, personal].sort());

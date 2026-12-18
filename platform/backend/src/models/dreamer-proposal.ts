@@ -1,6 +1,8 @@
-import type {
-  DreamerChangeKind,
-  DreamerScope,
+import {
+  type DreamerChangeKind,
+  type DreamerProposalBody,
+  DreamerProposalBodySchema,
+  type DreamerScope,
 } from "@archestra/shared/dreamer";
 import { and, asc, eq, sql } from "drizzle-orm";
 import db, { schema } from "@/database";
@@ -197,12 +199,22 @@ export type DreamerProposalIdentity = {
 
 // === internal ===
 
-/** A proposal as it is read: its repo only when all its live citations bind to one. */
-function asRead<T extends { repo: string | null; oneRepo: boolean }>({
-  oneRepo,
-  ...row
-}: T): Omit<T, "oneRepo"> {
-  return { ...row, repo: oneRepo ? row.repo : null };
+/**
+ * A proposal as it is read: its body checked, and its repo only when all its
+ * live citations bind to one.
+ */
+function asRead<
+  T extends {
+    repo: string | null;
+    oneRepo: boolean;
+    body: DreamerProposalBody;
+  },
+>({ oneRepo, ...row }: T): Omit<T, "oneRepo"> {
+  return {
+    ...row,
+    repo: oneRepo ? row.repo : null,
+    body: DreamerProposalBodySchema.parse(row.body),
+  };
 }
 
 function proposalColumns() {

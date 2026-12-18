@@ -3,6 +3,7 @@ import {
   createFastifyInstance,
   type FastifyInstanceWithZod,
 } from "@/fastify-instance";
+import { dreamerProposalBody } from "@/test/dreamer-proposal-body";
 import type { DreamerTestApp } from "@/test/dreamer-route-app";
 import routes from "./dreamer-device.routes";
 
@@ -53,12 +54,10 @@ export async function proposeTo(
     citations: params.withBob
       ? [cite(params.user), cite(ctx.bob)]
       : [cite(params.user)],
-    body: {
-      lesson: "Pushes went out unasked.",
+    body: dreamerProposalBody({
+      rationale: "Pushes went out unasked.",
       edits,
-      text: edits.map((edit) => edit.new).join("\n"),
-      new_skill: null,
-    },
+    }),
     insightIds: [],
   });
 }

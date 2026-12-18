@@ -1,9 +1,9 @@
 import type {
   DreamerChangeKind,
+  DreamerProposalBody,
   DreamerScope,
   DreamerSinkId,
 } from "@archestra/shared/dreamer";
-import { z } from "zod";
 
 /**
  * A Sink applies a Dreamer proposal somewhere: a pull request in a repo, or
@@ -47,7 +47,7 @@ export interface DreamerSinkProposal {
   repo: string | null;
   /** The file it changes, relative to the repo's root, as the Curator resolved it. */
   target: string;
-  body: DreamerProposalChange;
+  body: DreamerProposalBody;
   /** It rests on `supportPieces` of the `corpusPieces` pieces the run looked at. */
   supportPieces: number;
   corpusPieces: number;
@@ -72,31 +72,3 @@ export class DreamerSinkError extends Error {
     this.name = "DreamerSinkError";
   }
 }
-
-/**
- * The fields of a proposal's body a Sink reads, as the Curator writes them
- * (`bodyOf` in `dreamer-pipeline/stages/publish.ts`). A field
- * that is missing or of another shape reads as empty.
- */
-export const DreamerProposalChangeSchema = z.object({
-  /** Why: the Curator's rationale. */
-  lesson: z.string().catch(""),
-  /** The text the edits add. */
-  text: z.string().catch(""),
-  /**
-   * Each `old` text, anchored once in the file the Curator read, replaced
-   * with its `new` one; an empty `old` adds `new` at the end of the file.
-   */
-  edits: z.array(z.object({ old: z.string(), new: z.string() })).catch([]),
-  new_skill: z
-    .object({
-      name: z.string().nullable().catch(null),
-      /** Files in the new skill's `references/` folder. */
-      references: z
-        .array(z.object({ file: z.string(), text: z.string() }))
-        .catch([]),
-    })
-    .nullable()
-    .catch(null),
-});
-type DreamerProposalChange = z.infer<typeof DreamerProposalChangeSchema>;

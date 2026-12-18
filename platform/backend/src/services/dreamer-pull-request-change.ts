@@ -1,3 +1,4 @@
+import type { DreamerProposalEdit } from "@archestra/shared/dreamer";
 import { dreamerCore } from "./dreamer-pipeline/core";
 import { DreamerSinkError, type DreamerSinkProposal } from "./dreamer-sink";
 
@@ -71,7 +72,7 @@ export function repoPathOf(raw: string): string | null {
  */
 export function applyEdits(
   file: string,
-  edits: Array<{ old: string; new: string }>,
+  edits: DreamerProposalEdit[],
 ): { text: string; atEnd: number[] } {
   if (edits.length === 0) {
     throw new DreamerSinkError("The proposal has no edits.");
@@ -129,7 +130,12 @@ export function pullRequestText(params: {
   const references = change.new_skill?.references.length ?? 0;
   const what =
     proposal.changeKind === "rule"
-      ? `Adds this rule to \`${path}\`:\n\n${quote(change.text.trim())}`
+      ? `Adds this rule to \`${path}\`:\n\n${quote(
+          change.edits
+            .map((edit) => edit.new)
+            .join("\n")
+            .trim(),
+        )}`
       : proposal.changeKind === "setup"
         ? `Changes the setup in \`${path}\`.`
         : proposal.changeKind === "skill_edit"
@@ -137,7 +143,7 @@ export function pullRequestText(params: {
           : `Adds the \`${skill}\` skill in \`${parentOf(path)}\`${references > 0 ? `, with ${countOf(references, "reference file", "reference files")}` : ""}.`;
   const sections = [
     `**Change.** ${what}`,
-    change.lesson.trim() && `**Why.** ${change.lesson.trim()}`,
+    change.rationale.trim() && `**Why.** ${change.rationale.trim()}`,
     `Seen in ${proposal.supportPieces} of the ${countOf(proposal.corpusPieces, "piece", "pieces")} the run looked at, by ${countOf(proposal.peopleCount, "person", "people")}.`,
     atEndNote(params.atEnd ?? []),
     `[The proposal in Dreamer](${params.proposalUrl})`,

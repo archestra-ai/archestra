@@ -397,8 +397,68 @@ export const DreamerNoChangeSchema = z.object({
   category: DreamerSkipReasonSchema.nullable(),
 });
 
-/** The change itself; its fields depend on `changeKind`. */
-export const DreamerProposalBodySchema = z.record(z.string(), z.unknown());
+/**
+ * `old`, anchored once in the file the Curator read, replaced with `new`; an
+ * empty `old` adds `new` at the end of the file. A new skill's file starts
+ * empty.
+ */
+export const DreamerProposalEditSchema = z.object({
+  old: z.string(),
+  new: z.string(),
+});
+export type DreamerProposalEdit = z.infer<typeof DreamerProposalEditSchema>;
+
+/** A file in a new skill's `references/` folder, beside its SKILL.md. */
+export const DreamerSkillReferenceSchema = z.object({
+  file: z.string(),
+  text: z.string(),
+});
+
+/** A concrete fact of the repo or tool a proposal rests on. */
+export const DreamerGroundingSchema = z.object({
+  kind: z.enum([
+    "path",
+    "command",
+    "script",
+    "env",
+    "flag",
+    "skill",
+    "table",
+    "route",
+  ]),
+  value: z.string(),
+});
+
+/** The change itself, as the Curator routed it. */
+export const DreamerProposalBodySchema = z.object({
+  /** Why: the Curator's rationale. */
+  rationale: z.string(),
+  to: z.object({
+    scope: DreamerScopeSchema,
+    /** The file, relative to the repo's root or the person's home folder. */
+    path: z.string(),
+    /** The destination's key: its kind, repo or owner, and path. */
+    destination: z.string(),
+  }),
+  /** Applied in order. */
+  edits: z.array(DreamerProposalEditSchema),
+  grounding: z.array(DreamerGroundingSchema),
+  weight: z.number(),
+  /** How many lines the proposal may change. */
+  budget: z.number().int(),
+  fit: z.object({
+    changed_lines: z.number().int(),
+    positive_net: z.number().int(),
+  }),
+  /** Only for a new skill. */
+  new_skill: z
+    .object({
+      /** The skill's folder name; null when the Curator gave none. */
+      name: z.string().nullable(),
+      references: z.array(DreamerSkillReferenceSchema),
+    })
+    .nullable(),
+});
 export type DreamerProposalBody = z.infer<typeof DreamerProposalBodySchema>;
 
 /** A proposal's apply: which Sink took it, where it is, and its link. */
@@ -425,13 +485,10 @@ export const DreamerDeviceProposalSchema = z.object({
   target: z.string(),
   /** Why: the Curator's rationale. */
   why: z.string(),
-  /**
-   * Each `old` text replaced with its `new` one, in order; an empty `old`
-   * adds `new` at the end of the file. A new skill's file starts empty.
-   */
-  edits: z.array(z.object({ old: z.string(), new: z.string() })),
-  /** A new skill's files in `references/` beside its SKILL.md. */
-  references: z.array(z.object({ file: z.string(), text: z.string() })),
+  /** Applied in order. */
+  edits: z.array(DreamerProposalEditSchema),
+  /** A new skill's reference files. */
+  references: z.array(DreamerSkillReferenceSchema),
   /** It rests on `supportPieces` of the `corpusPieces` pieces the run looked at. */
   supportPieces: z.number().int(),
   corpusPieces: z.number().int(),

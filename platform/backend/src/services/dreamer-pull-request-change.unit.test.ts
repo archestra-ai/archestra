@@ -1,4 +1,6 @@
+import type { DreamerProposalBody } from "@archestra/shared/dreamer";
 import { describe, expect, test } from "vitest";
+import { dreamerProposalBody } from "@/test/dreamer-proposal-body";
 import {
   acceptsPullRequest,
   applyEdits,
@@ -7,11 +9,7 @@ import {
   referencePath,
   repoPathOf,
 } from "./dreamer-pull-request-change";
-import {
-  DreamerProposalChangeSchema,
-  DreamerSinkError,
-  type DreamerSinkProposal,
-} from "./dreamer-sink";
+import { DreamerSinkError, type DreamerSinkProposal } from "./dreamer-sink";
 
 describe("acceptsPullRequest", () => {
   test("takes a shared rule, skill edit, new skill or setup change with edits to a file of one repo", () => {
@@ -122,7 +120,7 @@ test("pullRequestText has the change, why, counts and link, and names edits to m
   );
 
   const rule = pullRequestText({
-    proposal: proposal({ body: { text: "- Ask before pushing." } }),
+    proposal: proposal(),
     path: "AGENTS.md",
     proposalUrl: "https://archestra.example/dreamer/proposals/p1",
   });
@@ -137,7 +135,6 @@ test("pullRequestText has the change, why, counts and link, and names edits to m
       body: {
         new_skill: {
           name: "release-notes",
-          text: "",
           references: [{ file: "a.md", text: "" }],
         },
       },
@@ -160,15 +157,9 @@ test("pullRequestText has the change, why, counts and link, and names edits to m
   );
 });
 
-test("DreamerProposalChangeSchema reads a body of another shape as empty", () => {
-  expect(
-    DreamerProposalChangeSchema.parse({ edits: "x", new_skill: 3 }),
-  ).toEqual({ lesson: "", text: "", edits: [], new_skill: null });
-});
-
 function proposal(
   overrides: Partial<Omit<DreamerSinkProposal, "body">> & {
-    body?: Record<string, unknown>;
+    body?: Partial<DreamerProposalBody>;
   } = {},
 ): DreamerSinkProposal {
   const { body, ...rest } = overrides;
@@ -182,9 +173,7 @@ function proposal(
     corpusPieces: 5,
     peopleCount: 2,
     ...rest,
-    body: DreamerProposalChangeSchema.parse({
-      lesson: "People asked before every push.",
-      text: "- Ask before pushing.",
+    body: dreamerProposalBody({
       edits: [{ old: "", new: "- Ask before pushing.\n" }],
       ...body,
     }),

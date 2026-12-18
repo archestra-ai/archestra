@@ -12,6 +12,7 @@ import {
 import DreamerRunModel from "@/models/dreamer-run";
 import OrganizationModel from "@/models/organization";
 import { publishOver } from "@/test/dreamer-evidence";
+import { dreamerProposalBody } from "@/test/dreamer-proposal-body";
 
 /** At least `count` other backends wait on a lock. */
 async function waitForLockWaiters(count: number) {
@@ -139,7 +140,7 @@ test(
             scope: "personal",
             repo: null,
             target: "CLAUDE.md",
-            body: { rule: "Log in before deploying." },
+            body: dreamerProposalBody(),
             sessionsN: 1,
             sessionsM: 1,
             fingerprint: "f",

@@ -118,56 +118,31 @@ export function entrySources(entries: DreamerEntry[]) {
   };
 }
 
-/**
- * The proposal's name: the sentences of its lessons, as the curator joined
- * them. A body without them is named by what it changes.
- */
+/** The proposal's name: the curator's rationale, or what it changes. */
 export function proposalTitle(proposal: DreamerProposal): string {
-  const lesson = textField(proposal.body, "lesson");
-  return lesson || proposal.target;
+  return proposal.body.rationale || proposal.target;
 }
 
 type DiffLine = { kind: "add" | "remove"; text: string };
 
 /**
- * The change as a diff: the file it goes to, and the lines it removes and
- * adds. A rule, a setup fix and a new skill only add; a skill edit replaces
- * each `old` part with its `new` one.
+ * The change as a diff: the file it goes to, and each edit's `old` lines
+ * removed and its `new` lines added, in order. An edit with an empty `old`
+ * only adds.
  */
 export function proposalDiff(proposal: DreamerProposal): {
   path: string;
   lines: DiffLine[];
 } {
-  const { body } = proposal;
-  const to = recordField(body, "to");
-  const path = (to && textField(to, "path")) || proposal.target;
-  const added = (text: string): DiffLine[] =>
-    splitLines(text).map((line) => ({ kind: "add", text: line }));
-  const removed = (text: string): DiffLine[] =>
-    splitLines(text).map((line) => ({ kind: "remove", text: line }));
-
-  switch (proposal.changeKind) {
-    case "skill_edit": {
-      const edits = Array.isArray(body.edits) ? body.edits : [];
-      return {
-        path,
-        lines: edits.flatMap((edit) =>
-          isRecord(edit)
-            ? [
-                ...removed(textField(edit, "old")),
-                ...added(textField(edit, "new")),
-              ]
-            : [],
-        ),
-      };
-    }
-    case "new_skill": {
-      const skill = recordField(body, "new_skill");
-      return { path, lines: added(skill ? textField(skill, "text") : "") };
-    }
-    default:
-      return { path, lines: added(textField(body, "text")) };
-  }
+  const lines = (kind: DiffLine["kind"], text: string): DiffLine[] =>
+    splitLines(text).map((line) => ({ kind, text: line }));
+  return {
+    path: proposal.body.to.path,
+    lines: proposal.body.edits.flatMap((edit) => [
+      ...lines("remove", edit.old),
+      ...lines("add", edit.new),
+    ]),
+  };
 }
 
 /**
@@ -301,23 +276,6 @@ export function runQuery(run: RunFilter): string | undefined {
 
 const OWNER_MINE = "mine";
 const OWNER_TEAM = "shared";
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function recordField(
-  value: Record<string, unknown>,
-  key: string,
-): Record<string, unknown> | null {
-  const field = value[key];
-  return isRecord(field) ? field : null;
-}
-
-function textField(value: Record<string, unknown>, key: string): string {
-  const field = value[key];
-  return typeof field === "string" ? field : "";
-}
 
 function splitLines(text: string): string[] {
   if (text === "") return [];

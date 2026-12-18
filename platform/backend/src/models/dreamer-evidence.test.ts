@@ -2,6 +2,7 @@ import { and, eq, sql } from "drizzle-orm";
 import db, { schema } from "@/database";
 import { describe, expect, test } from "@/test";
 import { publishOver } from "@/test/dreamer-evidence";
+import { dreamerProposalBody } from "@/test/dreamer-proposal-body";
 import type {
   DreamerCitation,
   DreamerPieceRef,
@@ -412,7 +413,7 @@ describe("dreamerEvidence", () => {
         changeKind: "rule",
         scope: "personal",
         target: "CLAUDE.md",
-        body: {},
+        body: dreamerProposalBody(),
         sessionsN: 1,
         sessionsM: 1,
         citations,
@@ -1061,7 +1062,7 @@ describe("dreamerEvidence", () => {
           scope: "personal",
           repo: null,
           target: "CLAUDE.md",
-          body: {},
+          body: dreamerProposalBody(),
           sessionsN: 2,
           sessionsM: 2,
           fingerprint: "f",
@@ -1135,7 +1136,7 @@ describe("dreamerEvidence", () => {
       scope: "personal" as const,
       repo: null,
       target,
-      body: {},
+      body: dreamerProposalBody(),
       sessionsN: sessionIds.length,
       sessionsM: sessionIds.length,
       fingerprint: target,
@@ -1293,7 +1294,7 @@ describe("dreamerEvidence", () => {
         scope: "personal" as const,
         repo: null,
         target,
-        body: {},
+        body: dreamerProposalBody(),
         sessionsN: sessionIds.length,
         sessionsM: sessionIds.length,
         fingerprint: target,
@@ -1428,7 +1429,7 @@ describe("dreamerEvidence", () => {
             scope: "personal",
             repo: null,
             target: "CLAUDE.md",
-            body: {},
+            body: dreamerProposalBody(),
             sessionsN: 1,
             sessionsM: 1,
             fingerprint: "f",
@@ -1641,7 +1642,7 @@ describe("dreamerEvidence", () => {
             scope: "personal",
             repo: null,
             target: "CLAUDE.md",
-            body: {},
+            body: dreamerProposalBody(),
             sessionsN: 1,
             sessionsM: 1,
             fingerprint: "f",

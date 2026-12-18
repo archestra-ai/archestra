@@ -7,6 +7,7 @@ import {
   type DreamerChangeKind,
   type DreamerInsightKind,
   type DreamerInsightQuote,
+  type DreamerProposalBody,
   DreamerProblemSchema,
   type DreamerRecordFields,
   type DreamerRunStatus,
@@ -27,6 +28,7 @@ import { type DreamerCitation } from "@/types/dreamer";
 import { authenticatedRouteApp, USER_HEADER } from "./authenticated-route-app";
 import { overrideConfig } from "./config";
 import { publishOver } from "./dreamer-evidence";
+import { dreamerProposalBody } from "./dreamer-proposal-body";
 import { beforeEach } from "./fixtures";
 
 type EntryRef = { recordId: string; entryId: string };
@@ -80,7 +82,7 @@ export interface DreamerTestApp {
     intentKey?: string;
     fingerprint?: string;
     /** The change, as the Curator writes it; a rule by default. */
-    body?: Record<string, unknown>;
+    body?: DreamerProposalBody;
   }): Promise<string>;
 }
 
@@ -253,9 +255,7 @@ export function useDreamerTestApp(): DreamerTestApp {
               ? "github.com/archestra-ai/archestra"
               : null,
           target: params.target ?? "CLAUDE.md",
-          body: params.body ?? {
-            rule: "Check the runner image before rerunning CI.",
-          },
+          body: params.body ?? dreamerProposalBody(),
           sessionsN: 2,
           sessionsM: 5,
           citations: params.citations ?? (await citationsOf(params.insightIds)),

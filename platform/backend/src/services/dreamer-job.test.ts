@@ -28,6 +28,7 @@ import {
 import { TaskInterruptedByShutdownError } from "@/task-queue/task-interrupted-error";
 import { afterAll, beforeAll, describe, expect, test } from "@/test";
 import { publishOver } from "@/test/dreamer-evidence";
+import { dreamerProposalBody } from "@/test/dreamer-proposal-body";
 import { useMswServer } from "@/test/msw";
 import type { DreamerPromptHash } from "@/types/dreamer";
 import { dreamerService, enqueueDreamerRun } from "./dreamer";
@@ -820,8 +821,10 @@ describe("handleDreamerRun", () => {
       fingerprint: expect.any(String),
       intentKey: expect.any(String),
       body: expect.objectContaining({
+        rationale: "Renew the deploy login before a release",
         to: expect.objectContaining({ path: "AGENTS.md" }),
         edits: [{ old: "", new: RULE_LINE }],
+        new_skill: null,
       }),
     });
     expect(
@@ -1837,7 +1840,7 @@ describe("handleDreamerRun", () => {
           changeKind: "rule" as const,
           scope: "personal" as const,
           target,
-          body: {},
+          body: dreamerProposalBody(),
           sessionsN: 1,
           sessionsM: 1,
           citations,
@@ -3142,9 +3145,9 @@ describe("the Curator stage", () => {
       changeKind: "new_skill",
       target: ".agents/skills/release/SKILL.md",
       body: expect.objectContaining({
+        edits: [{ old: "", new: entry }],
         new_skill: {
           name: "release",
-          text: entry,
           references: [{ file: "steps.md", text: "- a step\n".repeat(3) }],
         },
       }),

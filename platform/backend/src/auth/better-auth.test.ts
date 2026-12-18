@@ -43,6 +43,7 @@ import SecretModel from "@/models/secret";
 import { openappaBatteriesService } from "@/openappa/batteries";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { publishOver } from "@/test/dreamer-evidence";
+import { dreamerProposalBody } from "@/test/dreamer-proposal-body";
 import { useMswServer } from "@/test/msw";
 import {
   deployGithubWithRoster,
@@ -5797,7 +5798,7 @@ describe("dreamer evidence of a deleted account", () => {
         changeKind: "rule",
         scope: "team",
         target: "CLAUDE.md",
-        body: {},
+        body: dreamerProposalBody(),
         sessionsN: 2,
         sessionsM: 2,
         citations: [cite(alice.id), cite(bob.id)],

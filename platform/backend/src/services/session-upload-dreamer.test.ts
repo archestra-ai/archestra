@@ -19,6 +19,7 @@ import {
 import { encodeOpenAiCodexCredential } from "@/services/openai-codex-credentials";
 import { describe, expect, test } from "@/test";
 import { publishOver } from "@/test/dreamer-evidence";
+import { dreamerProposalBody } from "@/test/dreamer-proposal-body";
 import { useMswServer } from "@/test/msw";
 import type { DreamerCitation } from "@/types/dreamer";
 import { dreamerService } from "./dreamer";
@@ -764,7 +765,7 @@ async function proposal(
       scope: "personal",
       repo: null,
       target: "CLAUDE.md",
-      body: { text: "Run the page tests first." },
+      body: dreamerProposalBody(),
       sessionsN: 1,
       sessionsM: 1,
       citations,

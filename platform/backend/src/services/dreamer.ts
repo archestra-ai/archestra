@@ -51,7 +51,6 @@ import { dreamerPullRequestSink } from "@/services/dreamer-pull-request-sink";
 import {
   type DreamerApplyStanding,
   type DreamerFinishedApply,
-  DreamerProposalChangeSchema,
   type DreamerSink,
   DreamerSinkError,
   type DreamerSinkProposal,
@@ -407,23 +406,25 @@ class DreamerService {
     id: string;
   }): Promise<DreamerApply> {
     const viewer = params.caller;
-    const row = await DreamerProposalModel.findById({ viewer, id: params.id });
-    if (!row) throw new ApiError(404, "Proposal not found");
-    const [labelled] = await withLabels(viewer, "proposal", [row]);
+    const proposal = await DreamerProposalModel.findById({
+      viewer,
+      id: params.id,
+    });
+    if (!proposal) throw new ApiError(404, "Proposal not found");
+    const [labelled] = await withLabels(viewer, "proposal", [proposal]);
     if (labelled.label?.label === "bad") {
       throw new ApiError(400, "This proposal is labeled bad.");
     }
-    const proposal = toSinkProposal(row);
     const sink = sinkFor(proposal);
     if (!sink) {
       throw new ApiError(400, "This proposal can't be applied yet.");
     }
     const review = await ProposalReview.load(viewer, "mine");
-    const refusal = sink.refusal(review.standingOf(row.id));
+    const refusal = sink.refusal(review.standingOf(proposal.id));
     if (refusal !== null) throw new ApiError(400, refusal);
     const { claimed, apply } = await DreamerApplyModel.claimOrCurrent({
       organizationId: viewer.organizationId,
-      proposalId: row.id,
+      proposalId: proposal.id,
       sink: sink.id,
       userId: viewer.userId,
       staleBefore: new Date(Date.now() - sink.staleAfterMs),
@@ -840,7 +841,7 @@ class ProposalReview<Owner extends DreamerOwnerFilter | undefined> {
       const shown =
         proposal.label?.label === "bad" || this.isSuperseded(proposal.id)
           ? null
-          : sinkFor(toSinkProposal(proposal));
+          : sinkFor(proposal);
       return {
         ...proposal,
         sink: shown?.id ?? null,
@@ -915,14 +916,13 @@ async function withLabels<T extends { id: string }>(
 }
 
 function toDeviceProposal(proposal: DreamerProposal): DreamerDeviceProposal {
-  const change = DreamerProposalChangeSchema.parse(proposal.body);
   return {
     id: proposal.id,
     changeKind: proposal.changeKind,
     target: proposal.target,
-    why: change.lesson,
-    edits: change.edits,
-    references: change.new_skill?.references ?? [],
+    why: proposal.body.rationale,
+    edits: proposal.body.edits,
+    references: proposal.body.new_skill?.references ?? [],
     supportPieces: proposal.supportPieces,
     corpusPieces: proposal.corpusPieces,
     url: new URL(
@@ -930,30 +930,6 @@ function toDeviceProposal(proposal: DreamerProposal): DreamerDeviceProposal {
       config.frontendBaseUrl,
     ).toString(),
     apply: proposal.apply,
-  };
-}
-
-function toSinkProposal(row: {
-  id: string;
-  changeKind: DreamerSinkProposal["changeKind"];
-  scope: DreamerSinkProposal["scope"];
-  repo: string | null;
-  target: string;
-  body: Record<string, unknown>;
-  supportPieces: number;
-  corpusPieces: number;
-  peopleCount: number;
-}): DreamerSinkProposal {
-  return {
-    id: row.id,
-    changeKind: row.changeKind,
-    scope: row.scope,
-    repo: row.repo,
-    target: row.target,
-    body: DreamerProposalChangeSchema.parse(row.body),
-    supportPieces: row.supportPieces,
-    corpusPieces: row.corpusPieces,
-    peopleCount: row.peopleCount,
   };
 }
 

@@ -1,3 +1,4 @@
+import type { DreamerProposalBody } from "@archestra/shared/dreamer";
 import { describe, expect, it } from "vitest";
 import type { DreamerProposal, DreamerRun } from "./dreamer.query";
 import {
@@ -5,6 +6,7 @@ import {
   parseOwnerFilter,
   parseRunFilter,
   proposalDiff,
+  proposalTitle,
   pullRequestLabel,
   runQuery,
   runStatusLabel,
@@ -13,41 +15,111 @@ import {
 } from "./dreamer.utils";
 
 describe("proposalDiff", () => {
-  it("shows a skill edit as its old parts removed and new parts added", () => {
+  it("shows a rule as the lines it appends", () => {
     const diff = proposalDiff(
       proposal({
-        changeKind: "skill_edit",
-        target: "deploy",
-        body: {
-          to: { scope: "team", path: "repo/.claude/skills/deploy/SKILL.md" },
-          edits: [{ old: "Run the tests.", new: "Run the tests.\nRun lint." }],
-        },
+        changeKind: "rule",
+        body: body({
+          to: teamTo("AGENTS.md"),
+          edits: [{ old: "", new: "- Ask before pushing.\n" }],
+        }),
       }),
     );
 
     expect(diff).toEqual({
-      path: "repo/.claude/skills/deploy/SKILL.md",
+      path: "AGENTS.md",
+      lines: [{ kind: "add", text: "- Ask before pushing." }],
+    });
+  });
+
+  it("shows a setup change as the lines it replaces and the lines it adds", () => {
+    const diff = proposalDiff(
+      proposal({
+        changeKind: "setup",
+        body: body({
+          to: teamTo(".gitignore"),
+          edits: [{ old: "dist/\n", new: "dist/\n.turbo/\n" }],
+        }),
+      }),
+    );
+
+    expect(diff).toEqual({
+      path: ".gitignore",
       lines: [
-        { kind: "remove", text: "Run the tests." },
-        { kind: "add", text: "Run the tests." },
-        { kind: "add", text: "Run lint." },
+        { kind: "remove", text: "dist/" },
+        { kind: "add", text: "dist/" },
+        { kind: "add", text: ".turbo/" },
       ],
     });
   });
 
-  it("shows a rule as added lines under the target when it has no path", () => {
+  it("shows a skill edit's edits in order", () => {
     const diff = proposalDiff(
       proposal({
-        changeKind: "setup",
-        target: "setup",
-        body: { to: { scope: "personal", path: "" }, text: "Add a hook\n" },
+        changeKind: "skill_edit",
+        body: body({
+          to: teamTo(".agents/skills/deploy/SKILL.md"),
+          edits: [
+            { old: "Run the tests.", new: "Run the tests.\nRun lint." },
+            { old: "", new: "Tag the release." },
+          ],
+        }),
       }),
     );
 
     expect(diff).toEqual({
-      path: "setup",
-      lines: [{ kind: "add", text: "Add a hook" }],
+      path: ".agents/skills/deploy/SKILL.md",
+      lines: [
+        { kind: "remove", text: "Run the tests." },
+        { kind: "add", text: "Run the tests." },
+        { kind: "add", text: "Run lint." },
+        { kind: "add", text: "Tag the release." },
+      ],
     });
+  });
+
+  it("shows a new skill as its whole file added", () => {
+    const diff = proposalDiff(
+      proposal({
+        changeKind: "new_skill",
+        body: body({
+          to: teamTo(".agents/skills/release/SKILL.md"),
+          edits: [{ old: "", new: "---\nname: release\n---\n# Release\n" }],
+          new_skill: {
+            name: "release",
+            references: [{ file: "steps.md", text: "- a step\n" }],
+          },
+        }),
+      }),
+    );
+
+    expect(diff).toEqual({
+      path: ".agents/skills/release/SKILL.md",
+      lines: [
+        { kind: "add", text: "---" },
+        { kind: "add", text: "name: release" },
+        { kind: "add", text: "---" },
+        { kind: "add", text: "# Release" },
+      ],
+    });
+  });
+});
+
+describe("proposalTitle", () => {
+  it("names a proposal by its rationale, or by its target without one", () => {
+    expect(
+      proposalTitle(
+        proposal({
+          changeKind: "rule",
+          body: body({ rationale: "Ask first." }),
+        }),
+      ),
+    ).toBe("Ask first.");
+    expect(
+      proposalTitle(
+        proposal({ changeKind: "rule", body: body({ rationale: "" }) }),
+      ),
+    ).toBe("AGENTS.md");
   });
 });
 
@@ -162,15 +234,38 @@ describe("run filter", () => {
 
 // === internal ===
 
+/** A body as the curator writes it, with `fields` over it. */
+function body(fields: Partial<DreamerProposalBody>): DreamerProposalBody {
+  return {
+    rationale: "People asked before every push.",
+    to: teamTo("AGENTS.md"),
+    edits: [],
+    grounding: [],
+    weight: 1,
+    budget: 20,
+    fit: { changed_lines: 1, positive_net: 1 },
+    new_skill: null,
+    ...fields,
+  };
+}
+
+function teamTo(path: string): DreamerProposalBody["to"] {
+  return {
+    scope: "team",
+    path,
+    destination: `repo:github.com/archestra-ai/archestra:${path}`,
+  };
+}
+
 function proposal(
-  fields: Pick<DreamerProposal, "changeKind" | "target" | "body"> &
-    Partial<Pick<DreamerProposal, "repo">>,
+  fields: Pick<DreamerProposal, "changeKind" | "body">,
 ): DreamerProposal {
   return {
     id: "p-1",
     runId: "r-1",
     scope: "team",
-    repo: null,
+    repo: "github.com/archestra-ai/archestra",
+    target: fields.body.to.path,
     supportPieces: 1,
     corpusPieces: 10,
     peopleCount: 1,

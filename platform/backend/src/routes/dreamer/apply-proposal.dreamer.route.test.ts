@@ -7,6 +7,7 @@ import { vi } from "vitest";
 import RuntimeCredentialConnectionModel from "@/models/runtime-credential-connection";
 import { createRuntimeCredentialDefinition } from "@/services/agent-runtime/runtime-credentials";
 import { beforeEach, describe, expect, test } from "@/test";
+import { dreamerProposalBody } from "@/test/dreamer-proposal-body";
 import { useDreamerTestApp } from "@/test/dreamer-route-app";
 
 const REPO = "github.com/archestra-ai/archestra";
@@ -83,15 +84,11 @@ describe("POST /api/dreamer/proposals/:id/apply", () => {
         scope === "team"
           ? [cite(ctx.alice, "s1"), cite(ctx.bob, "b1")]
           : [cite(ctx.alice, "s1")],
-      body: {
-        lesson: "People asked before every push.",
+      body: dreamerProposalBody({
         to: { scope, path: params.target, destination: params.target },
         edits: params.edits,
-        text: params.edits.map((edit) => edit.new).join("\n"),
-        new_skill: params.newSkill
-          ? { ...params.newSkill, text: params.edits[0].new }
-          : null,
-      },
+        new_skill: params.newSkill ?? null,
+      }),
       insightIds: [],
     });
   }

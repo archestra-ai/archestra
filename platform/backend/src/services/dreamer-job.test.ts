@@ -16,7 +16,6 @@ import {
 } from "@/models";
 import AgentSetupItemModel from "@/models/agent-setup-item";
 import CodingSessionModel from "@/models/coding-session";
-import { dreamerEvidence } from "@/models/dreamer-evidence";
 import DreamerLabelModel from "@/models/dreamer-label";
 import DreamerRunModel from "@/models/dreamer-run";
 import DreamerSettingsModel from "@/models/dreamer-settings";
@@ -28,6 +27,7 @@ import {
 } from "@/routes/session-upload/session-upload.test-helpers";
 import { TaskInterruptedByShutdownError } from "@/task-queue/task-interrupted-error";
 import { afterAll, beforeAll, describe, expect, test } from "@/test";
+import { publishOver } from "@/test/dreamer-evidence";
 import { useMswServer } from "@/test/msw";
 import type { DreamerPromptHash } from "@/types/dreamer";
 import { dreamerService, enqueueDreamerRun } from "./dreamer";
@@ -636,7 +636,7 @@ async function setup(fixtures: Fixtures, options?: { model?: boolean }) {
     repo?: string;
   }) => {
     await upload(params);
-    await dreamerEvidence.publish({
+    await publishOver({
       piece: {
         organizationId: organization.id,
         userId: params.user.id,

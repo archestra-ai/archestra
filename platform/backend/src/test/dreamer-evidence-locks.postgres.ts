@@ -11,6 +11,7 @@ import {
 } from "@/models/dreamer-evidence";
 import DreamerRunModel from "@/models/dreamer-run";
 import OrganizationModel from "@/models/organization";
+import { publishOver } from "@/test/dreamer-evidence";
 
 /** At least `count` other backends wait on a lock. */
 async function waitForLockWaiters(count: number) {
@@ -77,7 +78,7 @@ test(
   async () => {
     const { organizationId, userId } = await person();
     const piece = { organizationId, userId, pieceKey: `s-${userId}` };
-    await dreamerEvidence.publish({ piece, record: RECORD });
+    await publishOver({ piece, record: RECORD });
     const [record] = await db
       .select({ id: schema.dreamerRecordsTable.id })
       .from(schema.dreamerRecordsTable)
@@ -208,7 +209,7 @@ test(
     const prompt = (position: number) =>
       dreamerPromptHash({ sessionId: session, position, text: "p" });
     const piece = (pieceKey: string) => ({ organizationId, userId, pieceKey });
-    await dreamerEvidence.publish({
+    await publishOver({
       piece: piece(`${session}-c1`),
       record: { ...RECORD, promptHashes: [prompt(3), prompt(4)] },
     });
@@ -217,7 +218,7 @@ test(
     // having found nothing withdrawn; the earlier cut's owner deletes it.
     const held = await holdTable("dreamer_records");
     try {
-      const recut = dreamerEvidence.publish({
+      const recut = publishOver({
         piece: piece(session),
         record: { ...RECORD, promptHashes: [0, 1, 2, 3, 4, 5].map(prompt) },
       });
@@ -254,7 +255,7 @@ test(
   async () => {
     const { organizationId, userId } = await person();
     const piece = { organizationId, userId, pieceKey: `s-${userId}` };
-    await dreamerEvidence.publish({ piece, record: RECORD });
+    await publishOver({ piece, record: RECORD });
     const [record] = await db
       .select({ id: schema.dreamerRecordsTable.id })
       .from(schema.dreamerRecordsTable)
@@ -299,7 +300,7 @@ test(
       });
       void publication.catch(() => {});
       await waitForLockWaiters(1);
-      const update = dreamerEvidence.publish({
+      const update = publishOver({
         piece,
         record: {
           ...RECORD,
@@ -334,7 +335,7 @@ test(
   async () => {
     const { organizationId, userId } = await person();
     const piece = { organizationId, userId, pieceKey: `s-${userId}` };
-    await dreamerEvidence.publish({ piece, record: RECORD });
+    await publishOver({ piece, record: RECORD });
 
     // The retraction stops at its tombstone, after its scan of the
     // organization's unfinished runs found none to scrub.

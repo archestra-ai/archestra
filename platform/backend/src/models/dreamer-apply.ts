@@ -1,6 +1,9 @@
+import type {
+  DreamerApplyState,
+  DreamerSinkId,
+} from "@archestra/shared/dreamer";
 import { and, eq, getTableColumns, inArray, lt, or, sql } from "drizzle-orm";
 import db, { schema } from "@/database";
-import type { DreamerApplyState, DreamerSinkId } from "@/types/dreamer";
 
 const { ref: _deprecated, ...columns } = getTableColumns(
   schema.dreamerAppliesTable,
@@ -12,18 +15,18 @@ class DreamerApplyModel {
   /**
    * Take the proposal for an apply: a new row, or the row of a failed apply,
    * or of one that stopped inside its Sink (running, with no link, not
-   * touched since `staleBefore`). Null when another apply holds it: it is
-   * running or done, and a second click must not apply it twice.
+   * touched since `staleBefore`). When another apply holds it (running or
+   * done: a second click must not apply it twice), that apply as it is now.
    */
-  static async claim(params: {
+  static async claimOrCurrent(params: {
     organizationId: string;
     proposalId: string;
     sink: DreamerSinkId;
     userId: string;
     staleBefore: Date;
-  }): Promise<ApplyRow | null> {
+  }): Promise<DreamerApplyClaim> {
     const table = schema.dreamerAppliesTable;
-    const [row] = await db
+    const [claimed] = await db
       .insert(table)
       .values({
         organizationId: params.organizationId,
@@ -52,7 +55,10 @@ class DreamerApplyModel {
         ),
       })
       .returning(columns);
-    return row ?? null;
+    if (claimed) return { claimed: true, apply: claimed };
+    const current = await DreamerApplyModel.findForProposal(params);
+    if (!current) throw new Error(`No apply of proposal ${params.proposalId}`);
+    return { claimed: false, apply: current };
   }
 
   /**
@@ -161,3 +167,6 @@ class DreamerApplyModel {
 export default DreamerApplyModel;
 
 export type { ApplyRow as DreamerApplyRow };
+
+/** Whether this call took the proposal for its apply, and that apply. */
+type DreamerApplyClaim = { claimed: boolean; apply: ApplyRow };

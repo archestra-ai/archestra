@@ -1,4 +1,11 @@
 import { defaultThresholds } from "@archestra/dreamer-rs";
+import {
+  type DreamerRepoAccess,
+  type DreamerSettings,
+  type DreamerThresholds,
+  MIN_TEAM_PEOPLE,
+  type PutDreamerSettingsBody,
+} from "@archestra/shared/dreamer";
 import { LlmProviderApiKeyModelLinkModel, OrganizationModel } from "@/models";
 import DreamerSettingsModel from "@/models/dreamer-settings";
 import GithubAppConfigModel from "@/models/github-app-config";
@@ -7,13 +14,6 @@ import { CredentialAccess } from "@/services/credential-access";
 import { canonicalRepoOf } from "@/services/dreamer-canonical-repo";
 import { getAvailableLlmProviderApiKeys } from "@/services/llm-provider-api-key";
 import { ApiError } from "@/types";
-import {
-  type DreamerRepoAccess,
-  type DreamerSettings,
-  type DreamerThresholds,
-  MIN_TEAM_PEOPLE,
-  type PutDreamerSettingsBody,
-} from "@/types/dreamer";
 
 /**
  * The organization's settings of the dreamer: the LLM key and the model of

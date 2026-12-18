@@ -1,10 +1,13 @@
 import { generateKeyPairSync } from "node:crypto";
+import type {
+  DreamerChangeKind,
+  DreamerScope,
+} from "@archestra/shared/dreamer";
 import { vi } from "vitest";
 import RuntimeCredentialConnectionModel from "@/models/runtime-credential-connection";
 import { createRuntimeCredentialDefinition } from "@/services/agent-runtime/runtime-credentials";
 import { beforeEach, describe, expect, test } from "@/test";
 import { useDreamerTestApp } from "@/test/dreamer-route-app";
-import type { DreamerChangeKind, DreamerScope } from "@/types/dreamer";
 
 const REPO = "github.com/archestra-ai/archestra";
 

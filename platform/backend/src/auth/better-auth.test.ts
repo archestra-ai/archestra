@@ -35,7 +35,6 @@ import {
   UserModel,
 } from "@/models";
 import AuditLogModel from "@/models/audit-log";
-import { dreamerEvidence } from "@/models/dreamer-evidence";
 import DreamerRunModel from "@/models/dreamer-run";
 import InvitationModel from "@/models/invitation";
 import McpServerModel from "@/models/mcp-server";
@@ -43,6 +42,7 @@ import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
 import SecretModel from "@/models/secret";
 import { openappaBatteriesService } from "@/openappa/batteries";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
+import { publishOver } from "@/test/dreamer-evidence";
 import { useMswServer } from "@/test/msw";
 import {
   deployGithubWithRoster,
@@ -5763,7 +5763,7 @@ describe("dreamer evidence of a deleted account", () => {
     const bob = await fixtures.makeUser();
     for (const { id } of [alice, bob]) {
       await fixtures.makeMember(id, organizationId, { role: "member" });
-      await dreamerEvidence.publish({
+      await publishOver({
         piece: { organizationId, userId: id, pieceKey: "s1" },
         record: {
           repo: "git@github.com:acme/app.git",

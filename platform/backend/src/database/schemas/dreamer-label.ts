@@ -1,3 +1,8 @@
+import type {
+  DreamerLabelTarget,
+  DreamerLabelValue,
+  DreamerScope,
+} from "@archestra/shared/dreamer";
 import {
   jsonb,
   pgTable,
@@ -6,12 +11,7 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
-import type {
-  DreamerLabelTarget,
-  DreamerLabelValue,
-  DreamerPieceSnapshot,
-  DreamerScope,
-} from "@/types/dreamer";
+import type { DreamerPieceSnapshot } from "@/types/dreamer";
 import organizationsTable from "./organization";
 import usersTable from "./user";
 

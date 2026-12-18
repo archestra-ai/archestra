@@ -1,3 +1,7 @@
+import type {
+  DreamerRunStage,
+  DreamerRunStatus,
+} from "@archestra/shared/dreamer";
 import {
   index,
   integer,
@@ -8,11 +12,7 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
-import type {
-  DreamerRunStage,
-  DreamerRunStatus,
-  DreamerStageTokens,
-} from "@/types/dreamer";
+import type { DreamerStageTokens } from "@/types/dreamer";
 import organizationsTable from "./organization";
 import usersTable from "./user";
 

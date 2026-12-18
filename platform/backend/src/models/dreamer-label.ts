@@ -1,11 +1,11 @@
-import { and, eq, inArray, type SQL, sql } from "drizzle-orm";
-import db, { schema } from "@/database";
-import { canonicalRepoSql } from "@/services/dreamer-canonical-repo";
 import type {
   DreamerLabelTarget,
   DreamerLabelValue,
   DreamerScope,
-} from "@/types/dreamer";
+} from "@archestra/shared/dreamer";
+import { and, eq, inArray, type SQL, sql } from "drizzle-orm";
+import db, { schema } from "@/database";
+import { canonicalRepoSql } from "./dreamer-canonical-repo";
 import { pieceRefsOf } from "./dreamer-evidence";
 import {
   insightTeam,

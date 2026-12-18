@@ -1,19 +1,4 @@
 import { createPaginatedResponseSchema, RouteId } from "@archestra/shared";
-import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
-import { z } from "zod";
-import config from "@/config";
-import { dreamerService } from "@/services/dreamer";
-import {
-  getDreamerRepoAccess,
-  getDreamerSettings,
-  putDreamerRepoAccess,
-  putDreamerSettings,
-} from "@/services/dreamer-settings";
-import {
-  ApiError,
-  constructResponseSchema,
-  DeleteObjectResponseSchema,
-} from "@/types";
 import {
   DreamerApplySchema,
   DreamerInsightDetailSchema,
@@ -35,7 +20,22 @@ import {
   ListDreamerRunItemsQuerySchema,
   PutDreamerLabelBodySchema,
   PutDreamerSettingsBodySchema,
-} from "@/types/dreamer";
+} from "@archestra/shared/dreamer";
+import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
+import { z } from "zod";
+import config from "@/config";
+import { dreamerService } from "@/services/dreamer";
+import {
+  getDreamerRepoAccess,
+  getDreamerSettings,
+  putDreamerRepoAccess,
+  putDreamerSettings,
+} from "@/services/dreamer-settings";
+import {
+  ApiError,
+  constructResponseSchema,
+  DeleteObjectResponseSchema,
+} from "@/types";
 
 const dreamerRoutes: FastifyPluginAsyncZod = async (fastify) => {
   // Internal: every route is hidden from the API reference (`hide`), so the

@@ -1,3 +1,4 @@
+import type { DreamerThresholds } from "@archestra/shared/dreamer";
 import {
   boolean,
   jsonb,
@@ -6,7 +7,6 @@ import {
   timestamp,
   uuid,
 } from "drizzle-orm/pg-core";
-import type { DreamerThresholds } from "@/types/dreamer";
 import llmProviderApiKeysTable from "./llm-provider-api-key";
 import modelsTable from "./model";
 import organizationsTable from "./organization";

@@ -1,6 +1,7 @@
 import { and, eq, sql } from "drizzle-orm";
 import db, { schema } from "@/database";
 import { describe, expect, test } from "@/test";
+import { publishOver } from "@/test/dreamer-evidence";
 import type {
   DreamerCitation,
   DreamerPieceRef,
@@ -12,184 +13,7 @@ import DreamerRunModel from "./dreamer-run";
 import { DreamerLostClaim, dreamerTransaction } from "./dreamer-write";
 import UserModel from "./user";
 
-const NOTHING_TO_DO = {
-  tombstonedDeleted: 0,
-  tombstonedSkipped: 0,
-  recordsRetracted: 0,
-  snapshotsStripped: 0,
-  labelsBackfilled: 0,
-};
-
-/**
- * A v1 organization: Alice's session `s1` has a piece with a record, a piece
- * whose record she deleted, and a piece the Miner skipped as private that
- * still has an earlier record; her session `a2` has a record, and Bob has
- * one. No v1 row knows its prompts, so `s1`'s tombstones withdraw every cut
- * of it. Proposals cite them as a run snapshots them; one insight carries a
- * label.
- */
-async function seedV1(fixtures: {
-  makeOrganization: () => Promise<{ id: string }>;
-  makeUser: () => Promise<{ id: string }>;
-}) {
-  const org = await fixtures.makeOrganization();
-  const alice = await fixtures.makeUser();
-  const bob = await fixtures.makeUser();
-  const organizationId = org.id;
-
-  await db.insert(schema.dreamerSettingsTable).values({ organizationId });
-  await db.insert(schema.codingSessionsTable).values({
-    organizationId,
-    userId: alice.id,
-    clientId: "claude-code",
-    sessionId: "s1",
-    repo: "git@github.com:Acme/App.git",
-    project: "App",
-    title: "t",
-    files: [],
-    minerState: {
-      minerVersion: "v1",
-      pieces: {
-        s1: { checkpoint: null, record: { tasks: [] }, skipped: null },
-        "s1-c1": { checkpoint: null, record: { tasks: [] }, skipped: null },
-        "s1-c2": { checkpoint: null, record: null, skipped: "private" },
-      },
-    },
-  });
-  const record = async (userId: string, sessionId: string) => {
-    const [row] = await dreamerTransaction((tx) =>
-      tx
-        .insert(schema.dreamerRecordsTable)
-        .values({
-          organizationId,
-          userId,
-          sessionId,
-          repo: "git@github.com:Acme/App.git",
-          project: "App",
-          day: "2026-12-01",
-          title: sessionId,
-          promptsReviewed: 3,
-          minerVersion: "v1",
-        })
-        .returning(),
-    );
-    return row.id;
-  };
-  const aliceCut = await record(alice.id, "s1");
-  const aliceSkipped = await record(alice.id, "s1-c2");
-  const aliceKept = await record(alice.id, "a2");
-  await record(bob.id, "b1");
-
-  const [run] = await db
-    .insert(schema.dreamerRunsTable)
-    .values({ organizationId, seq: 1, pipelineVersion: "v1" })
-    .returning();
-  const runId = run.id;
-  const insight = async (entries: { recordId: string; entryId: string }[]) => {
-    const [row] = await db
-      .insert(schema.dreamerInsightsTable)
-      .values({
-        organizationId,
-        what: "w",
-        kind: "problem",
-        createdRunId: runId,
-      })
-      .returning();
-    await dreamerTransaction((tx) =>
-      tx
-        .insert(schema.dreamerInsightEntriesTable)
-        .values(entries.map((entry) => ({ insightId: row.id, ...entry })))
-        .returning(),
-    );
-    return row.id;
-  };
-  const proposal = async (params: {
-    insightIds: string[];
-    cites: Array<{ userId: string; pieceKey: string }>;
-  }) => {
-    const [row] = await db
-      .insert(schema.dreamerProposalsTable)
-      .values({
-        organizationId,
-        runId,
-        changeKind: "rule",
-        scope: "team",
-        target: "CLAUDE.md",
-        body: {},
-        sessionsN: 1,
-        sessionsM: 1,
-        citations: params.cites.map(({ userId, pieceKey }) =>
-          v1Citation(userId, pieceKey),
-        ),
-      })
-      .returning();
-    await db.insert(schema.dreamerProposalInsightsTable).values(
-      params.insightIds.map((insightId) => ({
-        proposalId: row.id,
-        insightId,
-      })),
-    );
-    return row.id;
-  };
-
-  const mixedInsight = await insight([
-    { recordId: aliceKept, entryId: "t0" },
-    { recordId: aliceSkipped, entryId: "p0" },
-  ]);
-  const skippedInsight = await insight([
-    { recordId: aliceSkipped, entryId: "t0" },
-    { recordId: aliceCut, entryId: "t0" },
-  ]);
-  const proposals = {
-    mixed: await proposal({
-      insightIds: [mixedInsight],
-      cites: [
-        { userId: alice.id, pieceKey: "a2" },
-        { userId: alice.id, pieceKey: "s1-c2" },
-        { userId: bob.id, pieceKey: "b1" },
-      ],
-    }),
-    onlySkipped: await proposal({
-      insightIds: [skippedInsight],
-      cites: [
-        { userId: alice.id, pieceKey: "s1-c2" },
-        { userId: alice.id, pieceKey: "s1" },
-      ],
-    }),
-  };
-  await db.insert(schema.dreamerLabelsTable).values([
-    {
-      organizationId,
-      targetType: "insight",
-      targetId: mixedInsight,
-      label: "bad",
-      feedback: "vague",
-      userId: alice.id,
-    },
-    {
-      organizationId,
-      targetType: "proposal",
-      targetId: proposals.mixed,
-      label: "good",
-      userId: alice.id,
-    },
-  ]);
-  return { organizationId, alice, bob, proposals, mixedInsight };
-}
-
-type Seeded = Awaited<ReturnType<typeof seedV1>>;
-
-async function tombstones(organizationId: string) {
-  const rows = await db
-    .select({
-      userId: schema.dreamerTombstonesTable.userId,
-      pieceKey: schema.dreamerTombstonesTable.pieceKey,
-      reason: schema.dreamerTombstonesTable.reason,
-    })
-    .from(schema.dreamerTombstonesTable)
-    .where(eq(schema.dreamerTombstonesTable.organizationId, organizationId));
-  return rows.sort((a, b) => a.pieceKey.localeCompare(b.pieceKey));
-}
+const NOTHING_TO_DO = { records: 0, snapshots: 0 };
 
 /** The proposal's citations; undefined when it is gone. */
 async function citations(proposalId: string) {
@@ -200,111 +24,7 @@ async function citations(proposalId: string) {
   return row?.citations;
 }
 
-/** A citation of a v1 record of the seed, which knows no prompts. */
-function v1Citation(userId: string, pieceKey: string): DreamerCitation {
-  return {
-    pieceKey,
-    userId,
-    canonicalRepo: "github.com/acme/app",
-    day: "2026-12-01",
-    contentHash: null,
-    promptHashes: null,
-  };
-}
-
-/** The proposal left citing nothing is deleted, as a retraction does. */
-async function expectReconciled(seeded: Seeded) {
-  const { organizationId, alice, bob } = seeded;
-  expect(await tombstones(organizationId)).toEqual([
-    { userId: alice.id, pieceKey: "s1", reason: "skipped" },
-    { userId: alice.id, pieceKey: "s1-c1", reason: "deleted" },
-    { userId: alice.id, pieceKey: "s1-c2", reason: "skipped" },
-  ]);
-  const records = await db
-    .select({ sessionId: schema.dreamerRecordsTable.sessionId })
-    .from(schema.dreamerRecordsTable)
-    .where(eq(schema.dreamerRecordsTable.organizationId, organizationId));
-  expect(records.map((r) => r.sessionId).sort()).toEqual(["a2", "b1"]);
-
-  expect(await citations(seeded.proposals.mixed)).toEqual([
-    v1Citation(alice.id, "a2"),
-    v1Citation(bob.id, "b1"),
-  ]);
-  expect(await citations(seeded.proposals.onlySkipped)).toBeUndefined();
-
-  const labels = await db
-    .select({
-      targetType: schema.dreamerLabelsTable.targetType,
-      pieces: schema.dreamerLabelsTable.pieces,
-    })
-    .from(schema.dreamerLabelsTable)
-    .where(eq(schema.dreamerLabelsTable.organizationId, organizationId));
-  expect(
-    labels.sort((a, b) => a.targetType.localeCompare(b.targetType)),
-  ).toEqual([
-    {
-      targetType: "insight",
-      pieces: [{ userId: alice.id, pieceKey: "a2", promptHashes: null }],
-    },
-    { targetType: "proposal", pieces: null },
-  ]);
-}
-
 describe("dreamer evidence reconcile", () => {
-  test("dreamerEvidence.reconcile reconciles a v1 organization, once", async ({
-    makeOrganization,
-    makeUser,
-  }) => {
-    const seeded = await seedV1({ makeOrganization, makeUser });
-    const other = await seedV1({ makeOrganization, makeUser });
-
-    expect(await dreamerEvidence.reconcile(seeded.organizationId)).toEqual({
-      tombstonedDeleted: 1,
-      tombstonedSkipped: 1,
-      recordsRetracted: 2,
-      snapshotsStripped: 2,
-      labelsBackfilled: 1,
-    });
-    await expectReconciled(seeded);
-    expect(await citations(other.proposals.mixed)).toEqual([
-      v1Citation(other.alice.id, "a2"),
-      v1Citation(other.alice.id, "s1-c2"),
-      v1Citation(other.bob.id, "b1"),
-    ]);
-
-    expect(await dreamerEvidence.reconcile(seeded.organizationId)).toEqual(
-      NOTHING_TO_DO,
-    );
-  });
-
-  test("a v1 recreation of a tombstoned record is retracted again", async ({
-    makeOrganization,
-    makeUser,
-  }) => {
-    const seeded = await seedV1({ makeOrganization, makeUser });
-    await dreamerEvidence.reconcile(seeded.organizationId);
-    await dreamerTransaction((tx) =>
-      tx
-        .insert(schema.dreamerRecordsTable)
-        .values({
-          organizationId: seeded.organizationId,
-          userId: seeded.alice.id,
-          sessionId: "s1-c2",
-          repo: "",
-          project: "App",
-          day: "2026-12-02",
-          title: "again",
-          promptsReviewed: 1,
-          minerVersion: "v1",
-        })
-        .returning(),
-    );
-
-    expect(
-      (await dreamerEvidence.reconcile(seeded.organizationId)).recordsRetracted,
-    ).toBe(1);
-  });
-
   test("a record that holds a withdrawn prompt under another name is retracted", async ({
     makeOrganization,
     makeUser,
@@ -342,14 +62,52 @@ describe("dreamer evidence reconcile", () => {
         .returning(),
     );
 
-    expect(
-      (await dreamerEvidence.reconcile(organizationId)).recordsRetracted,
-    ).toBe(1);
+    expect((await dreamerEvidence.reconcile(organizationId)).records).toBe(1);
     expect(
       await db
         .select({ sessionId: schema.dreamerRecordsTable.sessionId })
         .from(schema.dreamerRecordsTable),
     ).toEqual([{ sessionId: "s2" }]);
+  });
+
+  test("a record written again under a tombstone that withdraws its whole session is retracted, once", async ({
+    makeOrganization,
+    makeUser,
+  }) => {
+    const organizationId = (await makeOrganization()).id;
+    const userId = (await makeUser()).id;
+    // Its prompts unknown, the tombstone withdraws every cut of `s1`.
+    await db.insert(schema.dreamerTombstonesTable).values({
+      organizationId,
+      userId,
+      pieceKey: "s1-c2",
+      reason: "deleted",
+      promptHashes: null,
+    });
+    await dreamerTransaction((tx) =>
+      tx
+        .insert(schema.dreamerRecordsTable)
+        .values({
+          organizationId,
+          userId,
+          sessionId: "s1-c2",
+          repo: "",
+          project: "App",
+          day: "2026-12-02",
+          title: "again",
+          promptsReviewed: 1,
+          minerVersion: "v2",
+        })
+        .returning(),
+    );
+
+    expect(await dreamerEvidence.reconcile(organizationId)).toEqual({
+      ...NOTHING_TO_DO,
+      records: 1,
+    });
+    expect(await dreamerEvidence.reconcile(organizationId)).toEqual(
+      NOTHING_TO_DO,
+    );
   });
 });
 
@@ -560,7 +318,7 @@ describe("dreamer evidence write guard and delete trigger", () => {
     const organizationId = (await makeOrganization()).id;
     const userId = (await makeUser()).id;
     const piece = { organizationId, userId, pieceKey: "s1" };
-    await dreamerEvidence.publish({
+    await publishOver({
       piece,
       record: { ...PUBLISHED, promptHashes: [prompt(0), prompt(1)] },
     });
@@ -572,7 +330,7 @@ describe("dreamer evidence write guard and delete trigger", () => {
 
     // The same key, its prompts hashing to others: still withdrawn.
     expect(
-      await dreamerEvidence.publish({
+      await publishOver({
         piece,
         record: { ...PUBLISHED, promptHashes: [prompt(7), prompt(8)] },
       }),
@@ -598,7 +356,7 @@ describe("dreamerEvidence", () => {
     piece: { organizationId: string; userId: string; pieceKey: string },
     tasks: ReturnType<typeof task>[],
   ) =>
-    dreamerEvidence.publish({
+    publishOver({
       piece,
       record: {
         repo: "git@github.com:Acme/App.git",
@@ -765,15 +523,15 @@ describe("dreamerEvidence", () => {
     const piece = { organizationId, userId, pieceKey: "s1" };
     const read = () => dreamerEvidence.read({ piece, promptHashes: null });
     const record = { ...cut([]).record, tasks: [task("t0", "a")] };
-    await dreamerEvidence.publish({ piece, record });
+    await publishOver({ piece, record });
     const first = (await read()).version;
 
-    await dreamerEvidence.publish({
+    await publishOver({
       piece,
       record: { ...record, day: "2026-12-02" },
     });
     const second = (await read()).version;
-    await dreamerEvidence.publish({
+    await publishOver({
       piece,
       record: { ...record, day: "2026-12-02", repo: "git@github.com:acme/web" },
     });
@@ -790,7 +548,7 @@ describe("dreamerEvidence", () => {
     const piece = { organizationId, userId, pieceKey: "s1" };
     const read = () => dreamerEvidence.read({ piece, promptHashes: null });
     const { record } = cut([prompt(0), prompt(1)]);
-    await dreamerEvidence.publish({
+    await publishOver({
       piece,
       record: {
         ...record,
@@ -799,7 +557,7 @@ describe("dreamerEvidence", () => {
     });
     const attributed = await read();
     // The same text, prompts listed in another order: the same evidence.
-    await dreamerEvidence.publish({
+    await publishOver({
       piece,
       record: {
         ...record,
@@ -834,16 +592,16 @@ describe("dreamerEvidence", () => {
     const other = (await makeUser()).id;
     const piece = (pieceKey: string) => ({ organizationId, userId, pieceKey });
     // The first cut, then the whole session cut as one piece.
-    await dreamerEvidence.publish({
+    await publishOver({
       piece: piece("s1-c1"),
       ...cut([prompt(3), prompt(4)]),
     });
-    await dreamerEvidence.publish({
+    await publishOver({
       piece: piece("s1"),
       ...cut([0, 1, 2, 3, 4, 5].map(prompt)),
     });
     // Another person's record of the same prompts is theirs.
-    await dreamerEvidence.publish({
+    await publishOver({
       piece: { organizationId, userId: other, pieceKey: "s1" },
       ...cut([prompt(3)]),
     });
@@ -883,13 +641,13 @@ describe("dreamerEvidence", () => {
 
     // A piece cut anew around them: only the one that holds none stands.
     expect(
-      await dreamerEvidence.publish({
+      await publishOver({
         piece: piece("s1-c2"),
         ...cut([prompt(5), prompt(6)]),
       }),
     ).toBe("tombstoned");
     expect(
-      await dreamerEvidence.publish({
+      await publishOver({
         piece: piece("s1-c3"),
         ...cut([prompt(0), prompt(1)]),
       }),
@@ -1116,7 +874,7 @@ describe("dreamerEvidence", () => {
       pieceKey: string,
       promptHashes: DreamerPromptHash[] | null,
     ): DreamerCitation => ({ ...cite(alice, pieceKey), promptHashes });
-    await dreamerEvidence.publish({
+    await publishOver({
       piece: piece("s1-c1"),
       ...cut([prompt(3), prompt(4)]),
     });
@@ -1150,7 +908,7 @@ describe("dreamerEvidence", () => {
     // The session is cut anew as one piece: the first cut's record goes,
     // and what cites it stays as written.
     await dreamerEvidence.supersede({ pieces: [piece("s1-c1")] });
-    await dreamerEvidence.publish({
+    await publishOver({
       piece: piece("s1"),
       ...cut([0, 1, 2, 3, 4].map(prompt)),
     });
@@ -1186,7 +944,7 @@ describe("dreamerEvidence", () => {
     });
     // A record that names no prompts, and the merged cut written meanwhile.
     await publish(piece("s1-c1"), [task("t0", "a")]);
-    await dreamerEvidence.publish({
+    await publishOver({
       piece: piece("s1"),
       ...cut([0, 1, 2].map(prompt)),
     });
@@ -1225,11 +983,11 @@ describe("dreamerEvidence", () => {
     const organizationId = (await makeOrganization()).id;
     const userId = (await makeUser()).id;
     const piece = (pieceKey: string) => ({ organizationId, userId, pieceKey });
-    await dreamerEvidence.publish({
+    await publishOver({
       piece: piece("s1-c1"),
       ...cut([prompt(3)]),
     });
-    await dreamerEvidence.publish({
+    await publishOver({
       piece: piece("s1-c2"),
       ...cut([prompt(4)]),
     });
@@ -1261,7 +1019,7 @@ describe("dreamerEvidence", () => {
     const organizationId = (await makeOrganization()).id;
     const userId = (await makeUser()).id;
     const piece = (pieceKey: string) => ({ organizationId, userId, pieceKey });
-    await dreamerEvidence.publish({
+    await publishOver({
       piece: piece("s1"),
       ...cut([prompt(0), prompt(1)]),
     });
@@ -1491,7 +1249,7 @@ describe("dreamerEvidence", () => {
         userId,
         pieceKey,
       });
-      await dreamerEvidence.publish({
+      await publishOver({
         piece: piece("s1"),
         ...cut([prompt(0), prompt(1)]),
       });
@@ -1977,14 +1735,14 @@ describe("dreamerEvidence", () => {
       }),
     ).toMatchObject({ tombstoned: false });
     expect(
-      await dreamerEvidence.publish({
+      await publishOver({
         piece: piece("s1-c2"),
         ...cut([prompt(2), prompt(3)]),
       }),
     ).toBe("created");
     // A cut that holds a withdrawn prompt stays out, under any name.
     expect(
-      await dreamerEvidence.publish({
+      await publishOver({
         piece: piece("s1-c3"),
         ...cut([prompt(1), prompt(4)]),
       }),
@@ -2039,7 +1797,7 @@ describe("dreamerEvidence", () => {
         { userId: bob, pieceKey: "b1", promptHashes: null },
       ],
     });
-    await dreamerEvidence.publish({
+    await publishOver({
       piece: piece("s1"),
       ...cut([0, 1, 2, 3].map(prompt)),
     });
@@ -2059,7 +1817,7 @@ describe("dreamerEvidence", () => {
 
     expect(await dreamerEvidence.reconcile(organizationId)).toEqual({
       ...NOTHING_TO_DO,
-      snapshotsStripped: 2,
+      snapshots: 2,
     });
 
     expect(await citations(superseded)).toEqual([cite(bob, "b1")]);

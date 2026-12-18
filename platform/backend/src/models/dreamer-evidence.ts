@@ -1,4 +1,9 @@
 import { createHash } from "node:crypto";
+import type {
+  DreamerProblem,
+  DreamerRecordFields,
+  DreamerTask,
+} from "@archestra/shared/dreamer";
 import { and, eq, isNotNull, type SQL, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import db, { schema, type Transaction } from "@/database";
@@ -6,12 +11,9 @@ import type {
   DreamerEntryIdFloor,
   DreamerPieceRef,
   DreamerPieceSnapshot,
-  DreamerProblem,
   DreamerPromptHash,
-  DreamerRecordFields,
   DreamerStoredProblem,
   DreamerStoredTask,
-  DreamerTask,
   DreamerTombstoneReason,
 } from "@/types/dreamer";
 import type { CodingSessionMinerState } from "@/types/session-upload";
@@ -27,7 +29,7 @@ import { idArrayCondition } from "./id-array-condition";
 
 /**
  * The one door evidence goes through: every write of a record (an upload's
- * review, a CLI's POST, a re-mine) and every removal of one (its owner's
+ * review, a re-mine) and every removal of one (its owner's
  * delete, a privacy skip, the person's deletion) is a call here.
  *
  * - `publish` writes a piece's record, unless the piece is tombstoned or
@@ -45,11 +47,10 @@ import { idArrayCondition } from "./id-array-condition";
  *   (`dreamerWithdrawnSql`) that publication, every read of evidence,
  *   retraction, the run-start reconcile and the migration apply alike: a
  *   cut of the session that holds one of its prompts, or whose own prompts
- *   are unknown (a CLI's record, or one from before they were kept), is
- *   never published, and a record or snapshot piece that is one goes with
- *   it (`enforceWithdrawals`). Prompts unknown on the tombstone withdraw the
- *   whole session: every cut of it, its every snapshot piece, and every
- *   later cut.
+ *   are unknown, is never published, and a record or snapshot piece that
+ *   is one goes with it (`enforceWithdrawals`). Prompts unknown on the
+ *   tombstone withdraw the whole session: every cut of it, its every
+ *   snapshot piece, and every later cut.
  *
  * A piece is always named with its person (`DreamerPieceRef`): two people
  * may name a session alike.
@@ -71,8 +72,8 @@ import { idArrayCondition } from "./id-array-condition";
  * meanwhile.
  *
  * Session ids. The Miner cuts an upload `S` at its compactions into pieces
- * `S`, `S-c1`, `S-c2`, ... (`dreamer_core` `Session::pieces`); a CLI names
- * its records alike. Two rules read them, both here:
+ * `S`, `S-c1`, `S-c2`, ... (`dreamer_core` `Session::pieces`). Two rules
+ * read them, both here:
  * - A piece of the upload `S` (`dreamerPieceOfSessionSql`): `S`, or `S-c`
  *   and digits, unless that is an upload of the person's own: a raw
  *   `build-c1` is a session, not a cut of `build`.
@@ -83,7 +84,9 @@ import { idArrayCondition } from "./id-array-condition";
  */
 export const dreamerEvidence = {
   /** `reconcileDreamerEvidence` for one organization, in one transaction. */
-  async reconcile(organizationId: string): Promise<DreamerEvidenceReconcile> {
+  async reconcile(
+    organizationId: string,
+  ): Promise<{ records: number; snapshots: number }> {
     return dreamerTransaction((tx) =>
       reconcileDreamerEvidence(tx, organizationId),
     );
@@ -110,13 +113,10 @@ export const dreamerEvidence = {
     };
   },
 
-  /**
-   * Write the piece's record. With a `version`, only while the piece still
-   * is as it was read; else over whatever is there.
-   */
+  /** Write the piece's record, only while the piece still is as it was read. */
   async publish(params: {
     piece: DreamerPiece;
-    version?: DreamerEvidenceVersion;
+    version: DreamerEvidenceVersion;
     record: DreamerPublishedRecord;
     lease?: DreamerRunLease;
     /** Saved with the record; not when the record is refused. */
@@ -130,12 +130,7 @@ export const dreamerEvidence = {
       const promptHashes = record.promptHashes ?? null;
       if (await isTombstoned(tx, { piece, promptHashes })) return "tombstoned";
       const before = await findRecord(tx, piece);
-      if (
-        params.version !== undefined &&
-        params.version !== evidenceVersionOf(before)
-      ) {
-        return "stale";
-      }
+      if (params.version !== evidenceVersionOf(before)) return "stale";
       const floor = await floorOf(tx, before);
       const tasks = assignIds({
         kind: "t",
@@ -595,92 +590,19 @@ async function deleteUncitedProposals(
   );
 }
 
-/** How many rows each step of a reconcile changed; all zero when there was nothing to do. */
-type DreamerEvidenceReconcile = {
-  tombstonedDeleted: number;
-  tombstonedSkipped: number;
-  recordsRetracted: number;
-  snapshotsStripped: number;
-  labelsBackfilled: number;
-};
-
 /**
- * Brings the organization's evidence in line with the tombstones before a
- * run reads it. Idempotent: a second call changes
- * nothing. The migration that added the tombstones ran the same steps once.
- *
- * 1. A piece the miner state has a record for but `dreamer_records` has not
- *    was deleted by its owner: tombstone it.
- * 2. A piece the Miner skipped as private: tombstone it.
- * 3. Enforce the tombstones (`enforceWithdrawals`): every record one
- *    withdraws (one recreated by a v1 upload, a skipped piece's earlier
- *    record, every cut of a session whose withdrawn prompts are unknown, a
- *    cut that may hold a withdrawn prompt) is tombstoned with what it takes
- *    and deleted, and every snapshot piece one withdraws leaves its proposal
- *    or label (a delete that bypassed `retract` left it there).
- * 4. Give every insight label the pieces its insight cites, with their
- *    records' prompt hashes.
+ * Enforces the organization's tombstones (`enforceWithdrawals`) before a run
+ * reads its evidence: every record one withdraws is tombstoned with what it
+ * takes and deleted, and every snapshot piece one withdraws leaves its
+ * proposal or label. Idempotent: a second call changes nothing.
  */
 async function reconcileDreamerEvidence(
   executor: Transaction,
   organizationId: string,
-): Promise<DreamerEvidenceReconcile> {
-  const inOrg = (column: SQL): SQL => sql`${column} = ${organizationId}`;
+): Promise<{ records: number; snapshots: number }> {
   await lockDreamerOrganization(executor, organizationId);
-  await lockUnfinishedRuns(executor, inOrg(sql`organization_id`));
-
-  const tombstone = (reason: "deleted" | "skipped", piece: SQL) =>
-    executor.execute(sql`
-      insert into dreamer_tombstones (organization_id, user_id, piece_key, reason, direct)
-      select distinct cs.organization_id, cs.user_id, piece.key, ${reason}, true
-      from coding_sessions cs
-      cross join lateral jsonb_each(
-        case when jsonb_typeof(cs.miner_state -> 'pieces') = 'object'
-          then cs.miner_state -> 'pieces' else '{}'::jsonb end
-      ) as piece
-      where ${inOrg(sql`cs.organization_id`)} and ${piece}
-      on conflict do nothing
-      returning 1`);
-
-  const deleted = await tombstone(
-    "deleted",
-    sql`jsonb_typeof(piece.value -> 'record') = 'object'
-      and not exists (
-        select 1 from dreamer_records r
-        where r.organization_id = cs.organization_id
-          and r.user_id = cs.user_id
-          and r.session_id = piece.key
-      )`,
-  );
-  const skipped = await tombstone(
-    "skipped",
-    sql`jsonb_typeof(piece.value -> 'skipped') = 'string'`,
-  );
-
-  const enforced = await enforceWithdrawals(executor, { organizationId });
-
-  const labeled = await executor.execute(sql`
-    update dreamer_labels l
-    set pieces = ${pieceRefsOf({
-      userId: sql`r.user_id`,
-      pieceKey: sql`r.session_id`,
-      promptHashes: sql`to_jsonb(r.prompt_hashes)`,
-      from: sql`
-        from dreamer_insight_entries ie
-        join dreamer_records r on r.id = ie.record_id
-        where ie.insight_id = l.target_id`,
-    })}
-    where l.target_type = 'insight' and l.pieces is null
-      and l.organization_id = ${organizationId}
-    returning 1`);
-
-  return {
-    tombstonedDeleted: deleted.rows.length,
-    tombstonedSkipped: skipped.rows.length,
-    recordsRetracted: enforced.records,
-    snapshotsStripped: enforced.snapshots,
-    labelsBackfilled: labeled.rows.length,
-  };
+  await lockUnfinishedRuns(executor, sql`organization_id = ${organizationId}`);
+  return enforceWithdrawals(executor, { organizationId });
 }
 
 // === internal ===
@@ -860,7 +782,7 @@ async function lockUnfinishedRuns(
 
 /**
  * A tombstone withdraws the piece, were it published with `promptHashes`
- * (null: unknown, a CLI's record) (`dreamerWithdrawnSql`).
+ * (null: unknown) (`dreamerWithdrawnSql`).
  */
 async function isTombstoned(
   executor: Executor,

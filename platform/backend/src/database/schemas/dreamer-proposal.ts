@@ -1,3 +1,8 @@
+import type {
+  DreamerChangeKind,
+  DreamerProposalBody,
+  DreamerScope,
+} from "@archestra/shared/dreamer";
 import {
   index,
   integer,
@@ -7,12 +12,7 @@ import {
   timestamp,
   uuid,
 } from "drizzle-orm/pg-core";
-import type {
-  DreamerChangeKind,
-  DreamerCitation,
-  DreamerProposalBody,
-  DreamerScope,
-} from "@/types/dreamer";
+import type { DreamerCitation } from "@/types/dreamer";
 import dreamerRunsTable from "./dreamer-run";
 import organizationsTable from "./organization";
 

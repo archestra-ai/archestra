@@ -11,7 +11,6 @@ import {
   OrganizationModel,
 } from "@/models";
 import CodingSessionModel from "@/models/coding-session";
-import { dreamerEvidence } from "@/models/dreamer-evidence";
 import DreamerRunModel from "@/models/dreamer-run";
 import {
   signedInDevice,
@@ -19,6 +18,7 @@ import {
 } from "@/routes/session-upload/session-upload.test-helpers";
 import { encodeOpenAiCodexCredential } from "@/services/openai-codex-credentials";
 import { describe, expect, test } from "@/test";
+import { publishOver } from "@/test/dreamer-evidence";
 import { useMswServer } from "@/test/msw";
 import type { DreamerCitation } from "@/types/dreamer";
 import { dreamerService } from "./dreamer";
@@ -441,11 +441,11 @@ describe("mineSession", () => {
       tasks: [{ id: "t0", did: "built the page", skill: null, steps: "" }],
       problems: [],
     };
-    expect(await dreamerEvidence.publish({ piece, record })).toBe("created");
+    expect(await publishOver({ piece, record })).toBe("created");
     const [stored] = await db.select().from(schema.dreamerRecordsTable);
     await dreamerService.deleteRecord({ caller, id: stored.id });
 
-    expect(await dreamerEvidence.publish({ piece, record })).toBe("tombstoned");
+    expect(await publishOver({ piece, record })).toBe("tombstoned");
     const id = await upload({ ...owner, prompts: 3 });
     await mine(id);
 

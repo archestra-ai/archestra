@@ -9,6 +9,7 @@ import {
   readClaudeCodeSession,
   sessionPieces,
 } from "@archestra/dreamer-rs";
+import type { DreamerProblem, DreamerTask } from "@archestra/shared/dreamer";
 import CodingSessionModel from "@/models/coding-session";
 import {
   type DreamerPiece,
@@ -27,12 +28,7 @@ import {
   coreThresholds,
   resolveDreamerModel,
 } from "@/services/dreamer-settings";
-import type {
-  DreamerEntryIdFloor,
-  DreamerProblem,
-  DreamerPromptHash,
-  DreamerTask,
-} from "@/types/dreamer";
+import type { DreamerEntryIdFloor, DreamerPromptHash } from "@/types/dreamer";
 import type {
   CodingSessionMinerCheckpoint,
   CodingSessionMinerState,

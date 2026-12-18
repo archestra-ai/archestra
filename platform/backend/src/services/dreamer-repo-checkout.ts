@@ -23,12 +23,10 @@ import {
   resolveInstallationToken,
 } from "@/integrations/github/app-auth";
 import logger from "@/logging";
+import type { CanonicalRepo } from "@/models/dreamer-canonical-repo";
 import RuntimeCredentialConnectionModel from "@/models/runtime-credential-connection";
 import RuntimeCredentialDefinitionModel from "@/models/runtime-credential-definition";
-import {
-  type CanonicalRepo,
-  canonicalRepoOf,
-} from "@/services/dreamer-canonical-repo";
+import { canonicalRepoOf } from "@/services/dreamer-canonical-repo";
 import { ApiError } from "@/types";
 
 /**

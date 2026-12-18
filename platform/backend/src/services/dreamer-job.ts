@@ -8,6 +8,11 @@ import {
   lanesReconcile,
   recordEntries,
 } from "@archestra/dreamer-rs";
+import type {
+  DreamerInsightKind,
+  DreamerInsightQuote,
+  DreamerRunStage,
+} from "@archestra/shared/dreamer";
 import { embedBatchRaw } from "@/knowledge-base/embedder";
 import { EmbeddingModelNotConfigured } from "@/knowledge-base/errors";
 import logger from "@/logging";
@@ -62,12 +67,7 @@ import {
 import { TaskInterruptedByShutdownError } from "@/task-queue/task-interrupted-error";
 import { TaskReschedule } from "@/task-queue/task-reschedule";
 import type { TaskClaim, TaskHandlerContext } from "@/types";
-import type {
-  DreamerInsightKind,
-  DreamerInsightQuote,
-  DreamerPromptHash,
-  DreamerRunStage,
-} from "@/types/dreamer";
+import type { DreamerPromptHash } from "@/types/dreamer";
 
 /**
  * The dreamer job: one run over each person's newest uploaded sessions (all,

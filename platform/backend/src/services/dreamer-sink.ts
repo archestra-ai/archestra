@@ -1,36 +1,42 @@
-import { z } from "zod";
 import type {
-  DreamerApplyState,
   DreamerChangeKind,
   DreamerScope,
   DreamerSinkId,
-} from "@/types/dreamer";
+} from "@archestra/shared/dreamer";
+import { z } from "zod";
 
 /**
- * A Sink applies a Dreamer proposal somewhere: a pull request in a repo, and
- * later a person's own files or a coding agent. Dreamer does not know how;
- * it asks each Sink whether it accepts the proposal, and the first that does
- * applies it. A Sink finishes in `apply` (done or failed, with a link).
- * What it made can change after that, as a pull request is merged; `check`
- * reads where it is later.
+ * A Sink applies a Dreamer proposal somewhere: a pull request in a repo, or
+ * the person's own files through the `archestra` program on their computer.
+ * Dreamer does not know how; it asks each Sink whether it accepts the
+ * proposal, and the first that does applies it.
  */
 export interface DreamerSink {
   readonly id: DreamerSinkId;
+  /**
+   * A running apply with no link, untouched this long, stopped inside the
+   * Sink: the next click takes it over.
+   */
+  readonly staleAfterMs: number;
   /** Whether this Sink can apply the proposal: from the proposal alone. */
   accepts(proposal: DreamerSinkProposal): boolean;
+  /** Why the caller may not apply the proposal here, in words for them; null when they may. */
+  refusal(standing: DreamerApplyStanding): string | null;
   apply(params: {
     organizationId: string;
     /** Who applies: a personal credential acts as them. */
     userId: string;
     proposal: DreamerSinkProposal;
   }): Promise<DreamerSinkResult>;
-  /** Where a done apply is now, from the `url` and `ref` `apply` returned. */
-  check?(params: {
-    organizationId: string;
-    url: string;
-    ref: Record<string, unknown> | null;
-  }): Promise<DreamerSinkResult>;
 }
+
+/** Where a proposal stands for the caller who applies it. */
+export type DreamerApplyStanding = {
+  /** A newer proposal supersedes it. */
+  superseded: boolean;
+  /** It is of a finished run, and its live citations are all the caller's. */
+  callersOwn: boolean;
+};
 
 /** A proposal as a Sink reads it. */
 export interface DreamerSinkProposal {
@@ -48,13 +54,16 @@ export interface DreamerSinkProposal {
   peopleCount: number;
 }
 
-export interface DreamerSinkResult {
-  state: DreamerApplyState;
-  url: string | null;
-  error?: string | null;
-  /** The Sink's own data for `check`. */
-  ref?: Record<string, unknown> | null;
-}
+/** How an apply ended, with its link. */
+export type DreamerFinishedApply =
+  | { state: "done"; url: string | null }
+  | { state: "failed"; error: string };
+
+/**
+ * What a Sink's apply came to: finished, or `running` on, elsewhere, which
+ * says later how it went.
+ */
+export type DreamerSinkResult = DreamerFinishedApply | { state: "running" };
 
 /** A failure a Sink explains to people: its message is shown as it is. */
 export class DreamerSinkError extends Error {

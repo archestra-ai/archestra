@@ -1,3 +1,7 @@
+import type {
+  DreamerApplyState,
+  DreamerSinkId,
+} from "@archestra/shared/dreamer";
 import {
   index,
   jsonb,
@@ -7,7 +11,6 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
-import type { DreamerApplyState, DreamerSinkId } from "@/types/dreamer";
 import dreamerProposalsTable from "./dreamer-proposal";
 import organizationsTable from "./organization";
 import usersTable from "./user";

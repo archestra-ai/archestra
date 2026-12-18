@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import { describe, expect, test } from "vitest";
 import db from "@/database";
-import { canonicalRepoSql } from "./dreamer-canonical-repo";
+import { canonicalRepoSql } from "@/models/dreamer-canonical-repo";
 import { canonicalRepoCases } from "./dreamer-canonical-repo.test-cases";
 
 describe("canonicalRepoSql", () => {

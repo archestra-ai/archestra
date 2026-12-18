@@ -1,8 +1,9 @@
 import { defaultThresholds } from "@archestra/dreamer-rs";
+import { MIN_TEAM_PEOPLE } from "@archestra/shared/dreamer";
 import { and, eq, getTableName, type SQL, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { schema } from "@/database";
-import { type DreamerPieceSnapshot, MIN_TEAM_PEOPLE } from "@/types/dreamer";
+import { type DreamerPieceSnapshot } from "@/types/dreamer";
 import {
   dreamerSnapshotHashesSql,
   dreamerWithdrawnSql,

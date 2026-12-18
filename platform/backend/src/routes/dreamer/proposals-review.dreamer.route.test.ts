@@ -1,3 +1,8 @@
+import type {
+  DreamerChangeKind,
+  DreamerRunStatus,
+  DreamerScope,
+} from "@archestra/shared/dreamer";
 import { and, eq } from "drizzle-orm";
 import db, { schema } from "@/database";
 import { dreamerPieceId } from "@/models/dreamer-evidence";
@@ -10,12 +15,9 @@ import { dreamerTransaction } from "@/models/dreamer-write";
 import { describe, expect, test } from "@/test";
 import { useDreamerTestApp } from "@/test/dreamer-route-app";
 import type {
-  DreamerChangeKind,
   DreamerCitation,
   DreamerPieceRef,
   DreamerPromptHash,
-  DreamerRunStatus,
-  DreamerScope,
 } from "@/types/dreamer";
 
 const REPO = "github.com/archestra-ai/archestra";

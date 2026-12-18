@@ -404,7 +404,6 @@ describe("GET /api/dreamer/proposals", () => {
         body: {
           text: "Pin the runner image.",
           to: { scope: "team", path: "CLAUDE.md" },
-          cases: ["s1:t0"],
         },
       })
       .where(eq(schema.dreamerProposalsTable.id, id));
@@ -419,7 +418,6 @@ describe("GET /api/dreamer/proposals", () => {
         to: { scope: "team", path: "CLAUDE.md" },
       },
     });
-    expect(read.json().body).not.toHaveProperty("cases");
     expect(
       ids(await get(ctx.carol, "/api/dreamer/proposals?owner=shared")),
     ).toEqual([id]);

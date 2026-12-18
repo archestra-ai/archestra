@@ -24,9 +24,17 @@ import {
   sinkSubmit,
   weigh,
 } from "@archestra/dreamer-rs";
+import type {
+  DreamerChangeKind,
+  DreamerInsightKind,
+  DreamerProposalBody,
+  DreamerScope,
+  DreamerSkipReason,
+} from "@archestra/shared/dreamer";
 import config from "@/config";
 import logger from "@/logging";
 import AgentSetupItemModel from "@/models/agent-setup-item";
+import type { CanonicalRepo } from "@/models/dreamer-canonical-repo";
 import {
   type DreamerPieceId,
   dreamerPieceId,
@@ -47,18 +55,7 @@ import DreamerTrajectoryModel from "@/models/dreamer-trajectory";
 import type { DreamerRunLease } from "@/models/dreamer-write";
 import ModelModel from "@/models/model";
 import type { TaskClaim } from "@/types";
-import type {
-  DreamerChangeKind,
-  DreamerCitation,
-  DreamerCuratorHostResult,
-  DreamerCuratorScopeOutcome,
-  DreamerInsightKind,
-  DreamerPromptHash,
-  DreamerProposalBody,
-  DreamerScope,
-  DreamerSkipReason,
-} from "@/types/dreamer";
-import type { CanonicalRepo } from "./dreamer-canonical-repo";
+import type { DreamerCitation, DreamerPromptHash } from "@/types/dreamer";
 import {
   type CuratorChatParams,
   replyOf,

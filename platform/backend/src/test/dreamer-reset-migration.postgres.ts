@@ -204,7 +204,7 @@ test("each piece's record and checkpoint go; skips, other fields and odd shapes 
 test("the first run's reconcile tombstones nothing more, and a tombstoned piece stays withdrawn", async () => {
   const tombstones = await count("SELECT count(*) FROM dreamer_tombstones");
   const reconciled = await dreamerEvidence.reconcile(world.organizationId);
-  assert.equal(reconciled.tombstonedDeleted, 0);
+  assert.deepEqual(reconciled, { records: 0, snapshots: 0 });
   assert.equal(
     await count("SELECT count(*) FROM dreamer_tombstones"),
     tombstones,

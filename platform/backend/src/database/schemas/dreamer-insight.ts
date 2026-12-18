@@ -1,3 +1,7 @@
+import type {
+  DreamerInsightKind,
+  DreamerInsightQuote,
+} from "@archestra/shared/dreamer";
 import { sql } from "drizzle-orm";
 import {
   check,
@@ -8,11 +12,7 @@ import {
   timestamp,
   uuid,
 } from "drizzle-orm/pg-core";
-import type {
-  DreamerInsightKind,
-  DreamerInsightNoChange,
-  DreamerInsightQuote,
-} from "@/types/dreamer";
+import type { DreamerInsightNoChange } from "@/types/dreamer";
 import dreamerRunsTable from "./dreamer-run";
 import organizationsTable from "./organization";
 

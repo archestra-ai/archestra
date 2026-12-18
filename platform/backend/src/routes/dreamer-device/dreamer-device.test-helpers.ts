@@ -1,9 +1,9 @@
+import type { DreamerChangeKind } from "@archestra/shared/dreamer";
 import {
   createFastifyInstance,
   type FastifyInstanceWithZod,
 } from "@/fastify-instance";
 import type { DreamerTestApp } from "@/test/dreamer-route-app";
-import type { DreamerChangeKind } from "@/types/dreamer";
 import routes from "./dreamer-device.routes";
 
 export {

@@ -1,4 +1,13 @@
 import { randomUUID } from "node:crypto";
+import type {
+  DreamerChangeKind,
+  DreamerInsightKind,
+  DreamerInsightQuote,
+  DreamerProposalBody,
+  DreamerRunStage,
+  DreamerScope,
+  DreamerSkipReason,
+} from "@archestra/shared/dreamer";
 import {
   and,
   asc,
@@ -12,17 +21,7 @@ import {
 } from "drizzle-orm";
 import db, { schema, type Transaction, withDbTransaction } from "@/database";
 import type { TaskClaim } from "@/types";
-import type {
-  DreamerChangeKind,
-  DreamerCitation,
-  DreamerInsightKind,
-  DreamerInsightQuote,
-  DreamerPromptHash,
-  DreamerProposalBody,
-  DreamerRunStage,
-  DreamerScope,
-  DreamerSkipReason,
-} from "@/types/dreamer";
+import type { DreamerCitation, DreamerPromptHash } from "@/types/dreamer";
 import {
   type DreamerEvidenceVersion,
   dreamerWithdrawnSql,

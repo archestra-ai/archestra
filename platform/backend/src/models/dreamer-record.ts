@@ -1,9 +1,6 @@
 import { and, asc, count, desc, eq, inArray, sql } from "drizzle-orm";
 import db, { schema } from "@/database";
-import {
-  type CanonicalRepo,
-  canonicalRepoSql,
-} from "@/services/dreamer-canonical-repo";
+import { type CanonicalRepo, canonicalRepoSql } from "./dreamer-canonical-repo";
 import {
   dreamerPieceOfSessionSql,
   dreamerWithdrawnSql,

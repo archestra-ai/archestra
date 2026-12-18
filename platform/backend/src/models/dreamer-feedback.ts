@@ -1,12 +1,14 @@
-import { and, desc, eq, isNotNull, type SQL, sql } from "drizzle-orm";
-import db, { schema } from "@/database";
 import type {
   DreamerChangeKind,
   DreamerLabelTarget,
+  DreamerScope,
+} from "@archestra/shared/dreamer";
+import { and, desc, eq, isNotNull, type SQL, sql } from "drizzle-orm";
+import db, { schema } from "@/database";
+import type {
   DreamerPieceRef,
   DreamerPieceSnapshot,
   DreamerPromptHash,
-  DreamerScope,
 } from "@/types/dreamer";
 import type { DreamerPieceId } from "./dreamer-evidence";
 

@@ -1,14 +1,14 @@
+import { DreamerSkipReasonSchema } from "@archestra/shared/dreamer";
 /**
  * The wire contract with the `dreamer-curator-agent` binary, mirrored from
  * `archestra-rs/dreamer-curator-agent/src/ipc.rs`. Everything the binary sends
  * is parsed strictly: it reads repo content chosen by a model.
  */
 import { z } from "zod";
-import {
-  type DreamerCuratorCompactionFailure,
-  type DreamerCuratorTurnInput,
-  type DreamerCuratorTurnPurpose,
-  DreamerCuratorSkippedSchema,
+import type {
+  DreamerCuratorCompactionFailure,
+  DreamerCuratorTurnInput,
+  DreamerCuratorTurnPurpose,
 } from "@/types/dreamer";
 
 // ===== stdin / stdout =====

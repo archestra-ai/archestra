@@ -1,6 +1,6 @@
+import type { DreamerThresholds } from "@archestra/shared/dreamer";
 import { eq } from "drizzle-orm";
 import db, { schema } from "@/database";
-import type { DreamerThresholds } from "@/types/dreamer";
 
 /**
  * The organization's settings of the dreamer: one row. Any member writes the

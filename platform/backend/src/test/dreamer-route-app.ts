@@ -3,19 +3,8 @@ import {
   EDITOR_ROLE_NAME,
   MEMBER_ROLE_NAME,
 } from "@archestra/shared";
-import { and, eq, inArray } from "drizzle-orm";
-import { afterEach } from "vitest";
-import db, { schema } from "@/database";
-import type { FastifyInstanceWithZod } from "@/fastify-instance";
-import { dreamerEvidence } from "@/models/dreamer-evidence";
-import DreamerRunModel from "@/models/dreamer-run";
-import { dreamerTransaction } from "@/models/dreamer-write";
-import dreamerRoutes from "@/routes/dreamer/dreamer.routes";
-import { canonicalRepoOf } from "@/services/dreamer-canonical-repo";
-import type { User } from "@/types";
 import {
   type DreamerChangeKind,
-  type DreamerCitation,
   type DreamerInsightKind,
   type DreamerInsightQuote,
   DreamerProblemSchema,
@@ -24,9 +13,20 @@ import {
   type DreamerScope,
   type DreamerSkipReason,
   DreamerTaskSchema,
-} from "@/types/dreamer";
+} from "@archestra/shared/dreamer";
+import { and, eq, inArray } from "drizzle-orm";
+import { afterEach } from "vitest";
+import db, { schema } from "@/database";
+import type { FastifyInstanceWithZod } from "@/fastify-instance";
+import DreamerRunModel from "@/models/dreamer-run";
+import { dreamerTransaction } from "@/models/dreamer-write";
+import dreamerRoutes from "@/routes/dreamer/dreamer.routes";
+import { canonicalRepoOf } from "@/services/dreamer-canonical-repo";
+import type { User } from "@/types";
+import { type DreamerCitation } from "@/types/dreamer";
 import { authenticatedRouteApp, USER_HEADER } from "./authenticated-route-app";
 import { overrideConfig } from "./config";
+import { publishOver } from "./dreamer-evidence";
 import { beforeEach } from "./fixtures";
 
 type EntryRef = { recordId: string; entryId: string };
@@ -170,7 +170,7 @@ export function useDreamerTestApp(): DreamerTestApp {
       for (const overrides of records) {
         const { sessionId, tasks, problems, ...fields } =
           dreamerRecord(overrides);
-        await dreamerEvidence.publish({
+        await publishOver({
           piece: {
             organizationId: ctx.organizationId,
             userId: user.id,

@@ -1,11 +1,10 @@
-import { and, asc, eq, sql } from "drizzle-orm";
-import db, { schema } from "@/database";
 import type {
   DreamerChangeKind,
-  DreamerPieceSnapshot,
-  DreamerProposalBody,
   DreamerScope,
-} from "@/types/dreamer";
+} from "@archestra/shared/dreamer";
+import { and, asc, eq, sql } from "drizzle-orm";
+import db, { schema } from "@/database";
+import type { DreamerPieceSnapshot } from "@/types/dreamer";
 import {
   type DreamerOwnerFilter,
   type DreamerViewer,
@@ -198,29 +197,12 @@ export type DreamerProposalIdentity = {
 
 // === internal ===
 
-/**
- * A proposal as it is read: its repo only when all its live citations bind
- * to one, and its body says its scope and holds no entry ids of the people
- * it cites.
- */
-function asRead<
-  T extends {
-    scope: DreamerScope;
-    repo: string | null;
-    oneRepo: boolean;
-    body: DreamerProposalBody;
-  },
->({ oneRepo, ...row }: T): Omit<T, "oneRepo"> {
-  const { cases: _, ...body } = row.body;
-  const to = body.to;
-  return {
-    ...row,
-    repo: oneRepo ? row.repo : null,
-    body:
-      typeof to === "object" && to !== null && !Array.isArray(to)
-        ? { ...body, to: { ...to, scope: row.scope } }
-        : body,
-  };
+/** A proposal as it is read: its repo only when all its live citations bind to one. */
+function asRead<T extends { repo: string | null; oneRepo: boolean }>({
+  oneRepo,
+  ...row
+}: T): Omit<T, "oneRepo"> {
+  return { ...row, repo: oneRepo ? row.repo : null };
 }
 
 function proposalColumns() {

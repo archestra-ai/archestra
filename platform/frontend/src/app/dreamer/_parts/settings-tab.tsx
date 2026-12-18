@@ -10,6 +10,7 @@ import {
 } from "@archestra/shared/dreamer";
 import { useEffect, useMemo, useState } from "react";
 import { Controller, type UseFormReturn, useForm } from "react-hook-form";
+import Link from "@/components/link";
 import { LlmModelSearchableSelect } from "@/components/llm-model-select";
 import { LlmProviderApiKeyDropdown } from "@/components/llm-provider-api-key-dropdown";
 import { QueryLoadError } from "@/components/query-load-error";
@@ -52,7 +53,7 @@ import {
  * The organization's dreamer settings: the LLM key and the model of the
  * Miner and of the Curator (the run's), the Grouper's model, the Miner's
  * batching, and the thresholds of the steps; for admins, the repository
- * access too.
+ * access too. The embedding model is the knowledge base's, shown only.
  */
 export function SettingsTab() {
   const settings = useDreamerSettings();
@@ -145,6 +146,7 @@ function SettingsForm({ settings }: { settings: DreamerSettings }) {
             <StageRow form={form} stage={MINER} />
             <StageRow form={form} stage={CURATOR} />
             <GrouperRow form={form} />
+            <EmbeddingsRow />
           </TableBody>
         </Table>
       </section>
@@ -293,6 +295,58 @@ function GrouperRow({ form }: { form: DreamerSettingsForm }) {
           placeholder={loading ? "Loading models..." : "Select model..."}
           disabled={!keyId || loading}
         />
+      </TableCell>
+    </TableRow>
+  );
+}
+
+/**
+ * The knowledge base's embedding model, read-only: the Grouper embeds
+ * insights with it when a repository has too many for one prompt.
+ */
+function EmbeddingsRow() {
+  const { data: organization } = useOrganization();
+  const { data: canOpenSettings } = useHasPermissions({
+    organizationSettings: ["read"],
+  });
+  const keyId = organization?.embeddingChatApiKeyId ?? null;
+  const model = organization?.embeddingModel ?? null;
+  const { data: apiKeys } = useAvailableLlmProviderApiKeys({
+    includeKeyId: keyId ?? undefined,
+    toastOnError: false,
+  });
+  const keyName = apiKeys?.find((key) => key.id === keyId)?.name;
+  return (
+    <TableRow className="hover:bg-transparent">
+      <TableCell>
+        <div className="font-medium">Embeddings</div>
+        <div className="text-xs text-muted-foreground">
+          Used when a repository has too many insights for one prompt.
+        </div>
+      </TableCell>
+      <TableCell className="truncate text-sm text-muted-foreground">
+        {keyName ?? "—"}
+      </TableCell>
+      <TableCell className="space-y-1 text-sm">
+        {organization && (
+          <div>
+            {keyId && model ? (
+              <span className="text-muted-foreground">{model}</span>
+            ) : (
+              <span className="text-amber-600 dark:text-amber-400">
+                Not set
+              </span>
+            )}
+          </div>
+        )}
+        {canOpenSettings && (
+          <Link
+            href="/settings/knowledge"
+            className="text-xs underline underline-offset-2"
+          >
+            Change in knowledge base settings
+          </Link>
+        )}
       </TableCell>
     </TableRow>
   );

@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useHasPermissions } from "@/lib/auth/auth.query";
+import { useOrganization } from "@/lib/organization.query";
 import type { DreamerSettings } from "./dreamer.query";
 import { SettingsTab } from "./settings-tab";
 
@@ -12,6 +13,8 @@ vi.mock("@/lib/organization.query");
 
 const MINER_KEY_ID = "6f1c2a4e-1b2d-4c3e-8f4a-5b6c7d8e9f01";
 const MINER_MODEL_ID = "0a9b8c7d-6e5f-4a3b-9c2d-1e0f2a3b4c5d";
+
+const EMBEDDING_KEY_ID = "3c2b1a0f-9e8d-4c7b-8a6f-5e4d3c2b1a09";
 
 const THRESHOLDS = {
   minPrompts: 3,
@@ -43,7 +46,10 @@ const minerKey = (provider: string) => ({
 /** The server: the dreamer settings, the Miner's key, and no models. */
 const GET_RESPONSES: Record<string, unknown> = {
   "/api/dreamer/settings": SETTINGS,
-  "/api/llm-provider-api-keys/available": [minerKey("openrouter")],
+  "/api/llm-provider-api-keys/available": [
+    minerKey("openrouter"),
+    { id: EMBEDDING_KEY_ID, name: "Embedding key", provider: "openai" },
+  ],
   "/api/llm-models/available": [],
   "/api/dreamer/settings/repo-access": {
     githubAppConfigId: null,
@@ -169,6 +175,44 @@ describe("SettingsTab", () => {
     }
     fireEvent.change(minPrompts, { target: { value: "1000" } });
     expect(save).toBeEnabled();
+  });
+
+  it("shows the knowledge base's embedding model and key", async () => {
+    vi.mocked(useOrganization).mockReturnValue({
+      data: {
+        embeddingChatApiKeyId: EMBEDDING_KEY_ID,
+        embeddingModel: "text-embedding-3-small",
+      },
+    } as never);
+    renderTab();
+
+    const row = (await screen.findByText("Embeddings")).closest("tr");
+    expect(row).toHaveTextContent("text-embedding-3-small");
+    await waitFor(() => expect(row).toHaveTextContent("Embedding key"));
+    expect(row).not.toHaveTextContent("Not set");
+    // Without the settings permission there is nowhere to link to.
+    expect(
+      screen.queryByRole("link", { name: "Change in knowledge base settings" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows Not set and links to the knowledge base settings", async () => {
+    vi.mocked(useOrganization).mockReturnValue({
+      data: { embeddingChatApiKeyId: null, embeddingModel: null },
+    } as never);
+    vi.mocked(useHasPermissions).mockImplementation(
+      (permissions) =>
+        ({
+          data: permissions.organizationSettings?.includes("read") ?? false,
+        }) as never,
+    );
+    renderTab();
+
+    const row = (await screen.findByText("Embeddings")).closest("tr");
+    expect(row).toHaveTextContent("Not set");
+    expect(
+      screen.getByRole("link", { name: "Change in knowledge base settings" }),
+    ).toHaveAttribute("href", "/settings/knowledge");
   });
 
   it("keeps a deny-all repository list when an admin saves it untouched", async () => {

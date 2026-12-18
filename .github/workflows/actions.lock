@@ -159,6 +159,7 @@ workflows:
         - 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9'
         - 'archestra-ai/.github@v1.50.0'
         - 'archestra-ai/.github@v1.51.0'
+        - 'archestra-ai/.github@v1.53.0'
         - 'astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951'
         - 'pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115'
         - 'swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0'
@@ -170,6 +171,7 @@ workflows:
         - 'actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce'
         - 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9'
         - 'archestra-ai/.github@4bdcab608c379908ba10ad970a9b4c4ad73be342'
+        - 'archestra-ai/.github@4f3a3f2c56ca7eac5315cfcc65c536971476ff0c'
         - 'archestra-ai/.github@v1.50.0'
         - 'daun/playwright-report-summary@v4.1.1'
         - 'docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550'
@@ -206,7 +208,8 @@ workflows:
     '.github/workflows/requeue-after-runner-loss.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/create-github-app-token@v3.4.0'
-    '.github/workflows/retry-nightly-platform-e2e.yml': []
+    '.github/workflows/retry-nightly-platform-e2e.yml':
+        - 'archestra-ai/.github@v1.53.0'
     '.github/workflows/stale-dependabot-prs.yml':
         - 'actions/checkout@v7.0.1'
         - 'archestra-ai/.github@4bdcab608c379908ba10ad970a9b4c4ad73be342'
@@ -355,6 +358,11 @@ dependencies:
             - 'actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc'
             - 'google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093'
             - 'google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db'
+    'archestra-ai/.github@4f3a3f2c56ca7eac5315cfcc65c536971476ff0c':
+        ref: 'v1.53.0'
+        commit: 'sha1-4f3a3f2c56ca7eac5315cfcc65c536971476ff0c'
+        owner_id: 216022683
+        repo_id: 1192166927
     'archestra-ai/.github@99b17ffa24c69a6a7eb234de0e9ac266fb348320':
         ref: 'v1.46.1'
         commit: 'sha1-99b17ffa24c69a6a7eb234de0e9ac266fb348320'
@@ -393,6 +401,11 @@ dependencies:
     'archestra-ai/.github@v1.52.0':
         ref: 'v1.52.0'
         commit: 'sha1-a3d3a450fdd820ffd779db8c9dd57df638a19ca1'
+        owner_id: 216022683
+        repo_id: 1192166927
+    'archestra-ai/.github@v1.53.0':
+        ref: 'v1.53.0'
+        commit: 'sha1-4f3a3f2c56ca7eac5315cfcc65c536971476ff0c'
         owner_id: 216022683
         repo_id: 1192166927
     'astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951':

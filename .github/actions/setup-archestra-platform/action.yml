@@ -157,6 +157,11 @@ runs:
         path: /tmp/mcp-id-jag-server.tar
         key: mcp-id-jag-server-ghcr-0.0.4-${{ runner.arch }}
 
+    # `retry <command...>` for the registry pulls below: transfers fail now
+    # and then with a connection reset or a header timeout.
+    - name: Set up retry
+      uses: archestra-ai/.github/actions/retry@4f3a3f2c56ca7eac5315cfcc65c536971476ff0c # v1.53.0
+
     # Fetch all three MCP dependency images concurrently. On a cache hit we
     # `docker load` the tarball; on a miss we pull from the registry. These
     # pulls previously ran as three serial steps (~45s wall-clock on a cold
@@ -173,22 +178,6 @@ runs:
         MCP_OAUTH_IMAGE="ghcr.io/archestra-ai/ci/mcp-example-oauth-server:0.0.1"
         MCP_JWKS_IMAGE="ghcr.io/archestra-ai/ci/mcp-server-jwks-keycloak:0.0.3"
         MCP_ID_JAG_IMAGE="ghcr.io/archestra-ai/ci/mcp-server-id-jag:0.0.4"
-
-        # retry <command...>: registry transfers fail now and then with a
-        # connection reset or a header timeout, so try up to three times.
-        retry() {
-          local attempt
-          for attempt in 1 2 3; do
-            if "$@"; then
-              return 0
-            fi
-            if [ "${attempt}" -lt 3 ]; then
-              echo "Attempt ${attempt} of 3 failed: $*; retrying in 5s..." >&2
-              sleep 5
-            fi
-          done
-          return 1
-        }
 
         # fetch_image <cache-hit> <image-ref> <tarball-path>
         # Loads from the cached tarball on a hit, otherwise pulls it.
@@ -351,22 +340,6 @@ runs:
         IN_CLUSTER_PULL: ${{ inputs.platform-image-in-cluster-pull }}
       run: |
         PIDS=()
-
-        # retry <command...>: registry transfers fail now and then with a
-        # connection reset or a header timeout, so try up to three times.
-        retry() {
-          local attempt
-          for attempt in 1 2 3; do
-            if "$@"; then
-              return 0
-            fi
-            if [ "${attempt}" -lt 3 ]; then
-              echo "Attempt ${attempt} of 3 failed: $*; retrying in 5s..." >&2
-              sleep 5
-            fi
-          done
-          return 1
-        }
 
         # load_image <image>: with an in-cluster pull the Kind node pulls the
         # image itself from the public registry. `kind load` streams the

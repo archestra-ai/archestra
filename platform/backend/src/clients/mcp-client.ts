@@ -75,6 +75,7 @@ import {
   // SPDX-SnippetEnd
 } from "@/k8s/mcp-server-runtime";
 import logger from "@/logging";
+// SPDX-SnippetEnd
 import {
   AgentIdentityBindingModel,
   AgentModel,
@@ -154,6 +155,10 @@ import {
   type OAuthRefreshOutcome,
   refreshFailureToServerFields,
 } from "@/services/oauth-refresh-classification";
+// SPDX-SnippetBegin
+// SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+import { resolveDelegatedUserId } from "@/services/service-account-delegation";
 import { workloadGrantMcpAuth } from "@/services/workload-grant/workload-grant-mcp-auth";
 import type {
   Tool as CatalogTool,
@@ -474,7 +479,11 @@ export type TargetInstallCaller = InstallCallerContext &
   Partial<
     Pick<
       TokenAuthContext,
-      "tokenId" | "isOrganizationToken" | "isExternalIdp" | "oauthClientId"
+      | "tokenId"
+      | "isOrganizationToken"
+      | "isExternalIdp"
+      | "oauthClientId"
+      | "organizationId"
     >
   >;
 
@@ -3124,7 +3133,7 @@ class McpClient {
     // account (above) overrides this to force one connection for every caller.
     const resolvedServer = await this.pickInstallForCaller(
       allServers,
-      tokenAuth,
+      await delegatedCaller(tokenAuth, owner),
       serverLookup,
     );
     if (resolvedServer) {
@@ -7871,5 +7880,37 @@ function requireAgentSignInIdentity(
     );
   }
   return identity === "platform" ? null : identity.agentId;
+}
+// SPDX-SnippetEnd
+
+// SPDX-SnippetBegin
+// SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+/**
+ * The caller whose connections a call resolved at call time uses. A service
+ * account acting on behalf of a person, through an approved delegation that
+ * covers this agent, resolves the person's, as if the person had made the
+ * call; anything else resolves its own. Asked on every call, so a revoked or
+ * paused delegation stops at the next one.
+ */
+async function delegatedCaller(
+  tokenAuth: TargetInstallCaller,
+  owner: ToolOwner,
+): Promise<TargetInstallCaller> {
+  if (
+    !tokenAuth.serviceAccountId ||
+    !tokenAuth.organizationId ||
+    owner.type !== "agent"
+  ) {
+    return tokenAuth;
+  }
+  const userId = await resolveDelegatedUserId({
+    serviceAccountId: tokenAuth.serviceAccountId,
+    agentId: owner.id,
+    organizationId: tokenAuth.organizationId,
+  });
+  return userId
+    ? { userId, organizationId: tokenAuth.organizationId }
+    : tokenAuth;
 }
 // SPDX-SnippetEnd

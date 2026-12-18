@@ -1,38 +1,27 @@
+import datetime as dt
+import importlib.util
 import json
 import os
 import subprocess
 import tempfile
-import textwrap
 import time
 import unittest
+from unittest import mock
+import zipfile
 from pathlib import Path
 
 
 SCRIPTS = Path(__file__).parent
 
 
+SPEC = importlib.util.spec_from_file_location("staging", SCRIPTS / "staging-images.py")
+staging = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(staging)
+
+
 class StagingInputsTests(unittest.TestCase):
-    def deploys(self, *paths, event="push", status="ahead", before="a", unavailable=False):
-        workflow = (SCRIPTS.parent / "workflows/on-commits-to-main.yml").read_text()
-        job = workflow.split("  staging-inputs:\n")[1].split("\n  deploy-dev-platform-images:")[0]
-        script = textwrap.dedent(job.split("        run: |\n")[1])
-        files = [p if isinstance(p, dict) else {"filename": p, "status": "modified"} for p in paths]
-        comparison = {"status": status, "merge_base_commit": {"sha": before}, "files": files}
-        with tempfile.TemporaryDirectory() as tmp:
-            output = Path(tmp) / "output"
-            gh = Path(tmp) / "gh"
-            gh.write_text('#!/bin/sh\n[ "$*" = "api repos/org/project/compare/a...b" ] || exit 1\n'
-                          + ("exit 1\n" if unavailable else "cat\n"))
-            gh.chmod(0o755)
-            subprocess.run(["bash", "-eo", "pipefail", "-c", script], check=True, capture_output=True,
-                           input=json.dumps(comparison), text=True, env=os.environ | {
-                               "PATH": f"{tmp}:{os.environ['PATH']}", "GITHUB_REPOSITORY": "org/project",
-                               "BEFORE": "a", "GITHUB_SHA": "b", "GITHUB_EVENT_NAME": event,
-                               "GITHUB_OUTPUT": str(output),
-                           })
-            result = output.read_text().strip()
-            self.assertIn(result, ("deploy=false", "deploy=true"))
-            return result == "deploy=true"
+    def deploys(self, *paths):
+        return any(map(staging.affects_staging, paths))
 
     def test_pushes_outside_the_image_and_chart_skip_staging(self):
         self.assertFalse(self.deploys("platform/e2e-tests/suite.ts", "platform/desktop/src/main.rs",
@@ -53,19 +42,118 @@ class StagingInputsTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertTrue(self.deploys("platform/e2e-tests/test.ts", path))
 
-    def test_deleted_or_renamed_runtime_source_still_deploys(self):
-        self.assertTrue(self.deploys({"status": "removed", "filename": "platform/backend/src/old.ts"}))
-        self.assertTrue(self.deploys({"status": "renamed", "filename": "platform/backend/src/old.test.ts",
-                                      "previous_filename": "platform/backend/src/old.ts"}))
+    def test_batched_changes_and_renames_are_compared_as_complete_git_trees(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            def git(*args):
+                return subprocess.check_output(["git", "-c", "user.name=CI", "-c", "user.email=ci@example.com",
+                                                *args], cwd=tmp, text=True).strip()
+            git("init", "-q")
+            path = Path(tmp, "platform/backend/server.ts")
+            path.parent.mkdir(parents=True)
+            path.write_text("hello")
+            git("add", ".")
+            git("commit", "-qm", "initial")
+            base = git("rev-parse", "HEAD")
+            path.rename(path.with_suffix(".test.ts"))
+            git("add", ".")
+            git("commit", "-qm", "rename into tests")
+            middle = git("rev-parse", "HEAD")
+            for i in range(310):
+                Path(tmp, f"docs-{i}.md").write_text("unrelated")
+            git("add", ".")
+            git("commit", "-qm", "docs")
+            head = git("rev-parse", "HEAD")
+            with mock.patch.dict(os.environ, GIT_DIR=str(Path(tmp, ".git"))):
+                self.assertTrue(staging.changed(base, head))
+                self.assertFalse(staging.changed(middle, head))
+                with self.assertRaises(ValueError):
+                    staging.changed("main", head)
+                for sha, deploy in [(base, "false"), (middle, "true"), (head, "true")]:
+                    output = subprocess.check_output(
+                        ["python3", str(SCRIPTS / "staging-images.py"), "current"], text=True,
+                        env=os.environ | {"GITHUB_REPOSITORY": staging.REPOSITORY, "GITHUB_EVENT_NAME": "push",
+                                          "GITHUB_SHA": sha, "MAIN_SHA": head})
+                    self.assertEqual(output.strip(), f"deploy={deploy}")
 
-    def test_manual_dispatch_and_incomplete_comparisons_build_normally(self):
-        path = "platform/e2e-tests/suite.ts"
-        self.assertTrue(self.deploys(path, event="workflow_dispatch"))
-        self.assertTrue(self.deploys(path, unavailable=True))
-        self.assertTrue(self.deploys(path, before="different"))
-        self.assertTrue(self.deploys(path, status="diverged"))
-        self.assertTrue(self.deploys())
-        self.assertTrue(self.deploys(*([path] * 300)))
+
+class StagingImageHandoffTests(unittest.TestCase):
+    def setUp(self):
+        self.sha = "a" * 40
+        self.digests = {"platform": "sha256:" + "c" * 64, "platform-slim": "sha256:" + "d" * 64}
+        self.receipt = dict(sha=self.sha, run=12, attempt=2, images=self.digests.copy())
+        self.run = dict(id=12, run_number=25, run_attempt=2, head_sha=self.sha, event="merge_group",
+                        path=".github/workflows/platform-e2e-tests.yml", head_branch="gh-readonly-queue/main/pr-7-base",
+                        repository={"full_name": staging.REPOSITORY}, head_repository={"full_name": staging.REPOSITORY})
+        self.gate = dict(name="Merge E2E Test Reports", conclusion="success")
+        self.artifact = dict(name="staging-images-2", id=44, expired=False, size_in_bytes=1000,
+                             created_at=dt.datetime.now(dt.timezone.utc).isoformat(), digest="sha256:" + "b" * 64)
+        inventory = mock.patch.object(staging, "inventory", return_value=list(self.digests))
+        inventory.start()
+        self.addCleanup(inventory.stop)
+
+    def select(self):
+        def request(path):
+            if "/workflows/" in path:
+                self.assertIn(f"event=merge_group&head_sha={self.sha}", path)
+                return {"workflow_runs": [self.run]}
+            if "/jobs?" in path:
+                self.assertIn("/runs/12/attempts/2/jobs?", path)
+                return {"jobs": [self.gate]}
+            self.assertIn("/runs/12/artifacts?name=staging-images-2", path)
+            return {"artifacts": [self.artifact]}
+
+        def fetch(repository, artifact, destination):
+            with zipfile.ZipFile(destination, "w") as archive:
+                archive.writestr(staging.FILENAME, json.dumps(self.receipt))
+        return staging.select(self.sha, request=request, fetch=fetch)
+
+    def test_only_the_successful_main_queue_attempt_can_supply_images(self):
+        self.assertEqual(self.select(), self.digests)
+        for item, changes in [
+            (self.run, {"event": "pull_request"}), (self.run, {"head_sha": "b" * 40}),
+            (self.run, {"head_branch": "gh-readonly-queue/release/1.5/pr-7-base"}),
+            (self.run, {"head_repository": {"full_name": "untrusted/fork"}}),
+            (self.run, {"path": ".github/workflows/other.yml"}), (self.artifact, {"expired": True}),
+            (self.artifact, {"name": "staging-images-1"}), (self.receipt, {"sha": "b" * 40}),
+            (self.receipt, {"attempt": 1}), (self.receipt, {"run": 11}), (self.receipt, {"images": {}}),
+            (self.receipt, {"images": dict(self.digests, platform="latest")}),
+            (self.receipt, {"images": dict(self.digests, other=self.digests["platform"])}),
+            *((self.gate, {"conclusion": result}) for result in ("failure", "skipped", "cancelled", None)),
+        ]:
+            with self.subTest(changes=changes), mock.patch.dict(item, changes), self.assertRaises(ValueError):
+                self.select()
+
+    def test_queued_digests_are_promoted_without_rebuilding_or_reading_mutable_tags(self):
+        def inspect(ref):
+            name, tag = ref.rsplit("/", 1)[1].split(":")
+            self.assertIn(tag, (f"queue-{self.sha}-12", self.sha))
+            return self.digests[name]
+        with mock.patch.object(staging, "inspect", side_effect=inspect), mock.patch.object(subprocess, "run") as docker:
+            self.assertEqual(staging.record(self.sha, 12, 2), self.receipt)
+            staging.promote(self.sha, self.select())
+        for name, digest in self.digests.items():
+            image = f"{staging.REGISTRY}/{name}"
+            docker.assert_any_call(["docker", "buildx", "imagetools", "create", "--tag", f"{image}:{self.sha}",
+                                    f"{image}@{digest}"], check=True)
+        self.assertEqual(docker.call_count, len(self.digests))
+
+    def test_mismatched_tag_after_promotion_blocks_deployment(self):
+        with mock.patch.object(subprocess, "run"), mock.patch.object(staging, "inspect", return_value="sha256:" + "e" * 64):
+            with self.assertRaisesRegex(ValueError, "differs"):
+                staging.promote(self.sha, self.digests)
+
+    def test_cache_is_optional_and_bound_to_the_last_published_platform_digest(self):
+        cache = "sha256:" + "e" * 64
+        platform = self.digests["platform"]
+        with mock.patch.object(staging, "inspect", return_value=platform):
+            receipt = staging.record(self.sha, 12, 2, cache)
+        with mock.patch.object(staging, "load_receipt", return_value=receipt):
+            self.assertEqual(staging.previous_cache(self.sha, platform), cache)
+            self.assertEqual(staging.previous_cache(self.sha, self.digests["platform-slim"]), "")
+            receipt["cache"] = "latest"
+            self.assertEqual(staging.previous_cache(self.sha, platform), "")
+            del receipt["cache"]
+            self.assertEqual(staging.previous_cache(self.sha, platform), "")
 
 
 class ImageReuseTests(unittest.TestCase):
@@ -153,7 +241,7 @@ class ImageReuseTests(unittest.TestCase):
         )
 
     def test_unchanged_context_reuses_verified_digest(self):
-        self.reuse()
+        self.reuse(VERSION=f"queue-{self.current_sha}-12345")
         self.assertTrue(self.marker.exists())
         self.assertEqual(self.output.read_text(), "reused=true\n")
 

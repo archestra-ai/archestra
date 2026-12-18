@@ -2,6 +2,10 @@ name: Build Native Multi-Arch Image
 
 on:
   workflow_call:
+    outputs:
+      staging_cache_digest:
+        description: Optional amd64 platform cache for the next main queue group
+        value: ${{ jobs.build-image.outputs.staging_cache_digest }}
     inputs:
       image_directory:
         description: "Directory containing the Dockerfile"
@@ -39,6 +43,11 @@ on:
         default: ""
       previous_image:
         description: "Optional previous image to extract static assets from"
+        required: false
+        type: string
+        default: ""
+      staging_cache_digest:
+        description: "Optional BuildKit cache from the previous main image's queue run"
         required: false
         type: string
         default: ""
@@ -152,6 +161,8 @@ jobs:
   build-image:
     name: Build ${{ inputs.image_name }} (${{ matrix.os_and_arch }})
     needs: [reuse-image]
+    outputs:
+      staging_cache_digest: ${{ steps.staging-cache.outputs.digest }}
     environment:
       name: ${{ inputs.environment }}
       deployment: false # A secrets and branch gate; nothing is deployed.
@@ -231,10 +242,34 @@ jobs:
           # build reading another image's cache leaves that cache to its owner.
           CAN_EXPORT_CACHE: ${{ inputs.push_image && inputs.auth_provider != 'none' && inputs.cache_image_name == '' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')) }}
           CACHE_COMPRESSION: ${{ inputs.cache_compression }}
+          # Keep the queue's intermediate layers separate from release inputs.
+          STAGING_BUILD: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_ref == 'refs/heads/main' && inputs.environment == 'merge-queue-build' && inputs.auth_provider == 'ghcr' && inputs.amd64_only && inputs.push_image && (inputs.image_name == 'platform' || inputs.image_name == 'platform-slim') }}
+          STAGING_CACHE: ${{ steps.build-cache.outputs.backend == 'artifact-registry' && 'us-docker.pkg.dev/friendly-path-465518-r6/ci-build-cache' || inputs.image_registry }}/platform
+          PREVIOUS_CACHE: ${{ inputs.staging_cache_digest }}
+          IMAGE_NAME: ${{ inputs.image_name }}
         run: |
           if [ "${USE_REGISTRY_CACHE}" != "true" ]; then
             echo "cache-from=" >> "$GITHUB_OUTPUT"
             echo "cache-to=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ "$STAGING_BUILD" == true ]]; then
+            # The general cache registry allows branch writes. Import only
+            # the digest recorded by the previous successful main queue job.
+            {
+              echo "cache-from<<EOF"
+              if [[ "$PREVIOUS_CACHE" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+                echo "type=registry,ref=${STAGING_CACHE}@${PREVIOUS_CACHE}"
+              fi
+              echo "type=registry,ref=${CACHE_REF}"
+              echo "EOF"
+            } >> "$GITHUB_OUTPUT"
+            if [[ "$IMAGE_NAME" == platform ]]; then
+              # Give each export a fresh name, even on concurrent builds and retries.
+              ref="${STAGING_CACHE}:staging-cache-$(openssl rand -hex 16)"
+              echo "staging-ref=$ref" >> "$GITHUB_OUTPUT"
+              echo "cache-to=type=registry,ref=$ref,mode=max,ignore-error=true" >> "$GITHUB_OUTPUT"
+            fi
             exit 0
           fi
           echo "cache-from=type=registry,ref=${CACHE_REF}" >> "$GITHUB_OUTPUT"
@@ -349,11 +384,26 @@ jobs:
           push: ${{ inputs.push_image }}
           platforms: ${{ matrix.os_and_arch }}
           outputs: ${{ inputs.push_image && format('type=image,name={0}/{1},push-by-digest=true,name-canonical=true,push=true', inputs.image_registry, inputs.image_name) || '' }}
-          version: ${{ inputs.version }}
+          # Queue tags are temporary. Bake the actual commit into the app
+          # so assigning the deployment tag requires no rebuild.
+          version: ${{ github.event_name == 'merge_group' && github.sha || inputs.version }}
           previous-image: ${{ inputs.previous_image }}
           sentry-auth-token: ${{ secrets.PLATFORM_NEXTJS_SOURCE_MAP_SENTRY_AUTH_TOKEN }}
           cache-from: ${{ steps.cache-refs.outputs.cache-from }}
           cache-to: ${{ steps.cache-refs.outputs.cache-to }}
+
+      - name: Capture optional staging cache digest
+        id: staging-cache
+        if: steps.cache-refs.outputs.staging-ref != ''
+        env:
+          CACHE_REF: ${{ steps.cache-refs.outputs.staging-ref }}
+        run: |
+          if digest=$(docker buildx imagetools inspect "$CACHE_REF" --format '{{json .Manifest}}' | jq -er .digest) &&
+             [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Staging cache export unavailable for the next build."
+          fi
 
       - name: Export digest
         if: ${{ inputs.push_image }}

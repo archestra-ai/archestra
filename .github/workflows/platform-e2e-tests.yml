@@ -1,5 +1,7 @@
 name: Platform E2E Tests
 
+# Prepare the SHA-versioned staging images on main merge groups. Only a push
+# of that exact SHA to main may promote them and dispatch a deployment.
 # Test the combined platform release candidate, including all browser and
 # hibernation projects. Scheduled and manual builds supply immutable images
 # to the byte scanner. Neither event runs the suites.
@@ -62,6 +64,7 @@ jobs:
       contents: read
     outputs:
       run: ${{ steps.diff.outputs.platform }}
+      staging: ${{ steps.diff.outputs.staging }}
     steps:
       - uses: actions/checkout@v7.0.1
         if: github.event_name == 'merge_group'
@@ -72,6 +75,7 @@ jobs:
         id: diff
         env:
           EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.event.merge_group.base_ref }}
           GH_TOKEN: ${{ github.token }}
           BASE_SHA: ${{ github.event.merge_group.base_sha }}
         run: |
@@ -85,6 +89,26 @@ jobs:
           else
             echo "platform=false" >> "$GITHUB_OUTPUT"
           fi
+
+          if [[ "$EVENT_NAME" == merge_group && "$BASE_REF" == refs/heads/main && "$GITHUB_REPOSITORY" == archestra-ai/archestra ]]; then
+            python3 .github/scripts/staging-images.py changed >> "$GITHUB_OUTPUT"
+          else
+            echo "staging=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  staging-images:
+    name: Build staging images
+    needs: [platform-e2e-inputs]
+    if: github.event_name == 'merge_group' && github.repository == 'archestra-ai/archestra' && github.event.merge_group.base_ref == 'refs/heads/main' && needs.platform-e2e-inputs.outputs.staging == 'true'
+    permissions:
+      contents: read # Check out the exact queue revision.
+      actions: read # Resolve the previous main image's staging cache.
+      packages: write # Publish run-specific candidate tags in GHCR.
+      id-token: write # Read build caches and sign CI images.
+      attestations: write # Attest the new image manifests.
+    uses: $/.github/workflows/deploy-dev-platform-images.yml
+    with:
+      version: queue-${{ github.sha }}-${{ github.run_id }}
 
   # NOTE: there are deliberately NO same-named "placeholder" jobs for the
   # NON-MATRIX checks below. GitHub treats a SKIPPED check run as satisfying a
@@ -105,19 +129,27 @@ jobs:
   # independently verifies classification and skipped test results. Docker scan PR placeholders live in
   # docker-image-scanning.yml; do not duplicate those check names here.
   platform-e2e-build-placeholder:
-    needs: [platform-e2e-inputs]
+    needs: [platform-e2e-inputs, staging-images]
     name: Build ${{ matrix.name }} Image
     runs-on: ubuntu-latest
     # Expand the named required checks for PR entry and a classified queue skip.
     # On a full queue run this placeholder matrix stays unexpanded.
-    if: (github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.platform-e2e-inputs.outputs.run == 'false'
+    if: always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.platform-e2e-inputs.outputs.run == 'false'
     strategy:
       fail-fast: false
       matrix:
         name: [Platform, MCP Server Base]
     steps:
-      - name: Skip full image build outside releases
-        run: echo "Image builds are reserved for platform releases and scanner runs."
+      - name: Check staging image publication outside releases
+        env:
+          STAGING: ${{ needs.platform-e2e-inputs.outputs.staging }}
+          RESULT: ${{ needs.staging-images.result }}
+        run: |
+          case "$STAGING:$RESULT" in
+            true:success) echo "Staging images published for this queue revision." ;;
+            false:skipped) echo "No staging images required." ;;
+            *) echo "::error::Unexpected staging build result $STAGING:$RESULT"; exit 1 ;;
+          esac
 
   # Build Docker images for e2e tests (platform and MCP server base).
   # Trusted runs push the platform image to GHCR so
@@ -171,14 +203,13 @@ jobs:
       # main keeps the `buildcache` tag. A release line reads and writes its
       # own (`buildcache-release-1.4`): its Dockerfile and base images differ
       # from main's, and main's builds replace a shared tag, so on a shared
-      # tag a release line's build found no layer to reuse. Nothing else
-      # exports a release line's intermediate layers (the staging builds that
-      # fill `buildcache-amd64` are main's), so its E2E build exports them.
+      # tag a release line's build found no layer to reuse. Its E2E build
+      # exports the release line's intermediate layers.
       # The caches this job writes (`buildcache`, `buildcache-release-*` and
       # the MCP Server Base's) live in Artifact Registry on the GCE runners:
       # exporting them to GHCR was most of the runners' internet egress. On
       # any other runner, and for untrusted PRs, they stay on GHCR. The
-      # `buildcache-amd64` the staging builds fill is read from
+      # `buildcache-amd64` that manual main builds fill is read from
       # ci-build-cache-trusted there (release builds read it, so only main
       # and release branches may write it).
       - name: Choose build cache registry
@@ -268,7 +299,7 @@ jobs:
           INPUT_TAG="${IMAGE_REPO}:input-${INPUT_HASH}"
           SLIM_INPUT_TAG="${INPUT_TAG}-slim"
           # `-e2e` suffix, NOT the bare `:${sha}` tag: the staging deploy
-          # (on-commits-to-main -> deploy-dev-platform-images) publishes its
+          # (on-commits-to-main) publishes its
           # image — built with `--build-arg VERSION=${sha}`, which bakes
           # ARCHESTRA_VERSION — under the bare
           # commit-SHA tag, and the cluster pulls that tag by name. The e2e
@@ -333,8 +364,8 @@ jobs:
           # Docker Scout reads this attached SBOM directly instead of spending
           # ~3m35s storing and indexing the image again during every scan.
           sbom: generator=docker/scout-sbom-indexer:1.24.0@sha256:4b67f29eb0d1244ab0f62de867ac5dafd7262fcd7ebbdefa6ec8aacd6b15252d
-          # Import both the E2E cache and the amd64 cache populated by staging
-          # and manual dev builds. Each workflow keeps its own writer
+          # Import the E2E cache and the amd64 cache populated by manual
+          # dev builds. Each workflow keeps its own writer
           # to avoid last-writer-wins cache-manifest clobbering.
           cache-from: |
             type=registry,ref=${{ steps.platform-cache.outputs.ref }}
@@ -1515,19 +1546,9 @@ jobs:
           target: rust-napi-musl-smoke
           provenance: "false"
 
-  # The merge queue's e2e gate. This is the required "Merge E2E Test Reports"
-  # status check — the per-shard jobs are NOT required, so this job is the only
-  # thing standing between a red shard and main.
-  #
-  # It deliberately does NOTHING but read the test-leg results: no
-  # checkout, no pnpm install, no artifact download. Report MERGING (which needs
-  # all of that) moved to the separate, non-required `platform-e2e-report` job
-  # below so it runs OFF the merge-queue critical path. Merging the report used
-  # to cost ~40-50s of checkout + `pnpm install` + blob download here, and this
-  # job is the LAST required check to go green (it needs the test jobs), so every
-  # one of those seconds delayed the merge. Stripped down, the gate reports
-  # green within runner-spinup time of the last shard finishing.
-  #
+  # Check staging and release results independently. Record the exact image
+  # digests only after the required jobs pass. Report merging stays off the
+  # critical path and cannot substitute for this check.
   # Keep the job `name:` EXACTLY "Merge E2E Test Reports" — it is the context
   # named in the branch ruleset's required status checks. Renaming it silently
   # un-gates the queue.
@@ -1536,6 +1557,7 @@ jobs:
     needs:
       [
         platform-e2e-inputs,
+        staging-images,
         platform-e2e-build,
         platform-rust-napi-musl-smoke,
         platform-e2e-k8s-tests,
@@ -1547,8 +1569,8 @@ jobs:
     if: always() && github.event_name == 'merge_group'
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    # No permissions needed: this job only inspects `needs.*.result`.
-    permissions: {}
+    permissions:
+      contents: read # Read the image inventory and local artifact action.
     steps:
       # Without this the job would succeed whenever it starts, so red test legs
       # would ride through the queue unnoticed — which is exactly how a broken
@@ -1558,6 +1580,8 @@ jobs:
         env:
           INPUT_RESULT: ${{ needs.platform-e2e-inputs.result }}
           RUN_E2E: ${{ needs.platform-e2e-inputs.outputs.run }}
+          STAGING: ${{ needs.platform-e2e-inputs.outputs.staging }}
+          STAGING_RESULT: ${{ needs.staging-images.result }}
           BUILD_RESULT: ${{ needs.platform-e2e-build.result }}
           K8S_RESULT: ${{ needs.platform-e2e-k8s-tests.result }}
           HIBERNATION_RESULT: ${{ needs.platform-e2e-hibernation-tests.result }}
@@ -1569,6 +1593,10 @@ jobs:
             echo "::error::E2E release detection failed."
             exit 1
           fi
+          case "$STAGING:$STAGING_RESULT" in
+            true:success|false:skipped) ;;
+            *) echo "::error::Unexpected staging build result $STAGING:$STAGING_RESULT"; exit 1 ;;
+          esac
           case "$RUN_E2E" in
             true) expected=success ;;
             false) expected=skipped ;;
@@ -1582,6 +1610,26 @@ jobs:
             fi
           done
           echo "Release E2E jobs: $expected"
+
+      - name: Checkout staging image inventory
+        if: needs.platform-e2e-inputs.outputs.staging == 'true'
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Resolve staging image digests
+        if: needs.platform-e2e-inputs.outputs.staging == 'true'
+        env:
+          STAGING_CACHE_DIGEST: ${{ needs.staging-images.outputs.staging_cache_digest }}
+        run: python3 .github/scripts/staging-images.py record
+      - name: Save staging image digests for main
+        if: needs.platform-e2e-inputs.outputs.staging == 'true'
+        uses: $/.github/actions/github-upload-artifact
+        with:
+          name: staging-images-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/staging-images.json
+          if-no-files-found: error
+          retention-days: 1
 
   # Merges the per-shard Playwright blob reports into a single HTML/JSON report
   # and writes the job summary. NOT a required check and NOT on the merge-queue

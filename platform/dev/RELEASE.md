@@ -40,9 +40,13 @@ Two release tracks: **RCs** publish from `main` (`1.5.0-rc.N`), **stable** relea
 
 GitHub Actions compares the merge group's base and head. A change to the platform version in `.github/release-please/.release-please-manifest.json` runs the full suite before the release PR merges, including RCs on `main` and stable versions on `release/X.Y`. A desktop-only package version bump in `platform/desktop/Cargo.toml` on `main` runs the desktop and CI script suites. Scheduled image builds still supply security scans.
 
-Ordinary PRs and backports skip automated tests and the platform production build. The queue runs static checks, policy checks and code generation. Code generation can compile native dependencies on a cache miss. A successful merge can reach staging with a regression that the next release catches. For earlier feedback, run focused tests locally. Each existing stable branch uses its own copy of the workflows.
+Ordinary PR pushes skip automated tests and the platform production build. The queue runs static checks, policy checks and code generation. Code generation can compile native dependencies on a cache miss. A successful merge can reach staging with a regression that the next release catches. For earlier feedback, run focused tests locally. Each existing stable branch uses its own copy of the workflows.
 
-On `main`, the staging workflow builds the platform images before deploying to staging and demo. It skips both steps for changes confined to excluded tests, desktop sources, screenshot tooling or unrelated CI files. The desktop release lock, Helm chart and image build recipes still trigger deployment. A manual dispatch or incomplete comparison runs the full deployment path.
+**How changes reach staging**
+
+For deployable changes the `main` merge queue builds the staging images in parallel with static checks. It reuses unchanged companion images when possible. The required **Merge E2E Test Reports** check verifies the build result and saves every image digest in `staging-images-<attempt>`. Missing images or a failed upload block the merge. Changes confined to excluded tests, desktop sources, screenshot tooling or unrelated CI files skip staging. The desktop release lock, Helm chart and image recipes still trigger it.
+
+After merge, **On commits to main** checks the exact queue SHA and successful attempt, verifies the saved digests, tags those images with the merged SHA and dispatches the staging and demo rollout. A newer deployable change on `main` supersedes an older promotion. The automatic path never rebuilds. If a direct push, changed SHA or missing artifact leaves no matching build, inspect the failed promotion. A manual dispatch of **On commits to main** on `main` rebuilds and deploys the current revision.
 
 - **RC:** merging the release PR on `main` publishes `X.Y.0-rc.N`.
 - **Stable:** merging the release PR on `release/X.Y` publishes `X.Y.Z`.
@@ -177,8 +181,8 @@ Workflow changes reach a release branch only through its own PR; changing `main`
 
 ## Image CVE Gate
 
-- **Release PRs** (on `main` and `release/X.Y`) must pass image scanning before queue entry: Platform full/slim, MCP Server Base, and p4 Shim, built from that event's synthetic merge commit. A pass applies only to that head, base, and merge candidate. Any API, build, or scanner error, cancellation, or missing result blocks. Policy: fixable critical/high CVEs.
-- **Ordinary PRs and merge groups** report an explicit no-scan decision; their other checks are unchanged. For an ad hoc scan, dispatch **Docker Image Scanning** with the exact E2E image SHA.
+- **Platform release groups** on `main` and `release/X.Y` build and scan both architectures of every release image before merge. A pass applies to the combined candidate. An API, build or scanner error, cancellation or missing result blocks the release.
+- **PR pushes and ordinary merge groups** report an explicit no-scan decision. The staging build runs independently. For an ad hoc scan, dispatch **Docker Image Scanning** with the exact E2E image SHA.
 - **Release builds** scan the exact per-architecture digests of every published image (Platform, MCP, p4, Sandbox Base, Agent Catalog) before tagging. Digests must come from the same run and source revision with the full architecture set; nothing reuses earlier images or scans. A failure blocks that image's tag and the GitHub release; sibling images and the prerelease chart may already exist, so recover in the same run (see **Troubleshooting**).
 
 ### Catch Findings Before A Release

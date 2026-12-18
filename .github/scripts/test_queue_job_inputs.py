@@ -103,6 +103,50 @@ class ClassificationTests(unittest.TestCase):
 
 
 class WorkflowPolicyTests(unittest.TestCase):
+    def test_queue_prepares_images_and_main_deploys_only_after_success(self):
+        conditions = {}
+        for filename, jobs in {
+            "platform-e2e-tests": ["staging-images"],
+            "on-commits-to-main": ["promote-staging-images", "deploy-dev-platform-images", "deploy-to-staging-and-demo"],
+        }.items():
+            source = (ROOT / f".github/workflows/{filename}.yml").read_text()
+            for job in jobs:
+                body = source.split(f"\n  {job}:\n", 1)[1]
+                guard = re.search(r"^    if: (.*(?:\n      .*)*)", body, re.M).group(1)
+                conditions[job] = guard.removeprefix(">-").strip()
+        program = r"""
+const vm = require('node:vm');
+const assert = require('node:assert/strict');
+const conditions = JSON.parse(process.argv[1]);
+const main = 'refs/heads/main', repo = 'archestra-ai/archestra';
+function runs(job, event_name, {ref = main, repository = repo, staging = 'true', result = 'success', stopped = false} = {}) {
+  const context = {github: {event_name, ref, repository, event: {merge_group: {base_ref: ref}}},
+    cancelled: () => stopped,
+    needs: {'platform-e2e-inputs': {outputs: {staging}},
+      'promote-staging-images': {result, outputs: {deploy: staging}},
+      'deploy-dev-platform-images': {result}}};
+  return vm.runInNewContext(conditions[job].replace(/needs\.([\w-]+)/g, "needs['$1']"), context);
+}
+for (const event of ['pull_request', 'merge_group', 'push', 'workflow_dispatch', 'schedule']) {
+  assert.equal(runs('staging-images', event), event === 'merge_group');
+  assert.equal(runs('promote-staging-images', event), event === 'push');
+  assert.equal(runs('deploy-dev-platform-images', event), event === 'workflow_dispatch');
+  for (const result of ['success', 'failure', 'cancelled', 'skipped', '']) {
+    for (const staging of ['true', 'false', '']) {
+      const ok = result === 'success' && (event === 'workflow_dispatch' || (event === 'push' && staging === 'true'));
+      assert.equal(runs('deploy-to-staging-and-demo', event, {result, staging}), ok);
+    }
+  }
+  for (const opts of [{ref: 'refs/heads/release/1.5'}, {repository: 'other/fork'}, {stopped: true}]) {
+    assert.equal(runs('deploy-to-staging-and-demo', event, opts), false);
+  }
+}
+for (const opts of [{ref: 'refs/heads/release/1.5'}, {repository: 'other/fork'}, {staging: 'false'}, {staging: ''}]) {
+  assert.equal(runs('staging-images', 'merge_group', opts), false);
+}
+"""
+        subprocess.run(["node", "-e", program, json.dumps(conditions)], check=True)
+
     def test_workflow_conditions_select_suites_only_for_their_release(self):
         # Evaluate the workflows' actual job and step conditions. Use a diff
         # that triggers every static job so a missing step guard is visible.

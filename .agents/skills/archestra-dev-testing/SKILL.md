@@ -55,8 +55,10 @@ you cannot name the bug, there is no test to write.
 
 ## Local checks and merge queue
 
-Ordinary PRs and merge groups skip CI test suites. The queue still runs static
-checks and codegen. Ordinary platform builds run during staging deployment.
+Ordinary PRs and merge groups skip CI test suites. For deployable changes,
+the `main` queue builds staging images alongside static checks and codegen.
+A required build failure blocks the merge. After merge, `main` deploys the
+same image digests to staging and demo.
 A platform version change in the merge group runs the full
 suite, including browser tests. Desktop releases run desktop and CI script
 tests. For feedback before release, run focused checks locally from `platform/`.

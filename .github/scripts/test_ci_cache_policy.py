@@ -31,6 +31,42 @@ process.stdout.write(JSON.stringify(vm.runInNewContext(input.expression, input.c
 
 
 class CachePolicyTests(unittest.TestCase):
+    def test_staging_imports_only_pinned_layers_and_never_writes_the_release_cache(self):
+        workflow = (ROOT / ".github/workflows/build-native-multi-arch-image.yml").read_text()
+        step = workflow.split("      - name: Resolve build cache refs\n", 1)[1].split("      - name:", 1)[0]
+        expression = re.search(r"STAGING_BUILD: \$\{\{ (.*) \}\}", step).group(1)
+        script = "\n".join(line[10:] for line in step.split("        run: |\n", 1)[1].splitlines())
+        trusted = "registry.test/trusted/platform:buildcache-amd64"
+        staging = "registry.test/ci/platform"
+        digest = "sha256:" + "a" * 64
+        for image, event, branch, source, enabled in (
+            ("platform", "merge_group", "main", digest, True),
+            ("platform-slim", "merge_group", "main", digest, True),
+            ("platform", "merge_group", "main", "latest", True),
+            ("platform", "merge_group", "release/1.5", digest, False),
+            ("platform", "pull_request", "main", digest, False),
+            ("p4-shim", "merge_group", "main", digest, False),
+        ):
+            with self.subTest(image=image, event=event, branch=branch, source=source), tempfile.TemporaryDirectory() as tmp:
+                output = Path(tmp) / "output"
+                context = {"github": {"event_name": event, "event": {"merge_group": {"base_ref": f"refs/heads/{branch}"}}},
+                           "inputs": {"environment": "merge-queue-build", "amd64_only": True, "push_image": True,
+                                      "auth_provider": "ghcr", "image_name": image}}
+                self.assertIs(evaluate(expression, context), enabled)
+                subprocess.run(["bash", "-e", "-c", script], check=True, env=os.environ | {
+                    "GITHUB_OUTPUT": str(output), "USE_REGISTRY_CACHE": "true", "CAN_EXPORT_CACHE": "false",
+                    "CACHE_REF": trusted, "STAGING_BUILD": str(enabled).lower(), "STAGING_CACHE": staging,
+                    "PREVIOUS_CACHE": source, "IMAGE_NAME": image,
+                })
+                refs = output.read_text()
+                self.assertIn(f"type=registry,ref={trusted}", refs)
+                self.assertEqual(f"type=registry,ref={staging}@{digest}" in refs, enabled and source == digest)
+                self.assertNotIn("latest", refs)
+                if enabled and image == "platform":
+                    self.assertRegex(refs, rf"cache-to=type=registry,ref={staging}:staging-cache-[0-9a-f]{{32}},mode=max,ignore-error=true")
+                else:
+                    self.assertNotIn("cache-to=type=", refs)
+
     def test_dockerhub_has_no_cache_reads_or_writes(self):
         workflow = (ROOT / ".github/workflows/build-native-multi-arch-image.yml").read_text()
         step = workflow.split("      - name: Resolve build cache refs\n", 1)[1].split("      - name:", 1)[0]

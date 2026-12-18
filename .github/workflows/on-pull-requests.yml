@@ -242,8 +242,8 @@ jobs:
           # merge_group has no PR to comment on.
           comment-summary-in-pr: ${{ github.event_name == 'pull_request' && 'on-failure' || 'never' }}
 
-  # Ordinary groups check source and generated files. Build the application
-  # in the staging images after merge. Preserve the required check names.
+  # Ordinary groups check source and generated files in parallel with the
+  # staging build in platform-e2e-tests.yml. Preserve the required check names.
   platform-lint-and-unit-tests:
     name: Platform Lint and Unit Tests
     needs: [changed-inputs]

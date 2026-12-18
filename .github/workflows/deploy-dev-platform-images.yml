@@ -2,6 +2,10 @@ name: Deploy Dev Platform Images
 
 on:
   workflow_call:
+    outputs:
+      staging_cache_digest:
+        description: Optional platform layer cache for the next main queue group
+        value: ${{ jobs.publish-dev-platform-image.outputs.staging_cache_digest }}
     inputs:
       version:
         description: "Version tag for the Docker images"
@@ -29,35 +33,48 @@ jobs:
     name: Resolve previous platform image
     runs-on: ubuntu-latest
     permissions:
-      contents: read # Required to resolve the currently deployed platform image from staging.
+      contents: read # Read previous main commits and the handoff script.
+      actions: read # Verify the previous main image's optional cache digest.
       id-token: write # Required for Workload Identity Federation and GKE credential retrieval.
     outputs:
       previous_image: ${{ steps.previous-main-image.outputs.previous-image || steps.deployed-platform-image.outputs.previous-image }}
+      staging_cache_digest: ${{ steps.previous-main-image.outputs.cache-digest }}
     steps:
-      # The previous main image already contains older static chunks. Fall back
-      # to the deployed image when that commit did not publish an image.
-      - name: Check previous main image
-        id: previous-main-image
-        if: ${{ github.event_name == 'push' && github.event.before != '' }}
-        env:
-          PREVIOUS_SHA: ${{ github.event.before }}
-          IMAGE_VERSION: ${{ inputs.version || github.sha }}
-        run: |
-          candidate="ghcr.io/archestra-ai/ci/platform:${PREVIOUS_SHA}"
-          if [ "$PREVIOUS_SHA" != "$IMAGE_VERSION" ] && docker buildx imagetools inspect "$candidate" >/dev/null 2>&1; then
-            echo "previous-image=$candidate" >> "$GITHUB_OUTPUT"
-          fi
-
-      # Only the cluster fallback needs a checkout and Google credentials.
       - name: Checkout repository
-        if: ${{ steps.previous-main-image.outputs.previous-image == '' }}
         uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 1
 
+      # Queue builds never access the cluster. Use the most recent published
+      # main ancestor for previous frontend chunks, including across skipped
+      # deployments. Pin both variants to the same previous manifest.
+      - name: Check previous main image
+        id: previous-main-image
+        if: github.event_name == 'merge_group'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+        run: |
+          set -euo pipefail
+          commits=$(timeout 15 gh api "repos/$GITHUB_REPOSITORY/commits?sha=$BASE_SHA&per_page=20" --jq '.[].sha') || commits="$BASE_SHA"
+          while read -r sha; do
+            [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || exit 1
+            image=ghcr.io/archestra-ai/ci/platform
+            if digest=$(docker buildx imagetools inspect "$image:$sha" --format '{{json .Manifest}}' 2>/dev/null | jq -er .digest) &&
+               [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "previous-image=$image@$digest" >> "$GITHUB_OUTPUT"
+              PREVIOUS_SHA="$sha" PREVIOUS_DIGEST="$digest" \
+                timeout 15 python3 .github/scripts/staging-images.py previous-cache >> "$GITHUB_OUTPUT" ||
+                echo "::notice::No previous staging cache available."
+              exit 0
+            fi
+          done <<< "$commits"
+          echo "::warning::No previous main image among the last 20 commits. Building without previous chunks."
+
+      # Only manual builds use the cluster to resolve the previous image.
       - name: Authenticate to Google Cloud
-        if: ${{ steps.previous-main-image.outputs.previous-image == '' }}
+        if: github.event_name == 'workflow_dispatch'
         uses: archestra-ai/.github/actions/google-auth@v1.50.0
         with:
           service_account: ${{ secrets.DEVELOPMENT_GCP_DEPLOY_SERVICE_ACCOUNT_NAME || vars.DEVELOPMENT_GCP_DEPLOY_SERVICE_ACCOUNT_NAME }}
@@ -65,11 +82,11 @@ jobs:
           setup_gcloud: "true"
 
       - name: Install gke-gcloud-auth-plugin
-        if: ${{ steps.previous-main-image.outputs.previous-image == '' }}
+        if: github.event_name == 'workflow_dispatch'
         run: gcloud components install gke-gcloud-auth-plugin
 
       - name: Configure kubectl
-        if: ${{ steps.previous-main-image.outputs.previous-image == '' }}
+        if: github.event_name == 'workflow_dispatch'
         env:
           GKE_USE_DNS_ENDPOINT: ${{ vars.GKE_USE_DNS_ENDPOINT }}
         run: |
@@ -82,7 +99,7 @@ jobs:
 
       - name: Resolve deployed platform image
         id: deployed-platform-image
-        if: ${{ steps.previous-main-image.outputs.previous-image == '' }}
+        if: github.event_name == 'workflow_dispatch'
         run: |
           PREV_IMAGE=$(kubectl get deployment archestra-platform -n archestra \
             -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null) || true
@@ -116,34 +133,27 @@ jobs:
       version: ${{ inputs.version || github.sha }}
       push_image: true
       auth_provider: ghcr
-      # amd64-only ONLY for the automated staging deploy (push to main, via
-      # on-commits-to-main): staging runs amd64 nodes, so the arm64 leg (~9-10
-      # min, the long pole) produced an image nothing schedules.
+      # The automated staging deploy only needs amd64 on this cluster.
       # workflow_dispatch stays multi-arch so a dev build handed to a tester
       # runs natively on Apple Silicon (arm64).
       # Release images (build-platform-release-image.yml) are always multi-arch.
-      amd64_only: ${{ github.event_name == 'push' }}
+      amd64_only: ${{ github.event_name == 'merge_group' }}
       # Match the 16-core E2E builder; build arm64 natively.
       amd64_runner: ${{ vars.GCE_RUNNERS == 'on' && 'archestra-gce-16core-spot' || 'ubuntu-24.04-16core' }}
       arm64_runner: ${{ vars.GCE_RUNNERS == 'on' && 'archestra-gce-32core-arm-spot' || 'ubuntu-24.04-arm-32core' }}
       previous_image: ${{ needs.resolve-previous-platform-image.outputs.previous_image }}
-      # The Sentry source-map token lives in the staging-build environment,
-      # which only main may use. Dispatches from other branches build without
-      # uploading source maps.
-      environment: ${{ github.ref == 'refs/heads/main' && 'staging-build' || '' }}
+      staging_cache_digest: ${{ needs.resolve-previous-platform-image.outputs.staging_cache_digest }}
+      # The queue and main use their own branch-restricted build environments.
+      environment: ${{ github.event_name == 'merge_group' && 'merge-queue-build' || github.ref == 'refs/heads/main' && 'staging-build' || '' }}
     secrets:
       PLATFORM_NEXTJS_SOURCE_MAP_SENTRY_AUTH_TOKEN: ${{ secrets.PLATFORM_NEXTJS_SOURCE_MAP_SENTRY_AUTH_TOKEN }}
 
   # The Kubernetes image (the Helm chart's, published as <version>-slim on
-  # release) that staging and demo run, so every main commit exercises it
-  # before a release does. The docker run image above stays: it carries the
+  # release) that staging and demo run. The docker run image above carries the
   # previous build's frontend chunks, and docker run testers use it.
   #
-  # Built alongside the docker run image, not after it: this is the image the
-  # deploy waits for, so it must not queue behind a second build and runner.
-  # It reads the docker run image's registry cache (the two targets share every
-  # heavy stage), which holds the previous main commit's layers. Image scanning
-  # builds platform-slim from the same cache.
+  # Run both targets in parallel. They share the previous full image's cache.
+  # Only the full image exports layers for the next staging build.
   publish-dev-platform-slim-image:
     name: Build Platform Slim Dev Docker Image
     needs:
@@ -163,13 +173,14 @@ jobs:
       push_image: true
       auth_provider: ghcr
       # As above: amd64 only for the automated staging deploy.
-      amd64_only: ${{ github.event_name == 'push' }}
+      amd64_only: ${{ github.event_name == 'merge_group' }}
       # Match the 16-core E2E builder; build arm64 natively.
       amd64_runner: ${{ vars.GCE_RUNNERS == 'on' && 'archestra-gce-16core-spot' || 'ubuntu-24.04-16core' }}
       arm64_runner: ${{ vars.GCE_RUNNERS == 'on' && 'archestra-gce-32core-arm-spot' || 'ubuntu-24.04-arm-32core' }}
       cache_image_name: platform
       previous_image: ${{ needs.resolve-previous-platform-image.outputs.previous_image }}
-      environment: ${{ github.ref == 'refs/heads/main' && 'staging-build' || '' }}
+      staging_cache_digest: ${{ needs.resolve-previous-platform-image.outputs.staging_cache_digest }}
+      environment: ${{ github.event_name == 'merge_group' && 'merge-queue-build' || github.ref == 'refs/heads/main' && 'staging-build' || '' }}
     secrets:
       PLATFORM_NEXTJS_SOURCE_MAP_SENTRY_AUTH_TOKEN: ${{ secrets.PLATFORM_NEXTJS_SOURCE_MAP_SENTRY_AUTH_TOKEN }}
 
@@ -185,7 +196,7 @@ jobs:
       image_registry: ghcr.io/archestra-ai/ci
       push_image: true
       version: ${{ inputs.version || github.sha }}
-      reuse_from_version: ${{ github.event_name == 'push' && github.event.before || '' }}
+      reuse_from_version: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || '' }}
 
   publish-dev-agent-catalog-images:
     name: Build Agent Catalog Dev Images
@@ -199,7 +210,7 @@ jobs:
       image_registry: ghcr.io/archestra-ai/ci
       push_image: true
       version: ${{ inputs.version || github.sha }}
-      reuse_from_version: ${{ github.event_name == 'push' && github.event.before || '' }}
+      reuse_from_version: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || '' }}
 
   publish-dev-p4-shim-image:
     name: Build p4 Shim Dev Image
@@ -213,9 +224,8 @@ jobs:
       image_registry: ghcr.io/archestra-ai/ci
       push_image: true
       version: ${{ inputs.version || github.sha }}
-      # Main publishes p4 under each commit SHA. If its Docker context did not
-      # change, retag the previous main image instead of rebuilding both arches.
-      reuse_from_version: ${{ github.event_name == 'push' && github.event.before || '' }}
+      # Reuse the previous main image when the p4 context is unchanged.
+      reuse_from_version: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || '' }}
 
   publish-dev-sandbox-base-image:
     name: Build Sandbox Base Dev Image
@@ -229,4 +239,4 @@ jobs:
       image_registry: ghcr.io/archestra-ai/ci
       push_image: true
       version: ${{ inputs.version || github.sha }}
-      reuse_from_version: ${{ github.event_name == 'push' && github.event.before || '' }}
+      reuse_from_version: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || '' }}

@@ -146,12 +146,24 @@ class RequiredResultTests(unittest.TestCase):
             ["bash", "-e", "-c", gate_script("platform-e2e-tests.yml", "platform-e2e-merge-reports")],
             env=os.environ | {
                 "INPUT_RESULT": "success", "RUN_E2E": "true", "BUILD_RESULT": "success",
+                "STAGING": "false", "STAGING_RESULT": "skipped",
                 "K8S_RESULT": "success", "LITE_RESULT": "success",
                 "QUICKSTART_RESULT": "success", "HIBERNATION_RESULT": "success",
                 "MUSL_RESULT": "success",
             } | overrides,
             capture_output=True, text=True,
         )
+
+    def test_staging_build_is_required_even_when_release_tests_are_skipped(self):
+        skipped = {name: "skipped" for name in ("BUILD_RESULT", "K8S_RESULT", "LITE_RESULT", "QUICKSTART_RESULT",
+                                                "HIBERNATION_RESULT", "MUSL_RESULT")}
+        for settings in ({}, dict(skipped, RUN_E2E="false")):
+            for staging in ("true", "false", ""):
+                for result in ("success", "failure", "cancelled", "skipped", ""):
+                    with self.subTest(staging=staging, result=result, settings=settings):
+                        run = self.e2e(STAGING=staging, STAGING_RESULT=result, **settings)
+                        self.assertEqual(run.returncode == 0, (staging, result) in
+                                         (("true", "success"), ("false", "skipped")))
 
     def test_failed_build_cannot_pass_via_skipped_e2e_consumers(self):
         self.assertEqual(self.e2e().returncode, 0)

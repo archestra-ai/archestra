@@ -5,6 +5,7 @@ import {
   OAUTH_TOKEN_TYPE,
   WORKLOAD_AUTHORIZATION_GRANT,
 } from "@archestra/shared";
+import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import { LRUCacheManager } from "@/cache-manager";
 import { enterpriseTier } from "@/enterprise-tier";
 import logger from "@/logging";
@@ -310,7 +311,7 @@ async function requestGrantFromProvider(params: {
     requestBody,
     outboundFetch: params.outboundFetch,
     refusal: (reason) =>
-      `The workload identity provider at ${tokenEndpoint} refused to issue a Workload Authorization Grant for ${params.caller}: ${reason}. Its administrator must trust Archestra's SPIFFE issuer ${spiffeIssuer.issuer} for ${params.spiffeId}.`,
+      `The workload identity provider at ${tokenEndpoint} refused to issue a Workload Authorization Grant for ${params.caller}: ${reason}. Its administrator must trust ${archestraMcpBranding.appName}'s SPIFFE issuer ${spiffeIssuer.issuer} for ${params.spiffeId}.`,
   });
   // RFC 8693 section 2.2.1: a grant is not an access token, so it comes as
   // token type N_A, and the issued type says what it is.

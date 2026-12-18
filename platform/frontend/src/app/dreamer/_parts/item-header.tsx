@@ -115,7 +115,7 @@ export function itemHeader(params: {
         </FactList>
       </div>
     ),
-    backLink: <PageBackLink href="/dreamer">Back to Dreamer</PageBackLink>,
+    backLink: <PageBackLink href="/dreamer">Back to Nocturne</PageBackLink>,
     actionButton: (
       <ItemStepper
         ids={params.ids}

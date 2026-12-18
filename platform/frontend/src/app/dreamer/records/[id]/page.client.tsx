@@ -51,7 +51,7 @@ export function RecordPage({ id }: { id: string }) {
     <PageLayout
       title={data.title || data.sessionId}
       description={meta}
-      backLink={<PageBackLink href="/dreamer">Back to Dreamer</PageBackLink>}
+      backLink={<PageBackLink href="/dreamer">Back to Nocturne</PageBackLink>}
       stackHeaderOnMobile
       actionButton={
         <Button

@@ -102,7 +102,7 @@ export default function DreamerPage() {
 
   return (
     <PageLayout
-      title="Dreamer"
+      title="Nocturne"
       description="Rules, skills and setup changes found in the sessions people sent."
       tabs={TABS.map(({ id, label }) => ({
         label,

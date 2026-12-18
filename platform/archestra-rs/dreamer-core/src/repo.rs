@@ -2,8 +2,8 @@
 //! its git remote. Two people's clones of one repository share it; two repositories with the
 //! same name under different owners do not.
 //!
-//! The backend has the same normalization in TypeScript and in SQL; the cases in
-//! `canonical_repo_cases.json` hold all three to the same answers.
+//! The backend has the same normalization in SQL; the cases in `canonical_repo_cases.json` hold
+//! both to the same answers.
 
 use serde::{Deserialize, Serialize};
 
@@ -11,7 +11,9 @@ use serde::{Deserialize, Serialize};
 /// Only `canonical_repo` makes one, and JSON gives one only in canonical form, so a value always
 /// is canonical.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(try_from = "String", into = "String")]
+#[cfg_attr(feature = "ts", ts(as = "String"))]
 pub struct CanonicalRepo(String);
 
 impl CanonicalRepo {
@@ -48,11 +50,17 @@ impl TryFrom<String> for CanonicalRepo {
 /// - `https://user:token@Host:8443/Owner/Repo.git/` is `host/owner/repo`;
 /// - `ssh://git@host:22/owner/repo` and `git@host:owner/repo.git` are `host/owner/repo`.
 ///
+/// A remote with any non-ASCII character has none: the rules are ASCII-only, so the backend's
+/// SQL mirror gives the same answer whatever the database's collation.
+///
 /// A canonical value is itself a remote of no recognized form, so this is not idempotent: keep
 /// the raw remote and canonicalize that.
 pub fn canonical_repo(raw: &str) -> Option<CanonicalRepo> {
-    let raw = raw.trim_matches([' ', '\t', '\n', '\r']);
-    if raw.chars().any(char::is_whitespace) {
+    if !raw.is_ascii() {
+        return None;
+    }
+    let raw = raw.trim_matches(WHITESPACE);
+    if raw.contains(WHITESPACE) {
         return None;
     }
     let (host, path) = match url_parts(raw) {
@@ -85,15 +93,33 @@ pub fn canonical_repo(raw: &str) -> Option<CanonicalRepo> {
     if host.is_empty() {
         return None;
     }
-    let path = path.trim_end_matches('/');
-    let path = path.strip_suffix(".git").unwrap_or(path);
+    let path = without_git_tail(path);
     let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
     if segments.len() < 2 || segments.iter().any(|s| *s == "." || *s == "..") {
         return None;
     }
     Some(CanonicalRepo(
-        format!("{host}/{}", segments.join("/")).to_lowercase(),
+        format!("{host}/{}", segments.join("/")).to_ascii_lowercase(),
     ))
+}
+
+/// ASCII whitespace, `\v` included; the SQL mirror trims and refuses the same set.
+const WHITESPACE: [char; 6] = [' ', '\t', '\n', '\x0B', '\x0C', '\r'];
+
+/// The path without its trailing run of `/` and `.git` (any case): a value that kept one would
+/// lose it when read back as a remote, so would not be canonical.
+fn without_git_tail(mut path: &str) -> &str {
+    loop {
+        let trimmed = path.trim_end_matches('/');
+        let stripped = match trimmed.len().checked_sub(4) {
+            Some(at) if trimmed[at..].eq_ignore_ascii_case(".git") => &trimmed[..at],
+            _ => trimmed,
+        };
+        if stripped.len() == path.len() {
+            return path;
+        }
+        path = stripped;
+    }
 }
 
 struct Url<'a> {
@@ -121,14 +147,35 @@ mod tests {
         expected: Option<String>,
     }
 
-    #[test]
-    fn remotes_canonicalize_as_the_shared_cases_say() {
+    fn cases() -> Vec<Case> {
         let cases: Vec<Case> = serde_json::from_str(include_str!("canonical_repo_cases.json"))
             .expect("the cases are JSON");
         assert!(!cases.is_empty());
-        for case in cases {
+        cases
+    }
+
+    #[test]
+    fn remotes_canonicalize_as_the_shared_cases_say() {
+        for case in cases() {
             let got = canonical_repo(&case.raw).map(String::from);
             assert_eq!(got, case.expected, "raw: {:?}", case.raw);
+        }
+    }
+
+    /// The backend's SQL mirror writes what `canonical_repo` writes, and a corpus request is
+    /// parsed whole: a value `CanonicalRepo` refuses would fail every query in it.
+    #[test]
+    fn every_canonical_value_is_accepted_as_canonical() {
+        let raws = cases().into_iter().map(|case| case.raw);
+        let extra = ["https://h.io/a/b.Git.GIT//.git/", "git@h.io:a/b/.git.git"];
+        for raw in raws.chain(extra.map(String::from)) {
+            if let Some(repo) = canonical_repo(&raw) {
+                let value = String::from(repo);
+                assert!(
+                    CanonicalRepo::try_from(value.clone()).is_ok(),
+                    "raw: {raw:?} gives {value:?}"
+                );
+            }
         }
     }
 

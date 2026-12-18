@@ -2,8 +2,9 @@
 //! change their own files in the home folder (`~/.claude/CLAUDE.md`, a skill
 //! in `~/.claude/skills`). `list` shows those not applied yet, `show` one
 //! change in full, and `apply` writes it to the files here and tells
-//! Archestra, so the proposal's page shows it applied. A shared proposal
-//! goes to its repo as a pull request instead, from the proposal's page.
+//! Archestra, so the proposal's page shows it applied. `list --team` shows
+//! the team's instead, which change a repo: `apply` has Archestra open a
+//! pull request with one.
 //! The calls carry the device key of this computer, as the session uploads
 //! do: a computer with none signs in first.
 
@@ -24,6 +25,7 @@ use crate::sessions::device::{self, DeviceError};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DreamerCommand {
     List,
+    ListTeam,
     Show { id: String },
     Apply { id: String },
 }
@@ -41,10 +43,14 @@ pub enum DreamerError {
     #[error("archestra could not start: {0}")]
     Runtime(#[from] std::io::Error),
     #[error(
-        "You have no personal proposal to apply whose id starts with {0}. Run `archestra dreamer list`."
+        "No proposal has an id that starts with {0}. Run `archestra dreamer list`, or `archestra dreamer list --team`."
     )]
     Unknown(String),
-    #[error("More than one of your proposals has an id that starts with {0}. Give more of it.")]
+    #[error(
+        "{0} is an older Archestra that cannot list team proposals here. See them on its Dreamer page."
+    )]
+    NoTeamList(String),
+    #[error("More than one proposal has an id that starts with {0}. Give more of it.")]
     Ambiguous(String),
     #[error("{0}")]
     Change(String),
@@ -66,34 +72,86 @@ async fn run_in(
     command: &DreamerCommand,
 ) -> Result<ExitCode, DreamerError> {
     let api = Api::new(home, context)?;
-    let proposals = proposals(home, &api).await?;
     match command {
         DreamerCommand::List => {
-            print!("{}", list_text(&proposals));
+            print!("{}", list_text(&proposals(home, &api, Whose::Mine).await?));
+            Ok(ExitCode::SUCCESS)
+        }
+        DreamerCommand::ListTeam => {
+            print!(
+                "{}",
+                team_list_text(&proposals(home, &api, Whose::Team).await?)
+            );
             Ok(ExitCode::SUCCESS)
         }
         DreamerCommand::Show { id } => {
-            print!("{}", show_text(find(&proposals, id)?));
+            let (proposal, whose) = find_anywhere(home, &api, id).await?;
+            print!("{}", show_text(&proposal, whose));
             Ok(ExitCode::SUCCESS)
         }
-        DreamerCommand::Apply { id } => apply(home, &api, find(&proposals, id)?).await,
+        DreamerCommand::Apply { id } => {
+            let (proposal, whose) = find_anywhere(home, &api, id).await?;
+            match whose {
+                Whose::Mine => apply(home, &api, &proposal).await,
+                Whose::Team => {
+                    println!("{}", open_pull_request(&api, &proposal).await?);
+                    Ok(ExitCode::SUCCESS)
+                }
+            }
+        }
     }
+}
+
+/// Whose proposals: the person's personal ones, or the team's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Whose {
+    Mine,
+    Team,
 }
 
 /// The proposals, signing this computer in first when it has no device
 /// key, or when Archestra refuses the one it has.
-async fn proposals(home: &Path, api: &Api) -> Result<Vec<Proposal>, DreamerError> {
-    if !api.is_signed_in() {
-        sign_in(home, api).await?;
-        return Ok(api.dreamer_proposals().await?);
-    }
-    match api.dreamer_proposals().await {
-        Err(ApiError::Refused(_)) => {
-            sign_in(home, api).await?;
-            Ok(api.dreamer_proposals().await?)
+async fn proposals(home: &Path, api: &Api, whose: Whose) -> Result<Vec<Proposal>, DreamerError> {
+    if api.is_signed_in() {
+        match read(api, whose).await {
+            Err(DreamerError::Api(ApiError::Refused(_))) => {}
+            other => return other,
         }
-        other => Ok(other?),
     }
+    sign_in(home, api).await?;
+    read(api, whose).await
+}
+
+async fn read(api: &Api, whose: Whose) -> Result<Vec<Proposal>, DreamerError> {
+    match whose {
+        Whose::Mine => Ok(api.dreamer_proposals().await?),
+        Whose::Team => match api.dreamer_team_proposals().await {
+            Err(ApiError::Status { status: 404, .. }) => {
+                Err(DreamerError::NoTeamList(api.base_url().to_owned()))
+            }
+            other => Ok(other?),
+        },
+    }
+}
+
+/// The person's proposal whose id is `id` or starts with it, or else the
+/// team's.
+async fn find_anywhere(
+    home: &Path,
+    api: &Api,
+    id: &str,
+) -> Result<(Proposal, Whose), DreamerError> {
+    for whose in [Whose::Mine, Whose::Team] {
+        let proposals = match proposals(home, api, whose).await {
+            Err(DreamerError::NoTeamList(_)) => break,
+            other => other?,
+        };
+        match find(&proposals, id) {
+            Err(DreamerError::Unknown(_)) => {}
+            found => return Ok((found?.clone(), whose)),
+        }
+    }
+    Err(DreamerError::Unknown(id.trim().to_lowercase()))
 }
 
 async fn sign_in(home: &Path, api: &Api) -> Result<(), DreamerError> {
@@ -127,6 +185,26 @@ async fn apply(home: &Path, api: &Api, proposal: &Proposal) -> Result<ExitCode, 
         Err(reason) => Err(DreamerError::Change(format!(
             "The proposal was not applied: {reason}"
         ))),
+    }
+}
+
+/// Has Archestra open the pull request of a team proposal, and returns what
+/// to say of it. One that is open already is not opened again.
+async fn open_pull_request(api: &Api, proposal: &Proposal) -> Result<String, DreamerError> {
+    if let Some(url) = proposal.pull_request() {
+        return Ok(format!("The proposal already has a pull request: {url}"));
+    }
+    let apply = api.put_dreamer_pull_request(&proposal.id).await?;
+    match (apply.state.as_str(), &apply.url) {
+        ("failed", _) => Err(DreamerError::Change(format!(
+            "The pull request was not opened: {}",
+            apply.error.as_deref().unwrap_or("no reason given")
+        ))),
+        (_, Some(url)) => Ok(format!("Opened a pull request: {url}")),
+        (_, None) => Ok(format!(
+            "The pull request is being opened. See it on the proposal's page: {}",
+            proposal.url
+        )),
     }
 }
 
@@ -284,9 +362,9 @@ fn find<'a>(proposals: &'a [Proposal], id: &str) -> Result<&'a Proposal, Dreamer
 /// The words for the kind of change, as the Dreamer page says them.
 fn kind(proposal: &Proposal) -> &str {
     match proposal.change_kind.as_str() {
-        "rule" => "rule",
         "skill_edit" => "skill edit",
         "new_skill" => "new skill",
+        "setup" => "setup change",
         other => other,
     }
 }
@@ -297,15 +375,27 @@ pub(crate) fn menu_label(proposal: &Proposal) -> String {
     format!("{} to {}", kind(proposal), proposal.target)
 }
 
-/// `3f2a9c1e  rule to ~/.claude/CLAUDE.md, from 3 of 12 pieces`.
+/// `3f2a9c1e  rule to ~/.claude/CLAUDE.md, from 3 of 12 pieces`; a team
+/// one also says its repo and how many people it comes from:
+/// `3f2a9c1e  rule to AGENTS.md in github.com/acme/app, from 3 of 12 pieces of 2 people`.
 fn head_line(proposal: &Proposal, id: &str) -> String {
-    format!(
-        "{id}  {} to {}, from {} of {} pieces",
-        kind(proposal),
-        proposal.target,
-        proposal.support_pieces,
-        proposal.corpus_pieces
-    )
+    let mut line = format!("{id}  {} to {}", kind(proposal), proposal.target);
+    if let Some(repo) = &proposal.repo {
+        let _ = write!(line, " in {repo}");
+    }
+    let _ = write!(
+        line,
+        ", from {} of {} pieces",
+        proposal.support_pieces, proposal.corpus_pieces
+    );
+    match proposal.people_count {
+        Some(1) => line.push_str(" of 1 person"),
+        Some(people) => {
+            let _ = write!(line, " of {people} people");
+        }
+        None => {}
+    }
+    line
 }
 
 fn short_id(id: &str) -> &str {
@@ -322,14 +412,7 @@ fn list_text(proposals: &[Proposal]) -> String {
         n => format!("{n} personal proposals"),
     };
     let _ = writeln!(text, "{count} to apply:");
-    for proposal in proposals {
-        let _ = writeln!(text, "\n{}", head_line(proposal, short_id(&proposal.id)));
-        let _ = writeln!(text, "  Why: {}", proposal.why);
-        let _ = writeln!(text, "  Page: {}", proposal.url);
-        if let Some(error) = failed(proposal) {
-            let _ = writeln!(text, "  The last apply failed: {error}");
-        }
-    }
+    push_items(&mut text, proposals);
     let _ = writeln!(
         text,
         "\nSee a change with `archestra dreamer show <id>`, and write it to your files with `archestra dreamer apply <id>`."
@@ -337,14 +420,47 @@ fn list_text(proposals: &[Proposal]) -> String {
     text
 }
 
-fn show_text(proposal: &Proposal) -> String {
+fn team_list_text(proposals: &[Proposal]) -> String {
+    if proposals.is_empty() {
+        return "There are no team proposals to review.\n".to_owned();
+    }
+    let mut text = String::new();
+    let count = match proposals.len() {
+        1 => "1 team proposal".to_owned(),
+        n => format!("{n} team proposals"),
+    };
+    let _ = writeln!(text, "{count} to review:");
+    push_items(&mut text, proposals);
+    let _ = writeln!(
+        text,
+        "\nSee a change with `archestra dreamer show <id>`, and open a pull request with it with `archestra dreamer apply <id>`."
+    );
+    text
+}
+
+fn push_items(text: &mut String, proposals: &[Proposal]) {
+    for proposal in proposals {
+        let _ = writeln!(text, "\n{}", head_line(proposal, short_id(&proposal.id)));
+        push_about(text, proposal, "  ");
+    }
+}
+
+/// Why, the page, and how the last apply went, each line after `indent`.
+fn push_about(text: &mut String, proposal: &Proposal, indent: &str) {
+    let _ = writeln!(text, "{indent}Why: {}", proposal.why);
+    let _ = writeln!(text, "{indent}Page: {}", proposal.url);
+    if let Some(url) = proposal.pull_request() {
+        let _ = writeln!(text, "{indent}Pull request: {url}");
+    }
+    if let Some(error) = failed(proposal) {
+        let _ = writeln!(text, "{indent}The last apply failed: {error}");
+    }
+}
+
+fn show_text(proposal: &Proposal, whose: Whose) -> String {
     let mut text = String::new();
     let _ = writeln!(text, "{}", head_line(proposal, &proposal.id));
-    let _ = writeln!(text, "Why: {}", proposal.why);
-    let _ = writeln!(text, "Page: {}", proposal.url);
-    if let Some(error) = failed(proposal) {
-        let _ = writeln!(text, "The last apply failed: {error}");
-    }
+    push_about(&mut text, proposal, "");
     let total = proposal.edits.len();
     for (index, edit) in proposal.edits.iter().enumerate() {
         let what = if edit.old.is_empty() {
@@ -366,11 +482,18 @@ fn show_text(proposal: &Proposal) -> String {
             let _ = writeln!(text, "+ {line}");
         }
     }
-    let _ = writeln!(
-        text,
-        "\nWrite it to your files with `archestra dreamer apply {}`.",
-        short_id(&proposal.id)
-    );
+    let _ = match whose {
+        Whose::Mine => writeln!(
+            text,
+            "\nWrite it to your files with `archestra dreamer apply {}`.",
+            short_id(&proposal.id)
+        ),
+        Whose::Team => writeln!(
+            text,
+            "\nOpen a pull request with it with `archestra dreamer apply {}`.",
+            short_id(&proposal.id)
+        ),
+    };
     text
 }
 
@@ -405,7 +528,149 @@ mod tests {
             corpus_pieces: 12,
             url: format!("https://archestra.example/dreamer/proposals/{id}"),
             apply: None,
+            repo: None,
+            people_count: None,
         }
+    }
+
+    fn team_proposal(id: &str) -> Proposal {
+        Proposal {
+            target: "platform/AGENTS.md".into(),
+            repo: Some("github.com/acme/app".into()),
+            people_count: Some(2),
+            ..proposal(id)
+        }
+    }
+
+    #[test]
+    fn the_team_list_says_the_repo_the_people_and_the_pull_request() {
+        let mut open = team_proposal("7b0c55aa-0000-4000-8000-000000000002");
+        open.apply = Some(Apply {
+            state: "done".into(),
+            error: None,
+            url: Some("https://github.com/acme/app/pull/7".into()),
+            updated_at: String::new(),
+        });
+        assert_eq!(
+            team_list_text(&[open]),
+            "1 team proposal to review:\n\
+             \n\
+             7b0c55aa  rule to platform/AGENTS.md in github.com/acme/app, from 3 of 12 pieces of 2 people\n  \
+             Why: Pushes went out unasked.\n  \
+             Page: https://archestra.example/dreamer/proposals/7b0c55aa-0000-4000-8000-000000000002\n  \
+             Pull request: https://github.com/acme/app/pull/7\n\
+             \n\
+             See a change with `archestra dreamer show <id>`, and open a pull request with it with `archestra dreamer apply <id>`.\n"
+        );
+        assert_eq!(
+            team_list_text(&[]),
+            "There are no team proposals to review.\n"
+        );
+    }
+
+    #[test]
+    fn show_of_a_team_proposal_offers_a_pull_request() {
+        let text = show_text(
+            &team_proposal("3f2a9c1e-0000-4000-8000-000000000001"),
+            Whose::Team,
+        );
+        assert!(
+            text.ends_with(
+                "\nOpen a pull request with it with `archestra dreamer apply 3f2a9c1e`.\n"
+            ),
+            "{text}"
+        );
+    }
+
+    #[tokio::test]
+    async fn apply_of_a_team_proposal_opens_its_pull_request_once_or_says_why_not() {
+        let answer = |state: &str, url: Option<&str>, error: Option<&str>| {
+            axum::routing::put(axum::Json(
+                serde_json::json!({"state": state, "url": url, "error": error}),
+            ))
+        };
+        let pull = "https://github.com/acme/app/pull/7";
+        let (_home, api) = home_signed_in_to(
+            axum::Router::new()
+                .route(
+                    "/api/dreamer-device/proposals/opens/pull-request",
+                    answer("done", Some(pull), None),
+                )
+                .route(
+                    "/api/dreamer-device/proposals/fails/pull-request",
+                    answer("failed", None, Some("No GitHub App is chosen.")),
+                ),
+        )
+        .await;
+        assert_eq!(
+            open_pull_request(&api, &team_proposal("opens"))
+                .await
+                .unwrap(),
+            format!("Opened a pull request: {pull}")
+        );
+        assert_eq!(
+            open_pull_request(&api, &team_proposal("fails"))
+                .await
+                .unwrap_err()
+                .to_string(),
+            "The pull request was not opened: No GitHub App is chosen."
+        );
+
+        // No route answers for this id: one that is open is not asked for again.
+        let mut open = team_proposal("open");
+        open.apply = Some(Apply {
+            state: "done".into(),
+            error: None,
+            url: Some(pull.into()),
+            updated_at: String::new(),
+        });
+        assert_eq!(
+            open_pull_request(&api, &open).await.unwrap(),
+            format!("The proposal already has a pull request: {pull}")
+        );
+    }
+
+    #[tokio::test]
+    async fn show_finds_a_team_proposal_when_no_personal_one_has_the_id() {
+        let list = |id: &str| {
+            serde_json::json!([{
+                "id": id, "changeKind": "rule", "target": "AGENTS.md", "why": "",
+                "edits": [], "supportPieces": 1, "corpusPieces": 1, "url": "", "apply": null,
+            }])
+        };
+        let (home, api) = home_signed_in_to(
+            axum::Router::new()
+                .route(
+                    "/api/dreamer-device/proposals",
+                    axum::routing::get(axum::Json(list("aaaa"))),
+                )
+                .route(
+                    "/api/dreamer-device/proposals/team",
+                    axum::routing::get(axum::Json(list("bbbb"))),
+                ),
+        )
+        .await;
+        let found = async |id: &str| find_anywhere(home.path(), &api, id).await;
+        assert_eq!(found("aa").await.unwrap().1, Whose::Mine);
+        assert_eq!(found("bb").await.unwrap().1, Whose::Team);
+        assert!(matches!(found("cc").await, Err(DreamerError::Unknown(_))));
+    }
+
+    #[tokio::test]
+    async fn an_archestra_without_the_team_list_still_shows_personal_proposals() {
+        let (home, api) = home_signed_in_to(axum::Router::new().route(
+            "/api/dreamer-device/proposals",
+            axum::routing::get(axum::Json(serde_json::json!([]))),
+        ))
+        .await;
+        assert!(matches!(
+            proposals(home.path(), &api, Whose::Team).await,
+            Err(DreamerError::NoTeamList(_))
+        ));
+        assert!(matches!(
+            find_anywhere(home.path(), &api, "aa").await,
+            Err(DreamerError::Unknown(_))
+        ));
     }
 
     #[test]
@@ -414,6 +679,7 @@ mod tests {
         failed.apply = Some(Apply {
             state: "failed".into(),
             error: Some("~/.claude/CLAUDE.md does not exist.".into()),
+            url: None,
             updated_at: String::new(),
         });
         let text = list_text(&[proposal("3f2a9c1e-0000-4000-8000-000000000001"), failed]);
@@ -437,7 +703,10 @@ mod tests {
 
     #[test]
     fn show_prints_each_edit_as_lines_taken_out_and_put_in() {
-        let text = show_text(&proposal("3f2a9c1e-0000-4000-8000-000000000001"));
+        let text = show_text(
+            &proposal("3f2a9c1e-0000-4000-8000-000000000001"),
+            Whose::Mine,
+        );
         assert!(
             text.ends_with(
                 "Edit 1 of 2, replace:\n- - Be brief.\n+ - Be brief and plain.\n\
@@ -472,7 +741,6 @@ mod tests {
     /// A home folder with a current context for `url`, signed in with a
     /// device key, and an Archestra there that keeps each apply report.
     async fn signed_in_home() -> (tempfile::TempDir, Api, Reports) {
-        use crate::bridge::config::{Config, ControlPlaneConfig};
         use axum::extract::{Path as UrlPath, State};
         use axum::routing::put;
 
@@ -501,6 +769,15 @@ mod tests {
             .route("/api/dreamer-device/proposals/{id}/apply", put(report))
             .route("/api/dreamer-device/proposals/{id}/undo", put(report_undo))
             .with_state(reports.clone());
+        let (dir, api) = home_signed_in_to(app).await;
+        (dir, api, reports)
+    }
+
+    /// A home folder with a current context for an Archestra that answers
+    /// with `app`, signed in with a device key.
+    async fn home_signed_in_to(app: axum::Router) -> (tempfile::TempDir, Api) {
+        use crate::bridge::config::{Config, ControlPlaneConfig};
+
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -523,7 +800,7 @@ mod tests {
         config.save(&path).unwrap();
         let api = Api::new(dir.path(), &context).unwrap();
         assert!(api.is_signed_in());
-        (dir, api, reports)
+        (dir, api)
     }
 
     type Reports = std::sync::Arc<std::sync::Mutex<Vec<(String, serde_json::Value)>>>;
@@ -536,6 +813,7 @@ mod tests {
             apply: Some(Apply {
                 state: "running".into(),
                 error: None,
+                url: None,
                 updated_at: "2026-12-17T14:37:02.502Z".into(),
             }),
             ..proposal(id)
@@ -547,13 +825,17 @@ mod tests {
                 new: "- Ask before you push.\n".into(),
             }],
         );
-        let gone = waits(
-            "00000000-0000-4000-8000-000000000002",
-            vec![Edit {
-                old: "- Be brief.".into(),
-                new: "- Be plain.".into(),
-            }],
-        );
+        let gone = Proposal {
+            change_kind: "skill_edit".into(),
+            target: "~/.claude/skills/push/SKILL.md".into(),
+            ..waits(
+                "00000000-0000-4000-8000-000000000002",
+                vec![Edit {
+                    old: "- Be brief.".into(),
+                    new: "- Be plain.".into(),
+                }],
+            )
+        };
         let not_asked = proposal("00000000-0000-4000-8000-000000000003");
         let all = [applied.clone(), gone.clone(), not_asked];
         let mut handled = Handled::default();
@@ -572,7 +854,7 @@ mod tests {
             gone.id.clone(),
             serde_json::json!({
                 "state": "failed",
-                "error": "~/.claude/CLAUDE.md no longer has the text that edit 1 replaces: - Be brief."
+                "error": "~/.claude/skills/push/SKILL.md does not exist, so there is nothing to change."
             }),
         );
         assert_eq!(*reports.lock().unwrap(), vec![done.clone(), failed.clone()]);
@@ -604,6 +886,7 @@ mod tests {
             apply: Some(Apply {
                 state: state.into(),
                 error: None,
+                url: None,
                 updated_at: at.into(),
             }),
             ..proposal("00000000-0000-4000-8000-000000000001")

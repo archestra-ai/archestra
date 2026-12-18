@@ -6,13 +6,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use dreamer_core::CanonicalRepo;
 use dreamer_core::checkout;
+use dreamer_core::eligibility::TeamFloor;
 use dreamer_core::fit::Edit;
 use dreamer_core::sink::{
     self, BatchContext, ChangeKind, ContentHash, Destination, FrozenTarget, GroundingKind, OwnerId,
     PieceKey, ProposalDraft, Resolved, Routed, SinkLedger, TargetRef,
 };
-use dreamer_core::{CanonicalRepo, sha256_hex};
 use dreamer_curator_agent::ipc::{
     self, BearerToken, ChatTurnReply, ChatTurnRequest, HostToolName, HostToolRequest,
     ResolveTargetArgs, ResolveTargetResult, SubmitProposalArgs, SubmitProposalResult, WireUsage,
@@ -55,6 +56,7 @@ pub struct ScopeLog {
 /// One scope's sink state across the agent's tool calls.
 pub struct ScopeHost {
     ctx: BatchContext,
+    floor: TeamFloor,
     ledger: SinkLedger,
     /// What `resolve_target` returned per target, which `submit` must match.
     resolved: BTreeMap<String, Resolved>,
@@ -67,10 +69,16 @@ pub struct ScopeHost {
 }
 
 impl ScopeHost {
-    pub fn new(ctx: BatchContext, owner: OwnerId, snapshot: Option<Arc<Snapshot>>) -> Self {
+    pub fn new(
+        ctx: BatchContext,
+        floor: TeamFloor,
+        owner: OwnerId,
+        snapshot: Option<Arc<Snapshot>>,
+    ) -> Self {
         Self {
             repo: ctx.checkout.as_ref().map(|c| c.repo.clone()),
             ctx,
+            floor,
             ledger: SinkLedger::default(),
             resolved: BTreeMap::new(),
             owner,
@@ -120,7 +128,7 @@ impl ScopeHost {
         if let Some(text) = snapshot.base(&path).transpose()? {
             self.ctx.frozen.push(FrozenTarget {
                 destination,
-                hash: ContentHash(sha256_hex(text.as_bytes())),
+                hash: ContentHash::of_text(&text),
                 text,
                 protected: Vec::new(),
             });
@@ -134,7 +142,7 @@ impl ScopeHost {
         let Some(snapshot) = self.snapshot.clone() else {
             return;
         };
-        for value in checkout::lookups(&draft.grounding) {
+        for checkout::Lookup { value, .. } in checkout::lookups(&draft.grounding) {
             if !self.looked_up.insert(value.clone()) {
                 continue;
             }
@@ -150,11 +158,10 @@ impl ScopeHost {
 
     pub fn resolve_target(&mut self, args: ResolveTargetArgs) -> ResolveTargetResult {
         let shown = json!(args.target);
-        let abstain = |host: &mut Self, abstain: sink::Abstain| {
-            let reason = abstain.to_string();
+        let abstain = |host: &mut Self, code: String, reason: String| {
             host.log.abstained.push(Turned {
                 target: shown.clone(),
-                code: code_of(&abstain),
+                code,
                 reason: reason.clone(),
                 insight_ids: Vec::new(),
                 edits: Vec::new(),
@@ -163,21 +170,15 @@ impl ScopeHost {
         };
         let target = match self.sink_target(&args.target) {
             Ok(target) => target,
-            Err(a) => return abstain(self, a),
+            Err(a) => return abstain(self, code_of(&a), a.to_string()),
         };
         if let Err(unreadable) = self.freeze(&target) {
             let reason = unreadable.to_string();
-            self.log.abstained.push(Turned {
-                target: shown,
-                code: reason.split(':').next().unwrap_or_default().to_owned(),
-                reason: reason.clone(),
-                insight_ids: Vec::new(),
-                edits: Vec::new(),
-            });
-            return ResolveTargetResult::Abstain { reason };
+            let code = reason.split(':').next().unwrap_or_default().to_owned();
+            return abstain(self, code, reason);
         }
         let citations = piece_keys(&args.citations);
-        match sink::resolve(&target, &citations, &self.ledger, &self.ctx) {
+        match sink::resolve(&target, &citations, &self.ledger, &self.ctx, self.floor) {
             Ok(resolved) => {
                 let result = ResolveTargetResult::Resolved {
                     destination: resolved.destination.to_string(),
@@ -191,7 +192,7 @@ impl ScopeHost {
                 self.resolved.insert(target_key(&target), resolved);
                 result
             }
-            Err(a) => abstain(self, a),
+            Err(a) => abstain(self, code_of(&a), a.to_string()),
         }
     }
 
@@ -222,7 +223,7 @@ impl ScopeHost {
             );
         };
         self.index_grounding(&draft);
-        match sink::submit(&draft, &resolved, &mut self.ledger, &self.ctx) {
+        match sink::submit(&draft, &resolved, &mut self.ledger, &self.ctx, self.floor) {
             Ok(routed) => {
                 let proposal_ref = routed.fingerprint.0.chars().take(12).collect();
                 self.log.routed.push(routed);
@@ -400,7 +401,7 @@ impl<L: Llm> Relay<L> {
         };
         let reply = reply.unwrap_or_else(|error| {
             lock(&self.host).log.failures.push(error.clone());
-            json!({ "error": error })
+            json!(ipc::ErrorReply { error })
         });
         let mut frame = reply.to_string();
         frame.push('\n');

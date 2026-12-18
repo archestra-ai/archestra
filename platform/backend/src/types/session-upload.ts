@@ -1,3 +1,4 @@
+import type * as Wire from "@archestra/dreamer-rs/wire";
 import { z } from "zod";
 
 // Limits on what an upload may carry. Defined first: the schemas below read
@@ -41,23 +42,14 @@ export type CodingSessionMinerState = {
 };
 
 /**
- * One piece of a session. `record` is the Miner's record (its JSON from
- * `dreamer_core`), which the next review goes on from, and `checkpoint` how
- * much of the piece it covers (`dreamer_core::MinerCheckpoint`); a piece the
- * Miner skipped as private has `skipped` instead. A state written before
- * checkpoints has none, and its piece is reviewed again from scratch.
+ * One piece of a session: the Miner's record, which the next review goes on
+ * from, and its checkpoint, how much of the piece the record covers; a piece
+ * the Miner skipped as private has `skipped` instead.
  */
 export type CodingSessionPieceState = {
-  checkpoint?: CodingSessionMinerCheckpoint | null;
-  record: unknown | null;
+  checkpoint: Wire.MinerCheckpoint | null;
+  record: Wire.Record | null;
   skipped: string | null;
-};
-
-/** `dreamer_core::MinerCheckpoint`: the first `events` events, hashed, under one Miner. */
-export type CodingSessionMinerCheckpoint = {
-  miner_version: string;
-  events: number;
-  hash: string;
 };
 
 // === Request bodies ===

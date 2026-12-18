@@ -621,8 +621,9 @@ const MAIN_HELP_SESSIONS: &str =
 
 /// The line of the main help for `archestra dreamer`.
 const MAIN_HELP_DREAMER: &str =
-    "  dreamer <action>  Your personal Dreamer proposals: list them, show one,
-                    or apply one to your files here.
+    "  dreamer <action>  Dreamer proposals: list yours or the team's, show one,
+                    or apply one: yours to your files here, the team's as
+                    a pull request.
                     Run `archestra dreamer --help`.";
 
 const DREAMER_HELP: &str = "\
@@ -630,19 +631,21 @@ Usage: archestra dreamer <action>
 
 Dreamer in Archestra reads your Claude Code sessions and proposes changes
 to your setup. A personal proposal changes your own files in the home
-folder: ~/.claude/CLAUDE.md, or a skill in ~/.claude/skills. These actions
-read your personal proposals that are not applied yet. A shared proposal
-goes to its repo as a pull request, from its page in Archestra.
+folder: ~/.claude/CLAUDE.md, or a skill in ~/.claude/skills. A team
+proposal changes a repo, with a pull request.
 
 Actions:
-  list              Show each proposal: its id, the file it changes, why,
-                    and its page.
-  show <id>         Show one change in full: the lines it takes out and
-                    puts in.
-  apply <id>        Write the change to your files here, and mark the
-                    proposal applied in Archestra. It stops, and changes
-                    nothing, when your file no longer has the text the
-                    change replaces.
+  list              Show each of your personal proposals that is not applied
+                    yet: its id, the file it changes, why, and its page.
+  list --team       Show the team's proposals instead, with their repos.
+  show <id>         Show one change in full, yours or the team's: the lines
+                    it takes out and puts in.
+  apply <id>        Apply the proposal, and mark it applied in Archestra.
+                    Yours: write the change to your files here. When your
+                    file does not have the text the change replaces, the new
+                    text goes at its end. A CLAUDE.md you do not have is made.
+                    The team's: open a pull request in its repo, and show
+                    the link.
 
 An id may be its first characters, as `list` shows them: 3f2a9c1e.
 
@@ -650,7 +653,7 @@ The Apply button on a proposal's page has the tray icon apply it at once,
 while the tray icon runs. Its Undo button has the tray icon undo it, on the
 computer that applied it, unless you changed the same lines since.
 
-Each applied proposal is a commit in the git repository
+Each personal proposal you apply is a commit in the git repository
 ~/.archestra/dreamer/history, with a copy of the files it changed. Your
 own edits to those files are a commit before it. See what each proposal
 changed with `git -C ~/.archestra/dreamer/history log -p`.
@@ -1120,7 +1123,7 @@ fn parse_sessions(mut arguments: impl Iterator<Item = String>) -> Result<Invocat
     Ok(Invocation::Run(Command::Sessions(command)))
 }
 
-/// `archestra dreamer list|show <id>|apply <id>`.
+/// `archestra dreamer list [--team]|show <id>|apply <id>`.
 fn parse_dreamer(mut arguments: impl Iterator<Item = String>) -> Result<Invocation, CliError> {
     let error = |text: String| Err(CliError::Dreamer(text));
     let Some(action) = arguments.next() else {
@@ -1138,6 +1141,7 @@ fn parse_dreamer(mut arguments: impl Iterator<Item = String>) -> Result<Invocati
     }
     let command = match (action.as_str(), rest.as_slice()) {
         ("list", []) => DreamerCommand::List,
+        ("list", [flag]) if flag == "--team" => DreamerCommand::ListTeam,
         ("show", [id]) => DreamerCommand::Show { id: id.clone() },
         ("apply", [id]) => DreamerCommand::Apply { id: id.clone() },
         ("show" | "apply", []) => {
@@ -3816,6 +3820,10 @@ mod tests {
         assert_eq!(
             parse_strs(&["dreamer", "list"]),
             dreamer(DreamerCommand::List)
+        );
+        assert_eq!(
+            parse_strs(&["dreamer", "list", "--team"]),
+            dreamer(DreamerCommand::ListTeam)
         );
         assert_eq!(
             parse_strs(&["dreamer", "show", "3f2a9c1e"]),

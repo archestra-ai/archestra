@@ -204,6 +204,8 @@ export const AuditEventNameSchema = z.enum([
   // refused attempt (outcome says which). Written by the public token
   // endpoint, not a route hook.
   "serviceAccount.token_exchanged",
+  "serviceAccount.delegation_approved",
+  "serviceAccount.delegation_revoked",
   "serviceAccountFederatedCredential.created",
   "serviceAccountFederatedCredential.updated",
   "serviceAccountFederatedCredential.deleted",

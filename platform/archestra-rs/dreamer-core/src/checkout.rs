@@ -65,6 +65,7 @@ pub fn base_text(bytes: Vec<u8>) -> Result<String, BaseUnreadable> {
 
 /// One entry of `git ls-files -s`: a file, or a symlink with the target it stores.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct TrackedFile {
     pub path: String,
     /// The symlink's target as stored (`readlink`), relative to the link's folder.
@@ -84,6 +85,7 @@ pub fn wants_text(path: &str) -> bool {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct CheckoutIndex {
     /// `facts` start empty: the host adds what its lookups find.
     pub checkout: Checkout,
@@ -97,6 +99,7 @@ pub struct CheckoutIndex {
 /// One grounding value the host looks up: `pattern` is the POSIX ERE (`git grep -E`) of the
 /// value as a whole token, the rule `sink::contains_token` applies to the base and the draft.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Lookup {
     pub value: String,
     pub pattern: String,
@@ -230,19 +233,26 @@ pub fn base_path(checkout: &Checkout, target: &TargetRef) -> Option<RepoPath> {
 
 /// The grounding values the host must look up in the repository, normalized as the sink
 /// compares them. Paths and skills too: they exist by the index, but a doc may state them
-/// already. Values too short to verify anything are not looked up.
-pub fn lookups(grounding: &[Grounding]) -> BTreeSet<String> {
-    grounding
+/// already. Values too short to verify anything are not looked up. Sorted, each once.
+pub fn lookups(grounding: &[Grounding]) -> Vec<Lookup> {
+    let values: BTreeSet<String> = grounding
         .iter()
         .map(grounding_key)
         .filter(|v| meaningful_fact(v))
+        .collect();
+    values
+        .into_iter()
+        .map(|value| Lookup {
+            pattern: grep_pattern(&value),
+            value,
+        })
         .collect()
 }
 
 /// A looked-up value as `git grep -E` finds it: a whole token, as `sink::contains_token` reads
 /// a token. Metacharacters go in brackets, which hold them literally in every POSIX ERE; `^`
 /// and `\` cannot, so they are escaped.
-pub fn grep_pattern(value: &str) -> String {
+fn grep_pattern(value: &str) -> String {
     const OTHER: &str = "[^[:alnum:]_:./-]";
     let mut escaped = String::with_capacity(value.len() * 2);
     for c in value.chars() {
@@ -438,7 +448,7 @@ mod tests {
             g(GroundingKind::Path, "docs/"),
         ]);
         assert_eq!(
-            values.into_iter().collect::<Vec<_>>(),
+            values.into_iter().map(|l| l.value).collect::<Vec<_>>(),
             [
                 "ARCHESTRA_X",
                 "deploy",

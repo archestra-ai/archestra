@@ -673,9 +673,11 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.PutCodingSession]: {},
   [RouteId.PutCodingSessionFile]: {},
   [RouteId.PutAgentSetup]: {},
-  // The personal Dreamer proposals the `archestra` program applies,
+  // The Dreamer proposals the `archestra` program shows and applies,
   // authenticated by its device key in the route.
   [RouteId.GetDreamerDeviceProposals]: {},
+  [RouteId.GetDreamerDeviceTeamProposals]: {},
+  [RouteId.PutDreamerDevicePullRequest]: {},
   [RouteId.GetDreamerDeviceWaitingProposals]: {},
   [RouteId.PutDreamerDeviceApply]: {},
   [RouteId.PutDreamerDeviceUndo]: {},
@@ -1296,6 +1298,10 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.CreateServiceAccountFederatedCredential]: {},
   [RouteId.UpdateServiceAccountFederatedCredential]: {},
   [RouteId.DeleteServiceAccountFederatedCredential]: {},
+  // Any member: each acts only on delegations that name the caller.
+  [RouteId.GetMyServiceAccountDelegations]: {},
+  [RouteId.ApproveServiceAccountDelegation]: {},
+  [RouteId.RevokeServiceAccountDelegation]: {},
   // Public: the OIDC token in the body is the proof, checked in the handler
   // against the account's federated credentials. The authnz layer exempts it.
   [RouteId.ExchangeWorkloadIdentityToken]: {},
@@ -2251,7 +2257,6 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.GetRoomFile]: {},
   // Dreamer: open to every member, where the deployment turns it on; the
   // models decide which items a caller sees.
-  [RouteId.PostDreamerRecords]: {},
   [RouteId.GetDreamerRecords]: {},
   [RouteId.GetDreamerRecord]: {},
   [RouteId.StartDreamerRun]: {},

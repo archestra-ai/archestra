@@ -4936,6 +4936,27 @@
       "when": 1797606447537,
       "tag": "0704_sour_groot",
       "breakpoints": true
+    },
+    {
+      "idx": 705,
+      "version": "7",
+      "when": 1797614244702,
+      "tag": "0705_volatile_the_hand",
+      "breakpoints": true
+    },
+    {
+      "idx": 706,
+      "version": "7",
+      "when": 1797625915569,
+      "tag": "0706_tiny_expediter",
+      "breakpoints": true
+    },
+    {
+      "idx": 707,
+      "version": "7",
+      "when": 1797626335686,
+      "tag": "0707_curvy_invisible_woman",
+      "breakpoints": true
     }
   ]
 }

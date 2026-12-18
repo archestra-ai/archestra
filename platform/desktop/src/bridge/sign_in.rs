@@ -52,6 +52,7 @@ pub(crate) async fn sign_in(
     if let Some(home) = std::env::home_dir()
         && let Some(config) = with_grant(&home, http, base_url).await
     {
+        println!("This device is signed in with the sign-in of archestra.");
         return Ok(config);
     }
     let start = control_plane::start_sign_in(
@@ -133,7 +134,8 @@ pub(crate) async fn with_grant(
         warn!("the deployment registered the device with no valid tunnel id or key");
         return None;
     }
-    println!("This device is signed in with the sign-in of archestra.");
+    // No line here: a connect with `--events` links the bridge too, and
+    // its stdout is JSON only. The caller says it.
     Some(ControlPlaneConfig {
         base_url: base_url.to_owned(),
         tunnel_id: device.tunnel_id,

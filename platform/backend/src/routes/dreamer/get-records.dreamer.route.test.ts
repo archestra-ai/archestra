@@ -12,7 +12,7 @@ describe("GET /api/dreamer/records", () => {
     });
 
   test("lists the caller's records, newest day first, without their entries", async () => {
-    await ctx.send(ctx.alice, [
+    await ctx.publish(ctx.alice, [
       { sessionId: "older", day: "2026-11-30" },
       { sessionId: "newer", day: "2026-12-02" },
     ]);
@@ -37,7 +37,7 @@ describe("GET /api/dreamer/records", () => {
   });
 
   test("a person does not see another person's record", async () => {
-    await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
+    await ctx.publish(ctx.alice, [{ sessionId: "s1" }]);
     const id = await ctx.recordId(ctx.alice, "s1");
 
     // Records are their person's only, an admin's included.
@@ -53,7 +53,7 @@ describe("GET /api/dreamer/records", () => {
   });
 
   test("the list counts each record's tasks and problems", async () => {
-    await ctx.send(ctx.alice, [
+    await ctx.publish(ctx.alice, [
       {
         sessionId: "s1",
         tasks: [
@@ -69,7 +69,7 @@ describe("GET /api/dreamer/records", () => {
   });
 
   test("each task and problem of a record names the insight it is in", async () => {
-    await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
+    await ctx.publish(ctx.alice, [{ sessionId: "s1" }]);
     const id = await ctx.recordId(ctx.alice, "s1");
     const insightId = await ctx.makeInsight({
       runId: await ctx.makeRun(),
@@ -92,7 +92,7 @@ describe("GET /api/dreamer/records", () => {
   });
 
   test("a record reads with its tasks and problems for its person", async () => {
-    await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
+    await ctx.publish(ctx.alice, [{ sessionId: "s1" }]);
     const id = await ctx.recordId(ctx.alice, "s1");
 
     const response = await ctx.app.inject({

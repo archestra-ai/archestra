@@ -42,7 +42,6 @@
     "src/services/config-cache.ts",
     "src/services/connected-client-oauth.ts",
     "src/services/cross-provider-pricing.ts",
-    "src/services/dreamer-canonical-repo.ts",
     "src/services/environments/environment-isolation.ts",
     "src/services/github-app-copilot-token.ts",
     "src/services/media-pricing.ts",

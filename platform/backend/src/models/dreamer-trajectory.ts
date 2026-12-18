@@ -1,5 +1,3 @@
-import { and, asc, eq, sql } from "drizzle-orm";
-import db, { schema } from "@/database";
 import type {
   DreamerCuratorHostResult,
   DreamerCuratorScopeOutcome,
@@ -9,7 +7,9 @@ import type {
   DreamerLabelTarget,
   DreamerTrajectory,
   DreamerTrajectorySummary,
-} from "@/types/dreamer";
+} from "@archestra/shared/dreamer";
+import { and, asc, eq, sql } from "drizzle-orm";
+import db, { schema } from "@/database";
 import { uuidv7 } from "@/utils/uuid";
 import {
   pieceRefsOf,
@@ -152,13 +152,17 @@ const DreamerTrajectoryModel = {
   }): Promise<DreamerTrajectorySummary[]> {
     const trajectories = schema.dreamerCuratorTrajectoriesTable;
     const turns = schema.dreamerCuratorTurnsTable;
+    const tokens = (field: "inputTokens" | "outputTokens") =>
+      sql<number>`coalesce(sum((${turns.output} -> 'usage' ->> ${field})::bigint), 0)::int`;
     return db
       .select({
         id: trajectories.id,
         scopeKey: trajectories.scopeKey,
         outcome: trajectories.outcome,
         createdAt: trajectories.createdAt,
-        ...turnTotals(),
+        turnCount: sql<number>`count(${turns.id})::int`,
+        inputTokens: tokens("inputTokens"),
+        outputTokens: tokens("outputTokens"),
       })
       .from(trajectories)
       .leftJoin(turns, eq(turns.trajectoryId, trajectories.id))
@@ -216,7 +220,8 @@ const DreamerTrajectoryModel = {
           .orderBy(asc(turns.id));
         const tokens = (field: "inputTokens" | "outputTokens") =>
           rows.reduce(
-            (sum, { output }) => sum + (output.usage?.[field] ?? 0),
+            (sum, { output }) =>
+              sum + ("usage" in output ? output.usage[field] : 0),
             0,
           );
         return {
@@ -257,18 +262,6 @@ function readable() {
     organizationId: sql`${trajectories.organizationId}`,
     sources: sql`${trajectories.sources}`,
   })}`;
-}
-
-/** A trajectory's turn count and tokens, over its turns joined as `dreamer_curator_turns`. */
-function turnTotals() {
-  const turns = schema.dreamerCuratorTurnsTable;
-  const tokens = (field: "inputTokens" | "outputTokens") =>
-    sql<number>`coalesce(sum((${turns.output} -> 'usage' ->> ${field})::bigint), 0)::int`;
-  return {
-    turnCount: sql<number>`count(${turns.id})::int`,
-    inputTokens: tokens("inputTokens"),
-    outputTokens: tokens("outputTokens"),
-  };
 }
 
 export default DreamerTrajectoryModel;

@@ -25,33 +25,32 @@ export function ItemStepper({
   const router = useRouter();
   const query = useSearchParams().toString();
   const index = ids.indexOf(currentId);
-  const previousId = index > 0 ? ids[index - 1] : undefined;
-  const nextId = index >= 0 ? ids[index + 1] : undefined;
+  const hrefOf = (id: string | undefined) =>
+    id && `${basePath}/${id}${query ? `?${query}` : ""}`;
+  const previousHref = index > 0 ? hrefOf(ids[index - 1]) : undefined;
+  const nextHref = index >= 0 ? hrefOf(ids[index + 1]) : undefined;
 
   useEffect(() => {
-    const hrefOf = (id: string) =>
-      `${basePath}/${id}${query ? `?${query}` : ""}`;
     const onKeyDown = (event: KeyboardEvent) => {
       if (!event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) {
         return;
       }
       if (isTyping(event.target)) return;
-      const id =
+      const href =
         event.key === "ArrowLeft"
-          ? previousId
+          ? previousHref
           : event.key === "ArrowRight"
-            ? nextId
+            ? nextHref
             : undefined;
-      if (!id) return;
+      if (!href) return;
       event.preventDefault();
-      router.push(hrefOf(id));
+      router.push(href);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [basePath, query, previousId, nextId, router]);
+  }, [previousHref, nextHref, router]);
 
   if (index < 0) return null;
-  const hrefOf = (id: string) => `${basePath}/${id}${query ? `?${query}` : ""}`;
 
   return (
     <div className="flex flex-col items-end gap-1.5">
@@ -59,8 +58,8 @@ export function ItemStepper({
         <Button
           variant="outline"
           size="icon-lg"
-          disabled={!previousId}
-          onClick={() => previousId && router.push(hrefOf(previousId))}
+          disabled={!previousHref}
+          onClick={() => previousHref && router.push(previousHref)}
           aria-label="Previous"
           title="Previous (Shift+←)"
         >
@@ -72,8 +71,8 @@ export function ItemStepper({
         <Button
           variant="outline"
           size="icon-lg"
-          disabled={!nextId}
-          onClick={() => nextId && router.push(hrefOf(nextId))}
+          disabled={!nextHref}
+          onClick={() => nextHref && router.push(nextHref)}
           aria-label="Next"
           title="Next (Shift+→)"
         >
@@ -92,27 +91,10 @@ export function ItemStepper({
   );
 }
 
-/** The query a list adds to an item's link, so its page steps over that list. */
-export function listQuery(params: {
-  runId: string | undefined;
-  owner: string | undefined;
-}): string {
-  const query = new URLSearchParams();
-  if (params.runId) query.set("run", params.runId);
-  if (params.owner) query.set("owner", params.owner);
-  const text = query.toString();
-  return text ? `?${text}` : "";
-}
-
 // === internal ===
 
 /** Shift+arrow selects text in a field; leave it to the field. */
 function isTyping(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
-  return (
-    target.isContentEditable ||
-    target.tagName === "INPUT" ||
-    target.tagName === "TEXTAREA" ||
-    target.tagName === "SELECT"
-  );
+  return target.isContentEditable || target.matches("input, textarea, select");
 }

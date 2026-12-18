@@ -664,6 +664,10 @@ export const handlers: HttpHandler[] = [
     lastUsedAt: null,
   }),
 
+  // The service accounts asking to act on the caller's behalf, read by the
+  // account page.
+  ...getJson("/api/service-account-delegations/mine", []),
+
   // Agents
   ...getJson("/api/agents", agentsSeed),
   ...paths("/api/agent-catalog").map((url) =>

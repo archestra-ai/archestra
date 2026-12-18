@@ -96,10 +96,6 @@ struct RunArgs {
     curator_timeout: NonZeroU64,
 }
 
-fn home() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(PathBuf::from)
-}
-
 const KEY_ENV: &str = "OPENROUTER_API_KEY";
 /// Where a `--key-file` key sits for the moment nitpicker reads it.
 const KEY_FILE_ENV: &str = "DREAMER_LOCAL_OPENROUTER_KEY";
@@ -153,26 +149,19 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let Some(home) = home() else {
+    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
         eprintln!("HOME is not set");
         return ExitCode::from(2);
     };
-    let llm = match client(&cli) {
-        Ok(llm) => llm,
-        Err(e) => {
-            eprintln!("{e}");
-            return ExitCode::from(2);
-        }
+    let Ok(llm) = client(&cli).inspect_err(|e| eprintln!("{e}")) else {
+        return ExitCode::from(2);
     };
-    let runtime = match tokio::runtime::Builder::new_multi_thread()
+    let Ok(runtime) = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
-    {
-        Ok(runtime) => runtime,
-        Err(e) => {
-            eprintln!("cannot start the runtime: {e}");
-            return ExitCode::FAILURE;
-        }
+        .inspect_err(|e| eprintln!("cannot start the runtime: {e}"))
+    else {
+        return ExitCode::FAILURE;
     };
     runtime.block_on(run(cli, home, llm))
 }
@@ -181,19 +170,13 @@ async fn run(cli: RunArgs, home: PathBuf, llm: OpenRouter) -> ExitCode {
     // Before any paid call: a model OpenRouter does not list, or lists without a fixed price,
     // fails the run for free.
     let ids = [&cli.miner_model, &cli.grouper_model, &cli.curator_model].map(String::as_str);
-    let listed = match models(&ids).await {
-        Ok(listed) => listed,
-        Err(e) => {
-            eprintln!("{e}");
-            return ExitCode::from(2);
-        }
+    let Ok(listed) = models(&ids).await.inspect_err(|e| eprintln!("{e}")) else {
+        return ExitCode::from(2);
     };
-    let artifacts = match Artifacts::fresh_run(&cli.out) {
-        Ok(artifacts) => artifacts,
-        Err(e) => {
-            eprintln!("cannot write to {}: {e}", cli.out.display());
-            return ExitCode::FAILURE;
-        }
+    let Ok(artifacts) = Artifacts::fresh_run(&cli.out)
+        .inspect_err(|e| eprintln!("cannot write to {}: {e}", cli.out.display()))
+    else {
+        return ExitCode::FAILURE;
     };
     eprintln!("writing to {}", artifacts.root().display());
     let curator_context_window = listed
@@ -206,22 +189,18 @@ async fn run(cli: RunArgs, home: PathBuf, llm: OpenRouter) -> ExitCode {
         sessions: SessionQuery {
             dir: cli
                 .sessions
-                .clone()
                 .unwrap_or_else(|| home.join(".claude/projects")),
-            project: cli.project.clone(),
+            project: cli.project,
             limit: cli.limit.map(NonZeroUsize::get),
             window_days: cli.days,
         },
-        repos: cli.repos.clone(),
-        repo_ref: cli
-            .repo_ref
-            .clone()
-            .map_or(RepoRef::OriginDefault, RepoRef::Local),
+        repos: cli.repos,
+        repo_ref: cli.repo_ref.map_or(RepoRef::OriginDefault, RepoRef::Local),
         home,
         models: Models {
-            miner: cli.miner_model.clone(),
-            grouper: cli.grouper_model.clone(),
-            curator: cli.curator_model.clone(),
+            miner: cli.miner_model,
+            grouper: cli.grouper_model,
+            curator: cli.curator_model,
         },
         jobs: cli.jobs,
         curator_max_turns: cli.curator_max_turns,
@@ -232,13 +211,11 @@ async fn run(cli: RunArgs, home: PathBuf, llm: OpenRouter) -> ExitCode {
     };
     let result = pipeline::run(&config, Arc::clone(&llm)).await;
     let stages = llm.stats();
-    let run = match result {
-        Ok(run) => run,
-        Err(e) => {
-            let spent = total_cost(&stages);
-            eprintln!("the run failed: {e} (spent ${spent:.4})");
-            return ExitCode::FAILURE;
-        }
+    let Ok(run) = result.inspect_err(|e| {
+        let spent = total_cost(&stages);
+        eprintln!("the run failed: {e} (spent ${spent:.4})");
+    }) else {
+        return ExitCode::FAILURE;
     };
     let out = config.artifacts.root();
     match report::write(out, &config.models, &stages, &run, cli.top) {

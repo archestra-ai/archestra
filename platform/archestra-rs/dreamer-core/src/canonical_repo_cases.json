@@ -25,6 +25,10 @@
   { "raw": "https://gitlab.example.com:8443/group/subgroup/project.git", "expected": "gitlab.example.com/group/subgroup/project" },
   { "raw": "git@ssh.dev.azure.com:v3/org/project/repo", "expected": "ssh.dev.azure.com/v3/org/project/repo" },
   { "raw": "ssh://git@192.168.1.10:2222/team/tools.git", "expected": "192.168.1.10/team/tools" },
+  { "raw": "https://github.com/acme/demo.GIT", "expected": "github.com/acme/demo" },
+  { "raw": "git@github.com:acme/demo.git.git", "expected": "github.com/acme/demo" },
+  { "raw": "https://github.com/acme/demo.git/.git/", "expected": "github.com/acme/demo" },
+  { "raw": "\u000b\fgit@github.com:acme/demo.git\f", "expected": "github.com/acme/demo" },
   { "raw": "", "expected": null },
   { "raw": "   ", "expected": null },
   { "raw": "archestra", "expected": null },
@@ -45,5 +49,10 @@
   { "raw": "ssh://git@github.com:archestra-ai/archestra.git", "expected": null },
   { "raw": "https://:443/archestra-ai/archestra", "expected": null },
   { "raw": "git@github.com:archestra ai/archestra", "expected": null },
+  { "raw": "https://github.com/acme/.GIT", "expected": null },
+  { "raw": "https://github.com/acme/D\u00e9mo", "expected": null },
+  { "raw": "https://github.com/acme/\u0130stanbul", "expected": null },
+  { "raw": "\u00a0git@github.com:acme/demo.git", "expected": null },
+  { "raw": "git@github.com:acme/de\u00a0mo", "expected": null },
   { "raw": "no repo", "expected": null }
 ]

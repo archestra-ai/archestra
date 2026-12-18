@@ -45,7 +45,7 @@ export function TrajectoriesPage({ runId }: { runId: string }) {
     <PageLayout
       title={title}
       description={run ? runStatusLabel(run) : undefined}
-      backLink={<PageBackLink href="/dreamer">Back to Dreamer</PageBackLink>}
+      backLink={<PageBackLink href="/dreamer">Back to Nocturne</PageBackLink>}
       stackHeaderOnMobile
     >
       {people.isPending ? (

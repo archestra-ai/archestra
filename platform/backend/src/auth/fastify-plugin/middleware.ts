@@ -240,7 +240,7 @@ export class Authnz {
       // which the routes check.
       ((isGetOrHead || method === "PUT") &&
         url.startsWith("/api/session-uploads/")) ||
-      // So do its reads and reports of personal Dreamer proposals.
+      // So do its calls for Dreamer proposals.
       ((isGetOrHead || method === "PUT") &&
         url.startsWith("/api/dreamer-device/")) ||
       // Tunnel client of a desktop device: the tunnel endpoints check the

@@ -1,5 +1,7 @@
 //! The hosts window: one row for each host with its name over its address,
-//! its state, and "Connect" or "Disconnect", "Rename" and "Remove"; then
+//! its state over when this computer last used its sign-in there, and
+//! "Connect" or "Disconnect", "Rename", "Revoke" (only for a host this
+//! computer is signed in to) and "Remove"; then
 //! a strip with "Add from profile" and "Close". It draws
 //! [`HostsView`](crate::tray::model::HostsView), which it reads again on
 //! the timer of the tray icon while it is open, so it follows the runs
@@ -50,12 +52,15 @@ const CLASS_NAME: &str = "ArchestraTrayHosts";
 const CHANGED_MESSAGE: u32 = WM_APP + 20;
 /// The window comes to the front, with the hosts as they are now.
 const FRONT_MESSAGE: u32 = WM_APP + 21;
-/// The ids of the controls: the note over the rows, and six for each row
-/// from `FIRST_ROW` (its name, its address, its state, its three
-/// buttons). The two buttons of the strip have the ids of a dialog's.
+/// The ids of the controls: the note over the rows, and eight for each row
+/// from `FIRST_ROW` (its name, its address, its state, the last use of its
+/// sign-in, its four buttons from `FIRST_BUTTON_OF_ROW`). The two buttons
+/// of the strip have the ids of a dialog's.
 const NOTE_ID: usize = 31;
 const FIRST_ROW: usize = 300;
-const PER_ROW: usize = 6;
+const PER_ROW: usize = 8;
+const FIRST_BUTTON_OF_ROW: usize = 4;
+const BUTTONS_OF_ROW: usize = PER_ROW - FIRST_BUTTON_OF_ROW;
 const ADD_ID: usize = FIRST_BUTTON;
 const CLOSE_ID: usize = FIRST_BUTTON + 1;
 /// The window is being made: its thread has no handle for it yet.
@@ -65,8 +70,10 @@ const MAKING: usize = usize::MAX;
 struct HostsWindow {
     shared: Arc<Shared>,
     view: Option<HostsView>,
-    /// The actions of the buttons of the rows: three for each row.
-    actions: Vec<Action>,
+    /// The actions of the buttons of the rows: four for each row. `None`: a
+    /// button that the row does not show ("Revoke" of a host this computer
+    /// is not signed in to).
+    actions: Vec<Option<Action>>,
 }
 
 thread_local! {
@@ -288,7 +295,14 @@ fn show_view(window: HWND) -> bool {
                 first + 1,
             );
             child(window, "STATIC", "", SS_NOPREFIX, first + 2);
-            for part in 3..PER_ROW {
+            child(
+                window,
+                "STATIC",
+                "",
+                SS_NOPREFIX | SS_ENDELLIPSIS,
+                first + 3,
+            );
+            for part in FIRST_BUTTON_OF_ROW..PER_ROW {
                 let made = child(
                     window,
                     "BUTTON",
@@ -309,16 +323,26 @@ fn show_view(window: HWND) -> bool {
         set_text(window, first, &host.shown);
         set_text(window, first + 1, &host.address);
         set_text(window, first + 2, host.state);
+        set_text(
+            window,
+            first + 3,
+            host.last_used.as_deref().unwrap_or_default(),
+        );
         let (toggle, toggle_action) = &host.toggle;
         let buttons = [
-            (*toggle, toggle_action),
-            ("Rename", &host.rename),
-            ("Remove", &host.remove),
+            (*toggle, Some(toggle_action)),
+            ("Rename", Some(&host.rename)),
+            (model::REVOKE, host.revoke.as_ref()),
+            ("Remove", Some(&host.remove)),
         ];
         for (part, (title, action)) in buttons.into_iter().enumerate() {
-            set_text(window, first + 3 + part, title);
-            enable(window, first + 3 + part, !view.busy);
-            actions.push(action.clone());
+            let id = first + FIRST_BUTTON_OF_ROW + part;
+            set_text(window, id, title);
+            enable(window, id, !view.busy);
+            let shown = if action.is_some() { SW_SHOW } else { SW_HIDE };
+            // SAFETY: a control of this window.
+            unsafe { ShowWindow(control(window, id), shown) };
+            actions.push(action.cloned());
         }
     }
     set_text(window, NOTE_ID, view.note.as_deref().unwrap_or_default());
@@ -352,7 +376,7 @@ fn theme_rows(window: HWND) {
         return;
     };
     for index in 0..rows {
-        for part in 3..PER_ROW {
+        for part in FIRST_BUTTON_OF_ROW..PER_ROW {
             let control = control(window, FIRST_ROW + PER_ROW * index + part);
             if !control.is_null() {
                 theme::control(control, look.is_dark());
@@ -387,6 +411,7 @@ fn lay_out(window: HWND, dpi: u32) -> (i32, i32) {
         [
             widest(&["Connect", "Disconnect"]),
             widest(&["Rename"]),
+            widest(&[model::REVOKE]),
             widest(&["Remove"]),
         ],
         (widest(&[model::ADD_FROM_PROFILE]), widest(&["Close"])),
@@ -417,8 +442,9 @@ fn lay_out(window: HWND, dpi: u32) -> (i32, i32) {
         place(first, row.name);
         place(first + 1, row.address);
         place(first + 2, row.state);
+        place(first + 3, row.last_used);
         for (part, area) in row.buttons.iter().enumerate() {
-            place(first + 3 + part, *area);
+            place(first + FIRST_BUTTON_OF_ROW + part, *area);
         }
     }
     place(ADD_ID, layout.add);
@@ -489,12 +515,12 @@ fn command(window: HWND, id: usize) {
             let Some(offset) = id.checked_sub(FIRST_ROW) else {
                 return;
             };
-            let Some(part) = (offset % PER_ROW).checked_sub(3) else {
+            let Some(part) = (offset % PER_ROW).checked_sub(FIRST_BUTTON_OF_ROW) else {
                 return;
             };
-            let index = offset / PER_ROW * 3 + part;
+            let index = offset / PER_ROW * BUTTONS_OF_ROW + part;
             let Some(action) =
-                HOSTS.with_borrow(|state| state.as_ref()?.actions.get(index).cloned())
+                HOSTS.with_borrow(|state| state.as_ref()?.actions.get(index).cloned().flatten())
             else {
                 return;
             };
@@ -514,11 +540,11 @@ fn command(window: HWND, id: usize) {
     super::work(shared, move |seams| actions::perform(&action, seams));
 }
 
-/// The control `id` is in the second colour of the look: the address and
-/// the state of a host.
+/// The control `id` is in the second colour of the look: the address, the
+/// state of a host and the last use of its sign-in.
 fn is_secondary(id: usize) -> bool {
     id.checked_sub(FIRST_ROW)
-        .is_some_and(|offset| matches!(offset % PER_ROW, 1 | 2))
+        .is_some_and(|offset| matches!(offset % PER_ROW, 1..=3))
 }
 
 /// The window class of the hosts window, registered once.

@@ -103,8 +103,6 @@ pub enum LlmError {
     Transport(String),
     #[error("the model call ran past {0:?}")]
     TimedOut(Duration),
-    #[error("malformed provider reply: {0}")]
-    Malformed(String),
     #[error("cannot send the conversation: {0}")]
     Unsupported(String),
 }
@@ -454,6 +452,7 @@ pub struct Metered<L> {
     progress: Progress,
 }
 
+#[derive(Default)]
 struct Meter {
     stages: BTreeMap<Stage, StageStats>,
     step: Option<Step>,
@@ -485,11 +484,7 @@ impl<L: Llm> Metered<L> {
         let dumb = std::env::var_os("TERM").is_some_and(|t| t == "dumb");
         Self {
             llm,
-            meter: Mutex::new(Meter {
-                stages: BTreeMap::new(),
-                step: None,
-                painted: None,
-            }),
+            meter: Mutex::default(),
             progress: Progress {
                 redraw: std::io::stderr().is_terminal() && !dumb,
                 started: Instant::now(),

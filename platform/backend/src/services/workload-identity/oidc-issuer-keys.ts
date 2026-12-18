@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 // SPDX-FileCopyrightText: 2026 Archestra Inc.
 import type { JSONWebKeySet } from "jose";
-import type { Agent as UndiciAgent } from "undici";
+import type { Dispatcher } from "undici";
 import { LRUCacheManager } from "@/cache-manager";
 import {
   createPinnedOutboundDispatcher,
@@ -217,7 +217,7 @@ async function fetchJson(
           ? `${what} host did not resolve`
           : `${what} host resolves to a private or loopback address`,
       );
-    const dispatcher: UndiciAgent = pinned.dispatcher;
+    const dispatcher: Dispatcher = pinned.dispatcher;
     try {
       let response: Response;
       try {

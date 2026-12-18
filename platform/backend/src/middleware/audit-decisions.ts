@@ -217,25 +217,13 @@ export const AUDIT_DECISIONS = {
     audited: false,
     reason: "join: dreamer insight × record entry; dreamer is not audited",
   },
-  dreamerLessonsTable: {
-    audited: false,
-    reason: "dreamer job output; written by its runs, not by people",
-  },
-  dreamerLessonInsightsTable: {
-    audited: false,
-    reason: "join: dreamer lesson × insight; dreamer is not audited",
-  },
-  dreamerLessonEntriesTable: {
-    audited: false,
-    reason: "join: dreamer lesson × record entry; dreamer is not audited",
-  },
   dreamerProposalsTable: {
     audited: false,
     reason: "dreamer job output; written by its runs, not by people",
   },
-  dreamerProposalLessonsTable: {
+  dreamerProposalInsightsTable: {
     audited: false,
-    reason: "join: dreamer proposal × lesson; dreamer is not audited",
+    reason: "join: dreamer proposal × insight; dreamer is not audited",
   },
   dreamerTombstonesTable: {
     audited: false,
@@ -256,11 +244,6 @@ export const AUDIT_DECISIONS = {
     audited: false,
     reason:
       "internal dreamer, off unless the deployment turns it on; where each proposal's apply is (a pull request's link and state), not configuration",
-  },
-  dreamerSetupsTable: {
-    audited: false,
-    reason:
-      "internal dreamer, no longer written; kept until a later release drops it",
   },
   runtimeCredentialDefinitionsTable: {
     audited: true,
@@ -1175,6 +1158,11 @@ export const AUDIT_DECISIONS = {
   serviceAccountFederatedCredentialsTable: {
     audited: true,
     model: ServiceAccountFederatedCredentialModel,
+  },
+  serviceAccountDelegationsTable: {
+    audited: false,
+    reason:
+      "Child of a service account: proposing, approving and revoking are audited on the account",
   },
   oauthClientFederatedCredentialsTable: {
     audited: true,

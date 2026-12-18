@@ -1,9 +1,14 @@
+import { z } from "zod";
 import config from "@/config";
 import { resolveApiKeyFromChatApiKey } from "@/knowledge-base/kb-llm-client";
 import logger from "@/logging";
 import DreamerMinerBatchModel from "@/models/dreamer-miner-batch";
+import type { DreamerCalls } from "@/models/dreamer-run";
 import { DreamerLostClaim, type DreamerRunLease } from "@/models/dreamer-write";
-import { storeDreamerAttempt } from "@/services/dreamer-llm";
+import {
+  type DreamerAttempt,
+  storeDreamerAttempt,
+} from "@/services/dreamer-llm";
 import { getDreamerSettings } from "@/services/dreamer-settings";
 import {
   type Batch,
@@ -17,10 +22,11 @@ import {
   type MinerRequest,
   type MinerSessionOutcome,
   minerRequests,
-  resolveMinerModel,
 } from "@/services/session-upload-dreamer";
 import { uuidv7 } from "@/utils/uuid";
-import { eachLimited } from "./dreamer-run-support";
+import { resolveModel } from "./dreamer-pipeline/run/calls";
+import { pool } from "./dreamer-pipeline/run/pool";
+import { errorName } from "./dreamer-run-support";
 
 /**
  * The Miner through OpenRouter's Batch API: about half the price, answers
@@ -64,7 +70,7 @@ export async function startMinerBatch(params: {
   const { organizationId, sessions, lease } = params;
   if (sessions.length === 0) return null;
   if (!(await getDreamerSettings(organizationId)).minerBatch) return null;
-  const miner = await resolveMinerModel(organizationId);
+  const miner = await resolveModel(organizationId, "miner");
   // Only an OpenRouter API key sends batches; a ChatGPT subscription (or any
   // other key) leaves its sessions to the Miner's own calls.
   if (miner.provider !== "openrouter" || miner.route.kind !== "direct") {
@@ -98,15 +104,11 @@ export async function startMinerBatch(params: {
     slots: [],
     deletes: [],
   };
-  const planned: Array<{ customId: string; bytes: number }> = [];
+  const planned: PlannedRequest[] = [];
   for (const codingSessionId of sessions) {
     const plan = await requestsOf(codingSessionId, lease);
     if (plan?.finished) batch.finished[codingSessionId] = plan.finished;
-    for (const request of plan?.requests ?? []) {
-      const customId = uuidv7();
-      batch.requests[customId] = requestEntry(codingSessionId, request);
-      planned.push({ customId, bytes: bytesOf(request) });
-    }
+    planned.push(...noteRequests(batch, codingSessionId, plan?.requests ?? []));
   }
   // Sessions already reviewed in full are kept, so the Miner's own calls
   // do not read them again.
@@ -131,10 +133,10 @@ export async function advanceMinerBatch(params: {
   lease: DreamerRunLease;
   state: MinerBatchState;
   /**
-   * Save the state, with the tokens it newly counts, or throw when the run
+   * Save the state, with the answers it newly counts, or throw when the run
    * is no longer the worker's.
    */
-  save: (addTokens?: TokenUsage) => Promise<void>;
+  save: (counted?: DreamerCalls) => Promise<void>;
   /** The step changed nothing: show the run still moves, or throw as `save`. */
   heartbeat: () => Promise<void>;
   /** The worker shuts down: the step stops before its next write. */
@@ -151,9 +153,9 @@ export async function advanceMinerBatch(params: {
   const { state } = params;
   const batch = state.minerBatch;
   let saved = false;
-  const save = async (addTokens?: TokenUsage) => {
+  const save = async (counted?: DreamerCalls) => {
     saved = true;
-    await params.save(addTokens);
+    await params.save(counted);
   };
   // The key that sent the batches is gone, reaches another account now,
   // or has failed too long: nothing more can be sent or read. The rows
@@ -175,25 +177,20 @@ export async function advanceMinerBatch(params: {
     }
     batch.deletes = [];
     await save();
-    const result = settledOf(batch);
-    const failed = Object.values(result).filter((o) => o === "failed").length;
+    const done = doneOf(
+      batch,
+      `the API key that sent its batches ${why === "gone" ? "was removed or now reaches another account" : "was refused for over two hours"}`,
+    );
     logger.warn(
       {
         organizationId: params.organizationId,
         runId: params.lease.id,
         why,
-        failed,
+        failed: done.failed,
       },
       "[dreamer] The Miner's batches were given up: their key cannot read them",
     );
-    return {
-      done: true as const,
-      settled: result,
-      notice:
-        failed === 0
-          ? null
-          : `The Miner could not finish ${failed} sessions: the API key that sent its batches ${why === "gone" ? "was removed or now reaches another account" : "was refused for over two hours"}`,
-    };
+    return done.result;
   };
   if (batch.givenUp) return giveUp(batch.givenUp);
   const key = await keyOf(batch);
@@ -241,36 +238,26 @@ export async function advanceMinerBatch(params: {
   if (!saved) await params.heartbeat();
   const waiting = batch.slots.filter((slot) => !isSettled(slot));
   if (waiting.length === 0 && batch.deletes.length === 0) {
-    const result = settledOf(batch);
-    const failed = Object.values(result).filter((o) => o === "failed").length;
-    return {
-      done: true,
-      settled: result,
-      notice:
-        failed === 0
-          ? null
-          : `The Miner could not finish ${failed} sessions: their batches were sent with no answer or could not be read`,
-    };
+    return doneOf(
+      batch,
+      "their batches were sent with no answer or could not be read",
+    ).result;
   }
   return { done: false, at: nextStepAt(waiting) };
 }
 
-export type MinerBatchState = {
-  version: typeof MINER_BATCH_VERSION;
-  /** The run's step, as the run shows it. */
-  stage: "miner";
-  minerBatch: MinerBatch;
-};
+/** A run saved by any other version of the batch stage fails rather than resumes. */
+const MINER_BATCH_VERSION = 3;
 
-export function isMinerBatchState(state: unknown): state is MinerBatchState {
-  const s = state as Partial<MinerBatchState> | null;
-  return (
-    s?.version === MINER_BATCH_VERSION &&
-    s.stage === "miner" &&
-    typeof s.minerBatch === "object" &&
-    s.minerBatch !== null
-  );
-}
+export type MinerBatchState = z.infer<typeof MinerBatchStateSchema>;
+
+export const MinerBatchStateSchema = z.object({
+  version: z.literal(MINER_BATCH_VERSION),
+  stage: z.literal("miner"),
+  minerBatch: z.custom<MinerBatch>(
+    (batch) => typeof batch === "object" && batch !== null,
+  ),
+});
 
 /**
  * Delete the organization's batches no run waits on any more: those of a
@@ -296,7 +283,7 @@ export async function deleteOrphanMinerBatches(
       client = await clientOfKey(row.llmApiKeyId);
     } catch (error) {
       logger.warn(
-        { errorName: nameOf(error) },
+        { errorName: errorName(error) },
         "[dreamer] The key of a Miner batch could not be read to delete it",
       );
     }
@@ -333,13 +320,6 @@ export async function deleteOrphanMinerBatches(
 
 // === internal ===
 
-/**
- * 3: a request's input hash covers the Miner's system and user parts apart.
- * A batch an earlier version sent is not read: its answers would match no
- * request and go to the Miner's own calls. The run batches its sessions
- * again, and the old batch, awaited by no run, is deleted.
- */
-const MINER_BATCH_VERSION = 3;
 /** Requests and prompt characters of one batch (the API takes up to 200 MB). */
 const MAX_BATCH_REQUESTS = 5_000;
 const MAX_BATCH_CHARS = 64 * 1024 * 1024;
@@ -386,8 +366,6 @@ const ORPHAN_DELETE_FOR_MS = 7 * 24 * 60 * 60_000;
  * one until the batch's own deadline (a day or more).
  */
 const KEY_FAILING_FOR_MS = 2 * 60 * 60_000;
-
-type TokenUsage = { inputTokens: number; outputTokens: number };
 
 type GiveUpReason = "gone" | "failing";
 
@@ -499,7 +477,7 @@ class Step {
       batch: MinerBatch;
       client: OpenRouterBatchClient;
       signal: AbortSignal;
-      save: (addTokens?: TokenUsage) => Promise<void>;
+      save: (counted?: DreamerCalls) => Promise<void>;
     },
   ) {}
 
@@ -513,11 +491,10 @@ class Step {
         await DreamerMinerBatchModel.forget(entry.slotId);
         continue;
       }
-      if (entry.tries + 1 >= MAX_DELETE_TRIES) {
-        // Left to `deleteOrphanMinerBatches`, which keeps trying.
-        continue;
+      // Past its last try, left to `deleteOrphanMinerBatches`, which keeps trying.
+      if (entry.tries + 1 < MAX_DELETE_TRIES) {
+        left.push({ ...entry, tries: entry.tries + 1 });
       }
-      left.push({ ...entry, tries: entry.tries + 1 });
     }
     batch.deletes = left;
     await save();
@@ -800,16 +777,13 @@ class Step {
       pieces.add(request.pieceKey);
       wanted.set(request.codingSessionId, pieces);
     }
-    const planned: Array<{ customId: string; bytes: number }> = [];
+    const planned: PlannedRequest[] = [];
     for (const [codingSessionId, pieces] of wanted) {
-      for (const request of (
-        await requestsOf(codingSessionId, this.params.lease)
-      )?.requests ?? []) {
-        if (!pieces.has(request.pieceKey)) continue;
-        const customId = uuidv7();
-        batch.requests[customId] = requestEntry(codingSessionId, request);
-        planned.push({ customId, bytes: bytesOf(request) });
-      }
+      const plan = await requestsOf(codingSessionId, this.params.lease);
+      const requests = (plan?.requests ?? []).filter((request) =>
+        pieces.has(request.pieceKey),
+      );
+      planned.push(...noteRequests(batch, codingSessionId, requests));
     }
     batch.slots.push(...slotsOf(planned));
     await save();
@@ -880,47 +854,61 @@ class Step {
     batchUsage: Batch["usage"],
   ): Promise<void> {
     const { batch, save } = this.params;
+    const row = {
+      source: "dreamer:miner",
+      provider: "openrouter",
+      modelName: batch.model,
+    } as const;
     const byId = new Map(results.map((result) => [result.custom_id, result]));
     const share = shareOf(
       batchUsage,
       slot.customIds.map((id) => byId.get(id)),
     );
+    const charged = (billed: Billed) => ({
+      usage: billed.usage ?? share.usage,
+      cost:
+        billed.reportedCost ??
+        (billed.usage
+          ? billed.usage.inputTokens * batch.price.prompt +
+            billed.usage.outputTokens * batch.price.completion
+          : share.cost),
+    });
     for (let at = 0; at < slot.customIds.length; at += COUNT_CHUNK) {
       const uncounted = slot.customIds
         .slice(at, at + COUNT_CHUNK)
         .filter((customId) => batch.requests[customId].outcome === "pending");
       if (uncounted.length === 0) continue;
-      const tokens: TokenUsage = { inputTokens: 0, outputTokens: 0 };
-      await eachLimited(uncounted, ROW_WRITES, async (customId) => {
-        const answer = answerOf(byId.get(customId));
-        if (!answer.ok) {
-          await storeDreamerAttempt(customId, rowParams(batch), {
-            ok: false,
-            failure: answer.failure,
-          });
-          return;
-        }
-        const usage = answer.usage ?? share.usage;
-        await storeDreamerAttempt(customId, rowParams(batch), {
-          ok: true,
-          usage,
-          cost:
-            answer.reportedCost ??
-            (answer.usage
-              ? usage.inputTokens * batch.price.prompt +
-                usage.outputTokens * batch.price.completion
-              : share.cost),
-          finishReason: "stop",
-        });
-        tokens.inputTokens += usage.inputTokens;
-        tokens.outputTokens += usage.outputTokens;
+      const counted: DreamerCalls = {
+        calls: 0,
+        usage: { inputTokens: 0, outputTokens: 0 },
+      };
+      await pool({
+        items: uncounted,
+        limit: ROW_WRITES,
+        signal: this.params.signal,
+        fn: async (customId) => {
+          const answer = answerOf(byId.get(customId));
+          const stored: DreamerAttempt = answer.ok
+            ? { ok: true, ...charged(answer.billed), finishReason: "stop" }
+            : {
+                ok: false,
+                failure: answer.failure,
+                ...(answer.billed ? { billed: charged(answer.billed) } : {}),
+              };
+          await storeDreamerAttempt(customId, row, stored);
+          const billed = stored.ok ? stored : stored.billed;
+          if (!billed) return;
+          counted.calls += 1;
+          counted.usage.inputTokens += billed.usage.inputTokens;
+          counted.usage.outputTokens += billed.usage.outputTokens;
+        },
       });
       for (const customId of uncounted) {
         batch.requests[customId].outcome = answerOf(byId.get(customId)).ok
           ? "answered"
           : "failed";
       }
-      await save(tokens);
+      await save(counted);
     }
 
     const answers = new Map<
@@ -936,6 +924,7 @@ class Step {
       answers.set(request.codingSessionId, list);
     }
     for (const [codingSessionId, given] of answers) {
+      this.params.signal.throwIfAborted();
       let outcomes: Awaited<ReturnType<typeof applyMinerAnswers>>;
       try {
         outcomes = await applyMinerAnswers({
@@ -953,7 +942,7 @@ class Step {
         // As the Miner's own calls skip a session that fails: they review
         // it after the stage, and count it.
         logger.warn(
-          { codingSessionId, errorName: nameOf(error) },
+          { codingSessionId, errorName: errorName(error) },
           "[dreamer] The Miner's batch answers of a session could not be applied",
         );
         continue;
@@ -978,8 +967,9 @@ function isAwaited(row: {
   runState: unknown;
 }): boolean {
   if (row.runStatus !== "queued" && row.runStatus !== "running") return false;
-  if (!isMinerBatchState(row.runState)) return false;
-  const { slots, deletes } = row.runState.minerBatch;
+  const state = MinerBatchStateSchema.safeParse(row.runState);
+  if (!state.success) return false;
+  const { slots, deletes } = state.data.minerBatch;
   return (
     slots.some(
       (slot) =>
@@ -1208,7 +1198,7 @@ async function requestsOf(
     if (error instanceof DreamerLostClaim) throw error;
     // The Miner's own calls go through it after the stage, and count it.
     logger.warn(
-      { codingSessionId, errorName: nameOf(error) },
+      { codingSessionId, errorName: errorName(error) },
       "[dreamer] A session could not be planned for the Miner's batch",
     );
     return null;
@@ -1231,6 +1221,17 @@ function settledOf(
   return settled;
 }
 
+/** The stage's end: how it settled sessions, and `why` some failed, if any did. */
+function doneOf(batch: MinerBatch, why: string) {
+  const settled = settledOf(batch);
+  const failed = Object.values(settled).filter((o) => o === "failed").length;
+  const notice =
+    failed === 0
+      ? null
+      : `The Miner could not finish ${failed} sessions: ${why}`;
+  return { failed, result: { done: true as const, settled, notice } };
+}
+
 /**
  * An equal share of the batch's tokens and cost, for each answer whose
  * result does not give its own.
@@ -1238,7 +1239,7 @@ function settledOf(
 function shareOf(
   usage: Batch["usage"],
   results: Array<BatchResult | undefined>,
-): { usage: TokenUsage; cost: number | undefined } {
+): { usage: DreamerCalls["usage"]; cost: number | undefined } {
   const answered = results.filter(
     (result) => result?.response?.status_code === 200,
   ).length;
@@ -1254,18 +1255,6 @@ function shareOf(
   };
 }
 
-function clientOf(miner: {
-  provider: string;
-  apiKey: string | undefined;
-  baseUrl: string | null;
-}): OpenRouterBatchClient | null {
-  if (miner.provider !== "openrouter" || !miner.apiKey) return null;
-  return new OpenRouterBatchClient({
-    baseUrl: miner.baseUrl ?? config.llm.openrouter.baseUrl,
-    apiKey: miner.apiKey,
-  });
-}
-
 /**
  * The client of the key that sent a batch: only its account has it. Null
  * when the key is gone or has no secret; throws when it cannot be read.
@@ -1274,32 +1263,41 @@ async function clientOfKey(
   llmApiKeyId: string,
 ): Promise<OpenRouterBatchClient | null> {
   const resolved = await resolveApiKeyFromChatApiKey(llmApiKeyId);
-  return resolved
-    ? clientOf({ ...resolved, apiKey: resolved.apiKey ?? undefined })
-    : null;
+  if (resolved?.provider !== "openrouter" || !resolved.apiKey) return null;
+  return new OpenRouterBatchClient({
+    baseUrl: resolved.baseUrl ?? config.llm.openrouter.baseUrl,
+    apiKey: resolved.apiKey,
+  });
 }
 
-function requestEntry(
+type PlannedRequest = { customId: string; bytes: number };
+
+/**
+ * Note the session's requests in the batch, each under a new `custom_id`,
+ * with the prompt characters each adds to its batch.
+ */
+function noteRequests(
+  batch: MinerBatch,
   codingSessionId: string,
-  request: MinerRequest,
-): BatchRequest {
-  return {
-    codingSessionId,
-    pieceKey: request.pieceKey,
-    part: request.part,
-    inputHash: request.inputHash,
-    evidenceHash: request.evidenceHash,
-    outcome: "pending",
-  };
-}
-
-/** The prompt characters a request adds to its batch. */
-function bytesOf(request: MinerRequest): number {
-  return request.prompt.system.length + request.prompt.user.length;
+  requests: MinerRequest[],
+): PlannedRequest[] {
+  return requests.map((request) => {
+    const customId = uuidv7();
+    batch.requests[customId] = {
+      codingSessionId,
+      pieceKey: request.pieceKey,
+      part: request.part,
+      inputHash: request.inputHash,
+      evidenceHash: request.evidenceHash,
+      outcome: "pending",
+    };
+    const bytes = request.prompt.system.length + request.prompt.user.length;
+    return { customId, bytes };
+  });
 }
 
 /** The requests in batches under the API's limits, in their order. */
-function slotsOf(planned: Array<{ customId: string; bytes: number }>): Slot[] {
+function slotsOf(planned: PlannedRequest[]): Slot[] {
   const slots: Slot[] = [];
   let current: string[] = [];
   let chars = 0;
@@ -1338,26 +1336,21 @@ function failClosed(slot: Slot): void {
   replace(slot, settled(slot, "failed_closed"));
 }
 
-function rowParams(batch: MinerBatch) {
-  return {
-    source: "dreamer:miner" as const,
-    provider: "openrouter" as const,
-    modelName: batch.model,
-  };
-}
-
-/** A result's answer, or why it has none; never its error text. */
-function answerOf(result: BatchResult | undefined):
-  | {
-      ok: true;
-      text: string;
-      /** Undefined when the result does not say: the batch's is shared. */
-      usage: TokenUsage | undefined;
-      reportedCost: number | undefined;
-    }
-  | { ok: false; failure: string } {
+/**
+ * A result's answer, or why it has none; never its error text. Every
+ * request answered with HTTP 200 was billed, text or not.
+ */
+function answerOf(
+  result: BatchResult | undefined,
+):
+  | { ok: true; text: string; billed: Billed }
+  | { ok: false; failure: string; billed: Billed | null } {
   if (!result) {
-    return { ok: false, failure: "The batch ended without an answer." };
+    return {
+      ok: false,
+      failure: "The batch ended without an answer.",
+      billed: null,
+    };
   }
   const status = result.response?.status_code;
   if (status !== 200) {
@@ -1367,16 +1360,11 @@ function answerOf(result: BatchResult | undefined):
         status === undefined
           ? `The batch request failed (${result.error?.type ?? "error"}).`
           : `The model provider answered with HTTP ${status}.`,
+      billed: null,
     };
   }
   const body = (result.response?.body ?? {}) as CompletionBody;
-  const text = body.choices?.[0]?.message?.content;
-  if (typeof text !== "string") {
-    return { ok: false, failure: "The batch answer held no text." };
-  }
-  return {
-    ok: true,
-    text,
+  const billed: Billed = {
     usage: body.usage
       ? {
           inputTokens: body.usage.prompt_tokens ?? 0,
@@ -1386,7 +1374,18 @@ function answerOf(result: BatchResult | undefined):
     reportedCost:
       typeof body.usage?.cost === "number" ? body.usage.cost : undefined,
   };
+  const text = body.choices?.[0]?.message?.content;
+  return typeof text === "string"
+    ? { ok: true, text, billed }
+    : { ok: false, failure: "The batch answer held no text.", billed };
 }
+
+/** What a result says it billed. */
+type Billed = {
+  /** Undefined when the result does not say: the batch's is shared. */
+  usage: DreamerCalls["usage"] | undefined;
+  reportedCost: number | undefined;
+};
 
 type CompletionBody = {
   choices?: Array<{ message?: { content?: unknown } }>;
@@ -1424,14 +1423,10 @@ function nextStepAt(waiting: Slot[]): Date {
   return new Date(Date.now() + delay);
 }
 
-function nameOf(error: unknown): string {
-  return error instanceof Error ? error.name : typeof error;
-}
-
 /** What a log may say of an error: never its message, which may quote a body. */
 function errorFields(error: unknown): {
-  errorName: string;
+  errorName: string | undefined;
   status: number | null;
 } {
-  return { errorName: nameOf(error), status: batchErrorStatus(error) };
+  return { errorName: errorName(error), status: batchErrorStatus(error) };
 }

@@ -974,20 +974,27 @@ pub(super) fn made_summary(made: &Made) -> Vec<(String, String)> {
 pub fn connect_context(name: Option<&str>, host: &mut Host<'_>) -> Exit {
     let exit = match connect_deployment(name, host) {
         // A deployment that signs this computer in: every app on it
-        // connects with the sign-in, or the sign-in comes first.
-        Ok((Exit::Done, Some(target))) => {
+        // connects with the sign-in, or the sign-in comes first. That
+        // connect links the MCP bridge when it can; the hint comes after it,
+        // when the bridge is still not linked.
+        Ok((Exit::Done, Some(target), bridge_stopped)) => {
             host.terminal.say("");
-            super::connecting::connect_within(
+            let exit = super::connecting::connect_within(
                 &ConnectArgs {
-                    context: Some(target),
+                    context: Some(target.clone()),
                     all: true,
                     yes: true,
                     ..ConnectArgs::default()
                 },
                 host,
-            )
+            );
+            if bridge_stopped && !connected_bridge_linked(host.env.home()) {
+                host.terminal.say("");
+                host.terminal.say(&bridge_stopped_line(&target));
+            }
+            exit
         }
-        Ok((exit, _)) => exit,
+        Ok((exit, _, _)) => exit,
         Err(stop) => {
             host.terminal.warn(&stop.text);
             stop.exit
@@ -997,13 +1004,32 @@ pub fn connect_context(name: Option<&str>, host: &mut Host<'_>) -> Exit {
     exit
 }
 
+/// The connected context has a linked MCP bridge.
+fn connected_bridge_linked(home: &Path) -> bool {
+    contexts::load(home).ready().ok().is_some_and(|contexts| {
+        contexts
+            .connected()
+            .is_some_and(|connected| connected.is_linked(home))
+    })
+}
+
+/// What a connect says of an MCP bridge that the switch stopped and that is
+/// not linked to the deployment `name`.
+fn bridge_stopped_line(name: &str) -> String {
+    format!(
+        "The MCP bridge is not linked to `{name}`, so it is stopped. `archestra bridge start` links it."
+    )
+}
+
 /// Connects the deployment and the apps it remembers. With it, the name of
 /// the context when the deployment signs this computer in, so that the
-/// other apps connect with the sign-in too.
+/// other apps connect with the sign-in too, and whether the switch stopped
+/// an MCP bridge that is not linked to it: [`connect_context`] says so
+/// after that connect, which may link it.
 fn connect_deployment(
     name: Option<&str>,
     host: &mut Host<'_>,
-) -> Result<(Exit, Option<String>), Stop> {
+) -> Result<(Exit, Option<String>, bool), Stop> {
     let engine = Engine {
         env: host.env,
         runner: host.runner,
@@ -1067,6 +1093,7 @@ fn connect_deployment(
             return Ok((
                 end_cancelled(&engine, &runtime, bridge, trail, terminal),
                 None,
+                false,
             ));
         }
         Ok(made) => made,
@@ -1077,7 +1104,7 @@ fn connect_deployment(
             for line in undone.lines() {
                 terminal.say(&line);
             }
-            return Ok((Exit::Failed, None));
+            return Ok((Exit::Failed, None, false));
         }
     };
     let signs_in = manifest
@@ -1087,7 +1114,7 @@ fn connect_deployment(
     let (name, address) = (&target.name, &target.base_url);
     if made.already {
         terminal.say(&format!("`{name}` (`{address}`) is connected already."));
-        return Ok((Exit::Done, signs_in));
+        return Ok((Exit::Done, signs_in, false));
     }
     for moved in &made.on {
         if matches!(moved.end, Reconnected::FirstTime(_)) {
@@ -1105,12 +1132,13 @@ fn connect_deployment(
     terminal.say(&format!(
         "Connected to `{name}` (`{address}`). Commands use it from now on."
     ));
-    if made.bridge_stopped {
-        terminal.say(&format!(
-            "The MCP bridge is not linked to `{name}`, so it is stopped. `archestra bridge start` links it."
-        ));
+    // With a connect of the apps after it, that connect may link the MCP
+    // bridge: the hint waits for its end.
+    if made.bridge_stopped && signs_in.is_none() {
+        terminal.say(&bridge_stopped_line(name));
     }
-    Ok((Exit::Done, signs_in))
+    let bridge_stopped = made.bridge_stopped;
+    Ok((Exit::Done, signs_in, bridge_stopped))
 }
 
 /// `archestra context disconnect [<name>]`: every client of the connected

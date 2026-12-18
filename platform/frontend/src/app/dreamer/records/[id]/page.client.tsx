@@ -11,11 +11,11 @@ import { QueryLoadError } from "@/components/query-load-error";
 import { Button } from "@/components/ui/button";
 import { DataTable } from "@/components/ui/data-table";
 import { notFound, useRouter } from "@/lib/navigation";
+import { cn } from "@/lib/utils/tailwind";
 import { DeleteRecordDialog } from "../../_parts/delete-record-dialog";
 import { DreamerSection, MonoChip } from "../../_parts/dreamer-ui";
 import {
-  type DreamerProblem,
-  type DreamerTask,
+  type DreamerRecord,
   useDreamerRecord,
 } from "../../_parts/dreamer.query";
 import { formatDay, shortSha } from "../../_parts/dreamer.utils";
@@ -100,7 +100,10 @@ export function RecordPage({ id }: { id: string }) {
 
 // === internal ===
 
-const taskColumns: ColumnDef<DreamerTask>[] = [
+type RecordTask = DreamerRecord["tasks"][number];
+type RecordProblem = DreamerRecord["problems"][number];
+
+const taskColumns: ColumnDef<RecordTask>[] = [
   {
     id: "did",
     header: "Did",
@@ -125,7 +128,7 @@ const taskColumns: ColumnDef<DreamerTask>[] = [
   },
 ];
 
-const problemColumns: ColumnDef<DreamerProblem>[] = [
+const problemColumns: ColumnDef<RecordProblem>[] = [
   {
     id: "what",
     header: "What happened",
@@ -159,11 +162,7 @@ function Wrapped({ text, muted }: { text: string | null; muted?: boolean }) {
   if (!text) return null;
   return (
     <span
-      className={
-        muted
-          ? "whitespace-pre-line text-muted-foreground"
-          : "whitespace-pre-line"
-      }
+      className={cn("whitespace-pre-line", muted && "text-muted-foreground")}
     >
       {text}
     </span>
@@ -175,7 +174,7 @@ function SkillCell({ skill }: { skill: string | null }) {
 }
 
 /** The insight the task or problem is in, or a muted "None". */
-function InsightCell({ insight }: { insight: DreamerTask["insight"] }) {
+function InsightCell({ insight }: { insight: RecordTask["insight"] }) {
   if (!insight) return <span className="text-muted-foreground">None</span>;
   return (
     <Link

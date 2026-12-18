@@ -3,51 +3,56 @@
 //! between calls.
 //! Errors and panics cross the boundary as a `{ code, message }` JSON body.
 
-use std::any::Any;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use dreamer_core::checkout::TrackedFile;
-use dreamer_core::corpus::{Corpus, CorpusError, Day, PieceFacts, PieceKey, Scope, Window};
-use dreamer_core::eligibility::EligibilityInput;
+use dreamer_core::corpus::{Corpus, CorpusError};
+use dreamer_core::eligibility::TeamFloor;
 use dreamer_core::evidence::EvidenceInput;
 use dreamer_core::grouper::GrouperLaneOutput;
-use dreamer_core::lanes::{InsightFacts, LaneConfig, LaneError, LanePlan, UnseenEntry};
-use dreamer_core::partition::InsightId;
-use dreamer_core::sink::{
-    Abstain, BatchContext, Checkout, Grounding, ProposalDraft, Rejected, Resolved, Routed,
-    SinkLedger, TargetRef,
-};
+use dreamer_core::lanes::{LaneError, LanePlan};
+use dreamer_core::person::PersonAlias;
+use dreamer_core::sink::{ContentHash, Grounding, PersonalPath, RepoPath, SinkLedger};
 use dreamer_core::weight::{WeightConfig, WeightError, WeightInputs};
 use dreamer_core::{
-    AgentScope, CanonicalRepo, ClaudeCode, DreamerError, EntryOrigin, GrouperLaneInput,
-    GrouperState, MinerCheckpoint, NextIds, Part, PromptLabels, Record, Session, SessionSource,
-    Thresholds,
+    AgentScope, CanonicalRepo, DreamerError, EntryOrigin, GrouperLaneInput, GrouperState,
+    MinerCheckpoint, NextIds, Part, PromptLabels, Record, Session, Thresholds,
 };
 use napi::bindgen_prelude::Buffer;
 use napi_derive::napi;
+use serde::Serialize;
 use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
 
-struct BoundaryError {
-    code: &'static str,
-    message: String,
-}
+mod wire;
 
-impl BoundaryError {
+use wire::{
+    ApplyEditsOutcome, ApplyEditsRequest, CanonicalRepoRequest, CheckoutBasePathRequest,
+    CheckoutIndexRequest, CorpusAnswer, CorpusRequest, EligibilityRequest, ErrorCode,
+    LanesPlanOutcome, LanesPlanRequest, SinkResolveOutcome, SinkResolveRequest, SinkSubmitAnswer,
+    SinkSubmitOutcome, SinkSubmitRequest, WeighAnswer, WireError,
+};
+
+impl WireError {
     fn internal(message: String) -> Self {
         Self {
-            code: "ARCHESTRA_INTERNAL",
+            code: ErrorCode::Internal,
+            message,
+        }
+    }
+
+    fn invalid_input(message: String) -> Self {
+        Self {
+            code: ErrorCode::InvalidInput,
             message,
         }
     }
 }
 
-impl From<DreamerError> for BoundaryError {
+impl From<DreamerError> for WireError {
     fn from(error: DreamerError) -> Self {
         let code = match &error {
-            DreamerError::NoJson(_) => "ARCHESTRA_DREAMER_NO_JSON",
-            DreamerError::UnknownCall(_) => "ARCHESTRA_DREAMER_UNKNOWN_CALL",
-            DreamerError::NotFinished => "ARCHESTRA_DREAMER_NOT_FINISHED",
+            DreamerError::NoJson(_) => ErrorCode::NoJson,
+            DreamerError::UnknownCall(_) => ErrorCode::UnknownCall,
+            DreamerError::NotFinished => ErrorCode::NotFinished,
         };
         Self {
             code,
@@ -56,63 +61,55 @@ impl From<DreamerError> for BoundaryError {
     }
 }
 
-impl From<LaneError> for BoundaryError {
+impl From<LaneError> for WireError {
     fn from(error: LaneError) -> Self {
         Self {
-            code: "ARCHESTRA_DREAMER_LANES",
+            code: ErrorCode::Lanes,
             message: error.to_string(),
         }
     }
 }
 
-impl From<CorpusError> for BoundaryError {
+impl From<CorpusError> for WireError {
     fn from(error: CorpusError) -> Self {
-        Self {
-            code: "ARCHESTRA_DREAMER_INVALID_INPUT",
-            message: error.to_string(),
-        }
+        Self::invalid_input(error.to_string())
     }
 }
 
-impl From<WeightError> for BoundaryError {
+impl From<WeightError> for WireError {
     fn from(error: WeightError) -> Self {
-        Self {
-            code: "ARCHESTRA_DREAMER_INVALID_INPUT",
-            message: error.to_string(),
-        }
+        Self::invalid_input(error.to_string())
     }
 }
 
-impl From<BoundaryError> for napi::Error {
-    fn from(error: BoundaryError) -> Self {
-        let body = serde_json::json!({ "code": error.code, "message": error.message });
-        napi::Error::new(napi::Status::GenericFailure, body.to_string())
+impl From<WireError> for napi::Error {
+    fn from(error: WireError) -> Self {
+        let body = serde_json::to_string(&error).unwrap_or_else(|e| e.to_string());
+        napi::Error::new(napi::Status::GenericFailure, body)
     }
 }
 
-fn parse<T: DeserializeOwned>(json: &str, what: &str) -> Result<T, BoundaryError> {
-    serde_json::from_str(json).map_err(|e| BoundaryError {
-        code: "ARCHESTRA_DREAMER_INVALID_INPUT",
-        message: format!("invalid {what} JSON: {e}"),
-    })
+fn parse<T: DeserializeOwned>(json: &str, what: &str) -> Result<T, WireError> {
+    serde_json::from_str(json)
+        .map_err(|e| WireError::invalid_input(format!("invalid {what} JSON: {e}")))
 }
 
 fn parse_optional<T: DeserializeOwned>(
     json: Option<&str>,
     what: &str,
-) -> Result<Option<T>, BoundaryError> {
+) -> Result<Option<T>, WireError> {
     json.map(|j| parse(j, what)).transpose()
 }
 
-fn to_json(value: &impl Serialize) -> Result<String, BoundaryError> {
-    serde_json::to_string(value).map_err(|e| BoundaryError::internal(e.to_string()))
+fn to_json(value: &impl Serialize) -> Result<String, WireError> {
+    serde_json::to_string(value).map_err(|e| WireError::internal(e.to_string()))
 }
 
 /// The `Session` JSON of a Claude Code session file (`<id>.jsonl`). Lines that cannot be read
 /// are left out.
 #[napi]
 pub fn read_claude_code_session(id: String, file: Buffer) -> napi::Result<String> {
-    guarded(|| to_json(&ClaudeCode.read(&id, &file)))
+    guarded(|| to_json(&Session::read_claude_code(&id, &file)))
 }
 
 /// The `Session[]` JSON of a `Session` JSON cut at its compactions: each piece is a session of
@@ -206,35 +203,20 @@ pub fn record_entries(record_json: String, origin_json: String) -> napi::Result<
     })
 }
 
-/// `{ plan: LanePlan }` of a run from `{ entries: UnseenEntry[], insights: InsightFacts[], now:
-/// "YYYY-MM-DD", config?: LaneConfig }`, or `{ embeddings_required: InsightId[] }` when a
-/// repository's insights exceed the budget and carry no vectors: those to embed.
+/// `LanesPlanRequest` JSON to `LanesPlanOutcome` JSON: the run's `LanePlan`, or the insights to
+/// embed when a repository's insights exceed the budget and carry no vectors.
 #[napi]
 pub fn lanes_plan(input_json: String) -> napi::Result<String> {
-    #[derive(Deserialize)]
-    struct Input {
-        entries: Vec<UnseenEntry>,
-        insights: Vec<InsightFacts>,
-        now: Day,
-        #[serde(default)]
-        config: LaneConfig,
-    }
     guarded(|| {
-        #[derive(Serialize)]
-        #[serde(rename_all = "snake_case")]
-        enum Outcome {
-            Plan(LanePlan),
-            EmbeddingsRequired(Vec<InsightId>),
-        }
-        let input: Input = parse(&input_json, "lanes input")?;
+        let input: LanesPlanRequest = parse(&input_json, "lanes input")?;
         let outcome = match dreamer_core::lanes::plan_lanes(
             input.entries,
             input.insights,
             input.now,
             &input.config,
         ) {
-            Ok(plan) => Outcome::Plan(plan),
-            Err(LaneError::EmbeddingsRequired(ids)) => Outcome::EmbeddingsRequired(ids),
+            Ok(plan) => LanesPlanOutcome::Plan(plan),
+            Err(LaneError::EmbeddingsRequired(ids)) => LanesPlanOutcome::EmbeddingsRequired(ids),
             Err(error) => return Err(error.into()),
         };
         to_json(&outcome)
@@ -300,68 +282,68 @@ pub fn grouper_finish(state_json: String) -> napi::Result<String> {
     })
 }
 
-/// The corpus of the window, queried per scope: `{ pieces: PieceFacts[], now: "YYYY-MM-DD",
-/// window?: { days }, queries: [{ scope, citations: PieceKey[] }] }` to one
-/// `{ stats, support, frictions, mean_friction }` per query, in order.
+/// `CorpusRequest` JSON to `CorpusAnswer[]` JSON: the corpus of the window, one answer per
+/// query, in order.
 #[napi]
 pub fn corpus_evaluate(input_json: String) -> napi::Result<String> {
-    #[derive(Deserialize)]
-    struct Query {
-        scope: Scope,
-        #[serde(default)]
-        citations: Vec<PieceKey>,
-    }
-    #[derive(Deserialize)]
-    struct Input {
-        pieces: Vec<PieceFacts>,
-        now: Day,
-        #[serde(default)]
-        window: Window,
-        queries: Vec<Query>,
-    }
     guarded(|| {
-        let input: Input = parse(&input_json, "corpus input")?;
+        let input: CorpusRequest = parse(&input_json, "corpus input")?;
         let corpus = Corpus::build(input.pieces, input.now, input.window)?;
-        let answers: Vec<serde_json::Value> = input
+        let answers: Vec<CorpusAnswer> = input
             .queries
-            .iter()
-            .map(|q| {
-                serde_json::json!({
-                    "stats": corpus.stats(&q.scope),
-                    "support": corpus.support(&q.scope, &q.citations),
-                    "frictions": corpus.frictions(&q.scope, &q.citations),
-                    "mean_friction": corpus.mean_friction(&q.scope, &q.citations),
-                })
+            .into_iter()
+            .map(|q| CorpusAnswer {
+                stats: corpus.stats(&q.scope),
+                support: corpus.support(&q.scope, &q.citations),
+                frictions: corpus.frictions(&q.scope, &q.citations),
             })
             .collect();
         to_json(&answers)
     })
 }
 
-/// `{ weight, budget }` JSON of a `WeightInputs` JSON: `w(I)` and its line budget `B`.
+/// `WeighAnswer` JSON of a `WeightInputs` JSON: `w(I)` and its line budget `B`.
 #[napi]
 pub fn weigh(inputs_json: String, config_json: Option<String>) -> napi::Result<String> {
     guarded(|| {
         let inputs: WeightInputs = parse(&inputs_json, "weight inputs")?;
-        let config: Option<WeightConfig> = parse_optional(config_json.as_deref(), "weight config")?;
-        let config = config.unwrap_or_default();
-        config.validate()?;
+        let config = weight_config(config_json.as_deref())?;
         let weight = dreamer_core::weight::weight(&inputs, &config)?;
-        to_json(&serde_json::json!({ "weight": weight, "budget": config.budget(weight) }))
+        to_json(&WeighAnswer {
+            weight,
+            budget: config.budget(weight),
+        })
     })
 }
 
-/// The `Eligibility` JSON (`{ "eligible": audience }` or `{ "ineligible": reason }`) of an
-/// `EligibilityInput` JSON.
+/// The `Eligibility` JSON of an `EligibilityRequest` JSON.
 #[napi]
 pub fn eligibility(input_json: String, config_json: Option<String>) -> napi::Result<String> {
     guarded(|| {
-        let input: EligibilityInput = parse(&input_json, "eligibility input")?;
-        let config: Option<WeightConfig> = parse_optional(config_json.as_deref(), "weight config")?;
-        let config = config.unwrap_or_default();
-        config.validate()?;
-        to_json(&dreamer_core::eligibility::eligibility(&input, &config))
+        let input: EligibilityRequest = parse(&input_json, "eligibility input")?;
+        let config = weight_config(config_json.as_deref())?;
+        to_json(&dreamer_core::eligibility::eligibility(
+            &input.into(),
+            &config,
+        ))
     })
+}
+
+/// A `WeightConfig` JSON, checked; left out: the pipeline's own.
+fn weight_config(json: Option<&str>) -> Result<WeightConfig, WireError> {
+    let config: WeightConfig = parse_optional(json, "weight config")?.unwrap_or_default();
+    config.validate()?;
+    Ok(config)
+}
+
+/// `raw` trimmed as the sink takes a path: a `~/` path in a person's home when `personal`, else a
+/// repo-relative path; `null` when it is not one.
+#[napi]
+pub fn sink_path(raw: String, personal: bool) -> Option<String> {
+    match personal {
+        true => PersonalPath::parse(&raw).map(String::from),
+        false => RepoPath::parse(&raw).map(String::from),
+    }
 }
 
 /// An empty `SinkLedger` JSON, for the first draft of a batch.
@@ -370,106 +352,65 @@ pub fn sink_ledger_new() -> napi::Result<String> {
     guarded(|| to_json(&SinkLedger::default()))
 }
 
-/// `resolve_target`: `{ target, citations, ledger, context }` to `{ "resolved": Resolved }` or
-/// `{ "abstain": Abstain }`.
+/// `resolve_target`: `SinkResolveRequest` JSON to `SinkResolveOutcome` JSON.
 #[napi]
 pub fn sink_resolve(input_json: String) -> napi::Result<String> {
-    #[derive(Deserialize)]
-    struct Input {
-        target: TargetRef,
-        citations: Vec<PieceKey>,
-        ledger: SinkLedger,
-        context: BatchContext,
-    }
-    #[derive(Serialize)]
-    #[serde(rename_all = "snake_case")]
-    enum Outcome {
-        Resolved(Box<Resolved>),
-        Abstain(Abstain),
-    }
     guarded(|| {
-        let input: Input = parse(&input_json, "sink resolve input")?;
+        let input: SinkResolveRequest = parse(&input_json, "sink resolve input")?;
         let outcome = match dreamer_core::sink::resolve(
             &input.target,
             &input.citations,
             &input.ledger,
             &input.context,
+            TeamFloor::hosted(input.team_people),
         ) {
-            Ok(resolved) => Outcome::Resolved(Box::new(resolved)),
-            Err(abstain) => Outcome::Abstain(abstain),
+            Ok(resolved) => SinkResolveOutcome::Resolved(Box::new(resolved)),
+            Err(abstain) => SinkResolveOutcome::Abstain(abstain),
         };
         to_json(&outcome)
     })
 }
 
-/// `submit_proposal`: `{ draft, resolved, ledger, context }` to `{ "routed": Routed, ledger }`
-/// with the ledger that now holds its edits, or `{ "rejected": Rejected, ledger }` with the
-/// ledger unchanged. Fingerprints are SHA-256.
+/// `submit_proposal`: `SinkSubmitRequest` JSON to `SinkSubmitAnswer` JSON, the routed draft
+/// with the ledger that now holds its edits, or the rejection with the ledger unchanged.
+/// Fingerprints are SHA-256.
 #[napi]
 pub fn sink_submit(input_json: String) -> napi::Result<String> {
-    #[derive(Deserialize)]
-    struct Input {
-        draft: ProposalDraft,
-        resolved: Resolved,
-        ledger: SinkLedger,
-        context: BatchContext,
-    }
-    #[derive(Serialize)]
-    #[serde(rename_all = "snake_case")]
-    enum Outcome {
-        Routed(Box<Routed>),
-        Rejected(Rejected),
-    }
-    #[derive(Serialize)]
-    struct Answer {
-        #[serde(flatten)]
-        outcome: Outcome,
-        ledger: SinkLedger,
-    }
     guarded(|| {
-        let mut input: Input = parse(&input_json, "sink submit input")?;
+        let mut input: SinkSubmitRequest = parse(&input_json, "sink submit input")?;
         let outcome = match dreamer_core::sink::submit(
             &input.draft,
             &input.resolved,
             &mut input.ledger,
             &input.context,
+            TeamFloor::hosted(input.team_people),
         ) {
-            Ok(routed) => Outcome::Routed(Box::new(routed)),
-            Err(rejected) => Outcome::Rejected(rejected),
+            Ok(routed) => SinkSubmitOutcome::Routed(Box::new(routed)),
+            Err(rejected) => SinkSubmitOutcome::Rejected(rejected),
         };
-        to_json(&Answer {
+        to_json(&SinkSubmitAnswer {
             outcome,
             ledger: input.ledger,
         })
     })
 }
 
-/// The scope's checkout index from its tracked files: `{ repo, files: [{ path, link? }] }` (the
-/// `git ls-files -s` listing, `link` the target of a symlink) to `{ checkout, docs }`.
+/// `CheckoutIndexRequest` JSON to `CheckoutIndex` JSON: the scope's checkout index from its
+/// tracked files.
 #[napi]
 pub fn checkout_index(input_json: String) -> napi::Result<String> {
-    #[derive(Deserialize)]
-    struct Input {
-        repo: CanonicalRepo,
-        files: Vec<TrackedFile>,
-    }
     guarded(|| {
-        let input: Input = parse(&input_json, "checkout index input")?;
+        let input: CheckoutIndexRequest = parse(&input_json, "checkout index input")?;
         to_json(&dreamer_core::checkout::index(input.repo, &input.files))
     })
 }
 
 /// The tracked file a repo target's base is, for the host to freeze before `sinkResolve`:
-/// `{ checkout, target }` to its repo path, or `null`.
+/// `CheckoutBasePathRequest` JSON to its `RepoPath` JSON, or `null`.
 #[napi]
 pub fn checkout_base_path(input_json: String) -> napi::Result<String> {
-    #[derive(Deserialize)]
-    struct Input {
-        checkout: Checkout,
-        target: TargetRef,
-    }
     guarded(|| {
-        let input: Input = parse(&input_json, "checkout base path input")?;
+        let input: CheckoutBasePathRequest = parse(&input_json, "checkout base path input")?;
         to_json(&dreamer_core::checkout::base_path(
             &input.checkout,
             &input.target,
@@ -478,20 +419,12 @@ pub fn checkout_base_path(input_json: String) -> napi::Result<String> {
 }
 
 /// The grounding values of a draft (`Grounding[]` JSON) the host looks up in the repository,
-/// normalized as the sink compares them: `[{ value, pattern }]`, `pattern` for `git grep -E`.
+/// normalized as the sink compares them: `Lookup[]` JSON, `pattern` for `git grep -E`.
 #[napi]
 pub fn grounding_lookups(grounding_json: String) -> napi::Result<String> {
     guarded(|| {
         let grounding: Vec<Grounding> = parse(&grounding_json, "grounding")?;
-        let lookups: Vec<dreamer_core::checkout::Lookup> =
-            dreamer_core::checkout::lookups(&grounding)
-                .into_iter()
-                .map(|value| dreamer_core::checkout::Lookup {
-                    pattern: dreamer_core::checkout::grep_pattern(&value),
-                    value,
-                })
-                .collect();
-        to_json(&lookups)
+        to_json(&dreamer_core::checkout::lookups(&grounding))
     })
 }
 
@@ -515,6 +448,45 @@ pub fn curator_agent_system_prompt(scope: String) -> napi::Result<String> {
     })
 }
 
+/// `CanonicalRepoRequest` JSON to the `CanonicalRepo` JSON it names, or `null`: a raw git
+/// remote parsed, or a stored canonical value checked to be one exactly.
+#[napi]
+pub fn canonical_repo(input_json: String) -> napi::Result<String> {
+    guarded(|| {
+        let input: CanonicalRepoRequest = parse(&input_json, "canonical repo input")?;
+        let repo = match input {
+            CanonicalRepoRequest::Remote(raw) => dreamer_core::canonical_repo(&raw),
+            CanonicalRepoRequest::Canonical(value) => CanonicalRepo::try_from(value).ok(),
+        };
+        to_json(&repo)
+    })
+}
+
+/// `ApplyEditsRequest` JSON to `ApplyEditsOutcome` JSON: the file with the edits applied as
+/// their fit counted them, or why they cannot all be.
+#[napi]
+pub fn apply_edits(input_json: String) -> napi::Result<String> {
+    guarded(|| {
+        let input: ApplyEditsRequest = parse(&input_json, "apply edits input")?;
+        to_json(&match dreamer_core::fit::apply(&input.file, &input.edits) {
+            Ok(applied) => ApplyEditsOutcome::Applied(applied),
+            Err(rejection) => ApplyEditsOutcome::Rejected(rejection),
+        })
+    })
+}
+
+/// A frozen target's hash: the SHA-256 of `text`, lowercase hex (not JSON).
+#[napi]
+pub fn frozen_target_hash(text: String) -> String {
+    ContentHash::of_text(&text).0
+}
+
+/// The `PersonAlias` JSON of a user id: how others read the person.
+#[napi]
+pub fn person_alias(user_id: String) -> napi::Result<String> {
+    guarded(|| to_json(&PersonAlias::of(&user_id)))
+}
+
 /// A short hash of the prompts and the numbers of the pipeline.
 #[napi]
 pub fn pipeline_version() -> String {
@@ -528,23 +500,15 @@ pub fn miner_version() -> String {
     dreamer_core::MINER_VERSION.to_owned()
 }
 
-fn guarded(f: impl FnOnce() -> Result<String, BoundaryError>) -> napi::Result<String> {
-    match catch_unwind(AssertUnwindSafe(f)) {
-        Ok(result) => result.map_err(napi::Error::from),
-        Err(payload) => Err(BoundaryError::internal(format!(
-            "rust panic: {}",
-            panic_payload_message(payload.as_ref())
-        ))
-        .into()),
-    }
-}
-
-fn panic_payload_message(payload: &(dyn Any + Send)) -> &str {
-    if let Some(s) = payload.downcast_ref::<&'static str>() {
-        return s;
-    }
-    if let Some(s) = payload.downcast_ref::<String>() {
-        return s.as_str();
-    }
-    "unknown panic payload"
+fn guarded(f: impl FnOnce() -> Result<String, WireError>) -> napi::Result<String> {
+    catch_unwind(AssertUnwindSafe(f))
+        .unwrap_or_else(|payload| {
+            let message = payload
+                .downcast_ref::<&str>()
+                .copied()
+                .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+                .unwrap_or("unknown panic payload");
+            Err(WireError::internal(format!("rust panic: {message}")))
+        })
+        .map_err(napi::Error::from)
 }

@@ -115,6 +115,36 @@ describe("DevicesTable", () => {
     expect(revoke).toHaveBeenCalledWith("device-1", expect.anything());
   });
 
+  it("canceling a revoke leaves the device intact and switching devices targets the new one", async () => {
+    show([
+      device(),
+      device({ id: "device-2", name: "home-desktop", platform: "linux" }),
+    ]);
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Revoke work-laptop" }),
+    );
+    const firstDialog = screen.getByRole("dialog", {
+      name: "Revoke work-laptop?",
+    });
+    await userEvent.click(
+      within(firstDialog).getByRole("button", { name: "Cancel" }),
+    );
+    expect(revoke).not.toHaveBeenCalled();
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Revoke home-desktop" }),
+    );
+    const secondDialog = screen.getByRole("dialog", {
+      name: "Revoke home-desktop?",
+    });
+    await userEvent.click(
+      within(secondDialog).getByRole("button", { name: "Revoke" }),
+    );
+    expect(revoke).toHaveBeenCalledTimes(1);
+    expect(revoke).toHaveBeenCalledWith("device-2", expect.anything());
+  });
+
   it("says when the app on a device has an update", () => {
     show([device({ programUpdate: { version: "0.5.0" } })]);
 

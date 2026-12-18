@@ -79,10 +79,10 @@ export function DevicesTable({
   const awaited = connecting !== null && !arrived;
   const devices = useConnectedDevices({ soon: awaited });
   const revoke = useRevokeConnectedDevice();
-  const [deviceToRevoke, setDeviceToRevoke] = useState<ConnectedDevice | null>(
-    null,
-  );
-  const [revokeDialogOpen, setRevokeDialogOpen] = useState(false);
+  const [revokeDialog, setRevokeDialog] = useState<{
+    device: ConnectedDevice;
+    open: boolean;
+  } | null>(null);
 
   const title = (
     <SectionTitle id="connect-devices-title">Your devices</SectionTitle>
@@ -148,10 +148,7 @@ export function DevicesTable({
                   <DeviceRow
                     key={device.id}
                     device={device}
-                    onRevoke={() => {
-                      setDeviceToRevoke(device);
-                      setRevokeDialogOpen(true);
-                    }}
+                    onRevoke={() => setRevokeDialog({ device, open: true })}
                   />
                 ))}
                 {newDevice}
@@ -161,20 +158,25 @@ export function DevicesTable({
         </>
       )}
       <DeleteConfirmDialog
-        open={revokeDialogOpen}
+        open={revokeDialog?.open ?? false}
         onOpenChange={(next) => {
-          if (!next) setRevokeDialogOpen(false);
+          if (!next)
+            setRevokeDialog((prev) => (prev ? { ...prev, open: false } : null));
         }}
-        title={`Revoke ${deviceToRevoke?.name ?? "device"}?`}
+        title={`Revoke ${revokeDialog?.device.name ?? "device"}?`}
         description={`Signs out and disconnects this device from ${appName}. You can reconnect anytime.`}
         headerClassName="border-b-0 pb-2 text-left [&_[data-slot=dialog-title]]:pr-8 [&_[data-slot=dialog-title]]:leading-snug"
         isPending={revoke.isPending}
         confirmLabel="Revoke"
         pendingLabel="Revoking…"
         onConfirm={() => {
-          if (!deviceToRevoke) return;
-          revoke.mutate(deviceToRevoke.id, {
-            onSuccess: () => setRevokeDialogOpen(false),
+          if (!revokeDialog?.open) return;
+          const targetId = revokeDialog.device.id;
+          revoke.mutate(targetId, {
+            onSuccess: () =>
+              setRevokeDialog((prev) =>
+                prev?.device.id === targetId ? { ...prev, open: false } : prev,
+              ),
           });
         }}
       />

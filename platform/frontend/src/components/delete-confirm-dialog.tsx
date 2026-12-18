@@ -75,7 +75,7 @@ export function DeleteConfirmDialog({
     (confirmationPhrase !== undefined && typed.trim() !== confirmationPhrase);
 
   const confirm = () => {
-    if (!blocked) onConfirm();
+    if (open && !blocked) onConfirm();
   };
 
   return (

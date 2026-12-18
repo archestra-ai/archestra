@@ -62,5 +62,8 @@ Everything is in `~/.archestra`. On Windows, `~` is `%USERPROFILE%`.
 | File | What it holds |
 | --- | --- |
 | `~/.archestra/bin/archestra` | The program. |
-| `~/.archestra/mcp-bridge/config.yaml` | The key of your device and the servers you connected. Archestra rewrites it, so do not edit it. |
+| `~/.archestra/mcp-bridge/config.yaml` | The servers you connected. Archestra rewrites it, so do not edit it. It holds no secret. |
+| `~/.archestra/grants/` | Who you signed in as with `archestra login`. It holds no secret. |
 | `~/.archestra/mcp-bridge/mcp-bridge.log` | The log of the MCP bridge, with the errors your MCP servers print. |
+
+Your sign-in is in the credential store of your system: the macOS Keychain, the Windows Credential Manager, or the Secret Service on Linux. The MCP bridge and the session uploads use the same sign-in. With an older Archestra version, they keep a device key of their own, also in the credential store. On a Linux computer with no Secret Service, the sign-in is in files under `~/.archestra` that only you can read.

@@ -288,7 +288,7 @@ describe("GET /api/dreamer/proposals", () => {
     });
   });
 
-  test("a shared proposal names everyone its entries come from, through its lessons and their insights, and each spelling of its one repo", async () => {
+  test("a shared proposal names everyone its entries come from, through its lessons and their insights, and its one repo, once", async () => {
     await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
     await ctx.send(ctx.bob, [{ sessionId: "s2", repo: SAME_REPO_HTTPS }]);
     const runId = await ctx.makeRun();

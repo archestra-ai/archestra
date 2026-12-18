@@ -551,10 +551,8 @@ class DreamerService {
       .filter((proposal) => proposal.label?.label !== "bad")
       .map((proposal) => ({
         ...toDeviceProposal(proposal),
-        repo:
-          proposal.repo === null
-            ? null
-            : dreamerCore.canonicalRepo({ remote: proposal.repo }),
+        // Stored canonical by the Curator.
+        repo: proposal.repo,
         peopleCount: proposal.peopleCount,
       }));
   }

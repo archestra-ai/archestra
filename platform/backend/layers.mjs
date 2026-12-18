@@ -1124,7 +1124,7 @@ export default {
         // Helper modules that scripts or the test setup import, not entry points.
         pathNot: [
           TESTS,
-          "^src/standalone-scripts/(hydration-schema|rebuild-interaction-user-activity-command|build-ext-apps-inline)\\.ts$",
+          "^src/standalone-scripts/(hydration-schema|rebuild-interaction-user-activity-command|build-ext-apps-inline|catalog-check-support)\\.ts$",
         ],
       },
       to: { path: "^src/server/composition\\.ts$" },

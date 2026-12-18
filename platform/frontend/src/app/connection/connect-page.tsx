@@ -111,7 +111,10 @@ export function ConnectPage() {
         )}
       </header>
 
-      {overview.loading ? (
+      {/* A sign-in request shows its approval at once: the card needs only
+          the request, which loads beside the rest. The page waits for the
+          rest only without one. */}
+      {overview.loading && !pendingRequest ? (
         <LoadingState />
       ) : signedIn ? (
         <div className="mt-8 space-y-10">
@@ -141,11 +144,15 @@ export function ConnectPage() {
             signInRequest={pendingRequest}
             onApproved={onApproved}
           />
-          <ReadyTiles
-            overview={overview}
-            connected={false}
-            onBrowse={(tab) => setBrowse({ tab, agent: null })}
-          />
+          {overview.loading ? (
+            <Skeleton className="h-32 rounded-2xl" />
+          ) : (
+            <ReadyTiles
+              overview={overview}
+              connected={false}
+              onBrowse={(tab) => setBrowse({ tab, agent: null })}
+            />
+          )}
           {/* A computer from before the app's own sign-in: the reader can
               still revoke it. Never on the page of a sign-in request. */}
           {!pendingRequest && <DevicesTable />}

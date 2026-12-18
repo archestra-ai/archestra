@@ -683,6 +683,25 @@ describe("ConnectPage (the app's sign-in request)", () => {
     );
   });
 
+  it("shows the approval before the reader's agents have loaded", async () => {
+    // What the reader connected is slow to come; the approval needs none of it.
+    vi.mocked(useConnectedClients).mockReturnValue({
+      data: undefined,
+      isPending: true,
+    } as unknown as ReturnType<typeof useConnectedClients>);
+    render(<ConnectionPage />);
+
+    expect(screen.queryByRole("status", { name: "Loading" })).toBeNull();
+    const approval = await screen.findByRole("region", {
+      name: "Approve the sign-in",
+    });
+    expect(
+      await within(approval).findByRole("button", {
+        name: "Connect this computer",
+      }),
+    ).toBeEnabled();
+  });
+
   it("asks to approve the sign-in in the main card, with no setup options, then shows the agents", async () => {
     const { rerender } = render(<ConnectionPage />);
 

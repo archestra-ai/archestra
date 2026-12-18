@@ -1,10 +1,14 @@
-import { sql } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import db, { schema } from "@/database";
 import type {
+  DreamerCuratorHostResult,
+  DreamerCuratorScopeOutcome,
   DreamerCuratorTurnInput,
   DreamerCuratorTurnOutput,
   DreamerCuratorTurnPurpose,
   DreamerLabelTarget,
+  DreamerTrajectory,
+  DreamerTrajectorySummary,
 } from "@/types/dreamer";
 import { uuidv7 } from "@/utils/uuid";
 import { pieceRefsOf, purgeWithdrawnTrajectories } from "./dreamer-evidence";
@@ -102,6 +106,108 @@ const DreamerTrajectoryModel = {
   },
 
   /**
+   * Add the host's answer to a host-tool call of the turn `ordinal` to the
+   * latest row of that turn; nothing when the turn was not logged.
+   */
+  async appendHostResult(params: {
+    trajectoryId: string;
+    ordinal: number;
+    hostResult: DreamerCuratorHostResult;
+  }): Promise<void> {
+    await db.execute(sql`
+      update dreamer_curator_turns
+      set host_results = host_results || jsonb_build_array(${JSON.stringify(params.hostResult)}::jsonb)
+      where id = (
+        select t.id from dreamer_curator_turns t
+        where t.trajectory_id = ${params.trajectoryId} and t.ordinal = ${params.ordinal}
+        order by t.id desc limit 1)`);
+  },
+
+  /** Record how the scope's agent ended. */
+  async setOutcome(params: {
+    trajectoryId: string;
+    outcome: DreamerCuratorScopeOutcome;
+  }): Promise<void> {
+    await db
+      .update(schema.dreamerCuratorTrajectoriesTable)
+      .set({ outcome: params.outcome })
+      .where(
+        eq(schema.dreamerCuratorTrajectoriesTable.id, params.trajectoryId),
+      );
+  },
+
+  /** The run's trajectories, by scope, with their turn counts and tokens. */
+  async findForRun(params: {
+    organizationId: string;
+    runId: string;
+  }): Promise<DreamerTrajectorySummary[]> {
+    const trajectories = schema.dreamerCuratorTrajectoriesTable;
+    const turns = schema.dreamerCuratorTurnsTable;
+    return db
+      .select({
+        id: trajectories.id,
+        scopeKey: trajectories.scopeKey,
+        outcome: trajectories.outcome,
+        createdAt: trajectories.createdAt,
+        ...turnTotals(),
+      })
+      .from(trajectories)
+      .leftJoin(turns, eq(turns.trajectoryId, trajectories.id))
+      .where(
+        and(
+          eq(trajectories.organizationId, params.organizationId),
+          eq(trajectories.runId, params.runId),
+        ),
+      )
+      .groupBy(trajectories.id)
+      .orderBy(asc(trajectories.scopeKey));
+  },
+
+  /** One trajectory with its turns, in the order they were kept; null when none. */
+  async findById(params: {
+    organizationId: string;
+    id: string;
+  }): Promise<DreamerTrajectory | null> {
+    const trajectories = schema.dreamerCuratorTrajectoriesTable;
+    const turns = schema.dreamerCuratorTurnsTable;
+    const [summary] = await db
+      .select({
+        id: trajectories.id,
+        runId: trajectories.runId,
+        scopeKey: trajectories.scopeKey,
+        outcome: trajectories.outcome,
+        createdAt: trajectories.createdAt,
+        ...turnTotals(),
+      })
+      .from(trajectories)
+      .leftJoin(turns, eq(turns.trajectoryId, trajectories.id))
+      .where(
+        and(
+          eq(trajectories.organizationId, params.organizationId),
+          eq(trajectories.id, params.id),
+        ),
+      )
+      .groupBy(trajectories.id);
+    if (!summary) return null;
+    const rows = await db
+      .select({
+        id: turns.id,
+        ordinal: turns.ordinal,
+        purpose: turns.purpose,
+        input: turns.input,
+        output: turns.output,
+        hostResults: turns.hostResults,
+        createdAt: turns.createdAt,
+      })
+      .from(turns)
+      .where(eq(turns.trajectoryId, params.id))
+      // Ids are time-ordered: a turn asked again after a restart comes after
+      // the one it replaced.
+      .orderBy(asc(turns.id));
+    return { ...summary, turns: rows };
+  },
+
+  /**
    * Delete the trajectories past retention, and, as a backstop for a
    * withdrawal that did not purge (one an older version handled), those
    * whose sources a tombstone or a deleted person withdraws. Returns how
@@ -115,5 +221,17 @@ const DreamerTrajectoryModel = {
     return expired.rows.length + (await purgeWithdrawnTrajectories(db));
   },
 };
+
+/** A trajectory's turn count and tokens, over its turns joined as `dreamer_curator_turns`. */
+function turnTotals() {
+  const turns = schema.dreamerCuratorTurnsTable;
+  const tokens = (field: "inputTokens" | "outputTokens") =>
+    sql<number>`coalesce(sum((${turns.output} -> 'usage' ->> ${field})::bigint), 0)::int`;
+  return {
+    turnCount: sql<number>`count(${turns.id})::int`,
+    inputTokens: tokens("inputTokens"),
+    outputTokens: tokens("outputTokens"),
+  };
+}
 
 export default DreamerTrajectoryModel;

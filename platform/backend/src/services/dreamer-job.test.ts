@@ -1173,6 +1173,17 @@ describe("handleDreamerRun", () => {
       "answered",
       "answered",
     ]);
+    // The host's answers are kept with the turn that asked, the accepted
+    // proposal's too, and the scope's end with the trajectory.
+    expect(logged.flatMap(({ hostResults }) => hostResults)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          tool: "submit_proposal",
+          result: expect.objectContaining({ status: "accepted" }),
+        }),
+      ]),
+    );
+    expect(trajectory.outcome).toMatchObject({ kind: "done" });
   });
 
   test("a proposal accepted before a compaction is published once, and a restart after it asks the provider nothing again", async ({

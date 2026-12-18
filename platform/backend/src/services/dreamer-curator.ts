@@ -50,6 +50,8 @@ import type { TaskClaim } from "@/types";
 import type {
   DreamerChangeKind,
   DreamerCitation,
+  DreamerCuratorHostResult,
+  DreamerCuratorScopeOutcome,
   DreamerInsightKind,
   DreamerLessonChangeKind,
   DreamerPromptHash,
@@ -69,7 +71,6 @@ import type {
   AskedTurn,
   CompactionFailure,
   CuratorHostTools,
-  CuratorOutput,
   CuratorTurnRecord,
   CuratorTurnStore,
   HostToolCall,
@@ -452,9 +453,8 @@ type ScopeProgress = {
 };
 
 type ScopeOutcome =
-  | { kind: "done"; skipped: CuratorOutput["skipped"] }
-  | { kind: "abstained"; reason: string }
-  | { kind: "failed"; reason: string };
+  | DreamerCuratorScopeOutcome
+  | { kind: "abstained"; reason: string };
 
 type Receipt =
   | {
@@ -1484,8 +1484,9 @@ async function runScopeAgent(
   }
   // A write the run lost its claim for ends the attempt, not the scope.
   if (host.lost) throw host.lost;
+  let outcome: DreamerCuratorScopeOutcome;
   if (result.ok) {
-    scope.outcome = { kind: "done", skipped: result.output.skipped };
+    outcome = { kind: "done", skipped: result.output.skipped };
   } else {
     if (params.signal.aborted) throw params.signal.reason;
     // The deployment's binary or sandbox is broken: no scope would run.
@@ -1496,8 +1497,10 @@ async function runScopeAgent(
     }
     // A turn the run could not account for is the run's failure, not the scope's.
     if (result.failure.kind === "store_failed") throw result.failure.cause;
-    scope.outcome = { kind: "failed", reason: result.failure.kind };
+    outcome = { kind: "failed", reason: result.failure.kind };
   }
+  scope.outcome = outcome;
+  await host.logOutcome(outcome);
   logger.info(
     {
       runId: run.runId,
@@ -1689,27 +1692,38 @@ class ScopeHost implements CuratorHostTools, CuratorTurnStore {
     await this.log(ordinal, stored, asked);
   }
 
+  /** Add a host-tool answer to its turn in the trajectory; failing, stop logging. */
+  private async logHostResult(
+    call: HostToolCall,
+    tool: DreamerCuratorHostResult["tool"],
+    result: ResolveTargetResult | SubmitProposalResult,
+  ): Promise<void> {
+    await this.logging((trajectoryId) =>
+      DreamerTrajectoryModel.appendHostResult({
+        trajectoryId,
+        ordinal: call.turn,
+        hostResult: { callId: call.toolCallId, tool, result },
+      }),
+    );
+  }
+
+  /** Record how the scope's agent ended; failing, stop logging. */
+  async logOutcome(outcome: DreamerCuratorScopeOutcome): Promise<void> {
+    await this.logging((trajectoryId) =>
+      DreamerTrajectoryModel.setOutcome({ trajectoryId, outcome }),
+    );
+  }
+
   /**
-   * Append the kept turn to the scope's trajectory. The trajectory is for
-   * debugging: a failed write ends the logging, never the scope.
+   * Write to the trajectory while it is kept. It is for debugging: a failed
+   * write ends the logging, never the scope.
    */
-  private async log(
-    ordinal: number,
-    stored: StoredTurn,
-    asked: AskedTurn,
+  private async logging(
+    write: (trajectoryId: string) => Promise<void>,
   ): Promise<void> {
     if (this.trajectoryId === null) return;
     try {
-      await DreamerTrajectoryModel.appendTurn({
-        trajectoryId: this.trajectoryId,
-        ordinal,
-        purpose: asked.purpose,
-        input: asked.input,
-        output:
-          stored.kind === "answered"
-            ? { kind: "answered", ...replyOf(stored.turn) }
-            : { kind: "failed", reason: stored.reason },
-      });
+      await write(this.trajectoryId);
     } catch (error) {
       this.trajectoryId = null;
       logger.warn(
@@ -1721,6 +1735,29 @@ class ScopeHost implements CuratorHostTools, CuratorTurnStore {
         "[dreamer] The curator stops logging the scope's trajectory",
       );
     }
+  }
+
+  /**
+   * Append the kept turn to the scope's trajectory. The trajectory is for
+   * debugging: a failed write ends the logging, never the scope.
+   */
+  private async log(
+    ordinal: number,
+    stored: StoredTurn,
+    asked: AskedTurn,
+  ): Promise<void> {
+    await this.logging((trajectoryId) =>
+      DreamerTrajectoryModel.appendTurn({
+        trajectoryId,
+        ordinal,
+        purpose: asked.purpose,
+        input: asked.input,
+        output:
+          stored.kind === "answered"
+            ? { kind: "answered", ...replyOf(stored.turn) }
+            : { kind: "failed", reason: stored.reason },
+      }),
+    );
   }
 
   async resolveTarget(
@@ -1788,6 +1825,7 @@ class ScopeHost implements CuratorHostTools, CuratorTurnStore {
       resolved,
     });
     await this.persist();
+    await this.logHostResult(call, "resolve_target", result);
     return result;
   }
 
@@ -1811,6 +1849,7 @@ class ScopeHost implements CuratorHostTools, CuratorTurnStore {
         ledger,
       });
       await this.persist();
+      await this.logHostResult(call, "submit_proposal", result);
       return result;
     };
     const reject = (reason: string) =>

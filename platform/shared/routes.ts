@@ -181,6 +181,8 @@ export const RouteId = {
   StopDreamerRun: "stopDreamerRun",
   GetDreamerRuns: "getDreamerRuns",
   GetDreamerRun: "getDreamerRun",
+  GetDreamerRunTrajectories: "getDreamerRunTrajectories",
+  GetDreamerTrajectory: "getDreamerTrajectory",
   GetDreamerInsights: "getDreamerInsights",
   GetDreamerInsight: "getDreamerInsight",
   GetDreamerProposals: "getDreamerProposals",

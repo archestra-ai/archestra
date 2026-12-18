@@ -373,6 +373,7 @@ export const DreamerEntrySchema = z.object({
   sessionId: z.string(),
   title: z.string(),
   day: z.string(),
+  /** The record's repo as canonical `host/owner/repo`; its raw remote when it has no canonical form. */
   repo: z.string(),
   userId: z.string(),
   userName: z.string(),

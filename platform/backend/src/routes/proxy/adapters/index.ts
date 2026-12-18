@@ -2,6 +2,7 @@ export { anthropicAdapterFactory } from "./anthropic";
 export { archestraAdapterFactory } from "./archestra";
 export { azureAdapterFactory } from "./azure";
 export { azureDecisionsAdapterFactory } from "./azure-decisions";
+export { azureParseAdapterFactory } from "./azure-parse";
 export { azureRerankAdapterFactory } from "./azure-rerank";
 export { azureResponsesAdapterFactory } from "./azure-responses";
 export { bedrockAdapterFactory } from "./bedrock";

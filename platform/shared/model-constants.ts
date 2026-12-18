@@ -76,6 +76,7 @@ export const SupportedProvidersDiscriminatorSchema = z.enum([
   "azure:images",
   "azure:decisions",
   "azure:rerank",
+  "azure:parse",
   "azure:audio",
   "openai:audio",
   "openai:images",

@@ -30,6 +30,7 @@ import OpenAiChatCompletionInteraction from "./llmProviders/openai";
 import OpenAiEmbeddingInteraction from "./llmProviders/openai-embedding";
 import OpenAiResponsesInteraction from "./llmProviders/openai-responses";
 import OpenrouterChatCompletionInteraction from "./llmProviders/openrouter";
+import ParseInteraction from "./llmProviders/parse";
 import PassthroughInteraction from "./llmProviders/passthrough";
 import PerplexityChatCompletionInteraction from "./llmProviders/perplexity";
 import PerplexityResponsesInteraction from "./llmProviders/perplexity-responses";
@@ -94,6 +95,7 @@ const interactionFactories: Record<Interaction["type"], InteractionFactory> = {
   "jev:decisions": (i) => new JevDecisionsInteraction(i),
   "azure:decisions": (i) => new JevDecisionsInteraction(i),
   "azure:rerank": (i) => new RerankInteraction(i),
+  "azure:parse": (i) => new ParseInteraction(i),
 };
 
 export interface CostSavingsInput {

@@ -591,6 +591,8 @@ export const RouteId = {
   AzureDecisionsWithAgent: "azureDecisionsWithAgent",
   AzureRerankWithDefaultAgent: "azureRerankWithDefaultAgent",
   AzureRerankWithAgent: "azureRerankWithAgent",
+  AzureParseWithDefaultAgent: "azureParseWithDefaultAgent",
+  AzureParseWithAgent: "azureParseWithAgent",
   AzureImageEditsWithDefaultAgent: "azureImageEditsWithDefaultAgent",
   AzureImageEditsWithAgent: "azureImageEditsWithAgent",
   AzureCreateFile: "azureCreateFile",

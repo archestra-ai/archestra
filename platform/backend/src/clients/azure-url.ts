@@ -412,3 +412,8 @@ export function buildAzureDecisionsUrl(baseUrl: string): string {
 export function buildAzureRerankUrl(baseUrl: string): string {
   return `${new URL(baseUrl).origin}/providers/cohere/v2/rerank`;
 }
+
+/** Where Foundry serves Cohere parse deployments, like rerank. */
+export function buildAzureParseUrl(baseUrl: string): string {
+  return `${new URL(baseUrl).origin}/providers/cohere/v2/parse`;
+}

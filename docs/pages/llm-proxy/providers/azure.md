@@ -81,6 +81,7 @@ Select an image or audio deployment in Chat to receive a generated file, or call
 | Transcription (`whisper`, `gpt-*-transcribe`) | `/audio/transcriptions` | Proxy only |
 | Embeddings (`text-embedding-*`) | `/embeddings` | Vector output only; excluded from conversational model selection |
 | Rerank (`Cohere-rerank-*`) | `/providers/cohere/v2/rerank`, the path and body of Cohere's v2 rerank API | Proxy only |
+| Document parse (`Cohere-parse-*`) | `/providers/cohere/v2/parse`, the path and body of Cohere's v2 parse API (a page image) | Proxy only |
 | Microsoft Decision (`Microsoft-Decision-*`) | `/providers/microsoft/v1/systemone`, the path of Microsoft's Decision API | Proxy only |
 
 Use your deployment alias in `model`, such as `production-images`. Archestra identifies media support from Azure's deployment metadata for the selected provider key. Refresh provider models after changing a deployment or its connection settings; Chat requires current metadata to select a media API.

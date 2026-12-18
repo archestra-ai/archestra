@@ -2339,12 +2339,13 @@ async function handleObservedLLMProxy<
     let billingMode = credentialBillingMode;
 
     let azureBackingModel: string | undefined;
-    // Decision and rerank deployments carry no operation evidence to check
+    // Decision, rerank and parse deployments carry no operation evidence to check
     // against: their routes serve only those models.
     if (
       providerName === "azure" &&
       provider.interactionType !== "azure:decisions" &&
-      provider.interactionType !== "azure:rerank"
+      provider.interactionType !== "azure:rerank" &&
+      provider.interactionType !== "azure:parse"
     ) {
       const original = requestAdapter.getOriginalRequest() as Record<
         string,

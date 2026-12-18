@@ -11,6 +11,7 @@ import {
   OrganizationModel,
 } from "@/models";
 import CodingSessionModel from "@/models/coding-session";
+import { dreamerEvidence } from "@/models/dreamer-evidence";
 import DreamerRunModel from "@/models/dreamer-run";
 import {
   signedInDevice,
@@ -429,8 +430,8 @@ describe("mineSession", () => {
       organizationId: owner.organizationId,
       userId: owner.userId,
     };
-    const sent = {
-      sessionId: "s1",
+    const piece = { ...caller, pieceKey: "s1" };
+    const record = {
       repo: "git@example.com:org/demo.git",
       project: "demo",
       day: "2026-12-01",
@@ -440,15 +441,11 @@ describe("mineSession", () => {
       tasks: [{ id: "t0", did: "built the page", skill: null, steps: "" }],
       problems: [],
     };
-    expect(
-      await dreamerService.saveRecords({ caller, records: [sent] }),
-    ).toEqual({ created: 1, updated: 0 });
-    const [record] = await db.select().from(schema.dreamerRecordsTable);
-    await dreamerService.deleteRecord({ caller, id: record.id });
+    expect(await dreamerEvidence.publish({ piece, record })).toBe("created");
+    const [stored] = await db.select().from(schema.dreamerRecordsTable);
+    await dreamerService.deleteRecord({ caller, id: stored.id });
 
-    expect(
-      await dreamerService.saveRecords({ caller, records: [sent] }),
-    ).toEqual({ created: 0, updated: 0 });
+    expect(await dreamerEvidence.publish({ piece, record })).toBe("tombstoned");
     const id = await upload({ ...owner, prompts: 3 });
     await mine(id);
 

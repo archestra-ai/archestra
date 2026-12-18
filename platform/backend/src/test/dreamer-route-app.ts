@@ -4,24 +4,26 @@ import {
   MEMBER_ROLE_NAME,
 } from "@archestra/shared";
 import { and, eq } from "drizzle-orm";
-import type { LightMyRequestResponse } from "fastify";
 import { afterEach } from "vitest";
 import db, { schema } from "@/database";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
+import { dreamerEvidence } from "@/models/dreamer-evidence";
 import DreamerRunModel from "@/models/dreamer-run";
 import { dreamerTransaction } from "@/models/dreamer-write";
 import dreamerRoutes from "@/routes/dreamer/dreamer.routes";
 import type { User } from "@/types";
-import type {
-  DreamerChangeKind,
-  DreamerCitation,
-  DreamerInsightKind,
-  DreamerInsightQuote,
-  DreamerLessonChangeKind,
-  DreamerRecordInput,
-  DreamerRunStatus,
-  DreamerScope,
-  DreamerSkipReason,
+import {
+  type DreamerChangeKind,
+  type DreamerCitation,
+  type DreamerInsightKind,
+  type DreamerInsightQuote,
+  type DreamerLessonChangeKind,
+  DreamerProblemSchema,
+  type DreamerRecordFields,
+  type DreamerRunStatus,
+  type DreamerScope,
+  type DreamerSkipReason,
+  DreamerTaskSchema,
 } from "@/types/dreamer";
 import { authenticatedRouteApp, USER_HEADER } from "./authenticated-route-app";
 import { overrideConfig } from "./config";
@@ -42,11 +44,11 @@ export interface DreamerTestApp {
   member: User;
   /** The headers that make a request act as the user. */
   as(user: { id: string }): Record<string, string>;
-  /** Send records as the user, as their CLI does. */
-  send(
+  /** Publish the user's records, as the Miner does, each over whatever is there. */
+  publish(
     user: { id: string },
-    records: Array<Partial<DreamerRecordInput> & Record<string, unknown>>,
-  ): Promise<LightMyRequestResponse>;
+    records: DreamerRecordOverrides[],
+  ): Promise<void>;
   /** The id of the user's record of the session. */
   recordId(user: { id: string }, sessionId: string): Promise<string>;
   /**
@@ -92,10 +94,16 @@ export interface DreamerTestApp {
 /** The repo of the records below: a remote, which has a canonical repo. */
 export const DREAMER_TEST_REPO = "git@github.com:archestra-ai/archestra.git";
 
-/** A record as a CLI sends it; fields given replace these. */
-export function dreamerRecord(
-  overrides: Partial<DreamerRecordInput> & Record<string, unknown> = {},
-) {
+/** A record's fields; its entries' optional fields may be left out. */
+type DreamerRecordOverrides = Partial<
+  Omit<DreamerRecordFields, "tasks" | "problems">
+> & {
+  tasks?: Array<Partial<DreamerRecordFields["tasks"][number]>>;
+  problems?: Array<Partial<DreamerRecordFields["problems"][number]>>;
+};
+
+/** A record as the Miner writes it; fields given replace these. */
+function dreamerRecord(overrides: DreamerRecordOverrides) {
   return {
     sessionId: "session-1",
     repo: DREAMER_TEST_REPO,
@@ -140,13 +148,26 @@ export function useDreamerTestApp(): DreamerTestApp {
   >;
   const helpers: Omit<DreamerTestApp, keyof typeof state> = {
     as: (user) => ({ [USER_HEADER]: user.id }),
-    send: (user, records) =>
-      ctx.app.inject({
-        method: "POST",
-        url: "/api/dreamer/records",
-        headers: ctx.as(user),
-        payload: records.map((record) => dreamerRecord(record)),
-      }),
+    async publish(user, records) {
+      for (const overrides of records) {
+        const { sessionId, tasks, problems, ...fields } =
+          dreamerRecord(overrides);
+        await dreamerEvidence.publish({
+          piece: {
+            organizationId: ctx.organizationId,
+            userId: user.id,
+            pieceKey: sessionId,
+          },
+          record: {
+            ...fields,
+            tasks: tasks.map((task) => DreamerTaskSchema.parse(task)),
+            problems: problems.map((problem) =>
+              DreamerProblemSchema.parse(problem),
+            ),
+          },
+        });
+      }
+    },
     async recordId(user, sessionId) {
       const [record] = await db
         .select({ id: schema.dreamerRecordsTable.id })

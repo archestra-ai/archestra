@@ -1336,10 +1336,21 @@ describe("dreamerEvidence", () => {
     const claimed = await DreamerRunModel.claim(run.id);
     if (!claimed) throw new Error("the run was not claimed");
 
+    const versionOf = async (pieceKey: string) =>
+      (
+        await dreamerEvidence.read({
+          piece: piece(pieceKey),
+          promptHashes: null,
+        })
+      ).version;
+
     await DreamerRunModel.saveOutput({
       lease: { id: run.id, claim: claimed.claim },
       organizationId,
-      evidence: null,
+      evidence: {
+        [await recordOf("s1")]: await versionOf("s1"),
+        [await recordOf("s2")]: await versionOf("s2"),
+      },
       insights: [],
       lessons: [],
       proposals: [

@@ -183,7 +183,7 @@ export function curatorPublication(state: CuratorStageState): {
         key,
         text: routed.rationale,
         changeKind: routed.change,
-        skill: routed.skill ?? null,
+        skill: routed.skill,
         scope: routed.audience,
         whyNone: null,
         whyNoneCategory: null,
@@ -369,10 +369,9 @@ export type CuratorProgress = {
   scopes: ScopeProgress[];
   /**
    * Each person's own setup, by user id, pinned once for every scope that
-   * may take an edit to it: the state is written on every receipt. Older
-   * states pinned it in each scope's context instead.
+   * may take an edit to it: the state is written on every receipt.
    */
-  setups?: Record<string, PersonalSetup>;
+  setups: Record<string, PersonalSetup>;
 };
 
 // === internal ===
@@ -431,8 +430,8 @@ type ScopeProgress = {
   checkout: { commitSha: string } | null;
   /** The sink's `BatchContext` without the checkout and the setups, pinned at planning. */
   context: PinnedContext;
-  /** Whose own setups (in `CuratorProgress.setups`) the sink sees; absent in older states. */
-  owners?: string[];
+  /** Whose own setups (in `CuratorProgress.setups`) the sink sees. */
+  owners: string[];
   /** What the agent is told, pinned at planning. */
   input: PinnedInput;
   /** The rejected feedback in `input`, each with what it rests on. */
@@ -548,9 +547,8 @@ type SinkContext = {
   frozen: FrozenTarget[];
 };
 
-/** A scope's pinned `SinkContext`: the owners' setups come from the progress, but older states pinned them here. */
-type PinnedContext = Omit<SinkContext, "personal" | "frozen"> &
-  Partial<Pick<SinkContext, "personal" | "frozen">>;
+/** A scope's pinned `SinkContext`: the owners' setups come from the progress. */
+type PinnedContext = Omit<SinkContext, "personal" | "frozen">;
 
 /** A person's own files, as the sink sees them, with their texts as frozen bases. */
 type PersonalSetup = { inventory: PersonalInventory; frozen: FrozenTarget[] };
@@ -591,13 +589,10 @@ type FrozenTarget = { destination: Destination; text: string; hash: string };
 /**
  * A resolve answer as a receipt keeps it: an existing base by its hash. The
  * whole state is written on every receipt, so a base's text stays out of it
- * and comes again from the pinned checkout (receipts of older states still
- * hold it).
+ * and comes again from the pinned checkout.
  */
 type KeptResolveResult =
-  | (Omit<Extract<ResolveTargetResult, { status: "resolved" }>, "base_text"> & {
-      base_text?: string;
-    })
+  | Omit<Extract<ResolveTargetResult, { status: "resolved" }>, "base_text">
   | Extract<ResolveTargetResult, { status: "abstain" }>;
 
 type KeptResolved = Omit<CoreResolved, "base"> & {
@@ -638,8 +633,8 @@ type Routed = {
   destination: Destination;
   audience: Audience;
   canonical_repo: string | null;
-  /** The skill of a skill destination; absent in receipts of older runs. */
-  skill?: string | null;
+  /** The skill of a skill destination. */
+  skill: string | null;
   weight: number;
   budget: number;
   support: { supporting: number; eligible: number };
@@ -1945,9 +1940,6 @@ class ScopeHost implements CuratorHostTools, CuratorTurnStore {
   ): ResolveTargetResult {
     const { result, resolved } = kept;
     if (result.status === "abstain") return result;
-    if (result.base_text !== undefined) {
-      return { ...result, base_text: result.base_text };
-    }
     if (resolved?.base.state !== "existing")
       return { ...result, base_text: "" };
     const text = this.baseText(resolved.destination, resolved.base.hash);
@@ -2114,27 +2106,21 @@ class ScopeHost implements CuratorHostTools, CuratorTurnStore {
     return this.citedWithEvidence;
   }
 
-  /** The owners' setups the scope was planned with, wherever its state pinned them. */
+  /** The owners' setups the scope was planned with. */
   private pinnedSetups(): {
     personal: Record<string, PersonalInventory>;
     frozen: FrozenTarget[];
   } {
     const { scope, state } = this.params;
-    const setups = (scope.owners ?? []).flatMap((owner) => {
-      const setup = state.curator?.setups?.[owner];
+    const setups = scope.owners.flatMap((owner) => {
+      const setup = state.curator?.setups[owner];
       return setup ? [[owner, setup] as const] : [];
     });
     return {
-      personal: {
-        ...scope.context.personal,
-        ...Object.fromEntries(
-          setups.map(([owner, setup]) => [owner, setup.inventory]),
-        ),
-      },
-      frozen: [
-        ...(scope.context.frozen ?? []),
-        ...setups.flatMap(([, setup]) => setup.frozen),
-      ],
+      personal: Object.fromEntries(
+        setups.map(([owner, setup]) => [owner, setup.inventory]),
+      ),
+      frozen: setups.flatMap(([, setup]) => setup.frozen),
     };
   }
 

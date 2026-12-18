@@ -8,8 +8,8 @@ describe("GET /api/dreamer/insights", () => {
     ctx.app.inject({ method: "GET", url, headers: ctx.as(user) });
 
   test("an insight from two people is the team's; from one, personal; everyone sees both", async () => {
-    await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
-    await ctx.send(ctx.bob, [{ sessionId: "s2" }]);
+    await ctx.publish(ctx.alice, [{ sessionId: "s1" }]);
+    await ctx.publish(ctx.bob, [{ sessionId: "s2" }]);
     const s1 = await ctx.recordId(ctx.alice, "s1");
     const s2 = await ctx.recordId(ctx.bob, "s2");
     const runId = await ctx.makeRun();
@@ -51,8 +51,8 @@ describe("GET /api/dreamer/insights", () => {
   });
 
   test("a shared insight shows another person's entries to everyone in the organization", async () => {
-    await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
-    await ctx.send(ctx.bob, [{ sessionId: "s2" }]);
+    await ctx.publish(ctx.alice, [{ sessionId: "s1" }]);
+    await ctx.publish(ctx.bob, [{ sessionId: "s2" }]);
     const insightId = await ctx.makeInsight({
       runId: await ctx.makeRun(),
       entries: [
@@ -81,8 +81,8 @@ describe("GET /api/dreamer/insights", () => {
    * problem and Bob's task; a team proposal and a personal one made from it.
    */
   async function seedCountedInsight() {
-    await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
-    await ctx.send(ctx.bob, [{ sessionId: "s2", problems: [] }]);
+    await ctx.publish(ctx.alice, [{ sessionId: "s1" }]);
+    await ctx.publish(ctx.bob, [{ sessionId: "s2", problems: [] }]);
     const alices = await ctx.recordId(ctx.alice, "s1");
     const bobs = await ctx.recordId(ctx.bob, "s2");
     const runId = await ctx.makeRun();
@@ -145,8 +145,8 @@ describe("GET /api/dreamer/insights", () => {
 
   test("the pieces a session was cut into at its compactions are one session", async () => {
     // Alice's `s1` and its continuation `s1-c1`, and Bob's own `s1`.
-    await ctx.send(ctx.alice, [{ sessionId: "s1" }, { sessionId: "s1-c1" }]);
-    await ctx.send(ctx.bob, [{ sessionId: "s1" }]);
+    await ctx.publish(ctx.alice, [{ sessionId: "s1" }, { sessionId: "s1-c1" }]);
+    await ctx.publish(ctx.bob, [{ sessionId: "s1" }]);
     await ctx.makeInsight({
       runId: await ctx.makeRun(),
       entries: [
@@ -161,7 +161,7 @@ describe("GET /api/dreamer/insights", () => {
   });
 
   test("an insight's page shows its kind, description and the quotes of its own entries", async () => {
-    await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
+    await ctx.publish(ctx.alice, [{ sessionId: "s1" }]);
     const s1 = await ctx.recordId(ctx.alice, "s1");
     const insightId = await ctx.makeInsight({
       runId: await ctx.makeRun(),
@@ -188,7 +188,7 @@ describe("GET /api/dreamer/insights", () => {
   });
 
   test("an insight whose run made no proposal has no session total", async () => {
-    await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
+    await ctx.publish(ctx.alice, [{ sessionId: "s1" }]);
     await ctx.makeInsight({
       runId: await ctx.makeRun(),
       entries: [
@@ -231,7 +231,7 @@ describe("GET /api/dreamer/insights", () => {
   });
 
   test("an insight's page says why the last run that curated it proposed no change, until one proposes a change", async () => {
-    await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
+    await ctx.publish(ctx.alice, [{ sessionId: "s1" }]);
     const entries = [
       { recordId: await ctx.recordId(ctx.alice, "s1"), entryId: "t0" },
     ];
@@ -268,7 +268,7 @@ describe("GET /api/dreamer/insights", () => {
   });
 
   test("a run lists the insights it touched", async () => {
-    await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
+    await ctx.publish(ctx.alice, [{ sessionId: "s1" }]);
     const record = await ctx.recordId(ctx.alice, "s1");
     const first = await ctx.makeRun();
     const second = await ctx.makeRun();
@@ -289,8 +289,8 @@ describe("GET /api/dreamer/insights", () => {
   });
 
   test("a person's filter keeps the insights with an entry of theirs; shared keeps the team's", async () => {
-    await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
-    await ctx.send(ctx.bob, [{ sessionId: "s2" }]);
+    await ctx.publish(ctx.alice, [{ sessionId: "s1" }]);
+    await ctx.publish(ctx.bob, [{ sessionId: "s2" }]);
     const s1 = await ctx.recordId(ctx.alice, "s1");
     const s2 = await ctx.recordId(ctx.bob, "s2");
     const runId = await ctx.makeRun();

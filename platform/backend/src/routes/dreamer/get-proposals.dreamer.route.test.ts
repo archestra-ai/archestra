@@ -25,8 +25,8 @@ describe("GET /api/dreamer/proposals", () => {
    * hers and Bob's, in one repo.
    */
   async function seedAliceProposals() {
-    await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
-    await ctx.send(ctx.bob, [{ sessionId: "b1" }]);
+    await ctx.publish(ctx.alice, [{ sessionId: "s1" }]);
+    await ctx.publish(ctx.bob, [{ sessionId: "b1" }]);
     const record = await ctx.recordId(ctx.alice, "s1");
     const runId = await ctx.makeRun();
     const insightId = await ctx.makeInsight({
@@ -104,8 +104,8 @@ describe("GET /api/dreamer/proposals", () => {
   });
 
   test("a proposal reads nested: each insight, its lessons of this proposal, each lesson's cases", async () => {
-    await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
-    await ctx.send(ctx.bob, [{ sessionId: "b1" }]);
+    await ctx.publish(ctx.alice, [{ sessionId: "s1" }]);
+    await ctx.publish(ctx.bob, [{ sessionId: "b1" }]);
     const record = await ctx.recordId(ctx.alice, "s1");
     const t0 = { recordId: record, entryId: "t0" };
     const p0 = { recordId: record, entryId: "p0" };
@@ -227,8 +227,8 @@ describe("GET /api/dreamer/proposals", () => {
   });
 
   test("a proposal counts the people all its entries come from, through its lessons and their insights", async () => {
-    await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
-    await ctx.send(ctx.bob, [{ sessionId: "s2" }]);
+    await ctx.publish(ctx.alice, [{ sessionId: "s1" }]);
+    await ctx.publish(ctx.bob, [{ sessionId: "s2" }]);
     const alices = await ctx.recordId(ctx.alice, "s1");
     const bobs = await ctx.recordId(ctx.bob, "s2");
     const runId = await ctx.makeRun();
@@ -289,8 +289,8 @@ describe("GET /api/dreamer/proposals", () => {
   });
 
   test("a shared proposal names everyone its entries come from, through its lessons and their insights, and its one repo, once", async () => {
-    await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
-    await ctx.send(ctx.bob, [{ sessionId: "s2", repo: SAME_REPO_HTTPS }]);
+    await ctx.publish(ctx.alice, [{ sessionId: "s1" }]);
+    await ctx.publish(ctx.bob, [{ sessionId: "s2", repo: SAME_REPO_HTTPS }]);
     const runId = await ctx.makeRun();
     const sharedInsight = await ctx.makeInsight({
       runId,
@@ -326,8 +326,8 @@ describe("GET /api/dreamer/proposals", () => {
   });
 
   test("a proposal names the people and repos its single-person insights bring, to anyone", async () => {
-    await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
-    await ctx.send(ctx.bob, [{ sessionId: "s2", repo: SAME_REPO_HTTPS }]);
+    await ctx.publish(ctx.alice, [{ sessionId: "s1" }]);
+    await ctx.publish(ctx.bob, [{ sessionId: "s2", repo: SAME_REPO_HTTPS }]);
     const runId = await ctx.makeRun();
     const bobsInsight = await ctx.makeInsight({
       runId,
@@ -384,8 +384,8 @@ describe("GET /api/dreamer/proposals", () => {
   });
 
   test("a person's filter keeps the proposals that cite them; shared keeps the team's", async () => {
-    await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
-    await ctx.send(ctx.bob, [{ sessionId: "s2" }]);
+    await ctx.publish(ctx.alice, [{ sessionId: "s1" }]);
+    await ctx.publish(ctx.bob, [{ sessionId: "s2" }]);
     const alices = await ctx.recordId(ctx.alice, "s1");
     const bobs = await ctx.recordId(ctx.bob, "s2");
     const runId = await ctx.makeRun();
@@ -452,7 +452,7 @@ describe("GET /api/dreamer/proposals", () => {
   });
 
   test("a proposal reads the scope it was stored with, whatever its citations", async () => {
-    await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
+    await ctx.publish(ctx.alice, [{ sessionId: "s1" }]);
     const record = await ctx.recordId(ctx.alice, "s1");
     const runId = await ctx.makeRun();
     const id = await ctx.makeProposal({
@@ -500,8 +500,8 @@ describe("GET /api/dreamer/proposals", () => {
   });
 
   test("citations from a known repo and an unknown one leave a proposal no repo", async () => {
-    await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
-    await ctx.send(ctx.bob, [{ sessionId: "b1", repo: "archestra" }]);
+    await ctx.publish(ctx.alice, [{ sessionId: "s1" }]);
+    await ctx.publish(ctx.bob, [{ sessionId: "b1", repo: "archestra" }]);
     const runId = await ctx.makeRun();
     const id = await ctx.makeProposal({
       runId,
@@ -518,8 +518,8 @@ describe("GET /api/dreamer/proposals", () => {
   });
 
   test("a withdrawn citation no longer counts toward a proposal's people", async () => {
-    await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
-    await ctx.send(ctx.bob, [{ sessionId: "b1" }]);
+    await ctx.publish(ctx.alice, [{ sessionId: "s1" }]);
+    await ctx.publish(ctx.bob, [{ sessionId: "b1" }]);
     const runId = await ctx.makeRun();
     const id = await ctx.makeProposal({
       runId,
@@ -550,9 +550,9 @@ describe("GET /api/dreamer/proposals", () => {
   });
 
   test("a proposal citing nothing or a withdrawn piece is read with no people; one whose only cited record was deleted is gone", async () => {
-    await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
-    await ctx.send(ctx.bob, [{ sessionId: "b1" }]);
-    await ctx.send(ctx.carol, [{ sessionId: "c1" }]);
+    await ctx.publish(ctx.alice, [{ sessionId: "s1" }]);
+    await ctx.publish(ctx.bob, [{ sessionId: "b1" }]);
+    await ctx.publish(ctx.carol, [{ sessionId: "c1" }]);
     const alices = await ctx.recordId(ctx.alice, "s1");
     const bobs = await ctx.recordId(ctx.bob, "b1");
     const carols = await ctx.recordId(ctx.carol, "c1");
@@ -655,9 +655,9 @@ describe("GET /api/dreamer/proposals", () => {
       tasks: [{ id: "t0", did, skill: null, steps: "" }],
       problems: [],
     });
-    await ctx.send(ctx.alice, [sessionOf("s1", "Alice pinned the runner")]);
-    await ctx.send(ctx.bob, [sessionOf("s1", "Bob retried the job")]);
-    await ctx.send(ctx.carol, [sessionOf("c1", "Carol cached the deps")]);
+    await ctx.publish(ctx.alice, [sessionOf("s1", "Alice pinned the runner")]);
+    await ctx.publish(ctx.bob, [sessionOf("s1", "Bob retried the job")]);
+    await ctx.publish(ctx.carol, [sessionOf("c1", "Carol cached the deps")]);
     const t0 = async (user: { id: string }, sessionId: string) => ({
       recordId: await ctx.recordId(user, sessionId),
       entryId: "t0",

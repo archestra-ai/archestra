@@ -57,8 +57,8 @@ describe("POST /api/dreamer/proposals/:id/apply", () => {
     intentKey?: string;
   }) {
     if (!sessionsSent) {
-      await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
-      await ctx.send(ctx.bob, [{ sessionId: "b1" }]);
+      await ctx.publish(ctx.alice, [{ sessionId: "s1" }]);
+      await ctx.publish(ctx.bob, [{ sessionId: "b1" }]);
       sessionsSent = true;
     }
     const runId = params.runId ?? (await ctx.makeRun());

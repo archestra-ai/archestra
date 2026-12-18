@@ -333,12 +333,7 @@ export async function deleteOrphanMinerBatches(
 
 // === internal ===
 
-/**
- * 3: a request's input hash covers the Miner's system and user parts apart.
- * A batch an earlier version sent is not read: its answers would match no
- * request and go to the Miner's own calls. The run batches its sessions
- * again, and the old batch, awaited by no run, is deleted.
- */
+/** A run saved by any other version of the batch stage fails rather than resumes. */
 const MINER_BATCH_VERSION = 3;
 /** Requests and prompt characters of one batch (the API takes up to 200 MB). */
 const MAX_BATCH_REQUESTS = 5_000;

@@ -469,8 +469,7 @@ class DreamerRunModel {
    *
    * Only evidence that still stands is published: a record that is gone,
    * tombstoned, or whose entries changed since the run read it (its version
-   * in `evidence`; null for a run from before versions, which checks only
-   * that the record is there) is dropped from every insight and lesson, and a
+   * in `evidence`) is dropped from every insight and lesson, and a
    * proposal that cites one is not kept: its support, routing and body were
    * measured with it. Each proposal's citations are snapshotted. The records that stand are locked
    * (`FOR SHARE`) until the output is stored: a record published over
@@ -482,7 +481,7 @@ class DreamerRunModel {
   static async saveOutput(params: {
     lease: DreamerRunLease;
     organizationId: string;
-    evidence: Record<string, DreamerEvidenceVersion> | null;
+    evidence: Record<string, DreamerEvidenceVersion>;
     /**
      * `existing`: an insight of an earlier run, which gets `entries` added,
      * and its `description` and `quotes` when `revised`; else a new one,
@@ -542,7 +541,7 @@ class DreamerRunModel {
         // Every record the run read: its done state marks only what stood.
         recordIds: [
           ...new Set([
-            ...Object.keys(params.evidence ?? {}),
+            ...Object.keys(params.evidence),
             ...[...params.insights, ...params.lessons].flatMap((item) =>
               item.entries.map((entry) => entry.recordId),
             ),

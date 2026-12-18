@@ -705,59 +705,6 @@ describe("the Miner in batches", () => {
     expect(await runRow(runId)).toMatchObject({ status: "done" });
   });
 
-  test("a batch an earlier version sent is not read: the run batches its sessions again, and no Miner call is made for them", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
-  }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
-    const openRouter = fakeOpenRouter({});
-    const runId = await world.createRun();
-    await stepRescheduled(runId);
-    // The state as version 2 left it: its requests' input hashes cover the
-    // Miner's prompt as one text.
-    const { state } = await runRow(runId);
-    const saved = state as {
-      minerBatch: { requests: Record<string, { inputHash: string }> };
-    };
-    const requests = Object.fromEntries(
-      Object.entries(saved.minerBatch.requests).map(([customId, request]) => [
-        customId,
-        { ...request, inputHash: "0".repeat(64) },
-      ]),
-    );
-    await db
-      .update(schema.dreamerRunsTable)
-      .set({
-        state: {
-          ...saved,
-          version: 2,
-          minerBatch: { ...saved.minerBatch, requests },
-        },
-      })
-      .where(eq(schema.dreamerRunsTable.id, runId));
-
-    await stepUntilEnded(runId);
-
-    expect(await runRow(runId)).toMatchObject({ status: "done" });
-    expect(openRouter.posts).toBe(2);
-    expect(openRouter.chat.filter((model) => model === MINER_MODEL)).toEqual(
-      [],
-    );
-    expect(await recordedSessions()).toEqual(SESSIONS);
-    // The old batch, awaited by no run, goes once it has finished.
-    openRouter.finish("batch-1");
-    await step(runId);
-    expect(openRouter.deleted.sort()).toEqual(["batch-1", "batch-2"]);
-    expect(await batchesLeft()).toEqual([]);
-  });
-
   test("a batch whose send got no answer is found among the listed batches and taken as sent", async ({
     makeOrganization,
     makeUser,

@@ -66,11 +66,11 @@ describe("proposals up for review, and what their labels feed back", () => {
 
   /** Alice's sessions s1..s3 and Bob's b1..b2, all in the fixture repo. */
   async function sendSessions() {
-    await ctx.send(
+    await ctx.publish(
       ctx.alice,
       ["s1", "s2", "s3"].map((sessionId) => ({ sessionId })),
     );
-    await ctx.send(
+    await ctx.publish(
       ctx.bob,
       ["b1", "b2"].map((sessionId) => ({ sessionId })),
     );
@@ -490,10 +490,10 @@ describe("proposals up for review, and what their labels feed back", () => {
   describe("dreamerFeedback", () => {
     test("feeds back the bad labels on the repo asked for, of every scope and everyone, the newest first", async () => {
       await sendSessions();
-      await ctx.send(ctx.alice, [
+      await ctx.publish(ctx.alice, [
         { sessionId: "o1", repo: "git@github.com:acme/other.git" },
       ]);
-      await ctx.send(ctx.bob, [
+      await ctx.publish(ctx.bob, [
         { sessionId: "o2", repo: "git@github.com:acme/other.git" },
       ]);
       const runId = await run();

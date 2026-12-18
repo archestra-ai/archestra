@@ -31,7 +31,7 @@ import { afterAll, beforeAll, describe, expect, test } from "@/test";
 import { useMswServer } from "@/test/msw";
 import type { DreamerPromptHash } from "@/types/dreamer";
 import { dreamerService, enqueueDreamerRun } from "./dreamer";
-import { handleDreamerRun, handleLegacyDreamerRun } from "./dreamer-job";
+import { handleDreamerRun } from "./dreamer-job";
 import { getDreamerSettings } from "./dreamer-settings";
 
 const BASE_URL = "https://llm.test/v1";
@@ -636,30 +636,30 @@ async function setup(fixtures: Fixtures, options?: { model?: boolean }) {
     repo?: string;
   }) => {
     await upload(params);
-    await dreamerEvidence.publishRecords({
-      organizationId: organization.id,
-      userId: params.user.id,
-      records: [
-        {
-          sessionId: params.sessionId,
-          repo: params.repo ?? REPO,
-          project: "demo",
-          day: params.day,
-          title: params.what,
-          promptsReviewed: 3,
-          minerVersion: "0.1.0",
-          tasks: [],
-          problems: [
-            {
-              id: "p0",
-              what: params.what,
-              quote: "the deploy login again",
-              skill: null,
-              needed: "Renew the login first",
-            },
-          ],
-        },
-      ],
+    await dreamerEvidence.publish({
+      piece: {
+        organizationId: organization.id,
+        userId: params.user.id,
+        pieceKey: params.sessionId,
+      },
+      record: {
+        repo: params.repo ?? REPO,
+        project: "demo",
+        day: params.day,
+        title: params.what,
+        promptsReviewed: 3,
+        minerVersion: "0.1.0",
+        tasks: [],
+        problems: [
+          {
+            id: "p0",
+            what: params.what,
+            quote: "the deploy login again",
+            skill: null,
+            needed: "Renew the login first",
+          },
+        ],
+      },
     });
   };
 
@@ -1960,40 +1960,6 @@ describe("handleDreamerRun", () => {
     expect(await runRow(id)).toEqual(swept);
     expect(await db.select().from(schema.dreamerInsightsTable)).toEqual([]);
     expect(await db.select().from(schema.dreamerProposalsTable)).toEqual([]);
-  });
-
-  test("a dreamer_run task an older version queued goes on as a dreamer_run_v2 task", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
-  }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
-    const { id } = await DreamerRunModel.create({
-      organizationId: world.organization.id,
-      startedByUserId: null,
-      pipelineVersion: "test",
-    });
-
-    await handleLegacyDreamerRun({ runId: id });
-
-    expect(
-      await db
-        .select({
-          taskType: schema.tasksTable.taskType,
-          payload: schema.tasksTable.payload,
-          status: schema.tasksTable.status,
-        })
-        .from(schema.tasksTable),
-    ).toEqual([
-      { taskType: "dreamer_run_v2", payload: { runId: id }, status: "pending" },
-    ]);
-    expect(await runRow(id)).toMatchObject({ status: "queued" });
   });
 
   test("without a default model the run fails and says what to set", async ({
@@ -3458,112 +3424,7 @@ describe("the Curator stage, resumed", () => {
     );
   });
 
-  test("a run an older job stopped while its pure Curator ran starts the Curator over and ends done", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
-  }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
-    await threeSessions(world);
-    const { id } = await DreamerRunModel.create({
-      organizationId: world.organization.id,
-      startedByUserId: null,
-      pipelineVersion: "test",
-    });
-    const shutdown = new AbortController();
-    const model = serveModel((_, used) => {
-      if (used === MODEL) shutdown.abort();
-      return undefined;
-    });
-    await expect(
-      handleDreamerRun(
-        { runId: id },
-        { taskId: "task", shutdownSignal: shutdown.signal },
-      ),
-    ).rejects.toBeInstanceOf(TaskInterruptedByShutdownError);
-    // The state as the older job left it: the core's Curator state, a string.
-    const { state } = await runRow(id);
-    await db
-      .update(schema.dreamerRunsTable)
-      .set({ state: { ...(state as object), curator: "{}" } })
-      .where(eq(schema.dreamerRunsTable.id, id));
-    const grouperCalls = model.grouper().length;
-
-    await handleDreamerRun({ runId: id }, { taskId: "task" });
-
-    expect(await runRow(id)).toMatchObject({ status: "done" });
-    expect(model.grouper()).toHaveLength(grouperCalls);
-    expect(await db.select().from(schema.dreamerProposalsTable)).toHaveLength(
-      1,
-    );
-  });
-
-  test("a run an earlier version stopped while its Curator ran starts over from its records: its evidence versions are of another format", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
-  }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
-    await threeSessions(world);
-    const { id } = await DreamerRunModel.create({
-      organizationId: world.organization.id,
-      startedByUserId: null,
-      pipelineVersion: "test",
-    });
-    const shutdown = new AbortController();
-    const model = serveModel((_, used) => {
-      if (used === MODEL) shutdown.abort();
-      return undefined;
-    });
-    await expect(
-      handleDreamerRun(
-        { runId: id },
-        { taskId: "task", shutdownSignal: shutdown.signal },
-      ),
-    ).rejects.toBeInstanceOf(TaskInterruptedByShutdownError);
-    // The state as version 2 left it: each record's evidence version was
-    // hashed without the entries' prompts.
-    const { state } = await runRow(id);
-    const saved = state as { evidence: Record<string, string> };
-    await db
-      .update(schema.dreamerRunsTable)
-      .set({
-        state: {
-          ...saved,
-          version: 2,
-          evidence: Object.fromEntries(
-            Object.keys(saved.evidence).map((recordId) => [
-              recordId,
-              `${recordId}:${"0".repeat(64)}`,
-            ]),
-          ),
-        },
-      })
-      .where(eq(schema.dreamerRunsTable.id, id));
-    const grouperCalls = model.grouper().length;
-
-    await handleDreamerRun({ runId: id }, { taskId: "task" });
-
-    expect(await runRow(id)).toMatchObject({ status: "done" });
-    expect(model.grouper().length).toBeGreaterThan(grouperCalls);
-    expect(await db.select().from(schema.dreamerProposalsTable)).toHaveLength(
-      1,
-    );
-  });
-
-  test("a run version 3 stopped while its Curator ran groups again from its records, and its agent is told an index of evidence files", async ({
+  test("a run whose saved state is of another version fails, and says nothing of its contents", async ({
     makeOrganization,
     makeUser,
     makeSecret,
@@ -3597,20 +3458,15 @@ describe("the Curator stage, resumed", () => {
       .update(schema.dreamerRunsTable)
       .set({ state: { ...(state as object), version: 3 } })
       .where(eq(schema.dreamerRunsTable.id, id));
-    const grouperCalls = model.grouper().length;
-    const turns = model.turns.length;
+    const calls = [model.prompts.length, model.turns.length];
 
     await handleDreamerRun({ runId: id }, { taskId: "task" });
 
-    expect(await runRow(id)).toMatchObject({ status: "done" });
-    expect(model.grouper().length).toBeGreaterThan(grouperCalls);
-    for (const { brief } of model.turns.slice(turns)) {
-      for (const insight of brief.insights) {
-        expect(insight.evidence_file).toMatch(/^\/evidence\//);
-      }
-    }
-    expect(await db.select().from(schema.dreamerProposalsTable)).toHaveLength(
-      1,
-    );
+    expect(await runRow(id)).toMatchObject({
+      status: "failed",
+      error: "The run failed unexpectedly (DreamerUnknownStateError)",
+    });
+    expect([model.prompts.length, model.turns.length]).toEqual(calls);
+    expect(await db.select().from(schema.dreamerProposalsTable)).toEqual([]);
   });
 });

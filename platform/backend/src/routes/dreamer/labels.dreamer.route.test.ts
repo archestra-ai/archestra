@@ -16,8 +16,8 @@ describe("PUT and DELETE /api/dreamer/labels", () => {
   /** A shared insight of Alice's session, which everyone sees. */
   /** A shared insight: its entries come from two people. */
   async function seedInsight() {
-    await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
-    await ctx.send(ctx.bob, [{ sessionId: "s2" }]);
+    await ctx.publish(ctx.alice, [{ sessionId: "s1" }]);
+    await ctx.publish(ctx.bob, [{ sessionId: "s2" }]);
     return ctx.makeInsight({
       runId: await ctx.makeRun(),
       entries: [
@@ -97,7 +97,7 @@ describe("PUT and DELETE /api/dreamer/labels", () => {
   });
 
   test("anyone in the organization may label one person's insight or clear its label; an unknown item is not found", async () => {
-    await ctx.send(ctx.alice, [
+    await ctx.publish(ctx.alice, [
       { sessionId: "s1", repo: "archestra" },
       { sessionId: "s2", repo: "docs" },
     ]);

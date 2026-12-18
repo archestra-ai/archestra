@@ -9,7 +9,7 @@ import type {
   DreamerPieceSnapshot,
   DreamerProblem,
   DreamerPromptHash,
-  DreamerRecordInput,
+  DreamerRecordFields,
   DreamerStoredProblem,
   DreamerStoredTask,
   DreamerTask,
@@ -113,7 +113,7 @@ export const dreamerEvidence = {
 
   /**
    * Write the piece's record. With a `version`, only while the piece still
-   * is as it was read; else (a CLI's own record) over whatever is there.
+   * is as it was read; else over whatever is there.
    */
   async publish(params: {
     piece: DreamerPiece;
@@ -183,28 +183,6 @@ export const dreamerEvidence = {
       await leaveInsights(tx, before.id, [...tasks.kept, ...problems.kept]);
       return "updated";
     });
-  },
-
-  /** A CLI's records, each published over whatever is there. */
-  async publishRecords(params: {
-    organizationId: string;
-    userId: string;
-    records: DreamerRecordInput[];
-  }): Promise<{ created: number; updated: number }> {
-    const counts = { created: 0, updated: 0 };
-    for (const { sessionId, skipped: _, ...record } of params.records) {
-      const outcome = await dreamerEvidence.publish({
-        piece: {
-          organizationId: params.organizationId,
-          userId: params.userId,
-          pieceKey: sessionId,
-        },
-        record,
-      });
-      // A tombstoned piece is dropped without a word: it stays retracted.
-      if (outcome === "created" || outcome === "updated") counts[outcome]++;
-    }
-    return counts;
   },
 
   /**
@@ -339,7 +317,7 @@ export const dreamerEvidence = {
 };
 
 /** A session's miner state, written in the transaction of the evidence it names. */
-export type DreamerMinerStateWrite = {
+type DreamerMinerStateWrite = {
   codingSessionId: string;
   state: CodingSessionMinerState;
 };
@@ -562,7 +540,7 @@ export type DreamerPieceRead = {
   idFloor: DreamerEntryIdFloor | null;
 };
 
-export type DreamerPublishOutcome =
+type DreamerPublishOutcome =
   | "created"
   | "updated"
   /** The piece is retracted: never evidence again. */
@@ -571,13 +549,13 @@ export type DreamerPublishOutcome =
   | "stale";
 
 export type DreamerPublishedRecord = Omit<
-  DreamerRecordInput,
-  "sessionId" | "skipped" | "tasks" | "problems"
+  DreamerRecordFields,
+  "sessionId" | "tasks" | "problems"
 > & {
   tasks: DreamerStoredTask[];
   problems: DreamerStoredProblem[];
   friction?: number | null;
-  /** Of each prompt the Miner reviewed; none for a CLI's record. */
+  /** Of each prompt the Miner reviewed. */
   promptHashes?: DreamerPromptHash[];
 };
 
@@ -672,7 +650,7 @@ async function deleteUncitedProposals(
 }
 
 /** How many rows each step of a reconcile changed; all zero when there was nothing to do. */
-export type DreamerEvidenceReconcile = {
+type DreamerEvidenceReconcile = {
   tombstonedDeleted: number;
   tombstonedSkipped: number;
   recordsRetracted: number;

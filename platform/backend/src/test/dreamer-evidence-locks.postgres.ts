@@ -82,6 +82,10 @@ test(
       .select({ id: schema.dreamerRecordsTable.id })
       .from(schema.dreamerRecordsTable)
       .where(eq(schema.dreamerRecordsTable.sessionId, piece.pieceKey));
+    const { version } = await dreamerEvidence.read({
+      piece,
+      promptHashes: null,
+    });
     const run = await DreamerRunModel.create({
       organizationId,
       startedByUserId: null,
@@ -114,7 +118,7 @@ test(
       publication = DreamerRunModel.saveOutput({
         lease,
         organizationId,
-        evidence: null,
+        evidence: { [record.id]: version },
         insights: [
           {
             key: insightId,
@@ -295,25 +299,19 @@ test(
       });
       void publication.catch(() => {});
       await waitForLockWaiters(1);
-      const update = dreamerEvidence.publishRecords({
-        organizationId,
-        userId,
-        records: [
-          {
-            ...RECORD,
-            sessionId: piece.pieceKey,
-            tasks: [
-              { id: "t0", did: "deployed twice", skill: null, steps: "" },
-            ],
-          },
-        ],
+      const update = dreamerEvidence.publish({
+        piece,
+        record: {
+          ...RECORD,
+          tasks: [{ id: "t0", did: "deployed twice", skill: null, steps: "" }],
+        },
       });
       void update.catch(() => {});
       await waitForLockWaiters(2);
       await held.release();
 
       await publication;
-      assert.deepEqual(await update, { created: 0, updated: 1 });
+      assert.equal(await update, "updated");
     } finally {
       await held.end();
     }

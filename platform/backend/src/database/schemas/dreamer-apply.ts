@@ -32,7 +32,7 @@ const dreamerAppliesTable = pgTable(
     /** What the Sink made, such as the pull request. */
     url: text("url"),
     error: text("error"),
-    /** The Sink's own data, to read the state later: a pull request's number. */
+    /** @deprecated never read or written */
     ref: jsonb("ref").$type<Record<string, unknown>>(),
     /** Who applied it last. Nulled rather than cascaded. */
     userId: text("user_id").references(() => usersTable.id, {

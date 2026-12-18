@@ -59,7 +59,6 @@ import type {
   DreamerProposal,
   DreamerProposalDetail,
   DreamerRecord,
-  DreamerRecordInput,
   DreamerRun,
   DreamerTrajectory,
   DreamerTrajectorySummary,
@@ -83,31 +82,16 @@ type ProposalRow = Awaited<
 type EntryRef = { recordId: string; entryId: string };
 
 /**
- * Dreamer: each person's CLI sends one record per coding session; a server
- * job (not part of this service yet) groups their tasks and problems into
- * insights, finds lessons in them and writes proposals. This service stores
- * the records and serves the chain to the organization; the visibility rule
- * itself lives in `models/dreamer-visibility.ts`.
+ * Dreamer: a run (`services/dreamer-job.ts`) mines one record per piece of
+ * an uploaded coding session, groups their tasks and problems into insights,
+ * finds lessons in them and writes proposals. This service
+ * serves the chain to the organization; the visibility rule itself lives in
+ * `models/dreamer-visibility.ts`.
  */
 class DreamerService {
   /** Turned on per deployment. */
   get isAvailable(): boolean {
     return config.dreamer.enabled;
-  }
-
-  /**
-   * Store the caller's records: a session sent before replaces its record.
-   * A session its person deleted (or the Miner found private) stays out.
-   */
-  async saveRecords(params: {
-    caller: DreamerCaller;
-    records: DreamerRecordInput[];
-  }) {
-    return dreamerEvidence.publishRecords({
-      organizationId: params.caller.organizationId,
-      userId: params.caller.userId,
-      records: params.records,
-    });
   }
 
   async listRecords(params: {
@@ -617,7 +601,6 @@ class DreamerService {
         state: "done",
         url: current.url,
         error: params.result.error ?? "It could not be undone.",
-        ref: current.ref,
       }),
     );
   }
@@ -1111,7 +1094,6 @@ async function saveResult(
     state: result.state,
     url: result.url,
     error: result.error ?? null,
-    ref: result.ref ?? null,
   });
 }
 

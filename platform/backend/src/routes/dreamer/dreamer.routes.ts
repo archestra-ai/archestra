@@ -33,8 +33,6 @@ import {
   DreamerSettingsSchema,
   ListDreamerRecordsQuerySchema,
   ListDreamerRunItemsQuerySchema,
-  PostDreamerRecordsBodySchema,
-  PostDreamerRecordsResponseSchema,
   PutDreamerLabelBodySchema,
   PutDreamerSettingsBodySchema,
 } from "@/types/dreamer";
@@ -52,28 +50,6 @@ const dreamerRoutes: FastifyPluginAsyncZod = async (fastify) => {
       throw new ApiError(403, "Dreamer is for user accounts");
     }
   });
-
-  fastify.post(
-    "/api/dreamer/records",
-    {
-      schema: {
-        operationId: RouteId.PostDreamerRecords,
-        hide: true,
-        description:
-          "Store the caller's session records, as their CLI sends them. A session sent again replaces its record.",
-        tags: ["Dreamer"],
-        body: PostDreamerRecordsBodySchema,
-        response: constructResponseSchema(PostDreamerRecordsResponseSchema),
-      },
-    },
-    async (request, reply) =>
-      reply.send(
-        await dreamerService.saveRecords({
-          caller: callerOf(request),
-          records: request.body,
-        }),
-      ),
-  );
 
   fastify.get(
     "/api/dreamer/records",

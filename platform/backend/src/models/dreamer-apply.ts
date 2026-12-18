@@ -1,8 +1,11 @@
-import { and, eq, inArray, lt, or, sql } from "drizzle-orm";
+import { and, eq, getTableColumns, inArray, lt, or, sql } from "drizzle-orm";
 import db, { schema } from "@/database";
 import type { DreamerApplyState, DreamerSinkId } from "@/types/dreamer";
 
-type ApplyRow = typeof schema.dreamerAppliesTable.$inferSelect;
+const { ref: _deprecated, ...columns } = getTableColumns(
+  schema.dreamerAppliesTable,
+);
+type ApplyRow = Omit<typeof schema.dreamerAppliesTable.$inferSelect, "ref">;
 
 /** Each proposal's apply by a Sink: one row per proposal. */
 class DreamerApplyModel {
@@ -36,7 +39,6 @@ class DreamerApplyModel {
           state: "running",
           url: null,
           error: null,
-          ref: null,
           userId: params.userId,
           updatedAt: new Date(),
         },
@@ -49,7 +51,7 @@ class DreamerApplyModel {
           ),
         ),
       })
-      .returning();
+      .returning(columns);
     return row ?? null;
   }
 
@@ -74,7 +76,7 @@ class DreamerApplyModel {
           eq(table.state, "done"),
         ),
       )
-      .returning();
+      .returning(columns);
     return row ?? null;
   }
 
@@ -116,7 +118,6 @@ class DreamerApplyModel {
     state: DreamerApplyState;
     url: string | null;
     error: string | null;
-    ref: Record<string, unknown> | null;
   }): Promise<ApplyRow> {
     const { id, ...fields } = params;
     const table = schema.dreamerAppliesTable;
@@ -124,7 +125,7 @@ class DreamerApplyModel {
       .update(table)
       .set({ ...fields, updatedAt: new Date() })
       .where(eq(table.id, id))
-      .returning();
+      .returning(columns);
     return row;
   }
 
@@ -146,7 +147,7 @@ class DreamerApplyModel {
     if (params.proposalIds.length === 0) return [];
     const table = schema.dreamerAppliesTable;
     return db
-      .select()
+      .select(columns)
       .from(table)
       .where(
         and(

@@ -31,7 +31,7 @@ describe("DELETE /api/dreamer/records/:id", () => {
   }
 
   test("only the record's person deletes it: others and admins get 404", async () => {
-    await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
+    await ctx.publish(ctx.alice, [{ sessionId: "s1" }]);
     const id = await ctx.recordId(ctx.alice, "s1");
 
     for (const user of [ctx.bob, ctx.carol, ctx.admin]) {
@@ -45,8 +45,8 @@ describe("DELETE /api/dreamer/records/:id", () => {
   });
 
   test("a quote of a deleted record's entry leaves the insight that keeps others", async () => {
-    await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
-    await ctx.send(ctx.carol, [{ sessionId: "s2" }]);
+    await ctx.publish(ctx.alice, [{ sessionId: "s1" }]);
+    await ctx.publish(ctx.carol, [{ sessionId: "s2" }]);
     const mine = await ctx.recordId(ctx.alice, "s1");
     const theirs = await ctx.recordId(ctx.carol, "s2");
     const insightId = await ctx.makeInsight({
@@ -74,8 +74,8 @@ describe("DELETE /api/dreamer/records/:id", () => {
   });
 
   test("its entries leave every insight and lesson; emptied items are deleted, the others stay", async () => {
-    await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
-    await ctx.send(ctx.carol, [{ sessionId: "s2" }]);
+    await ctx.publish(ctx.alice, [{ sessionId: "s1" }]);
+    await ctx.publish(ctx.carol, [{ sessionId: "s2" }]);
     const mine = await ctx.recordId(ctx.alice, "s1");
     const theirs = await ctx.recordId(ctx.carol, "s2");
     const runId = await ctx.makeRun();

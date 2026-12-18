@@ -21,7 +21,6 @@ import DreamerInsightModel from "@/models/dreamer-insight";
 import DreamerRecordModel from "@/models/dreamer-record";
 import DreamerRunModel from "@/models/dreamer-run";
 import { DreamerLostClaim, type DreamerRunLease } from "@/models/dreamer-write";
-import { enqueueDreamerRun } from "@/services/dreamer";
 import { canonicalRepoOf } from "@/services/dreamer-canonical-repo";
 import {
   type CoreInsightQuote,
@@ -262,43 +261,27 @@ class DreamerJob {
         addTokens,
       });
     };
-    let state: JobState | MinerBatchState | null =
-      isJobState(params.saved) || isMinerBatchState(params.saved)
-        ? params.saved
-        : null;
-    // The pure Curator of an older job kept its own state as a string: the
-    // Curator's stage starts over, on the insights the Grouper left.
-    if (
-      state?.stage === "curator" &&
-      typeof (state as { curator?: unknown }).curator === "string"
-    ) {
-      state = { ...state, curator: undefined };
-    }
+    let state: JobState | MinerBatchState | null = stateOf(params.saved);
     // A restored state is checked, as a checkpoint checks it, before any of
     // its prompts is sent again: evidence taken back since it was saved
     // (and not scrubbed with it) never reaches a model.
     if (state && state.stage !== "miner") await checkpoint(state);
     if (!state) {
-      // A run an earlier version stopped mid-stage restarts its Grouper:
-      // its sessions were mined already.
-      const legacy = isLegacyState(params.saved);
-      // Evidence retracted since the last run (also by an older worker)
-      // leaves before anything is read or mined.
+      // Evidence retracted since the last run leaves before anything is
+      // read or mined.
       await dreamerEvidence.reconcile(scope.organizationId);
       const sessions = await CodingSessionModel.findForRun(
         scope.organizationId,
         params.sessionsLimit,
       );
       const codingSessionIds = sessions.map(({ id }) => id);
-      const batch = legacy
-        ? null
-        : await minerModel(() =>
-            startMinerBatch({
-              organizationId: scope.organizationId,
-              sessions: codingSessionIds,
-              lease,
-            }),
-          );
+      const batch = await minerModel(() =>
+        startMinerBatch({
+          organizationId: scope.organizationId,
+          sessions: codingSessionIds,
+          lease,
+        }),
+      );
       if (batch) {
         await DreamerRunModel.startMining({
           ...lease,
@@ -307,7 +290,7 @@ class DreamerJob {
         state = batch;
         await checkpoint(state);
       } else {
-        if (!legacy) await this.mine({ scope, codingSessionIds, signal });
+        await this.mine({ scope, codingSessionIds, signal });
         state = await this.prepare({ scope, codingSessionIds });
         await checkpoint(state);
       }
@@ -854,28 +837,11 @@ export async function handleDreamerRun(
   }
 }
 
-/**
- * The `dreamer_run` task an older version queued: the run goes on as a
- * `dreamer_run_v2` task.
- */
-export async function handleLegacyDreamerRun(
-  payload: Record<string, unknown>,
-): Promise<void> {
-  if (typeof payload.runId !== "string") throw new Error("Missing runId");
-  await enqueueDreamerRun(payload.runId);
-}
-
 // === internal ===
 
 const dreamerJob = new DreamerJob();
 
-/**
- * 1: the Grouper of one call list (`grouper`, `insightIds`); 2: lanes;
- * 3: evidence versions cover each entry's prompts; 4: insights have a kind,
- * a description and quotes, and the Curator's input is an index of its
- * evidence files. A run stopped mid-stage by an earlier version starts over
- * from its records, not from its state.
- */
+/** A run saved by any other version of the job fails rather than resumes. */
 const STATE_VERSION = 4;
 /** Starts over after a retraction scrubbed the run, before it gives up. */
 const MAX_RESTARTS = 3;
@@ -1013,10 +979,10 @@ type CuratorStage = JobBase & {
 type JobState = GrouperStage | CuratorStage;
 /**
  * A finished run keeps which record entries runs went through so far:
- * `recordId:entryId:contentHash`; one of a run of version 1 has no hash.
+ * `recordId:entryId:contentHash`.
  */
 type DoneState = {
-  version: 1 | 2 | 3 | typeof STATE_VERSION;
+  version: typeof STATE_VERSION;
   stage: "done";
   seen: string[];
 };
@@ -1028,6 +994,11 @@ type DoneState = {
  */
 class DreamerEmbeddingsRequiredError extends DreamerRunError {
   override name = "DreamerEmbeddingsRequiredError";
+}
+
+/** A run state saved by another version of the job: the run fails. */
+class UnknownStateError extends Error {
+  override name = "DreamerUnknownStateError";
 }
 
 /** The worker's hold on the run, as every fenced write takes it. */
@@ -1313,20 +1284,15 @@ function seenKey(ref: EntryRef): string {
   return `${ref.recordId}:${ref.entryId}:${ref.contentHash}`;
 }
 
-/**
- * The entries runs went through, from the last finished run's state. A key
- * of a version 1 run has no hash and matches its entry whatever it holds now.
- */
+/** The entries runs went through, from the last finished run's state. */
 function seenOf(state: unknown): {
   keys: string[];
   has: (ref: EntryRef) => boolean;
 } {
-  const keys = isDoneState(state) ? state.seen : [];
+  if (state !== null && !isDoneState(state)) throw new UnknownStateError();
+  const keys = state?.seen ?? [];
   const set = new Set(keys);
-  return {
-    keys,
-    has: (ref) => set.has(seenKey(ref)) || set.has(linkKey(ref)),
-  };
+  return { keys, has: (ref) => set.has(seenKey(ref)) };
 }
 
 function codeOf(error: unknown): string | undefined {
@@ -1342,23 +1308,18 @@ function isJobState(state: unknown): state is JobState {
   );
 }
 
-/** A state an earlier version of the job saved mid-run. */
-function isLegacyState(state: unknown): boolean {
-  const s = state as { version?: unknown; stage?: unknown } | null;
-  return (
-    (s?.version === 1 || s?.version === 2 || s?.version === 3) &&
-    (s.stage === "grouper" || s.stage === "curator")
-  );
+/** The state a run saved mid-run; none for a run that has not started. */
+function stateOf(
+  saved: Record<string, unknown> | null,
+): JobState | MinerBatchState | null {
+  if (saved === null) return null;
+  if (isJobState(saved) || isMinerBatchState(saved)) return saved;
+  throw new UnknownStateError();
 }
 
 function isDoneState(state: unknown): state is DoneState {
   const s = state as Partial<DoneState> | null;
   return (
-    (s?.version === 1 ||
-      s?.version === 2 ||
-      s?.version === 3 ||
-      s?.version === STATE_VERSION) &&
-    s.stage === "done" &&
-    Array.isArray(s.seen)
+    s?.version === STATE_VERSION && s.stage === "done" && Array.isArray(s.seen)
   );
 }

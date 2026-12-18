@@ -6,7 +6,6 @@ import { z } from "zod";
 const TEXT_MAX = 20_000;
 const NAME_MAX = 1_000;
 const ITEMS_MAX = 500;
-const RECORDS_PER_REQUEST_MAX = 200;
 
 // === Enums ===
 
@@ -97,7 +96,7 @@ export const DreamerInsightQuoteSchema = z.object({
 });
 export type DreamerInsightQuote = z.infer<typeof DreamerInsightQuoteSchema>;
 
-// === Records, as the CLI sends them ===
+// === Records, as the Miner writes them ===
 
 /** Something the session did. Its id (`t0`, `t1`, ...) is stable in the record. */
 export const DreamerTaskSchema = z.object({
@@ -134,48 +133,8 @@ const DreamerRecordFieldsSchema = z.object({
   problems: z.array(DreamerProblemSchema).max(ITEMS_MAX),
 });
 
-/**
- * One session's record. The user is the caller, never the body. A private
- * session never reaches Archestra: the CLI keeps it to itself, and a body that
- * still says `skipped` is refused rather than stored.
- */
-export const DreamerRecordInputSchema = DreamerRecordFieldsSchema.extend({
-  tasks: DreamerRecordFieldsSchema.shape.tasks.default([]),
-  problems: DreamerRecordFieldsSchema.shape.problems.default([]),
-  skipped: z
-    .undefined({ error: "Do not send skipped sessions: they stay private" })
-    .optional(),
-}).superRefine((record, ctx) => {
-  const ids = [...record.tasks, ...record.problems].map((entry) => entry.id);
-  if (new Set(ids).size !== ids.length) {
-    ctx.addIssue({
-      code: "custom",
-      message: "Every task and problem id must be unique in its record",
-    });
-  }
-});
-export type DreamerRecordInput = z.infer<typeof DreamerRecordInputSchema>;
-
-export const PostDreamerRecordsBodySchema = z
-  .array(DreamerRecordInputSchema)
-  .min(1)
-  .max(RECORDS_PER_REQUEST_MAX)
-  .superRefine((records, ctx) => {
-    const sessions = records.map((record) => record.sessionId);
-    if (new Set(sessions).size !== sessions.length) {
-      ctx.addIssue({
-        code: "custom",
-        message: "Send each session once per request",
-      });
-    }
-  });
-
-export const PostDreamerRecordsResponseSchema = z.object({
-  /** Sessions stored for the first time. */
-  created: z.number().int(),
-  /** Sessions sent before, whose record was replaced. */
-  updated: z.number().int(),
-});
+/** A record's own fields, as the Miner writes them. */
+export type DreamerRecordFields = z.infer<typeof DreamerRecordFieldsSchema>;
 
 // === Records, as the API returns them ===
 

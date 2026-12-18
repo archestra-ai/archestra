@@ -90,4 +90,4 @@ export const DreamerProposalChangeSchema = z.object({
     .nullable()
     .catch(null),
 });
-export type DreamerProposalChange = z.infer<typeof DreamerProposalChangeSchema>;
+type DreamerProposalChange = z.infer<typeof DreamerProposalChangeSchema>;

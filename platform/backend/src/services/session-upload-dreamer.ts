@@ -80,7 +80,7 @@ export type MinerAsk = (params: {
   signal: AbortSignal;
 }) => Promise<MinerAnswer>;
 
-export type MinerAnswer = {
+type MinerAnswer = {
   text: string;
   usage: { inputTokens: number; outputTokens: number };
 };

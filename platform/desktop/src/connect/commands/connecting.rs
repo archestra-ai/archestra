@@ -148,7 +148,9 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
                     // A computer signed in before the bridge linked itself
                     // gets its local MCP servers now. Before the last line,
                     // which the tray icon shows.
-                    link_bridge(&home, &remote, &runtime, system.bridge(), true, terminal);
+                    if runs_installed_program(&home) {
+                        link_bridge(&home, &remote, &runtime, system.bridge(), true, terminal);
+                    }
                     terminal.say(&format!(
                         "archestra is signed in to {deployment} as {}. Run `archestra connect` to connect more apps.",
                         who.describe()
@@ -228,14 +230,18 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
         None if args.all => match every_unconnected(&rows, &deployment, terminal) {
             Some(ids) => ids,
             None => {
-                link_bridge(&home, &remote, &runtime, bridge, false, terminal);
+                if runs_installed_program(&home) {
+                    link_bridge(&home, &remote, &runtime, bridge, false, terminal);
+                }
                 return Ok(Exit::Done);
             }
         },
         None if args.again => match every_kept(&rows, &manifest, &deployment, terminal)? {
             Some(ids) => ids,
             None => {
-                link_bridge(&home, &remote, &runtime, bridge, false, terminal);
+                if runs_installed_program(&home) {
+                    link_bridge(&home, &remote, &runtime, bridge, false, terminal);
+                }
                 return Ok(Exit::Done);
             }
         },
@@ -795,6 +801,16 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
         ));
     }
     Ok(if any_failed { Exit::Failed } else { Exit::Done })
+}
+
+/// This run is the program in `~/.archestra/bin`. A link that starts the
+/// bridge before the run installs the program would have the OS run this
+/// copy (a download, which may go): before the install, only the installed
+/// program links, and else the end of a run or the tray icon does.
+fn runs_installed_program(home: &Path) -> bool {
+    let this = std::env::current_exe().and_then(|program| program.canonicalize());
+    let installed = crate::layout::program_path(home).canonicalize();
+    matches!((this, installed), (Ok(this), Ok(installed)) if this == installed)
 }
 
 /// The MCP bridge of the deployment of a run that ended well links itself

@@ -75,6 +75,13 @@ pub(crate) async fn sign_in_here(
         return Err(failed("another sign-in of this device runs".to_owned()));
     };
     let mut contexts = contexts::load(home).ready()?;
+    // The context may have gone while the person approved.
+    if contexts.by_id(&id).is_none() {
+        crate::bridge::link::forget(&http, &control_plane).await;
+        return Err(failed(
+            "archestra has no context of this address".to_owned(),
+        ));
+    }
     let path = contexts::commands::give_bridge_config(home, &mut contexts, &id);
     let existing = Config::load(&path).map_err(|error| failed(error.to_string()))?;
     if let Some(config) = &existing
@@ -89,12 +96,7 @@ pub(crate) async fn sign_in_here(
     let files = |error: String| DeviceError::Files(error);
     let config = match existing {
         Some(mut config) => {
-            config.control_plane = control_plane;
-            // A logout turned the bridge off: its new key is good, and the
-            // link starts it with no other device.
-            if crate::bridge::off_for_sign_out(&path) {
-                crate::bridge::mark_not_started(&path).map_err(|error| files(error.to_string()))?;
-            }
+            config.control_plane = control_plane.clone();
             config
         }
         None => {
@@ -102,12 +104,21 @@ pub(crate) async fn sign_in_here(
             // background must not start the bridge in between. Signed in,
             // never started: the link of the bridge starts it.
             crate::bridge::mark_not_started(&path).map_err(|error| files(error.to_string()))?;
-            Config::new(control_plane)
+            Config::new(control_plane.clone())
         }
     };
-    config
+    let saved = config
         .save(&path)
-        .map_err(|error| files(error.to_string()))?;
-    contexts::save(home, &contexts).map_err(|error| files(error.to_string()))?;
+        .map_err(|error| files(error.to_string()))
+        .and_then(|()| contexts::save(home, &contexts).map_err(|error| files(error.to_string())));
+    if let Err(error) = saved {
+        crate::bridge::link::forget(&http, &control_plane).await;
+        return Err(error);
+    }
+    // A logout turned the bridge off: its new key is saved and good, and the
+    // link starts it with no other device.
+    if crate::bridge::off_for_sign_out(&path) {
+        crate::bridge::mark_not_started(&path).map_err(|error| files(error.to_string()))?;
+    }
     Ok(key)
 }

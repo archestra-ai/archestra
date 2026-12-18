@@ -7,20 +7,21 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
-import oauthClientWorkloadIdentityProvidersTable from "./oauth-client-workload-identity-provider";
+import oauthClientFederatedCredentialsTable from "./oauth-client-federated-credential";
 
 /**
- * An agent that exchanged a Workload Authorization Grant: one row per
- * provider and `sub`. A `sub` means something only within its provider, so
- * it is never looked up on its own.
+ * An agent that exchanged a Workload Authorization Grant through a federated
+ * credential that admits any agent: one row per credential and `sub`. A `sub`
+ * means something only within its provider, so it is never looked up on its
+ * own.
  */
 const oauthClientWorkloadAgentsTable = pgTable(
   "oauth_client_workload_agents",
   {
     id: uuid("id").primaryKey().defaultRandom(),
-    providerId: uuid("provider_id")
+    credentialId: uuid("credential_id")
       .notNull()
-      .references(() => oauthClientWorkloadIdentityProvidersTable.id, {
+      .references(() => oauthClientFederatedCredentialsTable.id, {
         onDelete: "cascade",
       }),
     /** The grant's `sub`: the provider's identifier for the agent. */
@@ -35,10 +36,9 @@ const oauthClientWorkloadAgentsTable = pgTable(
       .defaultNow(),
   },
   (table) => [
-    uniqueIndex("oauth_client_workload_agents_provider_subject_unique_idx").on(
-      table.providerId,
-      table.subject,
-    ),
+    uniqueIndex(
+      "oauth_client_workload_agents_credential_subject_unique_idx",
+    ).on(table.credentialId, table.subject),
   ],
 );
 

@@ -49,7 +49,6 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { PermissionButton } from "@/components/ui/permission-button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { WorkloadIdentityProvidersTab } from "@/components/workload-identity-providers-section";
 import { useAgentOptionsByIds } from "@/lib/agent-options.query";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useEnterpriseFeature } from "@/lib/config/config.query";
@@ -103,15 +102,13 @@ export function OAuthClientDetailPage({
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [revealed, setRevealed] = useState<CreatedCredentials | null>(null);
   const [addCredentialOpen, setAddCredentialOpen] = useState(false);
-  const [addProviderOpen, setAddProviderOpen] = useState(false);
   // SPDX-SnippetBegin
   // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
   // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
   const federationAvailable = useEnterpriseFeature("core");
   // SPDX-SnippetEnd
 
-  // Only a client that signs in as itself has federated credentials and
-  // workload identity providers.
+  // Only a client that signs in as itself has federated credentials.
   const tabs = DETAIL_TABS.filter(
     (tab) =>
       tab.id === "overview" || client?.grantType !== "authorization_code",
@@ -173,20 +170,6 @@ export function OAuthClientDetailPage({
           >
             <Plus className="size-4" />
             <span>Add credential</span>
-          </PermissionButton>
-        ) : null
-      ) : activeTab === "workload-identity-providers" ? (
-        federationAvailable ? (
-          <PermissionButton
-            permissions={{ oauthClient: ["update"] }}
-            permissionScope={client.id}
-            size="sm"
-            disabled={!!lockedReason}
-            tooltip={lockedReason}
-            onClick={() => setAddProviderOpen(true)}
-          >
-            <Plus className="size-4" />
-            <span>Add provider</span>
           </PermissionButton>
         ) : null
       ) : (
@@ -303,14 +286,6 @@ export function OAuthClientDetailPage({
           onCreateOpenChange={setAddCredentialOpen}
         />
       )}
-      {activeTab === "workload-identity-providers" && (
-        <WorkloadIdentityProvidersTab
-          oauthClientId={client.id}
-          canUpdate={!!canUpdate && !lockedReason}
-          createOpen={addProviderOpen}
-          onCreateOpenChange={setAddProviderOpen}
-        />
-      )}
       {/* SPDX-SnippetEnd */}
       <OAuthClientCreatedDialog
         open={!!revealed}
@@ -353,15 +328,11 @@ export function OAuthClientDetailPage({
 // === Internal helpers
 
 type Client = archestraApiTypes.GetOauthClientResponses["200"];
-type DetailTab =
-  | "overview"
-  | "federated-credentials"
-  | "workload-identity-providers";
+type DetailTab = "overview" | "federated-credentials";
 
 const DETAIL_TABS: { id: DetailTab; label: string }[] = [
   { id: "overview", label: "Overview" },
   { id: "federated-credentials", label: "Federated Credentials" },
-  { id: "workload-identity-providers", label: "Workload Identity Providers" },
 ];
 
 /** The overview is the page itself; the other tab is a `?tab=` on it. */

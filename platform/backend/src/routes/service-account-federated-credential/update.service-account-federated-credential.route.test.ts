@@ -19,40 +19,49 @@ describe("PATCH /api/service-accounts/:id/federated-credentials/:credentialId", 
   let serviceAccountId: string;
   let credentialId: string;
 
-  beforeEach(async ({ makeOrganization, makeUser, makeMember }) => {
-    organizationId = (await makeOrganization()).id;
-    caller = await makeUser();
-    await makeMember(caller.id, organizationId, { role: ADMIN_ROLE_NAME });
-    serviceAccountId = (
-      await ServiceAccountModel.create({
-        organizationId,
-        name: "terraform",
-        role: "member",
-        createdBy: caller.id,
-      })
-    ).id;
-    credentialId = (
-      await ServiceAccountFederatedCredentialModel.create({
-        organizationId,
-        serviceAccountId,
-        name: "infra",
-        issuer: "https://token.actions.githubusercontent.com",
-        audience: "https://archestra.example.com",
-        subject: "repo:acme/infra:ref:refs/heads/main",
-        claimConditions: {},
-        createdBy: caller.id,
-      })
-    ).id;
+  beforeEach(
+    async ({
+      makeOrganization,
+      makeUser,
+      makeMember,
+      makeWorkloadIdentityProvider,
+    }) => {
+      organizationId = (await makeOrganization()).id;
+      caller = await makeUser();
+      await makeMember(caller.id, organizationId, { role: ADMIN_ROLE_NAME });
+      serviceAccountId = (
+        await ServiceAccountModel.create({
+          organizationId,
+          name: "terraform",
+          role: "member",
+          createdBy: caller.id,
+        })
+      ).id;
+      credentialId = (
+        await ServiceAccountFederatedCredentialModel.create({
+          organizationId,
+          serviceAccountId,
+          name: "infra",
+          provider: await makeWorkloadIdentityProvider(organizationId, {
+            issuer: "https://token.actions.githubusercontent.com",
+          }),
+          audience: "https://archestra.example.com",
+          subject: "repo:acme/infra:ref:refs/heads/main",
+          claimConditions: {},
+          createdBy: caller.id,
+        })
+      ).id;
 
-    app = createFastifyInstance();
-    app.addHook("onRequest", async (request) => {
-      request.user = caller;
-      request.organizationId = organizationId;
-      request.authMethod = "session";
-    });
-    registerAuditLogHook(app);
-    await app.register(serviceAccountFederatedCredentialRoutes);
-  });
+      app = createFastifyInstance();
+      app.addHook("onRequest", async (request) => {
+        request.user = caller;
+        request.organizationId = organizationId;
+        request.authMethod = "session";
+      });
+      registerAuditLogHook(app);
+      await app.register(serviceAccountFederatedCredentialRoutes);
+    },
+  );
 
   afterEach(async () => {
     await app.close();
@@ -61,6 +70,7 @@ describe("PATCH /api/service-accounts/:id/federated-credentials/:credentialId", 
   test("renames but does not repoint a trust policy on an account whose role outranks the caller", async ({
     makeUser,
     makeMember,
+    makeWorkloadIdentityProvider,
   }) => {
     const maintainer = await makeUser();
     await makeMember(maintainer.id, organizationId, {
@@ -72,18 +82,23 @@ describe("PATCH /api/service-accounts/:id/federated-credentials/:credentialId", 
       role: ADMIN_ROLE_NAME,
       createdBy: maintainer.id,
     });
+    const provider = await makeWorkloadIdentityProvider(organizationId, {
+      issuer: "https://gitlab.example.com",
+    });
     const trust = {
       organizationId,
       serviceAccountId: account.id,
       name: "infra",
-      issuer: "https://token.actions.githubusercontent.com",
+      provider,
+      issuer: provider.issuer,
       audience: "https://archestra.example.com",
       subject: "repo:acme/infra:ref:refs/heads/main",
       claimConditions: {},
       createdBy: caller.id,
     };
+    const { issuer: _issuer, ...fields } = trust;
     const credential =
-      await ServiceAccountFederatedCredentialModel.create(trust);
+      await ServiceAccountFederatedCredentialModel.create(fields);
     caller = maintainer;
 
     const patch = (payload: Record<string, unknown>) =>

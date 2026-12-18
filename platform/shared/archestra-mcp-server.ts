@@ -108,6 +108,14 @@ export const TOOL_UPDATE_WORKLOAD_IDENTITY_PROVIDER_SHORT_NAME =
   "update_workload_identity_provider";
 export const TOOL_DELETE_WORKLOAD_IDENTITY_PROVIDER_SHORT_NAME =
   "delete_workload_identity_provider";
+export const TOOL_LIST_FEDERATED_CREDENTIALS_SHORT_NAME =
+  "list_federated_credentials";
+export const TOOL_CREATE_FEDERATED_CREDENTIAL_SHORT_NAME =
+  "create_federated_credential";
+export const TOOL_UPDATE_FEDERATED_CREDENTIAL_SHORT_NAME =
+  "update_federated_credential";
+export const TOOL_DELETE_FEDERATED_CREDENTIAL_SHORT_NAME =
+  "delete_federated_credential";
 export const TOOL_LIST_WORKLOAD_AGENTS_SHORT_NAME = "list_workload_agents";
 export const TOOL_REMOVE_WORKLOAD_AGENT_SHORT_NAME = "remove_workload_agent";
 export const TOOL_LIST_MEMBERS_SHORT_NAME = "list_members";
@@ -444,6 +452,10 @@ export const ARCHESTRA_TOOL_SHORT_NAMES = [
   TOOL_CREATE_WORKLOAD_IDENTITY_PROVIDER_SHORT_NAME,
   TOOL_UPDATE_WORKLOAD_IDENTITY_PROVIDER_SHORT_NAME,
   TOOL_DELETE_WORKLOAD_IDENTITY_PROVIDER_SHORT_NAME,
+  TOOL_LIST_FEDERATED_CREDENTIALS_SHORT_NAME,
+  TOOL_CREATE_FEDERATED_CREDENTIAL_SHORT_NAME,
+  TOOL_UPDATE_FEDERATED_CREDENTIAL_SHORT_NAME,
+  TOOL_DELETE_FEDERATED_CREDENTIAL_SHORT_NAME,
   TOOL_LIST_WORKLOAD_AGENTS_SHORT_NAME,
   TOOL_REMOVE_WORKLOAD_AGENT_SHORT_NAME,
   TOOL_LIST_MEMBERS_SHORT_NAME,
@@ -771,6 +783,10 @@ export const ARCHESTRA_TOOL_GROUP_BY_SHORT_NAME: Record<
   create_workload_identity_provider: "organization",
   update_workload_identity_provider: "organization",
   delete_workload_identity_provider: "organization",
+  list_federated_credentials: "organization",
+  create_federated_credential: "organization",
+  update_federated_credential: "organization",
+  delete_federated_credential: "organization",
   list_workload_agents: "organization",
   remove_workload_agent: "organization",
   list_members: "organization",

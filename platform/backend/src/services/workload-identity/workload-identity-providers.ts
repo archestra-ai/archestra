@@ -1,103 +1,88 @@
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 // SPDX-FileCopyrightText: 2026 Archestra Inc.
-import { requireOauthClientAccess } from "@/auth/oauth-client-permissions";
-import ManagedOauthClientModel from "@/models/managed-oauth-client";
-import OauthClientWorkloadIdentityProviderModel from "@/models/oauth-client-workload-identity-provider";
+import { personUserId } from "@/auth/service-account-user-id";
+import WorkloadIdentityProviderModel from "@/models/workload-identity-provider";
 import { ApiError } from "@/types";
 import {
-  type CreateOauthClientWorkloadIdentityProviderBody,
-  type OauthClientWorkloadAgentResponse,
-  type OauthClientWorkloadIdentityProviderResponse,
-  type UpdateOauthClientWorkloadIdentityProviderBody,
+  type CreateWorkloadIdentityProviderBody,
+  type SelectWorkloadIdentityProvider,
+  type UpdateWorkloadIdentityProviderBody,
   type WorkloadIdentityProviderJwks,
   type WorkloadIdentityProviderKeySource,
+  type WorkloadIdentityProviderResponse,
   workloadIdentityProviderFieldsIssue,
-} from "@/types/oauth-client-workload-identity-provider";
+} from "@/types/workload-identity-provider";
 import { isPrivateOrLoopbackHostname } from "@/utils/network";
 import { validateOutboundUrl } from "@/utils/outbound-url";
+import { assertPublicIssuer } from "./federated-token";
 
 /*
- * Managing the Workload Identity Providers an OAuth client trusts. The access
- * check and every rule about what may be saved are decided here, not in the
- * routes.
+ * An organization's workload identity providers: the issuers its federated
+ * credentials trust, and where their signing keys come from. Every rule about
+ * what may be saved is decided here, for the routes and the tools alike. Who
+ * may call is the `identityProvider` permission, checked before.
  */
 
 type Caller = { organizationId: string; userId: string };
 
-export async function listOauthClientWorkloadIdentityProviders(params: {
+export async function listWorkloadIdentityProviders(params: {
   caller: Caller;
-  oauthClientId: string;
-}): Promise<OauthClientWorkloadIdentityProviderResponse[]> {
-  await requireAccess(params, "read");
-  return OauthClientWorkloadIdentityProviderModel.listForOauthClient({
-    oauthClientId: params.oauthClientId,
-    organizationId: params.caller.organizationId,
-  });
+}): Promise<WorkloadIdentityProviderResponse[]> {
+  return WorkloadIdentityProviderModel.list(params.caller.organizationId);
 }
 
-export async function createOauthClientWorkloadIdentityProvider(params: {
+export async function getWorkloadIdentityProvider(params: {
   caller: Caller;
-  oauthClientId: string;
-  body: CreateOauthClientWorkloadIdentityProviderBody;
-  createdBy: string | null;
-}): Promise<OauthClientWorkloadIdentityProviderResponse> {
-  const { caller, oauthClientId, body } = params;
-  await requireAccess(params, "update");
-  const client = await ManagedOauthClientModel.findById({
-    id: oauthClientId,
-    organizationId: caller.organizationId,
+  id: string;
+}): Promise<WorkloadIdentityProviderResponse> {
+  const provider = await WorkloadIdentityProviderModel.findResponseById({
+    id: params.id,
+    organizationId: params.caller.organizationId,
   });
-  if (!client) throw new ApiError(404, "OAuth client not found");
-  if (client.grantType !== "client_credentials")
-    throw new ApiError(
-      400,
-      "Only an OAuth client that signs in as itself can trust a workload identity provider",
-    );
+  if (!provider) throw new ApiError(404, NOT_FOUND);
+  return provider;
+}
 
+export async function createWorkloadIdentityProvider(params: {
+  caller: Caller;
+  body: CreateWorkloadIdentityProviderBody;
+}): Promise<WorkloadIdentityProviderResponse> {
+  const { caller, body } = params;
   const fields = {
     name: body.name,
     issuer: body.issuer,
     keySource: body.keySource,
     jwksUrl: body.jwksUrl ?? null,
     jwks: body.jwks ?? null,
-    claimName: body.claimName ?? null,
-    claimValue: body.claimValue ?? null,
   };
   assertSavable(fields);
   if (
-    (await OauthClientWorkloadIdentityProviderModel.countForOauthClient(
-      oauthClientId,
-    )) >= OauthClientWorkloadIdentityProviderModel.MAX_PER_OAUTH_CLIENT
+    (await WorkloadIdentityProviderModel.count(caller.organizationId)) >=
+    WorkloadIdentityProviderModel.MAX_PER_ORGANIZATION
   )
     throw new ApiError(
       400,
-      `An OAuth client can trust at most ${OauthClientWorkloadIdentityProviderModel.MAX_PER_OAUTH_CLIENT} workload identity providers`,
+      `An organization can have at most ${WorkloadIdentityProviderModel.MAX_PER_ORGANIZATION} workload identity providers`,
     );
-  await assertNameFree({ oauthClientId, name: body.name });
-
-  const saved = await OauthClientWorkloadIdentityProviderModel.create({
+  await assertUnique({ organizationId: caller.organizationId, ...fields });
+  return WorkloadIdentityProviderModel.create({
     ...fields,
-    claimName: fields.claimName ?? "",
-    claimValue: fields.claimValue ?? "",
-    maxAgents: body.maxAgents ?? DEFAULT_MAX_AGENTS,
     organizationId: caller.organizationId,
-    oauthClientId,
-    createdBy: params.createdBy,
+    createdBy: personUserId(caller.userId),
   });
-  if (!saved.ok) throw new ApiError(409, saved.conflict);
-  return saved.provider;
 }
 
-export async function updateOauthClientWorkloadIdentityProvider(params: {
+/**
+ * Update a provider. A new issuer or new keys revoke every token issued
+ * through the credentials that name it, and forget the agents they admitted.
+ */
+export async function updateWorkloadIdentityProvider(params: {
   caller: Caller;
-  oauthClientId: string;
-  providerId: string;
-  body: UpdateOauthClientWorkloadIdentityProviderBody;
-}): Promise<OauthClientWorkloadIdentityProviderResponse> {
-  const { oauthClientId, body } = params;
-  await requireAccess(params, "update");
-  const existing = await findProvider(params);
-
+  id: string;
+  body: UpdateWorkloadIdentityProviderBody;
+}): Promise<WorkloadIdentityProviderResponse> {
+  const { caller, body } = params;
+  const existing = await findProvider(caller, params.id);
   // Judged by what the update leaves behind: a field the body does not name
   // keeps its value, and one it sets to null is cleared.
   const fields = {
@@ -106,107 +91,114 @@ export async function updateOauthClientWorkloadIdentityProvider(params: {
     keySource: body.keySource ?? existing.keySource,
     jwksUrl: body.jwksUrl === undefined ? existing.jwksUrl : body.jwksUrl,
     jwks: body.jwks === undefined ? existing.jwks : body.jwks,
-    claimName:
-      body.claimName === undefined
-        ? existing.claimName || null
-        : body.claimName,
-    claimValue:
-      body.claimValue === undefined
-        ? existing.claimValue || null
-        : body.claimValue,
   };
   assertSavable(fields);
-  if (fields.name !== existing.name)
-    await assertNameFree({
-      oauthClientId,
-      name: fields.name,
-      excludeId: existing.id,
-    });
-
-  const saved = await OauthClientWorkloadIdentityProviderModel.update({
-    existing,
-    fields: {
-      ...fields,
-      claimName: fields.claimName ?? "",
-      claimValue: fields.claimValue ?? "",
-      maxAgents: body.maxAgents ?? existing.maxAgents,
-    },
+  await assertUnique({
+    organizationId: caller.organizationId,
+    ...fields,
+    excludeId: existing.id,
   });
-  if (!saved.ok) throw new ApiError(409, saved.conflict);
-  return saved.provider;
+  return WorkloadIdentityProviderModel.update({ existing, fields });
 }
 
-export async function deleteOauthClientWorkloadIdentityProvider(params: {
+/** Delete a provider that no federated credential names. */
+export async function deleteWorkloadIdentityProvider(params: {
   caller: Caller;
-  oauthClientId: string;
-  providerId: string;
+  id: string;
 }): Promise<{ success: boolean }> {
-  await requireAccess(params, "update");
-  const success = await OauthClientWorkloadIdentityProviderModel.delete({
-    id: params.providerId,
-    oauthClientId: params.oauthClientId,
+  const result = await WorkloadIdentityProviderModel.delete({
+    id: params.id,
     organizationId: params.caller.organizationId,
   });
-  if (!success) throw new ApiError(404, NOT_FOUND);
-  return { success };
+  if (result === "not_found") throw new ApiError(404, NOT_FOUND);
+  if (result === "in_use")
+    throw new ApiError(
+      409,
+      "Federated credentials still trust this provider. Delete them, or move them to another provider, first.",
+    );
+  return { success: true };
 }
 
-export async function listOauthClientWorkloadAgents(params: {
+/**
+ * The provider a federated credential is saved with: the one `providerId`
+ * names, or the organization's provider for `issuer`. An issuer it has none
+ * for gets one, named after the issuer, that reads keys from the issuer's
+ * metadata: the trust a credential naming an issuer always had, so making
+ * one needs no permission beyond saving the credential.
+ */
+export async function resolveCredentialProvider(params: {
   caller: Caller;
-  oauthClientId: string;
-  providerId: string;
-}): Promise<OauthClientWorkloadAgentResponse[]> {
-  await requireAccess(params, "read");
-  const provider = await findProvider(params);
-  return OauthClientWorkloadIdentityProviderModel.listAgents(provider.id);
-}
-
-export async function deleteOauthClientWorkloadAgent(params: {
-  caller: Caller;
-  oauthClientId: string;
-  providerId: string;
-  agentId: string;
-}): Promise<{ success: boolean }> {
-  await requireAccess(params, "update");
-  const provider = await findProvider(params);
-  const success = await OauthClientWorkloadIdentityProviderModel.deleteAgent({
-    id: params.agentId,
-    providerId: provider.id,
+  providerId?: string;
+  issuer?: string;
+}): Promise<SelectWorkloadIdentityProvider> {
+  const { caller } = params;
+  if (params.providerId) {
+    const provider = await WorkloadIdentityProviderModel.findById({
+      id: params.providerId,
+      organizationId: caller.organizationId,
+    });
+    if (!provider) throw new ApiError(400, NOT_FOUND);
+    return provider;
+  }
+  if (!params.issuer) throw new ApiError(400, "Send providerId or issuer");
+  const issuer = params.issuer;
+  const existing = await WorkloadIdentityProviderModel.findByIssuer({
+    organizationId: caller.organizationId,
+    issuer,
   });
-  if (!success) throw new ApiError(404, "Agent not found");
-  return { success };
+  if (existing) return existing;
+
+  assertPublicIssuer(issuer);
+  const baseName = issuer.replace(/^https:\/\//, "");
+  // Another provider may hold the name with a different issuer.
+  for (const name of [baseName, `${baseName} (${shortSuffix()})`]) {
+    const provider = await WorkloadIdentityProviderModel.findOrCreateForIssuer({
+      organizationId: caller.organizationId,
+      issuer,
+      name,
+      createdBy: personUserId(caller.userId),
+    });
+    if (provider) return provider;
+  }
+  throw new ApiError(
+    409,
+    "Could not add a workload identity provider for this issuer. Add one under Settings > Identity Providers > Workload Identity, then send its providerId.",
+  );
 }
 
 // === Internal helpers
 
-const DEFAULT_MAX_AGENTS = 1000;
 const NOT_FOUND = "Workload identity provider not found";
 
-async function requireAccess(
-  params: { caller: Caller; oauthClientId: string },
-  action: "read" | "update",
-): Promise<void> {
-  await requireOauthClientAccess({
-    organizationId: params.caller.organizationId,
-    userId: params.caller.userId,
-    resource: "oauthClient",
-    id: params.oauthClientId,
-    action,
-  });
-}
-
-async function findProvider(params: {
-  caller: Caller;
-  oauthClientId: string;
-  providerId: string;
-}) {
-  const provider = await OauthClientWorkloadIdentityProviderModel.findById({
-    id: params.providerId,
-    oauthClientId: params.oauthClientId,
-    organizationId: params.caller.organizationId,
+async function findProvider(
+  caller: Caller,
+  id: string,
+): Promise<SelectWorkloadIdentityProvider> {
+  const provider = await WorkloadIdentityProviderModel.findById({
+    id,
+    organizationId: caller.organizationId,
   });
   if (!provider) throw new ApiError(404, NOT_FOUND);
   return provider;
+}
+
+async function assertUnique(params: {
+  organizationId: string;
+  name: string;
+  issuer: string;
+  excludeId?: string;
+}): Promise<void> {
+  const conflict = await WorkloadIdentityProviderModel.conflictWith(params);
+  if (conflict === "issuer")
+    throw new ApiError(
+      409,
+      "This organization already has a workload identity provider for that issuer",
+    );
+  if (conflict === "name")
+    throw new ApiError(
+      409,
+      "This organization already has a workload identity provider with that name",
+    );
 }
 
 /**
@@ -223,8 +215,6 @@ function assertSavable(fields: {
   keySource: WorkloadIdentityProviderKeySource;
   jwksUrl: string | null;
   jwks: WorkloadIdentityProviderJwks | null;
-  claimName: string | null;
-  claimValue: string | null;
 }): void {
   const issue = workloadIdentityProviderFieldsIssue(fields);
   if (issue) throw new ApiError(400, issue);
@@ -254,14 +244,6 @@ function assertSavable(fields: {
   }
 }
 
-async function assertNameFree(params: {
-  oauthClientId: string;
-  name: string;
-  excludeId?: string;
-}): Promise<void> {
-  if (await OauthClientWorkloadIdentityProviderModel.isNameTaken(params))
-    throw new ApiError(
-      409,
-      "This OAuth client already has a workload identity provider with that name",
-    );
+function shortSuffix(): string {
+  return crypto.randomUUID().slice(0, 4);
 }

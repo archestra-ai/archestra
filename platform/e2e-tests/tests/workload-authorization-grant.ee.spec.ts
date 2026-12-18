@@ -30,7 +30,7 @@ import { expect, test } from "./api-fixtures";
 const GRANT_TYPE = "urn:ietf:params:oauth:grant-type:jwt-bearer";
 
 test.describe("MCP Gateway - Workload Authorization Grant", () => {
-  test("an agent exchanges its platform's grant for a token bound to one gateway, until the platform is removed", async ({
+  test("an agent exchanges its platform's grant for a token bound to one gateway, until the credential that admits it is removed", async ({
     request,
     deleteAgent,
   }) => {
@@ -42,6 +42,7 @@ test.describe("MCP Gateway - Workload Authorization Grant", () => {
     const gatewayId = await createGateway(request, `WAG gateway ${suffix}`);
     const otherGatewayId = await createGateway(request, `WAG other ${suffix}`);
     let oauthClientId: string | undefined;
+    let providerId: string | undefined;
 
     try {
       await assignWhoamiToolToProfile(request, gatewayId);
@@ -62,7 +63,7 @@ test.describe("MCP Gateway - Workload Authorization Grant", () => {
         await makeApiRequest({
           request,
           method: "post",
-          urlSuffix: `/api/oauth-clients/${client.id}/workload-identity-providers`,
+          urlSuffix: "/api/workload-identity-providers",
           data: {
             name: "Acme agent platform",
             issuer,
@@ -76,6 +77,19 @@ test.describe("MCP Gateway - Workload Authorization Grant", () => {
                 },
               ],
             },
+          },
+        })
+      ).json()) as { id: string };
+      providerId = provider.id;
+      const credential = (await (
+        await makeApiRequest({
+          request,
+          method: "post",
+          urlSuffix: `/api/oauth-clients/${client.id}/federated-credentials`,
+          data: {
+            name: "Acme agents",
+            providerId: provider.id,
+            admits: "any_agent",
           },
         })
       ).json()) as { id: string };
@@ -167,18 +181,18 @@ test.describe("MCP Gateway - Workload Authorization Grant", () => {
         await makeApiRequest({
           request,
           method: "get",
-          urlSuffix: `/api/oauth-clients/${client.id}/workload-identity-providers/${provider.id}/agents`,
+          urlSuffix: `/api/oauth-clients/${client.id}/federated-credentials/${credential.id}/agents`,
         })
       ).json()) as { subject: string; nickname: string | null }[];
       expect(agents).toMatchObject([
         { subject: "agent/7f3d9as3", nickname: "Ticket triage" },
       ]);
 
-      // Removing the platform cuts its agents off at once.
+      // Removing the credential cuts its agents off at once.
       await makeApiRequest({
         request,
         method: "delete",
-        urlSuffix: `/api/oauth-clients/${client.id}/workload-identity-providers/${provider.id}`,
+        urlSuffix: `/api/oauth-clients/${client.id}/federated-credentials/${credential.id}`,
       });
       expect(await gatewayStatus(request, gatewayId, token.access_token)).toBe(
         401,
@@ -200,6 +214,14 @@ test.describe("MCP Gateway - Workload Authorization Grant", () => {
           request,
           method: "delete",
           urlSuffix: `/api/oauth-clients/${oauthClientId}`,
+          ignoreStatusCheck: true,
+        });
+      // Trusted by nothing once the client and its credentials are gone.
+      if (providerId)
+        await makeApiRequest({
+          request,
+          method: "delete",
+          urlSuffix: `/api/workload-identity-providers/${providerId}`,
           ignoreStatusCheck: true,
         });
       await deleteAgent(request, gatewayId);

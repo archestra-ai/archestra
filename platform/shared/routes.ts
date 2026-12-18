@@ -752,14 +752,11 @@ export const RouteId = {
   CreateOauthClientFederatedCredential: "createOauthClientFederatedCredential",
   UpdateOauthClientFederatedCredential: "updateOauthClientFederatedCredential",
   DeleteOauthClientFederatedCredential: "deleteOauthClientFederatedCredential",
-  GetOauthClientWorkloadIdentityProviders:
-    "getOauthClientWorkloadIdentityProviders",
-  CreateOauthClientWorkloadIdentityProvider:
-    "createOauthClientWorkloadIdentityProvider",
-  UpdateOauthClientWorkloadIdentityProvider:
-    "updateOauthClientWorkloadIdentityProvider",
-  DeleteOauthClientWorkloadIdentityProvider:
-    "deleteOauthClientWorkloadIdentityProvider",
+  GetWorkloadIdentityProviders: "getWorkloadIdentityProviders",
+  GetWorkloadIdentityProvider: "getWorkloadIdentityProvider",
+  CreateWorkloadIdentityProvider: "createWorkloadIdentityProvider",
+  UpdateWorkloadIdentityProvider: "updateWorkloadIdentityProvider",
+  DeleteWorkloadIdentityProvider: "deleteWorkloadIdentityProvider",
   GetOauthClientWorkloadAgents: "getOauthClientWorkloadAgents",
   DeleteOauthClientWorkloadAgent: "deleteOauthClientWorkloadAgent",
   GetOauthClientLabelKeys: "oauthClientLabelKeys",

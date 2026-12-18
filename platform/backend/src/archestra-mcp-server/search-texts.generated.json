@@ -75,6 +75,10 @@
     "definitionHash": "dd769b39d2f06517e4ce903ef27ffe9f75191136b5f91f71ccfb59b096eeaa5b",
     "searchText": "create deployment environment for MCP servers, Kubernetes namespace, network policy, trusted image registries"
   },
+  "create_federated_credential": {
+    "definitionHash": "ed89ecad240c4f25886b8c1032768f3fefa95587d9b70fa3a57163261b049890",
+    "searchText": "create federated credential, secretless sign in with OIDC token, trust GitHub Actions or Kubernetes workload as service account, admit partner agents Workload Authorization Grant to OAuth client, claim conditions, agent limit"
+  },
   "create_guardrails_repository": {
     "definitionHash": "dbd34e7a29c95419788f69bfc0b5fc896f5d455f2a00f5d9a1e1c53b193d2fb1",
     "searchText": "create private guardrails policy repository from template, seed policies and battery declarations, enable Git sync GitHub App or GitLab token, owner organization group namespace, repo name, sync interval, setup pull request merge request, policy as code version control"
@@ -144,8 +148,8 @@
     "searchText": "create virtual API key for LLM proxy, map provider keys, model pools, auto routers, expiry, spend cap, billing team"
   },
   "create_workload_identity_provider": {
-    "definitionHash": "6d28c3aa180146aee67aa61f438e2f3d5d17352433077862f8c543271b5e2cd8",
-    "searchText": "trust add workload identity provider agent platform issuer on OAuth client, let external agents sign in without secret, Workload Authorization Grant WAG federation, JWKS keys, tenant claim"
+    "definitionHash": "21cb7215c4fd98a0c396d386cc23b76de355fad7dc99437dc13d04c3f91a17e1",
+    "searchText": "add workload identity provider, trust token issuer, OIDC discovery metadata, JWK Set URL, paste public keys, federation for GitHub Actions Kubernetes partner agent platforms"
   },
   "delete_agent": {
     "definitionHash": "ddc88c996cd117cd4d9319cffc3cdcfd171be8ac84d6aec6f04ade95cf4040e2",
@@ -158,6 +162,10 @@
   "delete_environment": {
     "definitionHash": "658e7e613dc4a1d46fac678cbbbae50f55404e144b237348b54e7c77c65c9cad",
     "searchText": "Delete a deployment environment. Move its agents, MCP gateways, MCP servers, apps, skills and knowledge connectors to a target environment ID or Default first; all-or-nothing pre-check. Remove environment usage limits."
+  },
+  "delete_federated_credential": {
+    "definitionHash": "ad7e885966c3866a947957561cb4f13e8c749893845efcc24f48737c768c6354",
+    "searchText": "delete federated credential, revoke workload sign in, stop admitting agents, remove trust policy from service account or OAuth client"
   },
   "delete_file": {
     "definitionHash": "afebd00071980284aec287cfd493175f5967f59f4b6b63bc36a6c32042846028",
@@ -232,8 +240,8 @@
     "searchText": "delete revoke virtual API key for LLM proxy"
   },
   "delete_workload_identity_provider": {
-    "definitionHash": "58901d964376098b83c90ca7280d9f3f8771fcd7bc172dbd18e9b2c4dc3ee59b",
-    "searchText": "delete remove workload identity provider, stop trusting agent platform issuer, revoke external agent access tokens"
+    "definitionHash": "51f2e7a09045c9edf647a7d042396f72efaad957fa9c9ffd42826f795f2e9236",
+    "searchText": "delete remove workload identity provider, stop trusting token issuer, cleanup unused federation provider"
   },
   "delete_workspace": {
     "definitionHash": "bdddda5a288bbe6b18386d374e6d3bbb75dd9049f0cc74e33ea88ae77eabe4bf",
@@ -575,6 +583,10 @@
     "definitionHash": "1da66076456b3a1811159374c22a1bf8d13696456b95ec505e71157f59e70a82",
     "searchText": "list deployment environments for MCP servers, Kubernetes namespaces, network policy"
   },
+  "list_federated_credentials": {
+    "definitionHash": "f3e772f1c4b7e781bbc2dc6b1c13e9ab8f7b8620dc4982d25571d5eba1ac7690",
+    "searchText": "list federated credentials trust policies of a service account or OAuth client, issuer audience subject claim conditions, admits one workload or any agent, agent count"
+  },
   "list_guardrails_battery_fits": {
     "definitionHash": "345caf06abeaa59ac5fb036f36981d051d175fc016bf451be14e0528fb2d088a",
     "searchText": "list guardrail batteries compatible with MCP servers, undeclared battery suggestions, include entry, namespace aliases tool prefixes, credential variables to bind, newly covered tools, rule kinds read write approval neutral, current rule, policy setup, filter by server catalog ID"
@@ -680,12 +692,12 @@
     "searchText": "list virtual API keys for LLM proxy, mapped provider keys, model pools, auto routers, expiry, spend cap"
   },
   "list_workload_agents": {
-    "definitionHash": "d6d0f2f123e70fb8e5036b5828ea5e4f37632fe094eddb22b4bdbe4851417ec3",
-    "searchText": "list external agents signed in through a workload identity provider, subjects names nicknames first last seen, audit which partner agents used an OAuth client"
+    "definitionHash": "61263e4b8cb730bbb6d3989632c108dcc9330c6e5c75d27ed28ecfa94d01ba0a",
+    "searchText": "list agents admitted by a federated credential, partner agent subjects nicknames first last seen, audit Workload Authorization Grant sign ins to an OAuth client"
   },
   "list_workload_identity_providers": {
-    "definitionHash": "8829fa832e7c661043171db623cd83225f0148a92f06ff0faa5cf7fa41d2ed0d",
-    "searchText": "list trusted workload identity providers agent platforms issuers for an OAuth client, Workload Authorization Grant WAG federation, see which external agents can sign in"
+    "definitionHash": "9d3a4a2c4bf2900c0bf3734583916fe8e4da8c4e74f4cd11db70cf21b9f82f01",
+    "searchText": "list workload identity providers, trusted token issuers OIDC JWKS signing keys, which service accounts and OAuth clients trust each, federation setup review"
   },
   "llm_complete": {
     "definitionHash": "46967dbde74c1143c63fb1bda69569bb705230ae3c7fbdc087088ef3ae88333a",
@@ -784,8 +796,8 @@
     "searchText": "remove team member, kick user from team, revoke team membership, delete member from group, offboard user, manage team roster access, team id user id"
   },
   "remove_workload_agent": {
-    "definitionHash": "145e21d093a3342583672fd061b103fde1888034c8e171a733718368f8c589b6",
-    "searchText": "remove forget external agent from workload identity provider, revoke its access tokens, cut off compromised partner agent"
+    "definitionHash": "93ad352198276e488909d20a161dc08a65b3a3c4a9fc405a0cb2f37d53474459",
+    "searchText": "remove forget workload agent, revoke agent access tokens, kick partner agent off OAuth client, MCP gateway access"
   },
   "render_app": {
     "definitionHash": "e0b772ef7d2a1c213217d6f6e7d253bac5b664664c9f1d12ef7da61b2b5caa9f",
@@ -923,6 +935,10 @@
     "definitionHash": "c20f0e5f043159b0ab8482f2d7d66f1b2ba65fe3d49b52128f53fa09a477d1d1",
     "searchText": "edit deployment environment, rename, namespace, network policy, image validation, resource defaults"
   },
+  "update_federated_credential": {
+    "definitionHash": "0a74f625f6c547f719192f1149da61891f26e0e52f2ce64dbb12792d7695addc",
+    "searchText": "edit federated credential, change audience subject claim conditions, switch provider, agent limit, rename, revoke issued tokens"
+  },
   "update_guardrails_policy": {
     "definitionHash": "2df157c180637f00cb1021ff4728a2d6a7cf669314661e81976c3681ef29e0ce",
     "searchText": "publish update guardrails policy organization.appa.toml, apply edits or full rewrite, save policy revision, open pull request or GitLab merge request via Git sync, auto merge after checks pass, diff changed lines, enable enforcement, AI safety rules configuration, expected revision"
@@ -1016,8 +1032,8 @@
     "searchText": "edit virtual API key, rename, provider key mappings, model pools, auto routers, expiry, spend cap, labels"
   },
   "update_workload_identity_provider": {
-    "definitionHash": "ead7f97913b73e57719df7ddf3676780de862926b43482380c3cb4c884d1ade6",
-    "searchText": "edit change workload identity provider issuer signing keys JWKS rotate, tenant claim, agent limit, rename, revoke issued tokens"
+    "definitionHash": "c93179612b55f97c508c936016e10921461de0640f0bb26240b4d277e965efed",
+    "searchText": "edit workload identity provider, rename, change issuer, rotate signing keys, switch JWKS source, revoke issued tokens"
   },
   "upload_file": {
     "definitionHash": "4ee4d243e8865cf0c40673e4996d70fa8ab0805ec68add042604022520b52505",

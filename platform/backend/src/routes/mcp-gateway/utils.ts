@@ -2278,12 +2278,12 @@ async function validateMcpClientAccessToken(params: {
   if (accessToken.boundGatewayId && accessToken.boundGatewayId !== profileId) {
     return { result: null, reason: "no_gateway_access" };
   }
-  // A token issued to an agent a workload identity provider introduced is
-  // valid only while that agent is still known: forgetting the agent, or
-  // deleting or narrowing its provider, revokes it at once.
+  // A token issued to an agent a federated credential admitted is valid only
+  // while that agent is still known: forgetting the agent, or deleting or
+  // narrowing its credential or provider, revokes it at once.
   if (
     accessToken.workloadAgentId &&
-    !(await OauthClientWorkloadIdentityProviderModel.agentExists(
+    !(await OauthClientFederatedCredentialModel.agentExists(
       accessToken.workloadAgentId,
     ))
   ) {
@@ -3697,7 +3697,7 @@ import {
   OAUTH_CLIENT_REFERENCE_PREFIX,
 } from "@archestra/shared/oauth";
 import ManagedOauthClientModel from "@/models/managed-oauth-client";
-import OauthClientWorkloadIdentityProviderModel from "@/models/oauth-client-workload-identity-provider";
+import OauthClientFederatedCredentialModel from "@/models/oauth-client-federated-credential";
 
 /**
  * The SDK builds a schema validator for every server, and the gateway builds a

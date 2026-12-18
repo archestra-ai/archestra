@@ -28,12 +28,16 @@ order: 7
 | [`get_oauth_client`](#get_oauth_client) | Read one OAuth client you can see. | None |
 | [`update_oauth_client`](#update_oauth_client) | Change an OAuth client. | None |
 | [`delete_oauth_client`](#delete_oauth_client) | Delete an OAuth client. | None |
-| [`list_workload_identity_providers`](#list_workload_identity_providers) | List the workload identity providers an OAuth client trusts: the issuers whose Workload Authorization Grants are exchanged for the client's access tokens, with how many agents each has introduced. | None |
-| [`create_workload_identity_provider`](#create_workload_identity_provider) | Trust another platform's agents to sign in as an OAuth client that signs in as itself. | None |
-| [`update_workload_identity_provider`](#update_workload_identity_provider) | Change a workload identity provider. | None |
-| [`delete_workload_identity_provider`](#delete_workload_identity_provider) | Stop trusting a workload identity provider. | None |
-| [`list_workload_agents`](#list_workload_agents) | List the agents a workload identity provider has introduced: each subject that exchanged a grant, the display name the provider gave it, and when it was first and last seen. | None |
-| [`remove_workload_agent`](#remove_workload_agent) | Forget an agent a workload identity provider introduced. | None |
+| [`list_workload_identity_providers`](#list_workload_identity_providers) | List the organization's workload identity providers: the issuers whose tokens its federated credentials trust, where each reads its signing keys, and which service accounts and OAuth clients trust it. | [`identityProvider:read`](/docs/reference/permissions#identityProvider:read) |
+| [`create_workload_identity_provider`](#create_workload_identity_provider) | Add a workload identity provider: an issuer whose signed tokens can sign in as a service account or OAuth client once a federated credential trusts it. | [`identityProvider:create`](/docs/reference/permissions#identityProvider:create) |
+| [`update_workload_identity_provider`](#update_workload_identity_provider) | Change a workload identity provider. | [`identityProvider:update`](/docs/reference/permissions#identityProvider:update) |
+| [`delete_workload_identity_provider`](#delete_workload_identity_provider) | Delete a workload identity provider. | [`identityProvider:delete`](/docs/reference/permissions#identityProvider:delete) |
+| [`list_federated_credentials`](#list_federated_credentials) | List a service account's or OAuth client's federated credentials: the workload identity provider each trusts and which of its tokens sign in. | None |
+| [`create_federated_credential`](#create_federated_credential) | Let a workload identity provider's tokens sign in as a service account or as an OAuth client that signs in as itself. | None |
+| [`update_federated_credential`](#update_federated_credential) | Change a federated credential. | None |
+| [`delete_federated_credential`](#delete_federated_credential) | Delete a federated credential. | None |
+| [`list_workload_agents`](#list_workload_agents) | List the agents an OAuth client's federated credential that admits any agent has admitted: each subject that exchanged a grant, the display name its provider gave it, and when it was first and last... | None |
+| [`remove_workload_agent`](#remove_workload_agent) | Forget an agent a federated credential admitted. | None |
 | [`list_members`](#list_members) | List the organization's members by name, with their role, email, whether two-factor sign-in is on, and whether the identity provider deactivated them. | [`member:read`](/docs/reference/permissions#member:read) |
 | [`get_member`](#get_member) | Read one member of the organization by user ID or email: name, email and role. | [`member:read`](/docs/reference/permissions#member:read) |
 | [`get_member_owned_resources`](#get_member_owned_resources) | What a member owns, before remove_members removes them: the resources others use, which move to the new owner, and how many personal resources are deleted with them. | [`member:delete`](/docs/reference/permissions#member:delete) |
@@ -338,24 +342,19 @@ Required RBAC permission: None
 
 ### list_workload_identity_providers
 
-Required RBAC permission: None
+Required RBAC permission: [`identityProvider:read`](/docs/reference/permissions#identityProvider:read)
 
-#### Input
-
-| Parameter | Type | Required | Description |
-|-----------|------|----------|-------------|
-| `id` | `string` | Yes | The OAuth client's ID, from list_oauth_clients |
+This tool takes no arguments.
 
 
 ### create_workload_identity_provider
 
-Required RBAC permission: None
+Required RBAC permission: [`identityProvider:create`](/docs/reference/permissions#identityProvider:create)
 
 #### Input
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| `id` | `string` | Yes | The OAuth client's ID, from list_oauth_clients |
 | `provider` | `object` | Yes |  |
 | `provider.name` | `string` | Yes |  |
 | `provider.issuer` | `string` | Yes |  |
@@ -363,21 +362,17 @@ Required RBAC permission: None
 | `provider.jwksUrl` | `string \| null` | No |  |
 | `provider.jwks` | `object \| null` | No |  |
 | `provider.jwks.keys` | `object[]` | Yes |  |
-| `provider.claimName` | `string \| null` | No |  |
-| `provider.claimValue` | `string \| null` | No |  |
-| `provider.maxAgents` | `integer` | No |  |
 
 
 ### update_workload_identity_provider
 
-Required RBAC permission: None
+Required RBAC permission: [`identityProvider:update`](/docs/reference/permissions#identityProvider:update)
 
 #### Input
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| `id` | `string` | Yes | The OAuth client's ID, from list_oauth_clients |
-| `providerId` | `string` | Yes | The provider's ID, from list_workload_identity_providers |
+| `id` | `string` | Yes | The provider's ID, from list_workload_identity_providers |
 | `provider` | `object` | Yes |  |
 | `provider.name` | `string` | No |  |
 | `provider.issuer` | `string` | No |  |
@@ -385,12 +380,20 @@ Required RBAC permission: None
 | `provider.jwksUrl` | `string \| null` | No |  |
 | `provider.jwks` | `object \| null` | No |  |
 | `provider.jwks.keys` | `object[]` | Yes |  |
-| `provider.claimName` | `string \| null` | No |  |
-| `provider.claimValue` | `string \| null` | No |  |
-| `provider.maxAgents` | `integer` | No |  |
 
 
 ### delete_workload_identity_provider
+
+Required RBAC permission: [`identityProvider:delete`](/docs/reference/permissions#identityProvider:delete)
+
+#### Input
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `id` | `string` | Yes | The provider's ID, from list_workload_identity_providers |
+
+
+### list_federated_credentials
 
 Required RBAC permission: None
 
@@ -398,8 +401,64 @@ Required RBAC permission: None
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| `id` | `string` | Yes | The OAuth client's ID, from list_oauth_clients |
-| `providerId` | `string` | Yes | The provider's ID, from list_workload_identity_providers |
+| `serviceAccountId` | `string` | No | The service account's ID, from list_service_accounts. Send this or oauthClientId. |
+| `oauthClientId` | `string` | No | The OAuth client's ID, from list_oauth_clients. Send this or serviceAccountId. |
+
+
+### create_federated_credential
+
+Required RBAC permission: None
+
+#### Input
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `serviceAccountId` | `string` | No | The service account's ID, from list_service_accounts. Send this or oauthClientId. |
+| `oauthClientId` | `string` | No | The OAuth client's ID, from list_oauth_clients. Send this or serviceAccountId. |
+| `credential` | `object` | Yes |  |
+| `credential.providerId` | `string` | No |  |
+| `credential.issuer` | `string` | No |  |
+| `credential.name` | `string` | Yes |  |
+| `credential.admits` | `"subject" \| "any_agent"` | No |  |
+| `credential.audience` | `string \| null` | No |  |
+| `credential.subject` | `string \| null` | No |  |
+| `credential.claimConditions` | `object` | No |  |
+| `credential.maxAgents` | `integer \| null` | No |  |
+
+
+### update_federated_credential
+
+Required RBAC permission: None
+
+#### Input
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `serviceAccountId` | `string` | No | The service account's ID, from list_service_accounts. Send this or oauthClientId. |
+| `oauthClientId` | `string` | No | The OAuth client's ID, from list_oauth_clients. Send this or serviceAccountId. |
+| `credentialId` | `string` | Yes | The credential's ID, from list_federated_credentials |
+| `credential` | `object` | Yes |  |
+| `credential.providerId` | `string` | No |  |
+| `credential.issuer` | `string` | No |  |
+| `credential.name` | `string` | No |  |
+| `credential.admits` | `"subject" \| "any_agent"` | No |  |
+| `credential.audience` | `string \| null` | No |  |
+| `credential.subject` | `string \| null` | No |  |
+| `credential.claimConditions` | `object` | No |  |
+| `credential.maxAgents` | `integer \| null` | No |  |
+
+
+### delete_federated_credential
+
+Required RBAC permission: None
+
+#### Input
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `serviceAccountId` | `string` | No | The service account's ID, from list_service_accounts. Send this or oauthClientId. |
+| `oauthClientId` | `string` | No | The OAuth client's ID, from list_oauth_clients. Send this or serviceAccountId. |
+| `credentialId` | `string` | Yes | The credential's ID, from list_federated_credentials |
 
 
 ### list_workload_agents
@@ -410,8 +469,8 @@ Required RBAC permission: None
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| `id` | `string` | Yes | The OAuth client's ID, from list_oauth_clients |
-| `providerId` | `string` | Yes | The provider's ID, from list_workload_identity_providers |
+| `oauthClientId` | `string` | Yes | The OAuth client's ID, from list_oauth_clients |
+| `credentialId` | `string` | Yes | The credential's ID, from list_federated_credentials |
 
 
 ### remove_workload_agent
@@ -422,8 +481,8 @@ Required RBAC permission: None
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| `id` | `string` | Yes | The OAuth client's ID, from list_oauth_clients |
-| `providerId` | `string` | Yes | The provider's ID, from list_workload_identity_providers |
+| `oauthClientId` | `string` | Yes | The OAuth client's ID, from list_oauth_clients |
+| `credentialId` | `string` | Yes | The credential's ID, from list_federated_credentials |
 | `agentId` | `string` | Yes | The agent's ID, from list_workload_agents |
 
 
@@ -1072,7 +1131,7 @@ Required RBAC permission: [`auditLog:read`](/docs/reference/permissions#auditLog
 | `start_date` | `string` | No | Filter events on or after this date (ISO 8601) |
 | `end_date` | `string` | No | Filter events on or before this date (ISO 8601) |
 | `actor_id` | `string` | No | Filter by actor ID |
-| `action` | `"resourcePermissions.updated" \| "hook.created" \| "hook.updated" \| "hook.deleted" \| "agent.created" \| "agent.updated" \| "agent.deleted" \| "agent.restored" \| "agent.imported" \| "agent.purged" \| "agent.bulk_deleted" \| "agentRun.created" \| "agentRun.canceled" \| "agentRun.updated" \| "agentRun.deleted" \| "agentRun.bulk_canceled" \| "agentRun.bulk_deleted" \| "agentRun.bulk_files_deleted" \| "agentRun.reviewDecided" \| "agentRun.terminal_attached" \| "agentRun.terminal_detached" \| "agentRun.terminal_interrupted" \| "blobProvider.created" \| "blobProvider.updated" \| "blobProvider.deleted" \| "blobProvider.tested" \| "browserStorageState.deleted" \| "costExport.created" \| "costExport.updated" \| "costExport.deleted" \| "costExport.run" \| "credential.created" \| "credential.updated" \| "credential.deleted" \| "agentTool.created" \| "agentTool.updated" \| "agentTool.deleted" \| "agentTool.bulk_assigned" \| "agentTool.bulk_removed" \| "agentTool.bulk_updated" \| "apiKey.created" \| "apiKey.deleted" \| "apiKey.bulk_deleted" \| "app.created" \| "app.updated" \| "app.deleted" \| "app.bulk_deleted" \| "chatOpsBinding.created" \| "chatOpsBinding.updated" \| "chatOpsBinding.deleted" \| "chatOpsBinding.refreshed" \| "chatOpsConfig.updated" \| "plugin.created" \| "plugin.updated" \| "plugin.deleted" \| "plugin.restored" \| "plugin.purged" \| "plugin.syncTriggered" \| "clientConnection.updated" \| "clientPrivacy.updated" \| "connectedClient.disconnected" \| "desktopDeviceSignIn.updated" \| "desktopDevice.updated" \| "desktopDevice.deleted" \| "connector.created" \| "connector.updated" \| "connector.deleted" \| "connector.restored" \| "connector.purged" \| "connector.bulk_updated" \| "connector.bulk_deleted" \| "connector.permission_sync_triggered" \| "connector.synced" \| "defaultUserLimit.created" \| "defaultUserLimit.updated" \| "defaultUserLimit.deleted" \| "environment.created" \| "environment.updated" \| "environment.deleted" \| "environment.bulk_deleted" \| "identityProvider.created" \| "identityProvider.updated" \| "identityProvider.deleted" \| "internalMcpCatalog.created" \| "internalMcpCatalog.updated" \| "internalMcpCatalog.deleted" \| "internalMcpCatalog.restored" \| "internalMcpCatalog.reinstalled" \| "invitation.created" \| "invitation.deleted" \| "knowledgeBase.created" \| "knowledgeBase.updated" \| "knowledgeBase.deleted" \| "knowledgeBase.restored" \| "knowledgeBase.purged" \| "knowledgeBase.bulk_deleted" \| "knowledgeDirectory.created" \| "knowledgeDirectory.updated" \| "knowledgeDirectory.deleted" \| "knowledgeDirectory.bulk_deleted" \| "knowledgeFile.created" \| "knowledgeFile.updated" \| "knowledgeFile.content_upserted" \| "knowledgeFile.deleted" \| "knowledgeFile.bulk_deleted" \| "limit.created" \| "limit.updated" \| "limit.reset" \| "limit.deleted" \| "limit.bulk_deleted" \| "llmModel.updated" \| "llmModel.deleted" \| "llmModel.synced" \| "llmModel.bulk_updated" \| "llmModel.cost_backfill_started" \| "modelPool.created" \| "modelPool.updated" \| "modelPool.deleted" \| "autoRouter.created" \| "autoRouter.updated" \| "autoRouter.deleted" \| "oauthClient.created" \| "oauthClient.updated" \| "oauthClient.deleted" \| "oauthClient.rotated" \| "oauthClient.bulk_deleted" \| "oauthClient.token_exchanged" \| "oauthClientFederatedCredential.created" \| "oauthClientFederatedCredential.updated" \| "oauthClientFederatedCredential.deleted" \| "oauthClientWorkloadIdentityProvider.created" \| "oauthClientWorkloadIdentityProvider.updated" \| "oauthClientWorkloadIdentityProvider.deleted" \| "oauthClientWorkloadIdentityProvider.agent_removed" \| "llmProviderApiKey.created" \| "llmProviderApiKey.updated" \| "llmProviderApiKey.deleted" \| "llmProxy.updated" \| "llmProviderApiKey.bulk_deleted" \| "mcpServer.created" \| "mcpServer.updated" \| "mcpServer.deleted" \| "mcpServer.restored" \| "mcpServer.reinstalled" \| "mcpServer.hardReset" \| "mcpServer.bulk_deleted" \| "member.bulk_deleted" \| "member.provisioning_updated" \| "member.soft_deleted" \| "member.created" \| "member.role_updated" \| "member.deleted" \| "organization.updated" \| "project.created" \| "project.updated" \| "project.deleted" \| "project.restored" \| "project.purged" \| "project.bulk_deleted" \| "role.created" \| "role.updated" \| "role.deleted" \| "role.bulk_deleted" \| "scheduleTrigger.created" \| "scheduleTrigger.updated" \| "scheduleTrigger.deleted" \| "scheduleTrigger.triggered" \| "serviceAccount.created" \| "serviceAccount.updated" \| "serviceAccount.deleted" \| "serviceAccount.bulk_deleted" \| "serviceAccount.bulk_updated" \| "serviceAccount.token_exchanged" \| "serviceAccountFederatedCredential.created" \| "serviceAccountFederatedCredential.updated" \| "serviceAccountFederatedCredential.deleted" \| "skill.created" \| "skill.updated" \| "skill.deleted" \| "skill.bulk_deleted" \| "skill.restored" \| "skill.bulk_restored" \| "skill.purged" \| "skill.bulk_purged" \| "skill.imported" \| "skillShareLink.created" \| "skillShareLink.rotated" \| "skillShareLink.revoked" \| "team.created" \| "team.updated" \| "team.deleted" \| "team.bulk_deleted" \| "guardrailsPolicy.updated" \| "openappaYell.updated" \| "openappaBatteryInstall.created" \| "openappaBatteryInstall.updated" \| "openappaBatteryInstall.deleted" \| "openappaBatteryPackage.updated" \| "openappaBatteryPackage.deleted" \| "openappaCredentialBinding.updated" \| "user.password_reset" \| "userToken.rotated" \| "userLimitUsage.reset" \| "virtualApiKey.created" \| "virtualApiKey.updated" \| "virtualApiKey.deleted" \| "virtualApiKey.bulk_deleted" \| "auth.impersonation_started" \| "auth.impersonation_stopped" \| "auth.signed_in" \| "auth.signed_out" \| "auth.signed_up" \| "auth.sso_callback" \| "auth.sessions_revoked" \| "unknown.created" \| "unknown.updated" \| "unknown.deleted"` | No | Filter by action type (dotted name, e.g. agent.created) |
+| `action` | `"resourcePermissions.updated" \| "hook.created" \| "hook.updated" \| "hook.deleted" \| "agent.created" \| "agent.updated" \| "agent.deleted" \| "agent.restored" \| "agent.imported" \| "agent.purged" \| "agent.bulk_deleted" \| "agentRun.created" \| "agentRun.canceled" \| "agentRun.updated" \| "agentRun.deleted" \| "agentRun.bulk_canceled" \| "agentRun.bulk_deleted" \| "agentRun.bulk_files_deleted" \| "agentRun.reviewDecided" \| "agentRun.terminal_attached" \| "agentRun.terminal_detached" \| "agentRun.terminal_interrupted" \| "blobProvider.created" \| "blobProvider.updated" \| "blobProvider.deleted" \| "blobProvider.tested" \| "browserStorageState.deleted" \| "costExport.created" \| "costExport.updated" \| "costExport.deleted" \| "costExport.run" \| "credential.created" \| "credential.updated" \| "credential.deleted" \| "agentTool.created" \| "agentTool.updated" \| "agentTool.deleted" \| "agentTool.bulk_assigned" \| "agentTool.bulk_removed" \| "agentTool.bulk_updated" \| "apiKey.created" \| "apiKey.deleted" \| "apiKey.bulk_deleted" \| "app.created" \| "app.updated" \| "app.deleted" \| "app.bulk_deleted" \| "chatOpsBinding.created" \| "chatOpsBinding.updated" \| "chatOpsBinding.deleted" \| "chatOpsBinding.refreshed" \| "chatOpsConfig.updated" \| "plugin.created" \| "plugin.updated" \| "plugin.deleted" \| "plugin.restored" \| "plugin.purged" \| "plugin.syncTriggered" \| "clientConnection.updated" \| "clientPrivacy.updated" \| "connectedClient.disconnected" \| "desktopDeviceSignIn.updated" \| "desktopDevice.updated" \| "desktopDevice.deleted" \| "connector.created" \| "connector.updated" \| "connector.deleted" \| "connector.restored" \| "connector.purged" \| "connector.bulk_updated" \| "connector.bulk_deleted" \| "connector.permission_sync_triggered" \| "connector.synced" \| "defaultUserLimit.created" \| "defaultUserLimit.updated" \| "defaultUserLimit.deleted" \| "environment.created" \| "environment.updated" \| "environment.deleted" \| "environment.bulk_deleted" \| "identityProvider.created" \| "identityProvider.updated" \| "identityProvider.deleted" \| "workloadIdentityProvider.created" \| "workloadIdentityProvider.updated" \| "workloadIdentityProvider.deleted" \| "internalMcpCatalog.created" \| "internalMcpCatalog.updated" \| "internalMcpCatalog.deleted" \| "internalMcpCatalog.restored" \| "internalMcpCatalog.reinstalled" \| "invitation.created" \| "invitation.deleted" \| "knowledgeBase.created" \| "knowledgeBase.updated" \| "knowledgeBase.deleted" \| "knowledgeBase.restored" \| "knowledgeBase.purged" \| "knowledgeBase.bulk_deleted" \| "knowledgeDirectory.created" \| "knowledgeDirectory.updated" \| "knowledgeDirectory.deleted" \| "knowledgeDirectory.bulk_deleted" \| "knowledgeFile.created" \| "knowledgeFile.updated" \| "knowledgeFile.content_upserted" \| "knowledgeFile.deleted" \| "knowledgeFile.bulk_deleted" \| "limit.created" \| "limit.updated" \| "limit.reset" \| "limit.deleted" \| "limit.bulk_deleted" \| "llmModel.updated" \| "llmModel.deleted" \| "llmModel.synced" \| "llmModel.bulk_updated" \| "llmModel.cost_backfill_started" \| "modelPool.created" \| "modelPool.updated" \| "modelPool.deleted" \| "autoRouter.created" \| "autoRouter.updated" \| "autoRouter.deleted" \| "oauthClient.created" \| "oauthClient.updated" \| "oauthClient.deleted" \| "oauthClient.rotated" \| "oauthClient.bulk_deleted" \| "oauthClient.token_exchanged" \| "oauthClientFederatedCredential.created" \| "oauthClientFederatedCredential.updated" \| "oauthClientFederatedCredential.deleted" \| "oauthClientFederatedCredential.agent_removed" \| "llmProviderApiKey.created" \| "llmProviderApiKey.updated" \| "llmProviderApiKey.deleted" \| "llmProxy.updated" \| "llmProviderApiKey.bulk_deleted" \| "mcpServer.created" \| "mcpServer.updated" \| "mcpServer.deleted" \| "mcpServer.restored" \| "mcpServer.reinstalled" \| "mcpServer.hardReset" \| "mcpServer.bulk_deleted" \| "member.bulk_deleted" \| "member.provisioning_updated" \| "member.soft_deleted" \| "member.created" \| "member.role_updated" \| "member.deleted" \| "organization.updated" \| "project.created" \| "project.updated" \| "project.deleted" \| "project.restored" \| "project.purged" \| "project.bulk_deleted" \| "role.created" \| "role.updated" \| "role.deleted" \| "role.bulk_deleted" \| "scheduleTrigger.created" \| "scheduleTrigger.updated" \| "scheduleTrigger.deleted" \| "scheduleTrigger.triggered" \| "serviceAccount.created" \| "serviceAccount.updated" \| "serviceAccount.deleted" \| "serviceAccount.bulk_deleted" \| "serviceAccount.bulk_updated" \| "serviceAccount.token_exchanged" \| "serviceAccountFederatedCredential.created" \| "serviceAccountFederatedCredential.updated" \| "serviceAccountFederatedCredential.deleted" \| "skill.created" \| "skill.updated" \| "skill.deleted" \| "skill.bulk_deleted" \| "skill.restored" \| "skill.bulk_restored" \| "skill.purged" \| "skill.bulk_purged" \| "skill.imported" \| "skillShareLink.created" \| "skillShareLink.rotated" \| "skillShareLink.revoked" \| "team.created" \| "team.updated" \| "team.deleted" \| "team.bulk_deleted" \| "guardrailsPolicy.updated" \| "openappaYell.updated" \| "openappaBatteryInstall.created" \| "openappaBatteryInstall.updated" \| "openappaBatteryInstall.deleted" \| "openappaBatteryPackage.updated" \| "openappaBatteryPackage.deleted" \| "openappaCredentialBinding.updated" \| "user.password_reset" \| "userToken.rotated" \| "userLimitUsage.reset" \| "virtualApiKey.created" \| "virtualApiKey.updated" \| "virtualApiKey.deleted" \| "virtualApiKey.bulk_deleted" \| "auth.impersonation_started" \| "auth.impersonation_stopped" \| "auth.signed_in" \| "auth.signed_out" \| "auth.signed_up" \| "auth.sso_callback" \| "auth.sessions_revoked" \| "unknown.created" \| "unknown.updated" \| "unknown.deleted"` | No | Filter by action type (dotted name, e.g. agent.created) |
 | `outcome` | `"success" \| "failure" \| "denied"` | No | Filter by outcome (success, failure, or denied) |
 | `actor_type` | `"user" \| "api_key" \| "service_account" \| "system" \| "sso"` | No | Filter by actor type (user, api_key, sso, or system) |
 | `resource_type` | `string` | No | Filter by resource type (e.g. agent, role); a comma-separated list matches any of them |

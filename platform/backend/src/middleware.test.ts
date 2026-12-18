@@ -368,21 +368,20 @@ describe("isEnterpriseOnlyRoute", () => {
     expect(isEnterpriseOnlyRoute("/api/oauth-clients/c-1")).toBe(false);
   });
 
-  it("gates an OAuth client's workload identity providers and their agents", () => {
+  it("gates workload identity providers and the agents of federated credentials", () => {
+    expect(isEnterpriseOnlyRoute("/api/workload-identity-providers")).toBe(
+      true,
+    );
+    expect(isEnterpriseOnlyRoute("/api/workload-identity-providers/p-1")).toBe(
+      true,
+    );
     expect(
       isEnterpriseOnlyRoute(
-        "/api/oauth-clients/c-1/workload-identity-providers",
+        "/api/oauth-clients/c-1/federated-credentials/cred-1/agents/a-1",
       ),
     ).toBe(true);
     expect(
-      isEnterpriseOnlyRoute(
-        "/api/oauth-clients/c-1/workload-identity-providers/p-1/agents/a-1",
-      ),
-    ).toBe(true);
-    expect(
-      isEnterpriseOnlyRoute(
-        "/api/oauth-clients/c-1/workload-identity-providers-other",
-      ),
+      isEnterpriseOnlyRoute("/api/workload-identity-providers-other"),
     ).toBe(false);
   });
 

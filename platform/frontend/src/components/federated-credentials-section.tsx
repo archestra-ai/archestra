@@ -13,6 +13,7 @@ import {
   Pencil,
   Plus,
   Trash2,
+  Users,
 } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import { type UseFormReturn, useFieldArray, useForm } from "react-hook-form";
@@ -51,9 +52,16 @@ import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
+  RadioGroup,
+  RadioGroupItem,
+  radioCardClass,
+} from "@/components/ui/radio-group";
+import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
@@ -62,6 +70,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { useHasPermissions } from "@/lib/auth/auth.query";
 import { reportBulkOutcome } from "@/lib/bulk-action";
 import { useEnterpriseFeature } from "@/lib/config/config.query";
 import { getFrontendDocsUrl } from "@/lib/docs/docs";
@@ -71,13 +80,20 @@ import {
   type FederatedCredentialOwner,
   useBulkDeleteFederatedCredentials,
   useDeleteFederatedCredential,
+  useDeleteWorkloadAgent,
   useFederatedCredentials,
   useSaveFederatedCredential,
+  useWorkloadAgents,
+  type WorkloadAgent,
 } from "@/lib/federated-credential.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { useBulkSelection } from "@/lib/hooks/use-bulk-selection";
 import { formatRelativeTimeFromNow } from "@/lib/utils/date-time";
 import { cn } from "@/lib/utils/tailwind";
+import {
+  useWorkloadIdentityProviders,
+  type WorkloadIdentityProvider,
+} from "@/lib/workload-identity-provider.query";
 
 /**
  * Federated credentials of a service account or an OAuth client: trust
@@ -107,6 +123,7 @@ export function FederatedCredentialsSection({
   const [toDelete, setToDelete] = useState<FederatedCredential | null>(null);
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [added, setAdded] = useState<FederatedCredential | null>(null);
+  const [agentsOf, setAgentsOf] = useState<FederatedCredential | null>(null);
   const [search, setSearch] = useState("");
   const [providerFilter, setProviderFilter] = useState(ALL);
 
@@ -132,7 +149,7 @@ export function FederatedCredentialsSection({
       if (
         query &&
         !credential.name.toLowerCase().includes(query) &&
-        !credential.subject.toLowerCase().includes(query)
+        !(credential.subject ?? "").toLowerCase().includes(query)
       ) {
         return false;
       }
@@ -195,12 +212,18 @@ export function FederatedCredentialsSection({
                 <div className="truncate font-medium" title={row.original.name}>
                   {row.original.name}
                 </div>
-                <code
-                  className="block truncate font-mono text-xs text-muted-foreground"
-                  title={row.original.subject}
-                >
-                  {row.original.subject}
-                </code>
+                {row.original.subject ? (
+                  <code
+                    className="block truncate font-mono text-xs text-muted-foreground"
+                    title={row.original.subject}
+                  >
+                    {row.original.subject}
+                  </code>
+                ) : (
+                  <span className="block truncate text-xs text-muted-foreground">
+                    Any agent it vouches for
+                  </span>
+                )}
               </div>
             </div>
           );
@@ -214,6 +237,30 @@ export function FederatedCredentialsSection({
           <ClaimConditionsCell conditions={row.original.claimConditions} />
         ),
       },
+      ...(owner.kind === "oauthClient"
+        ? [
+            {
+              id: "agents",
+              header: "Agents",
+              size: 140,
+              cell: ({ row }) =>
+                row.original.admits === "any_agent" ? (
+                  <Button
+                    variant="link"
+                    size="xs"
+                    className="h-auto px-0"
+                    onClick={() => setAgentsOf(row.original)}
+                  >
+                    {row.original.agentCount} of {row.original.maxAgents}
+                  </Button>
+                ) : (
+                  <span className="whitespace-nowrap text-muted-foreground">
+                    One workload
+                  </span>
+                ),
+            } satisfies ColumnDef<FederatedCredential>,
+          ]
+        : []),
       {
         accessorKey: "lastUsedAt",
         header: "Last used",
@@ -255,7 +302,7 @@ export function FederatedCredentialsSection({
           ]
         : []),
     ],
-    [canUpdate],
+    [canUpdate, owner.kind],
   );
 
   if (isLoadingError) {
@@ -271,8 +318,14 @@ export function FederatedCredentialsSection({
     <BulkActionsScope>
       <section className="space-y-4">
         <p className="text-sm text-muted-foreground">
-          Let CI jobs and other workloads sign in with their own OIDC token,
-          with no secret to store or rotate.
+          {owner.kind === "oauthClient"
+            ? "Let CI jobs and other workloads sign in with their own OIDC token, and agents with a grant their platform signs, with no secret to store or rotate."
+            : "Let CI jobs and other workloads sign in with their own OIDC token, with no secret to store or rotate."}{" "}
+          <ExternalDocsLink
+            href={getFrontendDocsUrl(DocsPage.PlatformWorkloadIdentity)}
+          >
+            Learn more
+          </ExternalDocsLink>
         </p>
         {credentials.length > 0 && (
           <CollectionFilters>
@@ -369,7 +422,12 @@ export function FederatedCredentialsSection({
           filteredEmptyMessage="No federated credentials match your filters"
           onClearFilters={clearFilters}
           hidePaginationWhenSinglePage
-          fixedWidthColumnIds={["conditions", "lastUsedAt", "actions"]}
+          fixedWidthColumnIds={[
+            "conditions",
+            "agents",
+            "lastUsedAt",
+            "actions",
+          ]}
           flexibleColumnIds={["name"]}
         />
 
@@ -390,11 +448,19 @@ export function FederatedCredentialsSection({
           owner={owner}
           onClose={() => setAdded(null)}
         />
+        {owner.kind === "oauthClient" && (
+          <AgentsDialog
+            oauthClientId={owner.id}
+            credential={agentsOf}
+            canUpdate={canUpdate}
+            onClose={() => setAgentsOf(null)}
+          />
+        )}
         <DeleteConfirmDialog
           open={!!toDelete}
           onOpenChange={(open) => !open && setToDelete(null)}
           title="Delete federated credential"
-          description="Workloads that use it can no longer sign in, and the tokens it issued stop working at once."
+          description="Workloads and agents that use it can no longer sign in, and the tokens it issued stop working at once."
           isPending={deleteMutation.isPending}
           onConfirm={async () => {
             if (!toDelete) return;
@@ -489,9 +555,19 @@ function CredentialAddedDialog({
       size="medium"
     >
       <DialogBody className="space-y-2">
-        <Label>Sign in from the workload</Label>
+        <Label>
+          {credential?.admits === "any_agent"
+            ? "Sign in from the agent platform"
+            : "Sign in from the workload"}
+        </Label>
         <FieldDescription>
-          {owner.kind === "serviceAccount" ? (
+          {credential?.admits === "any_agent" ? (
+            <span>
+              The platform exchanges each agent&apos;s Workload Authorization
+              Grant for a token at one of this client&apos;s MCP gateways, named
+              in <code>resource</code>.
+            </span>
+          ) : owner.kind === "serviceAccount" ? (
             <span>
               Exchange the workload&apos;s OIDC token for an {appName} token,
               then send that as a Bearer token. A workload that cannot run the
@@ -510,7 +586,11 @@ function CredentialAddedDialog({
           ) : null}
         </FieldDescription>
         <CopyableCode
-          value={signInCommand(owner)}
+          value={
+            credential?.admits === "any_agent"
+              ? grantCommand()
+              : signInCommand(owner)
+          }
           toastMessage="Request copied"
           className="break-all text-xs"
         />
@@ -556,13 +636,21 @@ function ClaimConditionsCell({
 
 type ConditionRow = { claim: string; value: string };
 
+type Admits = FederatedCredential["admits"];
+
 type FormValues = {
   name: string;
+  /** Only for a new provider, named by its issuer. */
   issuer: string;
+  admits: Admits;
   audience: string;
   subject: string;
   conditions: ConditionRow[];
+  maxAgents: string;
 };
+
+/** The default agent limit of a credential that admits any agent. */
+const DEFAULT_MAX_AGENTS = 1000;
 
 type ProviderPreset = {
   id: string;
@@ -681,6 +769,23 @@ function ProviderLogo({
   );
 }
 
+/**
+ * Where a credential's tokens come from: one of the organization's workload
+ * identity providers, or a well-known issuer that becomes one when the
+ * credential is saved.
+ */
+type ProviderChoice =
+  | { kind: "provider"; provider: ProviderSummary }
+  | { kind: "preset"; preset: ProviderPreset };
+
+type ProviderSummary = Pick<WorkloadIdentityProvider, "id" | "name" | "issuer">;
+
+function choiceValue(choice: ProviderChoice): string {
+  return choice.kind === "provider"
+    ? `provider:${choice.provider.id}`
+    : `preset:${choice.preset.id}`;
+}
+
 function FederatedCredentialDialog({
   owner,
   credential,
@@ -696,45 +801,71 @@ function FederatedCredentialDialog({
   onAdded: (credential: FederatedCredential) => void;
 }) {
   const save = useSaveFederatedCredential(owner);
+  const { data: canReadProviders } = useHasPermissions({
+    identityProvider: ["read"],
+  });
+  const { data: providers } = useWorkloadIdentityProviders({
+    enabled: open && !!canReadProviders,
+  });
+  const choices = useMemo(
+    () => providerChoices({ providers: providers ?? [], credential }),
+    [providers, credential],
+  );
   const form = useForm<FormValues>({
     defaultValues: credential
       ? {
           name: credential.name,
-          issuer: credential.issuer,
-          audience: credential.audience,
-          subject: credential.subject,
+          issuer: "",
+          admits: credential.admits,
+          audience: credential.audience ?? defaultAudience(),
+          subject: credential.subject ?? "",
           conditions: Object.entries(credential.claimConditions).map(
             ([claim, value]) => ({ claim, value }),
           ),
+          maxAgents: String(credential.maxAgents ?? DEFAULT_MAX_AGENTS),
         }
       : {
           name: "",
           issuer: PROVIDER_PRESETS[0].issuer,
+          admits: "subject",
           audience: defaultAudience(),
           subject: "",
           conditions: [],
+          maxAgents: String(DEFAULT_MAX_AGENTS),
         },
   });
-  const issuer = form.watch("issuer");
-  // Kept apart from the issuer: Kubernetes and "another issuer" both start
-  // from a blank one, so the issuer alone can't say which was picked.
-  const [presetId, setPresetId] = useState(
-    () => presetForIssuer(credential?.issuer ?? PROVIDER_PRESETS[0].issuer).id,
+  // A new credential starts on the organization's first provider, or on the
+  // first well-known issuer when there is none yet.
+  const [picked, setPicked] = useState<string | null>(
+    credential ? `provider:${credential.providerId}` : null,
   );
+  const choice =
+    choices.find((c) => choiceValue(c) === picked) ??
+    choices.find((c) => c.kind === "provider") ??
+    choices.find((c) => c.kind === "preset");
   const preset =
-    PROVIDER_PRESETS.find((p) => p.id === presetId) ?? OTHER_PRESET;
+    choice?.kind === "preset"
+      ? choice.preset
+      : presetForIssuer(choice?.provider.issuer ?? "");
+  const admits = form.watch("admits");
+  const anyAgent = admits === "any_agent";
 
   const handleSubmit = form.handleSubmit(async (values) => {
+    if (!choice) return;
     const body: FederatedCredentialBody = {
       name: values.name.trim(),
-      issuer: values.issuer.trim(),
-      audience: values.audience.trim(),
-      subject: values.subject.trim(),
+      ...(choice.kind === "provider"
+        ? { providerId: choice.provider.id }
+        : { issuer: values.issuer.trim() }),
+      admits: values.admits,
+      audience: anyAgent ? null : values.audience.trim(),
+      subject: anyAgent ? null : values.subject.trim(),
       claimConditions: Object.fromEntries(
         values.conditions
           .filter((row) => row.claim.trim())
           .map((row) => [row.claim.trim(), row.value.trim()]),
       ),
+      maxAgents: anyAgent ? Number(values.maxAgents) : null,
     };
     const saved = await save
       .mutateAsync({ credentialId: credential?.id, body })
@@ -747,9 +878,11 @@ function FederatedCredentialDialog({
 
   const isComplete =
     form.watch("name").trim() &&
-    issuer.trim() &&
-    form.watch("audience").trim() &&
-    form.watch("subject").trim();
+    choice &&
+    (choice.kind === "provider" || form.watch("issuer").trim()) &&
+    (anyAgent
+      ? Number(form.watch("maxAgents")) >= 1
+      : form.watch("audience").trim() && form.watch("subject").trim());
 
   return (
     <FormDialog
@@ -758,7 +891,11 @@ function FederatedCredentialDialog({
       title={
         credential ? "Edit federated credential" : "Add federated credential"
       }
-      description="Tokens are trusted only when the issuer, audience, subject, and every condition match exactly."
+      description={
+        anyAgent
+          ? "An agent is admitted when its platform signed its grant and every condition matches."
+          : "Tokens are trusted only when the issuer, audience, subject, and every condition match exactly."
+      }
       size="medium"
       isDirty={form.formState.isDirty}
     >
@@ -771,21 +908,24 @@ function FederatedCredentialDialog({
             <Label htmlFor="federated-credential-name">Name</Label>
             <Input
               id="federated-credential-name"
-              placeholder="infra apply on main"
+              placeholder={anyAgent ? "Acme agents" : "infra apply on main"}
               {...form.register("name", { required: true })}
             />
           </div>
           <div className="space-y-2">
             <Label htmlFor="federated-credential-provider">
-              Identity provider
+              Workload identity provider
             </Label>
             <Select
-              value={preset.id}
-              onValueChange={(id) => {
-                const next = PROVIDER_PRESETS.find((p) => p.id === id);
+              value={choice ? choiceValue(choice) : undefined}
+              onValueChange={(value) => {
+                const next = choices.find((c) => choiceValue(c) === value);
                 if (!next) return;
-                setPresetId(next.id);
-                form.setValue("issuer", next.issuer, { shouldDirty: true });
+                setPicked(value);
+                if (next.kind === "preset")
+                  form.setValue("issuer", next.preset.issuer, {
+                    shouldDirty: true,
+                  });
               }}
             >
               <SelectTrigger
@@ -795,54 +935,139 @@ function FederatedCredentialDialog({
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {PROVIDER_PRESETS.map((p) => (
-                  <SelectItem key={p.id} value={p.id}>
-                    <span className="flex items-center gap-2">
-                      <ProviderLogo preset={p} />
-                      {p.label}
-                    </span>
-                  </SelectItem>
-                ))}
+                {choices.some((c) => c.kind === "provider") && (
+                  <SelectGroup>
+                    <SelectLabel>Your providers</SelectLabel>
+                    {choices.map((c) =>
+                      c.kind === "provider" ? (
+                        <SelectItem key={choiceValue(c)} value={choiceValue(c)}>
+                          <span className="flex items-center gap-2">
+                            <ProviderLogo
+                              preset={presetForIssuer(c.provider.issuer)}
+                            />
+                            {c.provider.name}
+                          </span>
+                        </SelectItem>
+                      ) : null,
+                    )}
+                  </SelectGroup>
+                )}
+                <SelectGroup>
+                  <SelectLabel>Add a provider</SelectLabel>
+                  {choices.map((c) =>
+                    c.kind === "preset" ? (
+                      <SelectItem key={choiceValue(c)} value={choiceValue(c)}>
+                        <span className="flex items-center gap-2">
+                          <ProviderLogo preset={c.preset} />
+                          {c.preset.label}
+                        </span>
+                      </SelectItem>
+                    ) : null,
+                  )}
+                </SelectGroup>
               </SelectContent>
             </Select>
+            {choice?.kind === "provider" && (
+              <FieldDescription>
+                Issuer{" "}
+                <code className="break-all">{choice.provider.issuer}</code>. Its
+                signing keys are set under Settings → Identity Providers →
+                Workload Identity.
+              </FieldDescription>
+            )}
           </div>
-          <div className="space-y-2">
-            <Label htmlFor="federated-credential-issuer">Issuer URL</Label>
-            <Input
-              id="federated-credential-issuer"
-              placeholder="https://oidc.example.com"
-              {...form.register("issuer", { required: true })}
-            />
-            <FieldDescription>
-              The token&apos;s <code>iss</code> claim, exactly. It must be a
-              public https URL that serves an OIDC discovery document.
-            </FieldDescription>
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="federated-credential-audience">Audience</Label>
-            <Input
-              id="federated-credential-audience"
-              {...form.register("audience", { required: true })}
-            />
-            <FieldDescription>
-              A value the token&apos;s <code>aud</code> claim must contain.
-              Request the token with this audience.
-            </FieldDescription>
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="federated-credential-subject">Subject</Label>
-            <Input
-              id="federated-credential-subject"
-              placeholder={preset.subjectPlaceholder}
-              className="font-mono text-sm"
-              {...form.register("subject", { required: true })}
-            />
-            <FieldDescription>
-              The token&apos;s <code>sub</code> claim, exactly. Wildcards are
-              not supported.
-            </FieldDescription>
-          </div>
-          <ClaimConditionsField form={form} hint={preset.claimsHint} />
+          {choice?.kind === "preset" && (
+            <div className="space-y-2">
+              <Label htmlFor="federated-credential-issuer">Issuer URL</Label>
+              <Input
+                id="federated-credential-issuer"
+                placeholder="https://oidc.example.com"
+                {...form.register("issuer")}
+              />
+              <FieldDescription>
+                The token&apos;s <code>iss</code> claim, exactly. It must be a
+                public https URL that serves an OIDC discovery document. Saving
+                adds it as a workload identity provider.
+              </FieldDescription>
+            </div>
+          )}
+          {owner.kind === "oauthClient" && (
+            <div className="space-y-2">
+              <Label>Admits</Label>
+              <RadioGroup
+                value={admits}
+                onValueChange={(value) =>
+                  form.setValue("admits", value as Admits, {
+                    shouldDirty: true,
+                  })
+                }
+                className="gap-2"
+              >
+                <AdmitsCard
+                  value="subject"
+                  title="One workload"
+                  description="A CI job or service whose OIDC token names it, in place of the client secret."
+                />
+                <AdmitsCard
+                  value="any_agent"
+                  title="Any agent it vouches for"
+                  description="Agents whose platform signs them a Workload Authorization Grant, each listed here the first time it signs in."
+                />
+              </RadioGroup>
+            </div>
+          )}
+          {anyAgent ? (
+            <div className="space-y-2">
+              <Label htmlFor="federated-credential-max-agents">
+                Agent limit
+              </Label>
+              <Input
+                id="federated-credential-max-agents"
+                type="number"
+                min={1}
+                className="w-32"
+                {...form.register("maxAgents")}
+              />
+              <FieldDescription>
+                How many different agents this credential may admit.
+              </FieldDescription>
+            </div>
+          ) : (
+            <>
+              <div className="space-y-2">
+                <Label htmlFor="federated-credential-audience">Audience</Label>
+                <Input
+                  id="federated-credential-audience"
+                  {...form.register("audience")}
+                />
+                <FieldDescription>
+                  A value the token&apos;s <code>aud</code> claim must contain.
+                  Request the token with this audience.
+                </FieldDescription>
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="federated-credential-subject">Subject</Label>
+                <Input
+                  id="federated-credential-subject"
+                  placeholder={preset.subjectPlaceholder}
+                  className="font-mono text-sm"
+                  {...form.register("subject")}
+                />
+                <FieldDescription>
+                  The token&apos;s <code>sub</code> claim, exactly. Wildcards
+                  are not supported.
+                </FieldDescription>
+              </div>
+            </>
+          )}
+          <ClaimConditionsField
+            form={form}
+            hint={
+              anyAgent
+                ? "a claim that marks your tenant on a shared platform, such as tenant"
+                : preset.claimsHint
+            }
+          />
         </DialogBody>
         <DialogStickyFooter>
           <Button
@@ -859,6 +1084,180 @@ function FederatedCredentialDialog({
           </Button>
         </DialogStickyFooter>
       </DialogForm>
+    </FormDialog>
+  );
+}
+
+function AdmitsCard({
+  value,
+  title,
+  description,
+}: {
+  value: Admits;
+  title: string;
+  description: string;
+}) {
+  const id = `federated-credential-admits-${value}`;
+  return (
+    <Label
+      htmlFor={id}
+      className={cn(
+        "flex cursor-pointer items-start gap-2.5 rounded-md p-3 font-normal",
+        radioCardClass(),
+      )}
+    >
+      <RadioGroupItem id={id} value={value} className="mt-0.5" />
+      <span className="space-y-0.5">
+        <span className="block text-sm font-medium">{title}</span>
+        <span className="block text-xs text-muted-foreground">
+          {description}
+        </span>
+      </span>
+    </Label>
+  );
+}
+
+/**
+ * The organization's providers, then the well-known issuers none of them
+ * already names. A caller who may not list providers still sees the one the
+ * credential being edited trusts.
+ */
+function providerChoices(params: {
+  providers: WorkloadIdentityProvider[];
+  credential: FederatedCredential | null;
+}): ProviderChoice[] {
+  const { providers, credential } = params;
+  const own: ProviderSummary[] = [...providers].sort((a, b) =>
+    a.name.localeCompare(b.name),
+  );
+  if (credential && !own.some((p) => p.id === credential.providerId)) {
+    own.unshift({
+      id: credential.providerId,
+      name: issuerLabel(credential.issuer),
+      issuer: credential.issuer,
+    });
+  }
+  const issuers = new Set(own.map((p) => p.issuer));
+  return [
+    ...own.map((provider) => ({ kind: "provider" as const, provider })),
+    ...PROVIDER_PRESETS.filter(
+      (preset) => !preset.issuer || !issuers.has(preset.issuer),
+    ).map((preset) => ({ kind: "preset" as const, preset })),
+  ];
+}
+
+/** The agents an "any agent" credential admitted, each removable. */
+function AgentsDialog({
+  oauthClientId,
+  credential,
+  canUpdate,
+  onClose,
+}: {
+  oauthClientId: string;
+  credential: FederatedCredential | null;
+  canUpdate: boolean;
+  onClose: () => void;
+}) {
+  const scope = { oauthClientId, credentialId: credential?.id };
+  const { data, isPending, isLoadingError, refetch } = useWorkloadAgents(scope);
+  const remove = useDeleteWorkloadAgent(scope);
+  const [toRemove, setToRemove] = useState<WorkloadAgent | null>(null);
+  const columns: ColumnDef<WorkloadAgent>[] = useMemo(
+    () => [
+      {
+        id: "agent",
+        header: "Agent",
+        size: 300,
+        cell: ({ row }) => (
+          <div className="min-w-0">
+            <div className="truncate font-medium">
+              {row.original.nickname ?? (
+                <span className="text-muted-foreground">No nickname</span>
+              )}
+            </div>
+            <code className="block truncate font-mono text-xs text-muted-foreground">
+              {row.original.subject}
+            </code>
+          </div>
+        ),
+      },
+      {
+        accessorKey: "lastSeenAt",
+        header: "Last seen",
+        size: 130,
+        cell: ({ row }) =>
+          formatRelativeTimeFromNow(row.original.lastSeenAt, { strict: true }),
+      },
+      ...(canUpdate
+        ? [
+            {
+              id: "actions",
+              header: "Actions",
+              size: 80,
+              cell: ({ row }) => (
+                <TableRowActions
+                  itemName={row.original.nickname ?? row.original.subject}
+                  actions={[
+                    {
+                      icon: <Trash2 className="h-4 w-4" />,
+                      label: "Remove agent",
+                      onClick: () => setToRemove(row.original),
+                      variant: "destructive" as const,
+                    },
+                  ]}
+                />
+              ),
+            } satisfies ColumnDef<WorkloadAgent>,
+          ]
+        : []),
+    ],
+    [canUpdate],
+  );
+
+  return (
+    <FormDialog
+      open={!!credential}
+      onOpenChange={(open) => !open && onClose()}
+      title={credential ? `Agents of ${credential.name}` : "Agents"}
+      description="Removing an agent revokes its tokens. It is added again the next time it signs in."
+      size="medium"
+    >
+      <DialogBody>
+        {isLoadingError ? (
+          <QueryLoadError
+            title="Couldn't load agents"
+            onRetry={() => refetch()}
+          />
+        ) : (
+          <DataTable
+            resetPageKey={credential?.id ?? ""}
+            columns={columns}
+            data={data ?? []}
+            getRowId={(row) => row.id}
+            isLoading={isPending && !!credential}
+            emptyIcon={Users}
+            emptyMessage="No agents yet"
+            emptyDescription="Agents appear here the first time they sign in."
+            hidePaginationWhenSinglePage
+            fixedWidthColumnIds={["lastSeenAt", "actions"]}
+            flexibleColumnIds={["agent"]}
+          />
+        )}
+      </DialogBody>
+      <DeleteConfirmDialog
+        open={!!toRemove}
+        onOpenChange={(open) => !open && setToRemove(null)}
+        title="Remove agent"
+        description="The tokens it holds stop working at once."
+        isPending={remove.isPending}
+        onConfirm={async () => {
+          if (!toRemove) return;
+          await remove.mutateAsync(toRemove.id);
+          setToRemove(null);
+        }}
+        confirmLabel="Remove"
+        pendingLabel="Removing..."
+      />
     </FormDialog>
   );
 }
@@ -942,6 +1341,20 @@ function issuerLabel(issuer: string): string {
 function defaultAudience(): string {
   if (typeof window === "undefined") return "";
   return window.location.origin;
+}
+
+/** The request an agent platform makes with an agent's grant. */
+function grantCommand(): string {
+  const origin =
+    typeof window === "undefined"
+      ? "https://your-host"
+      : window.location.origin;
+  return [
+    `curl -s ${origin}/api/auth/oauth2/token`,
+    "-d grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer",
+    '-d assertion="$GRANT"',
+    `-d resource=${origin}/v1/mcp/$GATEWAY_ID`,
+  ].join(" ");
 }
 
 /** The request a workload makes with its OIDC token, the owner filled in. */

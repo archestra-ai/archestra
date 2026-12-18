@@ -5,10 +5,9 @@ import { z } from "zod";
 import { schema } from "@/database/schema";
 
 /*
- * Workload Authorization Grant (draft-carleton-workload-authz-grant): a
- * platform's Workload Identity Provider signs a JWT that names one of its
- * agents, and the agent presents it at the token endpoint as an RFC 7523 JWT
- * authorization grant, with no client of its own.
+ * A workload identity provider: an issuer whose signed tokens let workloads
+ * and agents sign in without a stored secret. Federated credentials name one
+ * to say which of its tokens sign in as a service account or OAuth client.
  */
 
 /** Where a provider's signing keys are read from. */
@@ -46,100 +45,86 @@ export type WorkloadIdentityProviderJwks = z.infer<
 >;
 
 /**
- * The issuer identifier, compared exactly with a grant's `iss`. Its scheme is
+ * The issuer identifier, compared exactly with a token's `iss`. Its scheme is
  * checked against the key source when the provider is saved: only a provider
  * whose keys are pasted may name a host that the server could not fetch from.
  */
-const IssuerSchema = z.string().trim().max(2048).refine(isIssuerUrl, {
-  message: "The issuer must be a URL without a query, fragment, or credentials",
-});
-
-const ClaimNameSchema = z
+export const WorkloadIdentityProviderIssuerSchema = z
   .string()
-  .regex(
-    /^[A-Za-z0-9_.:-]{1,128}$/,
-    "Claim names use letters, digits, and _ . : -",
-  )
-  .refine((claim) => !RESERVED_CLAIMS.has(claim), {
+  .trim()
+  .max(2048)
+  .refine(isIssuerUrl, {
     message:
-      "iss, aud, sub, exp, nbf, iat, jti, scope and nickname cannot be the claim",
+      "The issuer must be a URL without a query, fragment, or credentials",
   });
 
-export const SelectOauthClientWorkloadIdentityProviderSchema =
-  createSelectSchema(schema.oauthClientWorkloadIdentityProvidersTable, {
+export const SelectWorkloadIdentityProviderSchema = createSelectSchema(
+  schema.workloadIdentityProvidersTable,
+  {
     keySource: WorkloadIdentityProviderKeySourceSchema,
     jwks: WorkloadIdentityProviderJwksSchema.nullable(),
-  });
-export type SelectOauthClientWorkloadIdentityProvider = z.infer<
-  typeof SelectOauthClientWorkloadIdentityProviderSchema
+  },
+);
+export type SelectWorkloadIdentityProvider = z.infer<
+  typeof SelectWorkloadIdentityProviderSchema
 >;
 
-export const OauthClientWorkloadIdentityProviderResponseSchema =
-  SelectOauthClientWorkloadIdentityProviderSchema.pick({
+/** A service account or OAuth client with a federated credential naming it. */
+export const WorkloadIdentityProviderTrusteeSchema = z.object({
+  kind: z.enum(["serviceAccount", "oauthClient"]),
+  id: z.string(),
+  name: z.string(),
+});
+
+export const WorkloadIdentityProviderResponseSchema =
+  SelectWorkloadIdentityProviderSchema.pick({
     id: true,
-    oauthClientId: true,
     name: true,
     issuer: true,
     keySource: true,
     jwksUrl: true,
     jwks: true,
-    maxAgents: true,
-    lastUsedAt: true,
     createdAt: true,
     updatedAt: true,
   }).extend({
-    /** The claim that tells this provider apart on a shared issuer. */
-    claimName: z.string().nullable(),
-    claimValue: z.string().nullable(),
-    /** Agents that have exchanged a grant through this provider. */
-    agentCount: z.number().int().nonnegative(),
+    /** Who trusts it, each once however many credentials name it. */
+    trustedBy: z.array(WorkloadIdentityProviderTrusteeSchema),
   });
-export type OauthClientWorkloadIdentityProviderResponse = z.infer<
-  typeof OauthClientWorkloadIdentityProviderResponseSchema
+export type WorkloadIdentityProviderResponse = z.infer<
+  typeof WorkloadIdentityProviderResponseSchema
 >;
 
 const ProviderFieldsSchema = z
   .object({
     name: z.string().trim().min(1).max(256),
-    issuer: IssuerSchema,
+    issuer: WorkloadIdentityProviderIssuerSchema,
     keySource: WorkloadIdentityProviderKeySourceSchema,
     /** Required with `jwks_url`. */
     jwksUrl: z.string().trim().url().max(2048).nullable().optional(),
     /** Required with `inline_jwks`. */
     jwks: WorkloadIdentityProviderJwksSchema.nullable().optional(),
-    /**
-     * For an issuer several customers share: a grant must carry this claim
-     * with exactly this value. Set both or neither.
-     */
-    claimName: ClaimNameSchema.nullable().optional(),
-    claimValue: z.string().min(1).max(1024).nullable().optional(),
-    /** Most agents this provider may introduce. */
-    maxAgents: z.number().int().min(1).max(100_000).optional(),
   })
   .strict();
 
-export const CreateOauthClientWorkloadIdentityProviderBodySchema =
-  ProviderFieldsSchema;
-export type CreateOauthClientWorkloadIdentityProviderBody = z.infer<
-  typeof CreateOauthClientWorkloadIdentityProviderBodySchema
+export const CreateWorkloadIdentityProviderBodySchema = ProviderFieldsSchema;
+export type CreateWorkloadIdentityProviderBody = z.infer<
+  typeof CreateWorkloadIdentityProviderBodySchema
 >;
 
-export const UpdateOauthClientWorkloadIdentityProviderBodySchema =
+export const UpdateWorkloadIdentityProviderBodySchema =
   ProviderFieldsSchema.partial().strict();
-export type UpdateOauthClientWorkloadIdentityProviderBody = z.infer<
-  typeof UpdateOauthClientWorkloadIdentityProviderBodySchema
+export type UpdateWorkloadIdentityProviderBody = z.infer<
+  typeof UpdateWorkloadIdentityProviderBodySchema
 >;
 
 /**
- * What is wrong with a provider's fields taken together, or null. Checked on
- * the whole provider, so an update is judged by what it leaves behind.
+ * What is wrong with a provider's key fields taken together, or null.
+ * Checked on the whole provider, so an update is judged by what it leaves.
  */
 export function workloadIdentityProviderFieldsIssue(fields: {
   keySource: WorkloadIdentityProviderKeySource;
   jwksUrl: string | null;
   jwks: WorkloadIdentityProviderJwks | null;
-  claimName: string | null;
-  claimValue: string | null;
 }): string | null {
   if (fields.keySource === "jwks_url" && !fields.jwksUrl)
     return "jwksUrl is required when the keys are read from a JWK Set URL";
@@ -149,15 +134,14 @@ export function workloadIdentityProviderFieldsIssue(fields: {
     return "jwks is required when the keys are pasted";
   if (fields.keySource !== "inline_jwks" && fields.jwks)
     return "jwks applies only when the keys are pasted";
-  if (Boolean(fields.claimName) !== Boolean(fields.claimValue))
-    return "Set both claimName and claimValue, or neither";
   return null;
 }
 
-export const OauthClientWorkloadIdentityProviderParamsSchema = z.object({
-  id: z.string(),
-  providerId: z.string().uuid(),
+export const WorkloadIdentityProviderParamsSchema = z.object({
+  id: z.string().uuid(),
 });
+
+// === Agents admitted through a federated credential
 
 export const OauthClientWorkloadAgentResponseSchema = createSelectSchema(
   schema.oauthClientWorkloadAgentsTable,
@@ -172,28 +156,7 @@ export type OauthClientWorkloadAgentResponse = z.infer<
   typeof OauthClientWorkloadAgentResponseSchema
 >;
 
-export const OauthClientWorkloadAgentParamsSchema =
-  OauthClientWorkloadIdentityProviderParamsSchema.extend({
-    agentId: z.string().uuid(),
-  });
-
 // === Internal helpers
-
-/**
- * Claims a provider cannot be told apart by: the registered claims are
- * checked for every grant, and `scope` and `nickname` have their own meaning.
- */
-const RESERVED_CLAIMS = new Set([
-  "iss",
-  "aud",
-  "sub",
-  "exp",
-  "nbf",
-  "iat",
-  "jti",
-  "scope",
-  "nickname",
-]);
 
 function isIssuerUrl(value: string): boolean {
   let url: URL;

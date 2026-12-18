@@ -32,8 +32,6 @@ export class OidcIssuerKeysError extends Error {
 
 /** Where an issuer's signing keys are published. */
 export type IssuerKeySource =
-  /** The issuer's OIDC discovery document names its JWKS. */
-  | { kind: "oidc_discovery"; issuer: string }
   /**
    * The issuer's OIDC discovery document, or failing that its RFC 8414
    * authorization server metadata, names its JWKS.
@@ -65,20 +63,11 @@ class OidcIssuerKeys {
   private inFlight = new Map<string, Promise<JSONWebKeySet>>();
 
   /**
-   * The issuer's key set. With `refresh`, a cached copy older than a minute
-   * is fetched again: an unknown `kid` usually means the issuer rotated keys,
-   * and the minute keeps forged `kid`s from making us hammer the issuer.
-   */
-  async getKeySet(
-    issuer: string,
-    options: { refresh?: boolean } = {},
-  ): Promise<JSONWebKeySet> {
-    return this.getKeySetFrom({ kind: "oidc_discovery", issuer }, options);
-  }
-
-  /**
    * The key set a source publishes, cached per source: two trust policies
-   * share keys only when they read them from the same place.
+   * share keys only when they read them from the same place. With `refresh`,
+   * a cached copy older than a minute is fetched again: an unknown `kid`
+   * usually means the issuer rotated keys, and the minute keeps forged `kid`s
+   * from making us hammer the issuer.
    */
   async getKeySetFrom(
     source: IssuerKeySource,
@@ -129,14 +118,9 @@ export const oidcIssuerKeys = new OidcIssuerKeys();
 
 type CachedKeys = { keys: JSONWebKeySet; fetchedAt: number };
 
-/**
- * The cache entry of a source. An OIDC issuer keeps its bare issuer as the
- * key; the other kinds are prefixed so no URL can stand in for an issuer.
- */
+/** The cache entry of a source, prefixed by kind so no URL can stand in for an issuer. */
 function cacheKeyOf(source: IssuerKeySource): string {
   switch (source.kind) {
-    case "oidc_discovery":
-      return source.issuer;
     case "issuer_metadata":
       return `issuer_metadata ${source.issuer}`;
     case "jwks_url":
@@ -148,10 +132,6 @@ async function fetchSourceKeys(
   source: IssuerKeySource,
 ): Promise<JSONWebKeySet> {
   switch (source.kind) {
-    case "oidc_discovery":
-      return fetchJwks(
-        await discoverJwksUri(source.issuer, oidcDiscoveryUrl(source.issuer)),
-      );
     case "issuer_metadata":
       return fetchJwks(await discoverJwksUriFromMetadata(source.issuer));
     case "jwks_url":

@@ -71,7 +71,7 @@ Already signed in to Okta or Entra ID? Send that token. Nobody needs an Archestr
 
 The call acts as the person in the token. So it can use their own server accounts, and Archestra can [exchange their identity](/docs/mcp/authentication/idp-token-exchange) for a token each MCP server accepts.
 
-1. Add your OIDC provider under **Settings → Identity Providers**. See [Identity Providers](/docs/admin/identity#adding-a-provider).
+1. Add your OIDC provider under **Settings → Identity Providers → Single Sign-On**. See [Identity Providers](/docs/admin/identity#adding-a-provider).
 2. On the gateway, go to **Advanced** and pick that provider.
 3. In your client, send the token the provider issued:
 

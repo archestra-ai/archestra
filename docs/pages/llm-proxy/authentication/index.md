@@ -138,7 +138,7 @@ Already signed in to Okta or Entra ID? Send that token. Each call uses that pers
 
 :::enterprise identity providers:::
 
-1. Add your OIDC provider under **Settings → Identity Providers**.
+1. Add your OIDC provider under **Settings → Identity Providers → Single Sign-On**.
 2. On **LLM Proxy**, under **Identity provider**, pick it. You need [`llmProxy:update`](/docs/reference/permissions#llmProxy:update).
 3. Send the JWT as `Authorization: Bearer` on a provider route. The Unified Model API does not take it.
 

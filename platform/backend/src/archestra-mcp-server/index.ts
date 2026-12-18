@@ -212,9 +212,9 @@ import {
   tools as virtualKeyTools,
 } from "./virtual-keys";
 import {
-  toolEntries as workloadIdentityProviderToolEntries,
-  tools as workloadIdentityProviderTools,
-} from "./workload-identity-providers";
+  toolEntries as workloadIdentityToolEntries,
+  tools as workloadIdentityTools,
+} from "./workload-identity";
 
 export { archestraMcpBranding } from "./branding";
 export {
@@ -279,7 +279,7 @@ function getToolEntries(): Partial<
       ...organizationSettingsToolEntries,
       ...identityProviderToolEntries,
       ...oauthClientToolEntries,
-      ...workloadIdentityProviderToolEntries,
+      ...workloadIdentityToolEntries,
       ...memberToolEntries,
       ...roleToolEntries,
       ...serviceAccountToolEntries,
@@ -334,7 +334,7 @@ function getAllTools(): (typeof identityTools)[number][] {
       ...organizationSettingsTools,
       ...identityProviderTools,
       ...oauthClientTools,
-      ...workloadIdentityProviderTools,
+      ...workloadIdentityTools,
       ...memberTools,
       ...roleTools,
       ...serviceAccountTools,

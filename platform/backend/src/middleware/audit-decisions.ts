@@ -31,7 +31,6 @@ import MemberModel from "@/models/member";
 import ModelModel from "@/models/model";
 import ModelPoolModel from "@/models/model-pool";
 import OauthClientFederatedCredentialModel from "@/models/oauth-client-federated-credential";
-import OauthClientWorkloadIdentityProviderModel from "@/models/oauth-client-workload-identity-provider";
 import OpenAppaBatteryInstallModel from "@/models/openappa-battery-install";
 import OpenAppaBatteryPackageModel from "@/models/openappa-battery-package";
 import OpenAppaCredentialBindingModel from "@/models/openappa-credential-binding";
@@ -52,6 +51,7 @@ import TeamModel from "@/models/team";
 import UserLimitUsageResetModel from "@/models/user-limit-usage-reset";
 import UserTokenModel from "@/models/user-token";
 import VirtualApiKeyModel from "@/models/virtual-api-key";
+import WorkloadIdentityProviderModel from "@/models/workload-identity-provider";
 
 /**
  * The structural contract every audited table's model must satisfy.
@@ -1180,14 +1180,14 @@ export const AUDIT_DECISIONS = {
     audited: true,
     model: OauthClientFederatedCredentialModel,
   },
-  oauthClientWorkloadIdentityProvidersTable: {
+  workloadIdentityProvidersTable: {
     audited: true,
-    model: OauthClientWorkloadIdentityProviderModel,
+    model: WorkloadIdentityProviderModel,
   },
   oauthClientWorkloadAgentsTable: {
     audited: false,
     reason:
-      "written by the token endpoint as agents exchange grants; each exchange and each removal is audited on the provider",
+      "written by the token endpoint as agents exchange grants; each exchange and each removal is audited on the federated credential",
   },
   serviceAccountTokensTable: {
     audited: false,

@@ -1327,10 +1327,6 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.CreateOauthClientFederatedCredential]: {},
   [RouteId.UpdateOauthClientFederatedCredential]: {},
   [RouteId.DeleteOauthClientFederatedCredential]: {},
-  [RouteId.GetOauthClientWorkloadIdentityProviders]: {},
-  [RouteId.CreateOauthClientWorkloadIdentityProvider]: {},
-  [RouteId.UpdateOauthClientWorkloadIdentityProvider]: {},
-  [RouteId.DeleteOauthClientWorkloadIdentityProvider]: {},
   [RouteId.GetOauthClientWorkloadAgents]: {},
   [RouteId.DeleteOauthClientWorkloadAgent]: {},
   [RouteId.GetOauthClientLabelKeys]: { oauthClient: ["read"] },
@@ -1581,6 +1577,23 @@ export const requiredEndpointPermissionsMap: Partial<
     identityProvider: ["update"],
   },
   [RouteId.DeleteIdentityProvider]: {
+    identityProvider: ["delete"],
+  },
+  // Workload identity providers sit beside single sign-on on the Identity
+  // Providers page, under the same permissions.
+  [RouteId.GetWorkloadIdentityProviders]: {
+    identityProvider: ["read"],
+  },
+  [RouteId.GetWorkloadIdentityProvider]: {
+    identityProvider: ["read"],
+  },
+  [RouteId.CreateWorkloadIdentityProvider]: {
+    identityProvider: ["create"],
+  },
+  [RouteId.UpdateWorkloadIdentityProvider]: {
+    identityProvider: ["update"],
+  },
+  [RouteId.DeleteWorkloadIdentityProvider]: {
     identityProvider: ["delete"],
   },
   [RouteId.GetIdentityProviderIdpLogoutUrl]: {},
@@ -2471,6 +2484,9 @@ export const requiredPagePermissionsMap: Record<string, Permissions> = {
   // Type-wide grants are an access decision, not a role definition, so the
   // page answers to the same permission that opens the roles screen.
   "/settings/identity-providers": { identityProvider: ["read"] },
+  "/settings/identity-providers/workload-identity": {
+    identityProvider: ["read"],
+  },
   "/settings/secrets": { organizationSettings: ["read"] },
   "/settings/credentials": { credential: ["read"] },
   "/settings/blob-providers": { organizationSettings: ["read"] },

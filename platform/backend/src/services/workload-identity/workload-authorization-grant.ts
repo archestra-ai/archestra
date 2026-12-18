@@ -9,7 +9,6 @@ import {
   createLocalJWKSet,
   decodeJwt,
   decodeProtectedHeader,
-  type JSONWebKeySet,
   type JWTPayload,
   errors as joseErrors,
   jwtVerify,
@@ -20,7 +19,7 @@ import { enterpriseTier } from "@/enterprise-tier";
 import logger from "@/logging";
 import { AgentModel } from "@/models";
 import ManagedOauthClientModel from "@/models/managed-oauth-client";
-import OauthClientWorkloadIdentityProviderModel from "@/models/oauth-client-workload-identity-provider";
+import OauthClientFederatedCredentialModel from "@/models/oauth-client-federated-credential";
 import { MCP_GATEWAY_PREFIX } from "@/routes/route-paths";
 import { buildOAuthIssuer } from "@/services/identity-providers/enterprise-managed/authorization";
 import { issueManagedOauthClientAccessToken } from "@/services/oauth-client-credentials";
@@ -28,13 +27,11 @@ import type { AuditOutcome } from "@/types/audit-log";
 import {
   ALLOWED_ALGORITHMS,
   type FederationRequestContext,
+  providerKeySet,
   recordFederationAudit,
+  unmetClaimCondition,
 } from "./federated-token";
-import {
-  type IssuerKeySource,
-  OidcIssuerKeysError,
-  oidcIssuerKeys,
-} from "./oidc-issuer-keys";
+import { OidcIssuerKeysError } from "./oidc-issuer-keys";
 
 /** Clock skew allowed on `exp` and `iat`. */
 const CLOCK_SKEW_SECONDS = 30;
@@ -49,8 +46,11 @@ const MAX_NICKNAME_LENGTH = 64;
 const MAX_SUBJECT_LENGTH = 1024;
 const MAX_JTI_LENGTH = 512;
 
-type ProviderRow = Awaited<
-  ReturnType<typeof OauthClientWorkloadIdentityProviderModel.findForIssuer>
+/** A credential that admits any agent, with its provider. */
+type Trust = Awaited<
+  ReturnType<
+    typeof OauthClientFederatedCredentialModel.findAnyAgentCredentialsForIssuer
+  >
 >[number];
 
 type GrantResult = {
@@ -80,13 +80,14 @@ export function isWorkloadAuthorizationGrant(assertion: unknown): boolean {
  * Exchange a Workload Authorization Grant for an access token to one MCP
  * gateway (draft-carleton-workload-authz-grant).
  *
- * The request carries no client: the grant is matched against the Workload
- * Identity Providers trusted by the organization that owns the gateway named
- * in `resource`, and must match exactly one. Its signature is then verified
- * with that provider's keys only. The token it gets is the provider's OAuth
- * client's, limited to the `mcp` scope and to that one gateway, so an agent
- * never gets more than the administrator gave the client. No refresh token is
- * issued. Every outcome for a matched provider is audited; the grant never is.
+ * The request carries no client: the grant is matched against the federated
+ * credentials that admit any agent of its issuer's workload identity
+ * provider, in the organization that owns the gateway named in `resource`,
+ * and must match exactly one. Its signature is then verified with that
+ * provider's keys only. The token it gets is the credential's OAuth client's,
+ * limited to the `mcp` scope and to that one gateway, so an agent never gets
+ * more than the administrator gave the client. No refresh token is issued.
+ * Every outcome for a matched credential is audited; the grant never is.
  */
 export async function exchangeWorkloadAuthorizationGrant(params: {
   assertion: string;
@@ -116,34 +117,35 @@ export async function exchangeWorkloadAuthorizationGrant(params: {
       "resource is not the URL of an MCP gateway of this deployment. Use the resource value from the gateway's protected resource metadata.",
     );
 
-  const providers = (
-    await OauthClientWorkloadIdentityProviderModel.findForIssuer({
+  const matches = (
+    await OauthClientFederatedCredentialModel.findAnyAgentCredentialsForIssuer({
       organizationId: gateway.organizationId,
       issuer: unverified.issuer,
     })
   ).filter(
-    (provider) =>
-      !provider.claimName ||
-      unverified.payload[provider.claimName] === provider.claimValue,
+    ({ credential }) =>
+      unmetClaimCondition(credential.claimConditions, unverified.payload) ===
+      null,
   );
-  // Zero: nobody trusts this issuer for the gateway. More than one cannot be
-  // saved, and is refused rather than resolved by picking one.
-  if (providers.length !== 1) {
+  // Zero: nobody trusts this issuer's agents for the gateway. More than one
+  // cannot be saved, and is refused rather than resolved by picking one.
+  if (matches.length !== 1) {
     logger.info(
       {
         issuer: unverified.issuer,
         gatewayId: gateway.id,
-        matches: providers.length,
+        matches: matches.length,
       },
-      "[workload-identity] Refused a workload authorization grant no provider matches",
+      "[workload-identity] Refused a workload authorization grant no credential matches",
     );
     return refuse("invalid_grant", UNTRUSTED_MESSAGE);
   }
-  const provider = providers[0];
+  const trust = matches[0];
+  const { credential, provider } = trust;
 
   const client = await ManagedOauthClientModel.findById({
-    id: provider.oauthClientId,
-    organizationId: provider.organizationId,
+    id: credential.oauthClientId,
+    organizationId: credential.organizationId,
   });
   if (!client || client.grantType !== "client_credentials")
     return refuse("invalid_grant", UNTRUSTED_MESSAGE);
@@ -164,6 +166,8 @@ export async function exchangeWorkloadAuthorizationGrant(params: {
       outcome: entry.outcome,
       details: {
         grant: "workload_authorization_grant",
+        federatedCredentialId: credential.id,
+        federatedCredentialName: credential.name,
         workloadIdentityProviderId: provider.id,
         workloadIdentityProviderName: provider.name,
         issuer: unverified.issuer,
@@ -172,7 +176,7 @@ export async function exchangeWorkloadAuthorizationGrant(params: {
       },
     });
 
-  const verified = await verifyGrant({ assertion: params.assertion, provider });
+  const verified = await verifyGrant({ assertion: params.assertion, trust });
   if (!verified.ok) {
     await audit({ outcome: "failure", details: { reason: verified.reason } });
     return refuse("invalid_grant", verified.message);
@@ -251,7 +255,8 @@ export async function exchangeWorkloadAuthorizationGrant(params: {
     );
   }
 
-  const recorded = await OauthClientWorkloadIdentityProviderModel.recordAgent({
+  const recorded = await OauthClientFederatedCredentialModel.recordAgent({
+    credential,
     provider,
     subject: claims.sub,
     nickname:
@@ -262,7 +267,7 @@ export async function exchangeWorkloadAuthorizationGrant(params: {
   if (recorded === "trust_changed") {
     await audit({
       outcome: "denied",
-      details: { reason: "provider_changed", ...evidence },
+      details: { reason: "trust_changed", ...evidence },
     });
     return refuse("invalid_grant", UNTRUSTED_MESSAGE);
   }
@@ -273,7 +278,7 @@ export async function exchangeWorkloadAuthorizationGrant(params: {
     });
     return refuse(
       "invalid_grant",
-      "This workload identity provider has introduced as many agents as it is allowed. The administrator of this authorization server must raise the limit or remove agents.",
+      "This federated credential has admitted as many agents as it is allowed. The administrator of this authorization server must raise its agent limit or remove agents.",
     );
   }
   const workloadAgentId = recorded;
@@ -298,7 +303,7 @@ export async function exchangeWorkloadAuthorizationGrant(params: {
     return issued;
   }
 
-  await OauthClientWorkloadIdentityProviderModel.markUsed(provider.id);
+  await OauthClientFederatedCredentialModel.markUsed(credential.id);
   await audit({
     outcome: "success",
     details: { workloadAgentId, ...evidence },
@@ -307,6 +312,7 @@ export async function exchangeWorkloadAuthorizationGrant(params: {
     {
       organizationId: client.organizationId,
       oauthClientId: client.id,
+      federatedCredentialId: credential.id,
       workloadIdentityProviderId: provider.id,
       workloadAgentId,
       gatewayId: gateway.id,
@@ -415,17 +421,17 @@ function readUnverifiedGrant(
 
 async function verifyGrant(params: {
   assertion: string;
-  provider: ProviderRow;
+  trust: Trust;
 }): Promise<
   | { ok: true; claims: VerifiedGrantClaims }
   | { ok: false; reason: string; message: string }
 > {
-  const { provider } = params;
+  const { provider } = params.trust;
   const issuer = buildOAuthIssuer();
   const attempt = async (refresh: boolean) =>
     jwtVerify(
       params.assertion,
-      createLocalJWKSet(await providerKeys(provider, refresh)),
+      createLocalJWKSet(await providerKeySet(provider, refresh)),
       {
         algorithms: ALLOWED_ALGORITHMS,
         typ: WORKLOAD_AUTHORIZATION_GRANT.JwtType,
@@ -504,31 +510,10 @@ async function verifyGrant(params: {
   return { ok: true, claims: { ...payload, exp, iat, sub, jti } };
 }
 
-/** The provider's keys, from the one place the provider names. */
-async function providerKeys(
-  provider: ProviderRow,
-  refresh: boolean,
-): Promise<JSONWebKeySet> {
-  if (provider.keySource === "inline_jwks") {
-    if (!provider.jwks)
-      throw new Error("A provider with pasted keys has no keys stored");
-    return provider.jwks as JSONWebKeySet;
-  }
-  let source: IssuerKeySource;
-  if (provider.keySource === "jwks_url") {
-    if (!provider.jwksUrl)
-      throw new Error("A provider with a JWK Set URL has no URL stored");
-    source = { kind: "jwks_url", url: provider.jwksUrl };
-  } else {
-    source = { kind: "issuer_metadata", issuer: provider.issuer };
-  }
-  return oidcIssuerKeys.getKeySetFrom(source, { refresh });
-}
-
 /**
  * Record the grant's `jti` for as long as the grant can still pass
- * verification; false when it is already there. Scoped to the provider: a
- * `jti` means something only within its issuer. The entry outlives `exp` by
+ * verification; false when it is already there. Scoped to the issuer: a
+ * `jti` means something only within it. The entry outlives `exp` by
  * the clock skew on both sides, with no shorter cap, so a grant cannot be
  * replayed in the window after the entry would otherwise have gone.
  */

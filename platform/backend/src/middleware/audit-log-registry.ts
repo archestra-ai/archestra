@@ -39,7 +39,6 @@ import ModelModel from "@/models/model";
 import ModelCostBackfillModel from "@/models/model-cost-backfill";
 import ModelPoolModel from "@/models/model-pool";
 import OauthClientFederatedCredentialModel from "@/models/oauth-client-federated-credential";
-import OauthClientWorkloadIdentityProviderModel from "@/models/oauth-client-workload-identity-provider";
 import OpenAppaBatteryInstallModel from "@/models/openappa-battery-install";
 import OpenAppaBatteryPackageModel from "@/models/openappa-battery-package";
 import OpenAppaCredentialBindingModel from "@/models/openappa-credential-binding";
@@ -61,6 +60,7 @@ import TeamModel from "@/models/team";
 import UserLimitUsageResetModel from "@/models/user-limit-usage-reset";
 import UserTokenModel from "@/models/user-token";
 import VirtualApiKeyModel from "@/models/virtual-api-key";
+import WorkloadIdentityProviderModel from "@/models/workload-identity-provider";
 import { findConnectedDeviceForAudit } from "@/services/connected-device";
 import { type AuditEventName, AuditEventNameSchema } from "@/types/audit-log";
 import type { AuditableRouteConfig } from "@/types/audit-route-config";
@@ -1271,27 +1271,25 @@ export const AUDITABLE_ROUTES: Record<string, AuditableRouteConfig> = {
     fetchById: (id, orgId) =>
       OauthClientFederatedCredentialModel.findByIdForAudit(id, orgId),
   },
-  "/api/oauth-clients/:id/workload-identity-providers": {
-    resourceType: "oauthClientWorkloadIdentityProvider",
-    resourceIdParam: "providerId",
-    fetchById: (id, orgId) =>
-      OauthClientWorkloadIdentityProviderModel.findByIdForAudit(id, orgId),
-  },
-  "/api/oauth-clients/:id/workload-identity-providers/:providerId": {
-    resourceType: "oauthClientWorkloadIdentityProvider",
-    resourceIdParam: "providerId",
-    fetchById: (id, orgId) =>
-      OauthClientWorkloadIdentityProviderModel.findByIdForAudit(id, orgId),
-  },
-  // The provider is the audited resource; the agent is in the path.
-  "/api/oauth-clients/:id/workload-identity-providers/:providerId/agents/:agentId":
+  // The credential is the audited resource; the agent is in the path.
+  "/api/oauth-clients/:id/federated-credentials/:credentialId/agents/:agentId":
     {
-      resourceType: "oauthClientWorkloadIdentityProvider",
-      resourceIdParam: "providerId",
-      action: "oauthClientWorkloadIdentityProvider.agent_removed",
+      resourceType: "oauthClientFederatedCredential",
+      resourceIdParam: "credentialId",
+      action: "oauthClientFederatedCredential.agent_removed",
       fetchById: (id, orgId) =>
-        OauthClientWorkloadIdentityProviderModel.findByIdForAudit(id, orgId),
+        OauthClientFederatedCredentialModel.findByIdForAudit(id, orgId),
     },
+  "/api/workload-identity-providers": {
+    resourceType: "workloadIdentityProvider",
+    fetchById: (id, orgId) =>
+      WorkloadIdentityProviderModel.findByIdForAudit(id, orgId),
+  },
+  "/api/workload-identity-providers/:id": {
+    resourceType: "workloadIdentityProvider",
+    fetchById: (id, orgId) =>
+      WorkloadIdentityProviderModel.findByIdForAudit(id, orgId),
+  },
   // SPDX-SnippetEnd
   "/api/oauth-clients/:id/rotate-secret": {
     resourceType: "oauthClient",

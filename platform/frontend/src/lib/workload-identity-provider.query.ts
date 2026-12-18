@@ -6,56 +6,55 @@ import { toast } from "sonner";
 import { handleApiError, throwOnApiError, toApiError } from "./utils/api";
 
 export type WorkloadIdentityProvider =
-  archestraApiTypes.GetOauthClientWorkloadIdentityProvidersResponses["200"][number];
+  archestraApiTypes.GetWorkloadIdentityProvidersResponses["200"][number];
 export type WorkloadIdentityProviderBody =
-  archestraApiTypes.CreateOauthClientWorkloadIdentityProviderData["body"];
-export type WorkloadAgent =
-  archestraApiTypes.GetOauthClientWorkloadAgentsResponses["200"][number];
+  archestraApiTypes.CreateWorkloadIdentityProviderData["body"];
 
 const {
-  createOauthClientWorkloadIdentityProvider,
-  deleteOauthClientWorkloadAgent,
-  deleteOauthClientWorkloadIdentityProvider,
-  getOauthClientWorkloadAgents,
-  getOauthClientWorkloadIdentityProviders,
-  updateOauthClientWorkloadIdentityProvider,
+  createWorkloadIdentityProvider,
+  deleteWorkloadIdentityProvider,
+  getWorkloadIdentityProviders,
+  updateWorkloadIdentityProvider,
 } = archestraApiSdk;
 
-/** The agent platforms whose grants sign agents in as an OAuth client. */
-export function useWorkloadIdentityProviders(oauthClientId: string) {
+export const WORKLOAD_IDENTITY_PROVIDERS_KEY = ["workload-identity-providers"];
+
+/**
+ * The organization's workload identity providers: the token issuers its
+ * service accounts' and OAuth clients' federated credentials trust.
+ * `enabled: false` skips the read for a caller who may not list them.
+ */
+export function useWorkloadIdentityProviders({
+  enabled = true,
+}: {
+  enabled?: boolean;
+} = {}) {
   return useQuery({
-    queryKey: providersKey(oauthClientId),
+    queryKey: WORKLOAD_IDENTITY_PROVIDERS_KEY,
+    enabled,
     queryFn: async (): Promise<WorkloadIdentityProvider[]> => {
-      const { data, error } = await getOauthClientWorkloadIdentityProviders({
-        path: { id: oauthClientId },
-      });
-      // The tab renders its own QueryLoadError panel; don't also toast.
+      const { data, error } = await getWorkloadIdentityProviders();
+      // The page renders its own QueryLoadError panel; don't also toast.
       throwOnApiError(error, { toastOnError: false });
       return data ?? [];
     },
   });
 }
 
-export function useSaveWorkloadIdentityProvider(oauthClientId: string) {
+export function useSaveWorkloadIdentityProvider() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async ({
-      providerId,
+      id,
       body,
     }: {
       /** Absent to add one. */
-      providerId?: string;
+      id?: string;
       body: WorkloadIdentityProviderBody;
     }) => {
-      const { data, error } = providerId
-        ? await updateOauthClientWorkloadIdentityProvider({
-            path: { id: oauthClientId, providerId },
-            body,
-          })
-        : await createOauthClientWorkloadIdentityProvider({
-            path: { id: oauthClientId },
-            body,
-          });
+      const { data, error } = id
+        ? await updateWorkloadIdentityProvider({ path: { id }, body })
+        : await createWorkloadIdentityProvider({ body });
       if (error) {
         handleApiError(error);
         throw toApiError(error);
@@ -65,21 +64,23 @@ export function useSaveWorkloadIdentityProvider(oauthClientId: string) {
     onSuccess: (data, variables) => {
       if (!data) return;
       toast.success(
-        variables.providerId
+        variables.id
           ? "Workload identity provider updated"
           : "Workload identity provider added",
       );
-      queryClient.invalidateQueries({ queryKey: providersKey(oauthClientId) });
+      queryClient.invalidateQueries({
+        queryKey: WORKLOAD_IDENTITY_PROVIDERS_KEY,
+      });
     },
   });
 }
 
-export function useDeleteWorkloadIdentityProvider(oauthClientId: string) {
+export function useDeleteWorkloadIdentityProvider() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (providerId: string) => {
-      const { data, error } = await deleteOauthClientWorkloadIdentityProvider({
-        path: { id: oauthClientId, providerId },
+    mutationFn: async (id: string) => {
+      const { data, error } = await deleteWorkloadIdentityProvider({
+        path: { id },
       });
       if (error) {
         handleApiError(error);
@@ -90,58 +91,9 @@ export function useDeleteWorkloadIdentityProvider(oauthClientId: string) {
     onSuccess: (data) => {
       if (!data) return;
       toast.success("Workload identity provider deleted");
-      queryClient.invalidateQueries({ queryKey: providersKey(oauthClientId) });
-    },
-  });
-}
-
-/** The agents a provider has introduced; read while its dialog is open. */
-export function useWorkloadAgents(params: {
-  oauthClientId: string;
-  providerId: string | undefined;
-}) {
-  const { oauthClientId, providerId } = params;
-  return useQuery({
-    queryKey: [...providersKey(oauthClientId), providerId, "agents"],
-    enabled: !!providerId,
-    queryFn: async (): Promise<WorkloadAgent[]> => {
-      const { data, error } = await getOauthClientWorkloadAgents({
-        path: { id: oauthClientId, providerId: providerId ?? "" },
+      queryClient.invalidateQueries({
+        queryKey: WORKLOAD_IDENTITY_PROVIDERS_KEY,
       });
-      throwOnApiError(error, { toastOnError: false });
-      return data ?? [];
     },
   });
-}
-
-export function useDeleteWorkloadAgent(params: {
-  oauthClientId: string;
-  providerId: string | undefined;
-}) {
-  const { oauthClientId, providerId } = params;
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async (agentId: string) => {
-      const { data, error } = await deleteOauthClientWorkloadAgent({
-        path: { id: oauthClientId, providerId: providerId ?? "", agentId },
-      });
-      if (error) {
-        handleApiError(error);
-        throw toApiError(error);
-      }
-      return data;
-    },
-    onSuccess: (data) => {
-      if (!data) return;
-      toast.success("Agent removed");
-      // The provider's row counts its agents.
-      queryClient.invalidateQueries({ queryKey: providersKey(oauthClientId) });
-    },
-  });
-}
-
-// === Internal helpers
-
-function providersKey(oauthClientId: string) {
-  return ["oauth-clients", "workload-identity-providers", oauthClientId];
 }

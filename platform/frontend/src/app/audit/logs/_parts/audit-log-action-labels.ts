@@ -112,6 +112,9 @@ export const ACTION_LABEL: Record<AuditEventName, string> & {
   "identityProvider.created": "Identity provider created",
   "identityProvider.updated": "Identity provider updated",
   "identityProvider.deleted": "Identity provider deleted",
+  "workloadIdentityProvider.created": "Workload identity provider created",
+  "workloadIdentityProvider.updated": "Workload identity provider updated",
+  "workloadIdentityProvider.deleted": "Workload identity provider deleted",
   // MCP registry entry
   "internalMcpCatalog.created": "MCP registry entry created",
   "internalMcpCatalog.updated": "MCP registry entry updated",
@@ -158,13 +161,7 @@ export const ACTION_LABEL: Record<AuditEventName, string> & {
   "oauthClientFederatedCredential.created": "Federated credential created",
   "oauthClientFederatedCredential.updated": "Federated credential updated",
   "oauthClientFederatedCredential.deleted": "Federated credential deleted",
-  "oauthClientWorkloadIdentityProvider.created":
-    "Workload identity provider trusted",
-  "oauthClientWorkloadIdentityProvider.updated":
-    "Workload identity provider updated",
-  "oauthClientWorkloadIdentityProvider.deleted":
-    "Workload identity provider removed",
-  "oauthClientWorkloadIdentityProvider.agent_removed": "Workload agent removed",
+  "oauthClientFederatedCredential.agent_removed": "Workload agent removed",
   "oauthClient.bulk_deleted": "OAuth clients bulk deleted",
   // LLM OAuth client
   // Provider API key
@@ -387,6 +384,7 @@ const RESOURCE_LABEL_OVERRIDES: Record<string, string> = {
   desktopDeviceSignIn: "Device sign-in",
   guardrailsPolicy: "Guardrails policy",
   identityProvider: "Identity provider",
+  workloadIdentityProvider: "Workload identity provider",
   internalMcpCatalog: "MCP registry entry",
   knowledgeBase: "Knowledge base",
   knowledgeDirectory: "Knowledge directory",
@@ -398,7 +396,6 @@ const RESOURCE_LABEL_OVERRIDES: Record<string, string> = {
   member: "User",
   oauthClient: "OAuth client",
   oauthClientFederatedCredential: "Federated credential",
-  oauthClientWorkloadIdentityProvider: "Workload identity provider",
   // Who can use an object: the list Permissions button and the item's Access section.
   resourcePermissions: "Access",
   openappaBatteryInstall: "Guardrails battery",

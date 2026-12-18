@@ -17,7 +17,8 @@ import AgentModel from "@/models/agent";
 import AuditLogModel from "@/models/audit-log";
 import ManagedOauthClientModel from "@/models/managed-oauth-client";
 import OAuthAccessTokenModel from "@/models/oauth-access-token";
-import OauthClientWorkloadIdentityProviderModel from "@/models/oauth-client-workload-identity-provider";
+import OauthClientFederatedCredentialModel from "@/models/oauth-client-federated-credential";
+import WorkloadIdentityProviderModel from "@/models/workload-identity-provider";
 import authRoutes from "@/routes/auth";
 import { validateMCPGatewayToken } from "@/routes/mcp-gateway/utils";
 import { oidcIssuerKeys } from "@/services/workload-identity/oidc-issuer-keys";
@@ -32,7 +33,8 @@ import {
 import { setupTestCacheManager } from "@/test/cache-manager";
 import { spyOnLogger } from "@/test/logging";
 import { useMswServer } from "@/test/msw";
-import type { WorkloadIdentityProviderKeySource } from "@/types/oauth-client-workload-identity-provider";
+import type { FederatedCredentialClaimConditions } from "@/types/service-account-federated-credential";
+import type { WorkloadIdentityProviderKeySource } from "@/types/workload-identity-provider";
 
 // DNS is the process boundary the SSRF guard resolves through.
 vi.mock("node:dns/promises", () => ({ lookup: vi.fn() }));
@@ -86,6 +88,7 @@ describe("POST /api/auth/oauth2/token with a Workload Authorization Grant", () =
   let clientId: string;
   let oauthClientId: string;
   let providerId: string;
+  let credentialId: string;
 
   beforeEach(async ({ makeOrganization, makeUser, makeAgent }) => {
     config.authRateLimitDisabled = true;
@@ -113,7 +116,7 @@ describe("POST /api/auth/oauth2/token with a Workload Authorization Grant", () =
     });
     clientId = created.oauthClient.clientId;
     oauthClientId = created.oauthClient.id;
-    providerId = await trust({ oauthClientId });
+    ({ providerId, credentialId } = await trust({ oauthClientId }));
   });
 
   afterEach(async () => {
@@ -143,7 +146,7 @@ describe("POST /api/auth/oauth2/token with a Workload Authorization Grant", () =
       boundGatewayId: gatewayId,
     });
     const agents =
-      await OauthClientWorkloadIdentityProviderModel.listAgents(providerId);
+      await OauthClientFederatedCredentialModel.listAgents(credentialId);
     expect(agents).toMatchObject([
       { id: stored?.workloadAgentId, subject: AGENT, nickname: "n".repeat(64) },
     ]);
@@ -163,6 +166,7 @@ describe("POST /api/auth/oauth2/token with a Workload Authorization Grant", () =
       resourceId: oauthClientId,
       after: {
         grant: "workload_authorization_grant",
+        federatedCredentialId: credentialId,
         workloadIdentityProviderId: providerId,
         subject: AGENT,
         gatewayId,
@@ -191,11 +195,7 @@ describe("POST /api/auth/oauth2/token with a Workload Authorization Grant", () =
   ])(
     "verifies with keys read from $name",
     async ({ issuer, keySource, jwksUrl }) => {
-      await OauthClientWorkloadIdentityProviderModel.delete({
-        id: providerId,
-        oauthClientId,
-        organizationId,
-      });
+      await forgetCredential();
       await trust({ oauthClientId, issuer, keySource, jwksUrl, jwks: null });
 
       const result = await exchange(await grant({}, { issuer }));
@@ -213,7 +213,7 @@ describe("POST /api/auth/oauth2/token with a Workload Authorization Grant", () =
     expect(await auditRows()).toEqual([]);
   });
 
-  test("refuses an issuer no provider of the gateway's organization names, even one another organization trusts", async ({
+  test("refuses an issuer no credential of the gateway's organization trusts, even one another organization trusts", async ({
     makeOrganization,
     makeUser,
   }) => {
@@ -242,12 +242,8 @@ describe("POST /api/auth/oauth2/token with a Workload Authorization Grant", () =
     });
   });
 
-  test("tells providers on a shared issuer apart by their claim, and refuses a grant without it", async () => {
-    await OauthClientWorkloadIdentityProviderModel.delete({
-      id: providerId,
-      oauthClientId,
-      organizationId,
-    });
+  test("tells credentials on a shared issuer apart by their claim conditions, and refuses a grant matching none", async () => {
+    await forgetCredential();
     const second = await ManagedOauthClientModel.create({
       organizationId,
       name: "tenant b agents",
@@ -255,11 +251,10 @@ describe("POST /api/auth/oauth2/token with a Workload Authorization Grant", () =
       allowedGatewayIds: [gatewayId],
       authorId,
     });
-    await trust({ oauthClientId, claimName: "tenant", claimValue: "a" });
+    await trust({ oauthClientId, claimConditions: { tenant: "a" } });
     await trust({
       oauthClientId: second.oauthClient.id,
-      claimName: "tenant",
-      claimValue: "b",
+      claimConditions: { tenant: "b" },
     });
 
     const forB = await exchange(await grant({ tenant: "b" }));
@@ -274,6 +269,22 @@ describe("POST /api/auth/oauth2/token with a Workload Authorization Grant", () =
       error: "invalid_grant",
       error_description: UNTRUSTED,
     });
+  });
+
+  test("refuses to save a credential that admits agents another one could also match", async () => {
+    // The default credential admits every agent of the provider.
+    await expect(
+      trust({ oauthClientId, claimConditions: { tenant: "a" } }),
+    ).rejects.toThrow("a grant could match both");
+
+    await forgetCredential();
+    await trust({ oauthClientId, claimConditions: { tenant: "a" } });
+    await expect(
+      trust({ oauthClientId, claimConditions: { region: "eu" } }),
+    ).rejects.toThrow("a grant could match both");
+    await expect(
+      trust({ oauthClientId, claimConditions: { tenant: "b", region: "eu" } }),
+    ).resolves.toBeDefined();
   });
 
   test("spends a grant for every organization that trusts its issuer", async ({
@@ -479,12 +490,8 @@ describe("POST /api/auth/oauth2/token with a Workload Authorization Grant", () =
     });
   });
 
-  test("refuses every grant of a provider whose client lacks the mcp scope", async () => {
-    await OauthClientWorkloadIdentityProviderModel.delete({
-      id: providerId,
-      oauthClientId,
-      organizationId,
-    });
+  test("refuses every grant of a credential whose client lacks the mcp scope", async () => {
+    await forgetCredential();
     const proxyOnly = await ManagedOauthClientModel.create({
       organizationId,
       name: "proxy only",
@@ -514,13 +521,11 @@ describe("POST /api/auth/oauth2/token with a Workload Authorization Grant", () =
     ).toBe(gatewayId);
   });
 
-  test("stops introducing agents at the provider's limit, and still serves the ones it knows", async () => {
+  test("stops admitting agents at the credential's limit, and still serves the ones it knows", async () => {
     await db
-      .update(schema.oauthClientWorkloadIdentityProvidersTable)
+      .update(schema.oauthClientFederatedCredentialsTable)
       .set({ maxAgents: 1 })
-      .where(
-        eq(schema.oauthClientWorkloadIdentityProvidersTable.id, providerId),
-      );
+      .where(eq(schema.oauthClientFederatedCredentialsTable.id, credentialId));
 
     const first = await exchange(await grant());
     const second = await exchange(await grant({ sub: "agent/another" }));
@@ -533,7 +538,7 @@ describe("POST /api/auth/oauth2/token with a Workload Authorization Grant", () =
     expect(firstAgain.statusCode, firstAgain.body).toBe(200);
   });
 
-  test("refuses every agent once the provider's client is disabled", async () => {
+  test("refuses every agent once the credential's client is disabled", async () => {
     await db
       .update(schema.oauthClientsTable)
       .set({ disabled: true })
@@ -573,50 +578,75 @@ describe("POST /api/auth/oauth2/token with a Workload Authorization Grant", () =
       accessToken = result.json().access_token;
     });
 
-    test("deleting the provider revokes the tokens it issued", async () => {
-      await OauthClientWorkloadIdentityProviderModel.delete({
-        id: providerId,
-        oauthClientId,
-        organizationId,
-      });
+    test("deleting the credential revokes the tokens it issued", async () => {
+      await forgetCredential();
 
       expect(await validateMCPGatewayToken(gatewayId, accessToken)).toBeNull();
     });
 
     test("forgetting the agent revokes its tokens", async () => {
       const [agent] =
-        await OauthClientWorkloadIdentityProviderModel.listAgents(providerId);
+        await OauthClientFederatedCredentialModel.listAgents(credentialId);
 
-      await OauthClientWorkloadIdentityProviderModel.deleteAgent({
+      await OauthClientFederatedCredentialModel.deleteAgent({
         id: agent.id,
-        providerId,
+        credentialId,
       });
 
       expect(await validateMCPGatewayToken(gatewayId, accessToken)).toBeNull();
     });
 
-    test("new keys, like a new issuer, revoke the tokens and forget the agents; a new limit does neither", async () => {
-      const existing = await provider();
-      const limited = await OauthClientWorkloadIdentityProviderModel.update({
-        existing,
-        fields: { ...fieldsOf(existing), maxAgents: 5 },
+    test("new claim conditions revoke the tokens and forget the agents; a new limit does neither", async () => {
+      const limited = await OauthClientFederatedCredentialModel.update({
+        existing: await credential(),
+        fields: { ...fieldsOf(await credential()), maxAgents: 5 },
       });
       expect(
         await validateMCPGatewayToken(gatewayId, accessToken),
       ).not.toBeNull();
-      expect(limited).toMatchObject({ ok: true, provider: { agentCount: 1 } });
+      expect(limited).toMatchObject({
+        ok: true,
+        credential: { agentCount: 1 },
+      });
 
-      const { publicKey } = await generateKeyPair("ES256");
-      const rotated = await OauthClientWorkloadIdentityProviderModel.update({
-        existing: await provider(),
+      const narrowed = await OauthClientFederatedCredentialModel.update({
+        existing: await credential(),
         fields: {
-          ...fieldsOf(existing),
+          ...fieldsOf(await credential()),
+          claimConditions: { tenant: "a" },
+        },
+      });
+
+      expect(await validateMCPGatewayToken(gatewayId, accessToken)).toBeNull();
+      expect(narrowed).toMatchObject({
+        ok: true,
+        credential: { agentCount: 0 },
+      });
+    });
+
+    test("new provider keys revoke the tokens and forget the agents of every credential that trusts it", async () => {
+      const existing = await WorkloadIdentityProviderModel.findById({
+        id: providerId,
+        organizationId,
+      });
+      if (!existing) throw new Error("provider not found");
+      const { publicKey } = await generateKeyPair("ES256");
+
+      await WorkloadIdentityProviderModel.update({
+        existing,
+        fields: {
+          name: existing.name,
+          issuer: existing.issuer,
+          keySource: "inline_jwks",
+          jwksUrl: null,
           jwks: { keys: [{ ...(await exportJWK(publicKey)), kid: "k2" }] },
         },
       });
 
       expect(await validateMCPGatewayToken(gatewayId, accessToken)).toBeNull();
-      expect(rotated).toMatchObject({ ok: true, provider: { agentCount: 0 } });
+      expect(
+        await OauthClientFederatedCredentialModel.listAgents(credentialId),
+      ).toEqual([]);
       // A grant the old keys signed no longer says which issuers are trusted.
       expect((await exchange(await grant())).json()).toEqual({
         error: "invalid_grant",
@@ -624,20 +654,23 @@ describe("POST /api/auth/oauth2/token with a Workload Authorization Grant", () =
       });
     });
 
-    async function provider() {
-      const row = await OauthClientWorkloadIdentityProviderModel.findById({
-        id: providerId,
+    async function credential() {
+      const row = await OauthClientFederatedCredentialModel.findById({
+        id: credentialId,
         oauthClientId,
         organizationId,
       });
-      if (!row) throw new Error("provider not found");
+      if (!row) throw new Error("credential not found");
       return row;
     }
   });
 
   // === Helpers
 
-  /** Trust an issuer for a client; pasted keys unless told otherwise. */
+  /**
+   * Admit any agent of an issuer's provider to a client; the organization's
+   * provider for the issuer is added with pasted keys unless told otherwise.
+   */
   async function trust(params: {
     oauthClientId: string;
     organizationId?: string;
@@ -645,27 +678,49 @@ describe("POST /api/auth/oauth2/token with a Workload Authorization Grant", () =
     keySource?: WorkloadIdentityProviderKeySource;
     jwksUrl?: string;
     jwks?: { keys: JWK[] } | null;
-    claimName?: string;
-    claimValue?: string;
-  }): Promise<string> {
-    const saved = await OauthClientWorkloadIdentityProviderModel.create({
-      organizationId: params.organizationId ?? organizationId,
+    claimConditions?: FederatedCredentialClaimConditions;
+  }): Promise<{ providerId: string; credentialId: string }> {
+    const org = params.organizationId ?? organizationId;
+    const issuer = params.issuer ?? ISSUER;
+    const provider =
+      (await WorkloadIdentityProviderModel.findByIssuer({
+        organizationId: org,
+        issuer,
+      })) ??
+      (await WorkloadIdentityProviderModel.create({
+        organizationId: org,
+        name: `provider ${crypto.randomUUID()}`,
+        issuer,
+        keySource: params.keySource ?? "inline_jwks",
+        jwksUrl: params.jwksUrl ?? null,
+        jwks:
+          params.jwks === undefined
+            ? { keys: [publicJwk as Record<string, unknown>] }
+            : (params.jwks as { keys: Record<string, unknown>[] } | null),
+        createdBy: null,
+      }));
+    const saved = await OauthClientFederatedCredentialModel.create({
+      organizationId: org,
       oauthClientId: params.oauthClientId,
-      name: `provider ${crypto.randomUUID()}`,
-      issuer: params.issuer ?? ISSUER,
-      keySource: params.keySource ?? "inline_jwks",
-      jwksUrl: params.jwksUrl ?? null,
-      jwks:
-        params.jwks === undefined
-          ? { keys: [publicJwk as Record<string, unknown>] }
-          : (params.jwks as { keys: Record<string, unknown>[] } | null),
-      claimName: params.claimName ?? "",
-      claimValue: params.claimValue ?? "",
+      name: `agents ${crypto.randomUUID()}`,
+      providerId: provider.id,
+      admits: "any_agent",
+      audience: null,
+      subject: null,
+      claimConditions: params.claimConditions ?? {},
       maxAgents: 1000,
       createdBy: null,
     });
     if (!saved.ok) throw new Error(saved.conflict);
-    return saved.provider.id;
+    return { providerId: provider.id, credentialId: saved.credential.id };
+  }
+
+  async function forgetCredential() {
+    await OauthClientFederatedCredentialModel.delete({
+      id: credentialId,
+      oauthClientId,
+      organizationId,
+    });
   }
 
   async function exchange(
@@ -736,22 +791,19 @@ async function grant(
     .sign(options.key ?? signingKey);
 }
 
-/** A stored provider's fields, as the model's update takes them. */
+/** A stored credential's fields, as the model's update takes them. */
 function fieldsOf(
   row: NonNullable<
-    Awaited<
-      ReturnType<typeof OauthClientWorkloadIdentityProviderModel.findById>
-    >
+    Awaited<ReturnType<typeof OauthClientFederatedCredentialModel.findById>>
   >,
 ) {
   return {
     name: row.name,
-    issuer: row.issuer,
-    keySource: row.keySource,
-    jwksUrl: row.jwksUrl,
-    jwks: row.jwks,
-    claimName: row.claimName,
-    claimValue: row.claimValue,
+    providerId: row.providerId,
+    admits: row.admits,
+    audience: row.audience,
+    subject: row.subject,
+    claimConditions: row.claimConditions,
     maxAgents: row.maxAgents,
   };
 }

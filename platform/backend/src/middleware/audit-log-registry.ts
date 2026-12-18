@@ -60,7 +60,7 @@ import TeamModel from "@/models/team";
 import UserLimitUsageResetModel from "@/models/user-limit-usage-reset";
 import UserTokenModel from "@/models/user-token";
 import VirtualApiKeyModel from "@/models/virtual-api-key";
-import { findConnectedClientForAudit } from "@/services/connected-client";
+import { findConnectedDeviceForAudit } from "@/services/connected-device";
 import { type AuditEventName, AuditEventNameSchema } from "@/types/audit-log";
 import type { AuditableRouteConfig } from "@/types/audit-route-config";
 
@@ -215,14 +215,17 @@ export const AUDITABLE_ROUTES: Record<string, AuditableRouteConfig> = {
     onlyWhenChanged: true,
   },
   // A user approving or denying the sign-in of a tunnel client (the handler
-  // sets the snapshots), and removing their device.
+  // sets the snapshots).
   "/api/desktop-devices/sign-in/:id/decision": {
     resourceType: "desktopDeviceSignIn",
     action: "desktopDeviceSignIn.updated",
   },
-  "/api/desktop-devices/:id": {
+  // A user revoking one of their computers: the app's sign-in on it and its
+  // device.
+  "/api/connected-devices/:id": {
     resourceType: "desktopDevice",
-    fetchById: (id, orgId) => DesktopDeviceModel.findByIdForAudit(id, orgId),
+    action: "desktopDevice.deleted",
+    fetchById: (id, orgId) => findConnectedDeviceForAudit(id, orgId),
   },
   // Start and Stop of one MCP server on the device. The snapshot of the
   // device holds which of its MCP servers are stopped.
@@ -230,19 +233,6 @@ export const AUDITABLE_ROUTES: Record<string, AuditableRouteConfig> = {
     resourceType: "desktopDevice",
     action: "desktopDevice.updated",
     fetchById: (id, orgId) => DesktopDeviceModel.findByIdForAudit(id, orgId),
-  },
-  // Disconnecting a client: the resource is the user whose client it was;
-  // the snapshot names the client.
-  "/api/connected-clients/:clientId": {
-    resourceType: "connectedClient",
-    action: "connectedClient.disconnected",
-    resourceIdSource: "currentUser",
-    fetchById: (userId, organizationId, routeParams) =>
-      findConnectedClientForAudit({
-        organizationId,
-        userId,
-        clientId: String(routeParams?.clientId),
-      }),
   },
   "/api/hooks": {
     resourceType: "hook",

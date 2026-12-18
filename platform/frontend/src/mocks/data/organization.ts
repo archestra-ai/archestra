@@ -96,7 +96,6 @@ export function makeOrganization(
     connectionSkillsEnabled: true,
     connectionLlmProxyEnabled: true,
     connectionPluginsEnabled: true,
-    connectionAppEnabled: true,
     connectionRuntimeHandoffEnabled: false,
     connectionRuntimeHandoffInstructions: null,
     modelProviderOverrides: null,

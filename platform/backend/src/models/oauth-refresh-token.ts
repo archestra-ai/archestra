@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import db, { schema, type Transaction } from "@/database";
 
 class OAuthRefreshTokenModel {
@@ -136,6 +136,71 @@ class OAuthRefreshTokenModel {
       )
       .returning({ id: schema.oauthRefreshTokensTable.id });
     return rows.length;
+  }
+
+  /**
+   * The grants of one OAuth client that a user holds: each has a refresh
+   * token that is not revoked and has not expired. `lastIssuedAt`: when a
+   * token of the grant was last issued, which the client asks for while it
+   * is in use.
+   */
+  static async listLiveGrants(params: {
+    clientId: string;
+    userId: string;
+  }): Promise<Array<{ grantId: string; lastIssuedAt: Date }>> {
+    const refresh = schema.oauthRefreshTokensTable;
+    const access = schema.oauthAccessTokensTable;
+    const live = await db
+      .select({
+        grantId: refresh.authorizationCodeId,
+        lastIssuedAt: sql<Date>`max(${refresh.createdAt})`.mapWith(
+          refresh.createdAt,
+        ),
+      })
+      .from(refresh)
+      .where(
+        and(
+          eq(refresh.clientId, params.clientId),
+          eq(refresh.userId, params.userId),
+          isNotNull(refresh.authorizationCodeId),
+          isNull(refresh.revoked),
+          gt(refresh.expiresAt, new Date()),
+        ),
+      )
+      .groupBy(refresh.authorizationCodeId);
+    const grants = new Map<string, Date>();
+    for (const row of live) {
+      if (row.grantId) grants.set(row.grantId, row.lastIssuedAt);
+    }
+    if (grants.size === 0) return [];
+    // An agent's gateway and LLM proxy tokens are access tokens of the grant
+    // with no refresh token of their own.
+    const used = await db
+      .select({
+        grantId: access.authorizationCodeId,
+        lastIssuedAt: sql<Date>`max(${access.createdAt})`.mapWith(
+          access.createdAt,
+        ),
+      })
+      .from(access)
+      .where(
+        and(
+          eq(access.clientId, params.clientId),
+          eq(access.userId, params.userId),
+          inArray(access.authorizationCodeId, [...grants.keys()]),
+        ),
+      )
+      .groupBy(access.authorizationCodeId);
+    for (const row of used) {
+      const known = row.grantId ? grants.get(row.grantId) : undefined;
+      if (row.grantId && known && row.lastIssuedAt > known) {
+        grants.set(row.grantId, row.lastIssuedAt);
+      }
+    }
+    return [...grants].map(([grantId, lastIssuedAt]) => ({
+      grantId,
+      lastIssuedAt,
+    }));
   }
 
   /**

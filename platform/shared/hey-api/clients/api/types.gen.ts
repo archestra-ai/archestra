@@ -46692,7 +46692,6 @@ export type GetBootstrapResponses = {
             connectionLlmProxyEnabled: boolean;
             connectionPluginsEnabled: boolean;
             connectionRuntimeHandoffEnabled: boolean;
-            connectionAppEnabled: boolean;
             connectionRuntimeHandoffInstructions: string | null;
             modelProviderOverrides: {
                 [key: string]: {
@@ -46840,7 +46839,6 @@ export type GetBootstrapResponses = {
                     redirectUri: string;
                 };
                 devFeedbackEnabled: boolean;
-                connectAppEnabled: boolean;
             };
             providerBaseUrls: {
                 [key: string]: string | null;
@@ -56065,20 +56063,6 @@ export type RefreshChatOpsChannelDiscoveryResponses = {
 
 export type RefreshChatOpsChannelDiscoveryResponse = RefreshChatOpsChannelDiscoveryResponses[keyof RefreshChatOpsChannelDiscoveryResponses];
 
-export type GetClientConnectionInstallerData = {
-    body?: never;
-    path?: never;
-    query?: never;
-    url: '/api/client-connections/installer';
-};
-
-export type GetClientConnectionInstallerResponses = {
-    /**
-     * Default Response
-     */
-    200: unknown;
-};
-
 export type StartClientConnectionData = {
     body: {
         clientId: 'claude-code' | 'cursor' | 'codex' | 'chatgpt' | 'claude-desktop' | 'copilot-cli' | 'opencode' | 'kilo' | 'pi' | 'kimi-code' | 'grok-build';
@@ -56097,7 +56081,6 @@ export type StartClientConnectionData = {
         platform: 'macos' | 'linux' | 'windows';
         deviceName?: string;
         programVersion?: string;
-        run?: string;
         signIn?: boolean;
     };
     path?: never;
@@ -56184,7 +56167,6 @@ export type StartClientConnectionResponses = {
         verificationPath: string;
         expiresAt: string;
         interval: number;
-        fromPage?: boolean;
     };
 };
 
@@ -56772,7 +56754,6 @@ export type RefreshClientConnectionPlanData = {
     body: {
         token: string;
         setupId?: string;
-        run?: string;
         programVersion?: string;
         appVersion?: string;
     };
@@ -57059,7 +57040,6 @@ export type RefreshClientConnectionPlanResponses = {
             };
             revokeToken: string;
         };
-        fromPage: boolean;
     };
 };
 
@@ -57076,7 +57056,6 @@ export type PrepareClientConnectionSetupsData = {
         }>;
         platform: 'macos' | 'linux' | 'windows';
         deviceName?: string;
-        run?: string;
         programVersion?: string;
     };
     path?: never;
@@ -57551,11 +57530,6 @@ export type GetClientConnectionResponses = {
                 skillIds: Array<string> | null;
                 pluginIds: Array<string> | null;
             } | null;
-            fromPage: {
-                exclude: Array<'tools' | 'skills' | 'proxy' | 'plugins'>;
-                gateway: string | null;
-                plugins: Array<string> | null;
-            } | null;
             fromProgram?: {
                 exclude: Array<'tools' | 'skills' | 'proxy' | 'plugins'>;
             };
@@ -57671,302 +57645,6 @@ export type DecideClientConnectionResponses = {
 };
 
 export type DecideClientConnectionResponse = DecideClientConnectionResponses[keyof DecideClientConnectionResponses];
-
-export type StartClientConnectionRunData = {
-    body: {
-        clientId: 'claude-code' | 'cursor' | 'codex' | 'chatgpt' | 'claude-desktop' | 'copilot-cli' | 'opencode' | 'kilo' | 'pi' | 'kimi-code' | 'grok-build';
-        platform: 'macos' | 'linux' | 'windows';
-        gateway?: string;
-        plugins?: Array<string>;
-        exclude?: Array<'tools' | 'skills' | 'proxy' | 'plugins'>;
-    };
-    path?: never;
-    query?: never;
-    url: '/api/client-connections/runs';
-};
-
-export type StartClientConnectionRunErrors = {
-    /**
-     * Default Response
-     */
-    400: {
-        error: {
-            message: string;
-            type: 'api_validation_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    401: {
-        error: {
-            message: string;
-            type: 'api_authentication_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    403: {
-        error: {
-            message: string;
-            type: 'api_authorization_error';
-            internal_code?: string;
-            details?: {
-                [key: string]: unknown;
-            };
-        };
-    };
-    /**
-     * Default Response
-     */
-    404: {
-        error: {
-            message: string;
-            type: 'api_not_found_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    409: {
-        error: {
-            message: string;
-            type: 'api_conflict_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    500: {
-        error: {
-            message: string;
-            type: 'api_internal_server_error';
-            internal_code?: string;
-        };
-    };
-};
-
-export type StartClientConnectionRunError = StartClientConnectionRunErrors[keyof StartClientConnectionRunErrors];
-
-export type StartClientConnectionRunResponses = {
-    /**
-     * Default Response
-     */
-    200: {
-        id: string;
-        expiresAt: string;
-    };
-};
-
-export type StartClientConnectionRunResponse = StartClientConnectionRunResponses[keyof StartClientConnectionRunResponses];
-
-export type TakeClientConnectionRunData = {
-    body: {
-        run: string;
-    };
-    path?: never;
-    query?: never;
-    url: '/api/client-connections/runs/take';
-};
-
-export type TakeClientConnectionRunErrors = {
-    /**
-     * Default Response
-     */
-    400: {
-        error: {
-            message: string;
-            type: 'api_validation_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    401: {
-        error: {
-            message: string;
-            type: 'api_authentication_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    403: {
-        error: {
-            message: string;
-            type: 'api_authorization_error';
-            internal_code?: string;
-            details?: {
-                [key: string]: unknown;
-            };
-        };
-    };
-    /**
-     * Default Response
-     */
-    404: {
-        error: {
-            message: string;
-            type: 'api_not_found_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    409: {
-        error: {
-            message: string;
-            type: 'api_conflict_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    500: {
-        error: {
-            message: string;
-            type: 'api_internal_server_error';
-            internal_code?: string;
-        };
-    };
-};
-
-export type TakeClientConnectionRunError = TakeClientConnectionRunErrors[keyof TakeClientConnectionRunErrors];
-
-export type TakeClientConnectionRunResponses = {
-    /**
-     * Default Response
-     */
-    200: {
-        clientId: 'claude-code' | 'cursor' | 'codex' | 'chatgpt' | 'claude-desktop' | 'copilot-cli' | 'opencode' | 'kilo' | 'pi' | 'kimi-code' | 'grok-build';
-    };
-};
-
-export type TakeClientConnectionRunResponse = TakeClientConnectionRunResponses[keyof TakeClientConnectionRunResponses];
-
-export type GetClientConnectionRunData = {
-    body?: never;
-    path: {
-        id: string;
-    };
-    query?: never;
-    url: '/api/client-connections/runs/{id}';
-};
-
-export type GetClientConnectionRunErrors = {
-    /**
-     * Default Response
-     */
-    400: {
-        error: {
-            message: string;
-            type: 'api_validation_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    401: {
-        error: {
-            message: string;
-            type: 'api_authentication_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    403: {
-        error: {
-            message: string;
-            type: 'api_authorization_error';
-            internal_code?: string;
-            details?: {
-                [key: string]: unknown;
-            };
-        };
-    };
-    /**
-     * Default Response
-     */
-    404: {
-        error: {
-            message: string;
-            type: 'api_not_found_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    409: {
-        error: {
-            message: string;
-            type: 'api_conflict_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    500: {
-        error: {
-            message: string;
-            type: 'api_internal_server_error';
-            internal_code?: string;
-        };
-    };
-};
-
-export type GetClientConnectionRunError = GetClientConnectionRunErrors[keyof GetClientConnectionRunErrors];
-
-export type GetClientConnectionRunResponses = {
-    /**
-     * Default Response
-     */
-    200: {
-        state: 'waiting' | 'taken' | 'approval' | 'working' | 'done' | 'failed' | 'declined' | 'expired';
-        clientId: 'claude-code' | 'cursor' | 'codex' | 'chatgpt' | 'claude-desktop' | 'copilot-cli' | 'opencode' | 'kilo' | 'pi' | 'kimi-code' | 'grok-build';
-        expiresAt: string;
-        approval?: {
-            expiresAt: string;
-        };
-        approvedByAnotherAccount?: true;
-        reconnect?: true;
-        plan?: {
-            signIn: {
-                howTo: string;
-            } | null;
-        };
-        result?: {
-            parts?: Array<{
-                part: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
-                label: string;
-                state: 'done' | 'needs_step';
-                detail?: string;
-            }>;
-            signIn?: {
-                state: 'done' | 'needed' | 'failed';
-                at?: string;
-            };
-            clientId: 'claude-code' | 'cursor' | 'codex' | 'chatgpt' | 'claude-desktop' | 'copilot-cli' | 'opencode' | 'kilo' | 'pi' | 'kimi-code' | 'grok-build';
-            outcome: 'applied' | 'failed';
-            reportedAt: string;
-        };
-    };
-};
-
-export type GetClientConnectionRunResponse = GetClientConnectionRunResponses[keyof GetClientConnectionRunResponses];
 
 export type CohereChatWithDefaultAgentData = {
     body: CohereChatRequestInput;
@@ -58284,7 +57962,6 @@ export type GetConfigResponses = {
                 redirectUri: string;
             };
             devFeedbackEnabled: boolean;
-            connectAppEnabled: boolean;
         };
         providerBaseUrls: {
             [key: string]: string | null;
@@ -58373,38 +58050,41 @@ export type GetConnectedClientsResponses = {
     /**
      * Default Response
      */
-    200: Array<{
-        clientId: string;
-        name: string;
-        lastConnectedAt: string;
-        deviceNames: Array<string>;
-        lastSeenAt: string | null;
-        parts?: Array<{
-            part: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
-            label: string;
-            state: 'done' | 'needs_step';
-            detail?: string;
+    200: {
+        appSignedIn: boolean;
+        clients: Array<{
+            clientId: string;
+            name: string;
+            lastConnectedAt: string;
+            deviceNames: Array<string>;
+            lastSeenAt: string | null;
+            parts?: Array<{
+                part: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                label: string;
+                state: 'done' | 'needs_step';
+                detail?: string;
+            }>;
+            signIn?: {
+                state: 'done' | 'needed' | 'failed';
+                at?: string;
+                howTo?: string;
+            };
+            reportedAt?: string;
+            disconnectedAt?: string;
         }>;
-        signIn?: {
-            state: 'done' | 'needed' | 'failed';
-            at?: string;
-            howTo?: string;
-        };
-        reportedAt?: string;
-        disconnectedAt?: string;
-    }>;
+    };
 };
 
 export type GetConnectedClientsResponse = GetConnectedClientsResponses[keyof GetConnectedClientsResponses];
 
-export type GetDisconnectReferenceData = {
+export type GetConnectedDevicesData = {
     body?: never;
     path?: never;
     query?: never;
-    url: '/api/connected-clients/disconnect-reference';
+    url: '/api/connected-devices';
 };
 
-export type GetDisconnectReferenceErrors = {
+export type GetConnectedDevicesErrors = {
     /**
      * Default Response
      */
@@ -58470,30 +58150,55 @@ export type GetDisconnectReferenceErrors = {
     };
 };
 
-export type GetDisconnectReferenceError = GetDisconnectReferenceErrors[keyof GetDisconnectReferenceErrors];
+export type GetConnectedDevicesError = GetConnectedDevicesErrors[keyof GetConnectedDevicesErrors];
 
-export type GetDisconnectReferenceResponses = {
+export type GetConnectedDevicesResponses = {
     /**
      * Default Response
      */
-    200: {
-        reference: string;
-        expiresAt: string;
-    };
+    200: Array<{
+        id: string;
+        name: string;
+        platform: 'macos' | 'linux' | 'windows';
+        signedInAt: string;
+        lastActiveAt: string | null;
+        online: boolean;
+        agents: Array<{
+            clientId: string;
+            name: string;
+        }>;
+        programVersion: string | null;
+        programUpdate: {
+            version: string | null;
+        } | null;
+        programAutoUpdate: boolean;
+        servers: Array<{
+            catalogId: string;
+            name: string;
+            icon: string | null;
+            iconUrl: string | null;
+            state: 'no_command' | 'starting' | 'running' | 'failed' | 'stopped';
+            lastError: string | null;
+            command: string | null;
+            url: string | null;
+            enabled: boolean;
+            toolCount: number;
+        }>;
+    }>;
 };
 
-export type GetDisconnectReferenceResponse = GetDisconnectReferenceResponses[keyof GetDisconnectReferenceResponses];
+export type GetConnectedDevicesResponse = GetConnectedDevicesResponses[keyof GetConnectedDevicesResponses];
 
-export type DisconnectConnectedClientData = {
+export type RevokeConnectedDeviceData = {
     body?: never;
     path: {
-        clientId: string;
+        id: string;
     };
     query?: never;
-    url: '/api/connected-clients/{clientId}';
+    url: '/api/connected-devices/{id}';
 };
 
-export type DisconnectConnectedClientErrors = {
+export type RevokeConnectedDeviceErrors = {
     /**
      * Default Response
      */
@@ -58559,9 +58264,9 @@ export type DisconnectConnectedClientErrors = {
     };
 };
 
-export type DisconnectConnectedClientError = DisconnectConnectedClientErrors[keyof DisconnectConnectedClientErrors];
+export type RevokeConnectedDeviceError = RevokeConnectedDeviceErrors[keyof RevokeConnectedDeviceErrors];
 
-export type DisconnectConnectedClientResponses = {
+export type RevokeConnectedDeviceResponses = {
     /**
      * Default Response
      */
@@ -58570,7 +58275,7 @@ export type DisconnectConnectedClientResponses = {
     };
 };
 
-export type DisconnectConnectedClientResponse = DisconnectConnectedClientResponses[keyof DisconnectConnectedClientResponses];
+export type RevokeConnectedDeviceResponse = RevokeConnectedDeviceResponses[keyof RevokeConnectedDeviceResponses];
 
 export type RenderStartupGuardData = {
     body: {
@@ -59180,188 +58885,6 @@ export type CreateConnectionSetupResponses = {
 };
 
 export type CreateConnectionSetupResponse = CreateConnectionSetupResponses[keyof CreateConnectionSetupResponses];
-
-export type CreateConnectionVirtualKeyData = {
-    body: {
-        provider: 'openai' | 'gemini' | 'anthropic' | 'bedrock' | 'cohere' | 'cerebras' | 'mistral' | 'perplexity' | 'groq' | 'xai' | 'openrouter' | 'vllm' | 'ollama' | 'ollama-native' | 'zhipuai' | 'deepseek' | 'minimax' | 'kimi' | 'kimi-code' | 'azure' | 'github-copilot' | 'microsoft-365-copilot' | 'archestra' | 'voyage' | 'jev';
-    };
-    path?: never;
-    query?: never;
-    url: '/api/connection-setups/virtual-key';
-};
-
-export type CreateConnectionVirtualKeyErrors = {
-    /**
-     * Default Response
-     */
-    400: {
-        error: {
-            message: string;
-            type: 'api_validation_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    401: {
-        error: {
-            message: string;
-            type: 'api_authentication_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    403: {
-        error: {
-            message: string;
-            type: 'api_authorization_error';
-            internal_code?: string;
-            details?: {
-                [key: string]: unknown;
-            };
-        };
-    };
-    /**
-     * Default Response
-     */
-    404: {
-        error: {
-            message: string;
-            type: 'api_not_found_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    409: {
-        error: {
-            message: string;
-            type: 'api_conflict_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    500: {
-        error: {
-            message: string;
-            type: 'api_internal_server_error';
-            internal_code?: string;
-        };
-    };
-};
-
-export type CreateConnectionVirtualKeyError = CreateConnectionVirtualKeyErrors[keyof CreateConnectionVirtualKeyErrors];
-
-export type CreateConnectionVirtualKeyResponses = {
-    /**
-     * Default Response
-     */
-    200: {
-        value: string;
-        name: string;
-        creditWarning?: {
-            kind: 'insufficient_balance' | 'unverified';
-            keyName: string;
-        };
-    };
-};
-
-export type CreateConnectionVirtualKeyResponse = CreateConnectionVirtualKeyResponses[keyof CreateConnectionVirtualKeyResponses];
-
-export type CreateConnectionPassthroughKeyData = {
-    body: {
-        llmProxyId: string;
-    };
-    path?: never;
-    query?: never;
-    url: '/api/connection-setups/passthrough-key';
-};
-
-export type CreateConnectionPassthroughKeyErrors = {
-    /**
-     * Default Response
-     */
-    400: {
-        error: {
-            message: string;
-            type: 'api_validation_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    401: {
-        error: {
-            message: string;
-            type: 'api_authentication_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    403: {
-        error: {
-            message: string;
-            type: 'api_authorization_error';
-            internal_code?: string;
-            details?: {
-                [key: string]: unknown;
-            };
-        };
-    };
-    /**
-     * Default Response
-     */
-    404: {
-        error: {
-            message: string;
-            type: 'api_not_found_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    409: {
-        error: {
-            message: string;
-            type: 'api_conflict_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    500: {
-        error: {
-            message: string;
-            type: 'api_internal_server_error';
-            internal_code?: string;
-        };
-    };
-};
-
-export type CreateConnectionPassthroughKeyError = CreateConnectionPassthroughKeyErrors[keyof CreateConnectionPassthroughKeyErrors];
-
-export type CreateConnectionPassthroughKeyResponses = {
-    /**
-     * Default Response
-     */
-    200: {
-        value: string;
-        name: string;
-    };
-};
-
-export type CreateConnectionPassthroughKeyResponse = CreateConnectionPassthroughKeyResponses[keyof CreateConnectionPassthroughKeyResponses];
 
 export type GetConnectionSetupScriptData = {
     body?: never;
@@ -60849,94 +60372,6 @@ export type GetDesktopDevicesResponses = {
 };
 
 export type GetDesktopDevicesResponse = GetDesktopDevicesResponses[keyof GetDesktopDevicesResponses];
-
-export type DeleteDesktopDeviceData = {
-    body?: never;
-    path: {
-        id: string;
-    };
-    query?: never;
-    url: '/api/desktop-devices/{id}';
-};
-
-export type DeleteDesktopDeviceErrors = {
-    /**
-     * Default Response
-     */
-    400: {
-        error: {
-            message: string;
-            type: 'api_validation_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    401: {
-        error: {
-            message: string;
-            type: 'api_authentication_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    403: {
-        error: {
-            message: string;
-            type: 'api_authorization_error';
-            internal_code?: string;
-            details?: {
-                [key: string]: unknown;
-            };
-        };
-    };
-    /**
-     * Default Response
-     */
-    404: {
-        error: {
-            message: string;
-            type: 'api_not_found_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    409: {
-        error: {
-            message: string;
-            type: 'api_conflict_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    500: {
-        error: {
-            message: string;
-            type: 'api_internal_server_error';
-            internal_code?: string;
-        };
-    };
-};
-
-export type DeleteDesktopDeviceError = DeleteDesktopDeviceErrors[keyof DeleteDesktopDeviceErrors];
-
-export type DeleteDesktopDeviceResponses = {
-    /**
-     * Default Response
-     */
-    200: {
-        success: boolean;
-    };
-};
-
-export type DeleteDesktopDeviceResponse = DeleteDesktopDeviceResponses[keyof DeleteDesktopDeviceResponses];
 
 export type UpdateDesktopDeviceServerData = {
     body: {
@@ -124641,6 +124076,99 @@ export type BulkDeleteOauthClientsResponses = {
 
 export type BulkDeleteOauthClientsResponse = BulkDeleteOauthClientsResponses[keyof BulkDeleteOauthClientsResponses];
 
+export type GetMcpOAuthClientMetadataDocumentData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/mcp/oauth/client-metadata.json';
+};
+
+export type GetMcpOAuthClientMetadataDocumentErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type GetMcpOAuthClientMetadataDocumentError = GetMcpOAuthClientMetadataDocumentErrors[keyof GetMcpOAuthClientMetadataDocumentErrors];
+
+export type GetMcpOAuthClientMetadataDocumentResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        client_id: string;
+        client_name: string;
+        client_uri: string;
+        redirect_uris: Array<string>;
+        grant_types: Array<string>;
+        response_types: Array<string>;
+        token_endpoint_auth_method: 'none';
+        application_type: 'native';
+    };
+};
+
+export type GetMcpOAuthClientMetadataDocumentResponse = GetMcpOAuthClientMetadataDocumentResponses[keyof GetMcpOAuthClientMetadataDocumentResponses];
+
 export type InitiateOAuthData = {
     body: {
         catalogId: string;
@@ -135266,7 +134794,6 @@ export type GetOrganizationResponses = {
         connectionLlmProxyEnabled: boolean;
         connectionPluginsEnabled: boolean;
         connectionRuntimeHandoffEnabled: boolean;
-        connectionAppEnabled: boolean;
         connectionRuntimeHandoffInstructions: string | null;
         modelProviderOverrides: {
             [key: string]: {
@@ -135761,7 +135288,6 @@ export type UpdateAppearanceSettingsResponses = {
         connectionLlmProxyEnabled: boolean;
         connectionPluginsEnabled: boolean;
         connectionRuntimeHandoffEnabled: boolean;
-        connectionAppEnabled: boolean;
         connectionRuntimeHandoffInstructions: string | null;
         modelProviderOverrides: {
             [key: string]: {
@@ -136024,7 +135550,6 @@ export type UpdateSecuritySettingsResponses = {
         connectionLlmProxyEnabled: boolean;
         connectionPluginsEnabled: boolean;
         connectionRuntimeHandoffEnabled: boolean;
-        connectionAppEnabled: boolean;
         connectionRuntimeHandoffInstructions: string | null;
         modelProviderOverrides: {
             [key: string]: {
@@ -136279,7 +135804,6 @@ export type UpdateMcpSettingsResponses = {
         connectionLlmProxyEnabled: boolean;
         connectionPluginsEnabled: boolean;
         connectionRuntimeHandoffEnabled: boolean;
-        connectionAppEnabled: boolean;
         connectionRuntimeHandoffInstructions: string | null;
         modelProviderOverrides: {
             [key: string]: {
@@ -136533,7 +136057,6 @@ export type UpdateSkillsSettingsResponses = {
         connectionLlmProxyEnabled: boolean;
         connectionPluginsEnabled: boolean;
         connectionRuntimeHandoffEnabled: boolean;
-        connectionAppEnabled: boolean;
         connectionRuntimeHandoffInstructions: string | null;
         modelProviderOverrides: {
             [key: string]: {
@@ -137211,7 +136734,6 @@ export type UpdateAgentSettingsResponses = {
         connectionLlmProxyEnabled: boolean;
         connectionPluginsEnabled: boolean;
         connectionRuntimeHandoffEnabled: boolean;
-        connectionAppEnabled: boolean;
         connectionRuntimeHandoffInstructions: string | null;
         modelProviderOverrides: {
             [key: string]: {
@@ -137305,10 +136827,6 @@ export type UpdateConnectionSettingsData = {
         connectionLlmProxyEnabled?: boolean;
         connectionPluginsEnabled?: boolean;
         connectionRuntimeHandoffEnabled?: boolean;
-        /**
-         * Beta: the Connect page offers the desktop app and CLI. False offers only the bash and PowerShell installers. Has effect only where ARCHESTRA_CONNECT_APP_ENABLED is true.
-         */
-        connectionAppEnabled?: boolean;
         connectionRuntimeHandoffInstructions?: string | null;
         connectionBaseUrls?: Array<{
             url: string;
@@ -137493,7 +137011,6 @@ export type UpdateConnectionSettingsResponses = {
         connectionLlmProxyEnabled: boolean;
         connectionPluginsEnabled: boolean;
         connectionRuntimeHandoffEnabled: boolean;
-        connectionAppEnabled: boolean;
         connectionRuntimeHandoffInstructions: string | null;
         modelProviderOverrides: {
             [key: string]: {
@@ -137811,7 +137328,6 @@ export type UpdateIntegrationSettingsResponses = {
         connectionLlmProxyEnabled: boolean;
         connectionPluginsEnabled: boolean;
         connectionRuntimeHandoffEnabled: boolean;
-        connectionAppEnabled: boolean;
         connectionRuntimeHandoffInstructions: string | null;
         modelProviderOverrides: {
             [key: string]: {
@@ -138075,7 +137591,6 @@ export type UpdateDefaultEnvironmentResponses = {
         connectionLlmProxyEnabled: boolean;
         connectionPluginsEnabled: boolean;
         connectionRuntimeHandoffEnabled: boolean;
-        connectionAppEnabled: boolean;
         connectionRuntimeHandoffInstructions: string | null;
         modelProviderOverrides: {
             [key: string]: {
@@ -138339,7 +137854,6 @@ export type UpdateAuthSettingsResponses = {
         connectionLlmProxyEnabled: boolean;
         connectionPluginsEnabled: boolean;
         connectionRuntimeHandoffEnabled: boolean;
-        connectionAppEnabled: boolean;
         connectionRuntimeHandoffInstructions: string | null;
         modelProviderOverrides: {
             [key: string]: {
@@ -138600,7 +138114,6 @@ export type UpdateKnowledgeSettingsResponses = {
         connectionLlmProxyEnabled: boolean;
         connectionPluginsEnabled: boolean;
         connectionRuntimeHandoffEnabled: boolean;
-        connectionAppEnabled: boolean;
         connectionRuntimeHandoffInstructions: string | null;
         modelProviderOverrides: {
             [key: string]: {
@@ -138851,7 +138364,6 @@ export type DropEmbeddingConfigResponses = {
         connectionLlmProxyEnabled: boolean;
         connectionPluginsEnabled: boolean;
         connectionRuntimeHandoffEnabled: boolean;
-        connectionAppEnabled: boolean;
         connectionRuntimeHandoffInstructions: string | null;
         modelProviderOverrides: {
             [key: string]: {
@@ -139464,7 +138976,6 @@ export type CompleteOnboardingResponses = {
         connectionLlmProxyEnabled: boolean;
         connectionPluginsEnabled: boolean;
         connectionRuntimeHandoffEnabled: boolean;
-        connectionAppEnabled: boolean;
         connectionRuntimeHandoffInstructions: string | null;
         modelProviderOverrides: {
             [key: string]: {

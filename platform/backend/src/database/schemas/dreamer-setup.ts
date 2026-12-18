@@ -6,14 +6,14 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
-import type { DreamerAgentSetup } from "@/types/dreamer";
 import organizationsTable from "./organization";
 import usersTable from "./user";
 
 /**
- * Dreamer: the rule files and skills of a person's coding agents, as their CLI
- * last sent them. The dreamer job proposes changes to them. One row per
- * person; sending it again replaces it.
+ * Dreamer: the rule files and skills of a person's coding agents, as the CLI
+ * last sent them. Nothing writes or reads it any more; it stays until a
+ * release after this one drops it, as pods of the previous release may still
+ * write it while one rolls out.
  */
 const dreamerSetupsTable = pgTable(
   "dreamer_setups",
@@ -26,7 +26,7 @@ const dreamerSetupsTable = pgTable(
     userId: text("user_id")
       .notNull()
       .references(() => usersTable.id, { onDelete: "cascade" }),
-    setup: jsonb("setup").$type<DreamerAgentSetup>().notNull(),
+    setup: jsonb("setup").notNull(),
     createdAt: timestamp("created_at", { mode: "date" }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { mode: "date" })
       .notNull()

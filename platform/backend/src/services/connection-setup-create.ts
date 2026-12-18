@@ -679,7 +679,7 @@ async function requireGatewayAccess(params: {
 }
 
 /** POST-time variant of findAccessibleLlmProxy: missing access is user-facing. */
-export async function requireLlmProxyAccess(params: {
+async function requireLlmProxyAccess(params: {
   organizationId: string;
   userId: string;
 }) {
@@ -715,7 +715,7 @@ const CONNECT_SKILLS_DISABLED =
 const CONNECT_PLUGINS_DISABLED =
   "Connecting plugins is disabled for this organization";
 
-export function assertConnectLlmProxyEnabled(organization: Organization): void {
+function assertConnectLlmProxyEnabled(organization: Organization): void {
   if (!organization.connectionLlmProxyEnabled) {
     throw new ApiError(403, CONNECT_LLM_PROXY_DISABLED);
   }

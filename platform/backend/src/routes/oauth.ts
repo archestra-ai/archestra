@@ -17,6 +17,12 @@ import { InternalMcpCatalogModel, OrganizationModel } from "@/models";
 import { secretManager } from "@/secrets-manager";
 import { loadOAuthCatalogForCaller } from "@/services/mcp-oauth-access";
 import {
+  buildMcpOAuthClientMetadataDocument,
+  getMcpOAuthClientMetadataUnavailableReason,
+  getMcpOAuthClientMetadataUrl,
+  McpOAuthClientMetadataDocumentSchema,
+} from "@/services/mcp-oauth-client-metadata";
+import {
   getMcpOAuthCallerBinding,
   issueMcpOAuthCredentialGrant,
 } from "@/services/mcp-oauth-credential-grant";
@@ -34,7 +40,10 @@ import {
 import { ApiError, constructResponseSchema, UuidIdSchema } from "@/types";
 import { checkPreregisteredCredentialBinding } from "./oauth-issuer-binding";
 import { validateAuthorizationResponseIssuer } from "./oauth-issuer-validation";
-import { OAUTH_CALLBACK_PATH } from "./route-paths";
+import {
+  MCP_OAUTH_CLIENT_METADATA_PATH,
+  OAUTH_CALLBACK_PATH,
+} from "./route-paths";
 
 /**
  * Generate PKCE code verifier
@@ -454,6 +463,8 @@ interface AuthorizationServerMetadata {
   issuer?: string;
   /** RFC 9207 Section 2.3 advertisement. */
   authorization_response_iss_parameter_supported?: boolean;
+  /** The server accepts a Client ID Metadata Document URL as `client_id`. */
+  client_id_metadata_document_supported?: boolean;
 }
 
 class OAuthMetadataValidationError extends ApiError {
@@ -473,6 +484,7 @@ interface DiscoveredEndpoints {
    */
   issuer?: string;
   issParameterSupported?: boolean;
+  clientIdMetadataDocumentSupported?: boolean;
 }
 
 interface ExplicitOAuthEndpoints {
@@ -602,6 +614,9 @@ export async function discoverOAuthEndpoints(
       issuer: typeof metadata.issuer === "string" ? metadata.issuer : undefined,
       issParameterSupported:
         metadata.authorization_response_iss_parameter_supported === true,
+      ...(metadata.client_id_metadata_document_supported === true && {
+        clientIdMetadataDocumentSupported: true,
+      }),
     };
   } catch (error) {
     if (
@@ -1146,6 +1161,30 @@ async function requestOAuthRefreshGrant(params: {
 
 const oauthRoutes: FastifyPluginAsyncZod = async (fastify) => {
   /**
+   * This instance's Client ID Metadata Document as an OAuth client of remote
+   * MCP servers. Public: their authorization servers fetch it, without
+   * credentials, when Archestra presents its URL as the client_id.
+   */
+  fastify.get(
+    MCP_OAUTH_CLIENT_METADATA_PATH,
+    {
+      schema: {
+        operationId: RouteId.GetMcpOAuthClientMetadataDocument,
+        description:
+          "OAuth Client ID Metadata Document of this instance as a client of remote MCP servers. Authorization servers that support Client ID Metadata Documents fetch it when this URL is presented as the client_id.",
+        tags: ["OAuth"],
+        response: constructResponseSchema(McpOAuthClientMetadataDocumentSchema),
+      },
+    },
+    async (_request, reply) =>
+      reply
+        // Authorization servers cache the document; an hour lets a changed
+        // name or redirect URI reach them the same day.
+        .header("Cache-Control", "public, max-age=3600")
+        .send(await buildMcpOAuthClientMetadataDocument()),
+  );
+
+  /**
    * Initiate OAuth flow for an MCP server
    * Returns the authorization URL to redirect the user to
    */
@@ -1250,6 +1289,7 @@ const oauthRoutes: FastifyPluginAsyncZod = async (fastify) => {
         let discoveredIssuer: string | undefined;
         let discoveredIssSupported: boolean | undefined;
         let discoveredTokenEndpoint: string | undefined;
+        let clientIdMetadataDocumentSupported = false;
 
         // For proxy servers, skip discovery and use the MCP server URL directly
         if (oauthConfig.requires_proxy) {
@@ -1274,6 +1314,8 @@ const oauthRoutes: FastifyPluginAsyncZod = async (fastify) => {
               endpoints.tokenEndpointAuthMethodsSupported ?? [];
             discoveredIssuer = endpoints.issuer;
             discoveredIssSupported = endpoints.issParameterSupported;
+            clientIdMetadataDocumentSupported =
+              endpoints.clientIdMetadataDocumentSupported === true;
           } catch (error) {
             if (error instanceof McpOAuthOutboundError) throw error;
             fastify.log.error(
@@ -1466,13 +1508,39 @@ const oauthRoutes: FastifyPluginAsyncZod = async (fastify) => {
           }
         }
 
-        // Ensure we have a usable client ID (either static or from dynamic registration)
+        // Client ID Metadata Document: when the server accepts one and dynamic
+        // registration is unavailable or failed, this instance's document URL
+        // is the client_id. The server fetches the document to learn the
+        // client's name and redirect URIs; nothing is registered or stored.
+        let clientIdMetadataDocumentError: string | undefined;
+        if (!clientId && clientIdMetadataDocumentSupported) {
+          const unavailableReason =
+            getMcpOAuthClientMetadataUnavailableReason(redirectUri);
+          if (unavailableReason) {
+            clientIdMetadataDocumentError = `this server accepts a Client ID Metadata Document, but this instance's cannot be used: ${unavailableReason}`;
+          } else {
+            clientId = getMcpOAuthClientMetadataUrl();
+            clientSecret = undefined;
+            tokenEndpointAuthMethod = "none";
+            fastify.log.info(
+              {
+                client_id: clientId,
+                afterRegistrationError: !!registrationError,
+              },
+              "Using Client ID Metadata Document as client_id",
+            );
+          }
+        }
+
+        // Ensure we have a usable client ID (configured, dynamically
+        // registered, or this instance's Client ID Metadata Document)
         if (!clientId) {
           throw new ApiError(
             400,
-            registrationError
-              ? `No client ID available: dynamic client registration failed (${registrationError}). Configure a client_id in the catalog item or fix the OAuth scope configuration.`
-              : "No client ID available. Configure a client_id in the catalog item or ensure the OAuth server supports dynamic client registration.",
+            buildMissingClientIdMessage({
+              registrationError,
+              clientIdMetadataDocumentError,
+            }),
           );
         }
 
@@ -1828,6 +1896,21 @@ const oauthRoutes: FastifyPluginAsyncZod = async (fastify) => {
     },
   );
 };
+
+function buildMissingClientIdMessage(params: {
+  registrationError?: string;
+  clientIdMetadataDocumentError?: string;
+}): string {
+  const reasons = [
+    params.registrationError &&
+      `dynamic client registration failed (${params.registrationError})`,
+    params.clientIdMetadataDocumentError,
+  ].filter(Boolean);
+  if (reasons.length === 0) {
+    return "No client ID available. Configure a client_id in the catalog item or ensure the OAuth server supports dynamic client registration or Client ID Metadata Documents.";
+  }
+  return `No client ID available: ${reasons.join("; ")}. Configure a client_id in the catalog item${params.registrationError ? " or fix the OAuth scope configuration" : ""}.`;
+}
 
 function getExplicitOAuthEndpoints(oauthConfig: {
   authorization_endpoint?: string;

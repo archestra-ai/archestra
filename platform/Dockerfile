@@ -139,9 +139,9 @@ RUN --mount=type=cache,id=nuget,target=/root/.nuget/packages \
 # plus manifest.json with their version.
 # This stage downloads the binaries instead of compiling them, because the
 # macOS and Windows binaries cannot be built in a Linux image.
-# .github/workflows/build-archestra-cli.yml builds all six on their own
-# systems and publishes them as the release archestra-cli-v<version>.
-# archestra-cli/release.lock.json pins that release: its URL and the SHA-256
+# .github/workflows/build-desktop.yml builds all six on their own
+# systems and publishes them as the release archestra-desktop-v<version>.
+# desktop/release.lock.json pins that release: its URL and the SHA-256
 # of each file. A failed download or a checksum mismatch fails the build.
 # With an empty lock (no release pinned) /out stays empty: the image holds no
 # program and the backend answers "not found" for its downloads.
@@ -149,11 +149,11 @@ RUN --mount=type=cache,id=nuget,target=/root/.nuget/packages \
 # changes. The bytes are the same for every target architecture, so the stage
 # runs on the build platform, never under emulation.
 # The script uses paths relative to / so that
-# .github/scripts/test_archestra_cli_image_stage.py can run it in a directory
+# .github/scripts/test_desktop_image_stage.py can run it in a directory
 # of its own.
-FROM --platform=$BUILDPLATFORM dhi.io/node:24.24.0-alpine3.23-dev@sha256:a1daffc85f0ca7e8559f8e4538336bea18ec8b3f97bca1eb49072b73046f6003 AS archestra-cli-release
+FROM --platform=$BUILDPLATFORM dhi.io/node:24.24.0-alpine3.23-dev@sha256:a1daffc85f0ca7e8559f8e4538336bea18ec8b3f97bca1eb49072b73046f6003 AS desktop-release
 WORKDIR /
-COPY archestra-cli/release.lock.json ./release.lock.json
+COPY desktop/release.lock.json ./release.lock.json
 RUN <<'ARCHESTRA_CLI_RELEASE'
 set -eu
 mkdir out
@@ -631,10 +631,10 @@ RUN chmod +x /app/backend/scripts/start-production.sh
 COPY --link --from=vaf-add-on-builder /out/ ./mfiles-vaf-add-on/
 
 # The released binaries of the archestra program and manifest.json with their
-# version, as pinned by archestra-cli/release.lock.json (the
-# archestra-cli-release stage above). The backend serves them to the users'
+# version, as pinned by desktop/release.lock.json (the
+# desktop-release stage above). The backend serves them to the users'
 # computers from this directory. It is empty while the lock pins no release.
-COPY --link --from=archestra-cli-release /out/ ./archestra-cli/
+COPY --link --from=desktop-release /out/ ./archestra-cli/
 
 # The Dreamer's curator agent, a binary the backend spawns per curation scope.
 # Under /app, so the Kubernetes image's rootfs takes it and the libraries it

@@ -373,9 +373,6 @@ const AUDIT_DENYLIST: readonly AuditDenylistEntry[] = [
   // A setup code only lets the MCP bridge setup dialog find the sign-in that
   // its command starts; the approval itself is audited.
   { kind: "exact", value: "/api/desktop-devices/setup-codes" },
-  // A connect run only lets the Connect page follow the connect that its
-  // click starts; the approval itself is audited.
-  { kind: "exact", value: "/api/client-connections/runs" },
   { kind: "prefix", value: "/api/incoming-email" },
   { kind: "exact", value: "/api/oauth/initiate" },
   { kind: "exact", value: "/api/oauth/callback" },

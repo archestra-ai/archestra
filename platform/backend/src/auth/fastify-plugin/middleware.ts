@@ -34,6 +34,7 @@ import {
   HEALTH_PATH,
   INCOMING_EMAIL_WEBHOOK_PREFIX,
   isLlmProxyPath,
+  MCP_OAUTH_CLIENT_METADATA_PATH,
   METRICS_PATH,
   MFILES_VAF_ADD_ON_PACKAGE_PATH,
   MFILES_VAF_ADD_ON_SCRIPT_PATH,
@@ -218,8 +219,6 @@ export class Authnz {
       // validated in-route (HTTP Basic), or the org publishes it anonymously
       url === SKILL_MARKETPLACE_STATIC_PATH ||
       url.startsWith(`${SKILL_MARKETPLACE_STATIC_PATH}/`) ||
-      // Public bootstrap endpoints have their own rate limits and polling proof.
-      (isGetOrHead && url === "/api/client-connections/installer") ||
       // The `archestra` program's grant, plan, refresh, setups, reissue,
       // result and revoke calls carry a ticket, the device code, a legacy setup token or
       // the CLI grant's connect token in the body instead.
@@ -234,13 +233,14 @@ export class Authnz {
           url === "/api/client-connections/reissue" ||
           url === "/api/client-connections/result" ||
           url === "/api/client-connections/revoke" ||
-          // A connect run's id names the page's click; it grants nothing.
-          url === "/api/client-connections/runs/take" ||
           url === `${ARCHESTRA_CLI_DOWNLOAD_PREFIX}/known-origins`)) ||
       // The `archestra` program's session uploads carry its device key,
       // which the routes check.
       ((isGetOrHead || method === "PUT") &&
         url.startsWith("/api/session-uploads/")) ||
+      // So do its reads and reports of personal Dreamer proposals.
+      ((isGetOrHead || method === "PUT") &&
+        url.startsWith("/api/dreamer-device/")) ||
       // Tunnel client of a desktop device: the tunnel endpoints check the
       // device key in-route, and sign-in start and poll carry a polling proof.
       url.startsWith(`${DESKTOP_TUNNEL_PREFIX}/`) ||
@@ -302,6 +302,10 @@ export class Authnz {
       // The SPIFFE issuer's discovery document, key set and trust bundle are
       // public by design: verifiers fetch them to trust agents' JWT-SVIDs.
       (isGetOrHead && url.startsWith(`${SPIFFE_ISSUER_PATH}/`)) ||
+      // This instance's OAuth Client ID Metadata Document: remote MCP
+      // servers' authorization servers fetch it without credentials. It holds
+      // no secret, only the client's name and redirect URI.
+      (isGetOrHead && url === MCP_OAUTH_CLIENT_METADATA_PATH) ||
       // Public existence check for connected remotes (Claude Code startup
       // guard) — the querystring rides along on request.url
       (isGetOrHead &&

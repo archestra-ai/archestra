@@ -567,33 +567,6 @@ describe("TaskModel", () => {
       expect(released).toBe(0);
     });
 
-    test("handles multiple tasks at once", async () => {
-      const task1 = await TaskModel.create({
-        taskType: "connector_sync",
-        payload: { connectorId: "conn-1" },
-      });
-      const task2 = await TaskModel.create({
-        taskType: "batch_embedding",
-        payload: { documentIds: ["d1"] },
-      });
-
-      // Dequeue both
-      const claim1 = (await claimNext()).claim;
-      const claim2 = (await claimNext()).claim;
-
-      const released = await TaskModel.releaseToQueue([claim1, claim2]);
-      expect(released).toBe(2);
-
-      const rows = await db
-        .select()
-        .from(schema.tasksTable)
-        .where(inArray(schema.tasksTable.id, [task1.id, task2.id]));
-      for (const row of rows) {
-        expect(row.status).toBe("pending");
-        expect(row.attempt).toBe(0);
-      }
-    });
-
     test("decrements each task's own attempt in a mixed batch", async () => {
       const task1 = await TaskModel.create({
         taskType: "connector_sync",

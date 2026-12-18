@@ -40,8 +40,8 @@ import { idArrayCondition } from "./id-array-condition";
  *   from its session): no tombstone, and proposal snapshots stay as written.
  * - `retract` removes a piece for good: a tombstone, the record, the piece in
  *   every proposal snapshot (a proposal left with none is deleted with its
- *   labels) and every label, and the state of every unfinished run
- *   that quotes the record. The tombstone keeps the hashes of the prompts
+ *   labels) and every label, the state of every unfinished run
+ *   that quotes the record, and every curator trajectory that may quote it. The tombstone keeps the hashes of the prompts
  *   withdrawn (`DreamerPromptHash`). What a tombstone withdraws is one rule
  *   (`dreamerWithdrawnSql`) that publication, every read of evidence,
  *   retraction, the run-start reconcile and the migration apply alike: a
@@ -358,8 +358,8 @@ async function saveMinerState(
 /**
  * Take back everything of the person before their user row is deleted, on
  * the caller's executor (the deletion's transaction): their records, their
- * pieces in every proposal snapshot and label, and the unfinished
- * runs that quote them. Tombstones need no help: they cascade with the user.
+ * pieces in every proposal snapshot and label, the unfinished
+ * runs that quote them, and every curator trajectory that may quote them. Tombstones need no help: they cascade with the user.
  */
 export async function retractDreamerUser(
   executor: Transaction,
@@ -408,6 +408,11 @@ export async function retractDreamerUser(
       cites: () => sql`true`,
     });
   }
+  await purgeTrajectories(executor, {
+    where: sql`true`,
+    userId,
+    cites: () => sql`true`,
+  });
 }
 
 /**
@@ -1249,19 +1254,11 @@ async function stripPieces(
     cites: (element: SQL) => SQL;
   },
 ): Promise<number> {
-  const { userId } = params;
   const { table, column } =
     params.from === "proposals"
       ? { table: sql`dreamer_proposals`, column: sql`citations` }
       : { table: sql`dreamer_labels`, column: sql`pieces` };
-  const matches = (element: SQL) =>
-    userId === undefined
-      ? params.cites(element)
-      : sql`(${element} ->> 'userId' = ${userId} and ${params.cites(element)})`;
-  const ofThePerson =
-    userId === undefined
-      ? sql`true`
-      : sql`x.${column} @> jsonb_build_array(jsonb_build_object('userId', ${userId}::text))`;
+  const { matches, ofThePerson } = pieceMatcher(params, sql`x.${column}`);
   const changed = await executor.execute<{ id: string; empty: boolean }>(sql`
     update ${table} x
     set ${column} = coalesce((
@@ -1290,6 +1287,87 @@ async function stripPieces(
     }
   }
   return changed.rows.length;
+}
+
+/**
+ * Which snapshot elements a removal takes: those `cites` keeps, with
+ * `userId` only that person's; and a prefilter on the array `column` that
+ * leaves out rows holding none of the person's pieces before any element is
+ * read.
+ */
+function pieceMatcher(
+  params: { userId?: string; cites: (element: SQL) => SQL },
+  column: SQL,
+): { matches: (element: SQL) => SQL; ofThePerson: SQL } {
+  const { userId } = params;
+  if (userId === undefined) {
+    return { matches: params.cites, ofThePerson: sql`true` };
+  }
+  return {
+    matches: (element) =>
+      sql`(${element} ->> 'userId' = ${userId} and ${params.cites(element)})`,
+    ofThePerson: sql`${column} @> jsonb_build_array(jsonb_build_object('userId', ${userId}::text))`,
+  };
+}
+
+/**
+ * Delete the curator trajectories (as `x`) that `where` keeps and whose
+ * sources hold a piece `cites` keeps (with `userId`, only that person's): a
+ * trajectory quotes its pieces anywhere in its turns, so it goes whole.
+ */
+async function purgeTrajectories(
+  executor: Executor,
+  params: { where: SQL; userId?: string; cites: (element: SQL) => SQL },
+): Promise<number> {
+  const { matches, ofThePerson } = pieceMatcher(params, sql`x.sources`);
+  const deleted = await executor.execute(sql`
+    delete from dreamer_curator_trajectories x
+    where ${params.where}
+      and ${ofThePerson}
+      and exists (
+        select 1 from jsonb_array_elements(x.sources) as m(e)
+        where ${matches(sql`m.e`)})
+    returning x.id`);
+  return deleted.rows.length;
+}
+
+/**
+ * Delete every curator trajectory whose sources a tombstone withdraws or
+ * whose person is gone, by the rule withdrawals purge with: the sweep's
+ * backstop for a withdrawal that did not purge. Returns how many it deleted.
+ */
+export async function purgeWithdrawnTrajectories(
+  executor: Executor,
+): Promise<number> {
+  return purgeTrajectories(executor, {
+    where: sql`true`,
+    cites: (element) => withdrawnSourceSql(sql`x.organization_id`, element),
+  });
+}
+
+/**
+ * Whether the trajectory's `sources` hold a piece a tombstone withdraws or
+ * whose person is gone: such a trajectory is never read, even before the
+ * sweep deletes it.
+ */
+export function trajectoryWithdrawnSql(columns: {
+  organizationId: SQL;
+  sources: SQL;
+}): SQL {
+  return sql`exists (
+    select 1 from jsonb_array_elements(${columns.sources}) as w(e)
+    where ${withdrawnSourceSql(columns.organizationId, sql`w.e`)})`;
+}
+
+function withdrawnSourceSql(organizationId: SQL, element: SQL): SQL {
+  return sql`(
+    not exists (select 1 from "user" pu where pu.id = ${element} ->> 'userId')
+    or ${dreamerWithdrawnSql({
+      organizationId,
+      userId: sql`${element} ->> 'userId'`,
+      pieceKey: sql`${element} ->> 'pieceKey'`,
+      promptHashes: dreamerSnapshotHashesSql(sql`${element} -> 'promptHashes'`),
+    })})`;
 }
 
 /**
@@ -1323,7 +1401,8 @@ function inWithdrawalScope(
  *    every unfinished run of the organization that quotes one;
  * 3. every snapshot piece a tombstone withdraws leaves the proposals and
  *    labels of the organization, a cut superseded since (no record left to
- *    be found by) too.
+ *    be found by) too, and every curator trajectory whose sources hold one
+ *    is deleted.
  * The caller holds the organization's run lock and its unfinished runs (see
  * the lock order of `dreamerEvidence`).
  */
@@ -1400,6 +1479,11 @@ async function enforceWithdrawals(
       cites,
     });
   }
+  await purgeTrajectories(tx, {
+    where: sql`x.organization_id = ${organizationId}`,
+    userId: scope.userId,
+    cites,
+  });
   return { records: ids.length, snapshotted, snapshots };
 }
 

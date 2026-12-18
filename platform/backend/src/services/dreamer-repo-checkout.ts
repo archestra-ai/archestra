@@ -74,7 +74,8 @@ const HISTORY_DEPTH = 50;
 /**
  * Check out `repo` for the curator, or say why not. A repository on the
  * allowlist is read through the GitHub App, with a token narrowed to that
- * repository and read-only contents; any other repository only anonymously
+ * repository and read-only contents, or with the GitHub token the settings
+ * name, which is not narrowed (github.com only); any other repository only anonymously
  * on github.com (it must also be on the allowlist, when one is set). No
  * other host is ever contacted, so a repo name from a session cannot point
  * the backend at an internal service or spend the App's access. Without
@@ -115,7 +116,7 @@ export async function materializeRepoCheckout(
 
   const app =
     appMayRead && settings.githubAppConfigId
-      ? await loadGithubApp({
+      ? await loadGithubAccess({
           organizationId,
           githubAppConfigId: settings.githubAppConfigId,
         })
@@ -132,7 +133,8 @@ export async function materializeRepoCheckout(
   let token: string | null = null;
   if (onAppHost) {
     try {
-      token = await repositoryToken(app, parsed);
+      token =
+        app.kind === "token" ? app.token : await repositoryToken(app, parsed);
     } catch (error) {
       logger.warn(
         { err: error, organizationId, repo },
@@ -219,12 +221,18 @@ const REPO_TOKEN_PERMISSIONS = {
 type GithubRepo = { host: string; owner: string; name: string };
 
 type GithubApp = {
+  kind: "app";
   apiBaseUrl: string;
   webOrigin: string;
   appId: string;
   installationId: string;
   privateKey: string;
 };
+
+/** A GitHub token: it reads every repository its owner reads on github.com. */
+type GithubToken = { kind: "token"; webOrigin: string; token: string };
+
+type GithubAccess = GithubApp | GithubToken;
 
 type GitRun = (
   args: string[],
@@ -251,17 +259,29 @@ function parseGithubRepo(repo: CanonicalRepo): GithubRepo | null {
 }
 
 /**
- * The App behind the settings, or null for anything else: a personal
- * access token cannot be narrowed to one repository, so it is never used.
+ * The GitHub App or the GitHub token behind the settings, or null for
+ * anything else. A token cannot be narrowed to one repository the way an
+ * App's is: it is used only for the allowlisted repositories, as the App is,
+ * on github.com.
  */
-async function loadGithubApp(params: {
+async function loadGithubAccess(params: {
   organizationId: string;
   githubAppConfigId: string;
-}): Promise<GithubApp | null> {
+}): Promise<GithubAccess | null> {
   const definition = await RuntimeCredentialDefinitionModel.findById({
     id: params.githubAppConfigId,
     organizationId: params.organizationId,
   });
+  if (definition?.kind === "secret" && !definition.allowPersonal) {
+    const token = await RuntimeCredentialConnectionModel.resolveValue({
+      organizationId: params.organizationId,
+      credentialId: definition.key,
+      scope: "organization",
+    });
+    return token
+      ? { kind: "token", webOrigin: `https://${GITHUB_DOT_COM_HOST}`, token }
+      : null;
+  }
   if (
     definition?.kind !== "github_app" ||
     !definition.appId ||
@@ -279,6 +299,7 @@ async function loadGithubApp(params: {
     "",
   );
   return {
+    kind: "app",
     apiBaseUrl,
     webOrigin: getGithubWebOrigin(apiBaseUrl),
     appId: definition.appId,

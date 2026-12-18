@@ -41,14 +41,15 @@ const dreamerSettingsTable = pgTable("dreamer_settings", {
     onDelete: "set null",
   }),
   /**
-   * The organization's GitHub App config the Curator reads private repos
-   * with; null reads public repos only.
+   * The organization's GitHub App or GitHub token: the Curator reads the
+   * allowlisted repos with it, and Dreamer opens pull requests in them with
+   * it. Null reads public repos only, and opens no pull request.
    */
   githubAppConfigId: uuid("github_app_config_id").references(
     () => runtimeCredentialDefinitionsTable.id,
     { onDelete: "set null" },
   ),
-  /** The only repos the GitHub App reads, canonical; null for none (public repos are read anonymously). */
+  /** The only repos the credential reads and opens pull requests in, canonical; null for none (public repos are read anonymously). */
   repoAllowlist: text("repo_allowlist").array(),
   /** Mine through OpenRouter's Batch API when the Miner's model allows it. */
   minerBatch: boolean("miner_batch").notNull().default(false),

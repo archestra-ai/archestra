@@ -188,7 +188,7 @@ describe("DesktopTunnelTransport", () => {
         enabled: false,
       });
       await expect(connectToNotes()).rejects.toThrow(
-        'Notes is stopped on "MBP-0142". Start it on the Devices tab',
+        'Notes is stopped on "MBP-0142". Connect it again in the MCP registry',
       );
       expect(asked).toEqual([]);
     } finally {

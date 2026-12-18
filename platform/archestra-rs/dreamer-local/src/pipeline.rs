@@ -701,7 +701,6 @@ impl<L: Llm> Curation<'_, L> {
                 .max()
                 .unwrap_or(LineBudget(0)),
             dismissals: Vec::new(),
-            dismissed_fingerprints: BTreeSet::new(),
             checkout: snapshot.as_ref().map(|s| s.index.clone()),
             personal: BTreeMap::from([(OwnerId(OWNER.to_owned()), self.inventory.clone())]),
             documented: BTreeSet::new(),

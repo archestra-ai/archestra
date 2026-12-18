@@ -170,7 +170,7 @@ export function SubscriptionDisconnectButton({
  * Asks before the viewer's own subscription is disconnected, as Model
  * Providers does: what goes with its key, then Disconnect.
  */
-export function SubscriptionDisconnectDialog({
+function SubscriptionDisconnectDialog({
   keyId,
   label,
   open,
@@ -220,7 +220,7 @@ export function SubscriptionDisconnectDialog({
  * Why a subscription cannot be disconnected: a knowledge base runs on its
  * key. Null when it can.
  */
-export function subscriptionDisconnectBlockedReason(
+function subscriptionDisconnectBlockedReason(
   knowledgeBaseUsages: string[],
 ): string | null {
   return knowledgeBaseUsages.length > 0

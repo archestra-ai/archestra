@@ -1,11 +1,12 @@
 "use client";
 
-import { ChevronDown, Loader2, Play } from "lucide-react";
+import { ChevronDown, Loader2, Play, Route, Square } from "lucide-react";
 import {
   CollectionFilters,
   FilterBar,
   FilterSelect,
 } from "@/components/filter-bar";
+import Link from "@/components/link";
 import { PageLayout } from "@/components/page-layout";
 import { QueryLoadError } from "@/components/query-load-error";
 import { Button } from "@/components/ui/button";
@@ -21,6 +22,7 @@ import {
   useDreamerPeople,
   useDreamerRuns,
   useStartDreamerRun,
+  useStopDreamerRun,
 } from "./_parts/dreamer.query";
 import {
   OWNER_ALL,
@@ -28,6 +30,7 @@ import {
   parseOwnerFilter,
   runLabel,
   runStatusLabel,
+  trajectoriesHref,
 } from "./_parts/dreamer.utils";
 import { InsightsTab } from "./_parts/insights-tab";
 import { ProposalsTab } from "./_parts/proposals-tab";
@@ -38,6 +41,7 @@ export default function DreamerPage() {
   const { searchParams, setFilters } = useDataTableQueryParams();
   const runs = useDreamerRuns();
   const startRun = useStartDreamerRun();
+  const stopRun = useStopDreamerRun();
   const people = useDreamerPeople();
   const admin = people.data?.admin ?? false;
 
@@ -53,13 +57,15 @@ export default function DreamerPage() {
   const runId =
     tab === "proposals" ? pickedRunId : (pickedRunId ?? latestRunId);
   const runFilterDefault = tab === "proposals" ? RUN_FOR_REVIEW : latestRunId;
-  const runActive = runs.data?.some(isRunActive) ?? false;
+  const activeRun = runs.data?.find(isRunActive);
   const lastRun = runs.data?.[0];
   const runTab = tab === "proposals" || tab === "insights";
   const hasActiveFilters =
     owner !== OWNER_ALL ||
     (tab === "proposals" ? pickedRunId !== undefined : runId !== latestRunId);
   const clearFilters = () => setFilters({ owner: null, run: null });
+  // With Up for review picked there is no run: the latest one is offered.
+  const trajectoryRunId = admin ? (runId ?? latestRunId) : undefined;
   // A person to pick is offered only to a dreamer admin; a record is never
   // the team's, so the records tab has no Team.
   const ownerItems = [
@@ -118,34 +124,58 @@ export default function DreamerPage() {
               </span>
             </span>
           )}
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                size="sm"
-                disabled={runActive || startRun.isPending || runs.isPending}
-              >
-                <Play className="size-4" />
-                <span>Run</span>
-                <ChevronDown className="size-4" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              {RUN_SESSIONS.map((sessions) => (
-                <DropdownMenuItem
-                  key={sessions}
-                  onSelect={() => startRun.mutate(sessions)}
+          {activeRun ? (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={stopRun.isPending}
+              onClick={() => stopRun.mutate(activeRun.id)}
+            >
+              <Square className="size-4" />
+              <span>Stop</span>
+            </Button>
+          ) : (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  size="sm"
+                  disabled={startRun.isPending || runs.isPending}
                 >
-                  Last {sessions} sessions per person
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
+                  <Play className="size-4" />
+                  <span>Run</span>
+                  <ChevronDown className="size-4" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                {RUN_SESSIONS.map((sessions) => (
+                  <DropdownMenuItem
+                    key={sessions}
+                    onSelect={() => startRun.mutate(sessions)}
+                  >
+                    Last {sessions} sessions per person
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
         </div>
       }
     >
       {runTab && (
         <CollectionFilters>
-          <FilterBar leading>
+          <FilterBar
+            leading
+            actions={
+              trajectoryRunId && (
+                <Button asChild size="sm" variant="ghost">
+                  <Link href={trajectoriesHref(trajectoryRunId)}>
+                    <Route className="size-4" />
+                    <span>Trajectories</span>
+                  </Link>
+                </Button>
+              )
+            }
+          >
             <FilterSelect
               value={runId ?? runFilterDefault ?? ""}
               inactiveValue={runFilterDefault ?? ""}

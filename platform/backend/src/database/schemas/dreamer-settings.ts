@@ -1,8 +1,16 @@
-import { jsonb, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import {
+  boolean,
+  jsonb,
+  pgTable,
+  text,
+  timestamp,
+  uuid,
+} from "drizzle-orm/pg-core";
 import type { DreamerThresholds } from "@/types/dreamer";
 import llmProviderApiKeysTable from "./llm-provider-api-key";
 import modelsTable from "./model";
 import organizationsTable from "./organization";
+import runtimeCredentialDefinitionsTable from "./runtime-credential-definition";
 
 /**
  * Dreamer: the organization's settings of the pipeline. The LLM key and the
@@ -28,6 +36,23 @@ const dreamerSettingsTable = pgTable("dreamer_settings", {
   runModelId: uuid("run_model_id").references(() => modelsTable.id, {
     onDelete: "set null",
   }),
+  /** The Grouper's model, under the run's key; null for the run's model. */
+  grouperModelId: uuid("grouper_model_id").references(() => modelsTable.id, {
+    onDelete: "set null",
+  }),
+  /**
+   * The organization's GitHub App or GitHub token: the Curator reads the
+   * allowlisted repos with it, and Dreamer opens pull requests in them with
+   * it. Null reads public repos only, and opens no pull request.
+   */
+  githubAppConfigId: uuid("github_app_config_id").references(
+    () => runtimeCredentialDefinitionsTable.id,
+    { onDelete: "set null" },
+  ),
+  /** The only repos the credential reads and opens pull requests in, canonical; null for none (public repos are read anonymously). */
+  repoAllowlist: text("repo_allowlist").array(),
+  /** Mine through OpenRouter's Batch API when the Miner's model allows it. */
+  minerBatch: boolean("miner_batch").notNull().default(false),
   thresholds: jsonb("thresholds")
     .$type<Partial<DreamerThresholds>>()
     .notNull()

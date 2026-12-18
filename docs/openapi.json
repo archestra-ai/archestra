@@ -174457,9 +174457,6 @@
                         "connectionRuntimeHandoffEnabled": {
                           "type": "boolean"
                         },
-                        "connectionAppEnabled": {
-                          "type": "boolean"
-                        },
                         "connectionRuntimeHandoffInstructions": {
                           "nullable": true,
                           "type": "string"
@@ -174806,7 +174803,6 @@
                         "connectionLlmProxyEnabled",
                         "connectionPluginsEnabled",
                         "connectionRuntimeHandoffEnabled",
-                        "connectionAppEnabled",
                         "connectionRuntimeHandoffInstructions",
                         "modelProviderOverrides",
                         "messagingChannelOverrides",
@@ -175091,9 +175087,6 @@
                             },
                             "devFeedbackEnabled": {
                               "type": "boolean"
-                            },
-                            "connectAppEnabled": {
-                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -175133,8 +175126,7 @@
                             "kbBm25DefaultB",
                             "kbContextualRetrievalDefaultMode",
                             "kbGoogleDriveOAuth",
-                            "devFeedbackEnabled",
-                            "connectAppEnabled"
+                            "devFeedbackEnabled"
                           ],
                           "additionalProperties": false
                         },
@@ -211311,25 +211303,6 @@
         }
       }
     },
-    "/api/client-connections/installer": {
-      "get": {
-        "operationId": "getClientConnectionInstaller",
-        "tags": [
-          "Connection Setups"
-        ],
-        "description": "Public, credential-free Node.js client connection installer.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
-        "responses": {
-          "200": {
-            "description": "Default Response"
-          }
-        },
-        "x-required-permissions": {
-          "kind": "none",
-          "note": "None (no additional RBAC permission required)",
-          "permissions": []
-        }
-      }
-    },
     "/api/client-connections": {
       "post": {
         "operationId": "startClientConnection",
@@ -211484,10 +211457,6 @@
                         "type": "string",
                         "pattern": "^\\d+\\.\\d+\\.\\d+$"
                       },
-                      "run": {
-                        "type": "string",
-                        "pattern": "^[a-f0-9]{32}$"
-                      },
                       "signIn": {
                         "type": "boolean"
                       }
@@ -211528,9 +211497,6 @@
                     },
                     "interval": {
                       "type": "number"
-                    },
-                    "fromPage": {
-                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -214331,10 +214297,6 @@
                     "format": "uuid",
                     "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                   },
-                  "run": {
-                    "type": "string",
-                    "pattern": "^[a-f0-9]{32}$"
-                  },
                   "programVersion": {
                     "type": "string",
                     "pattern": "^\\d+\\.\\d+\\.\\d+$"
@@ -215618,14 +215580,10 @@
                         "revokeToken"
                       ],
                       "additionalProperties": false
-                    },
-                    "fromPage": {
-                      "type": "boolean"
                     }
                   },
                   "required": [
-                    "plan",
-                    "fromPage"
+                    "plan"
                   ],
                   "additionalProperties": false
                 }
@@ -215878,7 +215836,7 @@
         "tags": [
           "Connection Setups"
         ],
-        "description": "Builds the setup of each app of a signed-in `archestra` on the server, with no approval: from the Connect page's choices of the run it names, else from the app's earlier setup on that computer, else from the Connect page's defaults. Each setup belongs to the CLI grant of the connect token; the program then gets its plan from `POST /api/client-connections/refresh`.\n\nAuthentication:\n\nNot required.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
+        "description": "Builds the setup of each app of a signed-in `archestra` on the server, with no approval: from the app's earlier setup on that computer, else from the Connect page's defaults. Each setup belongs to the CLI grant of the connect token; the program then gets its plan from `POST /api/client-connections/refresh`.\n\nAuthentication:\n\nNot required.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
         "requestBody": {
           "required": true,
           "content": {
@@ -215960,10 +215918,6 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 64
-                  },
-                  "run": {
-                    "type": "string",
-                    "pattern": "^[a-f0-9]{32}$"
                   },
                   "programVersion": {
                     "type": "string",
@@ -217452,41 +217406,6 @@
                             ],
                             "additionalProperties": false
                           },
-                          "fromPage": {
-                            "nullable": true,
-                            "type": "object",
-                            "properties": {
-                              "exclude": {
-                                "type": "array",
-                                "items": {
-                                  "type": "string",
-                                  "enum": [
-                                    "tools",
-                                    "skills",
-                                    "proxy",
-                                    "plugins"
-                                  ]
-                                }
-                              },
-                              "gateway": {
-                                "nullable": true,
-                                "type": "string"
-                              },
-                              "plugins": {
-                                "nullable": true,
-                                "type": "array",
-                                "items": {
-                                  "type": "string"
-                                }
-                              }
-                            },
-                            "required": [
-                              "exclude",
-                              "gateway",
-                              "plugins"
-                            ],
-                            "additionalProperties": false
-                          },
                           "fromProgram": {
                             "type": "object",
                             "properties": {
@@ -217516,7 +217435,6 @@
                           "clientId",
                           "mode",
                           "previous",
-                          "fromPage",
                           "revokedInArchestra"
                         ],
                         "additionalProperties": false
@@ -218227,1096 +218145,6 @@
           "permissions": []
         },
         "description": "Authentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)"
-      }
-    },
-    "/api/client-connections/runs": {
-      "post": {
-        "operationId": "startClientConnectionRun",
-        "tags": [
-          "Connection Setups"
-        ],
-        "description": "Makes a connect run for the Connect page's click: a short-lived id that the archestra program takes from the page's link or download, so that the page can show the connect as it goes. It never replaces the approval.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "clientId": {
-                    "type": "string",
-                    "enum": [
-                      "claude-code",
-                      "cursor",
-                      "codex",
-                      "chatgpt",
-                      "claude-desktop",
-                      "copilot-cli",
-                      "opencode",
-                      "kilo",
-                      "pi",
-                      "kimi-code",
-                      "grok-build"
-                    ]
-                  },
-                  "platform": {
-                    "type": "string",
-                    "enum": [
-                      "macos",
-                      "linux",
-                      "windows"
-                    ]
-                  },
-                  "gateway": {
-                    "type": "string",
-                    "pattern": "^[A-Za-z0-9_-]{1,128}$"
-                  },
-                  "plugins": {
-                    "maxItems": 555,
-                    "type": "array",
-                    "items": {
-                      "type": "string",
-                      "pattern": "^[A-Za-z0-9._-]{1,128}$"
-                    }
-                  },
-                  "exclude": {
-                    "maxItems": 4,
-                    "type": "array",
-                    "items": {
-                      "type": "string",
-                      "enum": [
-                        "tools",
-                        "skills",
-                        "proxy",
-                        "plugins"
-                      ]
-                    }
-                  }
-                },
-                "required": [
-                  "clientId",
-                  "platform"
-                ],
-                "additionalProperties": false
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "id": {
-                      "type": "string",
-                      "pattern": "^[a-f0-9]{32}$"
-                    },
-                    "expiresAt": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "id",
-                    "expiresAt"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_validation_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_authentication_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_authorization_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        },
-                        "details": {
-                          "type": "object",
-                          "additionalProperties": {}
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_not_found_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_conflict_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_internal_server_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          }
-        },
-        "x-required-permissions": {
-          "kind": "none",
-          "note": "None (no additional RBAC permission required)",
-          "permissions": []
-        }
-      }
-    },
-    "/api/client-connections/runs/take": {
-      "post": {
-        "operationId": "takeClientConnectionRun",
-        "tags": [
-          "Connection Setups"
-        ],
-        "description": "The archestra program takes the connect run that a link or a download named, once, and learns its app. 409: already taken; 410: expired.\n\nAuthentication:\n\nNot required.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "run": {
-                    "type": "string",
-                    "pattern": "^[a-f0-9]{32}$"
-                  }
-                },
-                "required": [
-                  "run"
-                ]
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "clientId": {
-                      "type": "string",
-                      "enum": [
-                        "claude-code",
-                        "cursor",
-                        "codex",
-                        "chatgpt",
-                        "claude-desktop",
-                        "copilot-cli",
-                        "opencode",
-                        "kilo",
-                        "pi",
-                        "kimi-code",
-                        "grok-build"
-                      ]
-                    }
-                  },
-                  "required": [
-                    "clientId"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_validation_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_authentication_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_authorization_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        },
-                        "details": {
-                          "type": "object",
-                          "additionalProperties": {}
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_not_found_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_conflict_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_internal_server_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          }
-        },
-        "x-required-permissions": {
-          "kind": "none",
-          "note": "None (no additional RBAC permission required)",
-          "permissions": []
-        }
-      }
-    },
-    "/api/client-connections/runs/{id}": {
-      "get": {
-        "operationId": "getClientConnectionRun",
-        "tags": [
-          "Connection Setups"
-        ],
-        "description": "The state of one of the signed-in user's connect runs, and the result the program reported for its app.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
-        "parameters": [
-          {
-            "schema": {
-              "type": "string",
-              "pattern": "^[a-f0-9]{32}$"
-            },
-            "in": "path",
-            "name": "id",
-            "required": true
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "state": {
-                      "type": "string",
-                      "enum": [
-                        "waiting",
-                        "taken",
-                        "approval",
-                        "working",
-                        "done",
-                        "failed",
-                        "declined",
-                        "expired"
-                      ]
-                    },
-                    "clientId": {
-                      "type": "string",
-                      "enum": [
-                        "claude-code",
-                        "cursor",
-                        "codex",
-                        "chatgpt",
-                        "claude-desktop",
-                        "copilot-cli",
-                        "opencode",
-                        "kilo",
-                        "pi",
-                        "kimi-code",
-                        "grok-build"
-                      ]
-                    },
-                    "expiresAt": {
-                      "type": "string"
-                    },
-                    "approval": {
-                      "type": "object",
-                      "properties": {
-                        "expiresAt": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "expiresAt"
-                      ],
-                      "additionalProperties": false
-                    },
-                    "approvedByAnotherAccount": {
-                      "type": "boolean",
-                      "enum": [
-                        true
-                      ]
-                    },
-                    "reconnect": {
-                      "type": "boolean",
-                      "enum": [
-                        true
-                      ]
-                    },
-                    "plan": {
-                      "type": "object",
-                      "properties": {
-                        "signIn": {
-                          "nullable": true,
-                          "type": "object",
-                          "properties": {
-                            "howTo": {
-                              "type": "string"
-                            }
-                          },
-                          "required": [
-                            "howTo"
-                          ],
-                          "additionalProperties": false
-                        }
-                      },
-                      "required": [
-                        "signIn"
-                      ],
-                      "additionalProperties": false
-                    },
-                    "result": {
-                      "type": "object",
-                      "properties": {
-                        "parts": {
-                          "maxItems": 16,
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "properties": {
-                              "part": {
-                                "type": "string",
-                                "enum": [
-                                  "tools",
-                                  "proxy",
-                                  "skills",
-                                  "plugins",
-                                  "launch"
-                                ]
-                              },
-                              "label": {
-                                "type": "string",
-                                "maxLength": 100
-                              },
-                              "state": {
-                                "type": "string",
-                                "enum": [
-                                  "done",
-                                  "needs_step"
-                                ]
-                              },
-                              "detail": {
-                                "type": "string",
-                                "maxLength": 2000
-                              }
-                            },
-                            "required": [
-                              "part",
-                              "label",
-                              "state"
-                            ],
-                            "additionalProperties": false
-                          }
-                        },
-                        "signIn": {
-                          "type": "object",
-                          "properties": {
-                            "state": {
-                              "type": "string",
-                              "enum": [
-                                "done",
-                                "needed",
-                                "failed"
-                              ]
-                            },
-                            "at": {
-                              "type": "string",
-                              "maxLength": 64
-                            }
-                          },
-                          "required": [
-                            "state"
-                          ],
-                          "additionalProperties": false
-                        },
-                        "clientId": {
-                          "type": "string",
-                          "enum": [
-                            "claude-code",
-                            "cursor",
-                            "codex",
-                            "chatgpt",
-                            "claude-desktop",
-                            "copilot-cli",
-                            "opencode",
-                            "kilo",
-                            "pi",
-                            "kimi-code",
-                            "grok-build"
-                          ]
-                        },
-                        "outcome": {
-                          "type": "string",
-                          "enum": [
-                            "applied",
-                            "failed"
-                          ]
-                        },
-                        "reportedAt": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "clientId",
-                        "outcome",
-                        "reportedAt"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "state",
-                    "clientId",
-                    "expiresAt"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_validation_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_authentication_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_authorization_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        },
-                        "details": {
-                          "type": "object",
-                          "additionalProperties": {}
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_not_found_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_conflict_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_internal_server_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          }
-        },
-        "x-required-permissions": {
-          "kind": "none",
-          "note": "None (no additional RBAC permission required)",
-          "permissions": []
-        }
       }
     },
     "/v1/cohere/chat": {
@@ -220285,9 +219113,6 @@
                         },
                         "devFeedbackEnabled": {
                           "type": "boolean"
-                        },
-                        "connectAppEnabled": {
-                          "type": "boolean"
                         }
                       },
                       "required": [
@@ -220327,8 +219152,7 @@
                         "kbBm25DefaultB",
                         "kbContextualRetrievalDefaultMode",
                         "kbGoogleDriveOAuth",
-                        "devFeedbackEnabled",
-                        "connectAppEnabled"
+                        "devFeedbackEnabled"
                       ],
                       "additionalProperties": false
                     },
@@ -220393,7 +219217,383 @@
         "tags": [
           "Connection Setups"
         ],
-        "description": "List the coding clients the signed-in user connected through the Connect page, from their redeemed setup tickets and, for clients the gateway can tell apart, their gateway sign-in.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
+        "description": "What the signed-in user connected: whether the archestra app is signed in for them, and their coding clients, from their redeemed setups and, for clients the gateway can tell apart, their gateway sign-in.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "appSignedIn": {
+                      "type": "boolean"
+                    },
+                    "clients": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "clientId": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 2048
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "lastConnectedAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "deviceNames": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "lastSeenAt": {
+                            "nullable": true,
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "parts": {
+                            "maxItems": 16,
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "part": {
+                                  "type": "string",
+                                  "enum": [
+                                    "tools",
+                                    "proxy",
+                                    "skills",
+                                    "plugins",
+                                    "launch"
+                                  ]
+                                },
+                                "label": {
+                                  "type": "string",
+                                  "maxLength": 100
+                                },
+                                "state": {
+                                  "type": "string",
+                                  "enum": [
+                                    "done",
+                                    "needs_step"
+                                  ]
+                                },
+                                "detail": {
+                                  "type": "string",
+                                  "maxLength": 2000
+                                }
+                              },
+                              "required": [
+                                "part",
+                                "label",
+                                "state"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "signIn": {
+                            "type": "object",
+                            "properties": {
+                              "state": {
+                                "type": "string",
+                                "enum": [
+                                  "done",
+                                  "needed",
+                                  "failed"
+                                ]
+                              },
+                              "at": {
+                                "type": "string"
+                              },
+                              "howTo": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "state"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "reportedAt": {
+                            "type": "string"
+                          },
+                          "disconnectedAt": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "clientId",
+                          "name",
+                          "lastConnectedAt",
+                          "deviceNames",
+                          "lastSeenAt"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "appSignedIn",
+                    "clients"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_validation_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authentication_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authorization_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_not_found_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_conflict_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_internal_server_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        "x-required-permissions": {
+          "kind": "none",
+          "note": "None (no additional RBAC permission required)",
+          "permissions": []
+        }
+      }
+    },
+    "/api/connected-devices": {
+      "get": {
+        "operationId": "getConnectedDevices",
+        "tags": [
+          "Connection Setups"
+        ],
+        "description": "The computers the archestra app is signed in on for the signed-in user, each with the agents it connected, whether it is online, its version and its MCP servers.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
         "responses": {
           "200": {
             "description": "Default Response",
@@ -220404,105 +219604,151 @@
                   "items": {
                     "type": "object",
                     "properties": {
-                      "clientId": {
-                        "type": "string",
-                        "minLength": 1,
-                        "maxLength": 2048
+                      "id": {
+                        "type": "string"
                       },
                       "name": {
                         "type": "string"
                       },
-                      "lastConnectedAt": {
+                      "platform": {
+                        "type": "string",
+                        "enum": [
+                          "macos",
+                          "linux",
+                          "windows"
+                        ]
+                      },
+                      "signedInAt": {
                         "type": "string",
                         "format": "date-time"
                       },
-                      "deviceNames": {
-                        "type": "array",
-                        "items": {
-                          "type": "string"
-                        }
-                      },
-                      "lastSeenAt": {
+                      "lastActiveAt": {
                         "nullable": true,
                         "type": "string",
                         "format": "date-time"
                       },
-                      "parts": {
-                        "maxItems": 16,
+                      "online": {
+                        "type": "boolean"
+                      },
+                      "agents": {
                         "type": "array",
                         "items": {
                           "type": "object",
                           "properties": {
-                            "part": {
-                              "type": "string",
-                              "enum": [
-                                "tools",
-                                "proxy",
-                                "skills",
-                                "plugins",
-                                "launch"
-                              ]
+                            "clientId": {
+                              "type": "string"
                             },
-                            "label": {
-                              "type": "string",
-                              "maxLength": 100
-                            },
-                            "state": {
-                              "type": "string",
-                              "enum": [
-                                "done",
-                                "needs_step"
-                              ]
-                            },
-                            "detail": {
-                              "type": "string",
-                              "maxLength": 2000
+                            "name": {
+                              "type": "string"
                             }
                           },
                           "required": [
-                            "part",
-                            "label",
-                            "state"
+                            "clientId",
+                            "name"
                           ],
                           "additionalProperties": false
                         }
                       },
-                      "signIn": {
+                      "programVersion": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "programUpdate": {
+                        "nullable": true,
                         "type": "object",
                         "properties": {
-                          "state": {
-                            "type": "string",
-                            "enum": [
-                              "done",
-                              "needed",
-                              "failed"
-                            ]
-                          },
-                          "at": {
-                            "type": "string"
-                          },
-                          "howTo": {
+                          "version": {
+                            "nullable": true,
                             "type": "string"
                           }
                         },
                         "required": [
-                          "state"
+                          "version"
                         ],
                         "additionalProperties": false
                       },
-                      "reportedAt": {
-                        "type": "string"
+                      "programAutoUpdate": {
+                        "type": "boolean"
                       },
-                      "disconnectedAt": {
-                        "type": "string"
+                      "servers": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "catalogId": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            },
+                            "icon": {
+                              "nullable": true,
+                              "type": "string"
+                            },
+                            "iconUrl": {
+                              "nullable": true,
+                              "type": "string"
+                            },
+                            "state": {
+                              "nullable": true,
+                              "type": "string",
+                              "enum": [
+                                "no_command",
+                                "starting",
+                                "running",
+                                "failed",
+                                "stopped"
+                              ]
+                            },
+                            "lastError": {
+                              "nullable": true,
+                              "type": "string"
+                            },
+                            "command": {
+                              "nullable": true,
+                              "type": "string"
+                            },
+                            "url": {
+                              "nullable": true,
+                              "type": "string"
+                            },
+                            "enabled": {
+                              "type": "boolean"
+                            },
+                            "toolCount": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "catalogId",
+                            "name",
+                            "icon",
+                            "iconUrl",
+                            "state",
+                            "lastError",
+                            "command",
+                            "url",
+                            "enabled",
+                            "toolCount"
+                          ],
+                          "additionalProperties": false
+                        }
                       }
                     },
                     "required": [
-                      "clientId",
+                      "id",
                       "name",
-                      "lastConnectedAt",
-                      "deviceNames",
-                      "lastSeenAt"
+                      "platform",
+                      "signedInAt",
+                      "lastActiveAt",
+                      "online",
+                      "agents",
+                      "programVersion",
+                      "programUpdate",
+                      "programAutoUpdate",
+                      "servers"
                     ],
                     "additionalProperties": false
                   }
@@ -220750,295 +219996,22 @@
         }
       }
     },
-    "/api/connected-clients/disconnect-reference": {
-      "get": {
-        "operationId": "getDisconnectReference",
-        "tags": [
-          "Connection Setups"
-        ],
-        "description": "A reference for the signed-in user's cleanup prompt. Guardrails leave the first conversation of that user that presents it unchecked until it expires, so the cleanup can remove the gateway and the Guardrails helpers without depending on them. Only a browser session gets one: an API key or a service account cannot exempt a conversation.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
-        "responses": {
-          "200": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "reference": {
-                      "type": "string"
-                    },
-                    "expiresAt": {
-                      "type": "string",
-                      "format": "date-time",
-                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
-                    }
-                  },
-                  "required": [
-                    "reference",
-                    "expiresAt"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_validation_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_authentication_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_authorization_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        },
-                        "details": {
-                          "type": "object",
-                          "additionalProperties": {}
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_not_found_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_conflict_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_internal_server_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          }
-        },
-        "x-required-permissions": {
-          "kind": "none",
-          "note": "None (no additional RBAC permission required)",
-          "permissions": []
-        }
-      }
-    },
-    "/api/connected-clients/{clientId}": {
+    "/api/connected-devices/{id}": {
       "delete": {
-        "operationId": "disconnectConnectedClient",
+        "operationId": "revokeConnectedDevice",
         "tags": [
           "Connection Setups"
         ],
-        "description": "Disconnect one of the signed-in user's coding clients: it leaves the connected list and the skill share links its setups created are revoked. Where the gateway can tell the client apart by its OAuth client (Claude Code, Amp), the user's tokens and consent for it are deleted too; other clients keep their gateway sign-in until it expires. Local client configuration is removed separately by /disconnect.md.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
+        "description": "Revoke one computer of the signed-in user: the sign-in of the archestra app on it ends, with the setups of its agents, its MCP servers and its session uploads.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
         "parameters": [
           {
             "schema": {
               "type": "string",
-              "minLength": 1,
-              "maxLength": 2048
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
             },
             "in": "path",
-            "name": "clientId",
+            "name": "id",
             "required": true
           }
         ],
@@ -223252,633 +222225,6 @@
                     "expiresAt",
                     "tokenStart",
                     "plugins"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_validation_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_authentication_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_authorization_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        },
-                        "details": {
-                          "type": "object",
-                          "additionalProperties": {}
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_not_found_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_conflict_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_internal_server_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          }
-        },
-        "x-required-permissions": {
-          "kind": "none",
-          "note": "None (no additional RBAC permission required)",
-          "permissions": []
-        }
-      }
-    },
-    "/api/connection-setups/virtual-key": {
-      "post": {
-        "operationId": "createConnectionVirtualKey",
-        "tags": [
-          "Connection Setups"
-        ],
-        "description": "Provision (or reuse) the caller's personal connection virtual key for a provider and return its value once. Backs the manual /connection flow's virtual-key option; mirrors the auto-provisioning done by the one-command setup. Requires llmVirtualKey:create.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "provider": {
-                    "type": "string",
-                    "enum": [
-                      "openai",
-                      "gemini",
-                      "anthropic",
-                      "bedrock",
-                      "cohere",
-                      "cerebras",
-                      "mistral",
-                      "perplexity",
-                      "groq",
-                      "xai",
-                      "openrouter",
-                      "vllm",
-                      "ollama",
-                      "ollama-native",
-                      "zhipuai",
-                      "deepseek",
-                      "minimax",
-                      "kimi",
-                      "kimi-code",
-                      "azure",
-                      "github-copilot",
-                      "microsoft-365-copilot",
-                      "archestra",
-                      "voyage",
-                      "jev"
-                    ]
-                  }
-                },
-                "required": [
-                  "provider"
-                ]
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "value": {
-                      "type": "string"
-                    },
-                    "name": {
-                      "type": "string"
-                    },
-                    "creditWarning": {
-                      "type": "object",
-                      "properties": {
-                        "kind": {
-                          "type": "string",
-                          "enum": [
-                            "insufficient_balance",
-                            "unverified"
-                          ]
-                        },
-                        "keyName": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "kind",
-                        "keyName"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "value",
-                    "name"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_validation_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_authentication_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_authorization_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        },
-                        "details": {
-                          "type": "object",
-                          "additionalProperties": {}
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_not_found_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_conflict_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_internal_server_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          }
-        },
-        "x-required-permissions": {
-          "kind": "none",
-          "note": "None (no additional RBAC permission required)",
-          "permissions": []
-        }
-      }
-    },
-    "/api/connection-setups/passthrough-key": {
-      "post": {
-        "operationId": "createConnectionPassthroughKey",
-        "tags": [
-          "Connection Setups"
-        ],
-        "description": "Provision (or reuse) the caller's personal passthrough virtual key scoped to an LLM proxy and return its value once. Backs the manual /connection flow's X-Archestra-Virtual-Key attribution step for Claude Code and Claude Desktop. Requires llmVirtualKey:create.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "llmProxyId": {
-                    "type": "string",
-                    "format": "uuid",
-                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-                  }
-                },
-                "required": [
-                  "llmProxyId"
-                ]
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "value": {
-                      "type": "string"
-                    },
-                    "name": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "value",
-                    "name"
                   ],
                   "additionalProperties": false
                 }
@@ -228991,285 +227337,6 @@
                     ],
                     "additionalProperties": false
                   }
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_validation_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_authentication_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_authorization_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        },
-                        "details": {
-                          "type": "object",
-                          "additionalProperties": {}
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_not_found_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_conflict_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_internal_server_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          }
-        },
-        "x-required-permissions": {
-          "kind": "none",
-          "note": "None (no additional RBAC permission required)",
-          "permissions": []
-        }
-      }
-    },
-    "/api/desktop-devices/{id}": {
-      "delete": {
-        "operationId": "deleteDesktopDevice",
-        "tags": [
-          "Desktop Devices"
-        ],
-        "description": "Remove the signed-in user's device. Its device key stops working.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
-        "parameters": [
-          {
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-            },
-            "in": "path",
-            "name": "id",
-            "required": true
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "success": {
-                      "type": "boolean"
-                    }
-                  },
-                  "required": [
-                    "success"
-                  ],
-                  "additionalProperties": false
                 }
               }
             }
@@ -268540,7 +266607,8 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation",
                                   "dreamer:miner",
-                                  "dreamer:run"
+                                  "dreamer:run",
+                                  "dreamer:embed"
                                 ]
                               },
                               "reasoningEffort": {
@@ -269223,7 +267291,8 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation",
                                   "dreamer:miner",
-                                  "dreamer:run"
+                                  "dreamer:run",
+                                  "dreamer:embed"
                                 ]
                               },
                               "reasoningEffort": {
@@ -270510,7 +268579,8 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation",
                                   "dreamer:miner",
-                                  "dreamer:run"
+                                  "dreamer:run",
+                                  "dreamer:embed"
                                 ]
                               },
                               "reasoningEffort": {
@@ -271313,7 +269383,8 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation",
                                   "dreamer:miner",
-                                  "dreamer:run"
+                                  "dreamer:run",
+                                  "dreamer:embed"
                                 ]
                               },
                               "reasoningEffort": {
@@ -272116,7 +270187,8 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation",
                                   "dreamer:miner",
-                                  "dreamer:run"
+                                  "dreamer:run",
+                                  "dreamer:embed"
                                 ]
                               },
                               "reasoningEffort": {
@@ -272919,7 +270991,8 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation",
                                   "dreamer:miner",
-                                  "dreamer:run"
+                                  "dreamer:run",
+                                  "dreamer:embed"
                                 ]
                               },
                               "reasoningEffort": {
@@ -273722,7 +271795,8 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation",
                                   "dreamer:miner",
-                                  "dreamer:run"
+                                  "dreamer:run",
+                                  "dreamer:embed"
                                 ]
                               },
                               "reasoningEffort": {
@@ -274419,7 +272493,8 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation",
                                   "dreamer:miner",
-                                  "dreamer:run"
+                                  "dreamer:run",
+                                  "dreamer:embed"
                                 ]
                               },
                               "reasoningEffort": {
@@ -275103,7 +273178,8 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation",
                                   "dreamer:miner",
-                                  "dreamer:run"
+                                  "dreamer:run",
+                                  "dreamer:embed"
                                 ]
                               },
                               "reasoningEffort": {
@@ -278006,7 +276082,8 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation",
                                   "dreamer:miner",
-                                  "dreamer:run"
+                                  "dreamer:run",
+                                  "dreamer:embed"
                                 ]
                               },
                               "reasoningEffort": {
@@ -281479,7 +279556,8 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation",
                                   "dreamer:miner",
-                                  "dreamer:run"
+                                  "dreamer:run",
+                                  "dreamer:embed"
                                 ]
                               },
                               "reasoningEffort": {
@@ -282162,7 +280240,8 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation",
                                   "dreamer:miner",
-                                  "dreamer:run"
+                                  "dreamer:run",
+                                  "dreamer:embed"
                                 ]
                               },
                               "reasoningEffort": {
@@ -282845,7 +280924,8 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation",
                                   "dreamer:miner",
-                                  "dreamer:run"
+                                  "dreamer:run",
+                                  "dreamer:embed"
                                 ]
                               },
                               "reasoningEffort": {
@@ -283528,7 +281608,8 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation",
                                   "dreamer:miner",
-                                  "dreamer:run"
+                                  "dreamer:run",
+                                  "dreamer:embed"
                                 ]
                               },
                               "reasoningEffort": {
@@ -284211,7 +282292,8 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation",
                                   "dreamer:miner",
-                                  "dreamer:run"
+                                  "dreamer:run",
+                                  "dreamer:embed"
                                 ]
                               },
                               "reasoningEffort": {
@@ -284894,7 +282976,8 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation",
                                   "dreamer:miner",
-                                  "dreamer:run"
+                                  "dreamer:run",
+                                  "dreamer:embed"
                                 ]
                               },
                               "reasoningEffort": {
@@ -285577,7 +283660,8 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation",
                                   "dreamer:miner",
-                                  "dreamer:run"
+                                  "dreamer:run",
+                                  "dreamer:embed"
                                 ]
                               },
                               "reasoningEffort": {
@@ -286260,7 +284344,8 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation",
                                   "dreamer:miner",
-                                  "dreamer:run"
+                                  "dreamer:run",
+                                  "dreamer:embed"
                                 ]
                               },
                               "reasoningEffort": {
@@ -286943,7 +285028,8 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation",
                                   "dreamer:miner",
-                                  "dreamer:run"
+                                  "dreamer:run",
+                                  "dreamer:embed"
                                 ]
                               },
                               "reasoningEffort": {
@@ -287626,7 +285712,8 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation",
                                   "dreamer:miner",
-                                  "dreamer:run"
+                                  "dreamer:run",
+                                  "dreamer:embed"
                                 ]
                               },
                               "reasoningEffort": {
@@ -288309,7 +286396,8 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation",
                                   "dreamer:miner",
-                                  "dreamer:run"
+                                  "dreamer:run",
+                                  "dreamer:embed"
                                 ]
                               },
                               "reasoningEffort": {
@@ -288992,7 +287080,8 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation",
                                   "dreamer:miner",
-                                  "dreamer:run"
+                                  "dreamer:run",
+                                  "dreamer:embed"
                                 ]
                               },
                               "reasoningEffort": {
@@ -289675,7 +287764,8 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation",
                                   "dreamer:miner",
-                                  "dreamer:run"
+                                  "dreamer:run",
+                                  "dreamer:embed"
                                 ]
                               },
                               "reasoningEffort": {
@@ -294273,7 +292363,8 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation",
                                   "dreamer:miner",
-                                  "dreamer:run"
+                                  "dreamer:run",
+                                  "dreamer:embed"
                                 ]
                               },
                               "reasoningEffort": {
@@ -298871,7 +296962,8 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation",
                                   "dreamer:miner",
-                                  "dreamer:run"
+                                  "dreamer:run",
+                                  "dreamer:embed"
                                 ]
                               },
                               "reasoningEffort": {
@@ -303464,7 +301556,8 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation",
                                   "dreamer:miner",
-                                  "dreamer:run"
+                                  "dreamer:run",
+                                  "dreamer:embed"
                                 ]
                               },
                               "reasoningEffort": {
@@ -308062,7 +306155,8 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation",
                                   "dreamer:miner",
-                                  "dreamer:run"
+                                  "dreamer:run",
+                                  "dreamer:embed"
                                 ]
                               },
                               "reasoningEffort": {
@@ -308745,7 +306839,8 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation",
                                   "dreamer:miner",
-                                  "dreamer:run"
+                                  "dreamer:run",
+                                  "dreamer:embed"
                                 ]
                               },
                               "reasoningEffort": {
@@ -309663,7 +307758,8 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation",
                                   "dreamer:miner",
-                                  "dreamer:run"
+                                  "dreamer:run",
+                                  "dreamer:embed"
                                 ]
                               },
                               "reasoningEffort": {
@@ -314271,7 +312367,8 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation",
                                   "dreamer:miner",
-                                  "dreamer:run"
+                                  "dreamer:run",
+                                  "dreamer:embed"
                                 ]
                               },
                               "reasoningEffort": {
@@ -315158,7 +313255,8 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation",
                                   "dreamer:miner",
-                                  "dreamer:run"
+                                  "dreamer:run",
+                                  "dreamer:embed"
                                 ]
                               },
                               "reasoningEffort": {
@@ -316045,7 +314143,8 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation",
                                   "dreamer:miner",
-                                  "dreamer:run"
+                                  "dreamer:run",
+                                  "dreamer:embed"
                                 ]
                               },
                               "reasoningEffort": {
@@ -316983,7 +315082,8 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation",
                                   "dreamer:miner",
-                                  "dreamer:run"
+                                  "dreamer:run",
+                                  "dreamer:embed"
                                 ]
                               },
                               "reasoningEffort": {
@@ -318088,7 +316188,8 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation",
                                   "dreamer:miner",
-                                  "dreamer:run"
+                                  "dreamer:run",
+                                  "dreamer:embed"
                                 ]
                               },
                               "reasoningEffort": {
@@ -319193,7 +317294,8 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation",
                                   "dreamer:miner",
-                                  "dreamer:run"
+                                  "dreamer:run",
+                                  "dreamer:embed"
                                 ]
                               },
                               "reasoningEffort": {
@@ -320289,7 +318391,8 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation",
                                   "dreamer:miner",
-                                  "dreamer:run"
+                                  "dreamer:run",
+                                  "dreamer:embed"
                                 ]
                               },
                               "reasoningEffort": {
@@ -320965,7 +319068,8 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation",
                                   "dreamer:miner",
-                                  "dreamer:run"
+                                  "dreamer:run",
+                                  "dreamer:embed"
                                 ]
                               },
                               "reasoningEffort": {
@@ -321759,7 +319863,8 @@
                                   "app:recording_enhancement",
                                   "tool_search_text:generation",
                                   "dreamer:miner",
-                                  "dreamer:run"
+                                  "dreamer:run",
+                                  "dreamer:embed"
                                 ]
                               },
                               "reasoningEffort": {
@@ -323039,7 +321144,8 @@
                               "app:recording_enhancement",
                               "tool_search_text:generation",
                               "dreamer:miner",
-                              "dreamer:run"
+                              "dreamer:run",
+                              "dreamer:embed"
                             ]
                           },
                           "userMessagePreview": {
@@ -323472,7 +321578,8 @@
                 "app:recording_enhancement",
                 "tool_search_text:generation",
                 "dreamer:miner",
-                "dreamer:run"
+                "dreamer:run",
+                "dreamer:embed"
               ]
             },
             "in": "query",
@@ -323644,7 +321751,8 @@
                               "app:recording_enhancement",
                               "tool_search_text:generation",
                               "dreamer:miner",
-                              "dreamer:run"
+                              "dreamer:run",
+                              "dreamer:embed"
                             ]
                           },
                           "sources": {
@@ -323688,7 +321796,8 @@
                                 "app:recording_enhancement",
                                 "tool_search_text:generation",
                                 "dreamer:miner",
-                                "dreamer:run"
+                                "dreamer:run",
+                                "dreamer:embed"
                               ]
                             }
                           },
@@ -326782,7 +324891,8 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation",
                             "dreamer:miner",
-                            "dreamer:run"
+                            "dreamer:run",
+                            "dreamer:embed"
                           ]
                         },
                         "reasoningEffort": {
@@ -327465,7 +325575,8 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation",
                             "dreamer:miner",
-                            "dreamer:run"
+                            "dreamer:run",
+                            "dreamer:embed"
                           ]
                         },
                         "reasoningEffort": {
@@ -328752,7 +326863,8 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation",
                             "dreamer:miner",
-                            "dreamer:run"
+                            "dreamer:run",
+                            "dreamer:embed"
                           ]
                         },
                         "reasoningEffort": {
@@ -329555,7 +327667,8 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation",
                             "dreamer:miner",
-                            "dreamer:run"
+                            "dreamer:run",
+                            "dreamer:embed"
                           ]
                         },
                         "reasoningEffort": {
@@ -330358,7 +328471,8 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation",
                             "dreamer:miner",
-                            "dreamer:run"
+                            "dreamer:run",
+                            "dreamer:embed"
                           ]
                         },
                         "reasoningEffort": {
@@ -331161,7 +329275,8 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation",
                             "dreamer:miner",
-                            "dreamer:run"
+                            "dreamer:run",
+                            "dreamer:embed"
                           ]
                         },
                         "reasoningEffort": {
@@ -331964,7 +330079,8 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation",
                             "dreamer:miner",
-                            "dreamer:run"
+                            "dreamer:run",
+                            "dreamer:embed"
                           ]
                         },
                         "reasoningEffort": {
@@ -332661,7 +330777,8 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation",
                             "dreamer:miner",
-                            "dreamer:run"
+                            "dreamer:run",
+                            "dreamer:embed"
                           ]
                         },
                         "reasoningEffort": {
@@ -333345,7 +331462,8 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation",
                             "dreamer:miner",
-                            "dreamer:run"
+                            "dreamer:run",
+                            "dreamer:embed"
                           ]
                         },
                         "reasoningEffort": {
@@ -336248,7 +334366,8 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation",
                             "dreamer:miner",
-                            "dreamer:run"
+                            "dreamer:run",
+                            "dreamer:embed"
                           ]
                         },
                         "reasoningEffort": {
@@ -339721,7 +337840,8 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation",
                             "dreamer:miner",
-                            "dreamer:run"
+                            "dreamer:run",
+                            "dreamer:embed"
                           ]
                         },
                         "reasoningEffort": {
@@ -340404,7 +338524,8 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation",
                             "dreamer:miner",
-                            "dreamer:run"
+                            "dreamer:run",
+                            "dreamer:embed"
                           ]
                         },
                         "reasoningEffort": {
@@ -341087,7 +339208,8 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation",
                             "dreamer:miner",
-                            "dreamer:run"
+                            "dreamer:run",
+                            "dreamer:embed"
                           ]
                         },
                         "reasoningEffort": {
@@ -341770,7 +339892,8 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation",
                             "dreamer:miner",
-                            "dreamer:run"
+                            "dreamer:run",
+                            "dreamer:embed"
                           ]
                         },
                         "reasoningEffort": {
@@ -342453,7 +340576,8 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation",
                             "dreamer:miner",
-                            "dreamer:run"
+                            "dreamer:run",
+                            "dreamer:embed"
                           ]
                         },
                         "reasoningEffort": {
@@ -343136,7 +341260,8 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation",
                             "dreamer:miner",
-                            "dreamer:run"
+                            "dreamer:run",
+                            "dreamer:embed"
                           ]
                         },
                         "reasoningEffort": {
@@ -343819,7 +341944,8 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation",
                             "dreamer:miner",
-                            "dreamer:run"
+                            "dreamer:run",
+                            "dreamer:embed"
                           ]
                         },
                         "reasoningEffort": {
@@ -344502,7 +342628,8 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation",
                             "dreamer:miner",
-                            "dreamer:run"
+                            "dreamer:run",
+                            "dreamer:embed"
                           ]
                         },
                         "reasoningEffort": {
@@ -345185,7 +343312,8 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation",
                             "dreamer:miner",
-                            "dreamer:run"
+                            "dreamer:run",
+                            "dreamer:embed"
                           ]
                         },
                         "reasoningEffort": {
@@ -345868,7 +343996,8 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation",
                             "dreamer:miner",
-                            "dreamer:run"
+                            "dreamer:run",
+                            "dreamer:embed"
                           ]
                         },
                         "reasoningEffort": {
@@ -346551,7 +344680,8 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation",
                             "dreamer:miner",
-                            "dreamer:run"
+                            "dreamer:run",
+                            "dreamer:embed"
                           ]
                         },
                         "reasoningEffort": {
@@ -347234,7 +345364,8 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation",
                             "dreamer:miner",
-                            "dreamer:run"
+                            "dreamer:run",
+                            "dreamer:embed"
                           ]
                         },
                         "reasoningEffort": {
@@ -347917,7 +346048,8 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation",
                             "dreamer:miner",
-                            "dreamer:run"
+                            "dreamer:run",
+                            "dreamer:embed"
                           ]
                         },
                         "reasoningEffort": {
@@ -352515,7 +350647,8 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation",
                             "dreamer:miner",
-                            "dreamer:run"
+                            "dreamer:run",
+                            "dreamer:embed"
                           ]
                         },
                         "reasoningEffort": {
@@ -357113,7 +355246,8 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation",
                             "dreamer:miner",
-                            "dreamer:run"
+                            "dreamer:run",
+                            "dreamer:embed"
                           ]
                         },
                         "reasoningEffort": {
@@ -361706,7 +359840,8 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation",
                             "dreamer:miner",
-                            "dreamer:run"
+                            "dreamer:run",
+                            "dreamer:embed"
                           ]
                         },
                         "reasoningEffort": {
@@ -366304,7 +364439,8 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation",
                             "dreamer:miner",
-                            "dreamer:run"
+                            "dreamer:run",
+                            "dreamer:embed"
                           ]
                         },
                         "reasoningEffort": {
@@ -366987,7 +365123,8 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation",
                             "dreamer:miner",
-                            "dreamer:run"
+                            "dreamer:run",
+                            "dreamer:embed"
                           ]
                         },
                         "reasoningEffort": {
@@ -367905,7 +366042,8 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation",
                             "dreamer:miner",
-                            "dreamer:run"
+                            "dreamer:run",
+                            "dreamer:embed"
                           ]
                         },
                         "reasoningEffort": {
@@ -372513,7 +370651,8 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation",
                             "dreamer:miner",
-                            "dreamer:run"
+                            "dreamer:run",
+                            "dreamer:embed"
                           ]
                         },
                         "reasoningEffort": {
@@ -373400,7 +371539,8 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation",
                             "dreamer:miner",
-                            "dreamer:run"
+                            "dreamer:run",
+                            "dreamer:embed"
                           ]
                         },
                         "reasoningEffort": {
@@ -374287,7 +372427,8 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation",
                             "dreamer:miner",
-                            "dreamer:run"
+                            "dreamer:run",
+                            "dreamer:embed"
                           ]
                         },
                         "reasoningEffort": {
@@ -375225,7 +373366,8 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation",
                             "dreamer:miner",
-                            "dreamer:run"
+                            "dreamer:run",
+                            "dreamer:embed"
                           ]
                         },
                         "reasoningEffort": {
@@ -376330,7 +374472,8 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation",
                             "dreamer:miner",
-                            "dreamer:run"
+                            "dreamer:run",
+                            "dreamer:embed"
                           ]
                         },
                         "reasoningEffort": {
@@ -377435,7 +375578,8 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation",
                             "dreamer:miner",
-                            "dreamer:run"
+                            "dreamer:run",
+                            "dreamer:embed"
                           ]
                         },
                         "reasoningEffort": {
@@ -378531,7 +376675,8 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation",
                             "dreamer:miner",
-                            "dreamer:run"
+                            "dreamer:run",
+                            "dreamer:embed"
                           ]
                         },
                         "reasoningEffort": {
@@ -379207,7 +377352,8 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation",
                             "dreamer:miner",
-                            "dreamer:run"
+                            "dreamer:run",
+                            "dreamer:embed"
                           ]
                         },
                         "reasoningEffort": {
@@ -380001,7 +378147,8 @@
                             "app:recording_enhancement",
                             "tool_search_text:generation",
                             "dreamer:miner",
-                            "dreamer:run"
+                            "dreamer:run",
+                            "dreamer:embed"
                           ]
                         },
                         "reasoningEffort": {
@@ -487818,6 +485965,319 @@
         }
       }
     },
+    "/api/mcp/oauth/client-metadata.json": {
+      "get": {
+        "operationId": "getMcpOAuthClientMetadataDocument",
+        "tags": [
+          "OAuth"
+        ],
+        "description": "OAuth Client ID Metadata Document of this instance as a client of remote MCP servers. Authorization servers that support Client ID Metadata Documents fetch it when this URL is presented as the client_id.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "client_id": {
+                      "type": "string",
+                      "format": "uri"
+                    },
+                    "client_name": {
+                      "type": "string"
+                    },
+                    "client_uri": {
+                      "type": "string",
+                      "format": "uri"
+                    },
+                    "redirect_uris": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "format": "uri"
+                      }
+                    },
+                    "grant_types": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "response_types": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "token_endpoint_auth_method": {
+                      "type": "string",
+                      "enum": [
+                        "none"
+                      ]
+                    },
+                    "application_type": {
+                      "type": "string",
+                      "enum": [
+                        "native"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "client_id",
+                    "client_name",
+                    "client_uri",
+                    "redirect_uris",
+                    "grant_types",
+                    "response_types",
+                    "token_endpoint_auth_method",
+                    "application_type"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_validation_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authentication_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authorization_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_not_found_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_conflict_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_internal_server_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        "x-required-permissions": {
+          "kind": "none",
+          "note": "None (no additional RBAC permission required)",
+          "permissions": []
+        }
+      }
+    },
     "/api/oauth/initiate": {
       "post": {
         "operationId": "initiateOAuth",
@@ -525878,9 +524338,6 @@
                     "connectionRuntimeHandoffEnabled": {
                       "type": "boolean"
                     },
-                    "connectionAppEnabled": {
-                      "type": "boolean"
-                    },
                     "connectionRuntimeHandoffInstructions": {
                       "nullable": true,
                       "type": "string"
@@ -526227,7 +524684,6 @@
                     "connectionLlmProxyEnabled",
                     "connectionPluginsEnabled",
                     "connectionRuntimeHandoffEnabled",
-                    "connectionAppEnabled",
                     "connectionRuntimeHandoffInstructions",
                     "modelProviderOverrides",
                     "messagingChannelOverrides",
@@ -527742,9 +526198,6 @@
                     "connectionRuntimeHandoffEnabled": {
                       "type": "boolean"
                     },
-                    "connectionAppEnabled": {
-                      "type": "boolean"
-                    },
                     "connectionRuntimeHandoffInstructions": {
                       "nullable": true,
                       "type": "string"
@@ -528091,7 +526544,6 @@
                     "connectionLlmProxyEnabled",
                     "connectionPluginsEnabled",
                     "connectionRuntimeHandoffEnabled",
-                    "connectionAppEnabled",
                     "connectionRuntimeHandoffInstructions",
                     "modelProviderOverrides",
                     "messagingChannelOverrides",
@@ -529334,9 +527786,6 @@
                     "connectionRuntimeHandoffEnabled": {
                       "type": "boolean"
                     },
-                    "connectionAppEnabled": {
-                      "type": "boolean"
-                    },
                     "connectionRuntimeHandoffInstructions": {
                       "nullable": true,
                       "type": "string"
@@ -529683,7 +528132,6 @@
                     "connectionLlmProxyEnabled",
                     "connectionPluginsEnabled",
                     "connectionRuntimeHandoffEnabled",
-                    "connectionAppEnabled",
                     "connectionRuntimeHandoffInstructions",
                     "modelProviderOverrides",
                     "messagingChannelOverrides",
@@ -530530,9 +528978,6 @@
                     "connectionRuntimeHandoffEnabled": {
                       "type": "boolean"
                     },
-                    "connectionAppEnabled": {
-                      "type": "boolean"
-                    },
                     "connectionRuntimeHandoffInstructions": {
                       "nullable": true,
                       "type": "string"
@@ -530879,7 +529324,6 @@
                     "connectionLlmProxyEnabled",
                     "connectionPluginsEnabled",
                     "connectionRuntimeHandoffEnabled",
-                    "connectionAppEnabled",
                     "connectionRuntimeHandoffInstructions",
                     "modelProviderOverrides",
                     "messagingChannelOverrides",
@@ -531723,9 +530167,6 @@
                     "connectionRuntimeHandoffEnabled": {
                       "type": "boolean"
                     },
-                    "connectionAppEnabled": {
-                      "type": "boolean"
-                    },
                     "connectionRuntimeHandoffInstructions": {
                       "nullable": true,
                       "type": "string"
@@ -532072,7 +530513,6 @@
                     "connectionLlmProxyEnabled",
                     "connectionPluginsEnabled",
                     "connectionRuntimeHandoffEnabled",
-                    "connectionAppEnabled",
                     "connectionRuntimeHandoffInstructions",
                     "modelProviderOverrides",
                     "messagingChannelOverrides",
@@ -534400,9 +532840,6 @@
                     "connectionRuntimeHandoffEnabled": {
                       "type": "boolean"
                     },
-                    "connectionAppEnabled": {
-                      "type": "boolean"
-                    },
                     "connectionRuntimeHandoffInstructions": {
                       "nullable": true,
                       "type": "string"
@@ -534749,7 +533186,6 @@
                     "connectionLlmProxyEnabled",
                     "connectionPluginsEnabled",
                     "connectionRuntimeHandoffEnabled",
-                    "connectionAppEnabled",
                     "connectionRuntimeHandoffInstructions",
                     "modelProviderOverrides",
                     "messagingChannelOverrides",
@@ -535131,10 +533567,6 @@
                     "type": "boolean"
                   },
                   "connectionRuntimeHandoffEnabled": {
-                    "type": "boolean"
-                  },
-                  "connectionAppEnabled": {
-                    "description": "Beta: the Connect page offers the desktop app and CLI. False offers only the bash and PowerShell installers. Has effect only where ARCHESTRA_CONNECT_APP_ENABLED is true.",
                     "type": "boolean"
                   },
                   "connectionRuntimeHandoffInstructions": {
@@ -535732,9 +534164,6 @@
                     "connectionRuntimeHandoffEnabled": {
                       "type": "boolean"
                     },
-                    "connectionAppEnabled": {
-                      "type": "boolean"
-                    },
                     "connectionRuntimeHandoffInstructions": {
                       "nullable": true,
                       "type": "string"
@@ -536081,7 +534510,6 @@
                     "connectionLlmProxyEnabled",
                     "connectionPluginsEnabled",
                     "connectionRuntimeHandoffEnabled",
-                    "connectionAppEnabled",
                     "connectionRuntimeHandoffInstructions",
                     "modelProviderOverrides",
                     "messagingChannelOverrides",
@@ -537134,9 +535562,6 @@
                     "connectionRuntimeHandoffEnabled": {
                       "type": "boolean"
                     },
-                    "connectionAppEnabled": {
-                      "type": "boolean"
-                    },
                     "connectionRuntimeHandoffInstructions": {
                       "nullable": true,
                       "type": "string"
@@ -537483,7 +535908,6 @@
                     "connectionLlmProxyEnabled",
                     "connectionPluginsEnabled",
                     "connectionRuntimeHandoffEnabled",
-                    "connectionAppEnabled",
                     "connectionRuntimeHandoffInstructions",
                     "modelProviderOverrides",
                     "messagingChannelOverrides",
@@ -538396,9 +536820,6 @@
                     "connectionRuntimeHandoffEnabled": {
                       "type": "boolean"
                     },
-                    "connectionAppEnabled": {
-                      "type": "boolean"
-                    },
                     "connectionRuntimeHandoffInstructions": {
                       "nullable": true,
                       "type": "string"
@@ -538745,7 +537166,6 @@
                     "connectionLlmProxyEnabled",
                     "connectionPluginsEnabled",
                     "connectionRuntimeHandoffEnabled",
-                    "connectionAppEnabled",
                     "connectionRuntimeHandoffInstructions",
                     "modelProviderOverrides",
                     "messagingChannelOverrides",
@@ -539626,9 +538046,6 @@
                     "connectionRuntimeHandoffEnabled": {
                       "type": "boolean"
                     },
-                    "connectionAppEnabled": {
-                      "type": "boolean"
-                    },
                     "connectionRuntimeHandoffInstructions": {
                       "nullable": true,
                       "type": "string"
@@ -539975,7 +538392,6 @@
                     "connectionLlmProxyEnabled",
                     "connectionPluginsEnabled",
                     "connectionRuntimeHandoffEnabled",
-                    "connectionAppEnabled",
                     "connectionRuntimeHandoffInstructions",
                     "modelProviderOverrides",
                     "messagingChannelOverrides",
@@ -540864,9 +539280,6 @@
                     "connectionRuntimeHandoffEnabled": {
                       "type": "boolean"
                     },
-                    "connectionAppEnabled": {
-                      "type": "boolean"
-                    },
                     "connectionRuntimeHandoffInstructions": {
                       "nullable": true,
                       "type": "string"
@@ -541213,7 +539626,6 @@
                     "connectionLlmProxyEnabled",
                     "connectionPluginsEnabled",
                     "connectionRuntimeHandoffEnabled",
-                    "connectionAppEnabled",
                     "connectionRuntimeHandoffInstructions",
                     "modelProviderOverrides",
                     "messagingChannelOverrides",
@@ -542039,9 +540451,6 @@
                     "connectionRuntimeHandoffEnabled": {
                       "type": "boolean"
                     },
-                    "connectionAppEnabled": {
-                      "type": "boolean"
-                    },
                     "connectionRuntimeHandoffInstructions": {
                       "nullable": true,
                       "type": "string"
@@ -542388,7 +540797,6 @@
                     "connectionLlmProxyEnabled",
                     "connectionPluginsEnabled",
                     "connectionRuntimeHandoffEnabled",
-                    "connectionAppEnabled",
                     "connectionRuntimeHandoffInstructions",
                     "modelProviderOverrides",
                     "messagingChannelOverrides",
@@ -544418,9 +542826,6 @@
                     "connectionRuntimeHandoffEnabled": {
                       "type": "boolean"
                     },
-                    "connectionAppEnabled": {
-                      "type": "boolean"
-                    },
                     "connectionRuntimeHandoffInstructions": {
                       "nullable": true,
                       "type": "string"
@@ -544767,7 +543172,6 @@
                     "connectionLlmProxyEnabled",
                     "connectionPluginsEnabled",
                     "connectionRuntimeHandoffEnabled",
-                    "connectionAppEnabled",
                     "connectionRuntimeHandoffInstructions",
                     "modelProviderOverrides",
                     "messagingChannelOverrides",

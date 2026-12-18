@@ -451,8 +451,8 @@ assert.equal(allowed('pull_request', {label:'not-backport release/1.3'}), false)
             "platform-rust-checks",
             "openappa-native-tests",
             "ai-labs-rust-checks",
-            "archestra-cli-checks",
-            "archestra-cli-clean-image",
+            "desktop-checks",
+            "desktop-clean-image",
             "changed-inputs",
             "backend-unit-tests",
             "backend-connect-setup-tests",
@@ -477,10 +477,16 @@ const conditions = JSON.parse(process.argv[1]);
 for (const [job, condition] of Object.entries(conditions)) {
   // Job ids contain hyphens, so rewrite needs.<id> as an index.
   const indexed = condition.replace(/needs\.([\w-]+)/g, "needs['$1']");
-  const pullRequest = (login, ref, headRepo) => vm.runInNewContext(indexed, {
+  const pullRequest = (login, ref, headRepo, desktop = 'true') => vm.runInNewContext(indexed, {
     github: {event_name: 'pull_request', repository: 'archestra-ai/archestra', event: {pull_request: {user: {login}, head: {ref, repo: {full_name: headRepo}}}}},
-    needs: {},
+    needs: {'changed-inputs': {result: 'success', outputs: {desktop}}},
     startsWith: (value, prefix) => value.startsWith(prefix), always: () => true, cancelled: () => false});
+  // The desktop checks, and the input check they wait on, also run on pull
+  // requests: only when the pull request changes the desktop program.
+  const onPullRequests = ['changed-inputs', 'desktop-checks'].includes(job);
+  if (job === 'desktop-checks') {
+    assert.equal(pullRequest('contributor', 'fix/example', 'archestra-ai/archestra', 'false'), false, job);
+  }
   for (const [login, ref, headRepo, expected] of [
     ['archestra-automation-prs[bot]', 'backport/release-1.3/pr-42', 'archestra-ai/archestra', false],
     ['archestra-automation-prs[bot]', 'release-please--branches--main', 'archestra-ai/archestra', false],
@@ -493,7 +499,7 @@ for (const [job, condition] of Object.entries(conditions)) {
     ['contributor', 'chore/openappa-v1.2.4', 'archestra-ai/archestra', false],
     ['openappa-archestra-updater[bot]', 'other/change', 'archestra-ai/archestra', false],
   ]) {
-    assert.equal(pullRequest(login, ref, headRepo), expected, job);
+    assert.equal(pullRequest(login, ref, headRepo), onPullRequests || expected, job);
   }
   // Queue jobs additionally wait on the input check reporting a change for
   // their family. Job ids contain hyphens, so rewrite needs.<id> as an index.
@@ -502,8 +508,8 @@ for (const [job, condition] of Object.entries(conditions)) {
     github: {event_name: 'merge_group'}, always: () => true, cancelled: () => false,
     needs: {'changed-inputs': inputs},
   });
-  const changed = {result: 'success', outputs: {backend: 'true', frontend: 'true', platform_rust: 'true', ai_labs: 'true', archestra_cli: 'true'}};
-  const unchanged = {result: 'success', outputs: {backend: 'false', frontend: 'false', platform_rust: 'false', ai_labs: 'false', archestra_cli: 'false'}};
+  const changed = {result: 'success', outputs: {backend: 'true', frontend: 'true', platform_rust: 'true', ai_labs: 'true', desktop: 'true'}};
+  const unchanged = {result: 'success', outputs: {backend: 'false', frontend: 'false', platform_rust: 'false', ai_labs: 'false', desktop: 'false'}};
   assert.equal(evaluate(changed), true, job);
   if (mergeGroupCondition.includes("needs['changed-inputs']")) {
     assert.equal(evaluate(unchanged), false, `${job} skips without its inputs`);

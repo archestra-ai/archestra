@@ -4,7 +4,9 @@ import { z } from "zod";
 import config from "@/config";
 import { dreamerService } from "@/services/dreamer";
 import {
+  getDreamerRepoAccess,
   getDreamerSettings,
+  putDreamerRepoAccess,
   putDreamerSettings,
 } from "@/services/dreamer-settings";
 import {
@@ -13,7 +15,7 @@ import {
   DeleteObjectResponseSchema,
 } from "@/types";
 import {
-  DreamerAgentSetupSchema,
+  DreamerApplySchema,
   DreamerInsightDetailSchema,
   DreamerInsightSummarySchema,
   DreamerPeopleSchema,
@@ -23,8 +25,11 @@ import {
   DreamerProposalDetailSchema,
   DreamerProposalSchema,
   DreamerRecordSchema,
+  DreamerRepoAccessSchema,
   DreamerRecordSummarySchema,
   DreamerRunSchema,
+  DreamerTrajectorySchema,
+  DreamerTrajectorySummarySchema,
   DreamerSettingsSchema,
   ListDreamerRecordsQuerySchema,
   ListDreamerRunItemsQuerySchema,
@@ -32,7 +37,6 @@ import {
   PostDreamerRecordsResponseSchema,
   PutDreamerLabelBodySchema,
   PutDreamerSettingsBodySchema,
-  PutDreamerSetupResponseSchema,
 } from "@/types/dreamer";
 
 const dreamerRoutes: FastifyPluginAsyncZod = async (fastify) => {
@@ -116,28 +120,6 @@ const dreamerRoutes: FastifyPluginAsyncZod = async (fastify) => {
       ),
   );
 
-  fastify.put(
-    "/api/dreamer/setup",
-    {
-      schema: {
-        operationId: RouteId.PutDreamerSetup,
-        hide: true,
-        description:
-          "Replace the caller's agent setup (rule files, skills, repo folders), as their CLI sends it. Runs propose changes to it.",
-        tags: ["Dreamer"],
-        body: DreamerAgentSetupSchema,
-        response: constructResponseSchema(PutDreamerSetupResponseSchema),
-      },
-    },
-    async (request, reply) =>
-      reply.send(
-        await dreamerService.saveSetup({
-          caller: callerOf(request),
-          setup: request.body,
-        }),
-      ),
-  );
-
   fastify.get(
     "/api/dreamer/settings",
     {
@@ -170,6 +152,45 @@ const dreamerRoutes: FastifyPluginAsyncZod = async (fastify) => {
     async (request, reply) =>
       reply.send(
         await putDreamerSettings({
+          organizationId: request.organizationId,
+          userId: request.user.id,
+          body: request.body,
+        }),
+      ),
+  );
+
+  fastify.get(
+    "/api/dreamer/settings/repo-access",
+    {
+      schema: {
+        operationId: RouteId.GetDreamerRepoAccess,
+        hide: true,
+        description:
+          "Get the GitHub App the Curator reads private repositories with, and the repositories it may read.",
+        tags: ["Dreamer"],
+        response: constructResponseSchema(DreamerRepoAccessSchema),
+      },
+    },
+    async (request, reply) =>
+      reply.send(await getDreamerRepoAccess(request.organizationId)),
+  );
+
+  fastify.put(
+    "/api/dreamer/settings/repo-access",
+    {
+      schema: {
+        operationId: RouteId.PutDreamerRepoAccess,
+        hide: true,
+        description:
+          "Replace the GitHub App the Curator reads private repositories with (a GitHub App config of the organization; null reads public repositories only), and the repositories it may read with the App (canonical host/owner/repo; null or empty: the App reads none, public github.com repositories are read anonymously).",
+        tags: ["Dreamer"],
+        body: DreamerRepoAccessSchema,
+        response: constructResponseSchema(DreamerRepoAccessSchema),
+      },
+    },
+    async (request, reply) =>
+      reply.send(
+        await putDreamerRepoAccess({
           organizationId: request.organizationId,
           userId: request.user.id,
           body: request.body,
@@ -221,6 +242,28 @@ const dreamerRoutes: FastifyPluginAsyncZod = async (fastify) => {
     },
   );
 
+  fastify.post(
+    "/api/dreamer/runs/:id/stop",
+    {
+      schema: {
+        operationId: RouteId.StopDreamerRun,
+        hide: true,
+        description:
+          "Stop a queued or running run: it is marked failed and its worker stops. Refused once the run has ended.",
+        tags: ["Dreamer"],
+        params: IdParamsSchema,
+        response: constructResponseSchema(DreamerRunSchema),
+      },
+    },
+    async (request, reply) =>
+      reply.send(
+        await dreamerService.stopRun({
+          caller: callerOf(request),
+          id: request.params.id,
+        }),
+      ),
+  );
+
   fastify.get(
     "/api/dreamer/runs",
     {
@@ -251,6 +294,52 @@ const dreamerRoutes: FastifyPluginAsyncZod = async (fastify) => {
     async (request, reply) =>
       reply.send(
         await dreamerService.getRun({
+          caller: callerOf(request),
+          id: request.params.id,
+        }),
+      ),
+  );
+
+  fastify.get(
+    "/api/dreamer/runs/:id/trajectories",
+    {
+      schema: {
+        operationId: RouteId.GetDreamerRunTrajectories,
+        hide: true,
+        description:
+          "List the curator trajectories of a dreamer run, one per scope; dreamer admins only.",
+        tags: ["Dreamer"],
+        params: IdParamsSchema,
+        response: constructResponseSchema(
+          z.array(DreamerTrajectorySummarySchema),
+        ),
+      },
+    },
+    async (request, reply) =>
+      reply.send(
+        await dreamerService.listTrajectories({
+          caller: callerOf(request),
+          runId: request.params.id,
+        }),
+      ),
+  );
+
+  fastify.get(
+    "/api/dreamer/trajectories/:id",
+    {
+      schema: {
+        operationId: RouteId.GetDreamerTrajectory,
+        hide: true,
+        description:
+          "Get a curator trajectory with its turns; dreamer admins only.",
+        tags: ["Dreamer"],
+        params: IdParamsSchema,
+        response: constructResponseSchema(DreamerTrajectorySchema),
+      },
+    },
+    async (request, reply) =>
+      reply.send(
+        await dreamerService.getTrajectory({
           caller: callerOf(request),
           id: request.params.id,
         }),
@@ -326,7 +415,7 @@ const dreamerRoutes: FastifyPluginAsyncZod = async (fastify) => {
         operationId: RouteId.GetDreamerProposals,
         hide: true,
         description:
-          "List the proposals the caller may see, each with its label. With runId, those of that run.",
+          "List the proposals the caller may see, each with its label. With runId, those of that run; without, the last finished run's and the unlabeled ones of earlier runs that no newer proposal supersedes.",
         tags: ["Dreamer"],
         querystring: ListDreamerRunItemsQuerySchema,
         response: constructResponseSchema(z.array(DreamerProposalSchema)),
@@ -357,6 +446,50 @@ const dreamerRoutes: FastifyPluginAsyncZod = async (fastify) => {
     async (request, reply) =>
       reply.send(
         await dreamerService.getProposal({
+          caller: callerOf(request),
+          id: request.params.id,
+        }),
+      ),
+  );
+
+  fastify.post(
+    "/api/dreamer/proposals/:id/apply",
+    {
+      schema: {
+        operationId: RouteId.ApplyDreamerProposal,
+        hide: true,
+        description:
+          "Apply a proposal with the Sink that accepts it, such as a pull request with a shared change. A personal change to a file in the home folder waits for the archestra tray icon on its person's computer, which applies it as soon as it is asked. While an apply is running or done, this returns it and applies nothing; a failed one is tried again.",
+        tags: ["Dreamer"],
+        params: IdParamsSchema,
+        response: constructResponseSchema(DreamerApplySchema),
+      },
+    },
+    async (request, reply) =>
+      reply.send(
+        await dreamerService.applyProposal({
+          caller: callerOf(request),
+          id: request.params.id,
+        }),
+      ),
+  );
+
+  fastify.post(
+    "/api/dreamer/proposals/:id/undo",
+    {
+      schema: {
+        operationId: RouteId.UndoDreamerProposal,
+        hide: true,
+        description:
+          "Undo a personal change applied on its person's computer. The undo waits for the archestra tray icon there, as an apply does; once it is undone the proposal can be applied again. While it is being undone, this returns it and asks for nothing.",
+        tags: ["Dreamer"],
+        params: IdParamsSchema,
+        response: constructResponseSchema(DreamerApplySchema),
+      },
+    },
+    async (request, reply) =>
+      reply.send(
+        await dreamerService.undoProposal({
           caller: callerOf(request),
           id: request.params.id,
         }),

@@ -8,7 +8,11 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
-import type { DreamerRunStage, DreamerRunStatus } from "@/types/dreamer";
+import type {
+  DreamerRunStage,
+  DreamerRunStatus,
+  DreamerStageTokens,
+} from "@/types/dreamer";
 import organizationsTable from "./organization";
 import usersTable from "./user";
 
@@ -52,6 +56,16 @@ const dreamerRunsTable = pgTable(
     callsDone: integer("calls_done").notNull().default(0),
     /** The job's own state, so a stopped run can resume where it was. */
     state: jsonb("state").$type<Record<string, unknown>>(),
+    /**
+     * The worker that owns the run: each checkpoint and the final publication
+     * write only while it still matches.
+     */
+    claimToken: text("claim_token"),
+    /** Of the sessions the run took, how many the Miner finished, skipped and failed on. */
+    sessionsSucceeded: integer("sessions_succeeded"),
+    sessionsSkipped: integer("sessions_skipped"),
+    sessionsFailed: integer("sessions_failed"),
+    stageTokens: jsonb("stage_tokens").$type<DreamerStageTokens>(),
     startedAt: timestamp("started_at", { mode: "date" }).notNull().defaultNow(),
     finishedAt: timestamp("finished_at", { mode: "date" }),
     createdAt: timestamp("created_at", { mode: "date" }).notNull().defaultNow(),

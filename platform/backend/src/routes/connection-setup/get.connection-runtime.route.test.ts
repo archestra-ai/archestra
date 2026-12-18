@@ -4,7 +4,6 @@ import { afterEach, vi } from "vitest";
 import config from "@/config";
 import db, { schema, withDbTransaction } from "@/database";
 import AgentModel from "@/models/agent";
-import ConnectedClientModel from "@/models/connected-client";
 import ConnectionSetupModel from "@/models/connection-setup";
 import LlmProviderApiKeyModel from "@/models/llm-provider-api-key";
 import LlmProviderApiKeyModelLinkModel from "@/models/llm-provider-api-key-model";
@@ -118,13 +117,7 @@ test("unconsumed, revoked, unsupported-client and removed-member installations c
   await ConnectionSetupModel.claimByToken({ rawToken: pending.rawToken });
   expect((await fetchRuntime(tokenFor(pending.setup.id))).statusCode).toBe(200);
   await withDbTransaction((tx) =>
-    ConnectedClientModel.revokeForUser({
-      organizationId: ctx.organizationId,
-      userId: ctx.user.id,
-      clientId: "opencode",
-      revokedByUserId: ctx.user.id,
-      tx,
-    }),
+    ConnectionSetupModel.revokeById({ id: pending.setup.id, tx }),
   );
   expect((await fetchRuntime(tokenFor(pending.setup.id))).statusCode).toBe(403);
   const unsupported = await create("claude-code");

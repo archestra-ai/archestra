@@ -89,7 +89,6 @@ export function makeConfig(
           "http://localhost:3000/api/connectors/gdrive/oauth/callback",
       },
       devFeedbackEnabled: false,
-      connectAppEnabled: true,
       ...overrides.features,
       maintenanceMode: overrides.features?.maintenanceMode ?? null,
     },

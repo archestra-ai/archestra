@@ -63,13 +63,20 @@ RUN printf '%s\n' 'Acquire::http::No-Cache "true";' > /etc/apt/apt.conf.d/99dhi-
 # source package to it, and let the version checks below enforce the floor.
 # FFmpeg resolves to Debian's 7:7.1.6-0+deb13u1 (trixie-security), newer than
 # DHI's 7.1.5 builds; the floor below keeps a cached layer from holding 7.1.5.
+# git pulls in liberror-perl, which the base ships as +dhi1: upgrade it to
+# DHI's +dhi2 for CVE-2026-119252.
+# The base also ships perl +dhi5 (CVE-2026-151128, CVE-2026-151129) and krb5
+# +dhi1 (CVE-2026-144713, CVE-2026-144714): upgrade every installed binary of
+# those source packages, whichever ones the base carries.
 RUN apt-get update -qq \
  && apt-get install -y --no-upgrade --no-install-recommends \
       apt libapt-pkg7.0 build-essential ca-certificates curl ffmpeg fonts-dejavu-core git jq less \
       libsasl2-2 libsasl2-modules-db \
       openssh-client pkg-config procps python3 python3-venv ripgrep tmux ncurses-term gzip hostname bsdutils \
  && apt-get install -y --no-install-recommends \
-      libattr1 libssl-dev libssl3t64 openssl openssl-provider-legacy \
+      libattr1 libssl-dev libssl3t64 openssl openssl-provider-legacy liberror-perl \
+ && apt-get install -y --no-install-recommends --only-upgrade \
+      $(dpkg-query -W -f='${binary:Package} ${source:Package}\n' | awk '$2 == "perl" || $2 == "krb5" { print $1 }') \
  && for package in apt libapt-pkg7.0; do \
       dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge '3.0.4' || exit 1; \
     done \
@@ -79,12 +86,20 @@ RUN apt-get update -qq \
  && for package in libsasl2-2 libsasl2-modules-db; do \
       dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge '2.1.28+dfsg1-9' || exit 1; \
     done \
+ && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' liberror-perl)" ge '0.17030-1+deb13u0+dhi2' \
  && dpkg-query -W -f='${source:Package} ${Version}\n' | awk '$1 == "ffmpeg" { print $2 }' | sort -u > /tmp/ffmpeg-versions \
  && test -s /tmp/ffmpeg-versions \
  && while read -r version; do \
       dpkg --compare-versions "$version" ge '7:7.1.6-0+deb13u1' || exit 1; \
     done < /tmp/ffmpeg-versions \
  && rm /tmp/ffmpeg-versions \
+ && dpkg-query -W -f='${source:Package} ${Version}\n' | awk '$1 == "perl" || $1 == "krb5"' | sort -u > /tmp/base-versions \
+ && grep -q '^perl ' /tmp/base-versions && grep -q '^krb5 ' /tmp/base-versions \
+ && while read -r source version; do \
+      case "$source" in perl) floor='5.40.1-6+deb13u1+dhi6' ;; *) floor='1.21.3-5+deb13u2+dhi2' ;; esac; \
+      dpkg --compare-versions "$version" ge "$floor" || exit 1; \
+    done < /tmp/base-versions \
+ && rm /tmp/base-versions \
  && rm -rf /var/lib/apt/lists/* \
  && for record in /var/lib/dpkg/status.d/*; do \
       package=$(sed -n 's/^Package: //p' "$record" | head -n 1); \
@@ -346,10 +361,10 @@ RUN --mount=type=bind,source=docker_images/agent/patches,target=/tmp/agent-image
  # pinned here to a newer 26.x patch release than the lock's 26.12.1, the same
  # way as Python above. Digests from its SHASUMS256.txt.
  && case "${TARGETARCH}" in \
-      amd64) set -- x64 8cca2e7a67e8e7d21ba7929638b18c5ad1c77a3229c1105b687dd1522b7c3fc6 ;; \
-      arm64) set -- arm64 9e5b85bcf94d014fa1790a3215f9d72974ad5832fa9f9b9459fa01d415fd30af ;; \
+      amd64) set -- x64 382e7f8a496c242fcfa2063d23d7904cb5b0629a6cb059e26548f047511e41ae ;; \
+      arm64) set -- arm64 47740c479c839dec174bfffccda8207540211c4d33031759fa168472f2fa6420 ;; \
     esac \
- && set -- "https://nodejs.org/dist/v26.15.0/node-v26.15.0-linux-$1.tar.xz" "$2" \
+ && set -- "https://nodejs.org/dist/v26.15.1/node-v26.15.1-linux-$1.tar.xz" "$2" \
  && curl -fsSL "$1" -o /tmp/hermes-node.tar.xz \
  && echo "$2  /tmp/hermes-node.tar.xz" | sha256sum -c - \
  && mkdir -p /opt/hermes-node \

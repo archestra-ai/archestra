@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { DreamerProposal, DreamerRun } from "./dreamer.query";
-import { proposalDiff, runStatusLabel } from "./dreamer.utils";
+import {
+  proposalDiff,
+  pullRequestLabel,
+  runStatusLabel,
+} from "./dreamer.utils";
 
 describe("proposalDiff", () => {
   it("shows a skill edit as its old parts removed and new parts added", () => {
@@ -42,7 +46,7 @@ describe("proposalDiff", () => {
 });
 
 describe("runStatusLabel", () => {
-  it("counts the sessions the Miner went through, then the calls of the run", () => {
+  it("counts the pieces the Miner went through, then the calls of the run", () => {
     expect(
       runStatusLabel(
         run({ stage: "miner", sessions: 300, sessionsMined: 120 }),
@@ -57,25 +61,53 @@ describe("runStatusLabel", () => {
           callsDone: 17,
         }),
       ),
-    ).toBe("Grouper · 17 calls · 300 sessions");
+    ).toBe("Grouper · 17 calls · 300 pieces");
+  });
+
+  it("keeps what a done run could not finish beside its counts", () => {
+    const done = { status: "done", callsDone: 3, sessions: 2 } as const;
+    expect(runStatusLabel(run(done))).toBe("Done · 3 calls · 2 pieces");
+    expect(runStatusLabel(run({ ...done, error: "1 of 2 parts failed" }))).toBe(
+      "Done · 3 calls · 2 pieces · 1 of 2 parts failed",
+    );
+  });
+});
+
+describe("pullRequestLabel", () => {
+  it("names a GitHub pull request by its repo and number", () => {
+    expect(
+      pullRequestLabel("https://github.com/archestra-ai/archestra/pull/12"),
+    ).toBe("archestra-ai/archestra#12");
+    expect(
+      pullRequestLabel("https://github.example.com/team/tools/pull/3/files"),
+    ).toBe("team/tools#3");
+  });
+
+  it("keeps another link as it is", () => {
+    expect(pullRequestLabel("https://example.com/change/5")).toBe(
+      "https://example.com/change/5",
+    );
   });
 });
 
 // === internal ===
 
 function proposal(
-  fields: Pick<DreamerProposal, "changeKind" | "target" | "body">,
+  fields: Pick<DreamerProposal, "changeKind" | "target" | "body"> &
+    Partial<Pick<DreamerProposal, "repo">>,
 ): DreamerProposal {
   return {
     id: "p-1",
     runId: "r-1",
     scope: "team",
     repo: null,
-    sessionsN: 1,
-    sessionsM: 10,
+    supportPieces: 1,
+    corpusPieces: 10,
     peopleCount: 1,
     lessonIds: [],
     label: null,
+    sink: null,
+    apply: null,
     ...fields,
   };
 }

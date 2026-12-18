@@ -112,6 +112,29 @@ export const DesktopMcpServerStateSchema = z.enum([
 
 export type DesktopMcpServerState = z.infer<typeof DesktopMcpServerStateSchema>;
 
+/** One MCP server of a device, as the pages that list devices read it. */
+export const DesktopDeviceServerViewSchema = z.object({
+  catalogId: z.string(),
+  name: z.string(),
+  /** An emoji icon; an image icon is linked through `iconUrl`. */
+  icon: z.string().nullable(),
+  iconUrl: z.string().nullable(),
+  /**
+   * The state of the MCP server. Null when it is not known: the device is
+   * offline, or its program did not report yet.
+   */
+  state: DesktopMcpServerStateSchema.nullable(),
+  lastError: z.string().nullable(),
+  command: z.string().nullable(),
+  url: z.string().nullable(),
+  enabled: z.boolean(),
+  toolCount: z.number().int(),
+});
+
+export type DesktopDeviceServerView = z.infer<
+  typeof DesktopDeviceServerViewSchema
+>;
+
 export const SelectDesktopDeviceSchema = createSelectSchema(
   schema.desktopDevicesTable,
   {

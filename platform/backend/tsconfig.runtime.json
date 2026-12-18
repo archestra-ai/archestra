@@ -11,6 +11,7 @@
     "src/task-queue/task-queue.ts",
     "src/task-queue/periodic-tasks.ts",
     "src/task-queue/task-interrupted-error.ts",
+    "src/task-queue/task-reschedule.ts",
 
     "src/k8s/agent-runtime/atomic-file-write.ts",
     "src/k8s/agent-runtime/builtin-sandbox-controller.ts",

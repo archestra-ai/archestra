@@ -91,7 +91,7 @@ export const ACTION_LABEL: Record<AuditEventName, string> & {
   "connectedClient.disconnected": "Connected client disconnected",
   "desktopDeviceSignIn.updated": "Device sign-in reviewed",
   "desktopDevice.updated": "Device MCP server updated",
-  "desktopDevice.deleted": "Device unlinked",
+  "desktopDevice.deleted": "Device revoked",
   "connector.created": "Connector created",
   "connector.updated": "Connector updated",
   "connector.deleted": "Connector deleted",

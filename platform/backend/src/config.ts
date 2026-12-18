@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { isIP } from "node:net";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -1628,6 +1628,23 @@ export function parseConnectorSyncMaxDuration(
   return seconds;
 }
 
+/**
+ * How the Dreamer's curator agent is confined. `process`: an env-scrubbed
+ * child whose only way out is the relay socket. `sandbox`: the same inside
+ * bubblewrap (Linux), which must work or the run fails. A typo must not
+ * quietly weaken the confinement, so other values stop startup.
+ * @public — exported for testability
+ */
+export function parseDreamerCuratorIsolation(
+  value: string | undefined,
+): "process" | "sandbox" {
+  const normalized = value?.trim().toLowerCase() || "process";
+  if (normalized === "process" || normalized === "sandbox") return normalized;
+  throw new Error(
+    `ARCHESTRA_DREAMER_CURATOR_ISOLATION must be "process" or "sandbox", got "${value}"`,
+  );
+}
+
 /** @public — exported for testability */
 export function parseProcessType(value: string | undefined): ProcessType {
   const normalized = value?.toLowerCase();
@@ -2714,7 +2731,7 @@ const config = {
   },
   archestraCli: {
     /**
-     * Folder with the `archestra` programs the Device tab offers for
+     * Folder with the `archestra` programs the Connect page offers for
      * download, one file per target named `archestra-<target>` (for example
      * `archestra-darwin-arm64`, or `archestra-windows-x86_64.exe` on Windows),
      * and `manifest.json` with their version. The default is where the
@@ -2722,13 +2739,6 @@ const config = {
      * dev stack) has no such folder and offers no download.
      */
     downloadDir: process.env.ARCHESTRA_CLI_DIR?.trim() || "/app/archestra-cli",
-    /**
-     * BETA gate for the Connect page's `archestra` app experience (desktop
-     * app, tray icon, `archestra connect`). On, it shows the organization's
-     * switch for it in Settings > Connection. Off, the Connect page offers
-     * only the per-agent bash and PowerShell installers. Off unless "true".
-     */
-    connectAppEnabled: process.env.ARCHESTRA_CONNECT_APP_ENABLED === "true",
   },
   mcpServer: {
     /**
@@ -4464,6 +4474,19 @@ const config = {
       .split(",")
       .map((email) => email.trim().toLowerCase())
       .filter(Boolean),
+    curatorIsolation: parseDreamerCuratorIsolation(
+      process.env.ARCHESTRA_DREAMER_CURATOR_ISOLATION,
+    ),
+    /**
+     * Where the curator's read-only repository checkouts are cached, one per
+     * (repo, commit). Must be writable: the chart's /tmp emptyDir by default.
+     */
+    repoCacheDir: path.join(tmpdir(), "archestra-dreamer-repos"),
+    /**
+     * The most bytes the cached checkouts may hold. Past it, the least
+     * recently used checkouts no scope is reading are removed.
+     */
+    repoCacheMaxBytes: 5 * 1024 ** 3,
   },
   ngrok: {
     // When set, the backend brings up an ngrok tunnel in-process (via the ngrok

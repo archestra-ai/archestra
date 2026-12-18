@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   bridgeCommand,
-  installCliCommand,
   installCommand,
+  loginCommand,
   UNINSTALL_COMMAND,
 } from "./mcp-bridge-command";
 
@@ -48,47 +48,31 @@ describe("installCommand", () => {
   });
 });
 
-describe("installCliCommand", () => {
-  it("installs, then adds the deployment as a context with the installed program", () => {
-    expect(installCliCommand("http://localhost:3000", false, false)).toBe(
+describe("loginCommand", () => {
+  it("installs, then signs in to this deployment with the installed program", () => {
+    expect(loginCommand("http://localhost:3000", false)).toBe(
       "curl -fsSL http://localhost:3000/api/archestra-cli/install.sh \\\n" +
         "  | sh -s -- --url http://localhost:3000 && \\\n" +
-        "  ~/.archestra/bin/archestra context add http://localhost:3000",
+        "  ~/.archestra/bin/archestra login --url http://localhost:3000",
     );
   });
 
   it("gives Windows the same steps with no &&, which PowerShell 5.1 does not have", () => {
-    const command = installCliCommand(
-      "https://archestra.example.com/v1",
-      true,
-      false,
-    );
+    const command = loginCommand("https://archestra.example.com/v1", true);
     expect(command).toBe(
       `$env:ARCHESTRA_URL = 'https://archestra.example.com'; \`\n` +
         "  irm https://archestra.example.com/api/archestra-cli/install.ps1 | iex; `\n" +
         '  & "$env:USERPROFILE\\.archestra\\bin\\archestra.exe" `\n' +
-        "    context add https://archestra.example.com",
+        "    login --url https://archestra.example.com",
     );
     expect(command).not.toContain("&&");
   });
 
-  it("is the install alone where the served program adds the deployment itself", () => {
+  it("does not start the MCP bridge", () => {
     for (const windows of [false, true]) {
-      expect(
-        installCliCommand("https://archestra.example.com/v1", windows, true),
-      ).toBe(installCommand("https://archestra.example.com/v1", windows));
-    }
-  });
-
-  it("does not switch the current context or start the MCP bridge", () => {
-    for (const windows of [false, true]) {
-      const command = installCliCommand(
-        "http://localhost:3000",
-        windows,
-        false,
+      expect(loginCommand("http://localhost:3000", windows)).not.toContain(
+        "bridge",
       );
-      expect(command).not.toContain("--use");
-      expect(command).not.toContain("bridge");
     }
   });
 });

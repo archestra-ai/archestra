@@ -25,13 +25,13 @@ import type { SetupScriptContext } from "./types";
  *
  * The tests of Claude Code's setup run against both, so that the program
  * keeps doing what the script does. Both use the program's stand-in for
- * `claude` (`archestra-cli/tests/fixtures/claude_stub.py`) unless a test
+ * `claude` (`desktop/tests/fixtures/claude_stub.py`) unless a test
  * brings its own, and neither touches the network or the real home folder.
  *
  * The program is a debug build with the Cargo feature `dev-commands`, which
  * release builds leave out. A test finds it by {@link PROGRAM_BIN_ENV}:
  *
- *   cd platform/archestra-cli && cargo build --locked --features dev-commands
+ *   cd platform/desktop && cargo build --locked --features dev-commands
  *   ARCHESTRA_CLI_TEST_BIN=$PWD/target/debug/archestra npx vitest run ...
  *
  * Without it, the program's runs are skipped with {@link PROGRAM_SKIP_REASON}
@@ -46,7 +46,7 @@ const PROGRAM_BIN_ENV = "ARCHESTRA_CLI_TEST_BIN";
 /** `true`: the program's runs must not be skipped. */
 const PROGRAM_REQUIRED_ENV = "ARCHESTRA_CLI_TEST_BIN_REQUIRED";
 
-const BUILD_HINT = `Build it with \`cargo build --locked --features dev-commands\` in platform/archestra-cli, and set ${PROGRAM_BIN_ENV} to target/debug/archestra.`;
+const BUILD_HINT = `Build it with \`cargo build --locked --features dev-commands\` in platform/desktop, and set ${PROGRAM_BIN_ENV} to target/debug/archestra.`;
 
 export const PROGRAM_SKIP_REASON = `${PROGRAM_BIN_ENV} is not set: the runs of the archestra program are skipped. ${BUILD_HINT}`;
 
@@ -71,7 +71,7 @@ export function setupTargets(): SetupTarget[] {
   return programBin() ? ["script", "program"] : ["script"];
 }
 
-const CLI_DIR = path.resolve(__dirname, "../../../../archestra-cli");
+const CLI_DIR = path.resolve(__dirname, "../../../../desktop");
 const CLAUDE_STUB = path.join(CLI_DIR, "tests/fixtures/claude_stub.py");
 
 /** The deployment of the plans: the address the contexts name. */

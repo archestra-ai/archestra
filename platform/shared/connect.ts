@@ -11,7 +11,7 @@ import {
  * download of the program brings with it.
  *
  * The `archestra` program mirrors these shapes as serde types in
- * `archestra-cli/src/connect/`. Every stored or sent shape carries
+ * `desktop/src/connect/`. Every stored or sent shape carries
  * `format: CONNECT_FORMAT`; a program that meets a higher format changes
  * nothing and asks for an update.
  */
@@ -601,13 +601,6 @@ export const CONNECT_MIN_PROGRAM_VERSION = "0.2.0";
  */
 export const CONNECT_LINKS_MIN_PROGRAM_VERSION = "0.2.0";
 
-/**
- * The first program version whose `archestra install --url` adds that
- * deployment as a context. The Connect page's CLI install command is one
- * line from it on; before it, the command also runs `archestra context add`.
- */
-export const INSTALL_ADDS_CONTEXT_MIN_PROGRAM_VERSION = "0.2.5";
-
 /** The program version each app's plan needs, when it needs more than the minimum. */
 export const CONNECT_APP_MIN_PROGRAM_VERSION: Partial<
   Record<InstallerClientId, string>
@@ -657,7 +650,7 @@ export function connectCommandReady(params: {
  * Whether the `archestra` program accepts `url` as the address of a
  * deployment: an `https://` URL, or an `http://` URL on the same computer
  * (`localhost`, `127.0.0.0/8`, `[::1]`). The program refuses every other
- * address (`is_secure_base_url` in `archestra-cli/src/bridge/config.rs`):
+ * address (`is_secure_base_url` in `desktop/src/bridge/config.rs`):
  * over `http://` to another computer, anyone on the network could change the
  * setups it receives. The Connect page offers `archestra connect` only for an
  * address the program accepts, and today's command otherwise.

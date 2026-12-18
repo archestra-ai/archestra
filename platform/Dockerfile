@@ -139,9 +139,9 @@ RUN --mount=type=cache,id=nuget,target=/root/.nuget/packages \
 # plus manifest.json with their version.
 # This stage downloads the binaries instead of compiling them, because the
 # macOS and Windows binaries cannot be built in a Linux image.
-# .github/workflows/build-archestra-cli.yml builds all six on their own
-# systems and publishes them as the release archestra-cli-v<version>.
-# archestra-cli/release.lock.json pins that release: its URL and the SHA-256
+# .github/workflows/build-desktop.yml builds all six on their own
+# systems and publishes them as the release archestra-desktop-v<version>.
+# desktop/release.lock.json pins that release: its URL and the SHA-256
 # of each file. A failed download or a checksum mismatch fails the build.
 # With an empty lock (no release pinned) /out stays empty: the image holds no
 # program and the backend answers "not found" for its downloads.
@@ -149,11 +149,11 @@ RUN --mount=type=cache,id=nuget,target=/root/.nuget/packages \
 # changes. The bytes are the same for every target architecture, so the stage
 # runs on the build platform, never under emulation.
 # The script uses paths relative to / so that
-# .github/scripts/test_archestra_cli_image_stage.py can run it in a directory
+# .github/scripts/test_desktop_image_stage.py can run it in a directory
 # of its own.
-FROM --platform=$BUILDPLATFORM dhi.io/node:24.24.0-alpine3.23-dev@sha256:a1daffc85f0ca7e8559f8e4538336bea18ec8b3f97bca1eb49072b73046f6003 AS archestra-cli-release
+FROM --platform=$BUILDPLATFORM dhi.io/node:24.24.0-alpine3.23-dev@sha256:a1daffc85f0ca7e8559f8e4538336bea18ec8b3f97bca1eb49072b73046f6003 AS desktop-release
 WORKDIR /
-COPY archestra-cli/release.lock.json ./release.lock.json
+COPY desktop/release.lock.json ./release.lock.json
 RUN <<'ARCHESTRA_CLI_RELEASE'
 set -eu
 mkdir out
@@ -284,6 +284,8 @@ COPY archestra-rs/Cargo.toml archestra-rs/Cargo.lock ./archestra-rs/
 COPY archestra-rs/app-runtime-core/Cargo.toml ./archestra-rs/app-runtime-core/
 COPY archestra-rs/app-runtime-rs/Cargo.toml archestra-rs/app-runtime-rs/build.rs ./archestra-rs/app-runtime-rs/
 COPY archestra-rs/dreamer-core/Cargo.toml ./archestra-rs/dreamer-core/
+COPY archestra-rs/dreamer-curator-agent/Cargo.toml ./archestra-rs/dreamer-curator-agent/
+COPY archestra-rs/dreamer-local/Cargo.toml ./archestra-rs/dreamer-local/
 COPY archestra-rs/dreamer-rs/Cargo.toml archestra-rs/dreamer-rs/build.rs ./archestra-rs/dreamer-rs/
 COPY archestra-rs/image-core/Cargo.toml ./archestra-rs/image-core/
 COPY archestra-rs/image-rs/Cargo.toml archestra-rs/image-rs/build.rs ./archestra-rs/image-rs/
@@ -292,17 +294,19 @@ COPY archestra-rs/router-core/Cargo.toml ./archestra-rs/router-core/
 COPY archestra-rs/router-rs/Cargo.toml archestra-rs/router-rs/build.rs ./archestra-rs/router-rs/
 RUN --mount=type=cache,target=/root/.cargo/registry \
     --mount=type=cache,target=/root/.cargo/git \
-    for crate in app-runtime-core app-runtime-rs dreamer-core dreamer-rs image-core image-rs openappa-rs router-core router-rs; do \
+    for crate in app-runtime-core app-runtime-rs dreamer-core dreamer-curator-agent dreamer-local dreamer-rs image-core image-rs openappa-rs router-core router-rs; do \
       mkdir -p "archestra-rs/${crate}/src"; \
       printf 'pub fn dependency_cache_placeholder() {}\n' > "archestra-rs/${crate}/src/lib.rs"; \
     done && \
+    printf 'fn main() {}\n' > archestra-rs/dreamer-curator-agent/src/main.rs && \
+    printf 'fn main() {}\n' > archestra-rs/dreamer-local/src/main.rs && \
     cd archestra-rs && \
     case "${TARGETARCH}" in \
       amd64) RUST_TARGET=x86_64-unknown-linux-musl ;; \
       arm64) RUST_TARGET=aarch64-unknown-linux-musl ;; \
       *) echo "Unsupported Rust architecture: ${TARGETARCH}" >&2; exit 1 ;; \
     esac && \
-    for package in app_runtime_rs dreamer_rs image_rs openappa_rs router_rs; do \
+    for package in app_runtime_rs dreamer_rs dreamer-curator-agent image_rs openappa_rs router_rs; do \
       cargo build --release --locked \
         --target "${RUST_TARGET}" -p "${package}"; \
     done
@@ -324,6 +328,9 @@ COPY archestra-rs/napi-loader ./archestra-rs/napi-loader
 COPY archestra-rs/app-runtime-core ./archestra-rs/app-runtime-core
 COPY archestra-rs/app-runtime-rs ./archestra-rs/app-runtime-rs
 COPY archestra-rs/dreamer-core ./archestra-rs/dreamer-core
+COPY archestra-rs/dreamer-curator-agent ./archestra-rs/dreamer-curator-agent
+# A local-only CLI; the image does not build it, but the workspace lists it.
+COPY archestra-rs/dreamer-local ./archestra-rs/dreamer-local
 COPY archestra-rs/dreamer-rs ./archestra-rs/dreamer-rs
 COPY archestra-rs/image-core ./archestra-rs/image-core
 COPY archestra-rs/image-rs ./archestra-rs/image-rs
@@ -336,6 +343,9 @@ COPY archestra-rs/router-rs ./archestra-rs/router-rs
 # so ordinary application source changes no longer recompile Rust. Touch real
 # sources after importing dummy-crate fingerprints so Cargo always recompiles
 # local crates while retaining the manifest-keyed dependency artifacts.
+# The Dreamer's curator agent is a plain binary, not an addon: it is copied out
+# of the bind-mounted target to /app/bin, which the runtime stage takes.
+ARG TARGETARCH
 RUN --mount=type=cache,target=/root/.cargo/registry \
     --mount=type=cache,target=/root/.cargo/git \
     --mount=type=bind,from=rust-deps,source=/app/archestra-rs/target,target=/app/archestra-rs/target,rw \
@@ -344,7 +354,16 @@ RUN --mount=type=cache,target=/root/.cargo/registry \
          --filter @archestra/dreamer-rs \
          --filter @archestra/image-rs \
          --filter @archestra/openappa-rs \
-         --filter @archestra/router-rs build
+         --filter @archestra/router-rs build && \
+    case "${TARGETARCH}" in \
+      amd64) RUST_TARGET=x86_64-unknown-linux-musl ;; \
+      arm64) RUST_TARGET=aarch64-unknown-linux-musl ;; \
+      *) echo "Unsupported Rust architecture: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac && \
+    (cd archestra-rs && cargo build --release --locked \
+      --target "${RUST_TARGET}" -p dreamer-curator-agent) && \
+    install -D -m 0755 "archestra-rs/target/${RUST_TARGET}/release/dreamer-curator-agent" \
+      /app/bin/dreamer-curator-agent
 
 # VERSION is intentionally declared after the native RUN. Build args implicitly
 # participate in following RUN cache keys, and every staging commit has a new
@@ -612,10 +631,15 @@ RUN chmod +x /app/backend/scripts/start-production.sh
 COPY --link --from=vaf-add-on-builder /out/ ./mfiles-vaf-add-on/
 
 # The released binaries of the archestra program and manifest.json with their
-# version, as pinned by archestra-cli/release.lock.json (the
-# archestra-cli-release stage above). The backend serves them to the users'
+# version, as pinned by desktop/release.lock.json (the
+# desktop-release stage above). The backend serves them to the users'
 # computers from this directory. It is empty while the lock pins no release.
-COPY --link --from=archestra-cli-release /out/ ./archestra-cli/
+COPY --link --from=desktop-release /out/ ./archestra-cli/
+
+# The Dreamer's curator agent, a binary the backend spawns per curation scope.
+# Under /app, so the Kubernetes image's rootfs takes it and the libraries it
+# loads (docker/scripts/build-slim-rootfs.sh).
+COPY --from=builder /app/bin/dreamer-curator-agent ./bin/dreamer-curator-agent
 
 # The built frontend, which the backend serves from ../frontend/dist.
 #

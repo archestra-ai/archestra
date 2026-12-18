@@ -53,6 +53,7 @@ import {
   continuesAfterInterruption,
 } from "./auto-continue";
 import {
+  type AgentRuntimeBackendDriver,
   prepareAgentRuntimeBackendDriver,
   resolveAgentRuntimeBackendDriver,
 } from "./backends";
@@ -444,8 +445,11 @@ async function startAgentRunSession(params: {
     // claim until stopping that possibly-running turn has been acknowledged.
     try {
       let suspended = false;
-      if (claimedWorkspace)
+      if (claimedWorkspace) {
         suspended = (await backend.stopRun(session)) === "suspended";
+        if (!suspended)
+          suspended = await suspendStoppedRun({ backend, session });
+      }
       if (workspace) {
         await backend.releaseRun(session);
         if (claimedWorkspace)
@@ -1001,11 +1005,11 @@ export async function cleanupAgentRun(
   // Stop first: the supervisor publishes the final transcript before acknowledging
   // cancellation. Never stop a newer turn that already claimed this workspace.
   let suspended = false;
-  if (
+  const stopped =
     workspace?.activeTaskId === session.taskId &&
     (task?.state === "TASK_STATE_CANCELED" ||
-      task?.state === "TASK_STATE_FAILED")
-  ) {
+      task?.state === "TASK_STATE_FAILED");
+  if (stopped) {
     suspended =
       (await backend.stopRun(session).catch((error) => {
         if (!isK8sNotFoundError(error)) throw error;
@@ -1034,6 +1038,8 @@ export async function cleanupAgentRun(
     output,
     required: options?.requireTranscript || workspace?.state === "deleting",
   });
+  if (stopped && !suspended && workspace?.state !== "deleting")
+    suspended = await suspendStoppedRun({ backend, session });
   await backend.releaseRun(session, {
     retainInteractiveSession:
       !options?.requireTranscript &&
@@ -1208,6 +1214,13 @@ async function followAgentRun(params: {
     // Expiry owns strict final capture. Do not let this best-effort follower
     // close the run and make the reaper skip a failed transcript recovery.
     if (workspace?.state === "deleting") cleanupSucceeded = false;
+    if (
+      cleanupSucceeded &&
+      !suspended &&
+      (outcome !== "succeeded" || params.abortSignal?.aborted)
+    ) {
+      suspended = await suspendStoppedRun({ backend, session });
+    }
     // Keep failed cleanup open so terminal reconciliation can retry it.
     if (cleanupSucceeded)
       await AgentRunModel.close({
@@ -1226,6 +1239,29 @@ async function followAgentRun(params: {
         suspended,
       });
     }
+  }
+}
+
+/**
+ * Stop the pod of a run whose turn failed or was stopped, after its
+ * transcript is saved. Nothing runs in it any more, yet until the idle stop
+ * it keeps the run's CPU and memory reserved, and the next run can find no
+ * node with room. The workspace volume stays: continuing the run starts a
+ * pod on it again.
+ */
+async function suspendStoppedRun(params: {
+  backend: AgentRuntimeBackendDriver;
+  session: AgentRunRecord;
+}): Promise<boolean> {
+  try {
+    await params.backend.suspendWorkspace(params.session);
+    return true;
+  } catch (error) {
+    logger.warn(
+      { error, sessionId: params.session.id, taskId: params.session.taskId },
+      "Could not stop the pod of a failed or stopped Agent run; the idle stop will",
+    );
+    return false;
   }
 }
 

@@ -101,7 +101,7 @@ export function entryCountsLabel(item: {
 }
 
 /** "1 repo", "2 people" */
-export function countLabel(n: number, one: string, many: string): string {
+function countLabel(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`;
 }
 
@@ -179,37 +179,129 @@ export function pullRequestLabel(url: string): string {
   return match ? `${match[1]}#${match[2]}` : url;
 }
 
-/** A run's curator trajectories page, open on one scope when given. */
-export function trajectoriesHref(runId: string, scopeKey?: string): string {
-  const base = `/dreamer/runs/${runId}/trajectories`;
-  return scopeKey ? `${base}?scope=${encodeURIComponent(scopeKey)}` : base;
+/** The query a list adds to an item's link, so its page steps over that list. */
+export function listQuery(params: {
+  runId: string | undefined;
+  owner: string | undefined;
+}): string {
+  const query = new URLSearchParams();
+  if (params.runId) query.set("run", params.runId);
+  if (params.owner) query.set("owner", params.owner);
+  const text = query.toString();
+  return text ? `?${text}` : "";
 }
 
 // === The owner filter ===
 
 /**
- * Which items a Dreamer list shows: all, "mine" (with an entry of mine),
- * the team's ("shared"), or the user id of one person (a dreamer admin's pick).
+ * Which items a Dreamer list shows: all, mine (with an entry of mine), the
+ * team's, or one person's (a dreamer admin's pick).
  */
-export const OWNER_ALL = "all";
+export type OwnerFilter =
+  | { kind: "all" }
+  | { kind: "mine" }
+  | { kind: "team" }
+  | { kind: "person"; userId: string };
 
 /** The `owner` URL parameter; missing is all. */
-export function parseOwnerFilter(raw: string | null): string {
-  return raw || OWNER_ALL;
+export function parseOwnerFilter(raw: string | null): OwnerFilter {
+  switch (raw) {
+    case null:
+    case "":
+    case OWNER_ALL:
+      return { kind: "all" };
+    case OWNER_MINE:
+      return { kind: "mine" };
+    case OWNER_TEAM:
+      return { kind: "team" };
+    default:
+      return { kind: "person", userId: raw };
+  }
+}
+
+/** The filter as the URL and the server spell it; null for all. */
+export function serializeOwnerFilter(owner: OwnerFilter): string | null {
+  switch (owner.kind) {
+    case "all":
+      return null;
+    case "mine":
+      return OWNER_MINE;
+    case "team":
+      return OWNER_TEAM;
+    case "person":
+      return owner.userId;
+  }
 }
 
 /** The owner a list asks the server for; undefined for all. */
 export function ownerQuery(
-  owner: string,
+  owner: OwnerFilter,
   tab: "records" | "items",
 ): string | undefined {
-  if (owner === OWNER_ALL) return undefined;
   // A record is never the team's: that pick shows all records.
-  if (tab === "records" && owner === "shared") return undefined;
-  return owner;
+  if (tab === "records" && owner.kind === "team") return undefined;
+  return serializeOwnerFilter(owner) ?? undefined;
+}
+
+/** The owner select's value for all, which the URL leaves out. */
+export const OWNER_ALL = "all";
+
+// === The run filter ===
+
+/** Which run a list shows: what is up for review, or one run's items. */
+export type RunFilter = { kind: "review" } | { kind: "run"; id: string };
+
+/** The lists that a run filter narrows. */
+export type RunTab = "proposals" | "insights";
+
+/**
+ * The `run` URL parameter: one of `runIds` (newest first), or else the tab's
+ * default.
+ */
+export function parseRunFilter(
+  raw: string | null,
+  tab: RunTab,
+  runIds: string[],
+): RunFilter {
+  if (raw !== null && runIds.includes(raw)) return { kind: "run", id: raw };
+  return defaultRunFilter(tab, runIds);
+}
+
+/**
+ * Proposals default to what is up for review, which the server works out
+ * (the last finished run's, and those still unlabeled from before). Insights
+ * default to the newest run; before the first run, the list asks for no run.
+ */
+export function defaultRunFilter(tab: RunTab, runIds: string[]): RunFilter {
+  const [latest] = runIds;
+  if (tab === "proposals" || latest === undefined) return { kind: "review" };
+  return { kind: "run", id: latest };
+}
+
+/** The `run` URL parameter of a filter; null for the tab's default. */
+export function serializeRunFilter(
+  run: RunFilter,
+  tab: RunTab,
+  runIds: string[],
+): string | null {
+  const fallback = defaultRunFilter(tab, runIds);
+  return runQuery(run) === runQuery(fallback) ? null : (runQuery(run) ?? null);
+}
+
+/** The run a list asks the server for; undefined for what is up for review. */
+export function runQuery(run: RunFilter): string | undefined {
+  switch (run.kind) {
+    case "review":
+      return undefined;
+    case "run":
+      return run.id;
+  }
 }
 
 // === internal ===
+
+const OWNER_MINE = "mine";
+const OWNER_TEAM = "shared";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);

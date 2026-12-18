@@ -2,20 +2,17 @@
 
 import { ThumbsDown, ThumbsUp } from "lucide-react";
 import { useEffect, useId } from "react";
-import { useForm } from "react-hook-form";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils/tailwind";
 import { DreamerCard } from "./dreamer-ui";
-import {
-  type DreamerLabel,
-  type DreamerLabelTarget,
-  type DreamerLabelValue,
-  useSetDreamerLabel,
+import type {
+  DreamerLabel,
+  DreamerLabelTarget,
+  DreamerLabelValue,
 } from "./dreamer.query";
-
-type RatingFormValues = { label: DreamerLabelValue | null; feedback: string };
+import { type LabelFormValues, useLabelForm } from "./use-label-form";
 
 /**
  * The one rating of an insight or proposal, the last one set: Good or Bad,
@@ -31,32 +28,15 @@ export function RatingCard({
   label: DreamerLabel | null;
 }) {
   const feedbackId = useId();
-  const setLabel = useSetDreamerLabel();
-  const form = useForm<RatingFormValues>({ defaultValues: valuesOf(label) });
+  const { form, choice, canSave, submit, isPending } = useLabelForm({
+    targetType,
+    targetId,
+    initial: valuesOf(label),
+  });
   const { reset } = form;
   useEffect(() => {
     reset(valuesOf(label));
   }, [label, reset]);
-
-  const choice = form.watch("label");
-  const feedback = form.watch("feedback");
-  // Read on every render: the form tracks only the state a render reads.
-  const { isDirty } = form.formState;
-  const canSave =
-    choice !== null &&
-    !(choice === "bad" && feedback.trim() === "") &&
-    isDirty &&
-    !setLabel.isPending;
-
-  const onSubmit = form.handleSubmit((values) => {
-    if (values.label === null) return;
-    setLabel.mutate({
-      targetType,
-      targetId,
-      label: values.label,
-      feedback: values.feedback.trim(),
-    });
-  });
 
   const choiceButton = (value: DreamerLabelValue) => {
     const selected = choice === value;
@@ -78,7 +58,7 @@ export function RatingCard({
 
   return (
     <DreamerCard className="p-4">
-      <form className="flex flex-col gap-3" onSubmit={onSubmit}>
+      <form className="flex flex-col gap-3" onSubmit={submit}>
         <div className="flex items-center gap-2">
           {choiceButton("good")}
           {choiceButton("bad")}
@@ -94,7 +74,7 @@ export function RatingCard({
         </div>
         <div className="flex justify-end">
           <Button type="submit" size="sm" disabled={!canSave}>
-            {setLabel.isPending ? "Saving…" : "Save"}
+            {isPending ? "Saving…" : "Save"}
           </Button>
         </div>
       </form>
@@ -104,6 +84,6 @@ export function RatingCard({
 
 // === internal ===
 
-function valuesOf(label: DreamerLabel | null): RatingFormValues {
+function valuesOf(label: DreamerLabel | null): LabelFormValues {
   return { label: label?.label ?? null, feedback: label?.feedback ?? "" };
 }

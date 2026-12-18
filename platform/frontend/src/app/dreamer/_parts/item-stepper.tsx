@@ -92,18 +92,6 @@ export function ItemStepper({
   );
 }
 
-/** The query a list adds to an item's link, so its page steps over that list. */
-export function listQuery(params: {
-  runId: string | undefined;
-  owner: string | undefined;
-}): string {
-  const query = new URLSearchParams();
-  if (params.runId) query.set("run", params.runId);
-  if (params.owner) query.set("owner", params.owner);
-  const text = query.toString();
-  return text ? `?${text}` : "";
-}
-
 // === internal ===
 
 /** Shift+arrow selects text in a field; leave it to the field. */

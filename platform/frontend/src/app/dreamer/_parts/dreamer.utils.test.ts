@@ -1,9 +1,15 @@
 import { describe, expect, it } from "vitest";
 import type { DreamerProposal, DreamerRun } from "./dreamer.query";
 import {
+  ownerQuery,
+  parseOwnerFilter,
+  parseRunFilter,
   proposalDiff,
   pullRequestLabel,
+  runQuery,
   runStatusLabel,
+  serializeOwnerFilter,
+  serializeRunFilter,
 } from "./dreamer.utils";
 
 describe("proposalDiff", () => {
@@ -87,6 +93,70 @@ describe("pullRequestLabel", () => {
     expect(pullRequestLabel("https://example.com/change/5")).toBe(
       "https://example.com/change/5",
     );
+  });
+});
+
+describe("owner filter", () => {
+  it("reads all, mine, the team and one person from the URL", () => {
+    expect(parseOwnerFilter(null)).toEqual({ kind: "all" });
+    expect(parseOwnerFilter("all")).toEqual({ kind: "all" });
+    expect(parseOwnerFilter("mine")).toEqual({ kind: "mine" });
+    expect(parseOwnerFilter("shared")).toEqual({ kind: "team" });
+    expect(parseOwnerFilter("u-1")).toEqual({ kind: "person", userId: "u-1" });
+  });
+
+  it("writes back what it read, leaving all out", () => {
+    for (const raw of ["mine", "shared", "u-1"]) {
+      expect(serializeOwnerFilter(parseOwnerFilter(raw))).toBe(raw);
+    }
+    expect(serializeOwnerFilter({ kind: "all" })).toBeNull();
+  });
+
+  it("asks the records tab for all records when the team is picked", () => {
+    expect(ownerQuery({ kind: "team" }, "records")).toBeUndefined();
+    expect(ownerQuery({ kind: "team" }, "items")).toBe("shared");
+    expect(ownerQuery({ kind: "all" }, "items")).toBeUndefined();
+  });
+});
+
+describe("run filter", () => {
+  const RUN_IDS = ["run-new", "run-old"];
+
+  it("reads a run of the list, and the tab's default otherwise", () => {
+    expect(parseRunFilter("run-old", "proposals", RUN_IDS)).toEqual({
+      kind: "run",
+      id: "run-old",
+    });
+    for (const raw of [null, "run-gone", "review"]) {
+      expect(parseRunFilter(raw, "proposals", RUN_IDS)).toEqual({
+        kind: "review",
+      });
+      expect(parseRunFilter(raw, "insights", RUN_IDS)).toEqual({
+        kind: "run",
+        id: "run-new",
+      });
+    }
+  });
+
+  it("asks for no run on insights before the first run", () => {
+    const run = parseRunFilter(null, "insights", []);
+    expect(runQuery(run)).toBeUndefined();
+    expect(serializeRunFilter(run, "insights", [])).toBeNull();
+  });
+
+  it("leaves the tab's default out of the URL", () => {
+    expect(serializeRunFilter({ kind: "review" }, "proposals", RUN_IDS)).toBe(
+      null,
+    );
+    expect(
+      serializeRunFilter({ kind: "run", id: "run-new" }, "proposals", RUN_IDS),
+    ).toBe("run-new");
+    expect(
+      serializeRunFilter({ kind: "run", id: "run-new" }, "insights", RUN_IDS),
+    ).toBeNull();
+    expect(
+      serializeRunFilter({ kind: "run", id: "run-old" }, "insights", RUN_IDS),
+    ).toBe("run-old");
   });
 });
 

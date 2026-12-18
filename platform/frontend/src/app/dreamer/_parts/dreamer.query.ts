@@ -1,8 +1,8 @@
-import { archestraApiClient, archestraApiSdk } from "@archestra/shared";
+import { archestraApiClient } from "@archestra/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { toast } from "sonner";
-import { handleApiError, throwOnApiError, toApiError } from "@/lib/utils/api";
+import { throwOnApiError } from "@/lib/utils/api";
 
 // The dreamer endpoints are not in the API reference, so the generated client
 // has no functions or types for them. These types follow
@@ -409,10 +409,7 @@ export function useApplyDreamerProposal() {
       const { data, error } = await archestraApiClient.post<{
         200: DreamerApply;
       }>({ url: `/api/dreamer/proposals/${id}/apply` });
-      if (error) {
-        handleApiError(error);
-        throw toApiError(error);
-      }
+      throwOnApiError(error);
       return data;
     },
     onSuccess: (apply) => {
@@ -434,10 +431,7 @@ export function useUndoDreamerProposal() {
       const { data, error } = await archestraApiClient.post<{
         200: DreamerApply;
       }>({ url: `/api/dreamer/proposals/${id}/undo` });
-      if (error) {
-        handleApiError(error);
-        throw toApiError(error);
-      }
+      throwOnApiError(error);
       return data;
     },
     onSuccess: () => {
@@ -463,10 +457,7 @@ export function useSetDreamerLabel() {
         body,
         headers: { "Content-Type": "application/json" },
       });
-      if (error) {
-        handleApiError(error);
-        throw toApiError(error);
-      }
+      throwOnApiError(error);
       return data;
     },
     onSuccess: () => {
@@ -485,10 +476,7 @@ export function useDeleteDreamerRecord() {
       const { error } = await archestraApiClient.delete<{
         200: { success: boolean };
       }>({ url: `/api/dreamer/records/${id}` });
-      if (error) {
-        handleApiError(error);
-        throw toApiError(error);
-      }
+      throwOnApiError(error);
     },
     onSuccess: () => {
       toast.success("Record deleted");
@@ -714,10 +702,7 @@ export function useSaveDreamerSettings() {
         body,
         headers: { "Content-Type": "application/json" },
       });
-      if (error) {
-        handleApiError(error);
-        throw toApiError(error);
-      }
+      throwOnApiError(error);
       return data;
     },
     onSuccess: (data) => {
@@ -737,9 +722,8 @@ export type DreamerRepoAccess = {
   repoAllowlist: string[] | null;
 };
 
-export function useDreamerRepoAccess(enabled: boolean) {
+export function useDreamerRepoAccess() {
   return useQuery({
-    enabled,
     queryKey: dreamerKeys.repoAccess,
     queryFn: async () => {
       const { data, error } = await archestraApiClient.get<{
@@ -762,41 +746,12 @@ export function useSaveDreamerRepoAccess() {
         body,
         headers: { "Content-Type": "application/json" },
       });
-      if (error) {
-        handleApiError(error);
-        throw toApiError(error);
-      }
+      throwOnApiError(error);
       return data;
     },
     onSuccess: (data) => {
       toast.success("Repository access saved");
       queryClient.setQueryData(dreamerKeys.repoAccess, data);
-    },
-  });
-}
-
-/** The organization's GitHub tokens, for the repository access. */
-export function useGithubPats(enabled: boolean) {
-  return useQuery({
-    enabled,
-    queryKey: ["github-pats"] as const,
-    queryFn: async () => {
-      const { data, error } = await archestraApiSdk.listGithubPats();
-      throwOnApiError(error, { toastOnError: false });
-      return data ?? [];
-    },
-  });
-}
-
-/** The organization's GitHub Apps, for the repository access. */
-export function useGithubAppConfigs(enabled: boolean) {
-  return useQuery({
-    enabled,
-    queryKey: ["github-app-configs"] as const,
-    queryFn: async () => {
-      const { data, error } = await archestraApiSdk.listGithubAppConfigs();
-      throwOnApiError(error, { toastOnError: false });
-      return data ?? [];
     },
   });
 }

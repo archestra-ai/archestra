@@ -16,9 +16,9 @@ import {
   entryCountsLabel,
   formatDay,
   INSIGHT_KIND_LABELS,
+  listQuery,
   ofLabel,
 } from "./dreamer.utils";
-import { listQuery } from "./item-stepper";
 
 export function InsightsTab({
   runId,

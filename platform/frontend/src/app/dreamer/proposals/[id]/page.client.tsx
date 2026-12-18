@@ -2,28 +2,25 @@
 
 import Link from "@/components/link";
 import { LoadingState } from "@/components/loading";
-import { PageLayout } from "@/components/page-layout";
 import { QueryLoadError } from "@/components/query-load-error";
 import { notFound, useSearchParams } from "@/lib/navigation";
-import { ApplyProposal } from "../../_parts/apply-proposal";
+import { ApplyStatus } from "../../_parts/apply-status";
 import { ChangeDiff } from "../../_parts/change-diff";
 import { DreamerCard, DreamerSection } from "../../_parts/dreamer-ui";
 import {
   type DreamerProposalDetail,
   useDreamerProposal,
   useDreamerProposals,
-  useDreamerPeople,
   useDreamerRuns,
 } from "../../_parts/dreamer.query";
 import { CHANGE_KIND_LABELS, proposalTitle } from "../../_parts/dreamer.utils";
 import { EntriesTable } from "../../_parts/entries-table";
-import { itemHeader } from "../../_parts/item-header";
+import { ItemPageLayout } from "../../_parts/item-page-layout";
 import { RatingCard } from "../../_parts/rating-card";
 
 export function ProposalPage({ id }: { id: string }) {
   const proposal = useDreamerProposal(id);
   const runs = useDreamerRuns();
-  const people = useDreamerPeople();
   // The list it was opened from: a run's, or (without one) what is up for
   // review.
   const searchParams = useSearchParams();
@@ -49,31 +46,25 @@ export function ProposalPage({ id }: { id: string }) {
   const run = runs.data?.find((item) => item.id === data.runId);
 
   return (
-    <PageLayout
-      {...itemHeader({
-        kind: CHANGE_KIND_LABELS[data.changeKind].toLowerCase(),
-        scope: data.scope,
-        people: data.people.map((person) => person.name),
-        repos: data.repos,
-        run,
-        runHint:
-          "The Dreamer run that made this proposal: its number, its day and the version of Dreamer it ran.",
-        admin: people.data?.admin === true,
-        repo: data.repo,
-        sessions: null,
-        pieces: data.supportPieces,
-        corpusPieces: data.corpusPieces,
-        ids: list.data?.map((item) => item.id) ?? [],
-        currentId: data.id,
-        basePath: "/dreamer/proposals",
-      })}
+    <ItemPageLayout
+      kind={CHANGE_KIND_LABELS[data.changeKind].toLowerCase()}
+      scope={data.scope}
+      people={data.people.map((person) => person.name)}
+      repos={data.repos}
+      run={run}
+      runHint="The Dreamer run that made this proposal: its number, its day and the version of Dreamer it ran."
+      sessions={null}
+      pieces={data.supportPieces}
+      corpusPieces={data.corpusPieces}
+      ids={list.data?.map((item) => item.id) ?? []}
+      currentId={data.id}
+      basePath="/dreamer/proposals"
       documentTitle={title}
-      stackHeaderOnMobile
     >
       <div className="flex flex-col gap-6">
         <DreamerSection label="Change">
           <ChangeDiff proposal={data} />
-          <ApplyProposal proposal={data} />
+          <ApplyStatus proposal={data} variant="detail" />
         </DreamerSection>
         <DreamerSection label="Rating">
           <RatingCard
@@ -88,7 +79,7 @@ export function ProposalPage({ id }: { id: string }) {
           ))}
         </DreamerSection>
       </div>
-    </PageLayout>
+    </ItemPageLayout>
   );
 }
 
@@ -115,7 +106,7 @@ function InsightSource({
         <span className="text-xs text-muted-foreground">
           Tasks and problems it cites
         </span>
-        <EntriesTable entries={insight.entries} showAll />
+        <EntriesTable entries={insight.entries} />
       </div>
     </DreamerCard>
   );

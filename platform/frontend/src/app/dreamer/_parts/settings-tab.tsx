@@ -3,6 +3,7 @@
 import { providerSupportsChat } from "@archestra/shared";
 import { Info } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { Controller, type UseFormReturn, useForm } from "react-hook-form";
 import { LlmModelSearchableSelect } from "@/components/llm-model-select";
 import { LlmProviderApiKeyDropdown } from "@/components/llm-provider-api-key-dropdown";
 import { QueryLoadError } from "@/components/query-load-error";
@@ -14,6 +15,10 @@ import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { useHasPermissions } from "@/lib/auth/auth.query";
+import {
+  useGithubAppConfigs,
+  useGithubPats,
+} from "@/lib/github/github-credentials.query";
 import { useLlmModels } from "@/lib/llm-models.query";
 import { useAvailableLlmProviderApiKeys } from "@/lib/llm-provider-api-keys.query";
 import { useOrganization } from "@/lib/organization.query";
@@ -24,8 +29,6 @@ import {
   type DreamerThresholds,
   useDreamerRepoAccess,
   useDreamerSettings,
-  useGithubAppConfigs,
-  useGithubPats,
   useSaveDreamerRepoAccess,
   useSaveDreamerSettings,
 } from "./dreamer.query";
@@ -59,21 +62,27 @@ export function SettingsTab() {
 
 // === internal ===
 
-const STEPS: {
-  key: "miner" | "run";
+/** A step's LLM key and its model, two fields of the settings that go together. */
+type StepFields = {
   label: string;
   description: string;
-}[] = [
+  keyField: "minerLlmApiKeyId" | "runLlmApiKeyId";
+  modelField: "minerModelId" | "runModelId";
+};
+
+const STEPS: StepFields[] = [
   {
-    key: "miner",
     label: "Miner",
     description: "Reviews each uploaded session and writes its record.",
+    keyField: "minerLlmApiKeyId",
+    modelField: "minerModelId",
   },
   {
-    key: "run",
     label: "Run",
     description:
       "Groups the records into insights and writes the proposals (the Grouper and the Curator).",
+    keyField: "runLlmApiKeyId",
+    modelField: "runModelId",
   },
 ];
 
@@ -89,61 +98,40 @@ const THRESHOLDS: {
   { key: "teamPeople", label: "People a team change needs", min: 2 },
 ];
 
+type DreamerSettingsForm = UseFormReturn<DreamerSettingsInput>;
+
 function SettingsForm({ settings }: { settings: DreamerSettings }) {
   const save = useSaveDreamerSettings();
-  const [form, setForm] = useState<DreamerSettingsInput>(() =>
-    inputOf(settings),
-  );
-  useEffect(() => setForm(inputOf(settings)), [settings]);
-
-  const valid =
-    THRESHOLDS.every(
-      ({ key, min }) =>
-        Number.isInteger(form.thresholds[key]) && form.thresholds[key] >= min,
-    ) &&
-    !!form.minerLlmApiKeyId === !!form.minerModelId &&
-    !!form.runLlmApiKeyId === !!form.runModelId;
+  const form = useForm<DreamerSettingsInput>({
+    defaultValues: inputOf(settings),
+  });
+  const { reset } = form;
+  useEffect(() => reset(inputOf(settings)), [settings, reset]);
+  const valid = isValidInput(form.watch());
 
   return (
     <form
       className="flex max-w-2xl flex-col gap-8"
-      onSubmit={(event) => {
-        event.preventDefault();
-        save.mutate(form);
-      }}
+      onSubmit={form.handleSubmit((values) => save.mutate(values))}
     >
       <section className="flex flex-col gap-4">
         <h2 className="text-base font-semibold">Models</h2>
-        {STEPS.map(({ key, label, description }) => (
-          <StepModel
-            key={key}
-            label={label}
-            description={description}
-            keyId={form[`${key}LlmApiKeyId`]}
-            modelId={form[`${key}ModelId`]}
-            onChange={(keyId, modelId) =>
-              setForm({
-                ...form,
-                [`${key}LlmApiKeyId`]: keyId,
-                [`${key}ModelId`]: modelId,
-                // The Grouper's model is one of the run's key.
-                ...(key === "run" &&
-                  keyId !== form.runLlmApiKeyId && { grouperModelId: null }),
-              })
-            }
-          />
+        {STEPS.map((step) => (
+          <StepModel key={step.keyField} form={form} step={step} />
         ))}
-        <GrouperModel
-          runKeyId={form.runLlmApiKeyId}
-          modelId={form.grouperModelId}
-          onChange={(grouperModelId) => setForm({ ...form, grouperModelId })}
-        />
+        <GrouperModel form={form} />
         <div className="flex flex-col gap-2">
           <div className="flex items-center gap-2">
-            <Switch
-              id="dreamer-miner-batch"
-              checked={form.minerBatch}
-              onCheckedChange={(minerBatch) => setForm({ ...form, minerBatch })}
+            <Controller
+              control={form.control}
+              name="minerBatch"
+              render={({ field }) => (
+                <Switch
+                  id="dreamer-miner-batch"
+                  checked={field.value}
+                  onCheckedChange={field.onChange}
+                />
+              )}
             />
             <Label htmlFor="dreamer-miner-batch">Batch the Miner</Label>
           </div>
@@ -172,18 +160,7 @@ function SettingsForm({ settings }: { settings: DreamerSettings }) {
                 type="number"
                 min={min}
                 step={1}
-                value={
-                  Number.isNaN(form.thresholds[key]) ? "" : form.thresholds[key]
-                }
-                onChange={(event) =>
-                  setForm({
-                    ...form,
-                    thresholds: {
-                      ...form.thresholds,
-                      [key]: event.target.valueAsNumber,
-                    },
-                  })
-                }
+                {...form.register(`thresholds.${key}`, { valueAsNumber: true })}
               />
               <p className="text-xs text-muted-foreground">
                 Default: {settings.defaultThresholds[key]}
@@ -202,15 +179,29 @@ function SettingsForm({ settings }: { settings: DreamerSettings }) {
   );
 }
 
+/** Whole thresholds at their minimums, and each step's key with a model or neither. */
+function isValidInput(input: DreamerSettingsInput): boolean {
+  return (
+    THRESHOLDS.every(
+      ({ key, min }) =>
+        Number.isInteger(input.thresholds[key]) && input.thresholds[key] >= min,
+    ) &&
+    STEPS.every(
+      ({ keyField, modelField }) => !!input[keyField] === !!input[modelField],
+    )
+  );
+}
+
 /** A step's LLM key and model; "Organization default" clears both. */
-function StepModel(props: {
-  label: string;
-  description: string;
-  keyId: string | null;
-  modelId: string | null;
-  onChange: (keyId: string | null, modelId: string | null) => void;
+function StepModel({
+  form,
+  step,
+}: {
+  form: DreamerSettingsForm;
+  step: StepFields;
 }) {
-  const { keyId } = props;
+  const keyId = form.watch(step.keyField);
+  const modelId = form.watch(step.modelField);
   const [open, setOpen] = useState(false);
   const { data: apiKeys } = useAvailableLlmProviderApiKeys({
     includeKeyId: keyId ?? undefined,
@@ -221,9 +212,17 @@ function StepModel(props: {
     [apiKeys],
   );
   const { options, loading } = useKeyModelOptions(keyId);
+  const set = (nextKeyId: string | null, nextModelId: string | null) => {
+    form.setValue(step.keyField, nextKeyId, { shouldDirty: true });
+    form.setValue(step.modelField, nextModelId, { shouldDirty: true });
+    // The Grouper's model is one of the run's key.
+    if (step.keyField === "runLlmApiKeyId" && nextKeyId !== keyId) {
+      form.setValue("grouperModelId", null, { shouldDirty: true });
+    }
+  };
   return (
     <div className="flex flex-col gap-1.5">
-      <Label>{props.label}</Label>
+      <Label>{step.label}</Label>
       <div className="flex flex-col gap-2 sm:flex-row">
         <LlmProviderApiKeyDropdown
           availableKeys={keys}
@@ -232,23 +231,23 @@ function StepModel(props: {
           onOpenChange={setOpen}
           onSelectKey={(value) => {
             setOpen(false);
-            if (value !== keyId) props.onChange(value, null);
+            if (value !== keyId) set(value, null);
           }}
           allowOrganizationDefault
           organizationDefaultSelected={!keyId}
           onSelectOrganizationDefault={() => {
             setOpen(false);
-            props.onChange(null, null);
+            set(null, null);
           }}
           triggerVariant="select"
-          triggerAriaLabel={`${props.label} LLM API key`}
+          triggerAriaLabel={`${step.label} LLM API key`}
           triggerClassName="w-full sm:w-80"
           popoverClassName="w-80"
         />
         {keyId ? (
           <LlmModelSearchableSelect
-            value={props.modelId ?? ""}
-            onValueChange={(value) => props.onChange(keyId, value)}
+            value={modelId ?? ""}
+            onValueChange={(value) => set(keyId, value)}
             options={options}
             placeholder={loading ? "Loading models..." : "Select model..."}
             className="w-full sm:w-80"
@@ -256,7 +255,7 @@ function StepModel(props: {
           />
         ) : null}
       </div>
-      <p className="text-xs text-muted-foreground">{props.description}</p>
+      <p className="text-xs text-muted-foreground">{step.description}</p>
     </div>
   );
 }
@@ -265,21 +264,23 @@ function StepModel(props: {
  * The Grouper's model: one of the run's key, or of the organization's
  * default key when the run has none; "Same as the run model" clears it.
  */
-function GrouperModel(props: {
-  runKeyId: string | null;
-  modelId: string | null;
-  onChange: (modelId: string | null) => void;
-}) {
+function GrouperModel({ form }: { form: DreamerSettingsForm }) {
   const { data: organization } = useOrganization();
-  const keyId = props.runKeyId ?? organization?.defaultLlmApiKeyId ?? null;
+  const runKeyId = form.watch("runLlmApiKeyId");
+  const modelId = form.watch("grouperModelId");
+  const keyId = runKeyId ?? organization?.defaultLlmApiKeyId ?? null;
   const { options, loading } = useKeyModelOptions(keyId);
   return (
     <div className="flex flex-col gap-1.5">
       <Label>Grouper</Label>
       <LlmModelSearchableSelect
-        value={props.modelId ?? SAME_AS_RUN}
+        value={modelId ?? SAME_AS_RUN}
         onValueChange={(value) =>
-          props.onChange(value === SAME_AS_RUN ? null : value)
+          form.setValue(
+            "grouperModelId",
+            value === SAME_AS_RUN ? null : value,
+            { shouldDirty: true },
+          )
         }
         options={options}
         includeAllOption
@@ -328,7 +329,7 @@ function useKeyModelOptions(keyId: string | null) {
  * repositories. Saved apart from the settings above.
  */
 function RepoAccessSection() {
-  const access = useDreamerRepoAccess(true);
+  const access = useDreamerRepoAccess();
   if (access.isLoadingError) {
     return (
       <QueryLoadError
@@ -341,24 +342,22 @@ function RepoAccessSection() {
   return <RepoAccessForm access={access.data} />;
 }
 
+type RepoAccessValues = { appId: string | null; allowlist: string };
+
 function RepoAccessForm({ access }: { access: DreamerRepoAccess }) {
   const save = useSaveDreamerRepoAccess();
-  const apps = useGithubAppConfigs(true);
-  const tokens = useGithubPats(true);
-  const [appId, setAppId] = useState(access.githubAppConfigId);
-  const [allowlist, setAllowlist] = useState(
-    (access.repoAllowlist ?? []).join("\n"),
-  );
-  useEffect(() => {
-    setAppId(access.githubAppConfigId);
-    setAllowlist((access.repoAllowlist ?? []).join("\n"));
-  }, [access]);
+  const apps = useGithubAppConfigs();
+  const tokens = useGithubPats();
+  const form = useForm<RepoAccessValues>({
+    defaultValues: repoAccessValuesOf(access),
+  });
+  const { reset } = form;
+  useEffect(() => reset(repoAccessValuesOf(access)), [access, reset]);
 
   return (
     <form
       className="flex max-w-2xl flex-col gap-4"
-      onSubmit={(event) => {
-        event.preventDefault();
+      onSubmit={form.handleSubmit(({ appId, allowlist }) => {
         const repos = allowlist
           .split("\n")
           .map((line) => line.trim())
@@ -367,7 +366,7 @@ function RepoAccessForm({ access }: { access: DreamerRepoAccess }) {
           githubAppConfigId: appId,
           repoAllowlist: repos.length > 0 ? repos : null,
         });
-      }}
+      })}
     >
       <h2 className="text-base font-semibold">Repository access</h2>
       <p className="text-sm text-muted-foreground">
@@ -381,29 +380,37 @@ function RepoAccessForm({ access }: { access: DreamerRepoAccess }) {
       </p>
       <div className="flex flex-col gap-1.5">
         <Label htmlFor="dreamer-github-app">GitHub App or token</Label>
-        <SearchableSelect
-          id="dreamer-github-app"
-          value={appId ?? NO_APP}
-          onValueChange={(value) => setAppId(value === NO_APP ? null : value)}
-          items={[
-            ...(apps.data ?? []).map((app) => ({
-              value: app.id,
-              label: app.name,
-              description: "GitHub App",
-            })),
-            ...(tokens.data ?? []).map((token) => ({
-              value: token.id,
-              label: token.name,
-              description: "GitHub token",
-            })),
-          ]}
-          pinnedItems={[{ value: NO_APP, label: "None" }]}
-          placeholder={
-            apps.isPending || tokens.isPending
-              ? "Loading..."
-              : "Select a GitHub App or token"
-          }
-          className="w-full sm:w-80"
+        <Controller
+          control={form.control}
+          name="appId"
+          render={({ field }) => (
+            <SearchableSelect
+              id="dreamer-github-app"
+              value={field.value ?? NO_APP}
+              onValueChange={(value) =>
+                field.onChange(value === NO_APP ? null : value)
+              }
+              items={[
+                ...(apps.data ?? []).map((app) => ({
+                  value: app.id,
+                  label: app.name,
+                  description: "GitHub App",
+                })),
+                ...(tokens.data ?? []).map((token) => ({
+                  value: token.id,
+                  label: token.name,
+                  description: "GitHub token",
+                })),
+              ]}
+              pinnedItems={[{ value: NO_APP, label: "None" }]}
+              placeholder={
+                apps.isPending || tokens.isPending
+                  ? "Loading..."
+                  : "Select a GitHub App or token"
+              }
+              className="w-full sm:w-80"
+            />
+          )}
         />
       </div>
       <div className="flex flex-col gap-1.5">
@@ -411,8 +418,7 @@ function RepoAccessForm({ access }: { access: DreamerRepoAccess }) {
         <Textarea
           id="dreamer-repo-allowlist"
           rows={4}
-          value={allowlist}
-          onChange={(event) => setAllowlist(event.target.value)}
+          {...form.register("allowlist")}
           placeholder="github.com/owner/repo"
         />
         <p className="text-xs text-muted-foreground">
@@ -431,6 +437,13 @@ function RepoAccessForm({ access }: { access: DreamerRepoAccess }) {
 }
 
 const NO_APP = "none";
+
+function repoAccessValuesOf(access: DreamerRepoAccess): RepoAccessValues {
+  return {
+    appId: access.githubAppConfigId,
+    allowlist: (access.repoAllowlist ?? []).join("\n"),
+  };
+}
 
 function inputOf(settings: DreamerSettings): DreamerSettingsInput {
   return {

@@ -10,17 +10,10 @@ import type { DreamerEntry } from "./dreamer.query";
 import { formatDay } from "./dreamer.utils";
 
 /**
- * The tasks and problems an insight or a proposal cites. A session links to its
- * record when the record is the reader's. `showAll` lists every row on one
- * page, with no pagination.
+ * The tasks and problems an insight or a proposal cites, every row on one page. A session
+ * links to its record when the record is the reader's.
  */
-export function EntriesTable({
-  entries,
-  showAll = false,
-}: {
-  entries: DreamerEntry[];
-  showAll?: boolean;
-}) {
+export function EntriesTable({ entries }: { entries: DreamerEntry[] }) {
   const { data: session } = useSession();
   const userId = session?.user.id;
 
@@ -95,16 +88,11 @@ export function EntriesTable({
       flexibleColumnIds={["what"]}
       hideSelectedCount
       hidePaginationWhenSinglePage
-      pagination={
-        showAll
-          ? {
-              pageIndex: 0,
-              pageSize: Math.max(entries.length, 1),
-              total: entries.length,
-            }
-          : undefined
-      }
-      resetPageKey={entries.length}
+      pagination={{
+        pageIndex: 0,
+        pageSize: Math.max(entries.length, 1),
+        total: entries.length,
+      }}
       emptyMessage="No tasks or problems"
     />
   );

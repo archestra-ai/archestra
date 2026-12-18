@@ -1083,8 +1083,8 @@ Agent Runtime turns on when the orchestrator is configured. Agents can override 
 - **`ARCHESTRA_AGENT_RUNTIME_DEFAULT_TTL_HOURS`** - Default maximum duration of a run, in hours. A run's files are kept for the same time.
   - Default: `24`
 
-- **`ARCHESTRA_AGENT_RUNTIME_DEFAULT_IDLE_TIMEOUT_MINUTES`** - Default time an idle run waits for the next instruction before it stops, in minutes.
-  - Default: `60`
+- **`ARCHESTRA_AGENT_RUNTIME_DEFAULT_IDLE_TIMEOUT_MINUTES`** - Default time an idle run waits for the next instruction before it stops, in minutes. A stopped run keeps its files: the next instruction starts a new pod on the same workspace.
+  - Default: `15`
   - Custom images must implement the wait, using the `ARCHESTRA_AGENT_RUNTIME_IDLE_TIMEOUT_SECONDS` variable passed to the pod.
 
 - **Runtime tiers** - A run's pod gets the CPU and memory of its [runtime tier](/docs/agents/runtime/setup#runtime-tiers). The tiers are stored with the organization, not in environment variables. The pod sees its tier in `ARCHESTRA_AGENT_RUNTIME_TIER`, the agent's scaleup tier in `ARCHESTRA_AGENT_RUNTIME_MAX_TIER`, the tiers it may move to with their sizes as JSON in `ARCHESTRA_AGENT_RUNTIME_TIERS`, and its size in `ARCHESTRA_AGENT_RUNTIME_POD_CPU_REQUEST`, `ARCHESTRA_AGENT_RUNTIME_POD_CPU_LIMIT` (set only when the tier has a CPU limit), `ARCHESTRA_AGENT_RUNTIME_POD_MEMORY_REQUEST` and `ARCHESTRA_AGENT_RUNTIME_POD_MEMORY_LIMIT`. `ARCHESTRA_AGENT_RUNTIME_POD_CPUS` is the number of whole CPUs to work in parallel: the CPU limit, else the request, rounded up. A pod with no CPU limit sees every CPU of its node, so the pod also gets `GOMAXPROCS`, `CARGO_BUILD_JOBS` and `RAYON_NUM_THREADS` set to that number, for Go programs such as the TypeScript 7 compiler, and for Cargo and Rayon. An agent's own environment can set these three to other values; `ARCHESTRA_AGENT_RUNTIME_SIZED_ENV` lists the ones the platform set. When a run is served from a larger tier's warm pool, the pod's values and the listed toolchain values follow the larger tier, and the agent's own values stay. The former `ARCHESTRA_AGENT_RUNTIME_CPU_REQUEST`, `ARCHESTRA_AGENT_RUNTIME_MEMORY_REQUEST` and `ARCHESTRA_AGENT_RUNTIME_MEMORY_LIMIT` variables are no longer read.
@@ -1107,8 +1107,11 @@ Agent Runtime turns on when the orchestrator is configured. Agents can override 
 - **`ARCHESTRA_AGENT_RUNTIME_AUTO_CONTINUE_INTERRUPTED_TURNS`** - Continues a run whose pod was lost mid-turn (a reclaimed spot node, a drain, an eviction) with a new turn in the same workspace, instead of leaving it failed. Recommended for spot or preemptible runtime nodes. See [Spot Nodes and Node Loss](/docs/agents/runtime/setup#spot-nodes-and-node-loss).
   - Default: `false`
 
-- **`ARCHESTRA_AGENT_RUNTIME_IMAGE_PREFETCH_ENABLED`** - Pulls every catalog Agent image onto each runtime node at startup and after each upgrade, so the first run of an Agent does not wait for its image. Turn it off when node disk or registry bandwidth is tight; each run then pulls only its own image.
+- **`ARCHESTRA_AGENT_RUNTIME_IMAGE_PREFETCH_ENABLED`** - Pulls catalog Agent images onto each runtime node at startup and after each upgrade, so the first run of an Agent does not wait for its image. Turn it off when node disk or registry bandwidth is tight; each run then pulls only its own image.
   - Default: `true`
+
+- **`ARCHESTRA_AGENT_RUNTIME_IMAGE_PREFETCH_SCOPE`** - Which catalog images the prefetch pulls: `all`, or `in-use` for only the catalog images some Agent runs.
+  - Default: `all`
 
 - **`ARCHESTRA_AGENT_RUNTIME_K8S_NAMESPACE`** - Runs Agent Runtime sessions and warm pools in their own namespace, apart from MCP servers, so each can get its own Pod Security, NetworkPolicy, and RBAC. An Agent whose [environment](/docs/admin/environments) names a namespace still runs there.
   - Default: unset (the default environment's namespace, or else [`ARCHESTRA_ORCHESTRATOR_K8S_NAMESPACE`](/docs/admin/deployment/configuration#ARCHESTRA_ORCHESTRATOR_K8S_NAMESPACE))

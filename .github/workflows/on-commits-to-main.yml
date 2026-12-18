@@ -18,6 +18,11 @@ jobs:
   promote-staging-images:
     name: Promote merge queue images
     if: github.event_name == 'push' && github.repository == 'archestra-ai/archestra'
+    # Serialize writers of the same tags. A later docs-only push must
+    # never cancel a pending promotion of an earlier deployable revision.
+    concurrency:
+      group: staging-publish-${{ github.sha }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -75,6 +80,9 @@ jobs:
   deploy-dev-platform-images:
     name: Rebuild staging images manually
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    concurrency:
+      group: staging-publish-${{ github.sha }}
+      cancel-in-progress: false
     uses: $/.github/workflows/deploy-dev-platform-images.yml
     permissions:
       contents: read # Required to invoke the reusable image publishing workflow.

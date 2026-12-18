@@ -10,9 +10,9 @@
 //!   one build, so it would ask the person again after each build, or find
 //!   no keychain under the home folder of a test. The release (Developer
 //!   ID) and a dev build signed with an Apple Development certificate use
-//!   the Keychain. A program that no team signed never calls it, not even
-//!   for a sign-in that a signed one kept there: it signs in again, in the
-//!   file.
+//!   the Keychain. A program that no team signed never calls it. It
+//!   refuses a sign-in that a signed one kept there, and leaves it to that
+//!   program (`GrantError::KeptBySignedProgram`).
 //! - A computer where `ARCHESTRA_CLI_CREDENTIAL_STORE=file`.
 //!
 //! The Credential Manager and the Secret Service know no program, so every
@@ -78,8 +78,8 @@ pub fn preferred() -> Store {
 }
 
 /// The secret of `account` in the system store. `None`: there is none, or
-/// this program does not use the system store (the sign-in is then signed
-/// out, and the next `archestra login` keeps it in the file).
+/// this program does not use the system store (the grant refuses such a
+/// sign-in before it gets here).
 pub fn read(account: &str) -> Result<Option<String>, SecretError> {
     if !used_by_this_program() {
         return Ok(None);

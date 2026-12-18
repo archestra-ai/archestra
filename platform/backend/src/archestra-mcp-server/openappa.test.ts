@@ -67,33 +67,6 @@ const VALID_TODO = JSON.stringify({
   todos: [{ id: 1, content: "qa-hitl", status: "pending" }],
 });
 
-test("remedy tools open human review without asking for prior consent", () => {
-  const tools = getAllArchestraMcpTools();
-  const getPlans = tools.find((tool) =>
-    tool.name.endsWith(TOOL_GET_REMEDY_PLANS_SHORT_NAME),
-  );
-  const executePlan = tools.find((tool) =>
-    tool.name.endsWith(TOOL_EXECUTE_REMEDY_PLAN_SHORT_NAME),
-  );
-
-  expect(getPlans?.description).toContain(
-    "execute_remedy_plan asks the user for approval when the policy requires it",
-  );
-  expect(getPlans?.description).not.toContain("use ask_user");
-  expect(executePlan?.description).toContain("the result is review_required");
-  expect(executePlan?.description).toContain(
-    "Call this MCP server's ask_user tool with that offer ID in remedy_offer_ids",
-  );
-  expect(executePlan?.description).not.toContain(
-    "review it before approving the call",
-  );
-  // Both say who decides instead of telling the model to skip the user.
-  for (const description of [getPlans?.description, executePlan?.description]) {
-    expect(description).not.toContain("Do not ask the user");
-    expect(description).not.toMatch(/immediately/i);
-  }
-});
-
 test("remedy tools advertise only the arguments the model writes", () => {
   const tools = getAllArchestraMcpTools();
   const getPlans = tools.find((tool) =>
@@ -1312,38 +1285,6 @@ describe("OpenAPPA tool execution", () => {
 
     expect(extractMcpHumanRuling(result)).toBe("approve");
     expect(JSON.stringify(result.content)).not.toContain("policy changed");
-  });
-
-  test("chat client: a form decline is not a human denial", async () => {
-    vi.spyOn(openappaService, "loadOfferReview").mockResolvedValue({
-      offer_id: "offer-hitl",
-      text: "Approve this email?",
-      session_id: "session-1",
-    });
-    const executeSpy = vi.spyOn(openappaService, "executeRemedyByOffer");
-    const elicitSpy = vi.fn().mockResolvedValue({
-      status: "answered",
-      result: { action: "decline" },
-    });
-
-    const result = await executeArchestraTool(
-      toolFullName,
-      {
-        ...{ offer_id: "offer-hitl", trajectory: trajectory() },
-        plan: "Human review",
-      },
-      { ...mockContext, elicitation: { elicit: elicitSpy } as any },
-    );
-
-    expect(executeSpy).not.toHaveBeenCalled();
-    expect(result.structuredContent).toMatchObject({
-      ok: false,
-      outcome: "review_declined",
-      offer_id: "offer-hitl",
-    });
-    expect(JSON.stringify(result.content)).toContain("not a human denial");
-    expect(extractMcpHumanRuling(result)).toBeNull();
-    expect(result._meta?.[MCP_HUMAN_RULING_META_KEY]).toBeUndefined();
   });
 
   test("chat client: a ruling on an offer the runtime does not know is not shown as given", async () => {

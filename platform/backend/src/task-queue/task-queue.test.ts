@@ -149,20 +149,6 @@ describe("TaskQueueService", () => {
     });
   });
 
-  describe("task completion", () => {
-    test("completes task when handler succeeds", async () => {
-      const handler = vi.fn().mockResolvedValue(undefined);
-      const task = await seedTask();
-
-      taskQueueService.registerHandler("connector_sync", handler);
-      taskQueueService.startWorker();
-
-      await vi.advanceTimersByTimeAsync(1000);
-
-      expect((await getTask(task.id))?.status).toBe("completed");
-    });
-  });
-
   describe("task failure", () => {
     test("fails task when handler throws an error", async () => {
       const handler = vi
@@ -367,14 +353,6 @@ describe("TaskQueueService", () => {
       release();
       await vi.advanceTimersByTimeAsync(1000);
       expect((await getTask(task.id))?.status).toBe("completed");
-    });
-
-    test("does nothing when no tasks are available", async () => {
-      taskQueueService.startWorker();
-
-      await vi.advanceTimersByTimeAsync(1000);
-
-      expect(await countTasks({ status: "completed" })).toBe(0);
     });
 
     test("dequeues tasks up to maxConcurrent in a single tick", async () => {

@@ -3472,7 +3472,8 @@ mod tests {
 
         // Edit privacy prompt… writes the default list once, then opens it.
         perform(&Action::EditPrivacyPrompt, &test.seams(&program, &person));
-        let file = home.path().join(".archestra/privacy.md");
+        // Joined part by part: on Windows a backslash goes between the parts.
+        let file = home.path().join(".archestra").join("privacy.md");
         assert_eq!(
             *person.opened.lock().unwrap(),
             [format!("text:{}", file.display())]

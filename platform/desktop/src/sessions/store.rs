@@ -9,6 +9,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -219,6 +220,34 @@ pub(crate) struct Periodic {
     pub failed: Option<String>,
 }
 
+/// How long a lock that is held is waited for before it counts as taken.
+/// A run holds its lock for seconds or longer. A program that this process
+/// starts holds a copy of every open file from its fork to its exec, the
+/// file of a lock too: the lock of a run that has just ended stays held
+/// that long (on macOS a few milliseconds, more on a busy computer).
+const LOCK_WAIT: Duration = Duration::from_millis(500);
+
+/// The lock of `name` in `dir`; none when another run holds it.
+fn lock(dir: &Path, name: &str) -> io::Result<Option<fs::File>> {
+    fs::create_dir_all(dir)?;
+    let file = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.join(name))?;
+    let start = Instant::now();
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(Some(file)),
+            Err(fs::TryLockError::WouldBlock) if start.elapsed() < LOCK_WAIT => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(fs::TryLockError::WouldBlock) => return Ok(None),
+            Err(fs::TryLockError::Error(error)) => return Err(error),
+        }
+    }
+}
+
 /// The folder of one context's files.
 #[derive(Debug, Clone)]
 pub(crate) struct Store {
@@ -287,33 +316,13 @@ impl Store {
     /// Held while an upload runs; none when another run holds it. The OS
     /// frees it when the process ends.
     pub(crate) fn lock_upload(&self) -> io::Result<Option<fs::File>> {
-        fs::create_dir_all(&self.dir)?;
-        let file = fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(self.dir.join("upload.lock"))?;
-        match file.try_lock() {
-            Ok(()) => Ok(Some(file)),
-            Err(fs::TryLockError::WouldBlock) => Ok(None),
-            Err(fs::TryLockError::Error(error)) => Err(error),
-        }
+        lock(&self.dir, "upload.lock")
     }
 
     /// Held while Claude checks the sessions for the periodic upload; none
     /// when another check runs.
     pub(crate) fn lock_review(&self) -> io::Result<Option<fs::File>> {
-        fs::create_dir_all(&self.dir)?;
-        let file = fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(self.dir.join("review.lock"))?;
-        match file.try_lock() {
-            Ok(()) => Ok(Some(file)),
-            Err(fs::TryLockError::WouldBlock) => Ok(None),
-            Err(fs::TryLockError::Error(error)) => Err(error),
-        }
+        lock(&self.dir, "review.lock")
     }
 
     /// Every session the program keeps, by its id.
@@ -458,5 +467,22 @@ pub(crate) mod tests {
         assert!(store.lock_upload().unwrap().is_none());
         drop(held);
         assert!(store.lock_upload().unwrap().is_some());
+    }
+
+    #[test]
+    fn a_lock_that_is_freed_soon_is_waited_for() {
+        // A program that was started holds the lock for a moment after
+        // the run that held it ended (from its fork to its exec).
+        let home = tempfile::tempdir().unwrap();
+        let store = Store {
+            dir: home.path().join("sessions"),
+        };
+        let held = store.lock_upload().unwrap().unwrap();
+        let freed = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            drop(held);
+        });
+        assert!(store.lock_upload().unwrap().is_some());
+        freed.join().unwrap();
     }
 }

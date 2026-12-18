@@ -148,6 +148,8 @@ async function githubAccess(params: {
  * One commit on `dreamer/<proposal id>` from the default branch, and a pull
  * request from it. Tried again after a failure, it reuses the branch, and an
  * open pull request from it is the result.
+ *
+ * @internal exported for tests
  */
 export async function openPullRequest(params: {
   client: GitHostClient;

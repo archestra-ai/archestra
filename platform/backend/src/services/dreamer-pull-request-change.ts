@@ -68,6 +68,8 @@ export interface DreamerChangedFile extends DreamerBaseFile {
  * end. An edit whose `old` text is no longer exactly once in the file adds
  * what is new in it at the end, unless the file has that already; those
  * edits are returned by number, from 1.
+ *
+ * @internal exported for tests
  */
 export function applyEdits(params: {
   path: string;
@@ -219,6 +221,8 @@ export async function changedFiles(params: {
 /**
  * Where a new skill's reference files go: `references/<file>` beside its
  * SKILL.md. A file name with a folder in it is refused.
+ *
+ * @internal exported for tests
  */
 export function referencePath(skillFile: string, file: string): string {
   const name = file.trim();

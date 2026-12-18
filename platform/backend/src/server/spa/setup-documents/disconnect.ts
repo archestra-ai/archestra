@@ -24,12 +24,8 @@ import { type DeploymentTarget, deploymentTarget } from "./deployment-target";
  * with a guard, the guard runs them itself via ARCHESTRA_GUARD_ACTION=disconnect.
  *
  * The cleanup removes the gateway, and the tools Guardrails offer for a
- * blocked step live there. So the Connect page puts a reference into the
- * prompt that points here (the link's `ref`), and Guardrails leave the
- * conversation that presents it unchecked, as they do the conversation that
- * runs a connect installer. This page never reads the reference: it is in the
- * conversation already. It tells the agent what to do when a step is blocked
- * anyway, which means the reference was missing or has expired.
+ * blocked step live there. So this page tells the agent what to do when a
+ * step is blocked: stop, and leave the rest to the user.
  *
  * `programApps`: the apps the deployment sets up with the `archestra` program.
  * For these, the program takes out a setup that it lists. A computer set up
@@ -66,8 +62,7 @@ For any other app, read ${origin}/disconnect.md?client=generic.
 
 /**
  * The find → remove → verify flow every client shares. It has no step that
- * waits for the user: sending the prompt is their decision, and a pause
- * would also spend the few minutes the prompt's reference lasts.
+ * waits for the user: sending the prompt is their decision.
  */
 function instructions(params: {
   target: DeploymentTarget;
@@ -100,12 +95,9 @@ existing one). A cleanup command these steps name edits the files itself: make n
 for it. Remove only what step 1 found; do not restore older .archestra-backup files
 wholesale, since they would undo the user's later changes.
 
-Guardrails do not check this conversation when the prompt that started it came from
-the Disconnect dialog on ${origin}/connection less than ten minutes ago: its link
-carries a reference (ref=). If Guardrails block a step anyway, the reference is missing
-or has expired. Do not accept a plan for it, and never put a removed entry back to get
-an approval. Stop, and tell the user to copy a fresh prompt from that dialog into a new
-conversation, or to run the cleanup command the dialog shows in a terminal.
+If Guardrails block a step, do not accept a plan for it, and never put a removed entry
+back to get an approval. Stop, and tell the user which steps are left, so they can run
+them in a terminal themselves.
 Remove the gateway's MCP entry last.
 
 ${params.remove}
@@ -118,9 +110,8 @@ ${
   params.report ??
   `Report what was removed, the files you changed with their backups, and anything left
 for the user to do by hand.
-End by telling the user this only cleaned up this computer, and that the last step is
-to go back to ${origin}/connection and press Revoke access in the Disconnect dialog,
-so the deployment stops accepting this client.`
+End by telling the user this only cleaned up this computer: the client's sign-in to
+${origin} ends when it expires.`
 }
 
 Never ask the user to paste passwords, session cookies, tokens or provider keys into
@@ -355,7 +346,7 @@ the program does not list.`,
  * for anything but Cursor's own settings.
  */
 function cursorInstructions(target: DeploymentTarget): string {
-  const { base, host, origin } = target;
+  const { base, host } = target;
   return instructions({
     target,
     label: INSTALLER_CLIENT_LABELS.cursor,
@@ -424,11 +415,10 @@ If it prints "Could not disconnect", do that part by hand below, then run it aga
     finish:
       "While the helper's copy waits for Cursor to close, ~/.cursor/archestra/ still holds disconnect.cjs and a file named finishing: that is expected, so leave both.",
     report: `Keep the report short. First say what was removed, one line per part.
-Then say what is left for the user. It is these two steps, in these words, and nothing else:
+Then say what is left for the user. It is this one step, in these words, and nothing else:
 1. Quit and reopen Cursor.
-2. Open ${origin}/connection and press Revoke access in the Disconnect dialog.
 Do not ask the user to check a settings page, their rules or their plugins, and do not
-explain the steps. Add a third step only for something these instructions could not do:
+explain the step. Add a second step only for something these instructions could not do:
 a line the helper printed with "Could not disconnect", a command it printed to run, or a
 setting the by-hand steps ask the user to change.`,
   });

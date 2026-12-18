@@ -32,7 +32,7 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && tar -xzf /tmp/gh-source.tar.gz --strip-components=1 \
  && rm /tmp/gh-source.tar.gz \
- && go get golang.org/x/net@v0.63.0 \
+ && go get golang.org/x/net@v0.64.0 \
  && go mod verify \
  && CGO_ENABLED=0 go build -trimpath \
       -ldflags='-s -w -X github.com/cli/cli/v2/internal/build.Version=2.103.2 -X github.com/cli/cli/v2/internal/build.Date=2026-10-23' \
@@ -42,12 +42,12 @@ RUN apt-get update \
  && /out/gh api --help >/dev/null \
  && /out/gh auth git-credential --help >/dev/null
 
-FROM dhi.io/node:24.23.0-debian13-dev@sha256:206a1d099d454a80417f7ae93478d16fbad777b756cf414e835b5b5a1ba70c9e AS agent-base
+FROM dhi.io/node:24.23.0-debian13-dev@sha256:439b49b9b607ccb62af6c6df765f49025ee7099de88f6322974f75a8d2484ad6 AS agent-base
 ARG TARGETARCH
 # refresh-os-packages.yml moves this date every week. A new value changes the
 # cache key of every RUN below, so the package installs resolve against the
 # distribution's current index instead of a cached layer's old versions.
-ARG OS_PACKAGES_REFRESHED=2026-12-15
+ARG OS_PACKAGES_REFRESHED=2026-12-17
 # DHI's apt mirror can serve a stale archive after its signed index changes.
 # Request fresh packages while retaining apt's index and archive verification.
 RUN printf '%s\n' 'Acquire::http::No-Cache "true";' > /etc/apt/apt.conf.d/99dhi-no-cache \
@@ -55,20 +55,28 @@ RUN printf '%s\n' 'Acquire::http::No-Cache "true";' > /etc/apt/apt.conf.d/99dhi-
 
 # Require fixed apt, OpenSSL and Cyrus SASL packages and refresh cached apt layers.
 # CVE-2026-109518 (apt), CVE-2026-84782 (OpenSSL), CVE-2026-107161 (Cyrus SASL).
-# Keep already-installed hardened packages, except OpenSSL: the base ships
+# Keep already-installed hardened packages, except libattr1 (the base still
+# ships an older build than DHI's mirror) and OpenSSL: the base ships
 # 3.5.9-1~deb13u1+dhi2 and DHI's mirror has nothing newer, while
 # CVE-2026-84786, CVE-2026-107493 and CVE-2026-107496 are fixed in Debian's
 # 3.5.10-1~deb13u1 (trixie-security). Upgrade every binary of the openssl
 # source package to it, and let the version checks below enforce the floor.
 # FFmpeg resolves to Debian's 7:7.1.6-0+deb13u1 (trixie-security), newer than
 # DHI's 7.1.5 builds; the floor below keeps a cached layer from holding 7.1.5.
+# git pulls in liberror-perl, which the base ships as +dhi1: upgrade it to
+# DHI's +dhi2 for CVE-2026-119252.
+# The base also ships perl +dhi5 (CVE-2026-151128, CVE-2026-151129) and krb5
+# +dhi1 (CVE-2026-144713, CVE-2026-144714): upgrade every installed binary of
+# those source packages, whichever ones the base carries.
 RUN apt-get update -qq \
  && apt-get install -y --no-upgrade --no-install-recommends \
       apt libapt-pkg7.0 build-essential ca-certificates curl ffmpeg fonts-dejavu-core git jq less \
       libsasl2-2 libsasl2-modules-db \
       openssh-client pkg-config procps python3 python3-venv ripgrep tmux ncurses-term gzip hostname bsdutils \
  && apt-get install -y --no-install-recommends \
-      libssl-dev libssl3t64 openssl openssl-provider-legacy \
+      libattr1 libssl-dev libssl3t64 openssl openssl-provider-legacy liberror-perl \
+ && apt-get install -y --no-install-recommends --only-upgrade \
+      $(dpkg-query -W -f='${binary:Package} ${source:Package}\n' | awk '$2 == "perl" || $2 == "krb5" { print $1 }') \
  && for package in apt libapt-pkg7.0; do \
       dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge '3.0.4' || exit 1; \
     done \
@@ -78,12 +86,20 @@ RUN apt-get update -qq \
  && for package in libsasl2-2 libsasl2-modules-db; do \
       dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge '2.1.28+dfsg1-9' || exit 1; \
     done \
+ && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' liberror-perl)" ge '0.17030-1+deb13u0+dhi2' \
  && dpkg-query -W -f='${source:Package} ${Version}\n' | awk '$1 == "ffmpeg" { print $2 }' | sort -u > /tmp/ffmpeg-versions \
  && test -s /tmp/ffmpeg-versions \
  && while read -r version; do \
       dpkg --compare-versions "$version" ge '7:7.1.6-0+deb13u1' || exit 1; \
     done < /tmp/ffmpeg-versions \
  && rm /tmp/ffmpeg-versions \
+ && dpkg-query -W -f='${source:Package} ${Version}\n' | awk '$1 == "perl" || $1 == "krb5"' | sort -u > /tmp/base-versions \
+ && grep -q '^perl ' /tmp/base-versions && grep -q '^krb5 ' /tmp/base-versions \
+ && while read -r source version; do \
+      case "$source" in perl) floor='5.40.1-6+deb13u1+dhi6' ;; *) floor='1.21.3-5+deb13u2+dhi2' ;; esac; \
+      dpkg --compare-versions "$version" ge "$floor" || exit 1; \
+    done < /tmp/base-versions \
+ && rm /tmp/base-versions \
  && rm -rf /var/lib/apt/lists/* \
  && for record in /var/lib/dpkg/status.d/*; do \
       package=$(sed -n 's/^Package: //p' "$record" | head -n 1); \

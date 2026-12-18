@@ -57,6 +57,11 @@ type LoneSurrogateRepair = {
   repaired: number;
 };
 
+/** Whether `text` holds a lone surrogate, which no UTF-8 store keeps. */
+export function holdsLoneSurrogate(text: string): boolean {
+  return LONE_SURROGATE.test(text);
+}
+
 /**
  * Repair one string. For callers already walking a structure for their own
  * reasons, so the traversal is not paid for twice.

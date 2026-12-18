@@ -112,4 +112,49 @@ describe("sandbox metrics", () => {
     );
     expect(metrics).toContain('sandbox_runtime_status{status="stopped"} 0');
   });
+  test("timePhase observes a phase whether its work succeeds or throws", async () => {
+    const { initializeSandboxMetrics, timePhase } = await import("./sandbox");
+
+    initializeSandboxMetrics();
+    expect(await timePhase("exec", async () => 7)).toBe(7);
+    const failure = new Error("pod gone");
+    await expect(
+      timePhase("running_wait", async () => {
+        throw failure;
+      }),
+    ).rejects.toBe(failure);
+
+    const metrics = await client.register.metrics();
+    expect(metrics).toContain(
+      'sandbox_phase_duration_seconds_count{phase="exec"} 1',
+    );
+    expect(metrics).toContain(
+      'sandbox_phase_duration_seconds_count{phase="running_wait"} 1',
+    );
+  });
+
+  test("timePhase runs its work before initialization without observing", async () => {
+    const { timePhase } = await import("./sandbox");
+
+    expect(await timePhase("admission", async () => "ran")).toBe("ran");
+    expect(await client.register.metrics()).not.toContain(
+      "sandbox_phase_duration_seconds",
+    );
+  });
+
+  test("reportPoolLookup counts lookups by result", async () => {
+    const { initializeSandboxMetrics, reportPoolLookup } =
+      await import("./sandbox");
+
+    initializeSandboxMetrics();
+    reportPoolLookup("hit");
+    reportPoolLookup("starting");
+    reportPoolLookup("starting");
+
+    const metrics = await client.register.metrics();
+    expect(metrics).toContain('sandbox_pool_lookups_total{result="hit"} 1');
+    expect(metrics).toContain(
+      'sandbox_pool_lookups_total{result="starting"} 2',
+    );
+  });
 });

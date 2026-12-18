@@ -20,22 +20,6 @@ pub(crate) fn head(s: &str, n: usize) -> &str {
     }
 }
 
-/// The last `n` characters of `s`.
-pub(crate) fn tail(s: &str, n: usize) -> &str {
-    let len = chars(s);
-    if n >= len {
-        return s;
-    }
-    match s.char_indices().nth(len - n) {
-        None => "",
-        Some((at, _)) => &s[at..],
-    }
-}
-
-pub(crate) fn chars(s: &str) -> usize {
-    s.chars().count()
-}
-
 /// Python's `str.isspace` for one character.
 pub(crate) fn is_space(c: char) -> bool {
     c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
@@ -52,40 +36,6 @@ pub(crate) fn flat(s: &str) -> String {
         .filter(|w| !w.is_empty())
         .collect::<Vec<_>>()
         .join(" ")
-}
-
-/// Python's `str.splitlines()`.
-pub(crate) fn splitlines(s: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let mut start = 0;
-    let mut it = s.char_indices().peekable();
-    while let Some((at, c)) = it.next() {
-        let breaks = matches!(
-            c,
-            '\n' | '\r'
-                | '\u{0b}'
-                | '\u{0c}'
-                | '\u{1c}'
-                | '\u{1d}'
-                | '\u{1e}'
-                | '\u{85}'
-                | '\u{2028}'
-                | '\u{2029}'
-        );
-        if !breaks {
-            continue;
-        }
-        out.push(&s[start..at]);
-        start = at + c.len_utf8();
-        if c == '\r' && it.peek().map(|&(_, n)| n) == Some('\n') {
-            it.next();
-            start += 1;
-        }
-    }
-    if start < s.len() {
-        out.push(&s[start..]);
-    }
-    out
 }
 
 /// The text between the first `a` and the next `b`; the rest when there is no `b`, "" when no `a`.
@@ -149,7 +99,8 @@ pub(crate) fn objects(v: Option<&Value>) -> impl Iterator<Item = &Map<String, Va
         .filter_map(Value::as_object)
 }
 
-/// The JSON object of a model's answer: from its first `{` to its last `}`.
+/// The JSON object of a model's answer: from its first `{` to its last `}`. A `\u0000` escape
+/// is dropped: it carries no text, and no store the answer reaches (`jsonb`) takes a NUL.
 pub(crate) fn json_object(answer: &str) -> Option<Map<String, Value>> {
     let a = answer.find('{')?;
     let b = answer.rfind('}')?;
@@ -157,8 +108,24 @@ pub(crate) fn json_object(answer: &str) -> Option<Map<String, Value>> {
         return None;
     }
     match serde_json::from_str(&answer[a..=b]) {
-        Ok(Value::Object(map)) => Some(map),
+        Ok(Value::Object(map)) => match without_nul(Value::Object(map)) {
+            Value::Object(map) => Some(map),
+            _ => None,
+        },
         _ => None,
+    }
+}
+
+fn without_nul(value: Value) -> Value {
+    match value {
+        Value::String(s) if s.contains('\0') => Value::String(s.replace('\0', "")),
+        Value::Array(items) => Value::Array(items.into_iter().map(without_nul).collect()),
+        Value::Object(map) => Value::Object(
+            map.into_iter()
+                .map(|(k, v)| (k.replace('\0', ""), without_nul(v)))
+                .collect(),
+        ),
+        other => other,
     }
 }
 
@@ -216,5 +183,19 @@ impl serde_json::ser::Formatter for PythonFormatter {
         writer: &mut W,
     ) -> std::io::Result<()> {
         writer.write_all(b": ")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_answer_object_keeps_no_nul_and_no_lone_surrogate() {
+        let answer = r#"Sure: {"te\u0000xt": ["a\u0000b", {"c": "\u0000"}]} done"#;
+        let parsed = json_object(answer).map(Value::Object);
+        assert_eq!(parsed, Some(serde_json::json!({"text": ["ab", {"c": ""}]})));
+        // No UTF-8 text holds half a surrogate pair: such an answer is asked again.
+        assert_eq!(json_object(r#"{"text": "\ud800"}"#), None);
     }
 }

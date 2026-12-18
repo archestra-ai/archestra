@@ -302,6 +302,39 @@ describe("Authnz", () => {
       ).rejects.toMatchObject({ statusCode: 401 });
     });
 
+    test("lets anyone read the MCP OAuth Client ID Metadata Document, and only read it", async () => {
+      const mockReply = {
+        status: vi.fn().mockReturnThis(),
+        send: vi.fn(),
+      } as unknown as FastifyReply;
+      await authnz.handle(
+        {
+          url: "/api/mcp/oauth/client-metadata.json",
+          method: "GET",
+          headers: {},
+          routeOptions: MATCHED_ROUTE,
+        } as FastifyRequest,
+        mockReply,
+      );
+      expect(mockReply.status).not.toHaveBeenCalled();
+
+      await expect(
+        authnz.handle(
+          {
+            url: "/api/mcp/oauth/client-metadata.json",
+            method: "POST",
+            headers: {},
+            routeOptions: MATCHED_ROUTE,
+          } as FastifyRequest,
+          {
+            status: vi.fn().mockReturnThis(),
+            send: vi.fn(),
+            header: vi.fn(),
+          } as unknown as FastifyReply,
+        ),
+      ).rejects.toMatchObject({ statusCode: 401 });
+    });
+
     test("should skip auth for GET requests to public config endpoint", async () => {
       const mockRequest = {
         url: "/api/config/public",

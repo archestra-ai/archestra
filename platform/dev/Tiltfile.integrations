@@ -100,8 +100,8 @@ if os.name != 'nt':
       'shared',
       'docker/scripts',
       'docker/prev-static-assets',
-      # The Dockerfile's archestra-cli-release stage reads this file.
-      'archestra-cli/release.lock.json',
+      # The Dockerfile's desktop-release stage reads this file.
+      'desktop/release.lock.json',
     ],
     ignore=[
       '**/node_modules',
@@ -122,5 +122,6 @@ if os.name != 'nt':
     labels=['integrations'],
     trigger_mode=TRIGGER_MODE_MANUAL,
     auto_init=False,
-    resource_deps=['postgresql', 'vault-k8s']
+    # With the dev VM's shared PostgreSQL there is no postgresql resource.
+    resource_deps=(['postgresql'] if os.getenv('ARCHESTRA_DEV_EXTERNAL_DATABASE', '') == '' else []) + ['vault-k8s']
   )

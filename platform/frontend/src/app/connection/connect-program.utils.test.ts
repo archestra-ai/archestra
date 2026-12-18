@@ -3,162 +3,21 @@ import { describe, expect, it } from "vitest";
 import type { ConnectManifest } from "@/lib/connect-program.query";
 import {
   CONTEXT_FILE_DOWNLOAD_PATH,
-  connectProgramCommand,
-  connectsWithProgram,
+  connectComputerLink,
   defaultProgramTarget,
   offersProgramLinks,
   PROGRAM_TARGETS,
   programDownload,
-  programDownloadPath,
-  programFileName,
-  programLink,
   programTargetOs,
 } from "./connect-program.utils";
 
-describe("connectsWithProgram", () => {
-  const origin = "https://archestra.example.com";
-
-  it("offers the program for an app with a plan the served program can run", () => {
-    expect(
-      connectsWithProgram({
-        manifest: manifest(),
-        clientId: "claude-code",
-        origin,
-      }),
-    ).toBe(true);
-  });
-
-  it("keeps today's command for an app without a plan", () => {
-    expect(
-      connectsWithProgram({ manifest: manifest(), clientId: "cursor", origin }),
-    ).toBe(false);
-  });
-
-  it("keeps today's command for an app the deployment does not list or show", () => {
-    expect(
-      connectsWithProgram({
-        manifest: manifest({ apps: [app({ enabled: false })] }),
-        clientId: "claude-code",
-        origin,
-      }),
-    ).toBe(false);
-    expect(
-      connectsWithProgram({
-        manifest: manifest({ apps: [] }),
-        clientId: "claude-code",
-        origin,
-      }),
-    ).toBe(false);
-  });
-
-  it("keeps today's command while the served program is older than a minimum, or missing", () => {
-    // Older than the deployment's minimum.
-    expect(
-      connectsWithProgram({
-        manifest: manifest({ programVersion: "0.1.9" }),
-        clientId: "claude-code",
-        origin,
-      }),
-    ).toBe(false);
-    // Meets the deployment's minimum, not the app's own.
-    expect(
-      connectsWithProgram({
-        manifest: manifest({
-          programVersion: "0.2.0",
-          apps: [app({ minProgramVersion: "0.3.0" })],
-        }),
-        clientId: "claude-code",
-        origin,
-      }),
-    ).toBe(false);
-    expect(
-      connectsWithProgram({
-        manifest: manifest({ programVersion: null }),
-        clientId: "claude-code",
-        origin,
-      }),
-    ).toBe(false);
-  });
-
-  it("keeps today's command when the program would refuse the page's address", () => {
-    expect(
-      connectsWithProgram({
-        manifest: manifest(),
-        clientId: "claude-code",
-        origin: "http://archestra.internal:3000",
-      }),
-    ).toBe(false);
-    expect(
-      connectsWithProgram({
-        manifest: manifest(),
-        clientId: "claude-code",
-        origin: "http://localhost:3000",
-      }),
-    ).toBe(true);
-  });
-
-  it("keeps today's command without the deployment's answer", () => {
-    expect(
-      connectsWithProgram({ manifest: null, clientId: "claude-code", origin }),
-    ).toBe(false);
-  });
-});
-
-describe("connectProgramCommand", () => {
-  it("names the deployment by the host of the page, with its port when it has one", () => {
-    expect(connectProgramCommand("claude-code", "127.0.0.1:3611")).toBe(
-      "archestra connect claude-code --host 127.0.0.1:3611",
+describe("connectComputerLink", () => {
+  it("carries the page's origin, encoded, and nothing else", () => {
+    expect(connectComputerLink("http://127.0.0.1:3611")).toBe(
+      "archestra://connect?url=http%3A%2F%2F127.0.0.1%3A3611",
     );
-    expect(connectProgramCommand("codex", "acme.example.com")).toBe(
-      "archestra connect codex --host acme.example.com",
-    );
-  });
-
-  it("quotes a host that a shell would read as a pattern", () => {
-    expect(connectProgramCommand("claude-code", "[::1]:3000")).toBe(
-      'archestra connect claude-code --host "[::1]:3000"',
-    );
-  });
-});
-
-describe("programLink", () => {
-  it("carries the page's origin, encoded, and the app to connect", () => {
-    expect(
-      programLink({
-        action: "connect",
-        origin: "http://localhost:3000",
-        clientId: "claude-code",
-      }),
-    ).toBe(
-      "archestra://connect?url=http%3A%2F%2Flocalhost%3A3000&app=claude-code",
-    );
-    expect(
-      programLink({
-        action: "connect",
-        origin: "https://archestra.example.com",
-        clientId: "codex",
-      }),
-    ).toBe(
-      "archestra://connect?url=https%3A%2F%2Farchestra.example.com&app=codex",
-    );
-  });
-
-  it("carries the page's connect run last, when there is one", () => {
-    expect(
-      programLink({
-        action: "connect",
-        origin: "http://localhost:3000",
-        clientId: "claude-code",
-        run: "0123456789abcdef0123456789abcdef",
-      }),
-    ).toBe(
-      "archestra://connect?url=http%3A%2F%2Flocalhost%3A3000&app=claude-code&run=0123456789abcdef0123456789abcdef",
-    );
-  });
-
-  it("carries only the app to disconnect", () => {
-    expect(programLink({ action: "disconnect", clientId: "claude-code" })).toBe(
-      "archestra://disconnect?app=claude-code",
+    expect(connectComputerLink("https://acme.example.com")).toBe(
+      "archestra://connect?url=https%3A%2F%2Facme.example.com",
     );
   });
 });
@@ -230,7 +89,9 @@ describe("offersProgramLinks", () => {
 describe("program downloads", () => {
   it("downloads each system's program, and the context file, from the deployment", () => {
     expect(
-      PROGRAM_TARGETS.map((target) => programDownloadPath(target.id)),
+      PROGRAM_TARGETS.map(
+        (target) => programDownload({ target: target.id, appTargets: [] }).href,
+      ),
     ).toEqual([
       "/api/archestra-cli/darwin-arm64",
       "/api/archestra-cli/darwin-x86_64",
@@ -245,55 +106,20 @@ describe("program downloads", () => {
     expect(CONTEXT_FILE_DOWNLOAD_PATH).toBe("/api/archestra-cli/context");
   });
 
-  it("adds the deployment of the page to the program, with nothing but its address", () => {
-    expect(
-      programLink({ action: "context", origin: "http://127.0.0.1:3611" }),
-    ).toBe("archestra://context?url=http%3A%2F%2F127.0.0.1%3A3611");
-    expect(
-      programLink({ action: "context", origin: "https://acme.example.com" }),
-    ).toBe("archestra://context?url=https%3A%2F%2Facme.example.com");
-  });
-
-  it("names the page's connect run in the download, and saves the file under the program's name", () => {
-    expect(
-      programDownloadPath("windows-x86_64", "0123456789abcdef0123456789abcdef"),
-    ).toBe(
-      "/api/archestra-cli/windows-x86_64?run=0123456789abcdef0123456789abcdef",
-    );
-    expect(PROGRAM_TARGETS.map((target) => programFileName(target.id))).toEqual(
-      [
-        "archestra",
-        "archestra",
-        "archestra",
-        "archestra",
-        "archestra.exe",
-        "archestra.exe",
-      ],
-    );
-  });
-
   it("downloads the app for a Mac the deployment serves it for, and the program file otherwise", () => {
-    const run = "0123456789abcdef0123456789abcdef";
     const appTargets = ["darwin-arm64"] as const;
     expect(programDownload({ target: "darwin-arm64", appTargets })).toEqual({
       href: "/api/archestra-cli/darwin-arm64/app",
-      fileName: "Archestra.zip",
+      fileName: "Archestra.dmg",
       app: true,
     });
-    expect(
-      programDownload({ target: "darwin-arm64", appTargets, run }),
-    ).toEqual({
-      href: `/api/archestra-cli/darwin-arm64/app?run=${run}`,
-      fileName: "Archestra.zip",
-      app: true,
-    });
-    // No app for this Mac, or none at all: the program file, as before.
+    // No app for this Mac, or none at all: the program file.
     for (const [target, served] of [
       ["darwin-x86_64", appTargets],
       ["darwin-arm64", []],
     ] as const) {
-      expect(programDownload({ target, appTargets: served, run })).toEqual({
-        href: `/api/archestra-cli/${target}?run=${run}`,
+      expect(programDownload({ target, appTargets: served })).toEqual({
+        href: `/api/archestra-cli/${target}`,
         fileName: "archestra",
         app: false,
       });
@@ -358,6 +184,7 @@ function manifest(overrides: Partial<ConnectManifest> = {}): ConnectManifest {
     minProgramVersion: "0.2.0",
     mcpToolPrefix: "archestra__",
     resultFields: ["parts", "signIn"],
+    startFields: ["exclude"],
     setupRefresh: true,
     platformVersion: "1.6.0",
     icon: null,

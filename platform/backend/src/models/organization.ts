@@ -1013,6 +1013,7 @@ class OrganizationModel {
       allowUnauthenticatedLlmProxyRequests:
         org.allowUnauthenticatedLlmProxyRequests,
       keepMediaInLogs: org.keepMediaInLogs,
+      blockUnpricedModels: org.blockUnpricedModels,
       iacManagedLabel: org.iacManagedLabel,
       allowToolAutoAssignment: org.allowToolAutoAssignment,
       agentRuntimeTiers: org.agentRuntimeTiers,

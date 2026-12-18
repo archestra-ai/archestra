@@ -561,6 +561,7 @@ describe("run_tool", () => {
         archestraError: {
           code: "inexact_tool_name",
           toolName: "search_repositories",
+          fullName: "github__search_repositories",
         },
       });
       expect(mcpClient.executeToolCallForOwner).not.toHaveBeenCalled();
@@ -639,7 +640,10 @@ describe("run_tool", () => {
       );
 
       expect(result.structuredContent).toMatchObject({
-        archestraError: { code: "inexact_tool_name" },
+        archestraError: {
+          code: "inexact_tool_name",
+          fullName: "github__search_repositories",
+        },
       });
       expect(mcpClient.executeToolCallForOwner).not.toHaveBeenCalled();
     });

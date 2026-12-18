@@ -30,6 +30,7 @@ import {
   requiresOpenAiResponsesApi,
   requiresPerplexityAgentApi,
   requiresResponsesApi,
+  RUN_ID_HEADER,
   SESSION_ID_HEADER,
   SOURCE_HEADER,
   SUBSCRIPTION_CREDENTIALS,
@@ -68,7 +69,11 @@ import {
   getBedrockRegion,
   isBedrockIamAuthEnabled,
 } from "@/clients/bedrock-credentials";
-import { resolveVertexLocation } from "@/clients/gemini-client";
+import {
+  getVertexGoogleAuthOptions,
+  getVertexProject,
+  resolveVertexLocation,
+} from "@/clients/gemini-client";
 import { isVertexAiEnabled } from "@/clients/gemini-vertex-ai";
 import {
   guardrailCallHeader,
@@ -83,6 +88,7 @@ import { enterpriseTier } from "@/enterprise-tier";
 import logger from "@/logging";
 import ModelModel from "@/models/model";
 import UserTokenModel from "@/models/user-token";
+import { callerTraceLoopbackHeader } from "@/observability/tracing/caller-trace";
 import { APPA_SUBAGENT_BINDING_HEADER } from "@/openappa/subagent-binding";
 import {
   type AzureModelCapabilities,
@@ -93,7 +99,7 @@ import {
   isFireworksEndpoint,
   resolveFireworksModel,
 } from "@/services/fireworks-model";
-import { ApiError } from "@/types";
+import { ApiError, type VertexAiSettings } from "@/types";
 import { resolveProviderApiKey } from "@/utils/llm-api-key-resolution";
 import { LlmProviderAuthRequiredError } from "@/utils/llm-provider-auth-error";
 import {
@@ -121,20 +127,6 @@ const KEYLESS_PROVIDER_API_KEY_PLACEHOLDER = "EMPTY";
 export type LLMModel = Parameters<typeof streamText>[0]["model"];
 
 /**
- * Marks native Ollama `think` as explicitly chosen by an admin rather than
- * defaulted by ollama-ai-provider-v2. Set by `buildOllamaNativeProviderOptions`
- * as a request header; consumed and removed by `createOllamaNativeFetch` before
- * the request is sent, so neither the Archestra proxy nor Ollama ever sees it.
- *
- * It is a header rather than a field in the `options` bag because
- * ollama-ai-provider-v2 parses `providerOptions.ollama` through a closed Zod
- * object whose `options` shape lists ten fixed keys — Zod strips everything
- * else, so a marker riding in that bag never reaches the wrapper. Headers pass
- * through `combineHeaders` untouched by any schema.
- */
-export const OLLAMA_THINK_EXPLICIT_HEADER = "x-archestra-ollama-think";
-
-/**
  * Check if API key is required for the given provider
  */
 export function isApiKeyRequired(
@@ -157,12 +149,15 @@ export function createDirectLLMModel({
   modelName,
   baseUrl,
   chatApiKeyId,
+  vertexAiSettings,
 }: {
   provider: SupportedProvider;
   apiKey: string | undefined;
   modelName: string;
   baseUrl: string | null;
   chatApiKeyId?: string;
+  /** Gemini on Vertex AI only: the connection's own project, location and identity. */
+  vertexAiSettings?: VertexAiSettings | null;
 }): LLMModel {
   const cfg = providerModelConfigs[provider];
   if (!cfg) {
@@ -217,6 +212,7 @@ export function createDirectLLMModel({
       // body here; the wrapper no-ops for non-healable requests.
       fetch: availableFetch,
       direct: true,
+      vertexAiSettings,
     }),
     { provider, modelName, chatApiKeyId },
   );
@@ -234,6 +230,8 @@ export function createLLMModel(params: {
   userId?: string;
   externalAgentId?: string;
   sessionId?: string;
+  /** Run the call is recorded under (`interactions.run_id`); see RUN_ID_HEADER. */
+  runId?: string;
   appaParentId?: string;
   /** Signed binding of an in-process subagent run to its child trajectory. */
   appaSubagentToken?: string;
@@ -299,6 +297,9 @@ export function createLLMModel(params: {
     // but must not become a turn of that chat's OpenAPPA trajectory.
     if (enterpriseTier.isOpenappaActive() && !params.internalCall)
       clientHeaders[APPA_SESSION_HEADER] = sessionId;
+  }
+  if (params.runId) {
+    clientHeaders[RUN_ID_HEADER] = params.runId;
   }
   if (enterpriseTier.isOpenappaActive() && params.appaParentId)
     clientHeaders[APPA_PARENT_HEADER] = params.appaParentId;
@@ -377,6 +378,8 @@ export async function createLLMModelForAgent(params: {
   conversationId?: string | null;
   externalAgentId?: string;
   sessionId?: string;
+  /** Run the calls are recorded under; see `createLLMModel`. */
+  runId?: string;
   source?: InteractionSource;
   agentLlmApiKeyId?: string | null;
   /** Explicit current selection, checked against the acting user's usable keys. */
@@ -540,6 +543,7 @@ export async function createLLMModelForAgent(params: {
     userId,
     externalAgentId,
     sessionId,
+    runId: params.runId,
     source,
     baseUrl,
     chatApiKeyId,
@@ -601,6 +605,8 @@ type ProviderModelConfig = {
      */
     supportedEndpoints?: SupportedProviderEndpoint[] | null;
     azureCapabilities?: AzureModelEvidence;
+    /** Gemini on Vertex AI, direct calls only: the connection's own project, location and identity. */
+    vertexAiSettings?: VertexAiSettings | null;
   }) => LLMModel;
   /** Default base URL for direct calls (falls back to provider's built-in default when undefined) */
   defaultBaseUrl: string | undefined;
@@ -1241,7 +1247,15 @@ const providerModelConfigs: Record<SupportedProvider, ProviderModelConfig> = {
   // --- Special providers ---
 
   gemini: {
-    createModel: ({ apiKey, modelName, baseURL, headers, fetch, direct }) => {
+    createModel: ({
+      apiKey,
+      modelName,
+      baseURL,
+      headers,
+      fetch,
+      direct,
+      vertexAiSettings,
+    }) => {
       // Proxy calls always use the Google wire, even when the server uses Vertex.
       if (!direct) {
         return createGoogleGenerativeAI({
@@ -1253,17 +1267,11 @@ const providerModelConfigs: Record<SupportedProvider, ProviderModelConfig> = {
       }
       // Direct path: use Vertex AI if enabled
       if (isVertexAiEnabled()) {
-        const { vertexAi } = config.llm.gemini;
         return createVertex({
           fetch,
-          project: vertexAi.project,
-          location: resolveVertexLocation(modelName),
-          googleAuthOptions: {
-            projectId: vertexAi.project,
-            ...(vertexAi.credentialsFile && {
-              keyFilename: vertexAi.credentialsFile,
-            }),
-          },
+          project: getVertexProject(vertexAiSettings) ?? "",
+          location: resolveVertexLocation(modelName, vertexAiSettings),
+          googleAuthOptions: getVertexGoogleAuthOptions(vertexAiSettings),
         })(modelName);
       }
       // Direct path without Vertex AI — key is required
@@ -1342,6 +1350,8 @@ function createTracedFetch(): typeof globalThis.fetch {
     // then copies the injected headers into the actual Headers instance.
     const carrier: Record<string, string> = {};
     propagation.inject(context.active(), carrier);
+    // A run that continues its caller's trace tells the proxy so itself.
+    Object.assign(carrier, callerTraceLoopbackHeader());
     for (const [key, value] of Object.entries(carrier)) {
       headers.set(key, value);
     }
@@ -1371,15 +1381,10 @@ function createTracedFetch(): typeof globalThis.fetch {
  * — which renders as the assistant's answer. The OpenAI-compatible `/v1` provider
  * sends no `think` field at all, which is why it behaves correctly.
  *
- * The package offers no way to omit the field, so `buildOllamaNativeProviderOptions`
- * marks a deliberate choice with the OLLAMA_THINK_EXPLICIT_HEADER request header.
- * Here that header is consumed and removed: with it, `think` stands as
- * configured; without it, `think` is dropped so Ollama applies the model's own
- * default.
- *
- * The header is always stripped, including on the pass-through paths below — the
- * request goes to Archestra's own LLM proxy first, and an internal marker must
- * not travel any further than this wrapper.
+ * The package offers no way to omit the field, so it is dropped here. The model's
+ * default reasoning effort, when an admin set one, is added back as `think` by
+ * the LLM proxy this request goes through (see `withDefaultReasoningEffort`);
+ * otherwise Ollama applies the model's own default.
  *
  * This wraps Archestra's own client only. Callers that POST to
  * `/v1/ollama-native/…` themselves never pass through here and keep whatever
@@ -1416,32 +1421,23 @@ function createOllamaNativeFetch(params: {
   };
 
   return async (input, init) => {
-    const { hasMarker: hasExplicitThink, headers } = takeMarkerHeader(
-      init?.headers,
-      OLLAMA_THINK_EXPLICIT_HEADER,
-    );
-    const forwarded: RequestInit | undefined =
-      init === undefined ? undefined : { ...init, headers };
-
     if (typeof init?.body !== "string") {
-      return baseFetch(input, forwarded);
+      return baseFetch(input, init);
     }
 
     let body: Record<string, unknown>;
     try {
       const parsed: unknown = JSON.parse(init.body);
       if (typeof parsed !== "object" || parsed === null) {
-        return baseFetch(input, forwarded);
+        return baseFetch(input, init);
       }
       body = parsed as Record<string, unknown>;
     } catch {
       // Not JSON we understand — forward verbatim rather than guessing.
-      return baseFetch(input, forwarded);
+      return baseFetch(input, init);
     }
 
-    if (!hasExplicitThink && "think" in body) {
-      delete body.think;
-    }
+    delete body.think;
 
     const current =
       typeof body.options === "object" && body.options !== null
@@ -1463,7 +1459,7 @@ function createOllamaNativeFetch(params: {
       delete body.options;
     }
 
-    return baseFetch(input, { ...forwarded, body: JSON.stringify(body) });
+    return baseFetch(input, { ...init, body: JSON.stringify(body) });
   };
 }
 
@@ -1592,7 +1588,7 @@ function withCatalogOutputBudget(
  * The field is injected at the HTTP boundary because the installed
  * @ai-sdk/anthropic (3.x) has no `display` provider option — its closed Zod
  * schema strips unknown thinking keys, so no providerOptions value can carry
- * it (same constraint as OLLAMA_THINK_EXPLICIT_HEADER above).
+ * it.
  *
  * A request that already carries a `thinking` configuration is forwarded
  * untouched, as is any model where thinking is off by default (Opus 4.8 and
@@ -1631,42 +1627,6 @@ function createAnthropicThinkingDisplayFetch(
     body.thinking = { type: "adaptive", display: "summarized" };
     return baseFetch(input, { ...init, body: JSON.stringify(body) });
   };
-}
-
-/**
- * Splits an internal marker header out of a request's headers, returning the
- * headers to actually send. `HeadersInit` has three shapes and the AI SDK uses
- * more than one of them, so normalize to a plain object rather than assuming.
- */
-function takeMarkerHeader(
-  headers: HeadersInit | undefined,
-  markerName: string,
-): {
-  hasMarker: boolean;
-  headers: Record<string, string>;
-} {
-  const out: Record<string, string> = {};
-  let hasMarker = false;
-
-  const take = (key: string, value: string) => {
-    if (key.toLowerCase() === markerName) {
-      hasMarker = true;
-      return;
-    }
-    out[key] = value;
-  };
-
-  if (headers instanceof Headers) {
-    headers.forEach((value, key) => {
-      take(key, value);
-    });
-  } else if (Array.isArray(headers)) {
-    for (const [key, value] of headers) take(key, value);
-  } else if (headers) {
-    for (const [key, value] of Object.entries(headers)) take(key, value);
-  }
-
-  return { hasMarker, headers: out };
 }
 
 /**

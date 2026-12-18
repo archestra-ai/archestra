@@ -156,6 +156,11 @@ export interface ChatOpsMessageReplayPort {
 }
 
 /**
+ * The dreamer's review of one uploaded coding session
+ * (services/session-upload-dreamer), for its task-queue handler.
+ */
+
+/**
  * Runs, or resumes, one dreamer run (services/dreamer-job), for its
  * task-queue handler.
  */
@@ -164,6 +169,8 @@ export interface DreamerRunPort {
     payload: Record<string, unknown>,
     context: TaskHandlerContext,
   ) => Promise<void>;
+  /** A `dreamer_run` task of an older version goes on as `dreamer_run_v2`. */
+  handleLegacyDreamerRun: (payload: Record<string, unknown>) => Promise<void>;
 }
 
 /**

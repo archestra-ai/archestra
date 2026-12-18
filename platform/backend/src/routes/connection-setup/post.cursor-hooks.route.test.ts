@@ -2,11 +2,7 @@ import { vi } from "vitest";
 import config, { parseOpenAppaConfig } from "@/config";
 import * as database from "@/database";
 import { withDbTransaction } from "@/database";
-import {
-  ConnectedClientModel,
-  ConnectionSetupModel,
-  MemberModel,
-} from "@/models";
+import { ConnectionSetupModel, MemberModel } from "@/models";
 import GuardrailsDeploymentModel from "@/models/guardrails-deployment";
 import OpenAppaYellModel from "@/models/openappa-yell";
 import { openappaActor } from "@/openappa/actor";
@@ -85,6 +81,7 @@ describe("Cursor hooks report chats to Guardrails", () => {
   let events: Array<Record<string, unknown>>;
   let sessionRecords: boolean;
   let token: string;
+  let setupId: string;
 
   beforeEach(async ({ makeAgent, makeMember }) => {
     openappa = config.openappa;
@@ -204,6 +201,7 @@ describe("Cursor hooks report chats to Guardrails", () => {
       expiresAt: new Date(Date.now() + 60000),
     });
     await ConnectionSetupModel.claimByToken({ rawToken });
+    setupId = setup.id;
     token = issueConnectionHooksToken({
       setupId: setup.id,
       secret: config.auth.secret ?? "",
@@ -1322,13 +1320,7 @@ describe("Cursor hooks report chats to Guardrails", () => {
 
     expect((await report("stop", {})).statusCode).toBe(200);
     await withDbTransaction((tx) =>
-      ConnectedClientModel.revokeForUser({
-        organizationId: ctx.organizationId,
-        userId: ctx.user.id,
-        clientId: "cursor",
-        revokedByUserId: ctx.user.id,
-        tx,
-      }),
+      ConnectionSetupModel.revokeById({ id: setupId, tx }),
     );
     expect((await report("stop", {})).statusCode).toBe(403);
   });

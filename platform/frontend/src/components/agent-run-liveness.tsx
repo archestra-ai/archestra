@@ -39,13 +39,12 @@ export function AgentRunLiveness({
       className={cn("shrink-0", className)}
     >
       <Icon aria-hidden />
-      <span className="font-medium">{presentation.title}</span>
-      <InlineNoticeText className="hidden @3xl:inline">
-        {presentation.detail}
-      </InlineNoticeText>
-      <span className="ml-auto tabular-nums">
+      {/* A status line, not an action: the deadline stays on the title's
+          row, so the notice keeps to one compact row on a phone. */}
+      <span className="flex items-baseline justify-between gap-x-3">
+        <span className="font-medium">{presentation.title}</span>
         {Number.isNaN(deadline.getTime()) ? (
-          <span>{presentation.deadlineLabel}</span>
+          <span className="shrink-0">{presentation.deadlineLabel}</span>
         ) : (
           <time
             dateTime={deadline.toISOString()}
@@ -56,6 +55,9 @@ export function AgentRunLiveness({
           </time>
         )}
       </span>
+      <InlineNoticeText className="hidden @3xl:block">
+        {presentation.detail}
+      </InlineNoticeText>
     </InlineNotice>
   );
 }
@@ -147,7 +149,9 @@ function getLivenessPresentation(
         : `Model active ${formatDuration(inactivityMs)} ago`
       : "Waiting for first model request",
     detail: run.lastModelActivityAt
-      ? "The run is making recent model requests."
+      ? inactivityMs < 60_000
+        ? "The run is making model requests."
+        : "It may be running a command or waiting for a tool."
       : "The runtime is still starting.",
     deadlineLabel,
     icon: Clock3,

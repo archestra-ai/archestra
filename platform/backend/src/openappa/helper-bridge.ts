@@ -5,6 +5,11 @@ import logger from "@/logging";
 import OpenAppaBatteryInstallModel from "@/models/openappa-battery-install";
 import OpenAppaEffectivePolicyModel from "@/models/openappa-effective-policy";
 import OrganizationModel from "@/models/organization";
+import {
+  type HelperCohort,
+  observeOpenappaHelperConsult,
+  observeOpenappaHelperSlotWait,
+} from "@/observability/metrics/openappa";
 import { sandboxRuntimeService } from "@/sandbox-runtime/sandbox-runtime-service";
 import type { EnvironmentTarget } from "@/sandbox-runtime/types";
 import { resolveCredentialValue } from "@/services/credentials";
@@ -61,6 +66,9 @@ export type HelperFailureCause =
   /** The audience selector or member names nothing exactly. */
   | "audience_refused";
 
+/** What a consult learned on its way, for its metrics. */
+type ConsultProbe = { cohort: HelperCohort; skipped: boolean };
+
 /**
  * Runs a battery's helper script for one consult: the install named in the
  * URL supplies the organization, the credential bindings and the battery whose
@@ -82,7 +90,9 @@ class OpenAppaHelperBridge {
       installId: params.installId,
       externalName: params.externalName,
     };
-    const work = this.run(params, startedAt + HELPER_DEADLINE_MS);
+    // Filled in as the consult runs, and read once when it settles.
+    const probe: ConsultProbe = { cohort: "unknown", skipped: false };
+    const work = this.run(params, startedAt + HELPER_DEADLINE_MS, probe);
     let outcome: HelperConsultOutcome;
     try {
       outcome = await withDeadline(
@@ -91,7 +101,15 @@ class OpenAppaHelperBridge {
         () => new HelperDeadlineError(),
       );
     } catch (error) {
-      if (!(error instanceof HelperDeadlineError)) throw error;
+      if (!(error instanceof HelperDeadlineError)) {
+        observeOpenappaHelperConsult({
+          cohort: probe.cohort,
+          outcome: { kind: "error" },
+          skipped: false,
+          seconds: (Date.now() - startedAt) / 1000,
+        });
+        throw error;
+      }
       work.then(
         (late) =>
           logger.info(
@@ -106,6 +124,12 @@ class OpenAppaHelperBridge {
       );
       outcome = { kind: "timed_out" };
     }
+    observeOpenappaHelperConsult({
+      cohort: probe.cohort,
+      outcome,
+      skipped: probe.skipped,
+      seconds: (Date.now() - startedAt) / 1000,
+    });
     logger.info(
       {
         ...context,
@@ -113,6 +137,10 @@ class OpenAppaHelperBridge {
         ...(outcome.kind === "failed" && {
           reason: outcome.reason,
           exitStatus: outcome.exitStatus,
+          diagnostics: outcome.diagnostics,
+        }),
+        ...(outcome.kind === "timed_out" && {
+          diagnostics: outcome.diagnostics,
         }),
         durationMs: Date.now() - startedAt,
       },
@@ -128,6 +156,7 @@ class OpenAppaHelperBridge {
       request: string;
     },
     deadline: number,
+    probe: ConsultProbe,
   ): Promise<HelperConsultOutcome> {
     const install = await this.helperSource(params.installId);
     if (!install) return { kind: "not_found" };
@@ -148,17 +177,25 @@ class OpenAppaHelperBridge {
         ? matches[0]
         : matches.find((candidate) => candidate.kind === sectionForKind(kind));
     if (!battery || !deployed || !external) return { kind: "not_found" };
+    const bundledGithubContext =
+      install.batteryName === "github" &&
+      install.packageHash === null &&
+      external.kind === "context" &&
+      external.name === "github";
+    probe.cohort = bundledGithubContext ? "github_context" : "other";
     if (
       archestraAudience.serves({
         batteryName: install.batteryName,
         packageHash: install.packageHash,
         externalName: external.name,
       })
-    )
+    ) {
+      probe.cohort = "audience";
       return archestraAudience.consult({
         organizationId: install.organizationId,
         request: params.request,
       });
+    }
 
     const resolved = await Promise.all(
       deployed.credentials.map((credential) =>
@@ -179,13 +216,8 @@ class OpenAppaHelperBridge {
       secretEnv.push({ name: entry.credential, value: entry.value });
     }
 
-    if (
-      install.batteryName === "github" &&
-      install.packageHash === null &&
-      external.kind === "context" &&
-      external.name === "github" &&
-      bundledGithubContextNoop(params.request)
-    ) {
+    if (bundledGithubContext && bundledGithubContextNoop(params.request)) {
+      probe.skipped = true;
       return { kind: "answered", answer: { version: 1, answer: null } };
     }
 
@@ -203,7 +235,10 @@ class OpenAppaHelperBridge {
     // still ends before the deadline. The wait comes out of the margin kept for
     // container start-up, which beats turning the consult away outright.
     const waitUntil = deadline - HELPER_EXEC_TIMEOUT_SECONDS * 1000;
-    if (!(await this.slots.acquire(waitUntil))) return { kind: "busy" };
+    const waitStarted = performance.now();
+    const granted = await this.slots.acquire(waitUntil);
+    observeOpenappaHelperSlotWait((performance.now() - waitStarted) / 1000);
+    if (!granted) return { kind: "busy" };
     try {
       let executed: Awaited<
         ReturnType<typeof sandboxRuntimeService.runCommand>

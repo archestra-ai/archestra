@@ -22,7 +22,7 @@ import {
   Waypoints,
 } from "lucide-react";
 import { useId, useMemo, useState } from "react";
-import { PROVIDER_ORIGINAL_URLS } from "@/app/connection/proxy-client-instructions";
+import { PROVIDER_ORIGINAL_URLS } from "@/app/connection/provider-original-urls";
 import { AutoRoutingUnavailableHint } from "@/components/auto-routing-model-control";
 import { KeyAutoRouters } from "@/components/credential-billing/key-auto-routers";
 import Link from "@/components/link";
@@ -33,11 +33,7 @@ import {
   terminalCodeClass,
 } from "@/components/terminal-surface";
 import { Button } from "@/components/ui/button";
-import {
-  InlineNotice,
-  InlineNoticeBody,
-  InlineNoticeText,
-} from "@/components/ui/inline-notice";
+import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { Label } from "@/components/ui/label";
 import {
   RadioGroup,
@@ -199,12 +195,10 @@ export function VirtualKeyConnectionGuide({
             : "Use it anywhere you would use a provider API key."}
         </p>
       )}
-      {/* Same no-wrap layout as agent-form's notices: the icon stays beside
-            the text instead of wrapping onto its own line. */}
       {keyValue ? (
         <>
-          <InlineNotice className="flex-nowrap items-start">
-            <AlertTriangle className="mt-px" />
+          <InlineNotice>
+            <AlertTriangle />
             <InlineNoticeText>
               Store it in a secret manager or your app&apos;s environment. Its
               owner can copy it again from the virtual keys list.
@@ -219,8 +213,8 @@ export function VirtualKeyConnectionGuide({
         </>
       ) : (
         target && (
-          <InlineNotice className="flex-nowrap items-start" variant="info">
-            <Info className="mt-px" />
+          <InlineNotice variant="info">
+            <Info />
             <InlineNoticeText>
               Set your saved key as{" "}
               <InlineCode>ARCHESTRA_LLM_VIRTUAL_KEY</InlineCode> before running
@@ -248,30 +242,27 @@ export function VirtualKeyConnectionGuide({
     return (
       <div className="space-y-3">
         {keyDetails}
-        <InlineNotice variant="info">
+        <InlineNotice
+          variant="info"
+          action={
+            !checkingAccess &&
+            editKeyHref && (
+              <Button variant="outline" size="xs" asChild>
+                <Link href={editKeyHref} onNavigate={onEditKeyNavigate}>
+                  Edit key
+                </Link>
+              </Button>
+            )
+          }
+        >
           <Info />
-          <InlineNoticeBody>
-            <InlineNoticeText>
-              {checkingAccess
-                ? "Checking which endpoints this key can use…"
-                : accessUnavailable
-                  ? "Couldn't check which endpoints this key can use."
-                  : "No providers are available for this key yet. Add access before using it."}
-            </InlineNoticeText>
-          </InlineNoticeBody>
-          {!checkingAccess && editKeyHref && (
-            <Button
-              variant="outline"
-              size="xs"
-              className="ml-auto shrink-0"
-              data-slot="inline-notice-action"
-              asChild
-            >
-              <Link href={editKeyHref} onNavigate={onEditKeyNavigate}>
-                Edit key
-              </Link>
-            </Button>
-          )}
+          <InlineNoticeText>
+            {checkingAccess
+              ? "Checking which endpoints this key can use…"
+              : accessUnavailable
+                ? "Couldn't check which endpoints this key can use."
+                : "No providers are available for this key yet. Add access before using it."}
+          </InlineNoticeText>
         </InlineNotice>
       </div>
     );
@@ -362,12 +353,12 @@ export function VirtualKeyConnectionGuide({
         )}
         {isPassthrough && (
           <p className="text-xs text-muted-foreground">
-            Using Claude Code or Claude Desktop? The{" "}
+            Using Claude Code or Codex CLI? The app on the{" "}
             <Link
               href="/connection"
               className="font-medium text-foreground underline underline-offset-2 hover:text-primary"
             >
-              Connection page
+              Connect page
             </Link>{" "}
             sets this header up for you.
           </p>

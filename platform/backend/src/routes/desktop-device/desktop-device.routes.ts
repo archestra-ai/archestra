@@ -3,12 +3,16 @@ import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { isRateLimited } from "@/agents/utils";
 import { CacheKey } from "@/cache-manager";
-import DesktopDeviceModel from "@/models/desktop-device";
 import {
+  DESKTOP_DEVICE_GRANT_PATH,
   DESKTOP_DEVICE_SETUP_CODES_PATH,
   DESKTOP_DEVICE_SIGN_IN_PATH,
   DESKTOP_DEVICES_PATH,
 } from "@/routes/route-paths";
+import {
+  archestraCliGrantOrganizationId,
+  authenticateArchestraCliConnectToken,
+} from "@/services/archestra-cli-grant";
 import { desktopBridgeControlService } from "@/services/desktop-mcp/desktop-bridge-control";
 import {
   assertServerOfDevice,
@@ -22,15 +26,16 @@ import {
   ConnectionSetupPlatformSchema,
   constructResponseSchema,
   type DesktopDevice,
-  DesktopMcpServerStateSchema,
+  DesktopDeviceServerViewSchema,
 } from "@/types";
 
 /**
  * Devices: the computers that run the tunnel client (the "MCP bridge") for
  * desktop MCP servers. A user signs a device in with an approval in the
- * browser, sees it here with the state of its MCP servers, controls each MCP
- * server, and can remove the device. The program itself is downloaded from
- * the archestra-cli routes.
+ * browser, sees it here with the state of its MCP servers, and controls each
+ * MCP server. A device is removed with the rest of what its computer does,
+ * by the connected-devices routes. The program itself is downloaded from the
+ * archestra-cli routes.
  */
 const desktopDeviceRoutes: FastifyPluginAsyncZod = async (fastify) => {
   fastify.get(
@@ -45,30 +50,6 @@ const desktopDeviceRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async (request) => listDesktopDevicesForUser({ userId: request.user.id }),
-  );
-
-  fastify.delete(
-    `${DESKTOP_DEVICES_PATH}/:id`,
-    {
-      schema: {
-        operationId: RouteId.DeleteDesktopDevice,
-        description:
-          "Remove the signed-in user's device. Its device key stops working.",
-        tags: ["Desktop Devices"],
-        params: z.object({ id: z.string().uuid() }),
-        response: constructResponseSchema(z.object({ success: z.boolean() })),
-      },
-    },
-    async (request) => {
-      const device = await DesktopDeviceModel.deleteForUser({
-        id: request.params.id,
-        userId: request.user.id,
-      });
-      if (!device) {
-        throw new ApiError(404, "Device not found");
-      }
-      return { success: true };
-    },
   );
 
   fastify.put(
@@ -158,6 +139,49 @@ const desktopDeviceRoutes: FastifyPluginAsyncZod = async (fastify) => {
           catalogId,
         }),
       };
+    },
+  );
+
+  fastify.post(
+    DESKTOP_DEVICE_GRANT_PATH,
+    {
+      schema: {
+        operationId: RouteId.RegisterDesktopDeviceWithGrant,
+        description:
+          "Called by the archestra program that holds a CLI grant: registers its device with no approval, for the MCP bridge and the session uploads. Replaces an earlier device of the same user.",
+        tags: ["Desktop Devices"],
+        body: z.object({
+          /** A `connect` token of the CLI grant. */
+          token: z.string().min(1).max(512),
+          /** Hostname of the computer, shown in the list of devices. */
+          deviceName: z.string().trim().min(1).max(64),
+          platform: ConnectionSetupPlatformSchema,
+        }),
+        response: constructResponseSchema(
+          z.object({ deviceKey: z.string(), tunnelId: z.string() }),
+        ),
+      },
+    },
+    async (request, reply) => {
+      await rateLimit({ ip: request.ip, action: "grant", maxRequests: 10 });
+      reply.header("Cache-Control", "no-store");
+      const { token, deviceName, platform } = request.body;
+      const subject = await authenticateArchestraCliConnectToken(token);
+      const organizationId = await archestraCliGrantOrganizationId(
+        subject.grantId,
+      );
+      if (!organizationId) {
+        throw new ApiError(
+          401,
+          "Your sign-in is not valid. Run archestra login again.",
+        );
+      }
+      return desktopDeviceSignInService.registerForGrant({
+        userId: subject.userId,
+        organizationId,
+        deviceName,
+        platform,
+      });
     },
   );
 
@@ -346,21 +370,7 @@ const DesktopDeviceViewSchema = z.object({
   programVersion: z.string().nullable(),
   programUpdate: z.object({ version: z.string().nullable() }).nullable(),
   programAutoUpdate: z.boolean(),
-  servers: z.array(
-    z.object({
-      catalogId: z.string(),
-      name: z.string(),
-      /** An emoji icon; an image icon is linked through `iconUrl`. */
-      icon: z.string().nullable(),
-      iconUrl: z.string().nullable(),
-      state: DesktopMcpServerStateSchema.nullable(),
-      lastError: z.string().nullable(),
-      command: z.string().nullable(),
-      url: z.string().nullable(),
-      enabled: z.boolean(),
-      toolCount: z.number().int(),
-    }),
-  ),
+  servers: z.array(DesktopDeviceServerViewSchema),
 });
 
 const ServerParamsSchema = z.object({

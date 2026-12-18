@@ -277,6 +277,35 @@ describe("ModelSyncService", () => {
     expect(model.outputLength).toBe(32_768);
     expect(model.embeddingDimensions).toBeNull();
   });
+  test("syncs Nano Banana 3 as an image model with its documented limits", () => {
+    const [model] = buildModelsToUpsert({
+      provider: "gemini",
+      models: [{ id: "gemini-nano-banana-3" }],
+      modelsDevData: {},
+    });
+
+    expect(model.description).toBe("Nano Banana 3");
+    expect(model.inputModalities).toEqual(["text", "image", "video", "pdf"]);
+    expect(model.outputModalities).toEqual(["text", "image"]);
+    expect(model.supportsToolCalling).toBe(false);
+    expect(model.supportsReasoningEffort).toBe(false);
+    expect(model.contextLength).toBe(131_072);
+    expect(model.outputLength).toBe(65_536);
+  });
+  test("syncs Gemini Robotics ER 2 as a text model with its documented limits", () => {
+    const [model] = buildModelsToUpsert({
+      provider: "gemini",
+      models: [{ id: "gemini-robotics-er-2-preview" }],
+      modelsDevData: {},
+    });
+
+    expect(model.inputModalities).toEqual(["text", "image", "audio", "video"]);
+    expect(model.outputModalities).toEqual(["text"]);
+    expect(model.supportsToolCalling).toBe(true);
+    expect(model.supportsReasoningEffort).toBe(false);
+    expect(model.contextLength).toBe(131_072);
+    expect(model.outputLength).toBe(65_536);
+  });
   const originalOpenAiFetcher = modelFetchers.openai;
   const originalAzureFetcher = modelFetchers.azure;
   const originalGeminiFetcher = modelFetchers.gemini;

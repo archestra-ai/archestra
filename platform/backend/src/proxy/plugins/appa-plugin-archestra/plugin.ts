@@ -20,6 +20,7 @@ import {
   TOOL_START_AGENT_RUN_SHORT_NAME,
   truncateCharsWithEllipsis,
 } from "@archestra/shared";
+import { isOrdinaryAskUserQuestion } from "@/archestra-mcp-server/ask-user-schema";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import { readRunToolArgs } from "@/archestra-mcp-server/run-tool-target";
 import {
@@ -468,7 +469,8 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
         : trustedContext,
     });
     const binding: AppaPluginBinding = {
-      session: trajectory.session,
+      // The Guardrails log names this agent beside each consult of the request.
+      session: { ...trajectory.session, agent_id: trustedContext.profileId },
       profileId: trustedContext.profileId,
       identity: trustedContext.toolIdentity,
       adapter: trajectory.adapter,
@@ -786,7 +788,7 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
           .map(([id]) => id),
         controlToolName:
           binding.request.tools?.control.name ??
-          binding.request.historicalControlToolName,
+          binding.request.historicalControl?.toolName,
       })),
       ...nativeDeferredReturns,
     ]);
@@ -926,7 +928,7 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
         ) === true,
       controlToolName:
         binding.request.tools?.control.name ??
-        binding.request.historicalControlToolName,
+        binding.request.historicalControl?.toolName,
       isVerifiedChildReturn: (answer) =>
         Object.hasOwn(childReturns.updates, answer.id),
       isControlResult: (answer) => isOwnControlResult(binding, answer),
@@ -3208,6 +3210,14 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
     ) {
       return call;
     }
+    // A question the gateway would refuse stays its call, so the gateway
+    // refuses it rather than the client showing it.
+    if (
+      !review &&
+      !direct &&
+      !isOrdinaryAskUserQuestion(argumentRecordOf(call.arguments))
+    )
+      return call;
     const parsed = direct ?? parseAskUserArguments(call.arguments);
     if (!parsed) return call;
     if (parsed.allowMultiple && native.supportsMultiple === false) return call;
@@ -3561,7 +3571,7 @@ async function recoverCompactedChildTranscriptReads(params: {
         session,
         controlToolName:
           binding.request.tools?.control.name ??
-          binding.request.historicalControlToolName,
+          binding.request.historicalControl?.toolName,
       });
     } catch {
       deferredReturns = [];
@@ -4312,7 +4322,7 @@ async function deferredNativeSpawnReturns(params: {
   }
   const controlToolName =
     params.binding.request.tools?.control.name ??
-    params.binding.request.historicalControlToolName;
+    params.binding.request.historicalControl?.toolName;
   const [singleSpawns, fanOutSpawns] = await Promise.all([
     singleIds.length > 0
       ? loadDeferredReturns({
@@ -4715,7 +4725,7 @@ async function approveChildReturnCarriers(params: {
         session: params.binding.session,
         controlToolName:
           params.binding.request.tools?.control.name ??
-          params.binding.request.historicalControlToolName,
+          params.binding.request.historicalControl?.toolName,
       }),
     );
     return parentDeferred;
@@ -5647,7 +5657,7 @@ async function rewriteCodexListAgentsDeferrals(params: {
       session: params.session,
       controlToolName:
         params.binding.request.tools?.control.name ??
-        params.binding.request.historicalControlToolName,
+        params.binding.request.historicalControl?.toolName,
     }),
     OpenAppaSpawnCorrelationModel.allowedSpawnAliases({
       organizationId: params.session.organization_id,
@@ -7177,7 +7187,7 @@ async function deferredRelayNotice(params: {
     session: params.session,
     controlToolName:
       params.binding.request.tools?.control.name ??
-      params.binding.request.historicalControlToolName,
+      params.binding.request.historicalControl?.toolName,
   });
   return deferred.find((record) => record.childSessionId === senderSessionId)
     ?.notice;
@@ -9911,14 +9921,19 @@ async function renewContinuationLease(
 /**
  * Whether a result answers this request's declared remedy call: the same tool
  * in the same namespace, as the request's identity resolves it. A request that
- * declares no tools has only the control call its history restored.
+ * declares no tools has only the control calls its history restored, each
+ * bound to its call id by its receipt.
  */
 function isOwnControlResult(
   binding: AppaPluginBinding,
-  result: { name: string; namespace?: string },
+  result: { id: string; name: string; namespace?: string },
 ): boolean {
   if (!binding.request.tools)
-    return result.name === binding.request.historicalControlToolName;
+    return (
+      binding.request.historicalControl?.callIds.has(
+        recordedCallId(result.id),
+      ) === true
+    );
   const namespace =
     result.namespace ?? binding.request.tools.namespaces?.get(result.name);
   return isSpecialToolMember(
@@ -9932,13 +9947,7 @@ async function pendingReviewResult(
   binding: AppaPluginBinding,
   result: LlmProxyToolResultsContext["toolResults"][number],
 ): Promise<string | undefined> {
-  const namespace =
-    result.namespace ?? binding.request.tools?.namespaces?.get(result.name);
-  if (
-    result.isError ||
-    !isSpecialToolMember(binding, { name: result.name, namespace }, "control")
-  )
-    return undefined;
+  if (result.isError || !isOwnControlResult(binding, result)) return undefined;
   const status = reviewResultStatus(result.content, 0);
   if (!status) return undefined;
   const { offerId, outcome } = status;

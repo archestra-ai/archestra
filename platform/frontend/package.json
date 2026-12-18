@@ -1,6 +1,6 @@
 {
   "name": "@frontend",
-  "version": "1.6.0-rc.2",
+  "version": "1.6.0-rc.3",
   "private": true,
   "type": "module",
   "scripts": {
@@ -25,7 +25,6 @@
   "dependencies": {
     "@ai-sdk/react": "^3.0.195",
     "@archestra/shared": "workspace:*",
-    "@aws-crypto/sha256-js": "^5.2.0",
     "@better-auth/core": "catalog:",
     "@better-auth/oauth-provider": "catalog:",
     "@better-auth/sso": "catalog:",

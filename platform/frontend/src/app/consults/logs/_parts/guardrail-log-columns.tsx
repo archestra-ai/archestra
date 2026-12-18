@@ -21,7 +21,13 @@ import type { ConsultView } from "./consult-details";
 
 /** One row of the Guardrails log: a consult of an external service, or a yell. */
 export type GuardrailLogRow =
-  | { kind: "consult"; id: string; view: ConsultView }
+  | {
+      kind: "consult";
+      id: string;
+      view: ConsultView;
+      /** The agent the consult's request came through, when one was recorded. */
+      agent: OpenAppaYell["agent"];
+    }
   | { kind: "yell"; id: string; yell: OpenAppaYell };
 
 /**
@@ -35,11 +41,6 @@ export function buildGuardrailLogColumns(params: {
   canResolve: boolean;
   resolving: boolean;
   onResolve: (yell: OpenAppaYell) => void;
-  /**
-   * The agent column, as the LLM logs show it; off when only consults are
-   * listed, since a consult records no agent.
-   */
-  showAgent: boolean;
 }): ColumnDef<GuardrailLogRow>[] {
   const consultColumns = buildConsultColumns(params.maxMs);
   const columns = consultColumns.map((column) => {
@@ -61,40 +62,42 @@ export function buildGuardrailLogColumns(params: {
     };
     return definition;
   });
-  if (params.showAgent) {
-    columns.splice(1, 0, {
-      id: "agent",
-      header: "Agent",
-      size: 200,
-      minSize: 168,
-      cell: ({ row }) => {
-        const entry = row.original;
-        const agent = entry.kind === "yell" ? entry.yell.agent : null;
-        if (!agent || entry.kind !== "yell")
-          return (
-            <span
-              className="text-sm text-muted-foreground"
-              title={
-                entry.kind === "consult"
-                  ? "A consult records no agent"
-                  : "No agent was recorded for this report"
-              }
-            >
-              —
-            </span>
-          );
+  // The agent column, as the LLM logs show it.
+  columns.splice(1, 0, {
+    id: "agent",
+    header: "Agent",
+    size: 200,
+    minSize: 168,
+    cell: ({ row }) => {
+      const entry = row.original;
+      const agent = entry.kind === "yell" ? entry.yell.agent : entry.agent;
+      if (!agent)
         return (
-          <YellFaded yell={entry.yell}>
-            <AgentIdentity
-              seed={agent.id}
-              name={agent.name}
-              kind={agentKindOf(agent.agentType)}
-            />
-          </YellFaded>
+          <span
+            className="text-sm text-muted-foreground"
+            title={
+              entry.kind === "consult"
+                ? "No agent was recorded for this consult"
+                : "No agent was recorded for this report"
+            }
+          >
+            —
+          </span>
         );
-      },
-    });
-  }
+      const identity = (
+        <AgentIdentity
+          seed={agent.id}
+          name={agent.name}
+          kind={agentKindOf(agent.agentType)}
+        />
+      );
+      return entry.kind === "yell" ? (
+        <YellFaded yell={entry.yell}>{identity}</YellFaded>
+      ) : (
+        identity
+      );
+    },
+  });
   return [
     ...columns,
     {

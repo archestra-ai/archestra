@@ -86,10 +86,29 @@ export function EmbeddingModelImageSupportNotice({
   };
 
   return (
-    <InlineNotice role="note" variant="warning" className={className}>
+    <InlineNotice
+      role="note"
+      variant="warning"
+      className={className}
+      action={
+        <>
+          {showSettingsLink && (
+            <Button variant="outline" size="xs" asChild>
+              <Link href="/settings/knowledge#embedding-configuration">
+                <Settings2 className="size-3.5" />
+                <span>Embedding settings</span>
+              </Link>
+            </Button>
+          )}
+          <Button variant="ghost" size="xs" onClick={handleDismiss}>
+            <span>Dismiss</span>
+          </Button>
+        </>
+      }
+    >
       <Info />
       <code className="break-all font-medium">{modelKey}</code>
-      <InlineNoticeText className="flex-1 basis-64">
+      <InlineNoticeText>
         Handles text only. Choose a multimodal embedding model to sync supported
         image files.{" "}
         <a
@@ -104,19 +123,6 @@ export function EmbeddingModelImageSupportNotice({
           Learn more
         </a>
       </InlineNoticeText>
-      <div className="ml-auto flex shrink-0 items-center gap-1">
-        {showSettingsLink && (
-          <Button variant="outline" size="sm" asChild>
-            <Link href="/settings/knowledge#embedding-configuration">
-              <Settings2 className="size-3.5" />
-              <span>Embedding settings</span>
-            </Link>
-          </Button>
-        )}
-        <Button variant="ghost" size="sm" onClick={handleDismiss}>
-          <span>Dismiss</span>
-        </Button>
-      </div>
     </InlineNotice>
   );
 }

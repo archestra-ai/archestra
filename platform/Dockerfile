@@ -9,7 +9,7 @@ ARG DOCKER_CLI_COMMIT=5927d80c76b3ce5cf782be818922966e8a0d87a3
 ARG KUBECTL_VERSION=v1.35.0
 ARG KUBECTL_COMMIT=66452049f3d692768c39c797b21b793dce80314e
 # Docker's hardened Go image; its -dev variant ships git, so the builders add no packages.
-FROM dhi.io/golang:1.26.12-alpine3.23-dev@sha256:39b2113dcffe25428233f3282bc4e15d78ceb90677f9f465d6d453688d85d88a AS go-builder-base
+FROM dhi.io/golang:1.27.5-alpine3.23-dev@sha256:8b95a5e0101b0561f92ebfeada8f19e3e699d778a70891a3927b4f3e0f329c37 AS go-builder-base
 ARG TARGETARCH
 RUN if [ "$TARGETARCH" != "amd64" ] && [ "$TARGETARCH" != "arm64" ]; then \
         echo "ERROR: Unsupported architecture: $TARGETARCH. KinD is only available for amd64 and arm64."; \
@@ -33,7 +33,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     # golang.org/x/net <0.55.0: CVE-2026-39821 (CRITICAL); fixed in >= 0.55.0
     # golang.org/x/net <0.56.0: CVE-2026-46600 (HIGH); fixed in >= 0.56.0
     # CVE-2026-78661: x/net HTTP/2 fix requires >= 0.62.0.
-    go get golang.org/x/net@v0.63.0 && \
+    go get golang.org/x/net@v0.64.0 && \
     CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} go build -o /kind-binary . && \
     cd / && rm -rf /kind
 
@@ -69,7 +69,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     # go-archive 0.3.0 pulls klauspost/compress 1.18.7; CVE-2026-116591 is fixed in 1.20.2.
     # Keep all three security floors in the LAST `go get` before `go mod tidy`:
     # earlier OTel/x/sys and go-archive updates can pull older x/net, grpc, and compress versions.
-    go get golang.org/x/net@v0.63.0 google.golang.org/grpc@v1.85.0 github.com/klauspost/compress@v1.20.5 && \
+    go get golang.org/x/net@v0.64.0 google.golang.org/grpc@v1.85.0 github.com/klauspost/compress@v1.20.5 && \
     # Bumped pins can import modules vendor.sum lacks (otel >= 1.47 imports otel/log);
     # tidy records their go.sum entries so `go mod vendor` succeeds.
     go mod tidy && \
@@ -98,13 +98,13 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     # cve-2026-39821: x/net CRITICAL fixed in >= 0.55.0.
     # cve-2026-46600: x/net HIGH fixed in >= 0.56.0.
     # CVE-2026-78661: x/net HTTP/2 fix requires >= 0.62.0.
-    go get golang.org/x/net@v0.63.0 && \
+    go get golang.org/x/net@v0.64.0 && \
     # cve-2026-56865: x/mod/sumdb/tlog tile verification bypass (HIGH) fixed in >= 0.40.0.
     # cve-2026-56864: x/mod/sumdb accepts unauthenticated hashes; same fix version.
     # Keep the patched x/mod floor when updating transitive dependencies.
     go get golang.org/x/mod@v0.43.0 && \
     # Keep the patched x/net after all transitive dependency updates.
-    go get golang.org/x/net@v0.63.0 && \
+    go get golang.org/x/net@v0.64.0 && \
     CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} go build -mod=readonly \
     -ldflags "-X k8s.io/component-base/version.gitVersion=${KUBECTL_VERSION} -X k8s.io/component-base/version.gitCommit=${KUBECTL_COMMIT} -X k8s.io/component-base/version.gitTreeState=clean" \
     -o /kubectl-binary ./cmd/kubectl && \
@@ -139,9 +139,9 @@ RUN --mount=type=cache,id=nuget,target=/root/.nuget/packages \
 # plus manifest.json with their version.
 # This stage downloads the binaries instead of compiling them, because the
 # macOS and Windows binaries cannot be built in a Linux image.
-# .github/workflows/build-archestra-cli.yml builds all six on their own
-# systems and publishes them as the release archestra-cli-v<version>.
-# archestra-cli/release.lock.json pins that release: its URL and the SHA-256
+# .github/workflows/build-desktop.yml builds all six on their own
+# systems and publishes them as the release archestra-desktop-v<version>.
+# desktop/release.lock.json pins that release: its URL and the SHA-256
 # of each file. A failed download or a checksum mismatch fails the build.
 # With an empty lock (no release pinned) /out stays empty: the image holds no
 # program and the backend answers "not found" for its downloads.
@@ -149,11 +149,11 @@ RUN --mount=type=cache,id=nuget,target=/root/.nuget/packages \
 # changes. The bytes are the same for every target architecture, so the stage
 # runs on the build platform, never under emulation.
 # The script uses paths relative to / so that
-# .github/scripts/test_archestra_cli_image_stage.py can run it in a directory
+# .github/scripts/test_desktop_image_stage.py can run it in a directory
 # of its own.
-FROM --platform=$BUILDPLATFORM dhi.io/node:24.24.0-alpine3.23-dev@sha256:a1daffc85f0ca7e8559f8e4538336bea18ec8b3f97bca1eb49072b73046f6003 AS archestra-cli-release
+FROM --platform=$BUILDPLATFORM dhi.io/node:24.24.0-alpine3.23-dev@sha256:a1daffc85f0ca7e8559f8e4538336bea18ec8b3f97bca1eb49072b73046f6003 AS desktop-release
 WORKDIR /
-COPY archestra-cli/release.lock.json ./release.lock.json
+COPY desktop/release.lock.json ./release.lock.json
 RUN <<'ARCHESTRA_CLI_RELEASE'
 set -eu
 mkdir out
@@ -178,9 +178,10 @@ if (typeof lock.url !== "string" || !/^https:\/\/[^\s\/][^\s]*[^\s\/]$/.test(loc
 }
 if (names.length === 0) fail("a pinned version needs files");
 for (const name of names) {
-  // The six binaries, and the macOS app of each macOS CPU (releases from
-  // before the app have none; the backend then offers no app).
-  if (!/^archestra-(darwin|linux)-(arm64|x86_64)$|^archestra-windows-(arm64|x86_64)\.exe$|^Archestra-darwin-(arm64|x86_64)\.zip$/.test(name)) {
+  // The six binaries, and the macOS app of each macOS CPU: on a disk image,
+  // zipped in releases up to 0.2.3 (the backend serves only the disk image),
+  // none in releases from before the app (the backend then offers no app).
+  if (!/^archestra-(darwin|linux)-(arm64|x86_64)$|^archestra-windows-(arm64|x86_64)\.exe$|^Archestra-darwin-(arm64|x86_64)\.(dmg|zip)$/.test(name)) {
     fail("unexpected file name: " + name);
   }
   if (typeof files[name] !== "string" || !/^[0-9a-f]{64}$/.test(files[name])) {
@@ -213,7 +214,7 @@ while read -r _ name; do
   done
 done < "$sums"
 sha256sum -c "$sums"
-# The binaries only: the apps are archives, served as they are.
+# The binaries only: the apps are disk images, served as they are.
 chmod 0755 archestra-*
 rm "$sums"
 printf '{ "version": "%s" }\n' "$version" > manifest.json
@@ -283,6 +284,8 @@ COPY archestra-rs/Cargo.toml archestra-rs/Cargo.lock ./archestra-rs/
 COPY archestra-rs/app-runtime-core/Cargo.toml ./archestra-rs/app-runtime-core/
 COPY archestra-rs/app-runtime-rs/Cargo.toml archestra-rs/app-runtime-rs/build.rs ./archestra-rs/app-runtime-rs/
 COPY archestra-rs/dreamer-core/Cargo.toml ./archestra-rs/dreamer-core/
+COPY archestra-rs/dreamer-curator-agent/Cargo.toml ./archestra-rs/dreamer-curator-agent/
+COPY archestra-rs/dreamer-local/Cargo.toml ./archestra-rs/dreamer-local/
 COPY archestra-rs/dreamer-rs/Cargo.toml archestra-rs/dreamer-rs/build.rs ./archestra-rs/dreamer-rs/
 COPY archestra-rs/image-core/Cargo.toml ./archestra-rs/image-core/
 COPY archestra-rs/image-rs/Cargo.toml archestra-rs/image-rs/build.rs ./archestra-rs/image-rs/
@@ -291,17 +294,19 @@ COPY archestra-rs/router-core/Cargo.toml ./archestra-rs/router-core/
 COPY archestra-rs/router-rs/Cargo.toml archestra-rs/router-rs/build.rs ./archestra-rs/router-rs/
 RUN --mount=type=cache,target=/root/.cargo/registry \
     --mount=type=cache,target=/root/.cargo/git \
-    for crate in app-runtime-core app-runtime-rs dreamer-core dreamer-rs image-core image-rs openappa-rs router-core router-rs; do \
+    for crate in app-runtime-core app-runtime-rs dreamer-core dreamer-curator-agent dreamer-local dreamer-rs image-core image-rs openappa-rs router-core router-rs; do \
       mkdir -p "archestra-rs/${crate}/src"; \
       printf 'pub fn dependency_cache_placeholder() {}\n' > "archestra-rs/${crate}/src/lib.rs"; \
     done && \
+    printf 'fn main() {}\n' > archestra-rs/dreamer-curator-agent/src/main.rs && \
+    printf 'fn main() {}\n' > archestra-rs/dreamer-local/src/main.rs && \
     cd archestra-rs && \
     case "${TARGETARCH}" in \
       amd64) RUST_TARGET=x86_64-unknown-linux-musl ;; \
       arm64) RUST_TARGET=aarch64-unknown-linux-musl ;; \
       *) echo "Unsupported Rust architecture: ${TARGETARCH}" >&2; exit 1 ;; \
     esac && \
-    for package in app_runtime_rs dreamer_rs image_rs openappa_rs router_rs; do \
+    for package in app_runtime_rs dreamer_rs dreamer-curator-agent image_rs openappa_rs router_rs; do \
       cargo build --release --locked \
         --target "${RUST_TARGET}" -p "${package}"; \
     done
@@ -323,6 +328,9 @@ COPY archestra-rs/napi-loader ./archestra-rs/napi-loader
 COPY archestra-rs/app-runtime-core ./archestra-rs/app-runtime-core
 COPY archestra-rs/app-runtime-rs ./archestra-rs/app-runtime-rs
 COPY archestra-rs/dreamer-core ./archestra-rs/dreamer-core
+COPY archestra-rs/dreamer-curator-agent ./archestra-rs/dreamer-curator-agent
+# A local-only CLI; the image does not build it, but the workspace lists it.
+COPY archestra-rs/dreamer-local ./archestra-rs/dreamer-local
 COPY archestra-rs/dreamer-rs ./archestra-rs/dreamer-rs
 COPY archestra-rs/image-core ./archestra-rs/image-core
 COPY archestra-rs/image-rs ./archestra-rs/image-rs
@@ -335,6 +343,9 @@ COPY archestra-rs/router-rs ./archestra-rs/router-rs
 # so ordinary application source changes no longer recompile Rust. Touch real
 # sources after importing dummy-crate fingerprints so Cargo always recompiles
 # local crates while retaining the manifest-keyed dependency artifacts.
+# The Dreamer's curator agent is a plain binary, not an addon: it is copied out
+# of the bind-mounted target to /app/bin, which the runtime stage takes.
+ARG TARGETARCH
 RUN --mount=type=cache,target=/root/.cargo/registry \
     --mount=type=cache,target=/root/.cargo/git \
     --mount=type=bind,from=rust-deps,source=/app/archestra-rs/target,target=/app/archestra-rs/target,rw \
@@ -343,7 +354,16 @@ RUN --mount=type=cache,target=/root/.cargo/registry \
          --filter @archestra/dreamer-rs \
          --filter @archestra/image-rs \
          --filter @archestra/openappa-rs \
-         --filter @archestra/router-rs build
+         --filter @archestra/router-rs build && \
+    case "${TARGETARCH}" in \
+      amd64) RUST_TARGET=x86_64-unknown-linux-musl ;; \
+      arm64) RUST_TARGET=aarch64-unknown-linux-musl ;; \
+      *) echo "Unsupported Rust architecture: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac && \
+    (cd archestra-rs && cargo build --release --locked \
+      --target "${RUST_TARGET}" -p dreamer-curator-agent) && \
+    install -D -m 0755 "archestra-rs/target/${RUST_TARGET}/release/dreamer-curator-agent" \
+      /app/bin/dreamer-curator-agent
 
 # VERSION is intentionally declared after the native RUN. Build args implicitly
 # participate in following RUN cache keys, and every staging commit has a new
@@ -469,7 +489,7 @@ ARG TARGETARCH
 # refresh-os-packages.yml moves this date every week. A new value changes the
 # cache key of every RUN below, so the package installs resolve against the
 # distribution's current index instead of a cached layer's old versions.
-ARG OS_PACKAGES_REFRESHED=2026-12-15
+ARG OS_PACKAGES_REFRESHED=2026-12-17
 
 ENV NODE_ENV=production
 
@@ -611,10 +631,15 @@ RUN chmod +x /app/backend/scripts/start-production.sh
 COPY --link --from=vaf-add-on-builder /out/ ./mfiles-vaf-add-on/
 
 # The released binaries of the archestra program and manifest.json with their
-# version, as pinned by archestra-cli/release.lock.json (the
-# archestra-cli-release stage above). The backend serves them to the users'
+# version, as pinned by desktop/release.lock.json (the
+# desktop-release stage above). The backend serves them to the users'
 # computers from this directory. It is empty while the lock pins no release.
-COPY --link --from=archestra-cli-release /out/ ./archestra-cli/
+COPY --link --from=desktop-release /out/ ./archestra-cli/
+
+# The Dreamer's curator agent, a binary the backend spawns per curation scope.
+# Under /app, so the Kubernetes image's rootfs takes it and the libraries it
+# loads (docker/scripts/build-slim-rootfs.sh).
+COPY --from=builder /app/bin/dreamer-curator-agent ./bin/dreamer-curator-agent
 
 # The built frontend, which the backend serves from ../frontend/dist.
 #

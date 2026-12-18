@@ -17,7 +17,7 @@ import {
   type ZodTypeProvider,
 } from "fastify-type-provider-zod";
 import type OpenAI from "openai";
-import { vi } from "vitest";
+import { onTestFinished, vi } from "vitest";
 import { internalCallHeader } from "@/clients/internal-call";
 import config from "@/config";
 import db, { schema } from "@/database";
@@ -28,6 +28,7 @@ import {
   ModelPoolModel,
   OAuthAccessTokenModel,
   OAuthClientModel,
+  OrganizationModel,
   VirtualApiKeyModel,
 } from "@/models";
 import LimitModel from "@/models/limit";
@@ -1110,6 +1111,101 @@ describe("Model pools - LLM Proxy", () => {
     ]);
   });
 
+  test("passes over an unpriced member while the organization blocks unpriced models", async ({
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    await ModelModel.upsert({
+      externalId: "openai/unpriced-pool-model",
+      provider: "openai",
+      modelId: "unpriced-pool-model",
+      inputModalities: null,
+      outputModalities: null,
+      lastSyncedAt: new Date(),
+    });
+    const [unpriced, priced] = [
+      await makeLlmProviderApiKey(
+        proxy.organizationId,
+        (await makeSecret({ secret: { apiKey: "sk-unpriced" } })).id,
+        { provider: "openai" },
+      ),
+      await makeLlmProviderApiKey(
+        proxy.organizationId,
+        (await makeSecret({ secret: { apiKey: "sk-priced" } })).id,
+        { provider: "openai" },
+      ),
+    ];
+    const { value: virtualKey, virtualKey: virtualKeyRow } =
+      await VirtualApiKeyModel.create({
+        name: "unpriced-pool",
+        providerApiKeys: [
+          { provider: "openai", providerApiKeyId: unpriced.id },
+        ],
+      });
+    const makePool = (name: string, models: string[]) =>
+      ModelPoolModel.create({
+        organizationId: proxy.organizationId,
+        input: {
+          name,
+          members: models.map((modelId, index) => ({
+            providerApiKeyId: [unpriced, priced][index].id,
+            modelId,
+            priority: index + 1,
+            weight: 1,
+            enabled: true,
+          })),
+        },
+      });
+    const mixed = await makePool("mixed-pool", [
+      "unpriced-pool-model",
+      "gpt-4o-mini",
+    ]);
+    const allUnpriced = await makePool("unpriced-pool", [
+      "unpriced-pool-model",
+    ]);
+    await ModelPoolModel.setPoolsForVirtualApiKey({
+      organizationId: proxy.organizationId,
+      virtualApiKeyId: virtualKeyRow.id,
+      poolIds: [mixed.id, allUnpriced.id],
+    });
+    // The app's error handler serializes the refusal.
+    const fastify = createFastifyInstance();
+    await fastify.register(openAiProxyRoutes);
+    const send = (model: string) =>
+      fastify.inject({
+        method: "POST",
+        url: `/v1/openai/${proxy.id}/chat/completions`,
+        remoteAddress: "203.0.113.5",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${virtualKey}`,
+        },
+        payload: { model, messages: [{ role: "user", content: "hello" }] },
+      });
+    onTestFinished(() => fastify.close());
+
+    // Off, the default: the first member serves at the estimate.
+    const off = await send("mixed-pool");
+    expect(off.statusCode, off.body).toBe(200);
+    expect(off.headers["x-archestra-provider-key"]).toBe(unpriced.id);
+
+    await OrganizationModel.patch(proxy.organizationId, {
+      blockUnpricedModels: true,
+    });
+    const on = await send("mixed-pool");
+    expect(on.statusCode, on.body).toBe(200);
+    expect(on.headers["x-archestra-provider-key"]).toBe(priced.id);
+
+    const createClient = vi.mocked(openaiAdapterFactory.createClient);
+    createClient.mockClear();
+    const refused = await send("unpriced-pool");
+    expect(refused.statusCode, refused.body).toBe(403);
+    expect(refused.json().error.message).toContain(
+      'Model "unpriced-pool-model" has no price',
+    );
+    expect(createClient).not.toHaveBeenCalled();
+  });
+
   test("pools a platform call only when it names the pool", async ({
     makeSecret,
     makeLlmProviderApiKey,
@@ -1342,6 +1438,78 @@ describe("Model pools - LLM Proxy", () => {
     } finally {
       config.usage.subscriptionAutodetect = previousAutodetect;
     }
+  });
+
+  test("forwards session-affinity headers to a member on another wire, but not protocol headers", async ({
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    await app.register(anthropicProxyRoutes);
+    const memberHeaders: Array<Record<string, string> | undefined> = [];
+    vi.spyOn(openaiAdapterFactory, "createClient").mockImplementation(
+      (_apiKey, options) => {
+        memberHeaders.push(options?.defaultHeaders);
+        return createOpenAiTestClient({}) as never;
+      },
+    );
+    const member = await makeLlmProviderApiKey(
+      proxy.organizationId,
+      (await makeSecret({ secret: { apiKey: "sk-healthy" } })).id,
+      { provider: "openai" },
+    );
+    const pool = await ModelPoolModel.create({
+      organizationId: proxy.organizationId,
+      input: {
+        name: "cross-wire-affinity",
+        members: [
+          {
+            providerApiKeyId: member.id,
+            modelId: "gpt-4o-mini",
+            priority: 1,
+            weight: 1,
+            enabled: true,
+          },
+        ],
+      },
+    });
+    const { virtualKey: vk, value: virtualKey } =
+      await VirtualApiKeyModel.create({
+        name: "cross-wire-affinity-client",
+        providerApiKeys: [{ provider: "openai", providerApiKeyId: member.id }],
+      });
+    await ModelPoolModel.setPoolsForVirtualApiKey({
+      organizationId: proxy.organizationId,
+      virtualApiKeyId: vk.id,
+      poolIds: [pool.id],
+    });
+
+    const response = await app.inject({
+      method: "POST",
+      url: `/v1/anthropic/${proxy.id}/v1/messages`,
+      remoteAddress: "203.0.113.5",
+      headers: {
+        "content-type": "application/json",
+        "x-api-key": virtualKey,
+        "anthropic-version": "2023-06-01",
+        "anthropic-beta": "interleaved-thinking-2025-05-14",
+        "x-claude-code-session-id": "cc-session-1",
+        "x-session-affinity": "affinity-1",
+      },
+      payload: {
+        model: "cross-wire-affinity",
+        max_tokens: 128,
+        messages: [{ role: "user", content: "hello" }],
+      },
+    });
+
+    expect(response.statusCode, response.body).toBe(200);
+    expect(response.headers["x-archestra-provider-key"]).toBe(member.id);
+    expect(memberHeaders).toEqual([
+      {
+        "x-claude-code-session-id": "cc-session-1",
+        "x-session-affinity": "affinity-1",
+      },
+    ]);
   });
 
   test("enforces the selected pool member model's team-use policy on uncatalogued pool aliases", async ({

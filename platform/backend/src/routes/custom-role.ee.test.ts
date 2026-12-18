@@ -555,7 +555,8 @@ describe("custom role routes", () => {
     expect(response.json()).toMatchObject({
       id: customRole.id,
       permission: {
-        log: ["read"],
+        // log:read implies log:read-metadata.
+        log: ["read", "read-metadata"],
       },
     });
   });
@@ -693,7 +694,11 @@ describe("custom role routes", () => {
 
     expect(response.statusCode).toBe(200);
     const role = response.json();
-    expect(role.permission).toEqual(complexPermissions);
+    // log:read implies log:read-metadata.
+    expect(role.permission).toEqual({
+      ...complexPermissions,
+      log: ["read", "read-metadata"],
+    });
   });
 
   // === PUT /api/roles/:roleId - Update ===

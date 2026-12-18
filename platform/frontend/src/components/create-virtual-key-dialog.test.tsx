@@ -24,8 +24,11 @@ import { useAppName } from "@/lib/hooks/use-app-name";
 import { useLlmModels, useModelsWithApiKeys } from "@/lib/llm-models.query";
 import { useLlmProviderApiKeys } from "@/lib/llm-provider-api-keys.query";
 import { useOrganization } from "@/lib/organization.query";
-import { teamEditGrants } from "@/lib/teams/team-access.test-data";
-import { useMyTeams, useTeams } from "@/lib/teams/team.query";
+import {
+  managedTeamsOf,
+  teamEditGrants,
+} from "@/lib/teams/team-access.test-data";
+import { useManagedTeams, useMyTeams, useTeams } from "@/lib/teams/team.query";
 import { useCreateVirtualApiKey } from "@/lib/virtual-api-keys.query";
 import { CreateVirtualKeyDialog } from "./create-virtual-key-dialog";
 
@@ -54,6 +57,7 @@ vi.mock("@/lib/config/config.query");
 vi.mock("@/lib/teams/team.query", () => ({
   useTeams: vi.fn(),
   useMyTeams: vi.fn(),
+  useManagedTeams: vi.fn(),
 }));
 vi.mock("@/lib/hooks/use-app-name");
 // The owner picker searches users over the API; a stand-in picks another one.
@@ -87,6 +91,9 @@ afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
 
 beforeEach(() => {
+  vi.mocked(useManagedTeams).mockImplementation(
+    managedTeamsOf({ useMyTeams, useScopedCapabilities }) as never,
+  );
   vi.clearAllMocks();
   vi.mocked(useFeature).mockReturnValue(undefined);
   vi.mocked(useScopedCapabilities).mockReturnValue(
@@ -708,6 +715,72 @@ describe("CreateVirtualKeyDialog", () => {
     });
   });
 
+  it("picks several keys of a provider whose keys are separate endpoints", async () => {
+    const user = userEvent.setup();
+    renderDialog("standard", {
+      parentableKeys: AZURE_KEYS,
+      initialProviderApiKeys: null,
+    });
+    const keys = () =>
+      screen.getByRole("combobox", { name: "Azure AI Foundry key" });
+    expect(keys()).toHaveTextContent("Foundry 1P");
+
+    // The picker still offers the provider's other keys.
+    await user.click(
+      screen.getByRole("combobox", {
+        name: "Add a provider, model pool or auto router",
+      }),
+    );
+    expect(
+      screen.queryByRole("option", { name: /Azure AI Foundry\s*· Foundry 1P/ }),
+    ).not.toBeInTheDocument();
+    await user.click(
+      await screen.findByRole("option", {
+        name: /Azure AI Foundry\s*· Foundry 3P/,
+      }),
+    );
+    expect(keys()).toHaveTextContent("2 keys: Foundry 1P, Foundry 3P");
+
+    // The row adds and removes keys, and stays open between picks.
+    await user.click(keys());
+    await user.click(
+      await screen.findByRole("option", { name: /^Foundry dev/ }),
+    );
+    expect(keys()).toHaveTextContent(
+      "3 keys: Foundry 1P, Foundry 3P, Foundry dev",
+    );
+    await user.click(screen.getByRole("option", { name: /^Foundry 1P/ }));
+    expect(keys()).toHaveTextContent("2 keys: Foundry 3P, Foundry dev");
+    await user.keyboard("{Escape}");
+
+    await user.click(screen.getByRole("button", { name: "Create key" }));
+    expect(mutateAsync).toHaveBeenLastCalledWith({
+      data: expect.objectContaining({
+        providerApiKeys: [
+          { provider: "azure", providerApiKeyId: "azure-3p" },
+          { provider: "azure", providerApiKeyId: "azure-dev" },
+        ],
+      }),
+    });
+  });
+
+  it("keeps a several-key provider's last key", async () => {
+    const user = userEvent.setup();
+    renderDialog("standard", {
+      parentableKeys: AZURE_KEYS,
+      initialProviderApiKeys: null,
+    });
+    const keys = screen.getByRole("combobox", { name: "Azure AI Foundry key" });
+    await user.click(keys);
+    await user.click(
+      await screen.findByRole("option", { name: /^Foundry 1P/ }),
+    );
+    expect(keys).toHaveTextContent("Foundry 1P");
+    expect(
+      screen.getByRole("button", { name: "Stop using Azure AI Foundry" }),
+    ).toBeVisible();
+  });
+
   it("offers all organization providers only to someone who can use every provider key", async () => {
     const user = userEvent.setup();
     renderDialog("standard");
@@ -1078,6 +1151,12 @@ async function pickAllOrganizationProviders(
     await screen.findByRole("option", { name: /All organization providers/ }),
   );
 }
+
+const AZURE_KEYS = [
+  { id: "azure-1p", name: "Foundry 1P", provider: "azure", isPrimary: true },
+  { id: "azure-3p", name: "Foundry 3P", provider: "azure", isPrimary: false },
+  { id: "azure-dev", name: "Foundry dev", provider: "azure", isPrimary: false },
+] as never[];
 
 const SEVERAL_KEYS = [
   {

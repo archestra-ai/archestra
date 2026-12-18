@@ -181,6 +181,7 @@ export function EditKnowledgeBaseDialog({
         <ResourceAccessSection
           resource="knowledgeBase"
           id={knowledgeBase.id}
+          labels={knowledgeBase.labels}
           registerSave={registerPermissionsSave}
           onDirtyChange={setPermissionsDirty}
         />

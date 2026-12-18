@@ -64,7 +64,10 @@ reads them:
 - `ci-benchmark-openrouter-api-key` → `OPENROUTER_API_KEY`, the key for every
   `provider = "openrouter"` lane in `ai-labs/lanes.toml` (their default `api_key_env`).
 - `ci-benchmark-slack-webhook-url` → `SLACK_BENCH_WEBHOOK_URL`, the Slack incoming webhook for the
-  summary message. The secret must exist; if its value is empty, the pod skips the Slack post.
+  summary message, which posts to #alerts. The secret must exist; if its value is empty, the pod
+  skips the Slack post.
+
+A run that fails before its pod starts posts to #alerts from the workflow's `notify` job instead.
 
 These cover every lane in the default `BENCH_LANES` roster, defined once in `benchmark.yml` as the
 fallback both the scheduled run and an empty `workflow_dispatch` selection inherit. The `kimi` lane

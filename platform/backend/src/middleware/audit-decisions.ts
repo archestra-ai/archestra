@@ -173,6 +173,21 @@ export const AUDIT_DECISIONS = {
     reason:
       "files attached to room messages; high-volume content, read only by the people in the room",
   },
+  codingSessionsTable: {
+    audited: false,
+    reason:
+      "coding sessions each person's signed-in archestra program uploads; their own content, not configuration",
+  },
+  codingSessionFilesTable: {
+    audited: false,
+    reason:
+      "files of uploaded coding sessions; high-volume content, read only by the person who uploaded them",
+  },
+  agentSetupItemsTable: {
+    audited: false,
+    reason:
+      "rule files and skills each person's archestra program uploads with their sessions; a copy of files on their computer, not configuration",
+  },
   dreamerRecordsTable: {
     audited: false,
     reason:
@@ -181,6 +196,18 @@ export const AUDIT_DECISIONS = {
   dreamerRunsTable: {
     audited: false,
     reason: "dreamer job runs; execution state, not configuration",
+  },
+  dreamerCuratorTrajectoriesTable: {
+    audited: false,
+    reason: "dreamer debugging log of a curator scope, written by runs",
+  },
+  dreamerCuratorTurnsTable: {
+    audited: false,
+    reason: "dreamer debugging log of a curator scope's model turns",
+  },
+  dreamerMinerBatchesTable: {
+    audited: false,
+    reason: "dreamer job bookkeeping of OpenRouter batches still to delete",
   },
   dreamerInsightsTable: {
     audited: false,
@@ -210,15 +237,30 @@ export const AUDIT_DECISIONS = {
     audited: false,
     reason: "join: dreamer proposal × lesson; dreamer is not audited",
   },
+  dreamerTombstonesTable: {
+    audited: false,
+    reason:
+      "dreamer bookkeeping of retracted session pieces, written by deletes and runs, not by people",
+  },
   dreamerLabelsTable: {
     audited: false,
     reason:
       "Good/Bad ratings of dreamer output, used to judge the job; not configuration",
   },
+  dreamerSettingsTable: {
+    audited: false,
+    reason:
+      "internal dreamer, off unless the deployment turns it on; the models and thresholds of its pipeline, open to every member like the rest of the dreamer; its repository-access columns are audited through the repo-access route",
+  },
+  dreamerAppliesTable: {
+    audited: false,
+    reason:
+      "internal dreamer, off unless the deployment turns it on; where each proposal's apply is (a pull request's link and state), not configuration",
+  },
   dreamerSetupsTable: {
     audited: false,
     reason:
-      "internal dreamer, off unless the deployment turns it on; each person's rule files and skills as their CLI sends them, input to the job, not configuration",
+      "internal dreamer, no longer written; kept until a later release drops it",
   },
   runtimeCredentialDefinitionsTable: {
     audited: true,
@@ -811,7 +853,7 @@ export const AUDIT_DECISIONS = {
   connectionSetupsTable: {
     audited: false,
     reason:
-      "15-minute render tickets for /connection setup scripts, kept as the connected-client history; the approval (clientConnection.updated), disconnecting (connectedClient.disconnected) and the durable artifacts (virtual key, skill share link) carry the audit signal",
+      "15-minute render tickets for /connection setup scripts, kept as the connected-client history; the approval (clientConnection.updated) and the durable artifacts (virtual key, skill share link) carry the audit signal",
   },
   connectionSetupSkillsTable: {
     audited: false,

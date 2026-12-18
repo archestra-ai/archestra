@@ -9,7 +9,7 @@ describe("GET /api/dreamer/runs", () => {
     makeOrganization,
   }) => {
     const first = await ctx.makeRun();
-    const second = await ctx.makeRun();
+    const second = await ctx.makeRun("queued");
     const elsewhere = await DreamerRunModel.create({
       organizationId: (await makeOrganization()).id,
       startedByUserId: null,

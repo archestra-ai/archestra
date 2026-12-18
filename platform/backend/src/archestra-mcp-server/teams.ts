@@ -588,17 +588,23 @@ async function handleListTeams(params: {
   }
 
   try {
-    // Non-manager visibility filtering below relies on `findByOrganization`
-    // hydrating each team's `members` relation.
     const teams = await TeamModel.findByOrganization(context.organizationId);
-    // Org-level team managers see every team; everyone else only the teams
-    // they belong to (mirrors the REST GET /api/teams behavior).
+    // Org-level team managers see every team; everyone else the teams they
+    // belong to and the ones they were given read access to (mirrors the
+    // REST GET /api/teams behavior).
     const isManager = await isOrgTeamManager(context);
+    const readableIds =
+      isManager || !context.userId
+        ? null
+        : new Set(
+            await TeamModel.getReadableTeamIds(
+              context.userId,
+              context.organizationId,
+            ),
+          );
     const visible = isManager
       ? teams
-      : teams.filter((team) =>
-          team.members?.some((member) => member.userId === context.userId),
-        );
+      : teams.filter((team) => readableIds?.has(team.id));
 
     const nameFilter = args.name?.toLowerCase();
     const filtered = nameFilter

@@ -447,7 +447,7 @@ describe("CIMD", () => {
       expect(found?.scopes).toEqual(["mcp", "offline_access"]);
     });
 
-    test("defaults to the full supported scope set when the document omits scope", async () => {
+    test("defaults to every public scope when the document omits scope", async () => {
       // Regression: a null scopes column lets the provider fall back to its full
       // scope list, but `ensureOfflineAccessScope` later coalesces null into a
       // partial array that omits `mcp` — producing `invalid_scope: mcp`. The
@@ -464,8 +464,25 @@ describe("CIMD", () => {
       await ensureCimdClientRegistered(clientIdUrl);
 
       const found = await OAuthClientModel.findByClientId(clientIdUrl);
-      expect(found?.scopes).toEqual([...OAUTH_SCOPES]);
+      expect(found?.scopes).toEqual(
+        OAUTH_SCOPES.filter((scope) => scope !== "connect"),
+      );
       expect(found?.scopes).toContain("mcp");
+    });
+
+    test("refuses the CLI-only connect scope", async () => {
+      const clientIdUrl = `https://cimd-test.example.com/${crypto.randomUUID()}/client.json`;
+      mockFetchWithDocument({
+        client_id: clientIdUrl,
+        client_name: "Third-party Client",
+        redirect_uris: ["http://localhost:8005/callback"],
+        scope: "mcp connect",
+      });
+
+      await expect(ensureCimdClientRegistered(clientIdUrl)).rejects.toThrow(
+        "The connect scope is reserved for the archestra program.",
+      );
+      expect(await OAuthClientModel.existsByClientId(clientIdUrl)).toBe(false);
     });
 
     test("keeps the `mcp` scope after the offline_access self-heal (Claude Code)", async () => {

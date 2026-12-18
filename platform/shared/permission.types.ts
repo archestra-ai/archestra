@@ -18,6 +18,7 @@ export const actions = [
   "query",
   "impersonate",
   "full-view",
+  "read-metadata",
   "admin",
 ] as const;
 

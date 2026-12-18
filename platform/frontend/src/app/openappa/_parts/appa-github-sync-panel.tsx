@@ -305,7 +305,7 @@ export function AppaGithubSyncPanel() {
                           ? "Repository files could not be checked"
                           : "Repository files could not be updated"}
                       </span>
-                      <InlineNoticeText className="flex-1">
+                      <InlineNoticeText>
                         {(filesRefused
                           ? UNEXPLAINED_REFUSAL
                           : query.data.templateFiles.detail) ??

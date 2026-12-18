@@ -3,6 +3,7 @@ import {
   DEFAULT_APP_NAME,
   OFFLINE_ACCESS_OAUTH_SCOPE,
   RouteId,
+  TimeInMs,
 } from "@archestra/shared";
 import { getRequiredOAuthAppCredentialState } from "@archestra/shared/oauth";
 import { exchangeAuthorization } from "@modelcontextprotocol/sdk/client/auth.js";
@@ -10,10 +11,17 @@ import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { CacheKey, cacheManager } from "@/cache-manager";
 import config from "@/config";
+import { withDbTransaction } from "@/database";
 import logger from "@/logging";
 import { InternalMcpCatalogModel, OrganizationModel } from "@/models";
 import { secretManager } from "@/secrets-manager";
 import { loadOAuthCatalogForCaller } from "@/services/mcp-oauth-access";
+import {
+  buildMcpOAuthClientMetadataDocument,
+  getMcpOAuthClientMetadataUnavailableReason,
+  getMcpOAuthClientMetadataUrl,
+  McpOAuthClientMetadataDocumentSchema,
+} from "@/services/mcp-oauth-client-metadata";
 import {
   getMcpOAuthCallerBinding,
   issueMcpOAuthCredentialGrant,
@@ -22,16 +30,25 @@ import {
   createMcpOAuthFetch,
   type McpOAuthContext,
   McpOAuthOutboundError,
+  prepareMcpOAuthFetch,
 } from "@/services/mcp-oauth-fetch";
 import {
   classifyRefreshResponse,
   classifyThrownRefreshError,
   type OAuthRefreshOutcome,
 } from "@/services/oauth-refresh-classification";
+import {
+  discoverOAuthResourceMetadata,
+  OAuthMetadataValidationError,
+  type ResourceMetadataDiscoveryOptions,
+} from "@/services/oauth-resource-metadata";
 import { ApiError, constructResponseSchema, UuidIdSchema } from "@/types";
 import { checkPreregisteredCredentialBinding } from "./oauth-issuer-binding";
 import { validateAuthorizationResponseIssuer } from "./oauth-issuer-validation";
-import { OAUTH_CALLBACK_PATH } from "./route-paths";
+import {
+  MCP_OAUTH_CLIENT_METADATA_PATH,
+  OAUTH_CALLBACK_PATH,
+} from "./route-paths";
 
 /**
  * Generate PKCE code verifier
@@ -47,12 +64,10 @@ export function generateCodeChallenge(verifier: string): string {
   return createHash("sha256").update(verifier).digest("base64url");
 }
 
-interface OAuthDiscoveryOverrides {
-  fetchFn?: typeof fetch;
+type OAuthDiscoveryOverrides = ResourceMetadataDiscoveryOptions & {
   authServerUrl?: string;
-  resourceMetadataUrl?: string;
   wellKnownUrl?: string;
-}
+};
 
 interface OAuthScopeConfig {
   server_url: string;
@@ -63,94 +78,6 @@ interface OAuthScopeConfig {
   resource_metadata_url?: string;
   well_known_url?: string;
   additional_scopes?: string[];
-}
-
-/**
- * Discover OAuth resource metadata (for MCP servers)
- * Sends MCP-Protocol-Version header for MCP-aware servers
- */
-export async function discoverOAuthResourceMetadata(
-  serverUrl: string,
-  overrides?: OAuthDiscoveryOverrides,
-) {
-  // MCP SDK uses "path-aware discovery": /.well-known/{type}{pathname}
-  // For https://huggingface.co/mcp -> https://huggingface.co/.well-known/oauth-protected-resource/mcp
-  // Like the SDK, fall back to the root well-known document for servers that
-  // publish their metadata only at /.well-known/oauth-protected-resource.
-  const url = new URL(serverUrl);
-  const pathname = url.pathname.endsWith("/")
-    ? url.pathname.slice(0, -1)
-    : url.pathname;
-  const rootWellKnownUrl = `${url.origin}/.well-known/oauth-protected-resource`;
-  const wellKnownUrls = overrides?.resourceMetadataUrl
-    ? [overrides.resourceMetadataUrl]
-    : [...new Set([`${rootWellKnownUrl}${pathname}`, rootWellKnownUrl])];
-
-  let lastError: unknown;
-  let originResourceError: OAuthMetadataValidationError | undefined;
-  for (const wellKnownUrl of wellKnownUrls) {
-    try {
-      const response = await (overrides?.fetchFn ?? createMcpOAuthFetch())(
-        wellKnownUrl,
-        {
-          headers: {
-            "MCP-Protocol-Version": "2025-06-18",
-            Accept: "application/json",
-          },
-        },
-      );
-
-      if (!response.ok) {
-        throw new Error(
-          `Failed to fetch resource metadata: ${response.status}`,
-        );
-      }
-
-      const metadata = await response.json();
-      // The root fallback describes the origin, while a path-aware document
-      // describes the resource used to construct it. An explicit metadata URL
-      // still describes the configured MCP endpoint.
-      const expectedResource =
-        !overrides?.resourceMetadataUrl &&
-        wellKnownUrl === rootWellKnownUrl &&
-        pathname !== ""
-          ? url.origin
-          : serverUrl;
-      if (metadata?.resource !== expectedResource) {
-        const error = new OAuthMetadataValidationError(
-          "Protected resource metadata resource does not match the requested resource",
-        );
-        if (
-          !overrides?.resourceMetadataUrl &&
-          wellKnownUrl !== rootWellKnownUrl &&
-          metadata?.resource === url.origin
-        ) {
-          // Some servers serve origin metadata at every well-known path.
-          // Discard this document and independently validate the root document;
-          // none of its scopes or authorization servers are trusted here.
-          originResourceError = error;
-          continue;
-        }
-        throw error;
-      }
-      return metadata;
-    } catch (error) {
-      if (
-        error instanceof McpOAuthOutboundError ||
-        error instanceof OAuthMetadataValidationError
-      )
-        throw error;
-      lastError = error;
-    }
-  }
-
-  // A failed root lookup must not turn an identity failure into a transport
-  // failure that callers can bypass with legacy discovery or endpoint overrides.
-  if (originResourceError) throw originResourceError;
-
-  throw new Error(
-    `Resource metadata discovery failed: ${lastError instanceof Error ? lastError.message : "Unknown error"}`,
-  );
 }
 
 /**
@@ -451,12 +378,8 @@ interface AuthorizationServerMetadata {
   issuer?: string;
   /** RFC 9207 Section 2.3 advertisement. */
   authorization_response_iss_parameter_supported?: boolean;
-}
-
-class OAuthMetadataValidationError extends ApiError {
-  constructor(message: string) {
-    super(502, message);
-  }
+  /** The server accepts a Client ID Metadata Document URL as `client_id`. */
+  client_id_metadata_document_supported?: boolean;
 }
 
 interface DiscoveredEndpoints {
@@ -470,6 +393,7 @@ interface DiscoveredEndpoints {
    */
   issuer?: string;
   issParameterSupported?: boolean;
+  clientIdMetadataDocumentSupported?: boolean;
 }
 
 interface ExplicitOAuthEndpoints {
@@ -599,6 +523,9 @@ export async function discoverOAuthEndpoints(
       issuer: typeof metadata.issuer === "string" ? metadata.issuer : undefined,
       issParameterSupported:
         metadata.authorization_response_iss_parameter_supported === true,
+      ...(metadata.client_id_metadata_document_supported === true && {
+        clientIdMetadataDocumentSupported: true,
+      }),
     };
   } catch (error) {
     if (
@@ -750,6 +677,42 @@ async function getAndDeleteOAuthState(
 }
 
 const OAUTH_TOKEN_REFRESH_TIMEOUT_MS = 30_000;
+const OAUTH_TOKEN_REFRESH_BUFFER_MS = 5 * TimeInMs.Minute;
+
+/**
+ * Whether stored OAuth tokens expire within the refresh buffer, so the access
+ * token should be refreshed before it is used. Tokens without `expires_at` are
+ * refreshed only when the server rejects them.
+ */
+export function shouldProactivelyRefreshOAuthToken(
+  secrets: Record<string, unknown>,
+): boolean {
+  const expiresAt = secrets.expires_at;
+  if (typeof expiresAt !== "number") {
+    return false;
+  }
+
+  return expiresAt <= Date.now() + OAUTH_TOKEN_REFRESH_BUFFER_MS;
+}
+
+type StoredOAuthTokens = {
+  access_token?: string;
+  refresh_token?: string;
+  expires_in?: number;
+  expires_at?: number;
+  token_type?: string;
+  // When using dynamic oauth client registration (for example huggingace mcp), store the client credentials in the secret
+  // to be able to refresh the token.
+  client_id?: string;
+  client_secret?: string;
+  token_endpoint_auth_method?: OAuthClientAuthMethod;
+};
+
+type OAuthRefreshGrant = {
+  access_token: string;
+  refresh_token?: string;
+  expires_in?: number;
+};
 
 /**
  * Refresh an OAuth access token using the stored refresh token, called when an
@@ -757,51 +720,32 @@ const OAUTH_TOKEN_REFRESH_TIMEOUT_MS = 30_000;
  *
  * The secret and catalog identify stored credentials; runtime context resolves
  * the organization for global built-ins without changing compatibility mode.
+ *
+ * Refreshes of one secret run one at a time across every replica: the read of
+ * the refresh token, the token request and the write-back happen in one
+ * transaction that holds the secret's row lock (SELECT ... FOR UPDATE). Many
+ * providers rotate refresh tokens and reject a spent one with `invalid_grant`,
+ * so two replicas must never present the same refresh token, and none may
+ * present one read from a stale cache. A caller that waited for the lock reads
+ * the tokens the previous holder stored; with `staleAccessToken` it keeps them
+ * instead of spending their refresh token again.
+ *
+ * The catalog, endpoint discovery and the outbound policy are read before the
+ * lock is taken, so nothing but the secret row is queried while it is held.
  */
 export async function refreshOAuthToken(params: {
   secretId: string;
   catalogId: string;
   context?: Omit<McpOAuthContext, "catalog">;
+  /**
+   * The access token the caller's failing or expiring call used. When the
+   * stored access token is another one that is not about to expire, another
+   * caller already refreshed it: the refresh succeeds without a new grant.
+   */
+  staleAccessToken?: unknown;
 }): Promise<OAuthRefreshOutcome> {
-  const { secretId, catalogId, context } = params;
+  const { secretId, catalogId, context, staleAccessToken } = params;
   try {
-    const secret = await secretManager().getSecret(secretId);
-    if (!secret?.secret) {
-      logger.warn({ secretId }, "refreshOAuthToken: Secret not found");
-      return {
-        ok: false,
-        kind: "terminal",
-        category: "refresh_failed",
-        message: "refresh_failed",
-      };
-    }
-
-    const currentTokens = secret.secret as {
-      access_token?: string;
-      refresh_token?: string;
-      expires_in?: number;
-      expires_at?: number;
-      token_type?: string;
-      // When using dynamic oauth client registration (for example huggingace mcp), store the client credentials in the secret
-      // to be able to refresh the token.
-      client_id?: string;
-      client_secret?: string;
-      token_endpoint_auth_method?: OAuthClientAuthMethod;
-    };
-
-    if (!currentTokens.refresh_token) {
-      logger.warn(
-        { secretId },
-        "refreshOAuthToken: No refresh token available",
-      );
-      return {
-        ok: false,
-        kind: "terminal",
-        category: "no_refresh_token",
-        message: "no_refresh_token",
-      };
-    }
-
     // Get catalog item with OAuth configuration
     const catalogItem =
       await InternalMcpCatalogModel.findByIdWithResolvedSecrets(catalogId);
@@ -819,7 +763,10 @@ export async function refreshOAuthToken(params: {
     }
 
     const oauthConfig = catalogItem.oauthConfig;
-    const fetchFn = createMcpOAuthFetch({ catalog: catalogItem, ...context });
+    const fetchFn = await prepareMcpOAuthFetch({
+      catalog: catalogItem,
+      ...context,
+    });
 
     // Discover token endpoint
     let tokenEndpoint: string;
@@ -833,170 +780,174 @@ export async function refreshOAuthToken(params: {
         oauthConfig.token_endpoint || `${oauthConfig.server_url}/token`;
     }
 
-    // A catalog secret belongs to its configured client ID. Without that ID,
-    // initiation registers a new client and refresh must use its stored secret.
-    // Keep catalog precedence for explicitly configured client secret rotation.
-    const clientId = oauthConfig.client_id || currentTokens.client_id;
-    const clientSecret = oauthConfig.client_id
-      ? oauthConfig.client_secret || currentTokens.client_secret
-      : currentTokens.client_secret;
-
-    if (!clientId) {
-      logger.warn(
-        { secretId, catalogId },
-        "refreshOAuthToken: No client_id available for token refresh",
-      );
-      return {
-        ok: false,
-        kind: "terminal",
-        category: "refresh_failed",
-        message: "refresh_failed",
-      };
-    }
-
     const oauthResource = getOAuthTokenResource(oauthConfig);
-    logger.info(
-      {
-        secretId,
-        catalogId,
-        tokenEndpoint,
-        hasStoredClientId: !!currentTokens.client_id,
-        hasConfigClientId: !!oauthConfig.client_id,
-        usingClientId: clientId ? `${clientId.substring(0, 8)}...` : "(empty)",
+
+    // A grant the provider already issued, kept across a retried transaction:
+    // the refresh token it was issued for is spent, so a retry only stores it.
+    let granted: OAuthRefreshGrant | undefined;
+
+    // Nothing that is not a database error is thrown out of the transaction:
+    // the retry wrapper classifies network errors by shape, not by source, and
+    // would repeat the token request, holding the lock through its backoff.
+    const result = await withDbTransaction(
+      async (
+        transaction,
+      ): Promise<OAuthRefreshOutcome | { thrown: unknown }> => {
+        const secret = await secretManager().getSecret(secretId, {
+          transaction,
+          forUpdate: true,
+        });
+        if (!secret?.secret) {
+          logger.warn({ secretId }, "refreshOAuthToken: Secret not found");
+          return {
+            ok: false,
+            kind: "terminal",
+            category: "refresh_failed",
+            message: "refresh_failed",
+          };
+        }
+
+        const currentTokens = secret.secret as StoredOAuthTokens;
+
+        if (
+          !granted &&
+          staleAccessToken !== undefined &&
+          currentTokens.access_token !== staleAccessToken &&
+          !shouldProactivelyRefreshOAuthToken(currentTokens)
+        ) {
+          logger.info(
+            { secretId, catalogId },
+            "refreshOAuthToken: Token was already refreshed by another caller",
+          );
+          return { ok: true };
+        }
+
+        if (!currentTokens.refresh_token) {
+          logger.warn(
+            { secretId },
+            "refreshOAuthToken: No refresh token available",
+          );
+          return {
+            ok: false,
+            kind: "terminal",
+            category: "no_refresh_token",
+            message: "no_refresh_token",
+          };
+        }
+
+        // A catalog secret belongs to its configured client ID. Without that ID,
+        // initiation registers a new client and refresh must use its stored secret.
+        // Keep catalog precedence for explicitly configured client secret rotation.
+        const clientId = oauthConfig.client_id || currentTokens.client_id;
+        const clientSecret = oauthConfig.client_id
+          ? oauthConfig.client_secret || currentTokens.client_secret
+          : currentTokens.client_secret;
+
+        if (!clientId) {
+          logger.warn(
+            { secretId, catalogId },
+            "refreshOAuthToken: No client_id available for token refresh",
+          );
+          return {
+            ok: false,
+            kind: "terminal",
+            category: "refresh_failed",
+            message: "refresh_failed",
+          };
+        }
+
+        let tokenData = granted;
+        if (!tokenData) {
+          let grant: Awaited<ReturnType<typeof requestOAuthRefreshGrant>>;
+          try {
+            grant = await requestOAuthRefreshGrant({
+              secretId,
+              catalogId,
+              fetchFn,
+              tokenEndpoint,
+              refreshToken: currentTokens.refresh_token,
+              oauthResource,
+              clientId,
+              clientSecret,
+              authMethod:
+                currentTokens.token_endpoint_auth_method ??
+                "client_secret_post",
+              hasStoredClientId: !!currentTokens.client_id,
+              hasConfigClientId: !!oauthConfig.client_id,
+            });
+          } catch (error) {
+            return { thrown: error };
+          }
+          if (!grant.ok) {
+            return grant.outcome;
+          }
+          tokenData = grant.tokenData;
+          granted = tokenData;
+        }
+
+        // Store entire OAuth response to preserve provider-specific fields (scope, id_token, etc.)
+        const updatedSecretPayload = {
+          ...currentTokens,
+          ...tokenData,
+          // Use new refresh token if provided, otherwise keep the old one
+          refresh_token: tokenData.refresh_token || currentTokens.refresh_token,
+          // Add computed expiration timestamp for reliable expiration checking
+          ...(tokenData.expires_in && {
+            expires_at: Date.now() + tokenData.expires_in * 1000,
+          }),
+          // Store client credentials for token refresh (config takes precedence, fallback to stored)
+          ...(clientId && { client_id: clientId }),
+          ...(clientSecret && { client_secret: clientSecret }),
+          ...(currentTokens.token_endpoint_auth_method && {
+            token_endpoint_auth_method:
+              currentTokens.token_endpoint_auth_method,
+          }),
+        };
+
+        // Persist the refreshed tokens. The grant already succeeded and a rotating
+        // server has now spent the old refresh token, so a persistence failure is
+        // terminal — re-authentication is the only recovery, and treating it as a
+        // transient retry would silently lose the only valid refresh token.
+        try {
+          await secretManager().updateSecret(secretId, updatedSecretPayload, {
+            transaction,
+          });
+        } catch (persistError) {
+          logger.error(
+            {
+              secretId,
+              catalogId,
+              error:
+                persistError instanceof Error
+                  ? persistError.message
+                  : String(persistError),
+            },
+            "refreshOAuthToken: refreshed token could not be persisted",
+          );
+          return {
+            ok: false,
+            kind: "terminal",
+            category: "refresh_failed",
+            message: "refresh_failed",
+          };
+        }
+
+        logger.info(
+          {
+            secretId,
+            catalogId,
+            hasNewRefreshToken: !!tokenData.refresh_token,
+            expiresIn: tokenData.expires_in,
+          },
+          "refreshOAuthToken: Token refresh successful",
+        );
+
+        return { ok: true };
       },
-      "refreshOAuthToken: Attempting token refresh",
     );
 
-    // Exchange refresh token for new access token
-    const tokenRequestHeaders = new Headers({
-      "Content-Type": "application/x-www-form-urlencoded",
-      Accept: "application/json",
-    });
-    const tokenRequestBody = new URLSearchParams({
-      grant_type: "refresh_token",
-      refresh_token: currentTokens.refresh_token,
-      ...(oauthResource && {
-        resource: oauthResource,
-      }),
-    });
-    applyOAuthClientAuthentication({
-      headers: tokenRequestHeaders,
-      body: tokenRequestBody,
-      clientId,
-      clientSecret,
-      authMethod:
-        currentTokens.token_endpoint_auth_method ?? "client_secret_post",
-    });
-
-    const tokenResponse = await fetchFn(tokenEndpoint, {
-      method: "POST",
-      headers: tokenRequestHeaders,
-      body: tokenRequestBody,
-      signal: AbortSignal.timeout(OAUTH_TOKEN_REFRESH_TIMEOUT_MS),
-    });
-
-    // Parse the body once. A non-JSON body (proxy/WAF/captive-portal HTML)
-    // leaves `body` null, which classifyRefreshResponse treats as transient.
-    const rawBody = await tokenResponse.text();
-    let body: {
-      access_token?: string;
-      refresh_token?: string;
-      expires_in?: number;
-      error?: string;
-      error_description?: string;
-    } | null = null;
-    try {
-      body = rawBody ? JSON.parse(rawBody) : null;
-    } catch {
-      body = null;
-    }
-
-    const outcome = classifyRefreshResponse({
-      status: tokenResponse.status,
-      body:
-        config.mcpOAuth.enforceOutboundValidation && body
-          ? { ...body, error_description: undefined }
-          : body,
-    });
-
-    if (!outcome.ok) {
-      // Never log the raw body — it may carry token material.
-      logger.error(
-        {
-          secretId,
-          catalogId,
-          status: tokenResponse.status,
-          classification: outcome.kind,
-          reason:
-            outcome.kind === "terminal" ? outcome.message : outcome.reason,
-        },
-        "refreshOAuthToken: Token refresh did not succeed",
-      );
-      return outcome;
-    }
-
-    // classifyRefreshResponse only returns ok for a 2xx body with an access token.
-    const tokenData = body as {
-      access_token: string;
-      refresh_token?: string;
-      expires_in?: number;
-    };
-
-    // Store entire OAuth response to preserve provider-specific fields (scope, id_token, etc.)
-    const updatedSecretPayload = {
-      ...currentTokens,
-      ...tokenData,
-      // Use new refresh token if provided, otherwise keep the old one
-      refresh_token: tokenData.refresh_token || currentTokens.refresh_token,
-      // Add computed expiration timestamp for reliable expiration checking
-      ...(tokenData.expires_in && {
-        expires_at: Date.now() + tokenData.expires_in * 1000,
-      }),
-      // Store client credentials for token refresh (config takes precedence, fallback to stored)
-      ...(clientId && { client_id: clientId }),
-      ...(clientSecret && { client_secret: clientSecret }),
-      ...(currentTokens.token_endpoint_auth_method && {
-        token_endpoint_auth_method: currentTokens.token_endpoint_auth_method,
-      }),
-    };
-
-    // Persist the refreshed tokens. The grant already succeeded and a rotating
-    // server has now spent the old refresh token, so a persistence failure is
-    // terminal — re-authentication is the only recovery, and treating it as a
-    // transient retry would silently lose the only valid refresh token.
-    try {
-      await secretManager().updateSecret(secretId, updatedSecretPayload);
-    } catch (persistError) {
-      logger.error(
-        {
-          secretId,
-          catalogId,
-          error:
-            persistError instanceof Error
-              ? persistError.message
-              : String(persistError),
-        },
-        "refreshOAuthToken: refreshed token could not be persisted",
-      );
-      return {
-        ok: false,
-        kind: "terminal",
-        category: "refresh_failed",
-        message: "refresh_failed",
-      };
-    }
-
-    logger.info(
-      {
-        secretId,
-        catalogId,
-        hasNewRefreshToken: !!tokenData.refresh_token,
-        expiresIn: tokenData.expires_in,
-      },
-      "refreshOAuthToken: Token refresh successful",
-    );
-
-    return { ok: true };
+    if ("thrown" in result) throw result.thrown;
+    return result;
   } catch (error) {
     if (error instanceof McpOAuthOutboundError) throw error;
     const outcome = classifyThrownRefreshError(error);
@@ -1014,7 +965,134 @@ export async function refreshOAuthToken(params: {
   }
 }
 
+/**
+ * Exchange a refresh token at the token endpoint. Returns the classified
+ * outcome of a response the provider gave; throws when no response arrived.
+ */
+async function requestOAuthRefreshGrant(params: {
+  secretId: string;
+  catalogId: string;
+  fetchFn: typeof fetch;
+  tokenEndpoint: string;
+  refreshToken: string;
+  oauthResource: string | undefined;
+  clientId: string;
+  clientSecret: string | undefined;
+  authMethod: OAuthClientAuthMethod;
+  hasStoredClientId: boolean;
+  hasConfigClientId: boolean;
+}): Promise<
+  | { ok: true; tokenData: OAuthRefreshGrant }
+  | { ok: false; outcome: OAuthRefreshOutcome }
+> {
+  const { secretId, catalogId, tokenEndpoint, clientId } = params;
+  logger.info(
+    {
+      secretId,
+      catalogId,
+      tokenEndpoint,
+      hasStoredClientId: params.hasStoredClientId,
+      hasConfigClientId: params.hasConfigClientId,
+      usingClientId: clientId ? `${clientId.substring(0, 8)}...` : "(empty)",
+    },
+    "refreshOAuthToken: Attempting token refresh",
+  );
+
+  // Exchange refresh token for new access token
+  const tokenRequestHeaders = new Headers({
+    "Content-Type": "application/x-www-form-urlencoded",
+    Accept: "application/json",
+  });
+  const tokenRequestBody = new URLSearchParams({
+    grant_type: "refresh_token",
+    refresh_token: params.refreshToken,
+    ...(params.oauthResource && {
+      resource: params.oauthResource,
+    }),
+  });
+  applyOAuthClientAuthentication({
+    headers: tokenRequestHeaders,
+    body: tokenRequestBody,
+    clientId,
+    clientSecret: params.clientSecret,
+    authMethod: params.authMethod,
+  });
+
+  const tokenResponse = await params.fetchFn(tokenEndpoint, {
+    method: "POST",
+    headers: tokenRequestHeaders,
+    body: tokenRequestBody,
+    signal: AbortSignal.timeout(OAUTH_TOKEN_REFRESH_TIMEOUT_MS),
+  });
+
+  // Parse the body once. A non-JSON body (proxy/WAF/captive-portal HTML)
+  // leaves `body` null, which classifyRefreshResponse treats as transient.
+  const rawBody = await tokenResponse.text();
+  let body: {
+    access_token?: string;
+    refresh_token?: string;
+    expires_in?: number;
+    error?: string;
+    error_description?: string;
+  } | null = null;
+  try {
+    body = rawBody ? JSON.parse(rawBody) : null;
+  } catch {
+    body = null;
+  }
+
+  const outcome = classifyRefreshResponse({
+    status: tokenResponse.status,
+    body:
+      config.mcpOAuth.enforceOutboundValidation && body
+        ? { ...body, error_description: undefined }
+        : body,
+  });
+
+  if (!outcome.ok) {
+    // Never log the raw body — it may carry token material.
+    logger.error(
+      {
+        secretId,
+        catalogId,
+        status: tokenResponse.status,
+        classification: outcome.kind,
+        reason: outcome.kind === "terminal" ? outcome.message : outcome.reason,
+      },
+      "refreshOAuthToken: Token refresh did not succeed",
+    );
+    return { ok: false, outcome };
+  }
+
+  // classifyRefreshResponse only returns ok for a 2xx body with an access token.
+  return { ok: true, tokenData: body as OAuthRefreshGrant };
+}
+
 const oauthRoutes: FastifyPluginAsyncZod = async (fastify) => {
+  /**
+   * This instance's Client ID Metadata Document as an OAuth client of remote
+   * MCP servers. Public: their authorization servers fetch it, without
+   * credentials, when Archestra presents its URL as the client_id.
+   */
+  fastify.get(
+    MCP_OAUTH_CLIENT_METADATA_PATH,
+    {
+      schema: {
+        operationId: RouteId.GetMcpOAuthClientMetadataDocument,
+        description:
+          "OAuth Client ID Metadata Document of this instance as a client of remote MCP servers. Authorization servers that support Client ID Metadata Documents fetch it when this URL is presented as the client_id.",
+        tags: ["OAuth"],
+        response: constructResponseSchema(McpOAuthClientMetadataDocumentSchema),
+      },
+    },
+    async (_request, reply) =>
+      reply
+        // Authorization servers cache the document; an hour lets a changed
+        // name or redirect URI reach them the same day.
+        .header("Cache-Control", "public, max-age=3600")
+        .send(await buildMcpOAuthClientMetadataDocument()),
+  );
+
   /**
    * Initiate OAuth flow for an MCP server
    * Returns the authorization URL to redirect the user to
@@ -1122,6 +1200,7 @@ const oauthRoutes: FastifyPluginAsyncZod = async (fastify) => {
         let discoveredIssuer: string | undefined;
         let discoveredIssSupported: boolean | undefined;
         let discoveredTokenEndpoint: string | undefined;
+        let clientIdMetadataDocumentSupported = false;
 
         // For proxy servers, skip discovery and use the MCP server URL directly
         if (oauthConfig.requires_proxy) {
@@ -1146,6 +1225,8 @@ const oauthRoutes: FastifyPluginAsyncZod = async (fastify) => {
               endpoints.tokenEndpointAuthMethodsSupported ?? [];
             discoveredIssuer = endpoints.issuer;
             discoveredIssSupported = endpoints.issParameterSupported;
+            clientIdMetadataDocumentSupported =
+              endpoints.clientIdMetadataDocumentSupported === true;
           } catch (error) {
             if (error instanceof McpOAuthOutboundError) throw error;
             fastify.log.error(
@@ -1338,13 +1419,39 @@ const oauthRoutes: FastifyPluginAsyncZod = async (fastify) => {
           }
         }
 
-        // Ensure we have a usable client ID (either static or from dynamic registration)
+        // Client ID Metadata Document: when the server accepts one and dynamic
+        // registration is unavailable or failed, this instance's document URL
+        // is the client_id. The server fetches the document to learn the
+        // client's name and redirect URIs; nothing is registered or stored.
+        let clientIdMetadataDocumentError: string | undefined;
+        if (!clientId && clientIdMetadataDocumentSupported) {
+          const unavailableReason =
+            getMcpOAuthClientMetadataUnavailableReason(redirectUri);
+          if (unavailableReason) {
+            clientIdMetadataDocumentError = `this server accepts a Client ID Metadata Document, but this instance's cannot be used: ${unavailableReason}`;
+          } else {
+            clientId = getMcpOAuthClientMetadataUrl();
+            clientSecret = undefined;
+            tokenEndpointAuthMethod = "none";
+            fastify.log.info(
+              {
+                client_id: clientId,
+                afterRegistrationError: !!registrationError,
+              },
+              "Using Client ID Metadata Document as client_id",
+            );
+          }
+        }
+
+        // Ensure we have a usable client ID (configured, dynamically
+        // registered, or this instance's Client ID Metadata Document)
         if (!clientId) {
           throw new ApiError(
             400,
-            registrationError
-              ? `No client ID available: dynamic client registration failed (${registrationError}). Configure a client_id in the catalog item or fix the OAuth scope configuration.`
-              : "No client ID available. Configure a client_id in the catalog item or ensure the OAuth server supports dynamic client registration.",
+            buildMissingClientIdMessage({
+              registrationError,
+              clientIdMetadataDocumentError,
+            }),
           );
         }
 
@@ -1700,6 +1807,21 @@ const oauthRoutes: FastifyPluginAsyncZod = async (fastify) => {
     },
   );
 };
+
+function buildMissingClientIdMessage(params: {
+  registrationError?: string;
+  clientIdMetadataDocumentError?: string;
+}): string {
+  const reasons = [
+    params.registrationError &&
+      `dynamic client registration failed (${params.registrationError})`,
+    params.clientIdMetadataDocumentError,
+  ].filter(Boolean);
+  if (reasons.length === 0) {
+    return "No client ID available. Configure a client_id in the catalog item or ensure the OAuth server supports dynamic client registration or Client ID Metadata Documents.";
+  }
+  return `No client ID available: ${reasons.join("; ")}. Configure a client_id in the catalog item${params.registrationError ? " or fix the OAuth scope configuration" : ""}.`;
+}
 
 function getExplicitOAuthEndpoints(oauthConfig: {
   authorization_endpoint?: string;

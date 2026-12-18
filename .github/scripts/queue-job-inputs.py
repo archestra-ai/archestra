@@ -69,15 +69,15 @@ def ai_labs(path):
     ) + CI_INPUTS)
 
 
-def archestra_cli(path):
-    """Archestra CLI checks: the archestra program workspace and the toolchain it pins.
+def desktop(path):
+    """Desktop checks: the archestra program workspace and the toolchain it pins.
 
     The release lock in that directory pins published binaries for the
     platform image; Cargo never reads it.
     """
-    if path == "platform/archestra-cli/release.lock.json":
+    if path == "platform/desktop/release.lock.json":
         return False
-    return path.startswith(("platform/archestra-cli/",) + CI_INPUTS) or path == "platform/rust-toolchain.toml"
+    return path.startswith(("platform/desktop/", "platform/archestra-rs/dreamer-core/") + CI_INPUTS) or path == "platform/rust-toolchain.toml"
 
 
 FAMILIES = {
@@ -85,7 +85,7 @@ FAMILIES = {
     "frontend": frontend,
     "platform_rust": platform_rust,
     "ai_labs": ai_labs,
-    "archestra_cli": archestra_cli,
+    "desktop": desktop,
 }
 
 

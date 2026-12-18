@@ -285,6 +285,147 @@ class ConnectionSetupModel {
       );
   }
 
+  /** The unexpired setup rows bound to any of these ticket hashes. */
+  static async findBoundRowsByTokenHashes(
+    tokenHashes: string[],
+  ): Promise<ConnectionSetup[]> {
+    if (tokenHashes.length === 0) return [];
+    const table = schema.connectionSetupsTable;
+    const rows = await db
+      .select()
+      .from(table)
+      .where(
+        and(
+          inArray(table.tokenHash, tokenHashes),
+          gt(table.expiresAt, sql`now()`),
+        ),
+      );
+    return rows as ConnectionSetup[];
+  }
+
+  /** Link an unredeemed setup to a CLI grant exactly once. */
+  static async attachOAuthGrant(params: {
+    id: string;
+    grantId: string;
+    tx: Transaction;
+  }): Promise<ConnectionSetup | null> {
+    const table = schema.connectionSetupsTable;
+    const [row] = await params.tx
+      .update(table)
+      .set({ oauthGrantId: params.grantId })
+      .where(
+        and(
+          eq(table.id, params.id),
+          isNull(table.oauthGrantId),
+          isNull(table.consumedAt),
+          isNull(table.revokedAt),
+          gt(table.expiresAt, sql`now()`),
+        ),
+      )
+      .returning();
+    return (row as ConnectionSetup | undefined) ?? null;
+  }
+
+  /**
+   * A setup the server built for a CLI grant's own connect: it belongs to
+   * the grant and counts as redeemed on `deviceName` at once, as a setup
+   * whose approval the program redeemed does. Only a fresh setup: never
+   * one with a grant, redeemed, revoked or expired.
+   */
+  static async adoptForGrant(params: {
+    id: string;
+    grantId: string;
+    deviceName: string | null;
+  }): Promise<ConnectionSetup | null> {
+    const table = schema.connectionSetupsTable;
+    const [row] = await db
+      .update(table)
+      .set({
+        oauthGrantId: params.grantId,
+        consumedAt: new Date(),
+        deviceName: params.deviceName,
+      })
+      .where(
+        and(
+          eq(table.id, params.id),
+          isNull(table.oauthGrantId),
+          isNull(table.consumedAt),
+          isNull(table.revokedAt),
+          gt(table.expiresAt, sql`now()`),
+        ),
+      )
+      .returning();
+    return (row as ConnectionSetup | undefined) ?? null;
+  }
+
+  static async findByIdAndGrantId(params: {
+    id: string;
+    grantId: string;
+    tx?: Transaction;
+  }): Promise<ConnectionSetup | null> {
+    const table = schema.connectionSetupsTable;
+    const [row] = await (params.tx ?? db)
+      .select()
+      .from(table)
+      .where(
+        and(eq(table.id, params.id), eq(table.oauthGrantId, params.grantId)),
+      )
+      .limit(1);
+    return (row as ConnectionSetup | undefined) ?? null;
+  }
+
+  static async findByGrantId(
+    grantId: string,
+    tx?: Transaction,
+  ): Promise<ConnectionSetup[]> {
+    const rows = await (tx ?? db)
+      .select()
+      .from(schema.connectionSetupsTable)
+      .where(eq(schema.connectionSetupsTable.oauthGrantId, grantId));
+    return rows as ConnectionSetup[];
+  }
+
+  /**
+   * Every setup of one user that a CLI grant owns, in one organization,
+   * newest first: revoked ones too, which still say which computer their
+   * grant signed in on.
+   */
+  static async listOfGrantsForUser(params: {
+    organizationId: string;
+    userId: string;
+  }): Promise<ConnectionSetup[]> {
+    const table = schema.connectionSetupsTable;
+    const rows = await db
+      .select()
+      .from(table)
+      .where(
+        and(
+          eq(table.organizationId, params.organizationId),
+          eq(table.userId, params.userId),
+          isNotNull(table.oauthGrantId),
+        ),
+      )
+      .orderBy(desc(table.createdAt));
+    return rows as ConnectionSetup[];
+  }
+
+  /** Mark one setup revoked, keeping its original revocation time if present. */
+  static async revokeById(params: {
+    id: string;
+    tx: Transaction;
+  }): Promise<ConnectionSetup | null> {
+    const table = schema.connectionSetupsTable;
+    const [row] = await params.tx
+      .update(table)
+      .set({
+        revokedAt: sql`coalesce(${table.revokedAt}, now())`,
+        revokedByUserId: sql`case when ${table.revokedAt} is null then ${table.userId} else ${table.revokedByUserId} end`,
+      })
+      .where(eq(table.id, params.id))
+      .returning();
+    return (row as ConnectionSetup | undefined) ?? null;
+  }
+
   /**
    * Extends an unredeemed, unrevoked ticket to ten minutes from now, but never
    * past an hour after its setup was created. Returns the new expiry, or null
@@ -309,7 +450,7 @@ class ConnectionSetupModel {
     return row?.expiresAt ?? null;
   }
 
-  /** Stores the hash of the revoke token minted with a setup's plan. */
+  /** Stores a legacy cst hash for old setup rows and compatibility fixtures. */
   static async setRevokeTokenHash(params: {
     id: string;
     revokeTokenHash: string;
@@ -322,10 +463,9 @@ class ConnectionSetupModel {
   }
 
   /**
-   * Replaces the token of an unrevoked setup with a new one, for the holder
-   * of the one it has. Of two calls at once with the same token, one
-   * changes the setup. Returns the setup as it is now, or null when it is
-   * revoked or has another token.
+   * Legacy cst refresh: swaps the setup's cst hash from `from` to `to`, when
+   * the setup is not revoked and has no CLI grant. `null`: another call got
+   * the plan first, or the setup changed since it was read.
    */
   static async rotateRevokeTokenHash(params: {
     id: string;
@@ -342,6 +482,7 @@ class ConnectionSetupModel {
           eq(table.id, params.id),
           eq(table.revokeTokenHash, params.from),
           isNull(table.revokedAt),
+          isNull(table.oauthGrantId),
         ),
       )
       .returning();

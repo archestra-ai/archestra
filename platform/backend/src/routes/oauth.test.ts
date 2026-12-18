@@ -6,9 +6,17 @@ import db, { schema } from "@/database";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { createFastifyInstance } from "@/fastify-instance";
 import InternalMcpCatalogModel from "@/models/internal-mcp-catalog";
+import SecretModel from "@/models/secret";
 import { secretManager } from "@/secrets-manager";
 import { consumeMcpOAuthCredentialGrant } from "@/services/mcp-oauth-credential-grant";
-import { afterEach, beforeEach, describe, expect, test } from "@/test";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  type TestFixtures,
+  test,
+} from "@/test";
 import { setupTestCacheManager } from "@/test/cache-manager";
 import { useRouteTestApp } from "@/test/route-test-app";
 import oauthRoutes, {
@@ -1814,6 +1822,166 @@ describe("OAuth routes", () => {
       kind: "terminal",
       category: "refresh_failed",
       message: "refresh_failed",
+    });
+  });
+
+  describe("refreshOAuthToken across replicas", () => {
+    const tokenEndpoint = "https://login.example.com/token";
+
+    async function makeRefreshCatalog(
+      makeInternalMcpCatalog: TestFixtures["makeInternalMcpCatalog"],
+    ) {
+      return makeInternalMcpCatalog({
+        organizationId,
+        name: "Rotating Refresh MCP",
+        serverType: "remote",
+        serverUrl: "https://mcp.example.com/mcp",
+        oauthConfig: {
+          name: "Rotating Refresh MCP",
+          server_url: "https://mcp.example.com/mcp",
+          grant_type: "authorization_code",
+          token_endpoint: tokenEndpoint,
+          client_id: "public-client-id",
+          redirect_uris: ["http://localhost:3000/oauth-callback"],
+          scopes: [],
+          default_scopes: [],
+          supports_resource_metadata: false,
+        },
+      });
+    }
+
+    /**
+     * A token endpoint that rotates refresh tokens: each one is accepted once,
+     * and a spent one is answered with invalid_grant.
+     */
+    function mockRotatingTokenEndpoint(validRefreshToken: string) {
+      let valid = validRefreshToken;
+      let generation = 0;
+      const presented: string[] = [];
+      globalThis.fetch = vi.fn(
+        async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = input instanceof Request ? input.url : String(input);
+          if (url !== tokenEndpoint || init?.method !== "POST") {
+            return new Response("not found", { status: 404 });
+          }
+          const refreshToken =
+            new URLSearchParams(String(init.body)).get("refresh_token") ?? "";
+          presented.push(refreshToken);
+          if (refreshToken !== valid) {
+            return new Response(JSON.stringify({ error: "invalid_grant" }), {
+              status: 400,
+            });
+          }
+          generation++;
+          valid = `refresh-${generation}`;
+          return new Response(
+            JSON.stringify({
+              access_token: `access-${generation}`,
+              refresh_token: valid,
+              expires_in: 3600,
+            }),
+            { status: 200 },
+          );
+        },
+      ) as Mock;
+      return { presented };
+    }
+
+    test("presents the stored refresh token, not one in the secrets cache", async ({
+      makeInternalMcpCatalog,
+    }) => {
+      const catalog = await makeRefreshCatalog(makeInternalMcpCatalog);
+      const secret = await secretManager().createSecret(
+        { access_token: "access-0", refresh_token: "refresh-0" },
+        "rotated-elsewhere-token",
+      );
+      // This replica caches the secret, then another replica rotates it.
+      await secretManager().getSecret(secret.id);
+      await SecretModel.update(secret.id, {
+        secret: { access_token: "access-x", refresh_token: "refresh-x" },
+      });
+      const { presented } = mockRotatingTokenEndpoint("refresh-x");
+
+      await expect(
+        refreshOAuthToken({ secretId: secret.id, catalogId: catalog.id }),
+      ).resolves.toEqual({ ok: true });
+      expect(presented).toEqual(["refresh-x"]);
+      expect(
+        (await secretManager().getSecret(secret.id, { skipCache: true }))
+          ?.secret,
+      ).toMatchObject({ access_token: "access-1", refresh_token: "refresh-1" });
+    });
+
+    test("keeps tokens another caller already refreshed", async ({
+      makeInternalMcpCatalog,
+    }) => {
+      const catalog = await makeRefreshCatalog(makeInternalMcpCatalog);
+      const secret = await secretManager().createSecret(
+        {
+          access_token: "access-new",
+          refresh_token: "refresh-new",
+          expires_at: Date.now() + 60 * 60 * 1000,
+        },
+        "already-refreshed-token",
+      );
+      const { presented } = mockRotatingTokenEndpoint("refresh-new");
+
+      await expect(
+        refreshOAuthToken({
+          secretId: secret.id,
+          catalogId: catalog.id,
+          staleAccessToken: "access-old",
+        }),
+      ).resolves.toEqual({ ok: true });
+      expect(presented).toEqual([]);
+    });
+
+    test("refreshes again when the stored token is the stale one", async ({
+      makeInternalMcpCatalog,
+    }) => {
+      const catalog = await makeRefreshCatalog(makeInternalMcpCatalog);
+      const secret = await secretManager().createSecret(
+        { access_token: "access-0", refresh_token: "refresh-0" },
+        "stale-token",
+      );
+      const { presented } = mockRotatingTokenEndpoint("refresh-0");
+
+      await expect(
+        refreshOAuthToken({
+          secretId: secret.id,
+          catalogId: catalog.id,
+          staleAccessToken: "access-0",
+        }),
+      ).resolves.toEqual({ ok: true });
+      expect(presented).toEqual(["refresh-0"]);
+    });
+
+    test("concurrent refreshes of one secret spend its refresh token once", async ({
+      makeInternalMcpCatalog,
+    }) => {
+      const catalog = await makeRefreshCatalog(makeInternalMcpCatalog);
+      const secret = await secretManager().createSecret(
+        { access_token: "access-0", refresh_token: "refresh-0" },
+        "concurrent-refresh-token",
+      );
+      const { presented } = mockRotatingTokenEndpoint("refresh-0");
+
+      const outcomes = await Promise.all(
+        [1, 2, 3].map(() =>
+          refreshOAuthToken({
+            secretId: secret.id,
+            catalogId: catalog.id,
+            staleAccessToken: "access-0",
+          }),
+        ),
+      );
+
+      expect(outcomes).toEqual([{ ok: true }, { ok: true }, { ok: true }]);
+      expect(presented).toEqual(["refresh-0"]);
+      expect(
+        (await secretManager().getSecret(secret.id, { skipCache: true }))
+          ?.secret,
+      ).toMatchObject({ access_token: "access-1", refresh_token: "refresh-1" });
     });
   });
 

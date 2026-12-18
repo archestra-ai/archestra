@@ -12,8 +12,16 @@ import {
   it,
   vi,
 } from "vitest";
-import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
-import { useMyTeams, useTeams } from "@/lib/teams/team.query";
+import {
+  useHasPermissions,
+  useScopedCapabilities,
+  useSession,
+} from "@/lib/auth/auth.query";
+import {
+  managedTeamsOf,
+  teamEditGrants,
+} from "@/lib/teams/team-access.test-data";
+import { useManagedTeams, useMyTeams, useTeams } from "@/lib/teams/team.query";
 import { BudgetFields } from "./budget-fields";
 
 vi.mock("@/lib/auth/auth.query");
@@ -33,6 +41,9 @@ afterAll(() => {
   archestraApiClient.setConfig({ baseUrl: "" });
 });
 beforeEach(() => {
+  vi.mocked(useManagedTeams).mockImplementation(
+    managedTeamsOf({ useMyTeams, useScopedCapabilities }) as never,
+  );
   vi.mocked(useHasPermissions).mockReturnValue({
     data: true,
   } as ReturnType<typeof useHasPermissions>);
@@ -42,6 +53,7 @@ beforeEach(() => {
   vi.mocked(useTeams).mockReturnValue({
     data: [TEAM],
   } as unknown as ReturnType<typeof useTeams>);
+  vi.mocked(useScopedCapabilities).mockReturnValue(teamEditGrants(TEAM.id));
   vi.mocked(useMyTeams).mockReturnValue({
     data: [TEAM],
   } as unknown as ReturnType<typeof useMyTeams>);

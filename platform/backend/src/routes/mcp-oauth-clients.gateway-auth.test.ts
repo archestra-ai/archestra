@@ -538,11 +538,12 @@ describe("MCP OAuth client gateway authorization", () => {
       gateway.id,
       token,
     );
-    const { oauthExecution, ...owner } = oauthActor;
+    const { oauthExecution, oauthClientId, ...owner } = oauthActor;
     expect(oauthExecution).toMatchObject({
       clientId: oauthClient.clientId,
       serviceAccountId: account.id,
     });
+    expect(oauthClientId).toBe(oauthClient.clientId);
     expect(owner).toEqual(
       await new A2AManager().resolveActorByMCPGatewayToken(
         gateway.id,

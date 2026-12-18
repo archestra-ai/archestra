@@ -29,7 +29,7 @@ Keep deployment-specific settings in `values.yaml` so upgrades use the same conf
 1. Choose an exact version from [GitHub Releases](https://github.com/archestra-ai/archestra/releases) and download its chart defaults. Tags ending in `-rc.N` are release candidates:
 
    ```bash
-   export ARCHESTRA_VERSION="1.6.0-rc.2" # x-release-please-version
+   export ARCHESTRA_VERSION="1.6.0-rc.3" # x-release-please-version
    helm show values \
      oci://ghcr.io/archestra-ai/helm-charts/archestra-platform \
      --version "$ARCHESTRA_VERSION" > values.yaml
@@ -121,11 +121,19 @@ Update `archestra.imageTag` in your values file too: an old values file or `--re
 
 ### Let Active Requests Finish
 
-Set `archestra.shutdown.requestDrainSeconds` above the longest request you want to preserve after shutdown starts. For example, `200` gives a request with 180 seconds remaining room to finish. Keep `archestra.terminationGracePeriodSeconds: null` to derive matching web and worker pod limits. See [shutdown settings](/docs/admin/deployment/configuration#shutdown) for cleanup budgets and environment overrides.
+When a web pod is told to stop, two things happen in order:
 
-During shutdown, readiness returns 503 and new work is rejected. Admitted LLM and MCP calls can finish within the drain budget, including their persistence work; MCP replies and cancellations for active calls remain available. Notification streams close after active calls settle. At the deadline, remaining HTTP connections close and unfinished work may be interrupted.
+1. **It keeps serving** for `archestra.shutdown.preStopSeconds` (default `30`), while load balancers stop routing to it.
+2. **It drains** for `archestra.shutdown.requestDrainSeconds` (default `60`). New requests are refused, and LLM and MCP calls already in progress can finish. At the deadline, whatever is left is cut off.
 
-Reconnect notification streams to a live replica. An interrupted tool call can already have performed its side effect: retry only when the tool supports idempotency or after reconciling its result. The drain setting does not extend provider, MCP upstream or client timeouts; raise those separately when needed.
+Tune the two settings to your deployment:
+
+- Clients see `Server is shutting down` during a rollout: raise `preStopSeconds`.
+- Long requests get cut off: set `requestDrainSeconds` above your longest request.
+
+Leave `archestra.terminationGracePeriodSeconds: null` and the chart sizes the pod limit for both. An explicit value must cover both. See [shutdown settings](/docs/admin/deployment/configuration#shutdown) for the full budget.
+
+Draining does not extend provider, MCP upstream or client timeouts. A tool call cut off at the deadline may already have had its effect, so retry it only if the tool is idempotent or you have checked the result.
 
 For Docker, set the same [shutdown environment variables](/docs/admin/deployment/configuration#shutdown) and allow at least `max(drain, worker timeout) + cleanup + 40` seconds in `docker stop --time` or Compose's `stop_grace_period`.
 

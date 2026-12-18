@@ -17,7 +17,7 @@ import { buildClaudeCodePlan } from "./claude-code";
  */
 const FIXTURE_DIR = path.resolve(
   __dirname,
-  "../../../../../archestra-cli/tests/fixtures/plans",
+  "../../../../../desktop/tests/fixtures/plans",
 );
 const UPDATE = process.env.UPDATE_PLAN_FIXTURES === "1";
 
@@ -96,12 +96,22 @@ const FIXTURES: Record<string, SetupScriptContext> = {
   "skills-plugins-macos": context({ ...ONLY, skills: SKILLS }),
   "all-macos": context(),
   "all-windows": context({ platform: "windows" }),
+  // A program signed in with `archestra login`: the header helpers.
+  "grant-macos": context({ proxy: ANTHROPIC_PASSTHROUGH }),
+  "grant-windows": context({
+    proxy: ANTHROPIC_PASSTHROUGH,
+    platform: "windows",
+  }),
 };
 
-function plan(ctx: SetupScriptContext): ConnectPlan {
+/** The fixtures of a program that holds a CLI grant. */
+const GRANT_FIXTURES = new Set(["grant-macos", "grant-windows"]);
+
+function plan(name: string, ctx: SetupScriptContext): ConnectPlan {
   return ConnectPlanSchema.parse(
     buildClaudeCodePlan({
       setup: {} as never,
+      grant: GRANT_FIXTURES.has(name) ? { appVersion: "2.1.347" } : null,
       context: ctx,
       plan: {
         format: 1,
@@ -121,7 +131,7 @@ describe("Claude Code plan fixtures for the archestra program", () => {
     "claude-code-%s.json is the plan the builder renders",
     (name, ctx) => {
       const file = path.join(FIXTURE_DIR, `claude-code-${name}.json`);
-      const text = `${JSON.stringify(plan(ctx), null, 2)}\n`;
+      const text = `${JSON.stringify(plan(name, ctx), null, 2)}\n`;
       if (UPDATE) {
         writeFileSync(file, text);
         return;
@@ -139,10 +149,11 @@ describe("Claude Code plan fixtures for the archestra program", () => {
 
   test.each(Object.entries(FIXTURES))(
     "claude-code-%s.json names the sign-out exactly when its sign-in has a command",
-    (_name, ctx) => {
-      const signIn = plan(ctx).ending.signIn;
+    (name, ctx) => {
+      const signIn = plan(name, ctx).ending.signIn;
       if (!signIn) {
-        expect(ctx.mcp).toBeNull();
+        // With a grant the gateway token comes from the headers helper.
+        expect(ctx.mcp === null || GRANT_FIXTURES.has(name)).toBe(true);
         return;
       }
       expect(signIn.argv).not.toBeNull();

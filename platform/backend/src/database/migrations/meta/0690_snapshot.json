@@ -1,5 +1,5 @@
 {
-  "id": "5479df0e-de6f-4020-b3dd-6cb63d240780",
+  "id": "87a87a2a-ed08-4774-bbd4-1ff677dd4516",
   "prevId": "fded3c9f-88ae-4fc0-836f-86f776a65b6f",
   "version": "7",
   "dialect": "postgresql",
@@ -15775,12 +15775,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "workload_grant_config": {
-          "name": "workload_grant_config",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
         "icon": {
           "name": "icon",
           "type": "text",
@@ -24326,18 +24320,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "workload_agent_id": {
-          "name": "workload_agent_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "bound_gateway_id": {
-          "name": "bound_gateway_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
         "refresh_id": {
           "name": "refresh_id",
           "type": "text",
@@ -24976,313 +24958,6 @@
           ]
         }
       },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.oauth_client_workload_agents": {
-      "name": "oauth_client_workload_agents",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "provider_id": {
-          "name": "provider_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "subject": {
-          "name": "subject",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "nickname": {
-          "name": "nickname",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "first_seen_at": {
-          "name": "first_seen_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "last_seen_at": {
-          "name": "last_seen_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "oauth_client_workload_agents_provider_subject_unique_idx": {
-          "name": "oauth_client_workload_agents_provider_subject_unique_idx",
-          "columns": [
-            {
-              "expression": "provider_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "subject",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "oauth_client_workload_agents_provider_id_oauth_client_workload_identity_providers_id_fk": {
-          "name": "oauth_client_workload_agents_provider_id_oauth_client_workload_identity_providers_id_fk",
-          "tableFrom": "oauth_client_workload_agents",
-          "tableTo": "oauth_client_workload_identity_providers",
-          "columnsFrom": [
-            "provider_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.oauth_client_workload_identity_providers": {
-      "name": "oauth_client_workload_identity_providers",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "organization_id": {
-          "name": "organization_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "oauth_client_id": {
-          "name": "oauth_client_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "name": {
-          "name": "name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "issuer": {
-          "name": "issuer",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "key_source": {
-          "name": "key_source",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "jwks_url": {
-          "name": "jwks_url",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "jwks": {
-          "name": "jwks",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "claim_name": {
-          "name": "claim_name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "''"
-        },
-        "claim_value": {
-          "name": "claim_value",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "''"
-        },
-        "max_agents": {
-          "name": "max_agents",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 1000
-        },
-        "last_used_at": {
-          "name": "last_used_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_by": {
-          "name": "created_by",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "oauth_client_workload_identity_providers_client_idx": {
-          "name": "oauth_client_workload_identity_providers_client_idx",
-          "columns": [
-            {
-              "expression": "oauth_client_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "oauth_client_workload_identity_providers_client_name_unique_idx": {
-          "name": "oauth_client_workload_identity_providers_client_name_unique_idx",
-          "columns": [
-            {
-              "expression": "oauth_client_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "name",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "oauth_client_workload_identity_providers_org_issuer_claim_unique_idx": {
-          "name": "oauth_client_workload_identity_providers_org_issuer_claim_unique_idx",
-          "columns": [
-            {
-              "expression": "organization_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "issuer",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "claim_name",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "claim_value",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "oauth_client_workload_identity_providers_organization_id_organization_id_fk": {
-          "name": "oauth_client_workload_identity_providers_organization_id_organization_id_fk",
-          "tableFrom": "oauth_client_workload_identity_providers",
-          "tableTo": "organization",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "oauth_client_workload_identity_providers_oauth_client_id_oauth_client_id_fk": {
-          "name": "oauth_client_workload_identity_providers_oauth_client_id_oauth_client_id_fk",
-          "tableFrom": "oauth_client_workload_identity_providers",
-          "tableTo": "oauth_client",
-          "columnsFrom": [
-            "oauth_client_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "oauth_client_workload_identity_providers_created_by_user_id_fk": {
-          "name": "oauth_client_workload_identity_providers_created_by_user_id_fk",
-          "tableFrom": "oauth_client_workload_identity_providers",
-          "tableTo": "user",
-          "columnsFrom": [
-            "created_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
@@ -27002,6 +26677,13 @@
         },
         "connection_runtime_handoff_enabled": {
           "name": "connection_runtime_handoff_enabled",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "connection_app_enabled": {
+          "name": "connection_app_enabled",
           "type": "boolean",
           "primaryKey": false,
           "notNull": true,

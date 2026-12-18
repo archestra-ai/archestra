@@ -9,7 +9,6 @@ import { LRUCacheManager } from "@/cache-manager";
 import { enterpriseTier } from "@/enterprise-tier";
 import logger from "@/logging";
 import { AgentModel } from "@/models";
-import { discoverOAuthResourceMetadata } from "@/routes/oauth";
 import {
   platformSpiffeId,
   spiffeIdForAgent,
@@ -19,6 +18,7 @@ import {
   createMcpOAuthFetch,
   type McpOAuthContext,
 } from "@/services/mcp-oauth-fetch";
+import { discoverOAuthResourceMetadata } from "@/services/oauth-resource-metadata";
 import type { WorkloadGrantMcpAuthConfig } from "@/types/workload-grant-mcp-auth";
 import { workloadGrantIssuer } from "./workload-grant-issuer";
 

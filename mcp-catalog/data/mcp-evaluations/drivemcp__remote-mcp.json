@@ -1,42 +1,87 @@
 {
   "name": "drivemcp__remote-mcp",
   "display_name": "Google Drive",
-  "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxLjEyZW0iIGhlaWdodD0iMWVtIiB2aWV3Qm94PSIwIDAgMjU2IDIyOSI+PHBhdGggZmlsbD0iIzAwNjZkYSIgZD0ibTE5LjM1NCAxOTYuMDM0bDExLjI5IDE5LjVjMi4zNDYgNC4xMDYgNS43MTggNy4zMzIgOS42NzcgOS42NzhxMTcuMDA5LTIxLjU5MSAyMy42OC0zMy4xMzdxNi43Ny0xMS43MTcgMTYuNjQxLTM2LjY1NXEtMjYuNjA0LTMuNTAyLTQwLjMyLTMuNTAycS0xMy4xNjUgMC00MC4zMjIgMy41MDJjMCA0LjU0NSAxLjE3MyA5LjA5IDMuNTE5IDEzLjE5NnoiLz48cGF0aCBmaWxsPSIjZWE0MzM1IiBkPSJNMjE1LjY4MSAyMjUuMjEyYzMuOTYtMi4zNDYgNy4zMzItNS41NzIgOS42NzctOS42NzdsNC42OTItOC4wNjRsMjIuNDM0LTM4Ljg1NWEyNi41NyAyNi41NyAwIDAgMCAzLjUxOC0xMy4xOTZxLTI3LjMxNS0zLjUwMi00MC4yNDctMy41MDJxLTEzLjg5OSAwLTQwLjI0OCAzLjUwMnE5Ljc1NCAyNS4wNzUgMTYuNDIyIDM2LjY1NXE2LjcyNCAxMS42ODMgMjMuNzUyIDMzLjEzNyIvPjxwYXRoIGZpbGw9IiMwMDgzMmQiIGQ9Ik0xMjguMDAxIDczLjMxMXExOS42OC0yMy43NjggMjcuMTI1LTM2LjY1NXE1Ljk5Ni0xMC4zNzcgMTMuMTk2LTMzLjEzN0MxNjQuMzYzIDEuMTczIDE1OS44MTggMCAxNTUuMTI2IDBoLTU0LjI1Qzk2LjE4NCAwIDkxLjY0IDEuMzIgODcuNjggMy41MTlxOS4xNiAyNi4xMDMgMTUuNTQ0IDM3LjE1NHE3LjA1NiAxMi4yMTMgMjQuNzc3IDMyLjYzOCIvPjxwYXRoIGZpbGw9IiMyNjg0ZmMiIGQ9Ik0xNzUuMzYgMTU1LjQySDgwLjY0MmwtNDAuMzIgNjkuNzkyYzMuOTU4IDIuMzQ2IDguNTAzIDMuNTE5IDEzLjE5NSAzLjUxOWgxNDguOTY4YzQuNjkyIDAgOS4yMzgtMS4zMiAxMy4xOTYtMy41MnoiLz48cGF0aCBmaWxsPSIjMDBhYzQ3IiBkPSJNMTI4LjAwMSA3My4zMTFMODcuNjgxIDMuNTJjLTMuOTYgMi4zNDYtNy4zMzIgNS41NzEtOS42NzggOS42NzdMMy41MTkgMTQyLjIyNEEyNi41NyAyNi41NyAwIDAgMCAwIDE1NS40Mmg4MC42NDJ6Ii8+PHBhdGggZmlsbD0iI2ZmYmEwMCIgZD0ibTIxNS4yNDIgNzcuNzFsLTM3LjI0My02NC41MTRjLTIuMzQ1LTQuMTA2LTUuNzE4LTcuMzMxLTkuNjc3LTkuNjc3bC00MC4zMiA2OS43OTJsNDcuMzU4IDgyLjEwOWg4MC40OTZjMC00LjU0Ni0xLjE3My05LjA5LTMuNTE5LTEzLjE5NnoiLz48L3N2Zz4=",
-  "description": "Official Google remote MCP server for Google Drive. Search, read, copy, and create files, and inspect metadata and sharing permissions. OAuth 2.0.",
+  "description": "Google's official Drive MCP server: search, read, create, update, and share files and shared drives.",
+  "author": {
+    "name": "Google",
+    "url": "https://workspace.google.com/"
+  },
   "homepage": "https://developers.google.com/workspace/guides/configure-mcp-servers",
-  "instructions": "**⚠️ Apply for the [Google Workspace Developer Preview Program](https://developers.google.com/workspace/preview) first.** The Google Drive MCP server (`drivemcp.googleapis.com`) is preview-only. You can enable the API and list its tools without enrollment, but every tool call fails with \"The caller does not have permission\" until your Google Workspace organization is accepted into the program. A Workspace super-admin must enroll and wait for acceptance before this connection will work.\n\n**Requires your own Google Cloud OAuth client** — these servers do not support dynamic client registration.\n\n1. Enable the APIs in your Google Cloud project:\n   ```\n   gcloud services enable drive.googleapis.com drivemcp.googleapis.com\n   ```\n2. Configure the OAuth consent screen, then add these scopes:\n- `https://www.googleapis.com/auth/drive.readonly`\n- `https://www.googleapis.com/auth/drive.file`\n3. Create an OAuth client (**Web application**) and register this redirect URI:\n   `http://localhost:3000/oauth-callback`\n4. Paste the **Client ID** and **Client Secret** into this form.\n\nEndpoints (if not auto-discovered from the server URL):\n- Authorization Server URL — `https://accounts.google.com`\n- Authorization Endpoint — `https://accounts.google.com/o/oauth2/v2/auth`\n- Token Endpoint — `https://oauth2.googleapis.com/token`\n\nSetup guide: https://developers.google.com/workspace/guides/configure-mcp-servers",
+  "documentation": "https://developers.google.com/workspace/drive/api/guides/configure-mcp-server",
+  "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxLjEyZW0iIGhlaWdodD0iMWVtIiB2aWV3Qm94PSIwIDAgMjU2IDIyOSI+PHBhdGggZmlsbD0iIzAwNjZkYSIgZD0ibTE5LjM1NCAxOTYuMDM0bDExLjI5IDE5LjVjMi4zNDYgNC4xMDYgNS43MTggNy4zMzIgOS42NzcgOS42NzhxMTcuMDA5LTIxLjU5MSAyMy42OC0zMy4xMzdxNi43Ny0xMS43MTcgMTYuNjQxLTM2LjY1NXEtMjYuNjA0LTMuNTAyLTQwLjMyLTMuNTAycS0xMy4xNjUgMC00MC4zMjIgMy41MDJjMCA0LjU0NSAxLjE3MyA5LjA5IDMuNTE5IDEzLjE5NnoiLz48cGF0aCBmaWxsPSIjZWE0MzM1IiBkPSJNMjE1LjY4MSAyMjUuMjEyYzMuOTYtMi4zNDYgNy4zMzItNS41NzIgOS42NzctOS42NzdsNC42OTItOC4wNjRsMjIuNDM0LTM4Ljg1NWEyNi41NyAyNi41NyAwIDAgMCAzLjUxOC0xMy4xOTZxLTI3LjMxNS0zLjUwMi00MC4yNDctMy41MDJxLTEzLjg5OSAwLTQwLjI0OCAzLjUwMnE5Ljc1NCAyNS4wNzUgMTYuNDIyIDM2LjY1NXE2LjcyNCAxMS42ODMgMjMuNzUyIDMzLjEzNyIvPjxwYXRoIGZpbGw9IiMwMDgzMmQiIGQ9Ik0xMjguMDAxIDczLjMxMXExOS42OC0yMy43NjggMjcuMTI1LTM2LjY1NXE1Ljk5Ni0xMC4zNzcgMTMuMTk2LTMzLjEzN0MxNjQuMzYzIDEuMTczIDE1OS44MTggMCAxNTUuMTI2IDBoLTU0LjI1Qzk2LjE4NCAwIDkxLjY0IDEuMzIgODcuNjggMy41MTlxOS4xNiAyNi4xMDMgMTUuNTQ0IDM3LjE1NHE3LjA1NiAxMi4yMTMgMjQuNzc3IDMyLjYzOCIvPjxwYXRoIGZpbGw9IiMyNjg0ZmMiIGQ9Ik0xNzUuMzYgMTU1LjQySDgwLjY0MmwtNDAuMzIgNjkuNzkyYzMuOTU4IDIuMzQ2IDguNTAzIDMuNTE5IDEzLjE5NSAzLjUxOWgxNDguOTY4YzQuNjkyIDAgOS4yMzgtMS4zMiAxMy4xOTYtMy41MnoiLz48cGF0aCBmaWxsPSIjMDBhYzQ3IiBkPSJNMTI4LjAwMSA3My4zMTFMODcuNjgxIDMuNTJjLTMuOTYgMi4zNDYtNy4zMzIgNS41NzEtOS42NzggOS42NzdMMy41MTkgMTQyLjIyNEEyNi41NyAyNi41NyAwIDAgMCAwIDE1NS40Mmg4MC42NDJ6Ii8+PHBhdGggZmlsbD0iI2ZmYmEwMCIgZD0ibTIxNS4yNDIgNzcuNzFsLTM3LjI0My02NC41MTRjLTIuMzQ1LTQuMTA2LTUuNzE4LTcuMzMxLTkuNjc3LTkuNjc3bC00MC4zMiA2OS43OTJsNDcuMzU4IDgyLjEwOWg4MC40OTZjMC00LjU0Ni0xLjE3My05LjA5LTMuNTE5LTEzLjE5NnoiLz48L3N2Zz4=",
+  "instructions": "Bring your own Google OAuth client (Google has no dynamic client registration). One client works for every Google Workspace server.\n\n1. Enable the APIs: `gcloud services enable drive.googleapis.com drivemcp.googleapis.com`\n2. In **Google Auth Platform → Clients**, create a **Web application** client, select **Use this client for an AI-powered agent**, and add the redirect URI shown below.\n3. Paste its Client ID and Client Secret below.\n\n[Setup guide](https://developers.google.com/workspace/drive/api/guides/configure-mcp-server)",
   "tools": [
     {
+      "name": "add_comment_reply",
+      "description": "Call this tool to reply to a comment thread in a Google Drive file."
+    },
+    {
       "name": "copy_file",
-      "description": "Duplicate files within Drive"
+      "description": "Call this tool to copy an existing File in Google Drive.\nThe tool allows specifying a new title and a parent folder for the copy.\nIf the title is not specified, the copy title will be 'Copy of {original title}'.\nIf the parent folder is not specified, the copy will be created in the same folder as the original file, unless the requesting user does not have write access to that folder, in which case the copy will be created in the user's root folder.\nPregenerated file IDs (`pregeneratedId`, obtained from `generate_ids`) are supported when copying non-Google Workspace files.\nReturns the newly created File object upon successful copying."
     },
     {
       "name": "create_file",
-      "description": "Generate new documents"
+      "description": "Call this tool to create or upload a File to Google Drive.\n\nIf uploading content, prefer `textContent` for text content. For non-UTF8 contents, use the `base64Content` field and base64 encode the data to set on that field.\n\nReturns a single File object upon successful creation.\n\nThe following Google first-party mime types can be created without providing content:\n\n - `application/vnd.google-apps.document` \n - `application/vnd.google-apps.spreadsheet` \n - `application/vnd.google-apps.presentation` \n - `application/vnd.google-apps.form` (populate it with the Forms MCP `update_form` tool) \n\nFolders can be created by setting the mime type to `application/vnd.google-apps.folder`.\n\nWhen uploading content, the `contentMimeType` field is required and should match the type of the content being uploaded.\n\nBy default, supported content will be converted to Google first-party mime types.\n\nTo disable conversions for first-party mime types, set `disableConversionToGoogleType` to true.\n\nPregenerated file IDs (`pregeneratedId`, obtained from `generate_ids`) are supported for non-Google Workspace files and folders (`application/vnd.google-apps.folder`). When uploading content with `pregeneratedId`, `disableConversionToGoogleType` must be set to true.\n\nUse `addAppProperties` to add app properties to the new file: custom name/value pairs that apps attach to files."
     },
     {
       "name": "download_file_content",
-      "description": "Retrieve file data"
+      "description": "Call this tool to download the content of a Drive file as a base64 encoded string.\n\nIf the file is a Google Drive first-party mime type, the `exportMimeType` field specifies the desired export mime type. When the field is unset, defaults to plain text types (e.g. `text/plain`, `text/csv`).\n\nIf the file is not found, try using other tools like `search_files` to find the file the user is requesting.\n\nIf the user wants a natural language representation of their Drive content, use the `read_file_content` tool (`read_file_content` should be smaller and easier to parse)."
     },
     {
       "name": "get_file_metadata",
-      "description": "Access file information and properties"
+      "description": "Call this tool to find general metadata about a user's Drive file.\n\nContext window token management can be tuned via `snippetVerbosity` (default is `SnippetVerbosity.DETAILED`) or if only metadata is needed, use `excludeContentSnippets`.\n\nIf the file is not found, try using other tools like `search_files` to find the file the user is requesting."
     },
     {
       "name": "get_file_permissions",
-      "description": "View sharing settings"
+      "description": "Call this tool to list the permissions of a Drive File."
+    },
+    {
+      "name": "get_shared_drive_metadata",
+      "description": "Call this tool to find general metadata about a user's shared drive.\n\nIf the shared drive is not found, try using other tools like `list_shared_drives` to find the shared drive the user is requesting."
+    },
+    {
+      "name": "list_file_revisions",
+      "description": "Call this tool to list the revisions of a Google Drive file.\n\nIf the file is not found, try using other tools like `search_files` to find the file the user is requesting."
     },
     {
       "name": "list_recent_files",
-      "description": "Display recently accessed items"
+      "description": "Call this tool to find recent files for a user specified a sort order. Default sort order is `recency` if orderBy is not set or set to an unsupported value.\n\nContext window token management can be tuned via `snippetVerbosity` (default is `SnippetVerbosity.DETAILED`) or if only metadata is needed, use `excludeContentSnippets`.\n\nSupported sort orders are:\n\n - `recency`: The most recent timestamp from the file's date-time fields.\n - `lastModified`: The last time the file was modified by anyone.\n - `lastModifiedByMe`: The last time the file was modified by the user.\n\nThe default page size is 10. Utilize `nextPageToken` to paginate through the results."
+    },
+    {
+      "name": "list_shared_drives",
+      "description": "Search for shared drives using a structured query (syntax: `query_term operator values`).\n\nQuery terms & operators:\n\n - `name` (ops: contains, =, !=) — shared drive name\nOther operators: `and`, `or`, `not`.\n\nCombine clauses with `and`, `or`, `not`, and parentheses. String values must be single-quoted; escape embedded quotes as `\\'`. \n\nExamples:\n\n - `name contains 'hello' and name contains 'goodbye'`\nUse `nextPageToken` to paginate. An empty response means no more results."
     },
     {
       "name": "read_file_content",
-      "description": "Extract and display file text"
+      "description": "Call this tool to fetch a natural language representation of a known Drive file, and if specified, its comments.\n\nREQUIREMENTS & WORKFLOW:\n - `fileId` is required. You MUST pass an exact Drive file ID returned by a previous discovery tool (`search_files` or `list_recent_files`) or provided explicitly in the user prompt.\n - If given a file title, name, or topic without an explicit `fileId`, you MUST FIRST call `search_files` to find the file and retrieve its `fileId` before invoking this tool.\n - Set `includeComments` to `true` when the user asks about comments, feedback, action items, open questions, or discussion threads on the file, or before replying to or resolving a comment.\n\nThe file content may be incomplete for very large files. The text representation will change over time, so don't make assumptions about the particular format of the text returned by this tool. If supported and specified, comment tags will be included in the content.\n\nSupported Mime Types:\n\n - `application/vnd.google-apps.document` (supports comments)\n - `application/vnd.google-apps.presentation` (supports comments)\n - `application/vnd.google-apps.spreadsheet` (supports comments)\n - `application/pdf` \n - `application/msword` \n - `application/vnd.openxmlformats-officedocument.wordprocessingml.document` \n - `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet` \n - `application/vnd.openxmlformats-officedocument.presentationml.presentation` \n - `application/vnd.oasis.opendocument.spreadsheet` \n - `application/vnd.oasis.opendocument.presentation` \n - `application/vnd.oasis.opendocument.text` \n - `image/png` \n - `image/jpeg` \n - `image/jpg` \n - `text/*` \n - `video/*` (when a transcript is available)\n\nIf the file is not found, try using other tools like `search_files` to find the file the user is requesting using keywords."
+    },
+    {
+      "name": "request_access",
+      "description": "Call this tool to request access to a Google Drive file."
+    },
+    {
+      "name": "resolve_comment_thread",
+      "description": "Call this tool to resolve or re-open a comment thread in a Google Drive file."
     },
     {
       "name": "search_files",
-      "description": "Locate files by name or attributes"
+      "description": "Search for Drive files using a structured query (`query_term operator values`). Only listed terms are supported.\nCombine clauses with `and`, `or`, `not`, and parentheses. Single-quote strings; escape embedded quotes as `\\'`.\nTune snippet size via `snippetVerbosity` (default `DETAILED`), or set `excludeContentSnippets` for metadata only.\nFor folder trees or recursive counts, prefer `get_folder_tree` (when available); use `search_files` first only to look up a named folder's ID.\n\nUse `title contains` instead of `title =` when searching by file or folder name, unless the user explicitly asks for an exact full-title match. Do NOT include document type terms (e.g., 'presentation', 'slides', 'deck', 'document', 'doc', 'spreadsheet', 'sheet', 'pdf', 'folder', 'project') inside `title` or `fullText` clauses. Separate title keywords from file type terms and map them to `mimeType`.\n\nWhere a folder ID is expected (`parentId`, `ancestors`), `'root'` means the user's \"My Drive\".\n\nQuery terms & operators:\n\n - `title` (ops: contains, =, !=) — file title\n - `fullText` (ops: contains) — title or body text\n - `mimeType` (ops: contains, =, !=) — MIME type\n - `modifiedTime`, `viewedByMeTime`, `createdTime` (ops: `<=`, `<`, `=`, `!=`, `>`, `>=`). RFC 3339 UTC, e.g., `2012-06-04T12:00:00-08:00`. Date types not comparable.\n - `parentId` (ops: `=`, `!=`). Direct children only.\n - `ancestors` (`'<folderId>' in ancestors`). Files anywhere under the folder, including nested subfolders. Recently moved files may take a short time to appear.\n - `owner` (ops: `=`, `!=`). `'me'` or email.\n - `readers`, `writers` (`'me' in readers` or `'user@example.com' in writers`).\n - `creator`, `sharedFrom`, `sharedTo` (ops: `=`, `!=`). `'me'` (for `creator`) or an email.\n - `visibility` (ops: `=`, `!=`): `'anyoneWithLink'`, `'anyoneCanFind'`, `'anyone'`, `'domainWithLink'`, `'domainCanFind'`, `'domain'`, `'limited'` (not link/domain/public), `'external'` (outside user's org).\n - `sharedWithMe`, `starred` (ops: `=`, `!=`). `true` or `false`.\n - `folderProperties` (`'value' in folderProperties`): `'syncedComputer'`, `'syncFolder'`.\n - `followUp` (ops: `=`, `!=`): `'assignedcomments'` (aliases `'todos'`, `'actionitems'`), `'suggestions'`, `'any'`.\n - `properties`, `appProperties` (op: `has` with `{ key = '<name>' and value = '<value>' }`): exact match on public (`properties`) or app-private (`appProperties`) `appProperties` entries. Both `key` and `value` are required (use `''` for name-only properties).\n - `trashed` (ops: `=`, `!=`). `true` or `false` (default `false`).\n\nOther operators: `and`, `or`, `not`, `in`, `has`.\n\nExamples:\n\n - `title contains 'hello' and title contains 'goodbye'`\n - `modifiedTime > '2024-01-01T00:00:00Z' and (mimeType contains 'image/' or mimeType contains 'video/')`\n - `mimeType = 'application/vnd.google-apps.project'` (Drive projects)\n - `parentId = '1234567'` (direct children)\n - `'1234567' in ancestors and mimeType = 'application/pdf'` (nested PDFs)\n - `fullText contains 'hello'`\n - `owner = 'me'` or `owner = 'test@example.org'`\n - `sharedWithMe = true` or `starred = true`\n - `'colleague@example.org' in writers and sharedFrom = 'colleague@example.org'`\n - `owner = 'me' and visibility = 'anyone'`\n - `'syncedComputer' in folderProperties`\n - `properties has { key = 'status' and value = 'approved' }` (public custom property)\n - `appProperties has { key = 'workflow' and value = 'v2' }` (app-private custom property)\n\nSorting (`orderBy`, separate from `query`): single clause `<field> [asc|desc]` (default: relevance desc). Unsupported fields or invalid directions return an error. Supported: `modifiedTime`, `viewedByMeTime` (default `desc`).\n\nPaginate with `nextPageToken` (duplicates can occur across pages; empty response means no more results)."
+    },
+    {
+      "name": "share_file",
+      "description": "Call this tool to share a Google Drive file with a user, group, Google Chat space, or anyone with the link.\n\nSpecify the recipient using `emailAddress` (for a user or group), `chatSpaceId` (for a Google Chat space), or `permissionId` (set to `\"anyoneWithLink\"` for public link sharing). When shared via `permissionId`, the response includes `shareableLink` to open the file.\n\nIf the recipient already has permission to the file, this tool will update their permission level to match the role in this request only if the new role is higher than their current role, or update the expiration time if `expirationTime` is provided."
+    },
+    {
+      "name": "trash_file",
+      "description": "Moves a Google Drive file to the user's trash.\nIt does not permanently delete the file.Returns an empty response upon successful completion."
+    },
+    {
+      "name": "update_file",
+      "description": "Call this tool to update the metadata of, or lock/unlock, a Google Drive file.\n\nIf the file is not found, try using other tools like `search_files` to find the file the user is attempting to update.\nFor moving files, use `search_files` to identify the destination parent id.\nFor folders, `folderColorRgb` changes the folder color. It must be an RGB hex string in the format `#RRGGBB` and is snapped to the nearest color in Drive's folder color palette.\nUse `upsertAppProperties` and `removeAppProperties` to add, change or remove the file's app properties, custom name/value pairs that apps attach to the file."
+    },
+    {
+      "name": "upload_file_revision",
+      "description": "Call this tool to upload a new content revision for an existing blob file in Google Drive.\n\nPrefer `textContent` for UTF-8 text content. For binary or non-UTF8 contents, use the `base64Content` field and base64 encode the data.\n\nThe `contentMimeType` field is required and should match the type of the content being uploaded.\n\nIf the file is not found, try using other tools like `search_files` to find the file the user is attempting to update."
     }
   ],
   "prompts": [],
@@ -45,6 +90,7 @@
   "oauth_config": {
     "name": "Google Drive",
     "server_url": "https://drivemcp.googleapis.com/mcp/v1",
+    "auth_server_url": "https://accounts.google.com",
     "client_id": "",
     "redirect_uris": ["http://localhost:8080/oauth/callback"],
     "scopes": ["https://www.googleapis.com/auth/drive.readonly", "https://www.googleapis.com/auth/drive.file"],
@@ -62,13 +108,10 @@
     },
     "works_in_archestra": true
   },
-  "author": {
-    "name": "Google"
-  },
   "server": {
     "type": "remote",
     "url": "https://drivemcp.googleapis.com/mcp/v1",
-    "docs_url": "https://developers.google.com/workspace/guides/configure-mcp-servers"
+    "docs_url": "https://developers.google.com/workspace/drive/api/guides/configure-mcp-server"
   },
   "github_info": null,
   "programming_language": null

@@ -71,6 +71,15 @@ describe("PATCH /api/organization/connection-settings", () => {
     expect((await read()).json().connectionPageHidden).toBe(false);
   });
 
+  test("the organization no longer shows the retired Connect app switch", async () => {
+    const response = await app.inject({
+      method: "GET",
+      url: "/api/organization",
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).not.toHaveProperty("connectionAppEnabled");
+  });
+
   test("a member can read visibility but cannot change it", async ({
     makeUser,
     makeMember,

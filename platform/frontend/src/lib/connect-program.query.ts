@@ -7,17 +7,15 @@ export type ConnectManifest =
 
 /**
  * What this deployment tells the `archestra` program: the program version it
- * serves and the apps it can set up from the terminal. The Connect page reads
- * it to decide whether to offer `archestra connect`. Read once per OS; a
- * failed read keeps today's commands, so it shows no toast.
+ * serves and the apps it can set up. The Connect page reads it to decide
+ * whether to offer the app's download. Read once per OS; a failed read
+ * offers none, so it shows no toast.
  */
 export function useConnectManifest(params: {
   platform: "macos" | "linux" | "windows";
-  enabled?: boolean;
-}) {
-  return useQuery({
+}): { data: ConnectManifest | null | undefined; isPending: boolean } {
+  const query = useQuery({
     queryKey: ["archestra-cli-connect-manifest", params.platform] as const,
-    enabled: params.enabled ?? true,
     staleTime: MANIFEST_STALE_MS,
     refetchOnWindowFocus: false,
     retry: false,
@@ -30,6 +28,7 @@ export function useConnectManifest(params: {
       return data ?? null;
     },
   });
+  return { data: query.data, isPending: query.isPending };
 }
 
 // ===

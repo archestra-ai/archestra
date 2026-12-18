@@ -40,6 +40,13 @@
 #                              that needs the memory they hold
 #   scripts/dev-lite.sh resume                 start the paused servers again from their
 #                              builds, without rebuilding
+#   scripts/dev-lite.sh frontend start|stop    the Vite dev server alone, in the
+#                              lazy mode: the backend runs `start` at the
+#                              first page request, the dev VM's idle watcher
+#                              runs `stop` when no browser is connected
+#   scripts/dev-lite.sh idle-stop              stop the backend and frontend of a stack
+#                              nobody uses; `up` starts them again without
+#                              rebuilding. The dev VM's idle watcher runs it
 #   scripts/dev-lite.sh down                   stop everything; data and caches stay
 #   scripts/dev-lite.sh reset                  down, then delete the database and state
 #
@@ -49,11 +56,28 @@
 # client through one session, so the backend's named prepared statements and
 # concurrent transactions collide (see dev/lite-runtime/README.md).
 #
+# Several stacks run side by side on one machine when each has a state dir
+# and ports of its own: the dev VM gives every worktree both (dev-vm/start.sh
+# writes them to platform/.env). The settings marked [.env] are read from
+# platform/.env when the environment does not set them, so `up` in a worktree
+# finds its own stack without being told.
+#
 # Environment:
-#   ARCHESTRA_DEV_LITE_STATE_DIR
+#   ARCHESTRA_DEV_LITE_STATE_DIR [.env]
 #       data, logs, pid files (default $HOME/.archestra-dev-lite)
 #   ARCHESTRA_DEV_LITE_DB_PORT
 #       PostgreSQL port (5432)
+#   ARCHESTRA_DEV_EXTERNAL_DATABASE [.env]
+#       set: the database is ARCHESTRA_DATABASE_URL in platform/.env, on a
+#       server this stack does not own (the dev VM's, dev-vm/postgres.sh). The
+#       stack never starts, stops or initialises PostgreSQL and leaves the URL
+#       alone
+#   ARCHESTRA_DEV_LITE_BACKEND_PORT [.env], ARCHESTRA_METRICS_PORT [.env],
+#   ARCHESTRA_DEV_LITE_WIREMOCK_PORT [.env], ARCHESTRA_DEV_LITE_A2A_PORT [.env],
+#   ARCHESTRA_DEV_LITE_KEYCLOAK_PORT [.env],
+#   ARCHESTRA_DEV_LITE_KEYCLOAK_MANAGEMENT_PORT [.env]
+#       the API's former port (9000), the metrics port (9050) and the ports of
+#       the --e2e and --keycloak sidecars (9092, 9191, 30081, 30091)
 #   ARCHESTRA_DEV_LITE_WIREMOCK_JAR
 #       WireMock standalone jar for --e2e (default: the jar .agents/setup
 #       installs in an Amp orb, the version the lite image pins)
@@ -61,31 +85,38 @@
 #       an unpacked Keycloak distribution for --keycloak (default: the pinned
 #       release, downloaded into the state dir on first use; needs Java 21)
 #   ARCHESTRA_DEV_LITE_BACKEND_LOG_LEVEL
-#       backend log level (info; Tilt uses debug)
+#       backend log level (info; Tilt uses debug). Above info the backend does
+#       not say that its Kubernetes runtime runs: e2e skips what needs it.
+#   ARCHESTRA_DEV_LITE_KUBERNETES_WAIT
+#       seconds that e2e waits for the Kubernetes runtime to say whether it
+#       runs (default 60)
 #   ARCHESTRA_DEV_BACKEND_WATCH
 #       true: tsdown --watch rebuilds and restarts the backend on every save and
 #       keeps the build resident (about 1.2 GB); false: build once (3 s) and run
 #       the server alone, `reload backend` rebuilds. Default false inside an
-#       Agent Runtime, true elsewhere, as for the Tilt stack.
+#       Agent Runtime and in the dev VM, true elsewhere.
 #   ARCHESTRA_DEV_LITE_SOURCE_MAPS
 #       true: the backend server (without the watcher) runs with
 #       --enable-source-maps, about 300 MB more at idle, and the frontend's
 #       production build writes source maps. Default false inside an Agent
-#       Runtime, true elsewhere.
+#       Runtime and in the dev VM, true elsewhere.
 #   ARCHESTRA_DEV_LITE_FRONTEND
-#       dev: the Vite dev server behind the backend, with hot reload; build: a
-#       production build the backend serves (`reload frontend` rebuilds it
-#       after changes). Default build inside an Agent Runtime, dev elsewhere.
-#       --e2e always builds.
+#       dev: the Vite dev server behind the backend, with hot reload; lazy:
+#       the same, but the dev server (about 1 GB) starts when a page is first
+#       requested and the dev VM's idle watcher stops it when no browser is
+#       connected; build: a production build the backend serves (`reload
+#       frontend` rebuilds it after changes). Default build inside an Agent
+#       Runtime, lazy in the dev VM, dev elsewhere. --e2e always builds.
 #   ARCHESTRA_DEV_LITE_KUBECONFIG
-#       kubeconfig for the MCP orchestrator (default: none, orchestrator disabled)
+#       kubeconfig for the MCP orchestrator (default: none, orchestrator
+#       disabled); kept for later reloads of this stack, never written to .env
 #   ARCHESTRA_DEV_LITE_PUBLIC_FRONTEND_URL, ARCHESTRA_DEV_LITE_PUBLIC_API_URL
 #       browser-facing origins when the stack is reached through a tunnel
 #   ARCHESTRA_DEV_LITE_BANNER
 #       one line shown in the UI banner
 #   ARCHESTRA_DEV_AUTO_LOGIN_EMAIL
 #       dev auto-login (default admin@example.com; empty disables)
-#   ARCHESTRA_FRONTEND_PORT
+#   ARCHESTRA_FRONTEND_PORT [.env]
 #       the port of the app and the API (3000). The API also answers on its
 #       former port, 9000, which is deprecated
 
@@ -93,9 +124,80 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLATFORM_DIR="$(dirname "$SCRIPT_DIR")"
-STATE_DIR="${ARCHESTRA_DEV_LITE_STATE_DIR:-$HOME/.archestra-dev-lite}"
-LOG_DIR="$STATE_DIR/logs"
 ENV_FILE="$PLATFORM_DIR/.env"
+
+env_value() {
+  local line
+  line="$(grep "^$1=" "$ENV_FILE" 2>/dev/null | tail -n 1 || true)"
+  line="${line#*=}"
+  line="${line%\"}"
+  line="${line#\"}"
+  printf '%s' "$line"
+}
+
+# The value of $1 in .env as the backend's dotenv reads it: `export ` before
+# the name may be there, `=` or `:` with spaces around it, a value in
+# double, single or back quotes up to its closing quote, else the text
+# before a comment without the spaces around it. Only for the settings the
+# backend reads: what this script and heavy-lane.ts share stays env_value.
+dotenv_value() {
+  [ -f "$ENV_FILE" ] || return 0
+  # The pattern of a line of dotenv 17, which the backend reads .env with:
+  # a value may start on the next line, a value in quotes may go on over
+  # lines (an assignment inside it is no setting), the last one wins.
+  perl -e '
+    use Encode qw(decode encode);
+    my ($key, $path) = @ARGV;
+    open(my $file, "<:raw", $path) or exit 3;
+    local $/;
+    # Read as the text it is, with the white space of JavaScript, as
+    # dotenv reads it: a no-break space around a value is no part of it.
+    my $src = decode("UTF-8", scalar <$file>);
+    my $ws = "[\\t\\n\\x{0B}\\f\\r \\x{A0}\\x{1680}\\x{2000}-\\x{200A}\\x{2028}\\x{2029}\\x{202F}\\x{205F}\\x{3000}\\x{FEFF}]";
+    $src =~ s/\r\n?/\n/g;
+    my $out;
+    # A line begins and ends at a line or paragraph separator too, as in
+    # JavaScript.
+    my $bol = "(?:\\A|(?<=[\\n\\x{2028}\\x{2029}]))";
+    my $eol = "(?=[\\n\\x{2028}\\x{2029}]|\\z)";
+    while ($src =~ /$bol$ws*(?:export$ws+)?([A-Za-z0-9_.-]+)(?:$ws*=$ws*?|:$ws+?)($ws*\x27(?:\\\x27|[^\x27])*\x27|$ws*"(?:\\"|[^"])*"|$ws*`(?:\\`|[^`])*`|[^#\r\n]+)?$ws*(?:#[^\n\r\x{2028}\x{2029}]*)?$eol/g) {
+      my ($name, $value) = ($1, defined $2 ? $2 : "");
+      next unless $name eq $key;
+      $value =~ s/^$ws+|$ws+$//g;
+      my $quote = substr($value, 0, 1);
+      $value =~ s/^([\x27"`])([\s\S]*)\1$/$2/mg;
+      if ($quote eq "\"") { $value =~ s/\\n/\n/g; $value =~ s/\\r/\r/g; }
+      $out = $value;
+    }
+    print encode("UTF-8", $out) if defined $out;
+  ' "$1" "$ENV_FILE"
+}
+
+# The value the backend reads for $1: the environment wins over .env, as
+# dotenv does not replace a variable that is set.
+effective_value() {
+  if [ -n "${!1+set}" ]; then
+    printf '%s' "${!1}"
+  else
+    dotenv_value "$1"
+  fi
+}
+
+# What tells this stack from another on the same machine comes from the
+# checkout's own .env when the environment does not say: a value set in the
+# environment, even an empty one, wins.
+for setting in ARCHESTRA_DEV_LITE_STATE_DIR ARCHESTRA_DEV_EXTERNAL_DATABASE ARCHESTRA_FRONTEND_PORT \
+  ARCHESTRA_METRICS_PORT ARCHESTRA_DEV_LITE_BACKEND_PORT ARCHESTRA_DEV_LITE_WIREMOCK_PORT \
+  ARCHESTRA_DEV_LITE_A2A_PORT ARCHESTRA_DEV_LITE_KEYCLOAK_PORT ARCHESTRA_DEV_LITE_KEYCLOAK_MANAGEMENT_PORT; do
+  if [ -z "${!setting+set}" ] && [ -n "$(env_value "$setting")" ]; then
+    export "$setting=$(env_value "$setting")"
+  fi
+done
+unset setting
+
+DEFAULT_STATE_DIR="$HOME/.archestra-dev-lite"
+STATE_DIR="${ARCHESTRA_DEV_LITE_STATE_DIR:-$DEFAULT_STATE_DIR}"
+LOG_DIR="$STATE_DIR/logs"
 # The frontend's production build, which the backend serves.
 FRONTEND_DIST_DIR="$PLATFORM_DIR/frontend/dist"
 # Which frontend is running (dev, build or e2e): recorded when it starts, so
@@ -105,6 +207,9 @@ FRONTEND_MODE_FILE="$STATE_DIR/frontend-mode"
 # (it forwards to the Vite dev server) or `built` (it serves the build). A
 # backend serves one of them from start to exit.
 BACKEND_SERVES_FILE="$STATE_DIR/backend-serves"
+# "on" or "off": whether the running backend started with Kubernetes, for
+# `e2e`, which skips the specs that need it when it is off.
+BACKEND_KUBERNETES_FILE="$STATE_DIR/backend-kubernetes"
 # Whether Keycloak is part of this stack: written by `up --keycloak` once it
 # starts, removed by `down`. Readiness and `e2e` fail when a requested Keycloak
 # is not running, instead of treating it as never asked for.
@@ -113,6 +218,10 @@ KEYCLOAK_REQUESTED_FILE="$STATE_DIR/keycloak-requested"
 # `resume`/`up`/`down`: the servers were stopped on purpose, to give one
 # memory-heavy command their memory, and come back from the same builds.
 PAUSED_FILE="$STATE_DIR/paused"
+# Written by `idle-stop` with what it stopped, in the format of the pause
+# marker, and removed by `up` and `down`: the servers were stopped because
+# nobody used the stack, and `up` starts them from the same builds.
+IDLE_FILE="$STATE_DIR/idle-stopped"
 # Written whenever a backend or frontend session starts, with the platform/
 # directory it serves, and removed by `down`: after `prepare` alone there is
 # nothing to wait for yet, and `pause`/`resume` from another checkout (a
@@ -124,20 +233,27 @@ DB_USER=archestra
 DB_NAME=archestra_dev
 DB_PASSWORD=archestra_dev_password
 # The API's former port, which the backend still answers on (deprecated).
-BACKEND_PORT=9000
+BACKEND_PORT="${ARCHESTRA_DEV_LITE_BACKEND_PORT:-9000}"
+METRICS_PORT="${ARCHESTRA_METRICS_PORT:-9050}"
 # The port of the app and the API.
 FRONTEND_PORT="${ARCHESTRA_FRONTEND_PORT:-3000}"
 # The Vite dev server's own port, in dev mode. Browsers use FRONTEND_PORT.
 VITE_PORT=$((FRONTEND_PORT + 2173))
-WIREMOCK_PORT=9092
-A2A_PORT=9191
-KEYCLOAK_PORT=30081
+WIREMOCK_PORT="${ARCHESTRA_DEV_LITE_WIREMOCK_PORT:-9092}"
+A2A_PORT="${ARCHESTRA_DEV_LITE_A2A_PORT:-9191}"
+KEYCLOAK_PORT="${ARCHESTRA_DEV_LITE_KEYCLOAK_PORT:-30081}"
 # Keycloak's management interface would otherwise take the backend's :9000.
-KEYCLOAK_MANAGEMENT_PORT=30091
+KEYCLOAK_MANAGEMENT_PORT="${ARCHESTRA_DEV_LITE_KEYCLOAK_MANAGEMENT_PORT:-30091}"
 KEYCLOAK_VERSION=26.8.1
 KEYCLOAK_SHA256=4e2740b181faa2ea623a1c2ecf00855935311e546046e2f857615a47ed24cbe8
 KEYCLOAK_REALM_FILE="$PLATFORM_DIR/helm/e2e-tests/files/archestra-realm.json"
-TMUX_SOCKET=archestra-dev-lite
+# One tmux server per state dir, so a stack's `down` ends its own sessions and
+# no other stack's.
+if [ "$STATE_DIR" = "$DEFAULT_STATE_DIR" ]; then
+  TMUX_SOCKET=archestra-dev-lite
+else
+  TMUX_SOCKET="archestra-dev-lite-$(printf '%s' "$STATE_DIR" | cksum | cut -d' ' -f1)"
+fi
 CRATES=(app-runtime-rs dreamer-rs image-rs openappa-rs router-rs)
 
 usage() {
@@ -154,8 +270,40 @@ log() {
   echo "→ $*" >&2
 }
 
+# Without the stack lock's descriptor (stack_lock): the tmux server this
+# starts would otherwise hold the lock for as long as it lives.
 tmx() {
-  tmux -L "$TMUX_SOCKET" "$@"
+  env -u ARCHESTRA_DEV_LITE_LOCK_HELD tmux -L "$TMUX_SOCKET" "$@" 7>&-
+}
+
+# One at a time per stack for what stops and starts its servers: `up`,
+# `down`, `restart` and `reload` (the developer), `pause` and `resume` (a
+# memory-heavy command), `idle-stop` and `frontend stop` (the dev VM's idle
+# watcher), `frontend start` (the backend, at a page request). Held until the
+# script exits. Without flock (macOS) there is one stack and no watcher.
+#
+# A command this script runs can run the script again: `up` installs through
+# the heavy lane, which pauses the stack when memory is short. That child is
+# part of the command that holds the lock and does not wait for it; the
+# servers, which tmux starts, are not (tmx).
+stack_lock() {
+  [ "${ARCHESTRA_DEV_LITE_LOCK_HELD:-}" != "$STATE_DIR" ] || return 0
+  command -v flock >/dev/null 2>&1 || return 0
+  mkdir -p "$STATE_DIR"
+  exec 7>> "$STATE_DIR/stack.lock"
+  flock 7
+  export ARCHESTRA_DEV_LITE_LOCK_HELD="$STATE_DIR"
+}
+
+# The dev VM (dev-vm/start.sh marks it): one machine for every worktree's
+# stack, so a stack runs as lean as inside an Agent Runtime.
+on_shared_machine() {
+  [ -f "$HOME/.archestra-dev-vm/stacks" ]
+}
+
+# The database is on a server this stack does not own.
+external_database() {
+  [ -n "${ARCHESTRA_DEV_EXTERNAL_DATABASE:-}" ]
 }
 
 require_platform_dir() {
@@ -164,18 +312,72 @@ require_platform_dir() {
 }
 
 database_url() {
+  if external_database; then
+    env_value ARCHESTRA_DATABASE_URL
+    return
+  fi
   printf 'postgresql://%s:%s@127.0.0.1:%s/%s?schema=public' "$DB_USER" "$DB_PASSWORD" "$DB_PORT" "$DB_NAME"
 }
 
 # --- .env ------------------------------------------------------------------
 
-env_value() {
-  local line
-  line="$(grep "^$1=" "$ENV_FILE" 2>/dev/null | tail -n 1 || true)"
-  line="${line#*=}"
-  line="${line%\"}"
-  line="${line#\"}"
-  printf '%s' "$line"
+# ARCHESTRA_INTERNAL_API_BASE_URL with this stack's former API port: the
+# one of .env with its port replaced (its scheme, host and path stay), else
+# the loopback address.
+internal_api_url() {
+  local url
+  url="$(effective_value ARCHESTRA_INTERNAL_API_BASE_URL)" || url=""
+  with_backend_port "$url"
+}
+
+# The URL $1 with the port of this stack's backend, or the loopback with it.
+with_backend_port() {
+  local url="$1" scheme rest authority tail host
+  if [[ "$url" =~ ^([A-Za-z][A-Za-z0-9+.-]*://)(.*)$ ]]; then
+    scheme="${BASH_REMATCH[1]}"
+    rest="${BASH_REMATCH[2]}"
+    # The authority ends at the first /, ? or #: the path, the query and
+    # the fragment stay as they are.
+    authority="${rest%%[/?#]*}"
+    tail="${rest#"$authority"}"
+    host="${authority##*@}"
+    if [[ "$host" =~ ^(\[[^]]+\])(:[0-9]*)?$ ]] || [[ "$host" =~ ^([^:]+)(:[0-9]*)?$ ]]; then
+      printf '%s%s:%s%s' "$scheme" "${BASH_REMATCH[1]}" "$BACKEND_PORT" "$tail"
+      return
+    fi
+  fi
+  printf 'http://127.0.0.1:%s' "$BACKEND_PORT"
+}
+
+# The kubeconfig of this lite stack, as an absolute path: the backend runs
+# in backend/, not in platform/. One given now (ARCHESTRA_DEV_LITE_KUBECONFIG,
+# or an exported ARCHESTRA_ORCHESTRATOR_KUBECONFIG) is kept with the stack's
+# state once Kubernetes runs with it (start_backend), so a reload and a
+# resume use it too; `down`, an empty ARCHESTRA_DEV_LITE_KUBECONFIG and a
+# start that turns Kubernetes off forget it. Empty: none.
+lite_kubeconfig() {
+  # A resume starts the stack as it was: the kubeconfig kept, never one
+  # given in the environment of whoever resumes it (a relative path there
+  # names a file of another folder).
+  if [ "${STACK_AS_KEPT:-0}" = 1 ]; then
+    if [ -f "$STATE_DIR/kubeconfig-path" ]; then cat "$STATE_DIR/kubeconfig-path"; fi
+    return
+  fi
+  # Set and empty: none, and the one kept is forgotten.
+  if [ -n "${ARCHESTRA_DEV_LITE_KUBECONFIG+set}" ] && [ -z "$ARCHESTRA_DEV_LITE_KUBECONFIG" ]; then
+    rm -f "$STATE_DIR/kubeconfig-path"
+    return
+  fi
+  local given="${ARCHESTRA_DEV_LITE_KUBECONFIG:-${ARCHESTRA_ORCHESTRATOR_KUBECONFIG:-}}"
+  if [ -n "$given" ]; then
+    case "$given" in
+      /*) ;;
+      *) given="$PWD/$given" ;;
+    esac
+    printf '%s' "$given"
+  elif [ -f "$STATE_DIR/kubeconfig-path" ]; then
+    cat "$STATE_DIR/kubeconfig-path"
+  fi
 }
 
 set_env_kv() {
@@ -204,12 +406,13 @@ ensure_env() {
     cp "$PLATFORM_DIR/.env.example" "$ENV_FILE"
     log "created .env from .env.example"
   fi
-  set_env_kv ARCHESTRA_DATABASE_URL "$(database_url)"
-  # Without a cluster the MCP server runtime would probe the default
-  # kubeconfig every 30 s and log a warning each time. A kubeconfig path that
-  # does not exist makes it disable itself once at startup.
-  set_env_kv ARCHESTRA_ORCHESTRATOR_KUBECONFIG "${ARCHESTRA_DEV_LITE_KUBECONFIG:-$STATE_DIR/no-kubernetes.kubeconfig}"
-  set_env_kv ARCHESTRA_ORCHESTRATOR_LOAD_KUBECONFIG_FROM_CURRENT_CLUSTER false
+  if external_database; then
+    [ -n "$(database_url)" ] || die "ARCHESTRA_DEV_EXTERNAL_DATABASE is set, and $ENV_FILE has no ARCHESTRA_DATABASE_URL"
+  else
+    set_env_kv ARCHESTRA_DATABASE_URL "$(database_url)"
+  fi
+  # The settings of the orchestrator stay out of .env, which the checkout's
+  # Tilt stack reads too: start_backend gives them to the lite backend.
   email="${ARCHESTRA_DEV_AUTO_LOGIN_EMAIL-admin@example.com}"
   if [ -n "$email" ]; then
     set_env_kv ARCHESTRA_AUTH_DEV_AUTO_AUTHENTICATE_EMAIL "$email"
@@ -334,6 +537,14 @@ tree_rss_mb() {
 # --- database --------------------------------------------------------------
 
 db_ready() {
+  if external_database; then
+    # The stack's own database on that server, not only the server. psql does
+    # not know the URL's `schema` parameter.
+    local url
+    url="$(database_url)"
+    psql "${url%%\?*}" -tAc 'select 1' >/dev/null 2>&1
+    return
+  fi
   pg_isready -q -h 127.0.0.1 -p "$DB_PORT" 2>/dev/null
 }
 
@@ -342,6 +553,11 @@ postgres_pid() {
 }
 
 start_postgres() {
+  if external_database; then
+    command -v psql >/dev/null 2>&1 || die "psql is not on PATH (postgresql-18)"
+    db_ready || die "the database in ARCHESTRA_DATABASE_URL does not answer; in the dev VM, dev-vm/start.sh starts the server and makes it"
+    return 0
+  fi
   command -v initdb >/dev/null 2>&1 \
     || die "PostgreSQL binaries are not on PATH (postgresql-18)"
   mkdir -p "$LOG_DIR"
@@ -353,10 +569,15 @@ start_postgres() {
     log "postgres already running"
   else
     # A single developer's database: small buffers, no durability guarantees.
+    # The time zone is UTC, as in a deployment: initdb takes the machine's,
+    # and the columns without a zone hold UTC, so on a machine in another
+    # zone every `now()` the server compares them with is hours off (a setup
+    # made a moment ago reads as expired, and its approval is refused).
     pg_ctl -D "$PGDATA" -w -t 90 -l "$LOG_DIR/db.log" -o "-p $DB_PORT -k $STATE_DIR \
       -c listen_addresses=127.0.0.1 -c shared_buffers=${ARCHESTRA_DEV_LITE_PG_SHARED_BUFFERS:-64MB} \
       -c max_connections=${ARCHESTRA_DEV_LITE_PG_MAX_CONNECTIONS:-60} -c fsync=off -c synchronous_commit=off \
-      -c full_page_writes=off -c log_min_messages=warning -c log_checkpoints=off" start >> "$LOG_DIR/db-ctl.log" 2>&1
+      -c full_page_writes=off -c log_min_messages=warning -c log_checkpoints=off \
+      -c timezone=UTC -c log_timezone=UTC" start >> "$LOG_DIR/db-ctl.log" 2>&1 7>&-
   fi
   psql -h 127.0.0.1 -p "$DB_PORT" -U "$DB_USER" -d postgres -tAc \
     "select 1 from pg_database where datname='$DB_NAME'" | grep -qx 1 \
@@ -368,6 +589,7 @@ wait_for_db() {
     db_ready && return 0
     sleep 1
   done
+  external_database && die "the database in ARCHESTRA_DATABASE_URL did not answer"
   tail -n 30 "$LOG_DIR/db.log" >&2 2>/dev/null || true
   die "database did not answer on 127.0.0.1:$DB_PORT"
 }
@@ -436,18 +658,41 @@ build_native_addons() {
 
 # A survivor from an earlier run keeps a port bound and the next server dies
 # with EADDRINUSE, so sweep the dev ports before starting (as
-# dev/run-backend-dev.sh does under Tilt).
+# dev/run-backend-dev.sh does under Tilt). Only this stack's survivors: on a
+# machine with several stacks a listener that runs from another checkout is
+# another stack's server, and the port is the mistake.
 free_ports() {
-  local port pids
+  local port pid pids
   command -v lsof > /dev/null 2>&1 || return 0
   for port in "$@"; do
     pids="$(lsof -t -i "tcp:$port" -s tcp:LISTEN 2>/dev/null || true)"
     [ -n "$pids" ] || continue
+    for pid in $pids; do
+      own_process "$pid" \
+        || die "port $port is held by process $pid ($(ps -o args= -p "$pid" 2>/dev/null | cut -c1-80)), which is not this stack's: stop it, or give this stack another port"
+    done
     log "killing stale listener(s) on :$port: $pids"
     # shellcheck disable=SC2086
     kill -TERM $pids 2>/dev/null || true
     sleep 1
   done
+}
+
+# Whether a process runs from this checkout or this stack's state dir. A
+# process's folder is reported with its links resolved, so both are compared
+# that way too.
+own_process() {
+  local cwd platform state
+  platform="$(cd "$PLATFORM_DIR" && pwd -P)"
+  state="$(cd "$STATE_DIR" 2>/dev/null && pwd -P || echo "$STATE_DIR")"
+  cwd="$(readlink "/proc/$1/cwd" 2>/dev/null || lsof -a -p "$1" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p')"
+  case "$cwd/" in
+    "$platform"/* | "$state"/* | "$PLATFORM_DIR"/* | "$STATE_DIR"/*) return 0 ;;
+  esac
+  case "$(ps -o args= -p "$1" 2>/dev/null)" in
+    *"$platform"/* | *"$state"/* | *"$PLATFORM_DIR"/* | *"$STATE_DIR"/*) return 0 ;;
+  esac
+  return 1
 }
 
 # The backend and the Vite dev server run their commands directly. Tilt goes
@@ -457,9 +702,9 @@ free_ports() {
 backend_watch() {
   local watch="${ARCHESTRA_DEV_BACKEND_WATCH:-}"
   if [ -z "$watch" ]; then
-    # Inside an Agent Runtime the agent reloads on demand; elsewhere keep the
-    # watcher.
-    if in_agent_runtime; then watch=false; else watch=true; fi
+    # Inside an Agent Runtime and in the dev VM the agent reloads on demand;
+    # elsewhere keep the watcher.
+    if in_agent_runtime || on_shared_machine; then watch=false; else watch=true; fi
   fi
   [ "$watch" != false ]
 }
@@ -492,13 +737,58 @@ start_backend() {
     log "backend already running"
     return 0
   fi
-  free_ports "$FRONTEND_PORT" "$BACKEND_PORT" 9050
+  # However it is started, the stack is no longer stopped as unused.
+  rm -f "$IDLE_FILE"
+  free_ports "$FRONTEND_PORT" "$BACKEND_PORT" "$METRICS_PORT"
   # It serves the frontend too: the build in build and e2e mode, the Vite dev
-  # server's pages in dev mode.
-  local serves=built frontend_env="ARCHESTRA_PORT=$FRONTEND_PORT ARCHESTRA_DEPRECATED_API_PORT=$BACKEND_PORT"
-  if [ "$(frontend_mode)" = dev ]; then
+  # server's pages in dev and lazy mode. In lazy mode it also starts that
+  # server, at the first page request.
+  # The backend also listens on the port of ARCHESTRA_INTERNAL_API_BASE_URL
+  # (the API's former port): a .env copied from another checkout names 9000,
+  # which another stack may hold. Each stack gets its own port; a host named
+  # there (host.docker.internal, for containers) stays.
+  # The address the backend gives containers for its API: a resume keeps
+  # the stack's, whatever the environment of whoever resumes it says.
+  local internal
+  if [ "${STACK_AS_KEPT:-0}" = 1 ] && [ -s "$STATE_DIR/internal-api-url" ]; then
+    # Its host and path; the port is the backend's, which the stack has.
+    internal="$(with_backend_port "$(cat "$STATE_DIR/internal-api-url")")"
+  else
+    internal="$(internal_api_url)"
+  fi
+  local serves=built frontend_env="ARCHESTRA_PORT=$FRONTEND_PORT ARCHESTRA_DEPRECATED_API_PORT=$BACKEND_PORT ARCHESTRA_INTERNAL_API_BASE_URL=$(printf '%q' "$internal")"
+  if dev_server_mode "$(frontend_mode)"; then
     serves=dev
     frontend_env="$frontend_env ARCHESTRA_FRONTEND_DEV_SERVER_URL=http://127.0.0.1:$VITE_PORT"
+  fi
+  # Kubernetes runs only with a kubeconfig of this stack that is a file. The
+  # backend gets every setting of the orchestrator in its start command, so
+  # neither .env nor the environment of the tmux server can say another
+  # thing; e2e reads the same decision.
+  local kubeconfig switch kubernetes=off
+  kubeconfig="$(lite_kubeconfig)"
+  # The off switch of the checkout always holds. A start again of the stack
+  # as it ran (a resume, a restore) reads it from .env alone: the
+  # environment of whoever resumes it is not the stack's. A switch that
+  # cannot be read (no perl to read .env with) is off: the stack never
+  # turns on what may have been turned off.
+  if [ "${STACK_AS_KEPT:-0}" = 1 ]; then
+    switch="$(dotenv_value ARCHESTRA_ORCHESTRATOR_ENABLED)" || switch=unreadable
+  else
+    switch="$(effective_value ARCHESTRA_ORCHESTRATOR_ENABLED)" || switch=unreadable
+  fi
+  if [ "$switch" = unreadable ]; then
+    log "ARCHESTRA_ORCHESTRATOR_ENABLED in $ENV_FILE cannot be read: Kubernetes stays off"
+    switch=false
+  fi
+  if ! on_shared_machine && [ -n "$kubeconfig" ] && [ -f "$kubeconfig" ] && [ "$switch" != false ]; then
+    kubernetes=on
+    frontend_env="$frontend_env ARCHESTRA_ORCHESTRATOR_ENABLED=true ARCHESTRA_ORCHESTRATOR_KUBECONFIG=$(printf '%q' "$kubeconfig") ARCHESTRA_ORCHESTRATOR_LOAD_KUBECONFIG_FROM_CURRENT_CLUSTER=false"
+  else
+    frontend_env="$frontend_env ARCHESTRA_ORCHESTRATOR_ENABLED=false"
+  fi
+  if [ "$(frontend_mode)" = lazy ]; then
+    frontend_env="$frontend_env ARCHESTRA_FRONTEND_DEV_SERVER_START_COMMAND=$(printf '%q' "bash $(printf '%q' "$SCRIPT_DIR/dev-lite.sh") frontend start")"
   fi
   echo "$serves" > "$BACKEND_SERVES_FILE"
   # The backend loads platform/.env itself. With the watcher on, tsdown rebuilds
@@ -517,22 +807,45 @@ start_backend() {
     run='quick_exits=0; while :; do started=$(date +%s); node'"$flags"' dist/server.mjs; status=$?; if [ $(( $(date +%s) - started )) -ge 60 ]; then quick_exits=0; else quick_exits=$((quick_exits + 1)); fi; if [ "$quick_exits" -ge 5 ]; then echo "backend exited ($status) five times right after starting; giving up" >&2; exit "$status"; fi; echo "backend exited ($status); restarting in 1 s" >&2; sleep 1; done'
   fi
   start_session backend "$PLATFORM_DIR/backend" \
-    "export ARCHESTRA_LOGGING_LEVEL=${ARCHESTRA_DEV_LITE_BACKEND_LOG_LEVEL:-info} ARCHESTRA_ANALYTICS=disabled ARCHESTRA_AGENT_RUNTIME_WARM_POOL_SIZE=0 $frontend_env; $run"
+    "export ARCHESTRA_LOGGING_LEVEL=${ARCHESTRA_DEV_LITE_BACKEND_LOG_LEVEL:-info} ARCHESTRA_ANALYTICS=disabled ARCHESTRA_AGENT_RUNTIME_WARM_POOL_SIZE=0 $frontend_env; $run" \
+    || return
+  # Kept once the backend started with them: a start that failed leaves
+  # the settings of the backend before, for a restore.
+  printf '%s\n' "$internal" > "$STATE_DIR/internal-api-url"
+  if [ "$kubernetes" = on ]; then
+    # The path only, in a file of its own name: a kubeconfig the developer
+    # keeps in the state folder is never written over.
+    printf '%s\n' "$kubeconfig" > "$STATE_DIR/kubeconfig-path"
+    # e2e counts on Kubernetes once the log of this start (start_session
+    # begins a new one) says that its runtime runs: a kubeconfig it cannot
+    # use turns the runtime off. The log level says which words it shows.
+    echo "on ${ARCHESTRA_DEV_LITE_BACKEND_LOG_LEVEL:-info}" > "$BACKEND_KUBERNETES_FILE"
+  else
+    # Off, also by hand: a later resume stays off.
+    rm -f "$STATE_DIR/kubeconfig-path"
+    echo off > "$BACKEND_KUBERNETES_FILE"
+  fi
 }
 
-# The frontend runs in one of three modes, and the backend serves it in all of
+# The frontend runs in one of four modes, and the backend serves it in all of
 # them. `dev` is the Vite dev server behind the backend: pages reload as their
-# source changes. `build` is a production build, as CI and the released image
-# serve it: no second server, at the cost of a build before the backend starts
-# and again after every frontend change (`reload frontend`). `e2e` is `build`
-# with the e2e environment, for the Playwright suite. Inside an Agent Runtime
-# the default is `build`, elsewhere `dev`; ARCHESTRA_DEV_LITE_FRONTEND chooses.
+# source changes. `lazy` is `dev` whose server is not started with the stack:
+# the backend starts it at the first page request (`frontend start`) and the
+# dev VM's idle watcher stops it when no browser is connected, so a stack
+# nobody looks at does not hold its memory. `build` is a production build, as
+# CI and the released image serve it: no second server, at the cost of a build
+# before the backend starts and again after every frontend change (`reload
+# frontend`). `e2e` is `build` with the e2e environment, for the Playwright
+# suite. Inside an Agent Runtime the default is `build`, in the dev VM `lazy`,
+# elsewhere `dev`; ARCHESTRA_DEV_LITE_FRONTEND chooses.
 #
 # The backend reads the mode when it starts (start_backend), so the mode is
 # recorded before it does and a change of mode restarts it.
 start_frontend() {
   local mode="${1:-dev}" build="${2:-rebuild}"
   echo "$mode" > "$FRONTEND_MODE_FILE"
+  # The backend starts the dev server when a page is requested.
+  [ "$mode" = lazy ] && return 0
   if [ "$mode" != dev ]; then
     # `keep` serves the build already on disk (just built, or paused); without
     # one it builds anyway. The backend serves the build it started with.
@@ -545,19 +858,33 @@ start_frontend() {
     log "frontend already running"
     return 0
   fi
+  start_dev_server
+}
+
+start_dev_server() {
+  # A running dev server owns its port: freeing it first would kill it.
+  if session_alive frontend; then
+    return 0
+  fi
   free_ports "$VITE_PORT"
   start_session frontend "$PLATFORM_DIR/frontend" \
     "exec env ARCHESTRA_FRONTEND_DEV_SERVER_PORT=$VITE_PORT ./node_modules/.bin/vite"
 }
 
-# Whether the frontend is being served: the Vite dev server in dev mode, else
-# a backend that started with the build.
+# The modes in which pages come from the Vite dev server.
+dev_server_mode() {
+  [ "$1" = dev ] || [ "$1" = lazy ]
+}
+
+# Whether the frontend is being served: the Vite dev server in dev mode, a
+# backend that starts it on demand in lazy mode, else a backend that started
+# with the build.
 frontend_alive() {
-  if [ "$(frontend_mode)" = dev ]; then
-    session_alive frontend
-  else
-    session_alive backend && [ "$(backend_serves)" = built ] && [ -f "$FRONTEND_DIST_DIR/index.html" ]
-  fi
+  case "$(frontend_mode)" in
+    dev) session_alive frontend ;;
+    lazy) session_alive backend && [ "$(backend_serves)" = dev ] ;;
+    *) session_alive backend && [ "$(backend_serves)" = built ] && [ -f "$FRONTEND_DIST_DIR/index.html" ] ;;
+  esac
 }
 
 # `session_alive` for the two servers readiness and pause speak of.
@@ -571,23 +898,33 @@ backend_serves() {
 }
 
 # The frontend mode `up` starts without --e2e: ARCHESTRA_DEV_LITE_FRONTEND
-# (build or dev), else build inside an Agent Runtime and dev elsewhere.
+# (build, dev or lazy), else build inside an Agent Runtime, lazy in the dev VM
+# and dev elsewhere.
 default_frontend_mode() {
   case "${ARCHESTRA_DEV_LITE_FRONTEND:-}" in
-    build | dev) echo "$ARCHESTRA_DEV_LITE_FRONTEND" ;;
-    "") if in_agent_runtime; then echo build; else echo dev; fi ;;
-    *) die "ARCHESTRA_DEV_LITE_FRONTEND must be build or dev, not $ARCHESTRA_DEV_LITE_FRONTEND" ;;
+    build | dev | lazy) echo "$ARCHESTRA_DEV_LITE_FRONTEND" ;;
+    "")
+      if in_agent_runtime; then
+        echo build
+      elif on_shared_machine; then
+        echo lazy
+      else
+        echo dev
+      fi
+      ;;
+    *) die "ARCHESTRA_DEV_LITE_FRONTEND must be build, dev or lazy, not $ARCHESTRA_DEV_LITE_FRONTEND" ;;
   esac
 }
 
-# Whether the stack carries source maps: off inside an Agent Runtime, on
-# elsewhere; ARCHESTRA_DEV_LITE_SOURCE_MAPS (true or false) chooses. They give
+# Whether the stack carries source maps: off inside an Agent Runtime and in
+# the dev VM, on elsewhere; ARCHESTRA_DEV_LITE_SOURCE_MAPS (true or false)
+# chooses. They give
 # stack traces in TypeScript. The backend server holds about 300 MB more with
 # them (1.2 GB at idle).
 source_maps_on() {
   local maps="${ARCHESTRA_DEV_LITE_SOURCE_MAPS:-}"
   if [ -z "$maps" ]; then
-    if in_agent_runtime; then maps=false; else maps=true; fi
+    if in_agent_runtime || on_shared_machine; then maps=false; else maps=true; fi
   fi
   case "$maps" in
     true) return 0 ;;
@@ -741,6 +1078,9 @@ RESUMING=0
 
 require_sessions_alive() {
   local name servers="$WAIT_SERVERS"
+  if [ -f "$IDLE_FILE" ] && ! session_alive backend; then
+    die "the backend and frontend were stopped because nobody used the stack: run 'scripts/dev-lite.sh up'"
+  fi
   # Paused on purpose: the command that paused them resumes them.
   [ -f "$PAUSED_FILE" ] && [ "$RESUMING" = 0 ] && servers=""
   if [ -n "$servers" ] && [ ! -f "$SERVERS_FILE" ] && ! session_alive backend && ! frontend_alive; then
@@ -755,6 +1095,9 @@ wait_ready() {
   local deadline=$((SECONDS + ${ARCHESTRA_DEV_LITE_TIMEOUT_SECONDS:-900})) backend_ok=0 frontend_ok=0 e2e_ok=0 keycloak_ok=0
   case " $WAIT_SERVERS " in *" backend "*) ;; *) backend_ok=1 ;; esac
   case " $WAIT_SERVERS " in *" frontend "*) ;; *) frontend_ok=1 ;; esac
+  # In lazy mode a page request is what starts the dev server: readiness is the
+  # backend's, and nobody has asked for a page yet.
+  [ "$(frontend_mode)" = lazy ] && frontend_ok=1
   [ -f "$PAUSED_FILE" ] && [ "$RESUMING" = 0 ] && log "the backend and frontend are paused for a memory-heavy command; waiting until they resume ('archestra-dev-lite resume' resumes them now)"
   while (( SECONDS < deadline )); do
     require_sessions_alive
@@ -811,10 +1154,11 @@ restore_servers() {
       && { backend_watch || [ -f "$PLATFORM_DIR/backend/dist/server.mjs" ]; }; then
       log "up failed: starting the backend again"
       [ -z "$UP_RESTORE_FRONTEND" ] || echo "$UP_RESTORE_FRONTEND" > "$FRONTEND_MODE_FILE"
-      start_backend || true
+      # As it ran: the settings of the stack, not of this caller.
+      STACK_AS_KEPT=1 start_backend || true
     fi
     if [ -n "$UP_RESTORE_FRONTEND" ] && ! frontend_alive \
-      && { [ "$UP_RESTORE_FRONTEND" = dev ] || [ -f "$FRONTEND_DIST_DIR/index.html" ]; }; then
+      && { dev_server_mode "$UP_RESTORE_FRONTEND" || [ -f "$FRONTEND_DIST_DIR/index.html" ]; }; then
       log "up failed: starting the frontend again"
       start_frontend "$UP_RESTORE_FRONTEND" keep || true
     fi
@@ -891,9 +1235,12 @@ cmd_start() {
   if [ -f "$PAUSED_FILE" ]; then
     paused=1
     [ "$(paused_value frontend)" = "$frontend" ] && keep_frontend=1
+  elif [ -f "$IDLE_FILE" ]; then
+    paused=1
+    [ "$(sed -n 's/^frontend=//p' "$IDLE_FILE" | head -n 1)" = "$frontend" ] && keep_frontend=1
   fi
   if [ -n "$(missing_native_addons)" ]; then builds+=(native_addons); fi
-  if [ "$frontend" != dev ] && ! frontend_alive \
+  if ! dev_server_mode "$frontend" && ! frontend_alive \
     && { [ "$keep_frontend" = 0 ] || [ ! -f "$FRONTEND_DIST_DIR/index.html" ]; }; then
     builds+=(frontend)
   fi
@@ -906,7 +1253,7 @@ cmd_start() {
   # A backend serves the frontend one way from start to exit: one that runs
   # the other way restarts.
   local serves=built
-  [ "$frontend_start" = dev ] && serves=dev
+  dev_server_mode "$frontend_start" && serves=dev
   if session_alive backend && [ "$(backend_serves)" != "$serves" ]; then
     log "restarting the backend to serve the frontend in $frontend_start mode"
     stop_session backend
@@ -927,7 +1274,7 @@ cmd_start() {
   echo "$frontend_start" > "$FRONTEND_MODE_FILE"
   start_backend || die "the backend did not start; see $LOG_DIR/backend.log"
   start_frontend "$frontend_start" keep || die "the frontend did not start; see $LOG_DIR/frontend.log"
-  rm -f "$PAUSED_FILE"
+  rm -f "$PAUSED_FILE" "$IDLE_FILE"
   [ "$e2e" = 1 ] && start_e2e_deps
   [ "$keycloak" = 1 ] && start_keycloak
   trap - EXIT
@@ -945,7 +1292,7 @@ cmd_prepare() {
   mkdir -p "$STATE_DIR" "$LOG_DIR"
   # Markers a killed container left behind: nothing runs yet.
   if ! session_alive backend && ! frontend_alive; then
-    rm -f "$PAUSED_FILE" "$SERVERS_FILE"
+    rm -f "$PAUSED_FILE" "$IDLE_FILE" "$SERVERS_FILE"
   fi
   ensure_env 0 0
   install_dependencies
@@ -980,6 +1327,7 @@ cmd_pause() {
   local name stopped="" frontend=none backend=0
   require_platform_dir
   delegate_to_stack_checkout pause
+  stack_lock
   mkdir -p "$STATE_DIR"
   if frontend_alive; then frontend="$(frontend_mode)"; fi
   session_alive backend && backend=1
@@ -1005,6 +1353,7 @@ cmd_pause() {
 cmd_resume() {
   require_platform_dir
   delegate_to_stack_checkout resume
+  stack_lock
   if [ ! -f "$PAUSED_FILE" ]; then
     echo "dev stack not paused"
     return 0
@@ -1014,7 +1363,7 @@ cmd_resume() {
   backend="$(paused_value backend)"
   db_ready || start_postgres
   wait_for_db
-  if [ "$frontend" != none ] && [ "$frontend" != dev ] && [ ! -f "$FRONTEND_DIST_DIR/index.html" ]; then
+  if [ "$frontend" != none ] && ! dev_server_mode "$frontend" && [ ! -f "$FRONTEND_DIST_DIR/index.html" ]; then
     build_frontend
   fi
   # The backend starts serving the frontend the way it did when paused.
@@ -1022,7 +1371,7 @@ cmd_resume() {
   if [ "$backend" = 1 ] && ! backend_watch && [ ! -f "$PLATFORM_DIR/backend/dist/server.mjs" ]; then
     build_backend
   fi
-  if [ "$backend" = 1 ]; then start_backend || die "the backend did not start; the stack stays paused"; fi
+  if [ "$backend" = 1 ]; then STACK_AS_KEPT=1 start_backend || die "the backend did not start; the stack stays paused"; fi
   if [ "$frontend" != none ]; then start_frontend "$frontend" keep || die "the frontend did not start; the stack stays paused"; fi
   # Wait for what was resumed, not for a server pause never stopped; the pause
   # ends once they answer.
@@ -1034,12 +1383,78 @@ cmd_resume() {
   rm -f "$PAUSED_FILE"
 }
 
+# Stop the two servers of a stack nobody uses, as `pause` does, and say so in
+# a marker of its own: nothing resumes them, `up` starts them again from the
+# builds on disk. Never the database, a build or any data.
+cmd_idle_stop() {
+  local name stopped="" frontend=none backend=0
+  require_platform_dir
+  stack_lock
+  # Checked under the lock: a memory-heavy command paused the servers, or is
+  # about to, and resumes them itself.
+  if [ -f "$PAUSED_FILE" ]; then
+    echo "dev stack paused for a memory-heavy command; left alone"
+    return 0
+  fi
+  # A stack started for the Playwright suite or with Keycloak is in use by
+  # the run it was started for.
+  if e2e_requested || keycloak_requested; then
+    echo "dev stack runs with --e2e or --keycloak; left alone"
+    return 0
+  fi
+  mkdir -p "$STATE_DIR"
+  if frontend_alive; then frontend="$(frontend_mode)"; fi
+  session_alive backend && backend=1
+  for name in frontend backend; do
+    if session_alive "$name"; then
+      stop_session "$name"
+      stopped="$stopped $name"
+    fi
+  done
+  if [ -n "$stopped" ]; then
+    printf 'frontend=%s\nbackend=%s\n' "$frontend" "$backend" > "$IDLE_FILE"
+    echo "dev stack stopped, idle:$stopped; 'scripts/dev-lite.sh up' starts it again"
+  else
+    echo "dev stack not running; nothing to stop"
+  fi
+}
+
+# The Vite dev server alone, in lazy mode. `start` is what the backend runs at
+# a page request, `stop` what the idle watcher runs when no browser is
+# connected: the backend starts it again at the next page.
+cmd_frontend() {
+  require_platform_dir
+  local action="${1:-}"
+  case "$action" in
+    start | stop) ;;
+    *) die "frontend: expected start or stop" ;;
+  esac
+  stack_lock
+  [ "$(frontend_mode)" = lazy ] \
+    || die "frontend $action is for the lazy frontend mode; this stack's is $(frontend_mode)"
+  if [ "$action" = stop ]; then
+    if session_alive frontend; then
+      stop_session frontend
+      echo "dev server stopped; the next page request starts it"
+    fi
+    return 0
+  fi
+  [ -f "$PAUSED_FILE" ] && die "the backend and frontend are paused for a memory-heavy command"
+  session_alive backend || die "the backend is not running: run 'scripts/dev-lite.sh up'"
+  mkdir -p "$LOG_DIR"
+  start_dev_server
+}
+
 cmd_status() {
   local name pid rss url code
   [ -f "$PAUSED_FILE" ] && echo "servers paused (archestra-dev-lite resume starts them again)"
+  [ -f "$IDLE_FILE" ] && echo "servers stopped because nobody used the stack (scripts/dev-lite.sh up starts them again)"
   printf '%-10s %-8s %-8s %s\n' COMPONENT STATE PID RSS_MB
   pid="$(postgres_pid)"
-  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+  if external_database; then
+    # Another server's: this stack has a database in it.
+    printf '%-10s %-8s %-8s %s\n' postgres "$(db_ready && echo external || echo down)" - -
+  elif [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
     printf '%-10s %-8s %-8s %s\n' postgres up "$pid" "$(tree_rss_mb "$pid")"
   else
     printf '%-10s %-8s %-8s %s\n' postgres down - -
@@ -1049,6 +1464,9 @@ cmd_status() {
       pid="$(session_pid "$name")"
       rss="$(tree_rss_mb "$pid")"
       printf '%-10s %-8s %-8s %s\n' "$name" up "$pid" "$rss"
+    elif [ "$name" = frontend ] && [ "$(frontend_mode)" = lazy ] && frontend_alive; then
+      # The dev server starts when a page is requested.
+      printf '%-10s %-8s %-8s %s\n' frontend lazy - -
     elif [ "$name" = frontend ] && frontend_alive; then
       # A production build has no process of its own: the backend serves it.
       printf '%-10s %-8s %-8s %s\n' frontend up backend -
@@ -1059,7 +1477,8 @@ cmd_status() {
     fi
   done
   echo
-  for url in "http://127.0.0.1:$BACKEND_PORT/ready" "http://127.0.0.1:$FRONTEND_PORT/" \
+  for url in "http://127.0.0.1:$BACKEND_PORT/ready" \
+    $({ [ "$(frontend_mode)" != lazy ] || session_alive frontend; } && echo "http://127.0.0.1:$FRONTEND_PORT/") \
     $(keycloak_requested && echo "http://127.0.0.1:$KEYCLOAK_PORT/realms/archestra/.well-known/openid-configuration"); do
     code="$(curl -s -m 5 -o /dev/null -w '%{http_code}' "$url" 2>/dev/null || true)"
     printf '%-40s HTTP %s\n' "$url" "${code:-000}"
@@ -1091,7 +1510,10 @@ cmd_down() {
     session_alive "$name" && { log "stopping $name"; stop_session "$name"; }
   done
   tmx kill-server 2>/dev/null || true
-  rm -f "$KEYCLOAK_REQUESTED_FILE" "$PAUSED_FILE" "$SERVERS_FILE"
+  # The kubeconfig kept for reloads too: the next `up` starts from none.
+  rm -f "$KEYCLOAK_REQUESTED_FILE" "$PAUSED_FILE" "$IDLE_FILE" "$SERVERS_FILE" "$STATE_DIR/kubeconfig-path" \
+    "$STATE_DIR/internal-api-url"
+  # Never an external database's server: PGDATA is this stack's own.
   if [ -s "$PGDATA/PG_VERSION" ] && pg_ctl -D "$PGDATA" status >/dev/null 2>&1; then
     log "stopping postgres"
     pg_ctl -D "$PGDATA" -m fast -w stop >> "$LOG_DIR/db-ctl.log" 2>&1 || true
@@ -1101,6 +1523,16 @@ cmd_down() {
 
 cmd_reset() {
   cmd_down
+  if external_database; then
+    # The server is not this stack's to remove: its database is emptied.
+    local url name
+    url="$(database_url)"
+    url="${url%%\?*}"
+    name="${url##*/}"
+    psql "${url%/*}/postgres" -v ON_ERROR_STOP=1 -qc "drop database if exists \"$name\" with (force)" -c "create database \"$name\"" \
+      || die "the database $name was not reset"
+    echo "database emptied: $name"
+  fi
   rm -rf "$STATE_DIR"
   echo "state removed: $STATE_DIR"
 }
@@ -1127,6 +1559,46 @@ available_cpus() {
   nproc
 }
 
+# The last word of the Kubernetes runtime of the running backend in its
+# log: "running", "failed", or empty while it has said nothing since its
+# start. The log is this start's (start_session begins a new one). A
+# backend that the watcher ("Starting server...", once the one before
+# ended) or the loop of start_backend ("backend exited (") started again
+# says its own. awk reads the whole log, so no pipe ends early.
+kubernetes_state() {
+  [ -f "$LOG_DIR/backend.log" ] || return 0
+  awk '/backend exited \(|Starting server\.\.\./ { state = "" }
+    /MCP Server Runtime is running/ { state = "running" }
+    /Failed to load Kubernetes config|Failed to initialize MCP Server Runtime/ { state = "failed" }
+    END { print state }' "$LOG_DIR/backend.log"
+}
+
+# The runtime runs: it says so within ARCHESTRA_DEV_LITE_KUBERNETES_WAIT
+# seconds (default 60, also for a value that is no whole number). It connects to the cluster after /ready answers, so e2e
+# right after `up` waits for its word. At a log level above info ($1)
+# the backend does not say that it runs, and maybe not that it failed:
+# nothing says it runs, so it counts as unavailable, and e2e says why.
+kubernetes_runs() {
+  local level waited=0 state limit="${ARCHESTRA_DEV_LITE_KUBERNETES_WAIT:-60}"
+  [[ "$limit" =~ ^[0-9]+$ ]] || limit=60
+  # The backend reads its level in any case (backend/src/logging).
+  level="$(printf '%s' "${1:-info}" | tr '[:upper:]' '[:lower:]')"
+  case "$level" in
+    warn | error | fatal | silent)
+      log "the backend logs at $level, which hides whether its Kubernetes runtime runs: specs that need Kubernetes skip (ARCHESTRA_DEV_LITE_BACKEND_LOG_LEVEL=info runs them)"
+      return 1
+      ;;
+  esac
+  while :; do
+    state="$(kubernetes_state)"
+    [ -n "$state" ] && break
+    [ "$waited" -ge "$limit" ] && break
+    sleep 1
+    waited=$((waited + 1))
+  done
+  [ "$state" = running ]
+}
+
 cmd_e2e() {
   e2e_enabled || die "start the stack with --e2e first"
   http_ok "http://127.0.0.1:$BACKEND_PORT/ready" || die "backend is not ready"
@@ -1150,12 +1622,16 @@ cmd_e2e() {
   # What this stack does not run. Specs tagged @needs-kubernetes or
   # @needs-keycloak skip with that reason instead of failing (see
   # e2e-tests/dependencies.ts). A value set by hand wins, even an empty one.
-  # Kubernetes counts as available when the kubeconfig the backend was
-  # started with exists: `up` writes ARCHESTRA_DEV_LITE_KUBECONFIG, or a path
-  # that does not exist, to .env.
+  # Kubernetes counts as available when the running backend started with it
+  # (start_backend records that), and its runtime says that it runs: a
+  # kubeconfig that appears later does not turn it on in that backend, and
+  # one it cannot use turns it off.
   if [ -z "${E2E_UNAVAILABLE+set}" ]; then
-    local unavailable=()
-    [ -f "$(env_value ARCHESTRA_ORCHESTRATOR_KUBECONFIG)" ] || unavailable+=(kubernetes)
+    local unavailable=() kubernetes=off level=info
+    read -r kubernetes level < "$BACKEND_KUBERNETES_FILE" 2>/dev/null || true
+    if [ "$kubernetes" != on ] || ! kubernetes_runs "$level"; then
+      unavailable+=(kubernetes)
+    fi
     keycloak_requested || unavailable+=(keycloak)
     E2E_UNAVAILABLE="$(IFS=,; printf '%s' "${unavailable[*]}")"
   fi
@@ -1190,7 +1666,7 @@ run_playwright() {
 }
 
 cmd_restart() {
-  [ -s "$PGDATA/PG_VERSION" ] || die "nothing to restart; run 'up' first"
+  [ -s "$PGDATA/PG_VERSION" ] || external_database || die "nothing to restart; run 'up' first"
   cmd_down
   cmd_start 1 "$@"
 }
@@ -1230,16 +1706,18 @@ cmd_reload() {
       # started with: it stops for the build and comes back to serve it.
       local mode restart_backend=0
       mode="$(frontend_mode)"
-      if [ "$mode" != dev ] && session_alive backend; then
+      if ! dev_server_mode "$mode" && session_alive backend; then
         log "stopping the backend while the frontend builds"
         stop_session backend
         restart_backend=1
       fi
-      if [ "$mode" != dev ] && ! (build_frontend); then
-        if [ "$restart_backend" = 1 ]; then start_backend; fi
+      # The backend comes back as it ran: the settings of the stack (its
+      # kubeconfig, its internal API address), not of this caller.
+      if ! dev_server_mode "$mode" && ! (build_frontend); then
+        if [ "$restart_backend" = 1 ]; then STACK_AS_KEPT=1 start_backend; fi
         die "frontend build failed; see $LOG_DIR/frontend-build.log"
       fi
-      if [ "$restart_backend" = 1 ] && ! start_backend; then
+      if [ "$restart_backend" = 1 ] && ! STACK_AS_KEPT=1 start_backend; then
         die "the backend did not start again; see $LOG_DIR/backend.log"
       fi
       start_frontend "$mode" keep
@@ -1256,19 +1734,21 @@ if [ "${BASH_SOURCE[0]}" != "$0" ]; then
 fi
 
 case "${1:-}" in
-  up) shift; cmd_start 1 "$@" ;;
-  restart) shift; cmd_restart "$@" ;;
-  reload) shift; cmd_reload "$@" ;;
-  start) shift; cmd_start 0 "$@" ;;
+  up) shift; stack_lock; cmd_start 1 "$@" ;;
+  restart) shift; stack_lock; cmd_restart "$@" ;;
+  reload) shift; stack_lock; cmd_reload "$@" ;;
+  start) shift; stack_lock; cmd_start 0 "$@" ;;
   prepare) cmd_prepare ;;
   pause) cmd_pause ;;
   resume) cmd_resume ;;
+  idle-stop) cmd_idle_stop ;;
+  frontend) shift; cmd_frontend "$@" ;;
   wait) wait_ready ;;
   status) cmd_status ;;
   logs) shift; cmd_logs "$@" ;;
   e2e) shift; cmd_e2e "$@" ;;
-  down) cmd_down ;;
-  reset) cmd_reset ;;
+  down) stack_lock; cmd_down ;;
+  reset) stack_lock; cmd_reset ;;
   -h|--help|help) usage 0 ;;
   *) usage 1 ;;
 esac

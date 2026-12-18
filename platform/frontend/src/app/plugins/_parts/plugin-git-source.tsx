@@ -102,23 +102,26 @@ export function PluginGitSourceCard({
       >
         {plugin.pendingSourceSha && (
           <GitSourceNotice>
-            <InlineNotice variant="info">
+            <InlineNotice
+              variant="info"
+              action={
+                canEdit && (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    onClick={onReview}
+                  >
+                    Review
+                  </Button>
+                )
+              }
+            >
               <GitPullRequestArrow aria-hidden />
               <span className="font-medium">Update ready for review</span>
-              <InlineNoticeText className="flex-1">
+              <InlineNoticeText>
                 Nothing changes until you approve it.
               </InlineNoticeText>
-              {canEdit && (
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="outline"
-                  className="ml-auto shrink-0"
-                  onClick={onReview}
-                >
-                  Review
-                </Button>
-              )}
             </InlineNotice>
           </GitSourceNotice>
         )}

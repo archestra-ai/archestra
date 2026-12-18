@@ -33,6 +33,32 @@ export function installCommand(baseUrl: string, windows: boolean): string {
 }
 
 /**
+ * The command that installs the `archestra` CLI and signs it in to this
+ * deployment: {@link installCommand}, then `archestra login`, by the full
+ * path of the installed program (the terminal does not have the new PATH
+ * yet). The login opens the approval in the browser, then connects the
+ * agents on the computer. A computer that has the CLI runs the same command:
+ * the install brings the program up to date, and the login connects it.
+ *
+ * - `--url` names this deployment for the login, whatever context is current.
+ * - Windows PowerShell 5.1 has no `&&`: the parts go one after the other.
+ */
+export function loginCommand(baseUrl: string, windows: boolean): string {
+  const origin = deploymentAddress(baseUrl);
+  if (windows) {
+    return (
+      `${installCommand(baseUrl, true)}; \`\n` +
+      `  & "$env:USERPROFILE\\.archestra\\bin\\archestra.exe" \`\n` +
+      `    login --url ${origin}`
+    );
+  }
+  return (
+    `${installCommand(baseUrl, false)} && \\\n` +
+    `  ~/.archestra/bin/archestra login --url ${origin}`
+  );
+}
+
+/**
  * The command that sets up the MCP bridge on a device: {@link installCommand},
  * then `archestra bridge start`, by the full path of the installed program
  * (the terminal does not have the new PATH yet). That signs in and turns the

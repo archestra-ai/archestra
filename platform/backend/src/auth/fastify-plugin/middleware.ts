@@ -26,6 +26,7 @@ import {
   CONNECTION_RUNTIME_PATH,
   CONNECTION_SETUP_SCRIPT_PREFIX,
   CONNECTION_STARTUP_GUARD_PATH,
+  DESKTOP_DEVICE_GRANT_PATH,
   DESKTOP_DEVICE_SIGN_IN_PATH,
   DESKTOP_TUNNEL_PREFIX,
   GITHUB_ACTIONS_TOKEN_PATH,
@@ -33,6 +34,7 @@ import {
   HEALTH_PATH,
   INCOMING_EMAIL_WEBHOOK_PREFIX,
   isLlmProxyPath,
+  MCP_OAUTH_CLIENT_METADATA_PATH,
   METRICS_PATH,
   MFILES_VAF_ADD_ON_PACKAGE_PATH,
   MFILES_VAF_ADD_ON_SCRIPT_PATH,
@@ -219,28 +221,36 @@ export class Authnz {
       // validated in-route (HTTP Basic), or the org publishes it anonymously
       url === SKILL_MARKETPLACE_STATIC_PATH ||
       url.startsWith(`${SKILL_MARKETPLACE_STATIC_PATH}/`) ||
-      // Public bootstrap endpoints have their own rate limits and polling proof.
-      (isGetOrHead && url === "/api/client-connections/installer") ||
-      // The `archestra` program's plan, refresh, reissue, result and revoke
-      // calls carry a ticket, the device code or a setup's token in the body
-      // instead.
+      // The `archestra` program's grant, plan, refresh, setups, reissue,
+      // result and revoke calls carry a ticket, the device code, a legacy setup token or
+      // the CLI grant's connect token in the body instead.
       (method === "POST" &&
         (url === "/api/client-connections" ||
           url === "/api/client-connections/poll" ||
+          url === "/api/client-connections/grant" ||
+          url === "/api/client-connections/whoami" ||
           url === "/api/client-connections/plan" ||
           url === "/api/client-connections/refresh" ||
+          url === "/api/client-connections/setups" ||
           url === "/api/client-connections/reissue" ||
           url === "/api/client-connections/result" ||
           url === "/api/client-connections/revoke" ||
-          // A connect run's id names the page's click; it grants nothing.
-          url === "/api/client-connections/runs/take" ||
           url === `${ARCHESTRA_CLI_DOWNLOAD_PREFIX}/known-origins`)) ||
+      // The `archestra` program's session uploads carry its device key,
+      // which the routes check.
+      ((isGetOrHead || method === "PUT") &&
+        url.startsWith("/api/session-uploads/")) ||
+      // So do its reads and reports of personal Dreamer proposals.
+      ((isGetOrHead || method === "PUT") &&
+        url.startsWith("/api/dreamer-device/")) ||
       // Tunnel client of a desktop device: the tunnel endpoints check the
       // device key in-route, and sign-in start and poll carry a polling proof.
       url.startsWith(`${DESKTOP_TUNNEL_PREFIX}/`) ||
       (method === "POST" &&
         (url === DESKTOP_DEVICE_SIGN_IN_PATH ||
-          url === `${DESKTOP_DEVICE_SIGN_IN_PATH}/poll`)) ||
+          url === `${DESKTOP_DEVICE_SIGN_IN_PATH}/poll` ||
+          // The CLI grant's connect token in the body: checked in-route.
+          url === DESKTOP_DEVICE_GRANT_PATH)) ||
       // The download of the `archestra` program is not secret.
       (isGetOrHead && url.startsWith(`${ARCHESTRA_CLI_DOWNLOAD_PREFIX}/`)) ||
       // Public connection-setup script endpoint: one-time token in URL, no session
@@ -299,6 +309,10 @@ export class Authnz {
       (isGetOrHead &&
         (url.startsWith(`${WORKLOAD_GRANT_ISSUER_PATH}/`) ||
           url.startsWith(`${WORKLOAD_GRANT_ISSUER_METADATA_PATH}/`))) ||
+      // This instance's OAuth Client ID Metadata Document: remote MCP
+      // servers' authorization servers fetch it without credentials. It holds
+      // no secret, only the client's name and redirect URI.
+      (isGetOrHead && url === MCP_OAUTH_CLIENT_METADATA_PATH) ||
       // Public existence check for connected remotes (Claude Code startup
       // guard) — the querystring rides along on request.url
       (isGetOrHead &&

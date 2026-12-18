@@ -7,12 +7,22 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export ARCHESTRA_DEV_LITE_STATE_DIR
+# Settings the developer exported must not decide the checks.
+unset ARCHESTRA_DEV_LITE_KUBECONFIG ARCHESTRA_INTERNAL_API_BASE_URL ARCHESTRA_ORCHESTRATOR_KUBECONFIG \
+  ARCHESTRA_ORCHESTRATOR_ENABLED ARCHESTRA_DEV_LITE_BACKEND_LOG_LEVEL
 ARCHESTRA_DEV_LITE_STATE_DIR="$(mktemp -d)"
 trap 'rm -rf "$ARCHESTRA_DEV_LITE_STATE_DIR"' EXIT
+# The checkout's own .env gives a stack its ports and database (the dev VM
+# writes them there). Set empty here, they stay at their defaults.
+export ARCHESTRA_DEV_EXTERNAL_DATABASE="" ARCHESTRA_FRONTEND_PORT="" ARCHESTRA_METRICS_PORT="" \
+  ARCHESTRA_DEV_LITE_BACKEND_PORT="" ARCHESTRA_DEV_LITE_WIREMOCK_PORT="" ARCHESTRA_DEV_LITE_A2A_PORT="" \
+  ARCHESTRA_DEV_LITE_KEYCLOAK_PORT="" ARCHESTRA_DEV_LITE_KEYCLOAK_MANAGEMENT_PORT=""
 # shellcheck source=dev-lite.sh
 source "$SCRIPT_DIR/dev-lite.sh"
+# Not the dev VM, wherever the checks run; `shared` below is.
+on_shared_machine() { return 1; }
 mkdir -p "$LOG_DIR"
-# A stack without a cluster: the kubeconfig `up` writes does not exist.
+# A stack without a cluster: the kubeconfig its .env names does not exist.
 ENV_FILE="$ARCHESTRA_DEV_LITE_STATE_DIR/env"
 printf 'ARCHESTRA_ORCHESTRATOR_KUBECONFIG=%s/no-kubernetes.kubeconfig\n' "$ARCHESTRA_DEV_LITE_STATE_DIR" > "$ENV_FILE"
 
@@ -105,6 +115,54 @@ out="$(e2e_output)"
 check "e2e without Keycloak: both unavailable" grep -q "E2E_UNAVAILABLE=kubernetes,keycloak " <<<"$out"
 check "e2e without Keycloak: no backend-side Keycloak URL" grep -q "E2E_KEYCLOAK_BACKEND_URL=unset " <<<"$out"
 check "e2e without Keycloak: no identity-providers project" fails grep -q -- "--project=identity-providers" <<<"$out"
+# Kubernetes is what the running backend started with, not what .env names
+# now: a kubeconfig that appeared later does not turn it on there.
+rm -f "$BACKEND_KUBERNETES_FILE"
+check "e2e: with no record of the start, Kubernetes is unavailable" grep -q "E2E_UNAVAILABLE=kubernetes,keycloak " <<<"$(e2e_output)"
+echo on > "$BACKEND_KUBERNETES_FILE"
+# Until the runtime says a word, e2e waits for it; with none, Kubernetes is
+# unavailable.
+check "e2e: not while the runtime has said nothing" grep -q "E2E_UNAVAILABLE=kubernetes,keycloak " <<<"$(ARCHESTRA_DEV_LITE_KUBERNETES_WAIT=0 e2e_output)"
+printf 'MCP Server Runtime is running\n' >> "$LOG_DIR/backend.log"
+check "e2e: Kubernetes is available when the backend started with it and its runtime runs" grep -q "E2E_UNAVAILABLE=keycloak " <<<"$(e2e_output)"
+# A kubeconfig the runtime cannot use turns it off after the start.
+printf 'Failed to load Kubernetes config\n' >> "$LOG_DIR/backend.log"
+check "e2e: not when the runtime failed since" grep -q "E2E_UNAVAILABLE=kubernetes,keycloak " <<<"$(e2e_output)"
+# The watcher starts the backend again with no line of its own: the word of
+# the new runtime wins.
+printf 'MCP Server Runtime is running\n' >> "$LOG_DIR/backend.log"
+check "e2e: a runtime that runs after a failure counts" grep -q "E2E_UNAVAILABLE=keycloak " <<<"$(e2e_output)"
+# The watcher stops the backend and starts it again: the word before the
+# new start is of the backend it stopped, which may say it late.
+printf 'Stopping previous server...\nMCP Server Runtime is running\nStarting server...\n' >> "$LOG_DIR/backend.log"
+check "e2e: a word before a start again by the watcher does not count" grep -q "E2E_UNAVAILABLE=kubernetes,keycloak " <<<"$(ARCHESTRA_DEV_LITE_KUBERNETES_WAIT=0 e2e_output)"
+# Above info the backend does not say that the runtime runs: nothing says
+# it does, so the specs that need it skip, with no wait, and e2e says why.
+printf 'MCP Server Runtime is running\n' >> "$LOG_DIR/backend.log"
+echo "on WARN" > "$BACKEND_KUBERNETES_FILE"
+out="$(log() { echo "→ $*" >&2; }; e2e_output)"
+check "e2e: at log level warn Kubernetes is unavailable" grep -q "E2E_UNAVAILABLE=kubernetes,keycloak " <<<"$out"
+check "and e2e says why" grep -q "ARCHESTRA_DEV_LITE_BACKEND_LOG_LEVEL=info runs them" <<<"$out"
+echo on > "$BACKEND_KUBERNETES_FILE"
+printf 'MCP Server Runtime is running\n' >> "$LOG_DIR/backend.log"
+# A start again after a crash is a new runtime, with no word yet.
+printf 'Failed to initialize MCP Server Runtime: refused\nbackend exited (1); restarting in 1 s\n' >> "$LOG_DIR/backend.log"
+check "e2e: a word before a restart does not count" grep -q "E2E_UNAVAILABLE=kubernetes,keycloak " <<<"$(ARCHESTRA_DEV_LITE_KUBERNETES_WAIT=0 e2e_output)"
+check "e2e: a wait that is no whole number is the wait of 60 s, not none" test "$( (kubernetes_state() { echo; }; sleep() { echo slept; }; ARCHESTRA_DEV_LITE_KUBERNETES_WAIT=60s kubernetes_runs info) 2>/dev/null | grep -c slept)" -eq 60
+# The word comes while e2e waits.
+(sleep 2; printf 'MCP Server Runtime is running\n' >> "$LOG_DIR/backend.log") &
+check "e2e: waits for the word of the runtime" grep -q "E2E_UNAVAILABLE=keycloak " <<<"$(ARCHESTRA_DEV_LITE_KUBERNETES_WAIT=10 e2e_output)"
+wait
+# A new start of the session moves the log aside: its words are of the
+# backend before.
+printf 'Failed to load Kubernetes config\n' >> "$LOG_DIR/backend.log"
+(ALIVE=""; start_session backend "$PLATFORM_DIR" true >/dev/null)
+printf 'MCP Server Runtime is running\n' >> "$LOG_DIR/backend.log"
+check "e2e: a failure of a session before does not count" grep -q "E2E_UNAVAILABLE=keycloak " <<<"$(e2e_output)"
+# Much log after a failure: the check reads all of it.
+{ printf 'Failed to load Kubernetes config\n'; seq 1 200000; } >> "$LOG_DIR/backend.log"
+check "e2e: a failure early in a long log counts" grep -q "E2E_UNAVAILABLE=kubernetes,keycloak " <<<"$(e2e_output)"
+rm -f "$BACKEND_KUBERNETES_FILE"
 out="$(E2E_UNAVAILABLE= e2e_output)"
 check "a value set by hand wins, even an empty one" grep -q "E2E_UNAVAILABLE= " <<<"$out"
 e2e_at() { local stub_cpus="$1"; (available_cpus() { echo "$stub_cpus"; }; unset E2E_WORKERS E2E_TIMEOUT_SCALE; cmd_e2e 2>&1) || true; }
@@ -196,6 +254,160 @@ out="$(backend_start build)"
 check "in build mode it serves the build" fails grep -q "ARCHESTRA_FRONTEND_DEV_SERVER_URL" <<<"$out"
 check "and records that" grep -qx "serves built" <<<"$out"
 check "the backend listens on the app's port" grep -q "ARCHESTRA_PORT=$FRONTEND_PORT" <<<"$out"
+# A .env copied from another checkout names port 9000; this stack has its own.
+copied_env_start() { (ENV_FILE="$ARCHESTRA_DEV_LITE_STATE_DIR/copied.env"; printf 'ARCHESTRA_INTERNAL_API_BASE_URL=%s\n' "$1" > "$ENV_FILE"; BACKEND_PORT=23000; backend_start build); }
+check "and on its own former API port, not the one of a copied .env" grep -q "ARCHESTRA_INTERNAL_API_BASE_URL=http://127.0.0.1:23000" <<<"$(copied_env_start http://127.0.0.1:9000)"
+check "a host named there stays, with the stack's port" grep -q "ARCHESTRA_INTERNAL_API_BASE_URL=http://host.docker.internal:23000/api" <<<"$(copied_env_start http://host.docker.internal:9000/api)"
+check "with no URL in .env it is the loopback address" grep -q "ARCHESTRA_INTERNAL_API_BASE_URL=http://127.0.0.1:23000" <<<"$(copied_env_start "")"
+check "a URL with a query goes to the backend as one word" grep -qF 'ARCHESTRA_INTERNAL_API_BASE_URL=http://host.docker.internal:23000/api\?a=1\&b=2' <<<"$(copied_env_start 'http://host.docker.internal:9000/api?a=1&b=2')"
+check "an exported URL wins over .env, as in the backend" grep -q "ARCHESTRA_INTERNAL_API_BASE_URL=http://host.docker.internal:23000" <<<"$(ARCHESTRA_INTERNAL_API_BASE_URL=http://host.docker.internal:9000 copied_env_start http://127.0.0.1:9000)"
+check "a single-quoted URL in .env keeps its host" grep -q "ARCHESTRA_INTERNAL_API_BASE_URL=http://host.docker.internal:23000" <<<"$(copied_env_start "'http://host.docker.internal:9000'")"
+check "a URL with a comment after it keeps its host" grep -q "ARCHESTRA_INTERNAL_API_BASE_URL=http://host.docker.internal:23000" <<<"$(copied_env_start 'http://host.docker.internal:9000 # for containers')"
+dotenv_forms_start() { (ENV_FILE="$ARCHESTRA_DEV_LITE_STATE_DIR/forms.env"; printf '%s\n' "$1" > "$ENV_FILE"; BACKEND_PORT=23000; backend_start build); }
+check "an exported assignment in .env keeps its host" grep -q "ARCHESTRA_INTERNAL_API_BASE_URL=http://host.docker.internal:23000" <<<"$(dotenv_forms_start 'export ARCHESTRA_INTERNAL_API_BASE_URL="http://host.docker.internal:9000"')"
+check "spaces around = keep the host" grep -q "ARCHESTRA_INTERNAL_API_BASE_URL=http://host.docker.internal:23000" <<<"$(dotenv_forms_start 'ARCHESTRA_INTERNAL_API_BASE_URL = http://host.docker.internal:9000')"
+check "a query with no path keeps its place after the port" grep -qF 'ARCHESTRA_INTERNAL_API_BASE_URL=http://host.docker.internal:23000\?mode=dev' <<<"$(copied_env_start 'http://host.docker.internal?mode=dev')"
+# --- several stacks on one machine (the dev VM) ---------------------------
+shared() { (on_shared_machine() { return 0; }; "$@"); }
+check "in the dev VM the dev server starts on demand" gives lazy shared outside default_frontend_mode
+check "and the backend runs without source maps" gives "" shared outside backend_node_flags
+check "and without the watcher" fails shared outside backend_watch
+check "an Agent Runtime in the dev VM still gets a build" gives build shared inside default_frontend_mode
+check "ARCHESTRA_DEV_LITE_FRONTEND still chooses there" gives dev shared outside with_frontend dev default_frontend_mode
+out="$(frontend_start lazy)"
+check "lazy mode builds nothing" fails grep -qx built <<<"$out"
+check "and starts no server: a page request does" fails grep -q "^started" <<<"$out"
+check "lazy mode is recorded" grep -q "mode lazy" <<<"$out"
+out="$(backend_start lazy)"
+check "in lazy mode the backend forwards pages to the dev server" grep -q "ARCHESTRA_FRONTEND_DEV_SERVER_URL=http://127.0.0.1:$VITE_PORT" <<<"$out"
+check "and is given the command that starts it" grep -q "ARCHESTRA_FRONTEND_DEV_SERVER_START_COMMAND=.*dev-lite.sh.*frontend.*start" <<<"$out"
+check "in dev mode it is given no such command" fails grep -q "DEV_SERVER_START_COMMAND" <<<"$(backend_start dev)"
+check "a lazy frontend is served once the backend runs" test "$(ALIVE=backend; echo lazy > "$FRONTEND_MODE_FILE"; echo dev > "$BACKEND_SERVES_FILE"; frontend_alive && echo yes)" = yes
+check "without a cluster the lite backend runs without Kubernetes" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=false" <<<"$out"
+given_kubeconfig="$ARCHESTRA_DEV_LITE_STATE_DIR/given.kubeconfig"
+: > "$given_kubeconfig"
+# The decision of a start, and what a later start without the variable keeps.
+kube_start() { (STATE_DIR="$ARCHESTRA_DEV_LITE_STATE_DIR/kube-$1"; mkdir -p "$STATE_DIR"; BACKEND_KUBERNETES_FILE="$STATE_DIR/kubernetes"; shift; "$@"; backend_start lazy | grep -o "ARCHESTRA_ORCHESTRATOR_[A-Z_]*=[^ ]*" | sort | tr '\n' ' '; cat "$BACKEND_KUBERNETES_FILE"); }
+out="$(kube_start given export ARCHESTRA_DEV_LITE_KUBECONFIG="$given_kubeconfig")"
+check "with a kubeconfig given the backend gets it, and Kubernetes" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=true ARCHESTRA_ORCHESTRATOR_KUBECONFIG=$given_kubeconfig" <<<"$out"
+check "and e2e counts on it, at the backend's log level" grep -qE " on info$" <<<"$out"
+check "a reload without the variable keeps it" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=true" <<<"$(kube_start given true)"
+check "an exported orchestrator kubeconfig is the stack's too" grep -q "ARCHESTRA_ORCHESTRATOR_KUBECONFIG=$given_kubeconfig" <<<"$(kube_start exported export ARCHESTRA_ORCHESTRATOR_KUBECONFIG="$given_kubeconfig")"
+relative="$(cd "$ARCHESTRA_DEV_LITE_STATE_DIR" && kube_start relative export ARCHESTRA_DEV_LITE_KUBECONFIG=given.kubeconfig)"
+check "a relative kubeconfig goes to the backend as an absolute path" grep -q "ARCHESTRA_ORCHESTRATOR_KUBECONFIG=$given_kubeconfig" <<<"$relative"
+out="$(kube_start missing export ARCHESTRA_DEV_LITE_KUBECONFIG=/no/such/kubeconfig)"
+check "a given kubeconfig that does not exist turns it off" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=false" <<<"$out"
+check "and e2e skips what needs it" grep -q " off$" <<<"$out"
+check "a kubeconfig in .env alone is not the stack's" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=false" <<<"$(kube_start dotenv eval 'ENV_FILE=$STATE_DIR/kube.env; printf "ARCHESTRA_ORCHESTRATOR_KUBECONFIG=%s\n" "$given_kubeconfig" > "$ENV_FILE"')"
+check "an orchestrator turned off by hand stays off" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=false" <<<"$(kube_start off export ARCHESTRA_DEV_LITE_KUBECONFIG="$given_kubeconfig" ARCHESTRA_ORCHESTRATOR_ENABLED=false)"
+off_in_dotenv() { kube_start "dotenv-off-$1" eval 'ENV_FILE=$STATE_DIR/off.env; printf "%s\n" "'"$2"'" > "$ENV_FILE"; export ARCHESTRA_DEV_LITE_KUBECONFIG='"$given_kubeconfig"; }
+check "an off switch in .env stays off" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=false" <<<"$(off_in_dotenv plain 'ARCHESTRA_ORCHESTRATOR_ENABLED=false')"
+check "also after a byte order mark" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=false" <<<"$(off_in_dotenv bom $'\xef\xbb\xbfARCHESTRA_ORCHESTRATOR_ENABLED=false')"
+off_then_resume() { (STATE_DIR="$ARCHESTRA_DEV_LITE_STATE_DIR/kube-resume"; mkdir -p "$STATE_DIR"; BACKEND_KUBERNETES_FILE="$STATE_DIR/kubernetes"; (export ARCHESTRA_DEV_LITE_KUBECONFIG="$given_kubeconfig" ARCHESTRA_ORCHESTRATOR_ENABLED=false; backend_start lazy >/dev/null); backend_start lazy | grep -o "ARCHESTRA_ORCHESTRATOR_ENABLED=[a-z]*"); }
+check "a stack started with Kubernetes off resumes with it off" grep -qx "ARCHESTRA_ORCHESTRATOR_ENABLED=false" <<<"$(off_then_resume)"
+resume_elsewhere() { (STATE_DIR="$ARCHESTRA_DEV_LITE_STATE_DIR/kube-elsewhere"; mkdir -p "$STATE_DIR"; BACKEND_KUBERNETES_FILE="$STATE_DIR/kubernetes"; (export ARCHESTRA_DEV_LITE_KUBECONFIG="$given_kubeconfig"; backend_start lazy >/dev/null); cd /; ARCHESTRA_DEV_LITE_KUBECONFIG=given.kubeconfig STACK_AS_KEPT=1 backend_start lazy | grep -o "ARCHESTRA_ORCHESTRATOR_KUBECONFIG=[^ ]*"); }
+check "a resume keeps the kubeconfig of the stack, not a relative one of its caller" grep -qx "ARCHESTRA_ORCHESTRATOR_KUBECONFIG=$given_kubeconfig" <<<"$(resume_elsewhere)"
+resume_switched_off() { (STATE_DIR="$ARCHESTRA_DEV_LITE_STATE_DIR/kube-switch"; mkdir -p "$STATE_DIR"; BACKEND_KUBERNETES_FILE="$STATE_DIR/kubernetes"; (export ARCHESTRA_DEV_LITE_KUBECONFIG="$given_kubeconfig"; backend_start lazy >/dev/null); ARCHESTRA_ORCHESTRATOR_ENABLED=false STACK_AS_KEPT=1 backend_start lazy | grep -o "ARCHESTRA_ORCHESTRATOR_ENABLED=[a-z]*"; cat "$STATE_DIR/kubeconfig-path"); }
+check "a resume keeps Kubernetes on whatever its caller's environment says" grep -qx "ARCHESTRA_ORCHESTRATOR_ENABLED=true" <<<"$(resume_switched_off)"
+check "and keeps the kubeconfig" grep -qx "$given_kubeconfig" <<<"$(resume_switched_off)"
+resume_off_in_checkout() { (STATE_DIR="$ARCHESTRA_DEV_LITE_STATE_DIR/kube-checkout-off"; mkdir -p "$STATE_DIR"; BACKEND_KUBERNETES_FILE="$STATE_DIR/kubernetes"; ENV_FILE="$STATE_DIR/checkout.env"; : > "$ENV_FILE"; (export ARCHESTRA_DEV_LITE_KUBECONFIG="$given_kubeconfig"; backend_start lazy >/dev/null); printf 'ARCHESTRA_ORCHESTRATOR_ENABLED=false\n' > "$ENV_FILE"; STACK_AS_KEPT=1 backend_start lazy | grep -o "ARCHESTRA_ORCHESTRATOR_ENABLED=[a-z]*"); }
+check "but the off switch of the checkout's .env holds on a resume" grep -qx "ARCHESTRA_ORCHESTRATOR_ENABLED=false" <<<"$(resume_off_in_checkout)"
+failed_start_keeps() { (STATE_DIR="$ARCHESTRA_DEV_LITE_STATE_DIR/kube-failed"; mkdir -p "$STATE_DIR"; BACKEND_KUBERNETES_FILE="$STATE_DIR/kubernetes"; (export ARCHESTRA_DEV_LITE_KUBECONFIG="$given_kubeconfig"; backend_start lazy >/dev/null); (start_session() { return 1; }; export ARCHESTRA_DEV_LITE_KUBECONFIG=; ARCHESTRA_INTERNAL_API_BASE_URL=http://elsewhere:1 start_backend >/dev/null 2>&1) || true; cat "$STATE_DIR/kubeconfig-path"; cat "$STATE_DIR/internal-api-url"); }
+out="$(failed_start_keeps)"
+check "a start that failed keeps the kubeconfig of the backend before" grep -qx "$given_kubeconfig" <<<"$out"
+check "and its internal API address" fails grep -q "elsewhere" <<<"$out"
+check "also written as KEY: value" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=false" <<<"$(off_in_dotenv colon 'ARCHESTRA_ORCHESTRATOR_ENABLED: false')"
+check "also in back quotes" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=false" <<<"$(off_in_dotenv backtick 'ARCHESTRA_ORCHESTRATOR_ENABLED=\`false\`')"
+# Any text in .env, as it is: it goes through the environment, not quotes.
+dotenv_text() { kube_start "dotenv-text-$1" eval 'ENV_FILE=$STATE_DIR/text.env; printf "%s\n" "$DOTENV_TEXT" > "$ENV_FILE"; export ARCHESTRA_DEV_LITE_KUBECONFIG='"$given_kubeconfig"; }
+check "also with its value on the next line, as dotenv reads it" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=false" <<<"$(DOTENV_TEXT=$'ARCHESTRA_ORCHESTRATOR_ENABLED=\n"false"' dotenv_text next-line)"
+check "an assignment inside a value in quotes is no setting" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=true" <<<"$(DOTENV_TEXT=$'NOTE="a\nARCHESTRA_ORCHESTRATOR_ENABLED=false\nb"' dotenv_text quoted)"
+check "a no-break space before a comment is white space, as for dotenv" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=false" <<<"$(DOTENV_TEXT=$'ARCHESTRA_ORCHESTRATOR_ENABLED=false\xc2\xa0# off here' dotenv_text no-break)"
+check "a line separator ends a line, as for dotenv" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=false" <<<"$(DOTENV_TEXT=$'# note\xe2\x80\xa8ARCHESTRA_ORCHESTRATOR_ENABLED=false' dotenv_text line-separator)"
+resume_internal() { (STATE_DIR="$ARCHESTRA_DEV_LITE_STATE_DIR/kube-internal"; mkdir -p "$STATE_DIR"; BACKEND_KUBERNETES_FILE="$STATE_DIR/kubernetes"; (ARCHESTRA_INTERNAL_API_BASE_URL=http://host.docker.internal:9000 backend_start lazy >/dev/null); unset ARCHESTRA_INTERNAL_API_BASE_URL; STACK_AS_KEPT=1 backend_start lazy | grep -o "ARCHESTRA_INTERNAL_API_BASE_URL=[^ ]*"); }
+check "a resume keeps the internal API address of the stack" grep -q "ARCHESTRA_INTERNAL_API_BASE_URL=http://host.docker.internal:$BACKEND_PORT" <<<"$(resume_internal)"
+resume_moved() { (STATE_DIR="$ARCHESTRA_DEV_LITE_STATE_DIR/kube-moved"; mkdir -p "$STATE_DIR"; BACKEND_KUBERNETES_FILE="$STATE_DIR/kubernetes"; (ARCHESTRA_INTERNAL_API_BASE_URL=http://host.docker.internal:9000 backend_start lazy >/dev/null); unset ARCHESTRA_INTERNAL_API_BASE_URL; BACKEND_PORT=45678 STACK_AS_KEPT=1 backend_start lazy | grep -o "ARCHESTRA_INTERNAL_API_BASE_URL=[^ ]*"); }
+check "with the port of the backend that the stack has now" grep -q "ARCHESTRA_INTERNAL_API_BASE_URL=http://host.docker.internal:45678" <<<"$(resume_moved)"
+check "a switch that cannot be read keeps Kubernetes off" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=false" <<<"$(kube_start unreadable eval 'ENV_FILE=$STATE_DIR/unread.env; printf "OTHER=1\n" > "$ENV_FILE"; perl() { return 2; }; export ARCHESTRA_DEV_LITE_KUBECONFIG='"$given_kubeconfig")"
+in_state_kubeconfig() { (STATE_DIR="$ARCHESTRA_DEV_LITE_STATE_DIR/kube-own"; mkdir -p "$STATE_DIR"; printf 'apiVersion: v1\n' > "$STATE_DIR/kubeconfig"; ARCHESTRA_DEV_LITE_KUBECONFIG="$STATE_DIR/kubeconfig" lite_kubeconfig >/dev/null; cat "$STATE_DIR/kubeconfig"); }
+check "a kubeconfig kept in the state folder is not written over" grep -qx "apiVersion: v1" <<<"$(in_state_kubeconfig)"
+check "an empty kubeconfig forgets the one kept" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=false" <<<"$(kube_start given export ARCHESTRA_DEV_LITE_KUBECONFIG=)"
+check "in the dev VM the lite backend runs without Kubernetes" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=false" <<<"$(shared backend_start lazy)"
+# What the backend's start command runs, and what the idle watcher runs.
+lazy_frontend() {
+  (
+    ALIVE="${LAZY_ALIVE-backend}"
+    require_platform_dir() { :; }
+    stack_lock() { :; }
+    free_ports() { :; }
+    start_session() { echo "started $1"; }
+    stop_session() { echo "stopped $1"; }
+    echo "${LAZY_MODE:-lazy}" > "$FRONTEND_MODE_FILE"
+    cmd_frontend "$@" 2>&1
+  )
+}
+check "frontend start starts the dev server" grep -qx "started frontend" <<<"$(lazy_frontend start)"
+check "a running dev server is not started again" fails grep -q "^started" <<<"$(LAZY_ALIVE="backend frontend" lazy_frontend start)"
+check "frontend start needs a running backend" grep -q "backend is not running" <<<"$(LAZY_ALIVE="" lazy_frontend start || true)"
+check "frontend start is refused outside lazy mode" fails eval 'LAZY_MODE=dev lazy_frontend start >/dev/null'
+check "frontend stop stops the dev server alone" grep -qx "stopped frontend" <<<"$(LAZY_ALIVE="backend frontend" lazy_frontend stop)"
+paused_frontend_start() { (touch "$PAUSED_FILE"; lazy_frontend start); rm -f "$PAUSED_FILE"; }
+check "frontend start is refused while a heavy command has the stack paused" grep -q "paused for a memory-heavy command" <<<"$(paused_frontend_start || true)"
+# idle-stop: the dev VM's watcher, for a stack nobody uses.
+idle_stop() {
+  (
+    ALIVE="${IDLE_ALIVE-backend frontend}"
+    require_platform_dir() { :; }
+    stack_lock() { :; }
+    stop_session() { echo "stopped $1"; }
+    echo lazy > "$FRONTEND_MODE_FILE"; echo dev > "$BACKEND_SERVES_FILE"
+    cmd_idle_stop 2>&1
+  )
+}
+rm -f "$PAUSED_FILE" "$IDLE_FILE" "$KEYCLOAK_REQUESTED_FILE"
+out="$(idle_stop)"
+check "idle-stop stops the frontend and the backend" test "$(grep -c '^stopped' <<<"$out")" = 2
+check "and records what it stopped, for up" grep -qx "frontend=lazy" "$IDLE_FILE"
+rm -f "$IDLE_FILE"
+touch "$PAUSED_FILE"
+check "idle-stop leaves a stack a heavy command paused" fails grep -q "^stopped" <<<"$(idle_stop)"
+check "and writes no marker for it" test ! -e "$IDLE_FILE"
+rm -f "$PAUSED_FILE"
+check "idle-stop leaves a stack started for the e2e suite" fails grep -q "^stopped" <<<"$(IDLE_ALIVE="backend frontend wiremock a2a" idle_stop)"
+check "idle-stop of a stopped stack writes no marker" test -z "$(IDLE_ALIVE="" idle_stop >/dev/null; ls "$IDLE_FILE" 2>/dev/null)"
+# A stack's own tmux server, ports and database.
+other_stack() { (ARCHESTRA_DEV_LITE_STATE_DIR="$ARCHESTRA_DEV_LITE_STATE_DIR/other" bash -c 'source "$1"; echo "$TMUX_SOCKET"' _ "$SCRIPT_DIR/dev-lite.sh"); }
+check "a stack with a state dir of its own has a tmux server of its own" test "$(other_stack)" != "$TMUX_SOCKET"
+check "the default state dir keeps the tmux server's name" test "$(ARCHESTRA_DEV_LITE_STATE_DIR="" bash -c 'source "$1"; echo "$TMUX_SOCKET"' _ "$SCRIPT_DIR/dev-lite.sh")" = archestra-dev-lite
+ports_of() { (ARCHESTRA_FRONTEND_PORT=17000 ARCHESTRA_DEV_LITE_BACKEND_PORT=23000 ARCHESTRA_METRICS_PORT=22050 bash -c 'source "$1"; echo "$FRONTEND_PORT $BACKEND_PORT $METRICS_PORT $VITE_PORT"' _ "$SCRIPT_DIR/dev-lite.sh"); }
+check "a stack's ports come from its settings" test "$(ports_of)" = "17000 23000 22050 19173"
+# A listener of another checkout is another stack's server: never killed.
+(cd /tmp && exec sleep 30) & foreign=$!
+(cd "$PLATFORM_DIR" && exec sleep 30) & own=$!
+sleep 0.2
+check "a process of another folder is not this stack's" fails own_process "$foreign"
+check "a process of this checkout is" own_process "$own"
+kill "$foreign" "$own" 2>/dev/null || true
+# The database of a server the stack does not own.
+external() { (external_database() { return 0; }; env_value() { [ "$1" = ARCHESTRA_DATABASE_URL ] && printf 'postgresql://archestra:x@localhost:5432/archestra_stack_7?schema=public'; }; "$@"); }
+check "an external database's URL is the one in .env" gives "postgresql://archestra:x@localhost:5432/archestra_stack_7?schema=public" external database_url
+external_start() { (db_ready() { return 0; }; initdb() { echo initdb; }; pg_ctl() { echo pg_ctl; }; external start_postgres); }
+check "an external database is never initialised or started" test -z "$(external_start)"
+check "an external database that does not answer stops the start" fails eval '(db_ready() { return 1; }; external start_postgres) 2>/dev/null'
+external_env() { (ENV_FILE="$ARCHESTRA_DEV_LITE_STATE_DIR/external.env"; printf 'ARCHESTRA_DATABASE_URL=postgresql://kept\n' > "$ENV_FILE"; external_database() { return 0; }; ensure_env 0 0 >/dev/null 2>&1; grep '^ARCHESTRA_DATABASE_URL=' "$ENV_FILE"); }
+check "and its URL in .env is left alone" test "$(external_env)" = "ARCHESTRA_DATABASE_URL=postgresql://kept"
+# `up` writes nothing of the orchestrator to .env, which a Tilt stack of the
+# same checkout reads too.
+orchestrator_env() {
+  (
+    ENV_FILE="$ARCHESTRA_DEV_LITE_STATE_DIR/orchestrator.env"
+    printf 'ARCHESTRA_ORCHESTRATOR_KUBECONFIG=/tilt/kubeconfig\n' > "$ENV_FILE"
+    ensure_env 0 0 >/dev/null 2>&1
+    grep '^ARCHESTRA_ORCHESTRATOR_' "$ENV_FILE" | sort
+  )
+}
+check ".env keeps the kubeconfig of Tilt, and gets no off switch" test "$(ARCHESTRA_DEV_LITE_KUBECONFIG=/given/kubeconfig orchestrator_env)" = "ARCHESTRA_ORCHESTRATOR_KUBECONFIG=/tilt/kubeconfig"
+
 # vite empties its output directory first: a failed frontend build leaves the
 # last one, also under a caller's `if`, which switches errexit off.
 failed_frontend_build() {
@@ -331,6 +543,8 @@ out="$(reload_beside_backend)"
 check "a production frontend reload stops the backend before it builds" test "$(order_of "$out" "^stop_session backend")" -lt "$(order_of "$out" "^build_frontend")"
 check "and starts it again to serve the new build" test "$(order_of "$out" "^build_frontend")" -lt "$(order_of "$out" "^server backend")"
 check "with no server for the frontend" fails grep -q "^server frontend" <<<"$out"
+reload_kept() { (frontend_mode() { echo build; }; start_backend() { echo "start_backend kept=${STACK_AS_KEPT:-0}"; }; LIFE_ALIVE=" backend" lifecycle cmd_reload frontend); }
+check "and the backend comes back with the settings of the stack" grep -q "^start_backend kept=1" <<<"$(reload_kept)"
 reload_backend_beside_frontend() { (frontend_mode() { echo dev; }; LIFE_ALIVE=" frontend" lifecycle cmd_reload backend); }
 out="$(reload_backend_beside_frontend)"
 check "a backend reload stops the dev server before it builds" test "$(order_of "$out" "^stop_session frontend")" -lt "$(order_of "$out" "^build_backend")"

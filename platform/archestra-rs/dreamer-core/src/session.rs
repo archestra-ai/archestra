@@ -1,10 +1,12 @@
 //! One coding agent session as the Miner reads it: its typed prompts, the agent's answers, its
 //! tool calls with a short summary each, tool errors and interruptions.
 
+use std::collections::{HashMap, HashSet};
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::text::{between, clip, strip, truthy};
+use crate::text::{between, strip, truthy};
 
 /// What an event of a session is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -20,6 +22,9 @@ pub enum Role {
     Error,
     /// The person interrupted the agent.
     Interrupted,
+    /// A tool call that failed before, the same tool with the same summary, now succeeded;
+    /// `text` is its summary, `tool` its name. Other successful results are not kept.
+    Recovered,
 }
 
 /// One event of a session.
@@ -27,7 +32,7 @@ pub enum Role {
 pub struct Event {
     pub role: Role,
     pub text: String,
-    /// The tool's name, for a tool call; "" for the rest.
+    /// The tool's name, for a tool call and a recovery; "" for the rest.
     #[serde(default)]
     pub tool: String,
 }
@@ -45,6 +50,22 @@ pub struct Session {
     /// How many prompts the person typed.
     pub prompts: usize,
     pub events: Vec<Event>,
+    /// Where the agent compacted its context, in order.
+    #[serde(default)]
+    pub compactions: Vec<Compaction>,
+    /// The position in the whole session of this piece's first prompt: the prompts of the
+    /// pieces before it. A prompt is labeled by its position wherever the session is cut.
+    #[serde(default)]
+    pub first_prompt: usize,
+}
+
+/// A compaction of the agent's context: the events before `at` were summed up.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Compaction {
+    /// The index of the first event after the compaction.
+    pub at: usize,
+    /// The timestamp of the compaction, as the file has it.
+    pub time: Option<String>,
 }
 
 impl Session {
@@ -57,6 +78,39 @@ impl Session {
             (Some(a), Some(b)) => (b - a) / 60.0,
             _ => 0.0,
         }
+    }
+
+    /// The session cut at its compactions: each piece is a session of its own. The first keeps
+    /// the id; piece `n` after it gets `<id>-c<n>`. A session never compacted is one piece.
+    pub fn pieces(&self) -> Vec<Session> {
+        let mut out = Vec::new();
+        let (mut from, mut start, mut first_prompt) = (0, self.start.clone(), 0);
+        let ends = self
+            .compactions
+            .iter()
+            .map(|c| (c.at, c.time.clone()))
+            .chain([(self.events.len(), self.end.clone())]);
+        for (n, (to, end)) in ends.enumerate() {
+            let to = to.clamp(from, self.events.len());
+            let events = self.events[from..to].to_vec();
+            let prompts = events.iter().filter(|e| e.role == Role::User).count();
+            out.push(Session {
+                id: match n {
+                    0 => self.id.clone(),
+                    n => format!("{}-c{n}", self.id),
+                },
+                cwd: self.cwd.clone(),
+                title: self.title.clone(),
+                start: start.clone(),
+                end: end.clone(),
+                prompts,
+                events,
+                compactions: Vec::new(),
+                first_prompt,
+            });
+            (from, start, first_prompt) = (to, end, first_prompt + prompts);
+        }
+        out
     }
 }
 
@@ -77,13 +131,14 @@ impl SessionSource for ClaudeCode {
             id: id.to_owned(),
             ..Session::default()
         };
+        let mut calls = Calls::default();
         for line in bytes.split_inclusive(|&b| b == b'\n') {
             let head = &line[..line.len().min(48)];
             if contains(head, b"\"api-request") || contains(head, b"\"file-history") {
                 continue;
             }
             if let Ok(Value::Object(rec)) = serde_json::from_slice::<Value>(line) {
-                read_line(&mut t, &rec);
+                read_line(&mut t, &mut calls, &rec);
             }
         }
         t
@@ -154,7 +209,16 @@ const SUMMARY_KEYS: &[&str] = &[
     "path",
 ];
 
-fn read_line(t: &mut Session, rec: &Map<String, Value>) {
+/// The tool calls of a session as its file is read, to tell a recovery from a plain success.
+#[derive(Default)]
+struct Calls {
+    /// The tool and the summary of each call, by its `tool_use` id.
+    by_id: HashMap<String, (String, String)>,
+    /// The calls, by tool and summary, whose last result was an error.
+    failing: HashSet<(String, String)>,
+}
+
+fn read_line(t: &mut Session, calls: &mut Calls, rec: &Map<String, Value>) {
     let kind = rec.get("type").and_then(Value::as_str).unwrap_or_default();
     if kind == "ai-title" {
         if let Some(title) = rec.get("aiTitle").and_then(Value::as_str)
@@ -197,7 +261,7 @@ fn read_line(t: &mut Session, rec: &Map<String, Value>) {
         _ => return,
     };
     match kind {
-        "user" => read_user(t, rec, &blocks),
+        "user" => read_user(t, calls, rec, &blocks),
         "assistant" => {
             for b in blocks {
                 match b.get("type").and_then(Value::as_str) {
@@ -209,8 +273,13 @@ fn read_line(t: &mut Session, rec: &Map<String, Value>) {
                     }
                     Some("tool_use") => {
                         let name = b.get("name").and_then(Value::as_str).unwrap_or_default();
-                        t.events
-                            .push(event(Role::Tool, &tool_summary(b.get("input")), name));
+                        let summary = tool_summary(b.get("input"));
+                        if let Some(id) = b.get("id").and_then(Value::as_str) {
+                            calls
+                                .by_id
+                                .insert(id.to_owned(), (name.to_owned(), summary.clone()));
+                        }
+                        t.events.push(event(Role::Tool, &summary, name));
                     }
                     _ => {}
                 }
@@ -220,24 +289,53 @@ fn read_line(t: &mut Session, rec: &Map<String, Value>) {
     }
 }
 
-fn read_user(t: &mut Session, rec: &Map<String, Value>, blocks: &[&Map<String, Value>]) {
+fn read_user(
+    t: &mut Session,
+    calls: &mut Calls,
+    rec: &Map<String, Value>,
+    blocks: &[&Map<String, Value>],
+) {
     let origin = rec
         .get("origin")
         .and_then(Value::as_object)
         .and_then(|o| o.get("kind"))
         .and_then(Value::as_str)
         .unwrap_or_default();
+    if truthy(rec.get("isCompactSummary")) {
+        t.compactions.push(Compaction {
+            at: t.events.len(),
+            time: rec
+                .get("timestamp")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+        });
+        return;
+    }
     for b in blocks {
         let kind = b.get("type").and_then(Value::as_str);
         if kind == Some("tool_result") {
-            if truthy(b.get("is_error")) {
-                t.events
-                    .push(event(Role::Error, &block_text(b.get("content")), ""));
+            let call = b
+                .get("tool_use_id")
+                .and_then(Value::as_str)
+                .and_then(|id| calls.by_id.get(id))
+                .cloned();
+            match (truthy(b.get("is_error")), call) {
+                (true, call) => {
+                    t.events
+                        .push(event(Role::Error, &block_text(b.get("content")), ""));
+                    if let Some(call) = call {
+                        calls.failing.insert(call);
+                    }
+                }
+                // The output of a success is dropped; only that it recovered a failure is kept.
+                (false, Some(call)) if calls.failing.remove(&call) => {
+                    t.events.push(event(Role::Recovered, &call.1, &call.0));
+                }
+                (false, _) => {}
             }
             continue;
         }
-        if kind != Some("text") || truthy(rec.get("isMeta")) || truthy(rec.get("isCompactSummary"))
-        {
+        if kind != Some("text") || truthy(rec.get("isMeta")) {
             continue;
         }
         if !origin.is_empty() && origin != "human" {
@@ -312,7 +410,7 @@ fn tool_summary(input: Option<&Value>) -> String {
                 .and_then(Value::as_str)
                 .filter(|v| !v.is_empty())
         })
-        .map(|v| clip(v, 200))
+        .map(str::to_owned)
         .unwrap_or_default()
 }
 
@@ -382,7 +480,7 @@ fn offset_seconds(s: &str) -> Option<i64> {
 }
 
 /// Days since 1970-01-01 of a date of the proleptic Gregorian calendar.
-fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+pub(crate) fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
     let era = if y >= 0 { y } else { y - 399 } / 400;
     let yoe = y - era * 400;
@@ -451,6 +549,114 @@ mod tests {
                 (Role::Error, "boom\n", ""),
                 (Role::Interrupted, "[interrupted the agent]", ""),
             ]
+        );
+    }
+
+    fn call(id: &str, command: &str) -> String {
+        line(serde_json::json!({
+            "type": "assistant", "message": {"content": [
+                {"type": "tool_use", "id": id, "name": "Bash", "input": {"command": command}},
+            ]},
+        }))
+    }
+
+    fn result(id: &str, error: bool) -> String {
+        line(serde_json::json!({
+            "type": "user", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": id, "is_error": error, "content": "output"},
+            ]},
+        }))
+    }
+
+    #[test]
+    fn a_call_that_failed_then_succeeded_is_a_recovery() {
+        let file = [
+            call("a", "cargo test"),
+            result("a", true),
+            call("b", "cargo fmt"),
+            result("b", false),
+            call("c", "cargo test"),
+            result("c", false),
+            // Succeeding again recovers nothing more.
+            call("d", "cargo test"),
+            result("d", false),
+        ]
+        .concat();
+
+        let s = ClaudeCode.read("abc", file.as_bytes());
+
+        let got: Vec<(Role, &str)> = s
+            .events
+            .iter()
+            .filter(|e| e.role != Role::Tool)
+            .map(|e| (e.role, e.text.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            [(Role::Error, "output"), (Role::Recovered, "cargo test")]
+        );
+        assert!(
+            s.events
+                .iter()
+                .all(|e| !(e.role == Role::Recovered && e.tool != "Bash"))
+        );
+    }
+
+    #[test]
+    fn a_session_is_cut_into_pieces_at_its_compactions() {
+        let file = [
+            user("first", "2026-01-02T10:00:00.000Z"),
+            user("second", "2026-01-02T10:10:00.000Z"),
+            line(serde_json::json!({
+                "type": "user", "timestamp": "2026-01-02T11:00:00.000Z", "isCompactSummary": true,
+                "message": {"role": "user", "content": "This session is being continued..."},
+            })),
+            user("third", "2026-01-03T09:00:00.000Z"),
+        ]
+        .concat();
+
+        let s = ClaudeCode.read("abc", file.as_bytes());
+        let pieces = s.pieces();
+
+        assert_eq!(s.prompts, 3);
+        let got: Vec<(&str, usize, Option<&str>, Option<&str>)> = pieces
+            .iter()
+            .map(|p| {
+                (
+                    p.id.as_str(),
+                    p.prompts,
+                    p.start.as_deref(),
+                    p.end.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                (
+                    "abc",
+                    2,
+                    Some("2026-01-02T10:00:00.000Z"),
+                    Some("2026-01-02T11:00:00.000Z")
+                ),
+                (
+                    "abc-c1",
+                    1,
+                    Some("2026-01-02T11:00:00.000Z"),
+                    Some("2026-01-03T09:00:00.000Z")
+                ),
+            ]
+        );
+        assert!(
+            !pieces[1]
+                .events
+                .iter()
+                .any(|e| e.text.contains("continued"))
+        );
+        // The host's prompt positions count across the pieces.
+        assert_eq!(
+            pieces.iter().map(|p| p.first_prompt).collect::<Vec<_>>(),
+            [0, 2]
         );
     }
 }

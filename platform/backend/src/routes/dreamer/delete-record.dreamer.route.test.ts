@@ -44,6 +44,35 @@ describe("DELETE /api/dreamer/records/:id", () => {
     expect((await remove(ctx.alice, id)).statusCode).toBe(404);
   });
 
+  test("a quote of a deleted record's entry leaves the insight that keeps others", async () => {
+    await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
+    await ctx.send(ctx.carol, [{ sessionId: "s2" }]);
+    const mine = await ctx.recordId(ctx.alice, "s1");
+    const theirs = await ctx.recordId(ctx.carol, "s2");
+    const insightId = await ctx.makeInsight({
+      runId: await ctx.makeRun(),
+      kind: "problem",
+      entries: [
+        { recordId: mine, entryId: "p0" },
+        { recordId: theirs, entryId: "p0" },
+      ],
+      quotes: [
+        { recordId: mine, entryId: "p0", text: "alice's words" },
+        { recordId: theirs, entryId: "p0", text: "carol's words" },
+      ],
+    });
+
+    expect((await remove(ctx.alice, mine)).statusCode).toBe(200);
+
+    const [insight] = await db
+      .select({ quotes: schema.dreamerInsightsTable.quotes })
+      .from(schema.dreamerInsightsTable)
+      .where(eq(schema.dreamerInsightsTable.id, insightId));
+    expect(insight.quotes).toEqual([
+      { recordId: theirs, entryId: "p0", text: "carol's words" },
+    ]);
+  });
+
   test("its entries leave every insight and lesson; emptied items are deleted, the others stay", async () => {
     await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
     await ctx.send(ctx.carol, [{ sessionId: "s2" }]);

@@ -14,17 +14,12 @@ import {
   CLAUDE_APPA_PERMISSIONS_SKIPPED_WARNING,
   claudeCodeAppaPermissionRules,
 } from "../agents/claude-code";
-import { CLAUDE_APPA_PERMISSION_TOOL_NAMES } from "../guard/clients/claude-code";
 import type {
   SetupScriptContext,
   SetupScriptProxySection,
   SetupScriptSkillsSection,
 } from "../types";
 import { buildClaudeCodePlan } from "./claude-code";
-import {
-  CLAUDE_CODE_STARTUP_BLOCK,
-  claudeCodeStartupWrapper,
-} from "./startup-wrapper";
 
 const ORIGIN = "https://archestra.example.com";
 
@@ -87,9 +82,13 @@ function context(
   };
 }
 
-function plan(ctx: SetupScriptContext): ConnectPlan {
+function plan(
+  ctx: SetupScriptContext,
+  grant: { appVersion: string | null } | null = null,
+): ConnectPlan {
   const built = buildClaudeCodePlan({
     setup: {} as never,
+    grant,
     context: ctx,
     plan: {
       format: 1,
@@ -115,17 +114,11 @@ function step<T extends ConnectPlan["steps"][number]["type"]>(
   return found as Extract<ConnectPlan["steps"][number], { type: T }>;
 }
 
-function descriptor(built: ConnectPlan) {
-  return JSON.parse(
-    step(built, "claude-code.startup.descriptor", "fileWrite").content,
-  );
-}
-
 const CLAUDE_JSON = { base: "claudeConfigHome", rel: ".claude.json" };
 const SETTINGS = { base: "claudeConfigDir", rel: "settings.json" };
 
 describe("buildClaudeCodePlan", () => {
-  test("sets up every part in today's order, each step tagged with its part", () => {
+  test("sets up every part in today's order, each step tagged with its part, and no launch check", () => {
     const built = plan(context());
     expect(built.steps.map((s) => [s.id, s.part])).toEqual([
       ["claude-code.mcp.local.0", "tools"],
@@ -141,9 +134,6 @@ describe("buildClaudeCodePlan", () => {
       ["claude-code.skills", "skills"],
       ["claude-code.plugin.acme-tools", "plugins"],
       ["claude-code.plugin.acme-review", "plugins"],
-      ["claude-code.startup.descriptor", "launch"],
-      ["claude-code.startup.wrapper", "launch"],
-      ["claude-code.startup.notice", "launch"],
     ]);
     expect(built.needsGit).toBe(true);
     expect(built).toMatchObject({
@@ -189,11 +179,6 @@ describe("buildClaudeCodePlan", () => {
         values: claudeCodeAppaPermissionRules(MCP),
       },
     );
-    expect(descriptor(built).permissions).toEqual({
-      serverName: "prod_gateway",
-      toolNames: [...CLAUDE_APPA_PERMISSION_TOOL_NAMES],
-      stepId: "claude-code.permissions",
-    });
   });
 
   test("a gateway name that cannot be a rule gets today's warning instead", () => {
@@ -207,7 +192,6 @@ describe("buildClaudeCodePlan", () => {
     expect(built.steps.map((s) => s.id)).not.toContain(
       "claude-code.permissions.notice",
     );
-    expect(descriptor(built).permissions).toBeNull();
   });
 
   test("a virtual key goes into the env and replaces no provider sign-in", () => {
@@ -336,28 +320,7 @@ describe("buildClaudeCodePlan", () => {
     expect(built.steps.map((s) => [s.id, s.part])).toEqual([
       ["claude-code.marketplace", "plugins"],
       ["claude-code.plugin.acme-tools", "plugins"],
-      ["claude-code.startup.descriptor", "launch"],
-      ["claude-code.startup.wrapper", "launch"],
-      ["claude-code.startup.notice", "launch"],
     ]);
-    const read = descriptor(built);
-    expect(read.resources).toEqual([
-      {
-        part: "plugins",
-        label: "Plugins marketplace (acme-skills)",
-        failName: "Plugins marketplace (acme-skills)",
-        query: null,
-        ref: null,
-      },
-    ]);
-    expect(read.refresh).toEqual({
-      marketplace: "acme-skills",
-      plugins: ["acme-tools"],
-    });
-    // Without a gateway or proxy in the URLs, the origin is the one redeemed on.
-    expect(read.origin).toBe(ORIGIN);
-    expect(read.prompt).toBeNull();
-    expect(read.instructions).toBeNull();
   });
 
   test("two plugin names that make the same id stay apart", () => {
@@ -369,88 +332,12 @@ describe("buildClaudeCodePlan", () => {
     ).toEqual(["claude-code.plugin.a-b", "claude-code.plugin.a-b-2"]);
   });
 
-  test("the launch check's descriptor carries what the check needs", () => {
-    const read = descriptor(plan(context()));
-    expect(read).toMatchObject({
-      format: 1,
-      clientId: "claude-code",
-      label: "Claude Code",
-      command: "claude",
-      promptName: "Claude",
-      appName: "Archestra",
-      origin: ORIGIN,
-      toolPrefix: "archestra__",
-      nonInteractiveArgs: ["-p", "--print"],
-      instructions: {
-        url: `${ORIGIN}/v1/connection-instructions`,
-        token: "cmi1_instructions_token",
-      },
-      refresh: {
-        marketplace: "acme-skills",
-        plugins: ["acme-skills", "acme-tools", "Acme Review"],
-      },
-    });
-    expect(read.utilitySubcommands).toContain("mcp");
-    expect(read.prompt.skipFlags).toContain("--append-system-prompt-file");
-    // Today's labels and fail names, in today's order.
-    expect(read.resources).toEqual([
-      {
-        part: "proxy",
-        label: "LLM proxy (Anthropic)",
-        failName: "LLM proxy (profile-123)",
-        query: "llm",
-        ref: "profile-123",
-      },
-      {
-        part: "tools",
-        label: "MCP gateway (prod_gateway)",
-        failName: "MCP gateway (prod-gateway)",
-        query: "mcp",
-        ref: "prod-gateway",
-      },
-      {
-        part: "skills",
-        label: "Skills + plugins marketplace (acme-skills)",
-        failName: "Skills + plugins marketplace (acme-skills)",
-        query: null,
-        ref: null,
-      },
-    ]);
-    expect(
-      step(plan(context()), "claude-code.startup.descriptor", "fileWrite"),
-    ).toMatchObject({
-      path: { base: "archestraDir", rel: "connect/startup/claude-code.json" },
-      mode: "private",
-    });
-  });
-
-  test("the launch check goes into bash and zsh, or PowerShell on Windows", () => {
-    expect(
-      step(plan(context()), "claude-code.startup.wrapper", "profileBlock"),
-    ).toMatchObject({
-      block: CLAUDE_CODE_STARTUP_BLOCK,
-      shells: {
-        bash: claudeCodeStartupWrapper("bash"),
-        zsh: claudeCodeStartupWrapper("zsh"),
-      },
-    });
-    const windows = step(
-      plan(context({ platform: "windows" })),
-      "claude-code.startup.wrapper",
-      "profileBlock",
-    );
-    expect(windows.shells).toEqual({
-      powershell: claudeCodeStartupWrapper("powershell"),
-    });
-  });
-
-  test("ends with today's summary, sign-in and launch", () => {
+  test("ends with today's summary, sign-in and the start command, with no launch check", () => {
     const built = plan(context());
     expect(built.ending.parts.map((part) => part.name)).toEqual([
       "Tools",
       "LLM proxy",
       "Skills, plugins",
-      "Launch check",
     ]);
     expect(built.ending.signIn).toEqual({
       argv: ["claude", "mcp", "login", "prod_gateway"],
@@ -513,5 +400,80 @@ describe("buildClaudeCodePlan", () => {
     const built = plan(context({ mcp: null, proxy: null, skills: null }));
     expect(built.steps).toEqual([]);
     expect(built.ending.parts).toEqual([]);
+  });
+});
+
+describe("buildClaudeCodePlan with a CLI grant", () => {
+  const GRANT = { appVersion: "2.1.347" };
+
+  test("Claude Code gets the gateway's token from archestra token at each connection", () => {
+    const built = plan(context({ proxy: null, skills: null }), GRANT);
+    // One step writes the whole entry: two steps cannot change one place.
+    expect(
+      step(built, "claude-code.mcp", "jsonSetProgramCommand"),
+    ).toMatchObject({
+      part: "tools",
+      file: CLAUDE_JSON,
+      at: ["mcpServers", MCP.serverName],
+      args: [
+        "token",
+        "--url",
+        ORIGIN,
+        "--for",
+        "mcp",
+        "--resource",
+        MCP.url,
+        "--format",
+        "headers",
+      ],
+      within: { value: { type: "http", url: MCP.url }, key: "headersHelper" },
+    });
+    // No gateway sign-in to run or to undo.
+    expect(built.ending.signIn).toBeNull();
+  });
+
+  test("passthrough writes no key: the identity comes from the headers helper", () => {
+    const built = plan(context({ proxy: ANTHROPIC_PASSTHROUGH }), GRANT);
+    expect(
+      step(built, "claude-code.proxy.stale-auth-token", "jsonRemove"),
+    ).toMatchObject({ at: ["env", "ANTHROPIC_AUTH_TOKEN"], owned: true });
+    expect(
+      step(built, "claude-code.proxy.headers", "jsonStringLines").lines,
+    ).toEqual([`${EXTERNAL_AGENT_ID_HEADER}: ${CLAUDE_CODE_CLIENT_ID}`]);
+    expect(
+      step(built, "claude-code.proxy.headers-helper", "jsonSetProgramCommand"),
+    ).toMatchObject({
+      part: "proxy",
+      file: SETTINGS,
+      at: ["customHeadersHelper"],
+      args: ["token", "--url", ORIGIN, "--for", "llm", "--format", "headers"],
+    });
+    expect(JSON.stringify(built)).not.toContain("arch_passthrough_value");
+  });
+
+  test("a Claude Code without customHeadersHelper gets the tools and no proxy", () => {
+    for (const appVersion of ["2.1.340", null]) {
+      const built = plan(context({ proxy: ANTHROPIC_PASSTHROUGH }), {
+        appVersion,
+      });
+      expect(built.steps.some((s) => s.part === "proxy")).toBe(false);
+      expect(step(built, "claude-code.proxy.too-old", "note").text).toContain(
+        "Claude Code 2.1.341 or later",
+      );
+      expect(built.ending.parts.map((p) => p.name)).not.toContain("LLM proxy");
+      expect(
+        step(built, "claude-code.mcp", "jsonSetProgramCommand").within,
+      ).toBeDefined();
+    }
+  });
+
+  test("a key of Archestra and Bedrock keep their steps", () => {
+    for (const proxy of [ANTHROPIC_KEY, BEDROCK]) {
+      const withGrant = plan(context({ proxy }), { appVersion: "2.1.300" });
+      const without = plan(context({ proxy }));
+      expect(withGrant.steps.filter((s) => s.part === "proxy")).toEqual(
+        without.steps.filter((s) => s.part === "proxy"),
+      );
+    }
   });
 });

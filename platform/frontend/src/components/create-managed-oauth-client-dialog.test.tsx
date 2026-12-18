@@ -28,8 +28,11 @@ import {
   useAppearanceSettings,
   useOrganization,
 } from "@/lib/organization.query";
-import { teamEditGrants } from "@/lib/teams/team-access.test-data";
-import { useMyTeams, useTeams } from "@/lib/teams/team.query";
+import {
+  managedTeamsOf,
+  teamEditGrants,
+} from "@/lib/teams/team-access.test-data";
+import { useManagedTeams, useMyTeams, useTeams } from "@/lib/teams/team.query";
 import { CreateManagedOAuthClientDialog } from "./create-managed-oauth-client-dialog";
 import {
   OAuthClientAccessFields,
@@ -53,6 +56,7 @@ vi.mock("@/lib/llm-models.query", () => ({
 vi.mock("@/lib/teams/team.query", () => ({
   useTeams: vi.fn(),
   useMyTeams: vi.fn(),
+  useManagedTeams: vi.fn(),
 }));
 
 // Radix Popper / floating-ui needs ResizeObserver as a real constructor
@@ -104,6 +108,9 @@ function renderDialog(
 }
 
 beforeEach(() => {
+  vi.mocked(useManagedTeams).mockImplementation(
+    managedTeamsOf({ useMyTeams, useScopedCapabilities }) as never,
+  );
   vi.mocked(useScopedCapabilities).mockReturnValue(
     teamEditGrants("team-platform"),
   );

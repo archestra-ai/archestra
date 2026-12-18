@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { OAUTH_SCOPES } from "@archestra/shared";
+import { CONNECT_OAUTH_SCOPE, OAUTH_SCOPES } from "@archestra/shared";
 import ipaddr from "ipaddr.js";
 import { type Agent as UndiciAgent, request as undiciRequest } from "undici";
 import { LRUCacheManager } from "@/cache-manager";
@@ -123,11 +123,16 @@ export async function ensureCimdClientRegistered(
   // scopes against the client's *stored* scopes, so leaving this null would let
   // `ensureOfflineAccessScope` later coalesce it into a partial array that omits
   // `mcp` (causing `invalid_scope`). Honor the scope declared in the CIMD
-  // document; when absent, default to the full supported set — matching the
-  // provider's own null-scopes fallback.
+  // document; when absent, default to every scope a third-party client may
+  // hold. The first-party CLI's connect scope is never included.
+  if (metadata.scope?.split(" ").includes(CONNECT_OAUTH_SCOPE)) {
+    throw new CimdError(
+      "The connect scope is reserved for the archestra program.",
+    );
+  }
   const scopes = metadata.scope
     ? metadata.scope.split(" ").filter(Boolean)
-    : [...OAUTH_SCOPES];
+    : OAUTH_SCOPES.filter((scope) => scope !== CONNECT_OAUTH_SCOPE);
 
   await OAuthClientModel.upsertFromCimd({
     id: crypto.randomUUID(),

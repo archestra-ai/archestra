@@ -730,6 +730,7 @@ impl State {
             organization_id: input.organization_id.clone(),
             session_id: input.session_id.clone(),
             caller_id: input.caller_id.clone(),
+            agent_id: input.agent_id.clone(),
             withhold_content: input.withhold_consult_content,
         };
         let child_return = input.event == HookEventKind::ChildReturn;

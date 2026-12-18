@@ -135,6 +135,7 @@ function describeClient(client: ManagedOauthClient) {
     includeFutureProviders: client.includeFutureProviders,
     modelPoolIds: client.modelPoolIds,
     autoRouterIds: client.autoRouterIds,
+    a2aTraceMode: client.a2aTraceMode,
     redirectUris: client.redirectUris,
     disabled: client.disabled,
     authorName: client.authorName,

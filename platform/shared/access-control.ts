@@ -62,7 +62,10 @@ export const allAvailableActions: Record<Resource, Action[]> = {
   // Other
   chat: ["read", "create", "update", "delete", "full-view"],
   project: ["read", "create", "update", "delete"],
-  log: ["read", "admin"],
+  // "read-metadata" lists the caller's own sessions with usage and tool
+  // outcomes but no content, for integrations that report on their runs
+  // without reading prompts. "read" implies it (see withDerivedPermissions).
+  log: ["read", "read-metadata", "admin"],
   // "read" shows the consults and yells of your own sessions, and resolves
   // those yells; "admin" widens that to the whole organization. Separate from
   // `log`, so triaging Guardrails does not also open every member's LLM and
@@ -125,7 +128,7 @@ export const editorPermissions: Record<Resource, Action[]> = {
   project: ["read", "create", "update", "delete"],
   // Editors see only their own logs; org-wide visibility is each log
   // resource's `admin`, reserved for admin-tier roles.
-  log: ["read"],
+  log: ["read", "read-metadata"],
   guardrailsLog: ["read"],
 
   // Administration (overrides better-auth defaults to add "read" where needed)
@@ -243,16 +246,22 @@ export function findUngrantablePermissions(
 }
 
 /**
- * Fills in the permissions no one grants directly. Inviting people is part of
- * adding members, so a role's `invitation` actions always follow
+ * Fills in the permissions a role holds by implication. Inviting people is
+ * part of adding members, so a role's `invitation` actions always follow
  * `member:create` — Better Auth still checks `invitation` itself, which is why
- * the stored role carries it.
+ * the stored role carries it. And `log:read` includes `log:read-metadata`.
  */
 export function withDerivedPermissions(permissions: Permissions): Permissions {
   const { invitation: _invitation, ...granted } = permissions;
-  return granted.member?.includes("create")
+  const derived: Permissions = granted.member?.includes("create")
     ? { ...granted, invitation: [...allAvailableActions.invitation] }
     : granted;
+  // Reading logs includes reading their metadata. Roles stored before
+  // `log:read-metadata` existed keep the session list without an edit.
+  if (derived.log?.includes("read") && !derived.log.includes("read-metadata")) {
+    return { ...derived, log: [...derived.log, "read-metadata"] };
+  }
+  return derived;
 }
 
 export const adminPermissions: Record<Resource, Action[]> = {
@@ -270,7 +279,7 @@ export const adminPermissions: Record<Resource, Action[]> = {
  */
 export const platformAdminPermissions: Record<Resource, Action[]> = {
   ...allAvailableActions,
-  log: ["read"],
+  log: ["read", "read-metadata"],
   auditLog: ["read"],
   guardrailsLog: ["read"],
   member: allAvailableActions.member.filter((a) => a !== "impersonate"),
@@ -425,6 +434,8 @@ export const permissionDescriptions: Record<string, string> = {
   "project:delete": "Delete projects and schedules",
   "log:read":
     "View your own LLM proxy and MCP tool call logs in the active organization",
+  "log:read-metadata":
+    "List your own LLM sessions with usage and tool outcomes, without prompts or responses",
 
   // Administration
   "member:read": "View organization members and their roles",
@@ -637,8 +648,7 @@ export const requiredEndpointPermissionsMap: Partial<
 
   // Connection setup: resource-level checks (mcpGateway/llmProxy read access,
   // skill admin) are conditional on what the setup includes and enforced in
-  // the route handler. The script GET is public (token-authenticated).
-  [RouteId.GetClientConnectionInstaller]: {},
+  // the route handler.
   [RouteId.StartClientConnection]: {},
   [RouteId.PollClientConnection]: {},
   // Any signed-in user may review a request and approve their own setup.
@@ -646,22 +656,32 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.GetClientConnection]: {},
   [RouteId.DecideClientConnection]: {},
   // Public calls of the `archestra` program, authenticated by a ticket, the
-  // device code or a setup's revoke token.
+  // device code, a setup's legacy token or the CLI grant's connect token.
+  [RouteId.RedeemClientConnectionGrant]: {},
+  [RouteId.GetClientConnectionAccount]: {},
   [RouteId.GetClientConnectionPlan]: {},
   [RouteId.RefreshClientConnectionPlan]: {},
+  [RouteId.PrepareClientConnectionSetups]: {},
   [RouteId.ReissueClientConnectionTicket]: {},
   [RouteId.ReportClientConnectionResult]: {},
   [RouteId.RevokeClientConnectionSetup]: {},
-  // Connect runs: any signed-in user makes and reads their own (the service
-  // answers another user's as unknown); the program's take is public, as a
-  // run id lets it name the page's click and nothing more.
-  [RouteId.StartClientConnectionRun]: {},
-  [RouteId.GetClientConnectionRun]: {},
-  [RouteId.TakeClientConnectionRun]: {},
+  // Session uploads of the `archestra` program, authenticated by its device
+  // key in the route.
+  [RouteId.GetSessionUploadState]: {},
+  [RouteId.PutCodingSession]: {},
+  [RouteId.PutCodingSessionFile]: {},
+  [RouteId.PutAgentSetup]: {},
+  // The personal Dreamer proposals the `archestra` program applies,
+  // authenticated by its device key in the route.
+  [RouteId.GetDreamerDeviceProposals]: {},
+  [RouteId.GetDreamerDeviceWaitingProposals]: {},
+  [RouteId.PutDreamerDeviceApply]: {},
+  [RouteId.PutDreamerDeviceUndo]: {},
   // Desktop devices. The tunnel client's own calls are public: sign-in start and
   // poll carry a polling proof, the program download and its install scripts
   // are not secret, and the tunnel endpoints authenticate with the device key.
   [RouteId.StartDesktopDeviceSignIn]: {},
+  [RouteId.RegisterDesktopDeviceWithGrant]: {},
   [RouteId.PollDesktopDeviceSignIn]: {},
   [RouteId.DownloadArchestraCli]: {},
   [RouteId.DownloadArchestraCliApp]: {},
@@ -684,7 +704,6 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.CreateDesktopDeviceSetupCode]: {},
   [RouteId.GetDesktopDeviceSetupSignIn]: {},
   [RouteId.GetDesktopDevices]: {},
-  [RouteId.DeleteDesktopDevice]: {},
   [RouteId.UpdateDesktopDeviceServer]: {},
   [RouteId.RestartDesktopDeviceServer]: {},
   [RouteId.TestDesktopDeviceServer]: {},
@@ -696,20 +715,10 @@ export const requiredEndpointPermissionsMap: Partial<
   // never a known 404. Reads nothing protected — the answer is the same for
   // every caller — so any authenticated member may ask.
   [RouteId.GetMfilesVafAddOnDistribution]: {},
-  // Provisions a personal virtual key for the manual /connection flow. The
-  // llmVirtualKey:create check is enforced in the handler (mirrors the
-  // virtual-key branch of CreateConnectionSetup).
-  [RouteId.CreateConnectionVirtualKey]: {},
-  // Provisions a personal passthrough key for the manual /connection flow
-  // (X-Archestra-Virtual-Key attribution). llmVirtualKey:create + llmProxy read
-  // access are enforced in the handler.
-  [RouteId.CreateConnectionPassthroughKey]: {},
-  // A signed-in member lists and disconnects only their own connected clients.
+  // A signed-in member lists only their own connected clients.
   [RouteId.GetConnectedClients]: {},
-  [RouteId.DisconnectConnectedClient]: {},
-  // A reference for the member's own cleanup prompt; the handler takes a
-  // browser session only.
-  [RouteId.GetDisconnectReference]: {},
+  [RouteId.GetConnectedDevices]: {},
+  [RouteId.RevokeConnectedDevice]: {},
   /**
    * Existence check for a connected remote, used by the Claude Code startup
    * guard on machines with no session. Returns only ok/missing.
@@ -868,8 +877,11 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.GetUniqueUserIds]: {
     log: ["read"],
   },
+  // `log:read-metadata` is enough for the session list: without `log:read`
+  // the handler returns the caller's sessions with their previews and
+  // titles withheld.
   [RouteId.GetInteractionSessions]: {
-    log: ["read"],
+    log: ["read-metadata"],
   },
   [RouteId.GetInteractionSessionLineage]: {
     log: ["read"],
@@ -880,7 +892,7 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.GetLlmProxyLogAutoRouting]: { log: ["read"] },
   [RouteId.GetLlmProxyLogExternalAgentIds]: { log: ["read"] },
   [RouteId.GetLlmProxyLogUserIds]: { log: ["read"] },
-  [RouteId.GetLlmProxyLogSessions]: { log: ["read"] },
+  [RouteId.GetLlmProxyLogSessions]: { log: ["read-metadata"] },
   [RouteId.GetLlmProxyLogSessionLineage]: { log: ["read"] },
   [RouteId.GetLlmProxyLogSessionChatErrors]: { log: ["read"] },
   [RouteId.GetLlmProxyLogSessionHandoffs]: { log: ["read"] },
@@ -1015,6 +1027,9 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.HandleOAuthCallback]: {
     mcpServerInstallation: ["create"],
   },
+  // Public: remote MCP servers' authorization servers fetch this instance's
+  // Client ID Metadata Document to identify it as an OAuth client.
+  [RouteId.GetMcpOAuthClientMetadataDocument]: {},
   [RouteId.GetTeams]: {
     team: ["read"],
   },
@@ -2224,18 +2239,27 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.PostDreamerRecords]: {},
   [RouteId.GetDreamerRecords]: {},
   [RouteId.GetDreamerRecord]: {},
-  [RouteId.PutDreamerSetup]: {},
   [RouteId.StartDreamerRun]: {},
+  [RouteId.StopDreamerRun]: {},
   [RouteId.GetDreamerRuns]: {},
   [RouteId.GetDreamerRun]: {},
   [RouteId.GetDreamerInsights]: {},
   [RouteId.GetDreamerInsight]: {},
   [RouteId.GetDreamerProposals]: {},
   [RouteId.GetDreamerProposal]: {},
+  [RouteId.ApplyDreamerProposal]: {},
+  [RouteId.UndoDreamerProposal]: {},
   [RouteId.PutDreamerLabel]: {},
   [RouteId.DeleteDreamerLabel]: {},
   // Only the record's person may delete it; the service checks.
   [RouteId.DeleteDreamerRecord]: {},
+  [RouteId.GetDreamerSettings]: {},
+  [RouteId.GetDreamerPeople]: {},
+  [RouteId.PutDreamerSettings]: {},
+  // The Curator reads private repositories with an organization credential:
+  // organization admins decide which App and which repositories.
+  [RouteId.GetDreamerRepoAccess]: { organizationSettings: ["read"] },
+  [RouteId.PutDreamerRepoAccess]: { organizationSettings: ["update"] },
   // Config endpoint - any authenticated user can access
   [RouteId.GetConfig]: {},
   // Bundles the signed-in user's own startup reads; each part is self-scoped.

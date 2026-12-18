@@ -3,9 +3,11 @@ import { parseISO } from "date-fns/parseISO";
 import type {
   DreamerChangeKind,
   DreamerEntry,
+  DreamerInsightKind,
   DreamerProposal,
   DreamerRun,
   DreamerScope,
+  DreamerSkipReason,
 } from "./dreamer.query";
 
 export const CHANGE_KIND_LABELS: Record<DreamerChangeKind, string> = {
@@ -15,13 +17,23 @@ export const CHANGE_KIND_LABELS: Record<DreamerChangeKind, string> = {
   setup: "Setup change",
 };
 
-export const SCOPE_LABELS: Record<DreamerScope, string> = {
-  personal: "Personal",
-  team: "Shared",
+export const SKIP_REASON_LABELS: Record<DreamerSkipReason, string> = {
+  already_covered: "Already covered",
+  no_matching_sink: "No place to put it yet",
+  not_actionable: "Nothing to act on",
+  insufficient_audience: "Too few people",
+  dismissed: "Dismissed earlier",
 };
 
-/** The scopes in the order the UI lists them. */
-export const SCOPES: DreamerScope[] = ["personal", "team"];
+export const INSIGHT_KIND_LABELS: Record<DreamerInsightKind, string> = {
+  problem: "Problem",
+  chore: "Chore",
+};
+
+export const SCOPE_LABELS: Record<DreamerScope, string> = {
+  personal: "Personal",
+  team: "Team",
+};
 
 /** A commit as the UI shows it: its first seven characters. */
 export function shortSha(sha: string): string {
@@ -37,13 +49,40 @@ export function runLabel(run: DreamerRun): string {
   ].join(" · ");
 }
 
+/**
+ * Where the run is: "Queued", "Grouper · 12 calls · 300 pieces",
+ * "Done · 41 calls · 300 pieces", "Failed: <error>". A run counts session
+ * records, the pieces of sessions cut at their compactions.
+ */
+export function runStatusLabel(run: DreamerRun): string {
+  if (run.status === "failed") return `Failed: ${run.error ?? "unknown error"}`;
+  if (run.status === "queued") return "Queued";
+  if (run.status === "running" && run.stage === "miner") {
+    return `Miner ${run.sessionsMined}/${run.sessions ?? 0}`;
+  }
+  const step =
+    run.status === "done"
+      ? "Done"
+      : run.stage === "curator"
+        ? "Curator"
+        : run.stage === "grouper"
+          ? "Grouper"
+          : "Reading sessions";
+  const calls = `${run.callsDone} ${run.callsDone === 1 ? "call" : "calls"}`;
+  const pieces =
+    run.sessions === null ? null : countLabel(run.sessions, "piece", "pieces");
+  // A done run keeps a note of what it could not finish.
+  const notice = run.status === "done" ? run.error : null;
+  return [step, calls, pieces, notice].filter(Boolean).join(" · ");
+}
+
 /** A session day (`YYYY-MM-DD`) or a timestamp as "3 Dec". */
 export function formatDay(day: string): string {
   return format(parseISO(day), "d MMM");
 }
 
 /** "4 of 243"; just "4" when the total is not known. */
-export function sessionsLabel(n: number, m: number | null): string {
+export function ofLabel(n: number, m: number | null): string {
   return m === null ? `${n}` : `${n} of ${m}`;
 }
 
@@ -66,12 +105,17 @@ export function countLabel(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`;
 }
 
-/** The sessions, people and repos the entries come from. */
+/** The names of the people the entries come from, and their repos. */
 export function entrySources(entries: DreamerEntry[]) {
   return {
-    sessions: new Set(entries.map((entry) => entry.recordId)).size,
-    people: new Set(entries.map((entry) => entry.userId)).size,
-    repos: new Set(entries.map((entry) => entry.repo).filter(Boolean)).size,
+    people: [
+      ...new Map(
+        entries.map((entry) => [entry.userId, entry.userName]),
+      ).values(),
+    ].sort((a, b) => a.localeCompare(b)),
+    repos: [
+      ...new Set(entries.map((entry) => entry.repo).filter(Boolean)),
+    ].sort(),
   };
 }
 
@@ -127,93 +171,36 @@ export function proposalDiff(proposal: DreamerProposal): {
   }
 }
 
-// === Sending sessions ===
+/**
+ * A pull request's link as `owner/repo#12`; another link as it is.
+ */
+export function pullRequestLabel(url: string): string {
+  const match = /^https?:\/\/[^/]+\/([^/]+\/[^/]+)\/pull\/(\d+)/.exec(url);
+  return match ? `${match[1]}#${match[2]}` : url;
+}
+
+// === The owner filter ===
 
 /**
- * Adds the lines that turn the dreamer on to the config file of the machine.
- * Until they are there, the CLI does not know the word `dreamer`.
+ * Which items a Dreamer list shows: all, "mine" (with an entry of mine),
+ * the team's ("shared"), or the user id of one person (a dreamer admin's pick).
  */
-export const DREAMER_ON_COMMAND = `mkdir -p ~/.archestra && printf 'dreamer:\\n  enabled: true\\n' \\
-  >> ~/.archestra/config.yaml`;
+export const OWNER_ALL = "all";
 
-/** Sends the person's sessions; it asks y/n in a terminal before it starts. */
-export const DREAMER_MINE_COMMAND = "archestra dreamer mine";
-
-/**
- * What a person pastes into a coding agent so that it connects the machine
- * for them. The agent must not ask for the API key in the chat, and must not
- * send the sessions itself: that command asks the person y/n in a terminal.
- */
-export function dreamerSendPrompt(
-  appName: string,
-  installCommand: string,
-  connectCommand: string,
-): string {
-  return [
-    `Connect this machine to the ${appName} dreamer. Run commands 1 to 3 in order.`,
-    "",
-    "1. Install the archestra CLI:",
-    "",
-    installCommand,
-    "",
-    "2. Turn the dreamer on in the config file of the CLI, ~/.archestra/config.yaml. If the file already has a `dreamer:` section, set `enabled: true` in it and do not run this command:",
-    "",
-    DREAMER_ON_COMMAND,
-    "",
-    "3. Connect it:",
-    "",
-    connectCommand,
-    "",
-    "This command reads my API key from the ARCHESTRA_API_KEY variable, or asks for it on standard input. If the variable is not set, do not ask me to paste the key here: ask me to run this command myself in a terminal.",
-    "",
-    "4. Then my sessions are sent with:",
-    "",
-    DREAMER_MINE_COMMAND,
-    "",
-    `Do not run \`${DREAMER_MINE_COMMAND}\` yourself: it asks me y/n in a terminal. Ask me to run it.`,
-  ].join("\n");
+/** The `owner` URL parameter; missing is all. */
+export function parseOwnerFilter(raw: string | null): string {
+  return raw || OWNER_ALL;
 }
 
-// === The scope filter ===
-
-/** Which items a Dreamer list shows, by their scope: Personal and Shared. */
-export type DreamerScopeFilter = Record<DreamerScope, boolean>;
-
-export const DEFAULT_SCOPE_FILTER: DreamerScopeFilter = {
-  personal: true,
-  team: true,
-};
-
-/** The `scope` URL parameter ("personal,team"); missing or empty is the default. */
-export function parseScopeFilter(raw: string | null): DreamerScopeFilter {
-  const picked = new Set((raw ?? "").split(",").filter(Boolean));
-  const filter = {
-    personal: picked.has("personal"),
-    team: picked.has("team"),
-  };
-  return filter.personal || filter.team ? filter : DEFAULT_SCOPE_FILTER;
-}
-
-/** The URL parameter for the filter, or null for the default. */
-export function serializeScopeFilter(
-  filter: DreamerScopeFilter,
-): string | null {
-  const value = SCOPES.filter((scope) => filter[scope]).join(",");
-  return value === SCOPES.join(",") ? null : value;
-}
-
-/** "Personal · Shared", "Personal" */
-export function scopeFilterSummary(filter: DreamerScopeFilter): string {
-  return SCOPES.filter((scope) => filter[scope])
-    .map((scope) => SCOPE_LABELS[scope])
-    .join(" · ");
-}
-
-export function matchesScopeFilter(
-  item: { scope: DreamerScope },
-  filter: DreamerScopeFilter,
-): boolean {
-  return filter[item.scope];
+/** The owner a list asks the server for; undefined for all. */
+export function ownerQuery(
+  owner: string,
+  tab: "records" | "items",
+): string | undefined {
+  if (owner === OWNER_ALL) return undefined;
+  // A record is never the team's: that pick shows all records.
+  if (tab === "records" && owner === "shared") return undefined;
+  return owner;
 }
 
 // === internal ===

@@ -593,6 +593,61 @@ describe("OpenAI proxy streaming", () => {
   });
 });
 
+describe("OpenAI session-affinity header forwarding", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  test("forwards session-affinity headers, not credentials, upstream", async ({
+    makeAgent,
+    makeMember,
+    makeUser,
+  }) => {
+    let captured: Record<string, string> | undefined;
+    vi.spyOn(openaiAdapterFactory, "createClient").mockImplementation(((
+      _apiKey: string | undefined,
+      options: unknown,
+    ) => {
+      captured = (options as { defaultHeaders?: Record<string, string> })
+        ?.defaultHeaders;
+      return createOpenAiTestClient() as never;
+    }) as never);
+
+    const app = createOpenAiRouteTestApp();
+    await app.register(openAiProxyRoutes);
+    const agent = await makeAgent({ name: "Affinity Agent" });
+    const owner = await makeUser();
+    await makeMember(owner.id, agent.organizationId);
+    const virtualKey = await makePassthroughCredential({
+      organizationId: agent.organizationId,
+      ownerId: owner.id,
+    });
+
+    const response = await app.inject({
+      method: "POST",
+      url: `/v1/openai/${agent.id}/chat/completions`,
+      headers: {
+        "content-type": "application/json",
+        authorization: "Bearer test-key",
+        "x-archestra-virtual-key": virtualKey,
+        "x-claude-code-session-id": "cc-session-1",
+        "x-session-affinity": "affinity-1",
+      },
+      payload: {
+        model: "gpt-4o",
+        messages: [{ role: "user", content: "Hello!" }],
+        stream: false,
+      },
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(captured).toEqual({
+      "x-claude-code-session-id": "cc-session-1",
+      "x-session-affinity": "affinity-1",
+    });
+  });
+});
+
 describe("OpenAI cost tracking", () => {
   beforeEach(() => {
     vi.spyOn(openaiAdapterFactory, "createClient").mockImplementation(

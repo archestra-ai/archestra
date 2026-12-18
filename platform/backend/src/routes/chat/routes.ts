@@ -273,7 +273,10 @@ import {
   runSandboxCommandTurn,
 } from "./sandbox-command-turn";
 import { withStreamIdleTimeout } from "./stream-idle-timeout";
-import { createToolCallRepair } from "./tool-call-repair";
+import {
+  createInvalidToolInputTracker,
+  createToolCallRepair,
+} from "./tool-call-repair";
 import { createToolUiStartTransform } from "./tool-ui-stream";
 import { sendGatedUiMessageStreamResponse } from "./ui-stream-response";
 
@@ -1587,6 +1590,7 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
                 // handler render them as tool-level errors instead of failing
                 // the run.
                 const toolExecutionErrors = new Set<unknown>();
+                const invalidToolInput = createInvalidToolInputTracker();
                 // Computed in the model stream's onFinish, emitted by the
                 // abortive-turn tracker's flush (which runs after it).
                 let turnNoticeChunk: UIMessageChunk | null = null;
@@ -1670,6 +1674,7 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
                     config.chat.modelStreamIdleTimeoutMs,
                   ),
                   messages: modelMessages,
+                  experimental_transform: invalidToolInput.transform,
                   experimental_onToolCallFinish: (event) => {
                     if (!event.success) {
                       toolExecutionErrors.add(event.error);
@@ -2116,7 +2121,7 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
                 }
 
                 // Send the per-model generation parameters
-                // (num_ctx, num_predict, top_k, think, …) on native Ollama turns.
+                // (num_ctx, num_predict, top_k, …) on native Ollama turns.
                 // These are the values `/v1` cannot carry; the native adapter
                 // forwards them into the `/api/chat` `options` bag. Must run
                 // AFTER the budget above: Ollama reads the output cap from
@@ -2139,14 +2144,6 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
                       ...streamTextConfig.providerOptions,
                       ...ollamaTurn.providerOptions,
                     };
-                    // Carries the explicit-thinking marker to the fetch wrapper,
-                    // which strips it before the request leaves this process.
-                    if (ollamaTurn.headers) {
-                      streamTextConfig.headers = {
-                        ...streamTextConfig.headers,
-                        ...ollamaTurn.headers,
-                      };
-                    }
                   }
                 }
 
@@ -2226,6 +2223,10 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
                   onError: (error) => {
                     const incomingErrorMessage = errorMessage(error);
                     if (returnedChatErrorPayloads.has(incomingErrorMessage)) {
+                      return incomingErrorMessage;
+                    }
+
+                    if (invalidToolInput.isInvalidToolInput(error)) {
                       return incomingErrorMessage;
                     }
 

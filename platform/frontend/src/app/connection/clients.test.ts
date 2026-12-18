@@ -21,7 +21,6 @@ import {
   type ProxyStep,
   visibleClients,
 } from "./clients";
-import { SKILL_MARKETPLACE_CLIENTS } from "./skills-marketplace-clients";
 
 describe("shared Grok client connection", () => {
   it("configures the native proxy route and session-correlated MCP instead of duplicating the placeholder", () => {
@@ -62,22 +61,6 @@ describe("shared Grok client connection", () => {
 });
 
 describe("Cursor connection instructions", () => {
-  it("installs shared skills in Cursor's discovered skills folder", () => {
-    const client = SKILL_MARKETPLACE_CLIENTS.find(
-      (candidate) => candidate.id === "cursor",
-    );
-    if (!client) throw new Error("Missing Cursor marketplace instructions");
-    const steps = client.getInstallSteps({
-      cloneUrl: "https://example.test/skills/repo.git",
-      marketplaceName: "example-skills",
-    });
-    expect(steps[0].code).toBe(
-      "git clone 'https://example.test/skills/repo.git' \"$HOME/.cursor/skills/example-skills\"",
-    );
-    expect(steps[1].code).toContain("git -C");
-    expect(steps[1].body).toContain("Customize → Skills");
-  });
-
   it("enables the custom OpenAI key in the current Cursor settings flow", () => {
     const client = CONNECT_CLIENTS.find(
       (candidate) => candidate.id === "cursor",
@@ -433,20 +416,6 @@ describe("Kilo Code connection client", () => {
     expect(steps.at(-1)?.code).toBe(
       'kilo run -m google/<model-id> "Reply with exactly: kilo-proxy-ok"',
     );
-  });
-
-  it("clones shared skills into the folder Kilo Code loads them from", () => {
-    const client = SKILL_MARKETPLACE_CLIENTS.find(({ id }) => id === "kilo");
-    if (!client) throw new Error("Missing Kilo Code marketplace instructions");
-    const steps = client.getInstallSteps({
-      cloneUrl: "https://example.test/skills/repo.git",
-      marketplaceName: "example-skills",
-    });
-
-    expect(steps.map((step) => step.code)).toEqual([
-      'git clone https://example.test/skills/repo.git "$HOME/.config/kilo/skills/example-skills"',
-      'git -C "$HOME/.config/kilo/skills/example-skills" pull',
-    ]);
   });
 
   it("brands proxy instructions with the deployment's app name", () => {

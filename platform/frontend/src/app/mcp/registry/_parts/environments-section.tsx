@@ -1157,6 +1157,7 @@ function EnvironmentEditorDialog({
           <ResourceAccessSection
             resource="environment"
             id={environment.id}
+            labels={environment.labels}
             registerSave={registerPermissionsSave}
           />
         )}

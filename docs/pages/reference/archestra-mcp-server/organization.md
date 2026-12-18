@@ -14,7 +14,7 @@ order: 7
 |------|-------------|--------------------------|
 | [`get_organization_settings`](#get_organization_settings) | Read the organization's settings: every settings group, without the logo and favicon images. | None |
 | [`update_skills_settings`](#update_skills_settings) | Change the Skills settings, such as whether the online skill catalog is available. | [`organizationSettings:update`](/docs/reference/permissions#organizationSettings:update) |
-| [`update_connection_settings`](#update_connection_settings) | Change the Connect page settings: the default MCP gateway, which clients it shows and their provider keys, and whether skills and the LLM proxy are offered. | [`organizationSettings:update`](/docs/reference/permissions#organizationSettings:update) |
+| [`update_connection_settings`](#update_connection_settings) | Change the Connect page settings: the default MCP gateway, which clients it shows and their provider keys, and whether skills, the LLM proxy and (beta) the desktop app are offered. | [`organizationSettings:update`](/docs/reference/permissions#organizationSettings:update) |
 | [`update_knowledge_settings`](#update_knowledge_settings) | Change the knowledge settings: the embedding, reranker and OCR models and their provider keys, and sync schedules. | [`organizationSettings:update`](/docs/reference/permissions#organizationSettings:update) |
 | [`update_mcp_settings`](#update_mcp_settings) | Change the MCP settings: whether the online MCP catalog is available, and whether idle MCP servers scale to zero (enterprise). | [`organizationSettings:update`](/docs/reference/permissions#organizationSettings:update) |
 | [`update_agent_settings`](#update_agent_settings) | Change the agent settings: the default model with its provider key, or auto routing; the fast and smart models; the default agent; skill slash commands; and the Agent Runtime tiers. | [`organizationSettings:update`](/docs/reference/permissions#organizationSettings:update) |
@@ -217,6 +217,7 @@ Required RBAC permission: [`organizationSettings:update`](/docs/reference/permis
 | `allowChatFileUploads` | `boolean` | No |  |
 | `allowUnauthenticatedLlmProxyRequests` | `boolean` | No |  |
 | `keepMediaInLogs` | `boolean` | No |  |
+| `blockUnpricedModels` | `boolean` | No | Refuse LLM proxy requests to models with no price (the ones charged at the default estimate) with a 403, until an administrator sets the model's price. |
 | `newAppsDisabledByDefault` | `boolean` | No |  |
 | `newAppsLockedByDefault` | `boolean` | No |  |
 | `allowToolAutoAssignment` | `boolean` | No |  |
@@ -306,6 +307,7 @@ Required RBAC permission: None
 | `client.autoRouterIds` | `string[]` | No | Auto routers the client may call by name, on the routers' own provider keys. Omit on update to keep them. Only applies to client_credentials clients. |
 | `client.includeFutureProviders` | `boolean` | No | Use current and future shared primary provider keys, with selected keys as overrides. Defaults to false on creation; omit on update to preserve the mode. Only valid for client_credentials with LLM Proxy access. |
 | `client.redirectUris` | `string[]` | No |  |
+| `client.a2aTraceMode` | `"session" \| "caller"` | No | Which trace the spans of an A2A run started by this client belong to. `caller` continues the trace named by the request's W3C `traceparent` header; `session` groups them by session, as for every other caller. Defaults to `session` on creation; omit on update to keep it. `caller` needs the a2a scope. |
 | `client.labels` | `object[]` | No | Key/value labels. Omit to leave existing labels untouched; pass [] to clear them. |
 | `client.labels[].key` | `string` | Yes |  |
 | `client.labels[].value` | `string` | Yes |  |
@@ -463,7 +465,7 @@ Required RBAC permission: [`environment:delete`](/docs/reference/permissions#env
 
 | Tool | Description | Permission |
 |------|-------------|--------------------------|
-| [`update_llm_model`](#update_llm_model) | Change an LLM model's custom prices, context and output limits, modalities, embedding dimensions, generation parameters (Ollama only), labels, or whether it is hidden. | None |
+| [`update_llm_model`](#update_llm_model) | Change an LLM model's custom prices, context and output limits, modalities, embedding dimensions, default reasoning effort (configuredParameters.reasoning_effort, sent when a request sets none), ot... | None |
 | [`delete_llm_model`](#delete_llm_model) | Remove an unconfigured model entry that proxy requests discovered. | [`llmModel:update`](/docs/reference/permissions#llmModel:update) |
 | [`list_llm_provider_keys`](#list_llm_provider_keys) | List the LLM provider API keys you can see: the credentials the LLM proxy, agents and virtual keys call providers with. | None |
 | [`get_llm_provider_key`](#get_llm_provider_key) | Read one LLM provider API key you can see. | None |
@@ -513,7 +515,7 @@ Required RBAC permission: None
 | `changes.configuredParameters.stop` | `string[]` | No |  |
 | `changes.configuredParameters.num_ctx` | `integer` | No |  |
 | `changes.configuredParameters.num_predict` | `integer` | No |  |
-| `changes.configuredParameters.reasoning_effort` | `"none" \| "low" \| "medium" \| "high"` | No |  |
+| `changes.configuredParameters.reasoning_effort` | `"none" \| "minimal" \| "low" \| "medium" \| "high" \| "xhigh" \| "max"` | No |  |
 | `changes.teamIds` | `any` | No |  |
 | `changes.labels` | `object[]` | No |  |
 | `changes.labels[].key` | `string` | Yes |  |
@@ -957,8 +959,10 @@ This tool takes no arguments.
 | [`get_audit_log`](#get_audit_log) | Read one audit log event by ID, with the resource before and after the change. | [`auditLog:read`](/docs/reference/permissions#auditLog:read) |
 | [`list_llm_interactions`](#list_llm_interactions) | List paginated LLM request metadata without prompt or response content. | [`log:read`](/docs/reference/permissions#log:read) |
 | [`get_llm_interaction`](#get_llm_interaction) | Fetch a single LLM request log, including its request and response content. | [`log:read`](/docs/reference/permissions#log:read) |
-| [`list_llm_sessions`](#list_llm_sessions) | List paginated gateway sessions with usage summaries and session IDs. | [`log:read`](/docs/reference/permissions#log:read) |
+| [`list_llm_sessions`](#list_llm_sessions) | List paginated gateway sessions with usage summaries and session IDs. | [`log:read-metadata`](/docs/reference/permissions#log:read-metadata) † |
 | [`get_llm_session_logs`](#get_llm_session_logs) | Fetch paginated request and response logs for a gateway session. | [`log:read`](/docs/reference/permissions#log:read) |
+
+† This tool enforces an additional access requirement beyond its RBAC permission — see its details below.
 
 ### list_audit_logs
 
@@ -1056,7 +1060,9 @@ Required RBAC permission: [`log:read`](/docs/reference/permissions#log:read)
 
 ### list_llm_sessions
 
-Required RBAC permission: [`log:read`](/docs/reference/permissions#log:read)
+Required RBAC permission: [`log:read-metadata`](/docs/reference/permissions#log:read-metadata)
+
+Additional access requirement: Requires a user or service account token. Without [`log:read`](/docs/reference/permissions#log:read), lists only the caller's own sessions with previews and titles set to null.
 
 #### Input
 
@@ -1067,6 +1073,8 @@ Required RBAC permission: [`log:read`](/docs/reference/permissions#log:read)
 | `start_date` | `string` | No |  |
 | `end_date` | `string` | No |  |
 | `session_id` | `string` | No |  |
+| `run_id` | `string` | No | Only this run's requests (an A2A task ID, or the messageId of a send without a task), so each session sums just the run and reports its tool outcomes. |
+| `session_or_run_id` | `string` | No | A session ID or a run ID: lists the session it names, or the sessions holding that run. |
 | `limit` | `integer` | No |  |
 | `cursor` | `string` | No |  |
 

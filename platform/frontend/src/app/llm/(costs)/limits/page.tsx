@@ -36,7 +36,7 @@ import { ModelSelectorLogo } from "@/components/ai-elements/model-selector";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 import { EntityLabelFilter } from "@/components/entity-label-filter";
 import { EnvironmentSelector } from "@/components/environment-selector";
-import { EstimatedSpendBadge } from "@/components/estimated-spend-badge";
+import { EstimatedAmount } from "@/components/estimated-amount";
 import {
   CollectionFilters,
   FilterBar,
@@ -305,6 +305,7 @@ import {
   formatLimit,
   LINK_CLASS,
   pluralUsers,
+  STATUS_META,
 } from "./_parts/user-limits-shared";
 
 export default function LimitsPage() {
@@ -873,7 +874,7 @@ export default function LimitsPage() {
       {
         id: "model",
         header: "Models",
-        size: 170,
+        size: 180,
         minSize: 160,
         cell: ({ row }) => (
           <LimitModels
@@ -885,7 +886,7 @@ export default function LimitsPage() {
       {
         id: "kind",
         header: "Kind",
-        size: 120,
+        size: 150,
         minSize: 110,
         cell: ({ row }) =>
           row.original.kind === "default" ? (
@@ -902,29 +903,43 @@ export default function LimitsPage() {
       {
         id: "usage",
         header: "Usage",
-        size: 320,
+        size: 280,
         minSize: 240,
         cell: ({ row }) => {
           if (row.original.kind === "default") {
             const { environmentId } = row.original.limit;
+            const environmentUsage =
+              environmentId === null
+                ? undefined
+                : userUsageSummary?.environments.find(
+                    (entry) => entry.environmentId === environmentId,
+                  );
             return (
               <DefaultLimitUsage
                 limit={row.original.limit}
                 // The organization default counts who it applies to; an
-                // environment counts who spent there, and opens that list.
-                users={
-                  environmentId === null
-                    ? userUsageSummary?.organizationDefault
-                    : userUsageSummary
-                      ? (userUsageSummary.environments.find(
-                          (entry) => entry.environmentId === environmentId,
-                        )?.users ?? 0)
-                      : undefined
-                }
-                onViewUsers={
-                  environmentId === null
+                // environment counts who spent there. Each opens its users.
+                usage={
+                  !userUsageSummary
                     ? undefined
-                    : () => overviewRef.current?.openRoster({ environmentId })
+                    : environmentId === null
+                      ? {
+                          users: userUsageSummary.organizationDefault,
+                          at: userUsageSummary.organizationDefaultAt,
+                          near: userUsageSummary.organizationDefaultNear,
+                        }
+                      : {
+                          users: environmentUsage?.users ?? 0,
+                          at: environmentUsage?.at ?? 0,
+                          near: environmentUsage?.near ?? 0,
+                        }
+                }
+                onViewUsers={() =>
+                  overviewRef.current?.openRoster(
+                    environmentId === null
+                      ? { filter: "default" }
+                      : { environmentId },
+                  )
                 }
               />
             );
@@ -1441,6 +1456,9 @@ export default function LimitsPage() {
               }}
               onPaginationChange={setPagination}
               getRowId={(row) => row.id}
+              // Models and Kind hold short content; the rest goes to Applied
+              // to and Usage, so a usage amount and its percentage fit.
+              fixedWidthColumnIds={["model", "kind"]}
               rowSelection={rowSelection}
               onRowSelectionChange={setRowSelection}
               onPageRowIdsChange={onPageRowIdsChange}
@@ -2482,16 +2500,19 @@ function LimitUsage({
           </div>
         )}
         <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-xs">
-          <p className="truncate tabular-nums">
-            <span>
-              {known
-                ? limit.limitType === "token_cost"
-                  ? formatCurrency(usage.actualUsage, 2)
-                  : usage.actualUsage.toLocaleString(undefined, {
-                      maximumFractionDigits: 1,
-                    })
-                : "—"}
-            </span>
+          <p className="min-w-0 tabular-nums">
+            <EstimatedAmount
+              amount={
+                known
+                  ? limit.limitType === "token_cost"
+                    ? formatCurrency(usage.actualUsage, 2)
+                    : usage.actualUsage.toLocaleString(undefined, {
+                        maximumFractionDigits: 1,
+                      })
+                  : "—"
+              }
+              estimated={known && Boolean(limit.estimatedUsage)}
+            />
             <span className="text-muted-foreground">
               {` of ${formatLimitAmount(limit, usage.actualLimit)}${known ? ` (${usage.percentage.toFixed(1)}%)` : ""}`}
             </span>
@@ -2508,7 +2529,6 @@ function LimitUsage({
               {status}
             </p>
           )}
-          {limit.estimatedUsage && <EstimatedSpendBadge />}
         </div>
       </div>
       <p className="truncate text-xs text-muted-foreground">
@@ -2559,14 +2579,14 @@ function DefaultLimitAppliedTo({
  */
 function DefaultLimitUsage({
   limit,
-  users,
+  usage,
   onViewUsers,
 }: {
   limit: DefaultUserLimit;
-  /** Undefined while the count is loading. */
-  users: number | undefined;
-  /** Opens the users list; omitted when there is no list to narrow to. */
-  onViewUsers?: () => void;
+  /** Who the limit covers and how many are at or near it; undefined while loading. */
+  usage: { users: number; at: number; near: number } | undefined;
+  /** Opens the users list with each user's spend against the limit. */
+  onViewUsers: () => void;
 }) {
   const interval = limit.cleanupInterval;
   return (
@@ -2576,18 +2596,28 @@ function DefaultLimitUsage({
           <span>{formatLimit(limit.limitValue)}</span>
           <span className="text-muted-foreground"> per user</span>
         </p>
-        {users !== undefined && (
+        {usage !== undefined && (
           <p className="flex items-center gap-x-1.5 text-muted-foreground tabular-nums">
             <span aria-hidden>·</span>
-            {onViewUsers ? (
-              <UnstyledButton onClick={onViewUsers} className={LINK_CLASS}>
-                {pluralUsers(users)}
+            {usage.users > 0 ? (
+              <UnstyledButton
+                onClick={onViewUsers}
+                aria-label={`View usage of ${pluralUsers(usage.users)}`}
+                className={LINK_CLASS}
+              >
+                {pluralUsers(usage.users)}
               </UnstyledButton>
             ) : (
-              <span>{pluralUsers(users)}</span>
+              <span>{pluralUsers(usage.users)}</span>
             )}
           </p>
         )}
+        {usage && usage.at > 0 ? (
+          <DefaultLimitStatus status="at" count={usage.at} label="at limit" />
+        ) : null}
+        {usage && usage.near > 0 ? (
+          <DefaultLimitStatus status="near" count={usage.near} label="near" />
+        ) : null}
       </div>
       <p className="truncate text-xs text-muted-foreground">
         {CLEANUP_INTERVAL_LABELS[interval]}
@@ -2600,6 +2630,29 @@ function DefaultLimitUsage({
         )}
       </p>
     </div>
+  );
+}
+
+/** "● 2 at limit": how many users of a default user limit are at or near it. */
+function DefaultLimitStatus({
+  status,
+  count,
+  label,
+}: {
+  status: "at" | "near";
+  count: number;
+  label: string;
+}) {
+  return (
+    <p className="inline-flex items-center gap-1 tabular-nums">
+      <span
+        aria-hidden
+        className={cn("size-1.5 rounded-full", STATUS_META[status].dot)}
+      />
+      <span className={STATUS_META[status].text}>
+        {`${count.toLocaleString("en-US")} ${label}`}
+      </span>
+    </p>
   );
 }
 

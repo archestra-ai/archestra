@@ -28,6 +28,7 @@ import { handleContentEncryptionBackfill } from "./content-encryption-backfill-h
 // oxlint-disable-next-line no-restricted-imports -- dual-licensed, gated at boot by the retention license gate
 import { handleContentRetentionCleanup } from "./content-retention-cleanup-handler.ee";
 import { handleCostExport, handleCostExportRun } from "./cost-export-handler";
+import { handleDreamerTrajectoryCleanup } from "./dreamer-trajectory-cleanup-handler";
 import { handleHeadlessSandboxCleanup } from "./headless-sandbox-cleanup-handler";
 import { handleInteractionSessionPreviewBackfill } from "./interaction-session-preview-backfill-handler";
 import { handleInteractionUserActivityRebuild } from "./interaction-user-activity-rebuild-handler";
@@ -44,6 +45,7 @@ import { handlePluginGithubSync } from "./plugin-github-sync-handler";
 import { handleScheduleTriggerRunExecution } from "./schedule-trigger-run-handler";
 import { handleSkillGithubSync } from "./skill-github-sync-handler";
 import { handleSkillPublicationBackfill } from "./skill-publication-backfill-handler";
+import { handleTaskHistoryCleanup } from "./task-history-cleanup-handler";
 import { reconcileToolSearchTexts } from "./tool-search-text-reconcile-handler";
 
 export function registerTaskHandlers(taskQueueService: TaskQueueService): void {
@@ -88,10 +90,18 @@ export function registerTaskHandlers(taskQueueService: TaskQueueService): void {
   );
   taskQueueService.registerHandler("p4_shim_reconcile", handleP4ShimReconcile);
   taskQueueService.registerHandler("audit_log_cleanup", handleAuditLogCleanup);
+  taskQueueService.registerHandler(
+    "dreamer_trajectory_cleanup",
+    handleDreamerTrajectoryCleanup,
+  );
   taskQueueService.registerHandler("audit_log_export", handleAuditLogExport);
   taskQueueService.registerHandler(
     "headless_sandbox_cleanup",
     handleHeadlessSandboxCleanup,
+  );
+  taskQueueService.registerHandler(
+    "task_history_cleanup",
+    handleTaskHistoryCleanup,
   );
   taskQueueService.registerHandler(
     "kb_bm25_stats_refresh",
@@ -166,7 +176,10 @@ export function registerTaskHandlers(taskQueueService: TaskQueueService): void {
     reconcileToolSearchTexts,
   );
   taskQueueService.registerHandler("llm_model_sync", handleLlmModelSync);
-  taskQueueService.registerHandler("dreamer_run", async (payload, context) =>
+  taskQueueService.registerHandler("dreamer_run", async (payload) =>
+    (await port("dreamerRun")).handleLegacyDreamerRun(payload),
+  );
+  taskQueueService.registerHandler("dreamer_run_v2", async (payload, context) =>
     (await port("dreamerRun")).handleDreamerRun(payload, context),
   );
   taskQueueService.registerHandler("auto_routing_dispatch", () =>

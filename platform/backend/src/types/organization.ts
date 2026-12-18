@@ -421,6 +421,8 @@ export const SelectOrganizationSchema = InternalSelectOrganizationSchema.omit({
   // Superseded by connectionClientProviderKeys; retained in DB only.
   connectionDefaultProviderKeys: true,
   appsHackathonRecorderEnabled: true,
+  // The Connect page always offers the app; retained in DB only.
+  connectionAppEnabled: true,
 });
 const OrganizationDefaultModelRefSchema = z.object({
   id: z.string().uuid(),
@@ -471,6 +473,8 @@ export const InsertOrganizationSchema = createInsertSchema(
   presetEntityDefaultValidationRegex: true,
   connectionDefaultProviderKeys: true,
   appsHackathonRecorderEnabled: true,
+  // The Connect page always offers the app; retained in DB only.
+  connectionAppEnabled: true,
 });
 /**
  * The white-label app name is not only shown in the UI: it is substituted into
@@ -517,6 +521,12 @@ export const UpdateSecuritySettingsSchema = z.object({
   allowChatFileUploads: z.boolean().optional(),
   allowUnauthenticatedLlmProxyRequests: z.boolean().optional(),
   keepMediaInLogs: z.boolean().optional(),
+  blockUnpricedModels: z
+    .boolean()
+    .optional()
+    .describe(
+      "Refuse LLM proxy requests to models with no price (the ones charged at the default estimate) with a 403, until an administrator sets the model's price.",
+    ),
   newAppsDisabledByDefault: z.boolean().optional(),
   newAppsLockedByDefault: z.boolean().optional(),
   /** `null` turns the IaC lock off. */

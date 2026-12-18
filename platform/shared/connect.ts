@@ -11,7 +11,7 @@ import {
  * download of the program brings with it.
  *
  * The `archestra` program mirrors these shapes as serde types in
- * `archestra-cli/src/connect/`. Every stored or sent shape carries
+ * `desktop/src/connect/`. Every stored or sent shape carries
  * `format: CONNECT_FORMAT`; a program that meets a higher format changes
  * nothing and asks for an update.
  */
@@ -30,12 +30,15 @@ export const CONNECT_FORMAT = 1;
  *   `{home}/.claude`.
  * - `claudeConfigHome`: the folder of `.claude.json`: `CLAUDE_CONFIG_DIR` when
  *   set and not empty, else `{home}`.
+ * - `codexHome`: Codex's folder: `CODEX_HOME` when set and not empty, else
+ *   `{home}/.codex`.
  */
 export const CONNECT_PATH_BASES = [
   "home",
   "archestraDir",
   "claudeConfigDir",
   "claudeConfigHome",
+  "codexHome",
 ] as const;
 
 /**
@@ -113,6 +116,30 @@ export const ConnectStepSchema = z.discriminatedUnion("type", [
   }),
   z.strictObject({
     ...StepBase,
+    /**
+     * Sets the value at `at` to a command line that runs this program with
+     * `args`: the program's own path, quoted for the system shell (`/bin/sh`,
+     * or `cmd` on Windows), then each argument quoted. An app runs it to get a
+     * short-lived credential. Undone like `jsonSet`. Only a program that
+     * holds a CLI grant gets this step.
+     *
+     * With `within`, the value at `at` is the object `within.value` with the
+     * command line at its key `within.key`: one step writes the whole entry,
+     * because two steps cannot change one place.
+     */
+    type: z.literal("jsonSetProgramCommand"),
+    file: ConnectPathRefSchema,
+    at: KeyPathSchema,
+    args: z.array(z.string().min(1)).min(1),
+    within: z
+      .strictObject({
+        value: z.record(z.string(), z.unknown()),
+        key: z.string().min(1),
+      })
+      .optional(),
+  }),
+  z.strictObject({
+    ...StepBase,
     type: z.literal("jsonRemove"),
     ...JsonRemoveFields,
     /** The removed value was an earlier setup's own: disconnect leaves it out. */
@@ -154,7 +181,11 @@ export const ConnectStepSchema = z.discriminatedUnion("type", [
         )
         .optional(),
     }),
-    /** A JSON key that exists exactly when the command's result is in place. */
+    /**
+     * A key that exists exactly when the command's result is in place: of a
+     * TOML file when the file name ends in `.toml`, of a JSON file otherwise.
+     * The same goes for a `cleanup` entry.
+     */
     present: z
       .strictObject({ file: ConnectPathRefSchema, at: KeyPathSchema })
       .optional(),
@@ -176,6 +207,45 @@ export const ConnectStepSchema = z.discriminatedUnion("type", [
     /** Carries a credential: redacted in output and never stored. */
     cloneUrl: z.string().min(1),
     autoUpdate: z.boolean(),
+  }),
+  z.strictObject({
+    ...StepBase,
+    type: z.literal("tomlSet"),
+    file: ConnectPathRefSchema,
+    /** Table names, then the key. */
+    at: KeyPathSchema,
+    /**
+     * Any JSON value but null: an object becomes a table, its nested objects
+     * sub-tables. Not `z.json()`, as for `jsonSet`.
+     */
+    value: z
+      .unknown()
+      .refine(
+        (value) => value !== undefined && value !== null,
+        "is required and not null",
+      ),
+    ifAbsent: z.boolean().optional(),
+    /**
+     * Key paths inside the value that the app writes itself as well, such
+     * as Codex's approval of each tool of an MCP server (`["tools"]`). What
+     * is there is the app's, not the person's: a connect keeps it, and a
+     * disconnect takes it away with the value. Program 0.3.0 and later.
+     */
+    appKeys: z.array(KeyPathSchema).max(8).optional(),
+  }),
+  z.strictObject({
+    ...StepBase,
+    type: z.literal("tomlRemove"),
+    ...JsonRemoveFields,
+    /** The removed value was an earlier setup's own: disconnect leaves it out. */
+    owned: z.boolean().optional(),
+  }),
+  z.strictObject({
+    ...StepBase,
+    type: z.literal("codexMarketplace"),
+    name: z.string().min(1),
+    /** Carries a credential: redacted in output and never stored. */
+    cloneUrl: z.string().min(1),
   }),
   z.strictObject({
     ...StepBase,
@@ -250,9 +320,9 @@ export const ConnectPlanSchema = z
     steps: z.array(ConnectStepSchema),
     ending: ConnectEndingSchema,
     /**
-     * The setup's token, the only secret the receipt keeps: it revokes the
-     * setup, reports its result and gets its fresh plan, and nothing else.
-     * A fresh plan carries a new one, and the one before it stops working.
+     * The CLI grant's connect access token. It reports this setup's result,
+     * refreshes its plan and revokes the grant. The long-lived refresh token
+     * stays in the CLI's own credential store, never in agent configuration.
      */
     revokeToken: z.string(),
   })
@@ -343,12 +413,25 @@ export const ConnectManifestSchema = z.object({
    */
   resultFields: z.array(z.enum(["parts", "signIn"])),
   /**
+   * The optional fields that each app of `POST /api/client-connections`
+   * takes. A program sends `exclude` only when it is listed: the body is
+   * strict, and a deployment of before lists none.
+   */
+  startFields: z.array(z.enum(["exclude"])),
+  /**
    * This deployment gives a redeemed setup's fresh plan for the setup's
    * token (`POST /api/client-connections/refresh`) and takes the outcome
    * `disconnected` in a result. A deployment of before has no such field:
    * the program reads it as false, and every connect there is a first one.
    */
   setupRefresh: z.boolean(),
+  /**
+   * This deployment redeems an approval for the CLI grant
+   * (`POST /api/client-connections/grant`), so the program signs in with
+   * one credential. Optional: a deployment of before has no such field, and
+   * a program of before ignores it.
+   */
+  cliGrant: z.boolean().optional(),
   /**
    * The brand icon of this deployment, which the tray icon shows in place
    * of the program's own: the SHA-256, in hex, of the file that
@@ -495,9 +578,9 @@ export function connectContextFileName(origin: string): string {
  * number shows "Update available", so a rollback stays silent. 0: no plan yet.
  */
 export const CONNECTION_SETUP_REVISION: Record<InstallerClientId, number> = {
-  "claude-code": 1,
+  "claude-code": 2,
   cursor: 0,
-  codex: 0,
+  codex: 3,
   chatgpt: 0,
   "claude-desktop": 0,
   "copilot-cli": 0,
@@ -523,6 +606,7 @@ export const CONNECT_APP_MIN_PROGRAM_VERSION: Partial<
   Record<InstallerClientId, string>
 > = {
   "claude-code": "0.2.0",
+  codex: "0.3.0",
 };
 
 /**
@@ -566,7 +650,7 @@ export function connectCommandReady(params: {
  * Whether the `archestra` program accepts `url` as the address of a
  * deployment: an `https://` URL, or an `http://` URL on the same computer
  * (`localhost`, `127.0.0.0/8`, `[::1]`). The program refuses every other
- * address (`is_secure_base_url` in `archestra-cli/src/bridge/config.rs`):
+ * address (`is_secure_base_url` in `desktop/src/bridge/config.rs`):
  * over `http://` to another computer, anyone on the network could change the
  * setups it receives. The Connect page offers `archestra connect` only for an
  * address the program accepts, and today's command otherwise.
@@ -617,7 +701,16 @@ export const CONNECT_APP_DETECT: Record<InstallerClientId, ConnectProbe[]> = {
     path("home", ".claude/local/claude"),
   ],
   cursor: [command("cursor"), path("home", ".cursor")],
-  codex: [command("codex"), path("home", ".codex")],
+  // The command, or where Codex's own installer puts it. Not `~/.codex`:
+  // Codex in an editor makes that folder with a program of its own, and the
+  // setup runs `codex`.
+  codex: [
+    command("codex"),
+    path("home", ".local/bin/codex", ["macos", "linux"]),
+    path("home", "AppData/Local/Programs/OpenAI/Codex/bin/codex.exe", [
+      "windows",
+    ]),
+  ],
   chatgpt: [
     path("home", "Library/Application Support/com.openai.chat", ["macos"]),
     // Windows has the app from the Store: the name of its program and the
@@ -691,11 +784,26 @@ export const CONNECT_APP_FOOTPRINT: Partial<
     footprint("archestraDir", "claude-startup-guard.sh", []),
     footprint("archestraDir", "claude-startup-guard.ps1", []),
   ],
+  codex: [
+    // Codex reads config.toml again before each change it makes.
+    footprint("codexHome", "config.toml", codexRereads()),
+    {
+      ...footprint("codexHome", ".tmp/marketplaces", codexRereads()),
+      folder: true,
+    },
+    { ...footprint("codexHome", "plugins", codexRereads()), folder: true },
+    // The launch check's own files: nothing else writes them.
+    { ...footprint("archestraDir", "connect/startup", []), folder: true },
+    // Today's startup guard, removed when an older setup is taken over.
+    footprint("archestraDir", "codex-startup-guard.sh", []),
+    footprint("archestraDir", "codex-startup-guard.ps1", []),
+  ],
 };
 
 /** Whether setting the app up closes it first. */
 export const CONNECT_APP_QUITS: Partial<Record<InstallerClientId, boolean>> = {
   "claude-code": false,
+  codex: false,
   cursor: true,
   "claude-desktop": true,
 };
@@ -741,6 +849,10 @@ function path(
 
 function claudeCodeLocks(): ConnectFootprintEntry["writers"] {
   return [{ who: "Claude Code", keeps: "ownLock" }];
+}
+
+function codexRereads(): ConnectFootprintEntry["writers"] {
+  return [{ who: "Codex", keeps: "rereads" }];
 }
 
 function footprint(

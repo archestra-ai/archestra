@@ -4,7 +4,6 @@ import {
   INSTALLER_CLIENT_IDS,
 } from "@archestra/shared/connection-setup";
 import { z } from "zod";
-import { ConnectRunIdSchema } from "./client-connection-run";
 import {
   ConnectionSetupClientIdSchema,
   ConnectionSetupPlatformSchema,
@@ -36,6 +35,17 @@ export const BatchClientConnectionStartSchema = z.strictObject({
         mode: ConnectClientModeSchema,
         /** The receipt's setup id. Ignored unless it is the signed-in user's own. */
         previousSetupId: z.string().uuid().optional(),
+        /**
+         * The parts the person wants left out: the app's row starts without
+         * them. The program sends it when the person turned a part on that
+         * the setup does not have, with the parts the app has on this
+         * computer and that one. Sent only where the manifest's
+         * `startFields` lists it.
+         */
+        exclude: z
+          .array(z.enum(CONNECT_SETUP_PARTS))
+          .max(CONNECT_SETUP_PARTS.length)
+          .optional(),
       }),
     )
     .min(1)
@@ -55,11 +65,12 @@ export const BatchClientConnectionStartSchema = z.strictObject({
     .regex(/^\d+\.\d+\.\d+$/)
     .optional(),
   /**
-   * The connect run the program took from the Connect page's link or
-   * download: the page then follows this approval and its result. Sent only
-   * after the take succeeded, so a deployment of before never sees it.
+   * The approval signs the program in (`archestra login`): the page approves
+   * the sign-in alone, and the server builds each app's setup from its
+   * earlier one or the Connect page's defaults. A program of before never
+   * sends it.
    */
-  run: ConnectRunIdSchema.optional(),
+  signIn: z.boolean().optional(),
 });
 
 export type BatchClientConnectionStart = z.infer<
@@ -92,6 +103,14 @@ export const ConnectionRequestClientSchema = z.object({
   mode: ConnectClientModeSchema,
   previous: PreviousConnectionSetupSchema.nullable(),
   /**
+   * The parts the program asked for, when the person turned a part on in
+   * the terminal or the tray icon: the row starts from `previous` with
+   * these parts left out.
+   */
+  fromProgram: z
+    .object({ exclude: z.array(z.enum(CONNECT_SETUP_PARTS)) })
+    .optional(),
+  /**
    * A `current` app whose setup the user revoked in Manage: the page shows it
    * as disconnected, ticked. A `current` app that is not revoked is not shown.
    */
@@ -116,6 +135,8 @@ export const ClientConnectionReviewSchema = z.object({
   expiresAt: z.string(),
   kind: z.enum(["single", "batch"]),
   clients: z.array(ConnectionRequestClientSchema),
+  /** The approval signs the program in, and shows no app. */
+  signIn: z.boolean(),
 });
 
 export type ClientConnectionReview = z.infer<

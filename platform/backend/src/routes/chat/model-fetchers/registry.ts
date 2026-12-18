@@ -1,7 +1,7 @@
 import type { SupportedProvider } from "@archestra/shared";
 import logger from "@/logging";
 import { assertSubscriptionCredentialForProvider } from "@/services/subscription-credential-guard";
-import type { AzureIdentity } from "@/types";
+import type { AzureIdentity, VertexAiSettings } from "@/types";
 import { modelFetchers } from "./index";
 
 export async function testProviderApiKey(params: {
@@ -16,12 +16,14 @@ export async function testProviderApiKey(params: {
    */
   providerApiKeyId?: string;
   azureIdentity?: AzureIdentity | null;
+  vertexAiSettings?: VertexAiSettings | null;
 }): Promise<void> {
   const { provider, apiKey, baseUrl, extraHeaders, providerApiKeyId } = params;
   assertSubscriptionCredentialForProvider({ apiKey, provider });
   const models = await modelFetchers[provider](apiKey, baseUrl, extraHeaders, {
     providerApiKeyId,
     azureIdentity: params.azureIdentity,
+    vertexAiSettings: params.vertexAiSettings,
   });
   if (models.length === 0) {
     logger.error({ provider }, "testProviderApiKey: Models list is empty");

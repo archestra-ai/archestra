@@ -40,6 +40,10 @@ assertPortsBound();
 // The port the backend reaches itself on. Fixed, so a test that stubs the
 // platform's own endpoints names one address on every machine.
 process.env.ARCHESTRA_PORT = "9000";
+// The tests send the session cookie under its default name. A development
+// run on a port other than the default one names its cookies after the port,
+// so say the prefix here.
+process.env.ARCHESTRA_AUTH_COOKIE_PREFIX = "archestra";
 process.env.ARCHESTRA_SENTRY_BACKEND_DSN = "";
 process.env.ARCHESTRA_SENTRY_ENVIRONMENT = "test";
 // Silence backend pino output during unit tests while preserving logger calls for spies/assertions.

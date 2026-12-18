@@ -1853,7 +1853,7 @@ export function McpCatalogForm({
                                           <span>
                                             {requiresOAuthClientCredentials
                                               ? "Use the Client ID from the OAuth app you registered."
-                                              : "Leave empty if the server supports dynamic client registration"}
+                                              : "Leave empty if the server supports dynamic client registration or Client ID Metadata Documents"}
                                           </span>
                                         </FormDescription>
                                         <FormControl>

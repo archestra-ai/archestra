@@ -32,8 +32,7 @@ import { useScopedCapabilities, useSession } from "@/lib/auth/auth.query";
 import { copyToClipboard } from "@/lib/clipboard";
 import { useFeature } from "@/lib/config/config.query";
 import { useLlmProviderApiKeys } from "@/lib/llm-provider-api-keys.query";
-import { useTeamAccess } from "@/lib/teams/team-access";
-import { useMyTeams } from "@/lib/teams/team.query";
+import { useManagedTeams } from "@/lib/teams/team.query";
 import { formatRelativeTime } from "@/lib/utils/date-time";
 import {
   useAllVirtualApiKeys,
@@ -194,8 +193,9 @@ export function CreateVirtualKeyDialog({
 
   const isPassthrough = keyType === "passthrough";
   const [ownerId, setOwnerId] = useState<string | undefined>();
-  const { data: myTeams = [] } = useMyTeams({ includeDescendants: true });
-  const { holds: holdsOnTeam } = useTeamAccess();
+  const { data: managedTeams = [] } = useManagedTeams({
+    includeDescendants: true,
+  });
   const isKeyAdmin = capabilities?.some(
     (grant) =>
       grant.resource === "llmVirtualKey" &&
@@ -205,11 +205,10 @@ export function CreateVirtualKeyDialog({
   const canChooseOwner =
     isKeyAdmin ||
     (!!billingTeamId &&
-      myTeams.some(
+      managedTeams.some(
         (team) =>
-          holdsOnTeam(team.id, "update") &&
-          (team.id === billingTeamId ||
-            team.descendantTeams?.some((child) => child.id === billingTeamId)),
+          team.id === billingTeamId ||
+          team.descendantTeams?.some((child) => child.id === billingTeamId),
       ));
   const effectiveOwnerId = canChooseOwner
     ? (ownerId ?? currentUser?.id)

@@ -83,6 +83,7 @@ export {
   agentRunTranscriptsTable,
 } from "./agent-run-transcript";
 export { default as agentRuntimeUserAccountsTable } from "./agent-runtime-user-account";
+export { default as agentSetupItemsTable } from "./agent-setup-item";
 export { default as agentSkillsTable } from "./agent-skill";
 export { default as agentSuggestedPromptsTable } from "./agent-suggested-prompt";
 export { default as agentTeamsTable } from "./agent-team";
@@ -115,6 +116,8 @@ export { default as chatopsMsTeamsUserConnectionsTable } from "./chatops-ms-team
 export { default as chatopsProcessedMessagesTable } from "./chatops-processed-message";
 export { default as chatopsThreadContextsTable } from "./chatops-thread-context";
 export { default as chatopsUserAdmissionsTable } from "./chatops-user-admission";
+export { default as codingSessionsTable } from "./coding-session";
+export { default as codingSessionFilesTable } from "./coding-session-file";
 export {
   connectionSetupPluginsTable,
   connectionSetupSkillsTable,
@@ -137,9 +140,15 @@ export { default as costExportsTable } from "./cost-export";
 export { default as desktopDevicesTable } from "./desktop-device";
 export { default as desktopDeviceServersTable } from "./desktop-device-server";
 export { default as desktopMcpRequestsTable } from "./desktop-mcp-request";
+export { default as dreamerAppliesTable } from "./dreamer-apply";
+export {
+  dreamerCuratorTrajectoriesTable,
+  dreamerCuratorTurnsTable,
+} from "./dreamer-curator-trajectory";
 export { default as dreamerInsightsTable } from "./dreamer-insight";
 export { default as dreamerInsightEntriesTable } from "./dreamer-insight-entry";
 export { default as dreamerLabelsTable } from "./dreamer-label";
+export { default as dreamerMinerBatchesTable } from "./dreamer-miner-batch";
 export { default as dreamerLessonsTable } from "./dreamer-lesson";
 export { default as dreamerLessonEntriesTable } from "./dreamer-lesson-entry";
 export { default as dreamerLessonInsightsTable } from "./dreamer-lesson-insight";
@@ -147,7 +156,9 @@ export { default as dreamerProposalsTable } from "./dreamer-proposal";
 export { default as dreamerProposalLessonsTable } from "./dreamer-proposal-lesson";
 export { default as dreamerRecordsTable } from "./dreamer-record";
 export { default as dreamerRunsTable } from "./dreamer-run";
+export { default as dreamerSettingsTable } from "./dreamer-settings";
 export { default as dreamerSetupsTable } from "./dreamer-setup";
+export { default as dreamerTombstonesTable } from "./dreamer-tombstone";
 export { default as encryptionKeyCanariesTable } from "./encryption-key-canary";
 export { default as environmentsTable } from "./environment";
 export { default as environmentDefaultUserLimitsTable } from "./environment-default-user-limits";

@@ -487,6 +487,8 @@ export const handlers: HttpHandler[] = [
       custom: 0,
       none: 0,
       organizationDefault: 0,
+      organizationDefaultAt: 0,
+      organizationDefaultNear: 0,
       environmentDefault: 0,
       flaggedCustom: 0,
       spent: 0,
@@ -511,18 +513,9 @@ export const handlers: HttpHandler[] = [
   }),
   ...postJson("/api/onboarding/seen-nav-items", { items: [] }),
   ...getJson("/api/organization/mcp-preset-entries", []),
-  ...getJson("/api/connected-clients", []),
-  ...getJson("/api/connected-clients/disconnect-reference", {
-    reference: "cdr1_sample_0123456789abcdefghijkl",
-    expiresAt: "2099-01-01T00:00:00.000Z",
-  }),
+  ...getJson("/api/connected-clients", { appSignedIn: false, clients: [] }),
+  ...getJson("/api/connected-devices", []),
   ...getJson("/api/chat/agents/:agentId/mcp-tools", []),
-  // Connect reads the gateway's served tool list and initial context cost.
-  ...getJson("/api/agents/:id/mcp-tool-preview", {
-    toolExposureMode: "full",
-    tools: [],
-    tokenCount: { total: 0, source: "estimate", model: null, observedAt: null },
-  }),
   ...getJson("/api/projects", paginated([], { limit: 20 })),
   ...getJson("/api/apps", {
     data: [],
@@ -1013,9 +1006,9 @@ export const handlers: HttpHandler[] = [
   // /connection probes the org's default gateway + the single LLM Proxy
   ...getJson("/api/mcp-gateways/default", makeAgent()),
   ...getJson("/api/llm-proxy", makeAgent()),
-  // What /connection reads about the `archestra` program. This deployment
-  // serves none, so the page keeps today's commands; a spec that shows
-  // `archestra connect` answers with a program and an app's plan.
+  // What /connection reads about the `archestra` app. This deployment
+  // serves none, so the page offers no download; a spec that shows the
+  // download answers with a program version.
   ...getJson("/api/archestra-cli/connect-manifest", {
     format: 1,
     deploymentId: null,
@@ -1026,6 +1019,7 @@ export const handlers: HttpHandler[] = [
     minProgramVersion: "0.2.0",
     mcpToolPrefix: "archestra__",
     resultFields: ["parts", "signIn"],
+    startFields: ["exclude"],
     setupRefresh: true,
     platformVersion: "1.6.0",
     icon: null,

@@ -378,6 +378,15 @@ describe("ConnectionSettingsForm", () => {
     ).toBeVisible();
   });
 
+  it("has no switch for the app: the Connect page always offers it", () => {
+    render(<ConnectionSettingsForm />);
+    expect(
+      screen.queryByRole("switch", {
+        name: "Offer the desktop app on the Connect page",
+      }),
+    ).not.toBeInTheDocument();
+  });
+
   it("does not overwrite unchanged feature settings when saving another field", async () => {
     const user = userEvent.setup();
     vi.mocked(useFeature).mockReturnValue(true);

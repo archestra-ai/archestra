@@ -1,14 +1,10 @@
 "use client";
 
-import {
-  isOpenRouterLatestAlias,
-  providerRequiresPerUserCredential,
-} from "@archestra/shared";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
-  ArrowLeftRight,
   Boxes,
   Brain,
+  CircleDollarSign,
   Eye,
   EyeOff,
   Fingerprint,
@@ -16,10 +12,7 @@ import {
   Plus,
   RefreshCw,
   Scale,
-  Server,
   Trash2,
-  UserRoundCheck,
-  Users,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
@@ -36,19 +29,9 @@ import {
   filterControlClass,
   filterSearchClass,
 } from "@/components/filter-bar";
-import Image from "@/components/image";
 import { useSelectedLabels } from "@/components/label-select";
-import { LabelTags } from "@/components/label-tags";
 import { LlmProviderApiKeyDropdown } from "@/components/llm-provider-api-key-dropdown";
-import { PROVIDER_CONFIG } from "@/components/llm-provider-api-key-form";
-import {
-  BestModelBadge,
-  EmbeddingModelBadge,
-  FreeModelBadge,
-  LatestModelBadge,
-  PerUserModelBadge,
-  UnknownCapabilitiesBadge,
-} from "@/components/model-badges";
+import { UnknownCapabilitiesBadge } from "@/components/model-badges";
 import { PageLayout } from "@/components/page-layout";
 import { QueryLoadError } from "@/components/query-load-error";
 import {
@@ -60,16 +43,13 @@ import { useScopeFilterParams } from "@/components/resource-scope-filter";
 import { SearchInput } from "@/components/search-input";
 import { SubscriptionReconnectNotice } from "@/components/subscription-reconnect-notice";
 import { TableRowActions } from "@/components/table-row-actions";
-import { Badge } from "@/components/ui/badge";
 import { BulkActions } from "@/components/ui/bulk-actions-bar";
 import { BulkActionsScope } from "@/components/ui/bulk-actions-context";
 import { createSelectColumn } from "@/components/ui/bulk-select-column";
 import { Button } from "@/components/ui/button";
 import { DataTable } from "@/components/ui/data-table";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
-import { Label } from "@/components/ui/label";
 import { PermissionButton } from "@/components/ui/permission-button";
-import { Switch } from "@/components/ui/switch";
 import {
   Tooltip,
   TooltipContent,
@@ -105,15 +85,19 @@ import {
   formatMediaPricing,
   formatPricePerMillion,
 } from "@/lib/model-price-format";
+import { useModelStatistics } from "@/lib/statistics.query";
 import { formatContextLength } from "@/lib/utils/format-context-length";
-import { formatThousands } from "@/lib/utils/format-thousands";
 import { EditModelDialog } from "./_parts/edit-model-dialog";
+import { ModelIdCell } from "./_parts/model-id-cell";
+import { ModelSourceCell } from "./_parts/model-source-cell";
+import { PriceTierMarker } from "./_parts/price-tier-marker";
+import { UnpricedModelBadge } from "./_parts/unpriced-model-badge";
 import {
   canFilterFreeModelsForApiKey,
   filterModelsForPage,
+  isUnpricedModel,
   type ModelsPageModelTypeFilter,
-  OBSERVED_MODEL_SOURCE_DESCRIPTION,
-  OBSERVED_MODEL_SOURCE_LABEL,
+  type ModelsPagePricingFilter,
   resolveDisplayContextLength,
   resolveDisplayOutputLength,
 } from "./models-page-utils";
@@ -173,7 +157,28 @@ export default function ModelsPage() {
     modelTypeParam === "decisions"
       ? modelTypeParam
       : "all";
-  const freeOnly = searchParams.get("freeOnly") === "true";
+  const { data: canReadUsage } = useHasPermissions({ usage: ["read"] });
+  // `freeOnly=true` is the link an earlier "Free only" switch wrote.
+  const pricingParam =
+    searchParams.get("pricing") ??
+    (searchParams.get("freeOnly") === "true" ? "free" : null);
+  const pricingFilter: ModelsPagePricingFilter =
+    pricingParam === "free" ||
+    pricingParam === "unpriced" ||
+    (pricingParam === "used" && canReadUsage)
+      ? pricingParam
+      : "all";
+  // Traffic is looked up only for the filter that needs it.
+  const { data: modelStatistics, isPending: isModelStatisticsPending } =
+    useModelStatistics({
+      timeframe: RECENT_TRAFFIC_TIMEFRAME,
+      enabled: pricingFilter === "used",
+    });
+  const recentRequests = useMemo(
+    () =>
+      new Map((modelStatistics ?? []).map((row) => [row.model, row.requests])),
+    [modelStatistics],
+  );
   const labelsFilter = searchParams.get("labels") ?? "";
   const editId = searchParams.get("edit");
   const modelFromUrl = useMemo(
@@ -195,11 +200,11 @@ export default function ModelsPage() {
   useEffect(() => {
     // Wait for the provider-key query to settle before clearing: on a cold
     // cache `apiKeys` starts empty, so acting while it loads would strip a
-    // `?freeOnly=true` deep link before an OpenRouter key had a chance to load.
-    if (!isApiKeysLoading && !canFilterFreeModels && freeOnly) {
-      setFilters({ freeOnly: null });
+    // `?pricing=free` deep link before an OpenRouter key had a chance to load.
+    if (!isApiKeysLoading && !canFilterFreeModels && pricingFilter === "free") {
+      setFilters({ pricing: null, freeOnly: null });
     }
-  }, [isApiKeysLoading, canFilterFreeModels, freeOnly, setFilters]);
+  }, [isApiKeysLoading, canFilterFreeModels, pricingFilter, setFilters]);
 
   const bulkVisibility = useBulkUpdateModelVisibility();
 
@@ -209,8 +214,9 @@ export default function ModelsPage() {
       search,
       apiKeyFilter,
       modelTypeFilter,
-      freeOnly,
       canFilterFreeModels,
+      pricingFilter,
+      recentRequests,
     });
     // Labels narrow the selected instance's catalog in the browser.
     if (!selectedLabels) return byPageFilters;
@@ -226,8 +232,9 @@ export default function ModelsPage() {
     search,
     apiKeyFilter,
     modelTypeFilter,
-    freeOnly,
     canFilterFreeModels,
+    pricingFilter,
+    recentRequests,
     selectedLabels,
   ]);
 
@@ -255,7 +262,7 @@ export default function ModelsPage() {
       search,
       apiKeyFilter,
       modelTypeFilter,
-      freeOnly,
+      pricingFilter,
       labelsFilter,
       access,
       sharedWith,
@@ -267,7 +274,7 @@ export default function ModelsPage() {
     search ||
     apiKeyFilter !== "all" ||
     modelTypeFilter !== "all" ||
-    (canFilterFreeModels && freeOnly) ||
+    pricingFilter !== "all" ||
     labelsFilter ||
     hasActiveScopeFilters,
   );
@@ -277,6 +284,7 @@ export default function ModelsPage() {
       apiKey: null,
       modelType: null,
       freeOnly: null,
+      pricing: null,
       labels: null,
       ...Object.fromEntries(
         RESOURCE_ACCESS_FILTER_PARAMS.map((param) => [param, null]),
@@ -329,151 +337,33 @@ export default function ModelsPage() {
       }),
       {
         accessorKey: "modelId",
+        // Every column has a fixed width that fits its usual content on one
+        // line, here a typical model ID. A wider table grows every column in
+        // proportion, rather than leaving a gap beside the model ID.
+        size: 260,
         header: "Model ID",
-        cell: ({ row }) => {
-          const { modelId, provider, isFree, description } = row.original;
-          const isLatestAlias = isOpenRouterLatestAlias(provider, modelId);
-          // The provider icon sits inline before the model ID (as the knowledge
-          // connectors table does) rather than in its own column, saving the
-          // table a fixed slot of horizontal space.
-          const config = PROVIDER_CONFIG[provider];
-          return (
-            <div className="flex min-w-0 items-center gap-3">
-              {config && (
-                <Image
-                  src={config.icon}
-                  alt={config.name}
-                  width={20}
-                  height={20}
-                  className="shrink-0 rounded dark:invert"
-                />
-              )}
-              <div className="min-w-0 space-y-2">
-                <span className="flex items-center gap-2 font-mono text-sm">
-                  <span className="truncate">{modelId}</span>
-                  <LabelTags labels={row.original.labels} />
-                </span>
-                {description && description !== modelId && (
-                  <p className="truncate text-xs text-muted-foreground">
-                    {description}
-                  </p>
-                )}
-                <div className="mt-0.5 flex flex-wrap items-center gap-2">
-                  {isFree && <FreeModelBadge />}
-                  {isLatestAlias && <LatestModelBadge />}
-                  {row.original.isBest && <BestModelBadge />}
-                  {providerRequiresPerUserCredential(provider) &&
-                    // A model linked to a shared key (an organization GitHub
-                    // App key) is not per-user.
-                    !row.original.apiKeys.some(
-                      (key) => key.scope !== "personal",
-                    ) && <PerUserModelBadge />}
-                  {row.original.embeddingDimensions !== null && (
-                    <EmbeddingModelBadge />
-                  )}
-                  {row.original.teams.length > 0 && (
-                    <TooltipProvider>
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <Badge variant="outline" className="text-xs gap-1">
-                            <Users className="h-3 w-3 shrink-0" />
-                            <span>
-                              {row.original.teams.length === 1
-                                ? "1 team"
-                                : `${row.original.teams.length} teams`}
-                            </span>
-                          </Badge>
-                        </TooltipTrigger>
-                        <TooltipContent className="max-w-xs">
-                          <p>
-                            Limited to:{" "}
-                            {row.original.teams
-                              .map((team) => team.name)
-                              .join(", ")}
-                          </p>
-                        </TooltipContent>
-                      </Tooltip>
-                    </TooltipProvider>
-                  )}
-                  {row.original.users.length > 0 && (
-                    <TooltipProvider>
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <Badge variant="outline" className="text-xs gap-1">
-                            <UserRoundCheck className="h-3 w-3 shrink-0" />
-                            <span>
-                              {row.original.users.length === 1
-                                ? "1 person"
-                                : `${row.original.users.length} people`}
-                            </span>
-                          </Badge>
-                        </TooltipTrigger>
-                        <TooltipContent className="max-w-xs">
-                          <p>
-                            Limited to:{" "}
-                            {row.original.users
-                              .map((user) => user.name)
-                              .join(", ")}
-                          </p>
-                        </TooltipContent>
-                      </Tooltip>
-                    </TooltipProvider>
-                  )}
-                </div>
-              </div>
-            </div>
-          );
-        },
+        cell: ({ row, table }) => (
+          <ModelIdCell
+            model={row.original}
+            // A narrow table drops the Source column; the source then folds
+            // into this cell as an icon, so it is never lost.
+            showSourceIcon={
+              table.getColumn("apiKeys")?.getIsVisible() === false
+            }
+          />
+        ),
       },
       {
         accessorKey: "apiKeys",
-        size: 160,
+        // Wide enough for a long key name and its "+N" on one line.
+        size: 298,
         header: "Source",
-        cell: ({ row }) => {
-          const apiKeys = row.original.apiKeys;
-          if (apiKeys.length === 0) {
-            if (row.original.discoveredViaLlmProxy) {
-              return (
-                <TooltipProvider>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      {/* Bounded like the API-key badges beside it: this
-                          label is the longest thing the column ever renders,
-                          and unbounded it spilled over the next column. */}
-                      <Badge
-                        variant="secondary"
-                        className="text-xs gap-1 max-w-full"
-                      >
-                        <ArrowLeftRight className="h-3 w-3 shrink-0" />
-                        <span className="truncate">
-                          {OBSERVED_MODEL_SOURCE_LABEL}
-                        </span>
-                      </Badge>
-                    </TooltipTrigger>
-                    <TooltipContent className="max-w-xs">
-                      <p>{OBSERVED_MODEL_SOURCE_DESCRIPTION}</p>
-                    </TooltipContent>
-                  </Tooltip>
-                </TooltipProvider>
-              );
-            }
-            return <span className="text-sm text-muted-foreground">-</span>;
-          }
-          return (
-            <div className="flex flex-wrap gap-1">
-              {apiKeys.map((apiKey) => (
-                <Badge
-                  key={apiKey.id}
-                  variant={apiKey.isSystem ? "secondary" : "outline"}
-                  className="text-xs gap-1 max-w-full"
-                >
-                  {apiKey.isSystem && <Server className="h-3 w-3 shrink-0" />}
-                  <span className="truncate">{apiKey.name}</span>
-                </Badge>
-              ))}
-            </div>
-          );
-        },
+        cell: ({ row }) => (
+          <ModelSourceCell
+            apiKeys={row.original.apiKeys}
+            discoveredViaLlmProxy={row.original.discoveredViaLlmProxy}
+          />
+        ),
       },
       {
         id: "pricingInputOutput",
@@ -495,8 +385,24 @@ export default function ModelsPage() {
               </span>
             );
           }
+          const unpricedBadge = isUnpricedModel(row.original) ? (
+            <UnpricedModelBadge
+              pricePerMillionInput={pricePerMillionInput}
+              pricePerMillionOutput={pricePerMillionOutput}
+              recentRequests={
+                pricingFilter === "used"
+                  ? (recentRequests.get(row.original.modelId) ?? 0)
+                  : undefined
+              }
+            />
+          ) : null;
           if (!pricePerMillionInput && !pricePerMillionOutput) {
-            return <span className="text-sm text-muted-foreground">-</span>;
+            return (
+              <div className="flex items-center gap-1.5">
+                <span className="text-sm text-muted-foreground">-</span>
+                {unpricedBadge}
+              </div>
+            );
           }
           const input = pricePerMillionInput
             ? `$${formatPricePerMillion(pricePerMillionInput)}`
@@ -505,32 +411,17 @@ export default function ModelsPage() {
             ? `$${formatPricePerMillion(pricePerMillionOutput)}`
             : "-";
           return (
-            <div className="space-y-1">
-              <span className="text-sm font-mono">{`${input} / ${output}`}</span>
-              {(row.original.longContextThreshold ??
-                row.original.syncedLongContextPricing?.threshold) != null && (
-                <div className="text-xs text-muted-foreground">
-                  <span>
-                    {row.original.longContextThreshold != null
-                      ? "Custom"
-                      : "Synced"}{" "}
-                    tier above{" "}
-                    {formatThousands(
-                      row.original.longContextThreshold ??
-                        row.original.syncedLongContextPricing?.threshold ??
-                        0,
-                    )}{" "}
-                    tokens
-                  </span>
-                </div>
-              )}
+            <div className="flex items-center gap-1.5">
+              <span className="whitespace-nowrap text-sm font-mono">{`${input} / ${output}`}</span>
+              {unpricedBadge}
+              <PriceTierMarker model={row.original} />
             </div>
           );
         },
       },
       {
         id: "pricingCache",
-        size: 160,
+        size: 144,
         header: "$/M Cache R/W",
         cell: ({ row }) => {
           const {
@@ -554,65 +445,28 @@ export default function ModelsPage() {
         },
       },
       {
-        id: "contextLength",
-        // Sorting must follow what the cell shows, not the architectural column.
-        accessorFn: (row) => resolveDisplayContextLength(row).display,
-        size: 88,
-        header: "Context",
+        id: "tokenLimits",
+        // The context window and the output limit share one column, like the
+        // prices do.
+        size: 100,
+        header: "Context / Output",
         cell: ({ row }) => {
           if (hasUnknownCapabilities(row.original)) {
             return <UnknownCapabilitiesBadge />;
           }
-          const { display, architectural, isCapped, isCustom } =
-            resolveDisplayContextLength(row.original);
-          if (isCapped) {
-            return (
-              <AnnotatedTokenLimit value={display}>
-                This model supports {formatContextLength(architectural)} tokens,
-                but is capped at {formatContextLength(display)} by its Ollama
-                Modelfile or a configured num_ctx.
-              </AnnotatedTokenLimit>
-            );
-          }
-          if (isCustom) {
-            return (
-              <AnnotatedTokenLimit value={display}>
-                Set manually, overriding whatever the provider reports for this
-                model.
-              </AnnotatedTokenLimit>
-            );
-          }
           return (
-            <span className="text-sm">{formatContextLength(display)}</span>
-          );
-        },
-      },
-      {
-        id: "outputLength",
-        // Sorting follows the cell, which prefers the admin override.
-        accessorFn: (row) => resolveDisplayOutputLength(row).display,
-        size: 100,
-        header: "Max output",
-        cell: ({ row }) => {
-          if (hasUnknownCapabilities(row.original)) return null;
-          const { display, isCustom } = resolveDisplayOutputLength(
-            row.original,
-          );
-          if (!isCustom) {
-            return (
-              <span className="text-sm">{formatContextLength(display)}</span>
-            );
-          }
-          return (
-            <AnnotatedTokenLimit value={display}>
-              Set manually, overriding whatever the provider reports for this
-              model.
-            </AnnotatedTokenLimit>
+            <span className="whitespace-nowrap text-sm">
+              <ContextLimit model={row.original} />
+              <span className="text-muted-foreground"> / </span>
+              <OutputLimit model={row.original} />
+            </span>
           );
         },
       },
       {
         id: "actions",
+        // Its three buttons.
+        size: 120,
         header: "Actions",
         cell: ({ row }) => {
           const lockedReason = iacManagedLockReason(
@@ -675,6 +529,8 @@ export default function ModelsPage() {
       canUpdateModel,
       baseCanUpdate,
       iacManagedLabel,
+      pricingFilter,
+      recentRequests,
     ],
   );
 
@@ -704,7 +560,9 @@ export default function ModelsPage() {
     >
       {(apiKeys.some((key) => key.requiresReauthentication) ||
         syncModelsMutation.data?.success === false) && (
-        <div className="mb-4 space-y-2">
+        // A reconnect notice renders nothing for a key it cannot reconnect,
+        // so the wrapper hides rather than leave an empty gap.
+        <div className="mb-4 space-y-2 empty:hidden">
           {apiKeys
             .filter((key) => key.requiresReauthentication)
             .map((key) => (
@@ -842,23 +700,34 @@ export default function ModelsPage() {
                   },
                 ]}
               />
-              {canFilterFreeModels && (
-                <div className="flex items-center gap-2">
-                  <Switch
-                    id="models-free-only"
-                    checked={freeOnly}
-                    onCheckedChange={(checked) =>
-                      setFilters({ freeOnly: checked ? "true" : null })
-                    }
-                  />
-                  <Label
-                    htmlFor="models-free-only"
-                    className="text-sm text-muted-foreground"
-                  >
-                    Free only
-                  </Label>
-                </div>
-              )}
+              <FilterSelect
+                value={pricingFilter}
+                onValueChange={(v) =>
+                  setFilters({
+                    pricing: v === "all" ? null : v,
+                    freeOnly: null,
+                  })
+                }
+                placeholder="Pricing"
+                items={[
+                  { value: "all", label: "All prices" },
+                  ...(canFilterFreeModels
+                    ? [{ value: "free", label: "Free" }]
+                    : []),
+                  { value: "unpriced", label: "Unpriced" },
+                  ...(canReadUsage
+                    ? [{ value: "used", label: "Unpriced, used in 30 days" }]
+                    : []),
+                ].map((item) => {
+                  const node = (
+                    <span className="flex items-center gap-2">
+                      <CircleDollarSign className="h-4 w-4 text-muted-foreground" />
+                      <span>{item.label}</span>
+                    </span>
+                  );
+                  return { ...item, content: node, selectedContent: node };
+                })}
+              />
               <EntityLabelFilter
                 useLabelKeys={useModelLabelKeys}
                 useLabelValues={useModelLabelValues}
@@ -899,13 +768,12 @@ export default function ModelsPage() {
         <DataTable
           urlPagination
           columns={columns}
-          flexibleColumnIds={["modelId"]}
           fixedWidthColumnIds={[
+            "modelId",
             "apiKeys",
             "pricingInputOutput",
             "pricingCache",
-            "contextLength",
-            "outputLength",
+            "tokenLimits",
           ]}
           // Cached pricing and the key a model came from matter least next
           // to its prices and limits, so a narrow window drops them first.
@@ -919,7 +787,9 @@ export default function ModelsPage() {
             row.ignored ? "opacity-60 [&_td]:text-muted-foreground" : undefined
           }
           hideSelectedCount
-          isLoading={isFetching}
+          isLoading={
+            isFetching || (pricingFilter === "used" && isModelStatisticsPending)
+          }
           hasActiveFilters={hasActiveFilters}
           filteredEmptyMessage="No models match your filters"
           onClearFilters={clearFilters}
@@ -981,6 +851,42 @@ export default function ModelsPage() {
 
 // --- Internal helpers ---
 
+/** The context window a model runs with, footnoted when capped or set by hand. */
+function ContextLimit({ model }: { model: ModelWithApiKeys }) {
+  const { display, architectural, isCapped, isCustom } =
+    resolveDisplayContextLength(model);
+  if (isCapped) {
+    return (
+      <AnnotatedTokenLimit value={display}>
+        This model supports {formatContextLength(architectural)} tokens, but is
+        capped at {formatContextLength(display)} by its Ollama Modelfile or a
+        configured num_ctx.
+      </AnnotatedTokenLimit>
+    );
+  }
+  if (isCustom) {
+    return (
+      <AnnotatedTokenLimit value={display}>
+        Context window set manually, overriding whatever the provider reports
+        for this model.
+      </AnnotatedTokenLimit>
+    );
+  }
+  return <span>{formatContextLength(display)}</span>;
+}
+
+/** The output limit, preferring the admin override. */
+function OutputLimit({ model }: { model: ModelWithApiKeys }) {
+  const { display, isCustom } = resolveDisplayOutputLength(model);
+  if (!isCustom) return <span>{formatContextLength(display)}</span>;
+  return (
+    <AnnotatedTokenLimit value={display}>
+      Max output set manually, overriding whatever the provider reports for this
+      model.
+    </AnnotatedTokenLimit>
+  );
+}
+
 /**
  * A token-limit table cell whose number needs a footnote — an Ollama-capped
  * window, or a value an admin set because the provider reports none. Dotted
@@ -1037,3 +943,6 @@ function hasUnknownCapabilities(model: ModelWithApiKeys): boolean {
     !hasPricing
   );
 }
+
+/** The window the "used" pricing filter looks for traffic in. */
+const RECENT_TRAFFIC_TIMEFRAME = "30d";

@@ -64,14 +64,14 @@ export function makeCatalogItem(
 export const catalogSeed: archestraApiTypes.GetInternalMcpCatalogResponses["200"] =
   [
     makeCatalogItem({
-      id: "test-catalog-filesystem",
+      id: "12345678-1234-4234-8234-123456789001",
       name: "filesystem",
       version: "1.0.0",
       description: "Read and write files on the local filesystem.",
       toolCount: 3,
     }),
     makeCatalogItem({
-      id: "test-catalog-github",
+      id: "12345678-1234-4234-8234-123456789002",
       name: "github",
       version: "2.0.0",
       description:

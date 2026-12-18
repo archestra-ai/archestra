@@ -12,7 +12,10 @@ import { z } from "zod";
 import { userHasPermission } from "@/auth";
 import { InteractionModel, OpenAppaSessionModel } from "@/models";
 import RoutingDecisionModel from "@/models/routing-decision";
-import { getLlmProxyLog } from "@/services/llm-proxy-log";
+import {
+  getLlmProxyLog,
+  listLlmProxyLogSessions,
+} from "@/services/llm-proxy-log";
 import { getSessionHandoffs } from "@/services/session-handoffs";
 import {
   ApiError,
@@ -264,7 +267,7 @@ const interactionRoutes: FastifyPluginAsyncZod = async (fastify) => {
       schema: {
         operationId: RouteId.GetLlmProxyLogSessions,
         description:
-          "List LLM Proxy log sessions with aggregated usage and cost. `log:read` returns the caller's sessions; `log:admin` includes every session in the organization.",
+          "List LLM Proxy log sessions with aggregated usage and cost. `log:read` returns the caller's sessions; `log:admin` includes every session in the organization. `log:read-metadata` alone returns the caller's sessions with `lastUserMessagePreview`, `conversationTitle` and `claudeCodeTitle` set to null. A service account's own sessions are the requests it made.",
         tags: ["LLM Proxy Logs"],
         querystring: z
           .object({
@@ -288,6 +291,22 @@ const interactionRoutes: FastifyPluginAsyncZod = async (fastify) => {
               .describe(
                 "Filter by session ID. A request logged without a session is a session of its own, addressed by its log ID.",
               ),
+            runId: z
+              .string()
+              .min(1)
+              .max(1024)
+              .optional()
+              .describe(
+                "Only the requests of this run (X-Archestra-Run-Id; an A2A task ID, or the messageId of a send without a task). Each session then sums just this run.",
+              ),
+            sessionOrRunId: z
+              .string()
+              .min(1)
+              .max(1024)
+              .optional()
+              .describe(
+                "A session ID or a run ID: lists the session it names, or the sessions holding that run, summarized whole.",
+              ),
             startDate: z
               .string()
               .datetime()
@@ -307,74 +326,24 @@ const interactionRoutes: FastifyPluginAsyncZod = async (fastify) => {
     },
     async (
       {
-        query: {
-          profileId,
-          userId,
-          source,
-          client,
-          sessionId,
-          startDate,
-          endDate,
-          limit,
-          cursor,
-        },
+        query: { startDate, endDate, limit, cursor, ...filters },
         user,
         organizationId,
       },
       reply,
-    ) => {
-      const cursorQuery = { limit, cursor };
-
-      const canSeeAllLogs = await userHasPermission(
-        user.id,
-        organizationId,
-        "log",
-        "admin",
-      );
-
-      fastify.log.debug(
-        {
+    ) =>
+      reply.send(
+        await listLlmProxyLogSessions({
           userId: user.id,
-          email: user.email,
-          canSeeAllLogs,
-          profileId,
-          filterUserId: userId,
-          source,
-          client,
-          sessionId,
-          startDate,
-          endDate,
-          cursorQuery,
-        },
-        "GetInteractionSessions request",
-      );
-
-      const result = await InteractionModel.getSessionsCursor(
-        cursorQuery,
-        undefined,
-        undefined,
-        {
           organizationId,
-          profileId,
-          userId: canSeeAllLogs ? userId : user.id,
-          source,
-          client,
-          sessionId,
-          startDate: startDate ? new Date(startDate) : undefined,
-          endDate: endDate ? new Date(endDate) : undefined,
-        },
-      );
-
-      fastify.log.debug(
-        {
-          resultCount: result.data.length,
-          hasNext: result.pagination.hasNext,
-        },
-        "GetInteractionSessions result",
-      );
-
-      return reply.send(result);
-    },
+          cursorQuery: { limit, cursor },
+          filters: {
+            ...filters,
+            startDate: startDate ? new Date(startDate) : undefined,
+            endDate: endDate ? new Date(endDate) : undefined,
+          },
+        }),
+      ),
   );
 
   fastify.get(

@@ -10,18 +10,22 @@ export function EnterpriseLicenseRequired({
   featureName,
 }: EnterpriseLicenseRequiredProps) {
   return (
-    <InlineNotice variant="neutral">
+    <InlineNotice
+      variant="neutral"
+      action={
+        <a
+          href="mailto:sales@archestra.ai"
+          className="underline underline-offset-4"
+        >
+          Contact sales
+        </a>
+      }
+    >
       <LockKeyhole aria-hidden="true" />
       <span className="font-medium">Enterprise license required</span>
       <InlineNoticeText>
         Activate an Enterprise license to use {featureName}.
       </InlineNoticeText>
-      <a
-        href="mailto:sales@archestra.ai"
-        className="ml-auto underline underline-offset-4"
-      >
-        Contact sales
-      </a>
     </InlineNotice>
   );
 }

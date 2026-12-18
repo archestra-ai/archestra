@@ -376,44 +376,35 @@ fn a_sign_out_revokes_the_refresh_token_and_forgets_the_grant() {
     ));
 }
 
-/// A test binary is signed ad hoc, as a local build is. On macOS its grants
-/// are apart from the release's: it neither sees, replaces nor ends the
-/// release's sign-in, and its own login goes to `grants/unsigned`.
+/// A test binary is signed ad hoc, as a local build is. On macOS, to it a
+/// sign-in that the release kept in the Keychain does not exist: it is
+/// signed out, removes and revokes nothing, and a login of its own goes to
+/// the file in place of it.
 #[cfg(target_os = "macos")]
 #[test]
-fn a_build_no_team_signed_keeps_its_grants_apart_from_the_release() {
-    let (origin, fake) = serve();
-    let home = tempfile::tempdir().unwrap();
-    let remote = Remote::new(&origin).unwrap().with_home(home.path());
-    let grants = crate::layout::archestra_dir(home.path()).join("grants");
-    let release = grants.join(format!("{}.json", key(&origin)));
-    fs::create_dir_all(&grants).unwrap();
-    let release_grant = json!({
-        "format": FORMAT,
-        "origin": origin,
-        "account": { "email": "ada@example.com", "name": "Ada" },
-        "signedInAt": now(),
-        "store": "system",
-    })
-    .to_string();
-    fs::write(&release, &release_grant).unwrap();
+fn a_build_no_team_signed_does_not_see_a_keychain_sign_in() {
+    let (home, remote, fake) = signed_in_home();
+    let origin = remote.base_url().to_owned();
+    let mut file = GrantFile::read(home.path(), &origin).unwrap().unwrap();
+    file.store = Store::System;
+    file.refresh_token = None;
+    let path = grant_path(home.path(), &origin);
+    fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
 
     assert!(signed_in(home.path(), &origin).is_none());
+    assert!(every_sign_in(home.path()).is_empty());
     assert!(matches!(
         run(connect_token(home.path(), &remote)),
         Err(GrantError::SignedOut(_))
     ));
-    run(redeem(home.path(), &remote, "device")).unwrap();
     run(sign_out(home.path(), &remote)).unwrap();
+    forget(home.path(), &origin).unwrap();
+    assert!(path.exists(), "the release's sign-in stays");
+    assert!(fake.lock().unwrap().revoked.is_empty());
 
-    assert_eq!(fs::read_to_string(&release).unwrap(), release_grant);
-    assert_eq!(fake.lock().unwrap().revoked, vec!["cli_rt_1".to_owned()]);
-    assert!(
-        !grants
-            .join("unsigned")
-            .join(format!("{}.json", key(&origin)))
-            .exists()
-    );
+    run(redeem(home.path(), &remote, "device")).unwrap();
+    let own = GrantFile::read(home.path(), &origin).unwrap().unwrap();
+    assert_eq!(own.store, Store::File);
 }
 
 /// The MCP bridge and the session uploads sign this device in with the

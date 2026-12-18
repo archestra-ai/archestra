@@ -41,15 +41,15 @@ cargo test --locked    # needs python3
 
 ### Keychain access for macOS dev builds
 
-Why: the Keychain ties a sign-in to the signature of the program that saved it. Only a program signed with a certificate Apple issued to a team (the release, or your Apple Development certificate) keeps access across rebuilds. Any other build (plain `cargo build`, tests, CI) keeps the sign-in in a 0600 file and never calls the Keychain. Each kind of build keeps its sign-ins apart, so a dev build never touches the release's:
+Why: the Keychain ties a sign-in to the signature of the program that saved it. Only a program signed with a certificate Apple issued to a team keeps access across rebuilds. A dev build signed with your Apple Development certificate is also a variant of its own, so it can sit next to the release on one Mac:
 
-| Build | Sign-ins |
+| Build | Folder, app, Keychain |
 | --- | --- |
-| Release (Developer ID) | `~/.archestra/grants`, Keychain service `ai.archestra.cli` |
-| Signed with Apple Development | `~/.archestra/grants/dev`, Keychain service `ai.archestra.cli.dev` |
-| Not signed by a team | `~/.archestra/grants/unsigned`, file only |
+| Release (Developer ID) | `~/.archestra`, `Archestra.app`, `ai.archestra.cli` |
+| Signed with Apple Development | `~/.archestra-dev`, `Archestra Dev.app`, `ai.archestra.cli.dev` |
+| Not signed by a team (plain `cargo build`, tests, CI) | `~/.archestra`, sign-in in a 0600 file, never the Keychain |
 
-Windows and Linux use their credential store in every build, with no split.
+What a computer has once (each connected app's setup, `archestra` on the `PATH`, `archestra://` links) belongs to the build that set it up last. An unsigned build never installs over the release. Windows and Linux use their credential store in every build, with no variants.
 
 Once per Mac:
 

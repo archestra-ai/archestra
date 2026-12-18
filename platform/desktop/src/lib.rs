@@ -39,4 +39,5 @@ pub mod tray;
 pub mod uninstall;
 pub mod update;
 pub mod user_path;
+pub mod variant;
 pub mod windowless;

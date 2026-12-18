@@ -105,13 +105,11 @@ fn main() -> ExitCode {
         _ => archestra_desktop::windowless::open_console_for_a_person(),
     }
 
-    // A process that runs for long settles who signed it before an update
-    // can replace the program on disk: the check reads the signature of the
-    // program that runs. A short command checks when it needs a sign-in.
-    if matches!(
-        &command,
-        Command::Background(_) | Command::Tray(_) | Command::BridgeStart(_)
-    ) {
+    // Who signed the program, and so its variant and its folder, is settled
+    // before an update can replace the program on disk: the check reads the
+    // signature of the program that runs. The hook of the rooms, which runs
+    // at each step of an agent, checks only if it needs it.
+    if !matches!(&command, Command::Rooms(_)) {
         archestra_desktop::grant::secrets::settle();
     }
 

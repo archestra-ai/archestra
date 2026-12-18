@@ -158,7 +158,7 @@ pub fn every_sign_in(home: &Path) -> Vec<SignedIn> {
         .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "json"))
         .filter_map(|entry| fs::read(entry.path()).ok())
         .filter_map(|bytes| serde_json::from_slice::<GrantFile>(&bytes).ok())
-        .filter(|file| file.format == FORMAT)
+        .filter(|file| file.format == FORMAT && file.usable_here())
         .map(|file| SignedIn {
             origin: file.origin,
             account: file.account,
@@ -437,10 +437,21 @@ impl GrantFile {
         match fs::read(&path) {
             Ok(bytes) => Ok(serde_json::from_slice::<Self>(&bytes)
                 .ok()
-                .filter(|file| file.format == FORMAT && file.origin == origin)),
+                .filter(|file| file.format == FORMAT && file.origin == origin)
+                .filter(Self::usable_here)),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(source) => Err(GrantError::File { path, source }),
         }
+    }
+
+    /// A sign-in in the system store that this program does not use (on
+    /// macOS, one that the release kept in the Keychain, seen from a build
+    /// that no team signed) is not this program's: to it the computer is
+    /// signed out. It neither reads, revokes nor removes that sign-in, and
+    /// `archestra login` puts a sign-in of its own in the file in place of
+    /// it.
+    fn usable_here(&self) -> bool {
+        self.store == Store::File || secrets::used_by_this_program()
     }
 
     fn write(&mut self, home: &Path) -> Result<(), GrantError> {
@@ -668,14 +679,8 @@ pub(crate) fn sign_in_for_tests(home: &Path, origin: &str, email: &str) {
     .expect("the grant file");
 }
 
-/// The grants of this program's [`secrets::Signer`]: on macOS a dev build
-/// keeps its own apart from the release's.
 fn grants_dir(home: &Path) -> PathBuf {
-    let grants = crate::layout::archestra_dir(home).join("grants");
-    match secrets::signer().grants_folder() {
-        Some(folder) => grants.join(folder),
-        None => grants,
-    }
+    crate::layout::archestra_dir(home).join("grants")
 }
 
 fn grant_path(home: &Path, origin: &str) -> PathBuf {

@@ -4280,7 +4280,7 @@ class McpClient {
     staleAccessToken: unknown;
     catalogId: string;
     connectionKey: string;
-    targetMcpServerId: string;
+    targetMcpServerId: string | undefined;
   }): Promise<{
     refreshed: boolean;
     updatedSecret: Record<string, unknown> | null;
@@ -4321,10 +4321,12 @@ class McpClient {
         storedSecret.access_token !== staleAccessToken &&
         !shouldProactivelyRefreshOAuthToken(storedSecret)
       ) {
-        this.secretsCache.set(targetMcpServerId, {
-          secrets: storedSecret,
-          secretId,
-        });
+        if (targetMcpServerId) {
+          this.secretsCache.set(targetMcpServerId, {
+            secrets: storedSecret,
+            secretId,
+          });
+        }
         return {
           refreshed: true,
           updatedSecret: storedSecret,
@@ -4368,10 +4370,12 @@ class McpClient {
         };
       }
 
-      this.secretsCache.set(targetMcpServerId, {
-        secrets: updatedSecret.secret,
-        secretId,
-      });
+      if (targetMcpServerId) {
+        this.secretsCache.set(targetMcpServerId, {
+          secrets: updatedSecret.secret,
+          secretId,
+        });
+      }
 
       return { refreshed: true, updatedSecret: updatedSecret.secret, outcome };
     })()
@@ -4408,14 +4412,18 @@ class McpClient {
     staleSecrets: Record<string, unknown>;
   }): Promise<Record<string, unknown> | null> {
     const { catalogItem, mcpServerId, secretId, staleSecrets } = params;
+    // Validation has a grant to refresh, but no installation to cache or update yet.
+    const installationId =
+      mcpServerId === "validation" ? undefined : mcpServerId;
     const refreshResult = await this.refreshOAuthTokenWithLock({
       secretId,
       staleAccessToken: staleSecrets.access_token,
       catalogId: catalogItem.id,
       connectionKey: `${catalogItem.id}:${mcpServerId}`,
-      targetMcpServerId: mcpServerId,
+      targetMcpServerId: installationId,
       organizationId: catalogItem.organizationId ?? undefined,
     });
+    if (!installationId) return refreshResult.updatedSecret;
 
     if (!refreshResult.refreshed || !refreshResult.updatedSecret) {
       logger.warn(

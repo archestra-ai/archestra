@@ -4915,6 +4915,13 @@
       "when": 1797506181701,
       "tag": "0701_unusual_wither",
       "breakpoints": true
+    },
+    {
+      "idx": 702,
+      "version": "7",
+      "when": 1797591896041,
+      "tag": "0702_spooky_winter_soldier",
+      "breakpoints": true
     }
   ]
 }

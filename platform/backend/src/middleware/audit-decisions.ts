@@ -196,6 +196,14 @@ export const AUDIT_DECISIONS = {
     audited: false,
     reason: "dreamer job runs; execution state, not configuration",
   },
+  dreamerCuratorTrajectoriesTable: {
+    audited: false,
+    reason: "dreamer debugging log of a curator scope, written by runs",
+  },
+  dreamerCuratorTurnsTable: {
+    audited: false,
+    reason: "dreamer debugging log of a curator scope's model turns",
+  },
   dreamerMinerBatchesTable: {
     audited: false,
     reason: "dreamer job bookkeeping of OpenRouter batches still to delete",

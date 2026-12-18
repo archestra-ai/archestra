@@ -15,8 +15,10 @@ import {
   tool,
 } from "ai";
 import logger from "@/logging";
+import type { DreamerCuratorTurnInput } from "@/types/dreamer";
 import { holdsLoneSurrogate } from "@/utils/lone-surrogates";
 import {
+  type AskedTurn,
   type ChatTurnReply,
   type ChatTurnRequest,
   ChatTurnRequestSchema,
@@ -326,6 +328,7 @@ export async function startCuratorRelay(params: {
       case undefined:
         break;
     }
+    const asked = askedOf(request);
     try {
       await params.turns?.admit();
     } catch (error) {
@@ -341,11 +344,12 @@ export async function startCuratorRelay(params: {
       // A call cut short by the run ending is not the model's failure.
       if (params.abortSignal.aborted) return errorReply("the run has ended");
       try {
-        await params.turns?.record(ordinal, hash, {
-          kind: "failed",
-          reason,
-          usage,
-        });
+        await params.turns?.record(
+          ordinal,
+          hash,
+          { kind: "failed", reason, usage },
+          asked,
+        );
       } catch (error) {
         fail({ kind: "store_failed", cause: error });
         return errorReply("the turn was not kept");
@@ -392,7 +396,12 @@ export async function startCuratorRelay(params: {
       );
     }
     try {
-      await params.turns?.record(ordinal, hash, { kind: "answered", turn });
+      await params.turns?.record(
+        ordinal,
+        hash,
+        { kind: "answered", turn },
+        asked,
+      );
     } catch (error) {
       fail({ kind: "store_failed", cause: error });
       return errorReply("the turn was not kept");
@@ -495,6 +504,27 @@ const MAX_STDOUT_BYTES = 1024 * 1024;
 class ProtocolError extends Error {}
 
 /** Whether any string in `value`, a key or a value, is no text `jsonb` keeps. */
+/**
+ * The turn's purpose, and the messages it added after the agent's last
+ * answer: a summary's too, since the tool results of the turn before it may
+ * reach no later turn once the summary replaces the history.
+ */
+function askedOf(request: ChatTurnRequest): AskedTurn {
+  const lastAnswer = request.messages.findLastIndex(
+    (message) => message.role === "assistant",
+  );
+  const input = request.messages
+    .slice(lastAnswer + 1)
+    .filter(
+      (message): message is DreamerCuratorTurnInput[number] =>
+        message.role === "user" || message.role === "tool",
+    );
+  return {
+    purpose: request.purpose,
+    input: holdsUnstorable(input) ? null : input,
+  };
+}
+
 function holdsUnstorable(value: unknown): boolean {
   if (typeof value === "string")
     return value.includes("\0") || holdsLoneSurrogate(value);
@@ -570,7 +600,8 @@ function answerKey(answer: Pick<ChatTurnReply, "content" | "toolCalls">) {
 
 const COMPACTION_FAILED = "the summary failed; go on without it";
 
-function replyOf(turn: CuratorTurnRecord): ChatTurnReply {
+/** A kept turn as the agent reads it: the provider's own messages stay here. */
+export function replyOf(turn: CuratorTurnRecord): ChatTurnReply {
   return {
     content: turn.content,
     toolCalls: turn.toolCalls,

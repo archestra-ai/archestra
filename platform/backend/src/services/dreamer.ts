@@ -50,7 +50,10 @@ import {
   dreamerDeviceSink,
 } from "@/services/dreamer-device-sink";
 import { dreamerCore } from "@/services/dreamer-pipeline/core";
-import { dreamerPullRequestSink } from "@/services/dreamer-pull-request-sink";
+import {
+  dreamerPullRequestSink,
+  pullRequestStateOf,
+} from "@/services/dreamer-pull-request-sink";
 import {
   type DreamerFinishedApply,
   type DreamerSink,
@@ -60,6 +63,7 @@ import {
 } from "@/services/dreamer-sink";
 import { taskQueueService } from "@/task-queue";
 import { ApiError } from "@/types";
+import { mapWithConcurrency } from "@/utils/concurrency";
 
 type RecordRow = Awaited<
   ReturnType<typeof DreamerRecordModel.findEntrySources>
@@ -510,6 +514,7 @@ class DreamerService {
         state: "done",
         url: null,
         error: params.result.error ?? "It could not be undone.",
+        ref: null,
       }),
     );
   }
@@ -877,7 +882,7 @@ async function presentProposals(
     DreamerApplyModel.findForProposals({
       organizationId: viewer.organizationId,
       proposalIds: rows.map((row) => row.id),
-    }),
+    }).then(checkApplies),
   ]);
   const sinks = labelled.map((proposal) =>
     proposal.label?.label === "bad" ? null : sinkFor(proposal),
@@ -992,16 +997,67 @@ async function saveResult(
   return DreamerApplyModel.update({
     id,
     ...(result.state === "done"
-      ? { state: "done", url: result.url, error: null }
-      : { state: "failed", url: null, error: result.error }),
+      ? { state: "done", url: result.url, error: null, ref: result.ref }
+      : { state: "failed", url: null, error: result.error, ref: null }),
   });
 }
 
+/** A pull request is checked again on its host after this long, when it is shown. */
+const APPLY_CHECK_AFTER_MS = 30_000;
+
+/** How many applies one request checks at once. */
+const APPLY_CHECK_CONCURRENCY = 8;
+
+/**
+ * The applies, with the ones whose pull request can still change checked on
+ * its host. A merged one stays merged. A check that fails keeps what is known.
+ */
+async function checkApplies(
+  rows: DreamerApplyRow[],
+): Promise<DreamerApplyRow[]> {
+  const claimed = await DreamerApplyModel.claimChecks({
+    ids: rows
+      .filter(
+        (row) =>
+          row.state === "done" &&
+          row.url !== null &&
+          pullRequestStateOf(row.ref) !== "merged" &&
+          DREAMER_SINKS.some((sink) => sink.id === row.sink && sink.check),
+      )
+      .map((row) => row.id),
+    staleBefore: new Date(Date.now() - APPLY_CHECK_AFTER_MS),
+  });
+  const checked = new Map<string, DreamerApplyRow>();
+  await mapWithConcurrency(claimed, APPLY_CHECK_CONCURRENCY, async (row) => {
+    const sink = DREAMER_SINKS.find((item) => item.id === row.sink);
+    if (!sink?.check || row.url === null) return;
+    try {
+      const result = await sink.check({
+        organizationId: row.organizationId,
+        url: row.url,
+        ref: row.ref,
+      });
+      checked.set(row.id, await saveResult(row.id, result));
+    } catch (error) {
+      logger.warn(
+        { err: error, applyId: row.id },
+        "Could not check a dreamer apply",
+      );
+    }
+  });
+  return rows.map((row) => checked.get(row.id) ?? row);
+}
+
 function toDreamerApply(row: DreamerApplyRow): DreamerApply {
-  // A change on the computer shows no link, whatever its row holds.
+  // A change on the computer shows no link, whatever its row holds. A done
+  // pull request whose `ref` does not say where it is was last seen open.
   return DreamerApplySchema.parse({
     ...row,
     url: row.sink === "archestra_cli" ? null : row.url,
+    pullRequestState:
+      row.sink === "pull_request" && row.state === "done"
+        ? (pullRequestStateOf(row.ref) ?? "open")
+        : null,
   });
 }
 

@@ -56,6 +56,16 @@ export const DreamerApplyStateSchema = z.enum([
 ]);
 export type DreamerApplyState = z.infer<typeof DreamerApplyStateSchema>;
 
+/** Where the pull request of a done apply is on its host. */
+export const DreamerPullRequestStateSchema = z.enum([
+  "open",
+  "merged",
+  "closed",
+]);
+export type DreamerPullRequestState = z.infer<
+  typeof DreamerPullRequestStateSchema
+>;
+
 /**
  * What an insight is about: a problem (a trigger, the failure, the fix that
  * worked) or a chore (a recurring task, how it is done, what could be
@@ -434,7 +444,8 @@ const DreamerApplyFieldsSchema = z.object({
 
 /**
  * A proposal's apply: which Sink took it and where it is. Only an opened
- * pull request has a link; a change on the person's computer has none.
+ * pull request has a link, and where that pull request was when last
+ * checked; a change on the person's computer has neither.
  */
 export const DreamerApplySchema = z.discriminatedUnion("sink", [
   z.discriminatedUnion("state", [
@@ -442,17 +453,20 @@ export const DreamerApplySchema = z.discriminatedUnion("sink", [
       sink: z.literal("pull_request"),
       state: z.literal("done"),
       url: z.string(),
+      pullRequestState: DreamerPullRequestStateSchema,
     }),
     DreamerApplyFieldsSchema.extend({
       sink: z.literal("pull_request"),
       state: z.enum(["running", "failed"]),
       url: z.null(),
+      pullRequestState: z.null(),
     }),
   ]),
   DreamerApplyFieldsSchema.extend({
     sink: z.literal("archestra_cli"),
     state: DreamerApplyStateSchema,
     url: z.null(),
+    pullRequestState: z.null(),
   }),
 ]);
 export type DreamerApply = z.infer<typeof DreamerApplySchema>;

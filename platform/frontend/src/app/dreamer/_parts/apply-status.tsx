@@ -1,11 +1,16 @@
 "use client";
 
-import type { DreamerSinkId } from "@archestra/shared/dreamer";
+import type {
+  DreamerPullRequestState,
+  DreamerSinkId,
+} from "@archestra/shared/dreamer";
 import {
   CircleAlert,
   CircleCheck,
   ExternalLink,
+  GitMerge,
   GitPullRequest,
+  GitPullRequestClosed,
   Laptop,
   Loader2,
   Undo2,
@@ -70,7 +75,7 @@ type ApplyView =
       undoError: string | null;
       whose: Whose;
     }
-  | { kind: "pr_opened"; url: string }
+  | { kind: "pull_request"; url: string; state: DreamerPullRequestState }
   | {
       kind: "failed";
       sink: DreamerSinkId;
@@ -127,7 +132,11 @@ function applyViewOf({
             undoError: apply.error,
             whose,
           }
-        : { kind: "pr_opened", url: apply.url };
+        : {
+            kind: "pull_request",
+            url: apply.url,
+            state: apply.pullRequestState,
+          };
   }
 }
 
@@ -173,8 +182,17 @@ function RowStatus({ view, actions }: { view: ApplyView; actions: Actions }) {
           {view.canUndo ? button("Undo", actions.undo, true) : null}
         </>
       );
-    case "pr_opened":
-      return <PullRequestLink url={view.url} />;
+    case "pull_request":
+      return (
+        <>
+          <PullRequestLink url={view.url} />
+          {view.state === "open" ? null : (
+            <span className="text-muted-foreground">
+              {view.state === "merged" ? "Merged" : "Closed"}
+            </span>
+          )}
+        </>
+      );
     case "failed":
       return (
         <>
@@ -268,11 +286,10 @@ function DetailStatus({
           {view.canUndo ? undoButton("Undo") : null}
         </div>
       );
-    case "pr_opened":
+    case "pull_request":
       return (
         <p className="flex flex-wrap items-center gap-2 text-sm">
-          <GitPullRequest className="size-4 text-green-600" />
-          <span>Pull request opened:</span>
+          <PullRequestState state={view.state} />
           <PullRequestLink url={view.url} className="font-medium" />
         </p>
       );
@@ -329,6 +346,32 @@ function ActionButton({
       <span>{children}</span>
     </Button>
   );
+}
+
+function PullRequestState({ state }: { state: DreamerPullRequestState }) {
+  switch (state) {
+    case "merged":
+      return (
+        <>
+          <GitMerge className="size-4 text-purple-600" />
+          <span>Pull request merged:</span>
+        </>
+      );
+    case "closed":
+      return (
+        <>
+          <GitPullRequestClosed className="size-4 text-red-600" />
+          <span>Pull request closed:</span>
+        </>
+      );
+    case "open":
+      return (
+        <>
+          <GitPullRequest className="size-4 text-green-600" />
+          <span>Pull request opened:</span>
+        </>
+      );
+  }
 }
 
 function PullRequestLink({

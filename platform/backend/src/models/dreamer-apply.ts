@@ -2,13 +2,10 @@ import type {
   DreamerApplyState,
   DreamerSinkId,
 } from "@archestra/shared/dreamer";
-import { and, eq, getTableColumns, inArray, lt, or, sql } from "drizzle-orm";
+import { and, eq, inArray, lt, or, sql } from "drizzle-orm";
 import db, { schema } from "@/database";
 
-const { ref: _deprecated, ...columns } = getTableColumns(
-  schema.dreamerAppliesTable,
-);
-type ApplyRow = Omit<typeof schema.dreamerAppliesTable.$inferSelect, "ref">;
+type ApplyRow = typeof schema.dreamerAppliesTable.$inferSelect;
 
 /** Each proposal's apply by a Sink: one row per proposal. */
 class DreamerApplyModel {
@@ -42,6 +39,7 @@ class DreamerApplyModel {
           state: "running",
           url: null,
           error: null,
+          ref: null,
           userId: params.userId,
           updatedAt: new Date(),
         },
@@ -54,7 +52,7 @@ class DreamerApplyModel {
           ),
         ),
       })
-      .returning(columns);
+      .returning();
     if (claimed) return { claimed: true, apply: claimed };
     const current = await DreamerApplyModel.findForProposal(params);
     if (!current) throw new Error(`No apply of proposal ${params.proposalId}`);
@@ -82,7 +80,7 @@ class DreamerApplyModel {
           eq(table.state, "done"),
         ),
       )
-      .returning(columns);
+      .returning();
     return row ?? null;
   }
 
@@ -113,6 +111,7 @@ class DreamerApplyModel {
       state: params.result.state,
       url: null,
       error: params.result.state === "failed" ? params.result.error : null,
+      ref: null,
       userId: params.userId,
     };
     const [saved] = await db
@@ -127,11 +126,35 @@ class DreamerApplyModel {
         set: { ...fields, updatedAt: new Date() },
         setWhere: inArray(table.state, ["running", "failed"]),
       })
-      .returning(columns);
+      .returning();
     if (saved) return saved;
     const current = await DreamerApplyModel.findForProposal(params);
     if (!current) throw new Error(`No apply of proposal ${params.proposalId}`);
     return current;
+  }
+
+  /**
+   * Take the done applies among `ids` that were not touched since
+   * `staleBefore`, to check where they are: each is taken once per interval,
+   * by one request.
+   */
+  static async claimChecks(params: {
+    ids: string[];
+    staleBefore: Date;
+  }): Promise<ApplyRow[]> {
+    if (params.ids.length === 0) return [];
+    const table = schema.dreamerAppliesTable;
+    return db
+      .update(table)
+      .set({ updatedAt: new Date() })
+      .where(
+        and(
+          inArray(table.id, params.ids),
+          eq(table.state, "done"),
+          lt(table.updatedAt, params.staleBefore),
+        ),
+      )
+      .returning();
   }
 
   /** Save where the apply is, as its Sink said. */
@@ -140,6 +163,7 @@ class DreamerApplyModel {
     state: DreamerApplyState;
     url: string | null;
     error: string | null;
+    ref: Record<string, unknown> | null;
   }): Promise<ApplyRow> {
     const { id, ...fields } = params;
     const table = schema.dreamerAppliesTable;
@@ -147,7 +171,7 @@ class DreamerApplyModel {
       .update(table)
       .set({ ...fields, updatedAt: new Date() })
       .where(eq(table.id, id))
-      .returning(columns);
+      .returning();
     return row;
   }
 
@@ -169,7 +193,7 @@ class DreamerApplyModel {
     if (params.proposalIds.length === 0) return [];
     const table = schema.dreamerAppliesTable;
     return db
-      .select(columns)
+      .select()
       .from(table)
       .where(
         and(

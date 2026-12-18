@@ -188,6 +188,7 @@ describe("ApplyStatus", () => {
         sink: "pull_request",
         state: "done",
         url: "https://github.com/acme/tools/pull/7",
+        pullRequestState: "open",
       },
     } as const;
     for (const variant of ["row", "detail"] as const) {
@@ -196,6 +197,42 @@ describe("ApplyStatus", () => {
         screen.getByRole("link", { name: "acme/tools#7" }),
       ).toHaveAttribute("href", "https://github.com/acme/tools/pull/7");
       unmount();
+    }
+  });
+
+  it("says when the pull request was merged or closed", () => {
+    const shown = {
+      row: { open: null, merged: "Merged", closed: "Closed" },
+      detail: {
+        open: "Pull request opened:",
+        merged: "Pull request merged:",
+        closed: "Pull request closed:",
+      },
+    } as const;
+    for (const variant of ["row", "detail"] as const) {
+      for (const state of ["open", "merged", "closed"] as const) {
+        const { unmount } = renderStatus(
+          {
+            sink: null,
+            apply: {
+              ...APPLY_FIELDS,
+              sink: "pull_request",
+              state: "done",
+              url: "https://github.com/acme/tools/pull/7",
+              pullRequestState: state,
+            },
+          },
+          variant,
+        );
+        const label = shown[variant][state];
+        for (const other of ["Merged", "Closed"]) {
+          if (other !== label) {
+            expect(screen.queryByText(other)).not.toBeInTheDocument();
+          }
+        }
+        if (label) expect(screen.getByText(label)).toBeInTheDocument();
+        unmount();
+      }
     }
   });
 });
@@ -213,9 +250,21 @@ const APPLY_FIELDS = {
 function onComputer(
   state: Extract<DreamerApply, { sink: "archestra_cli" }>["state"],
 ): DreamerApply {
-  return { ...APPLY_FIELDS, sink: "archestra_cli", state, url: null };
+  return {
+    ...APPLY_FIELDS,
+    sink: "archestra_cli",
+    state,
+    url: null,
+    pullRequestState: null,
+  };
 }
 
 function pullRequest(state: "running" | "failed"): DreamerApply {
-  return { ...APPLY_FIELDS, sink: "pull_request", state, url: null };
+  return {
+    ...APPLY_FIELDS,
+    sink: "pull_request",
+    state,
+    url: null,
+    pullRequestState: null,
+  };
 }

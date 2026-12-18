@@ -104004,6 +104004,14 @@ export type GetConnectorsResponses = {
                     excludePaths?: Array<string>;
                 }>;
                 labelsToSkip?: Array<string>;
+                metadataRules?: Array<{
+                    repositories?: Array<string>;
+                    paths: Array<string>;
+                    metadata?: {
+                        [key: string]: string | Array<string>;
+                    };
+                    notes?: Array<string>;
+                }>;
             } | {
                 type: 'gitlab';
                 gitlabUrl: unknown;
@@ -104259,6 +104267,14 @@ export type CreateConnectorData = {
                 excludePaths?: Array<string>;
             }>;
             labelsToSkip?: Array<string>;
+            metadataRules?: Array<{
+                repositories?: Array<string>;
+                paths: Array<string>;
+                metadata?: {
+                    [key: string]: string | Array<string>;
+                };
+                notes?: Array<string>;
+            }>;
         } | {
             type: 'gitlab';
             gitlabUrl: string;
@@ -104590,6 +104606,14 @@ export type CreateConnectorResponses = {
                 excludePaths?: Array<string>;
             }>;
             labelsToSkip?: Array<string>;
+            metadataRules?: Array<{
+                repositories?: Array<string>;
+                paths: Array<string>;
+                metadata?: {
+                    [key: string]: string | Array<string>;
+                };
+                notes?: Array<string>;
+            }>;
         } | {
             type: 'gitlab';
             gitlabUrl: unknown;
@@ -104996,6 +105020,14 @@ export type GetConnectorResponses = {
                 excludePaths?: Array<string>;
             }>;
             labelsToSkip?: Array<string>;
+            metadataRules?: Array<{
+                repositories?: Array<string>;
+                paths: Array<string>;
+                metadata?: {
+                    [key: string]: string | Array<string>;
+                };
+                notes?: Array<string>;
+            }>;
         } | {
             type: 'gitlab';
             gitlabUrl: unknown;
@@ -105233,6 +105265,14 @@ export type UpdateConnectorData = {
                 excludePaths?: Array<string>;
             }>;
             labelsToSkip?: Array<string>;
+            metadataRules?: Array<{
+                repositories?: Array<string>;
+                paths: Array<string>;
+                metadata?: {
+                    [key: string]: string | Array<string>;
+                };
+                notes?: Array<string>;
+            }>;
         } | {
             type: 'gitlab';
             gitlabUrl: string;
@@ -105543,6 +105583,14 @@ export type UpdateConnectorResponses = {
                 excludePaths?: Array<string>;
             }>;
             labelsToSkip?: Array<string>;
+            metadataRules?: Array<{
+                repositories?: Array<string>;
+                paths: Array<string>;
+                metadata?: {
+                    [key: string]: string | Array<string>;
+                };
+                notes?: Array<string>;
+            }>;
         } | {
             type: 'gitlab';
             gitlabUrl: unknown;

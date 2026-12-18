@@ -1654,6 +1654,99 @@ describe("GithubConnector", () => {
       expect(mdDocs[2].content).toBe("apiVersion: v1");
     });
 
+    test("attaches metadata rules to repository files", async () => {
+      mockListForRepo.mockResolvedValueOnce({ data: [] });
+      mockListForRepo.mockResolvedValueOnce({ data: [] });
+      mockGetRef.mockResolvedValueOnce({
+        data: { object: { sha: "abc123" } },
+      });
+      mockGetTree.mockResolvedValueOnce({
+        data: {
+          tree: [
+            { type: "blob", path: "charts/app/values.yaml", sha: "sha1" },
+            { type: "blob", path: "charts/app/tests/ci.yaml", sha: "sha2" },
+            { type: "blob", path: "README.md", sha: "sha3" },
+          ],
+        },
+      });
+      mockGetContent
+        .mockResolvedValueOnce({
+          data: { content: Buffer.from("replicas: 1").toString("base64") },
+        })
+        .mockResolvedValueOnce({
+          data: { content: Buffer.from("replicas: 9").toString("base64") },
+        })
+        .mockResolvedValueOnce({
+          data: { content: Buffer.from("# Readme").toString("base64") },
+        });
+
+      const batches: ConnectorSyncBatch[] = [];
+      for await (const batch of connector.sync({
+        config: {
+          ...validConfig,
+          includeRepositoryFiles: true,
+          metadataRules: [
+            {
+              paths: ["**"],
+              metadata: { audiences: ["users", "operators"] },
+            },
+            {
+              repositories: ["test-org/my-repo"],
+              paths: ["charts/app/**"],
+              metadata: { chartName: "app" },
+              notes: ["Standard application chart."],
+            },
+            {
+              paths: ["charts/**/tests/**"],
+              metadata: { audiences: ["operators"] },
+              notes: ["Test fixture; not a recommended default."],
+            },
+            {
+              repositories: ["test-org/other-repo"],
+              paths: ["**"],
+              metadata: { team: "other" },
+            },
+          ],
+        },
+        credentials,
+        checkpoint: null,
+      })) {
+        batches.push(batch);
+      }
+
+      const metadataByPath = Object.fromEntries(
+        batches
+          .flatMap((b) => b.documents)
+          .filter((d) => d.metadata.kind === "repository_file")
+          .map((d) => [d.metadata.filePath, d.metadata]),
+      );
+
+      expect(metadataByPath["charts/app/values.yaml"]).toEqual({
+        audiences: ["users", "operators"],
+        chartName: "app",
+        notes: ["Standard application chart."],
+        repo: "test-org/my-repo",
+        filePath: "charts/app/values.yaml",
+        kind: "repository_file",
+        fileKind: "repository_file",
+      });
+      expect(metadataByPath["charts/app/tests/ci.yaml"]).toMatchObject({
+        audiences: ["operators"],
+        chartName: "app",
+        notes: [
+          "Standard application chart.",
+          "Test fixture; not a recommended default.",
+        ],
+      });
+      expect(metadataByPath["README.md"]).toEqual({
+        audiences: ["users", "operators"],
+        repo: "test-org/my-repo",
+        filePath: "README.md",
+        kind: "repository_file",
+        fileKind: "repository_file",
+      });
+    });
+
     test("indexes only files under the configured folders", async () => {
       mockListForRepo.mockResolvedValueOnce({ data: [] });
       mockListForRepo.mockResolvedValueOnce({ data: [] });

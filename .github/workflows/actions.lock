@@ -193,8 +193,7 @@ workflows:
     '.github/workflows/release-finalize.yml':
         - 'actions/checkout@v7.0.1'
         - 'archestra-ai/.github@v1.48.0'
-    '.github/workflows/release-please-desktop.yml':
-        - 'archestra-ai/.github@v1.48.0'
+    '.github/workflows/release-please-desktop.yml': []
     '.github/workflows/release-please.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333'
@@ -394,6 +393,11 @@ dependencies:
     'archestra-ai/.github@v1.51.0':
         ref: 'v1.51.0'
         commit: 'sha1-c4e43fb4c0912c1a89ff4dd3d1b517e72e1cdbe4'
+        owner_id: 216022683
+        repo_id: 1192166927
+    'archestra-ai/.github@v1.52.0':
+        ref: 'v1.52.0'
+        commit: 'sha1-a3d3a450fdd820ffd779db8c9dd57df638a19ca1'
         owner_id: 216022683
         repo_id: 1192166927
     'astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951':

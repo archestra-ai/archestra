@@ -247,3 +247,23 @@ function joinReason(
   if (reason && message) return `${reason}: ${message}`;
   return reason ?? message ?? null;
 }
+
+/**
+ * Whether a pod has yet to start any container: it still waits for a node,
+ * a volume or its image. Nothing in it needs a graceful stop, while an
+ * ordinary delete leaves a pod that is pulling its image Terminating until
+ * the pull ends.
+ */
+export function podHasNotStarted(pod: k8s.V1Pod): boolean {
+  if (pod.status?.phase !== "Pending") return false;
+  return [
+    ...(pod.status.initContainerStatuses ?? []),
+    ...(pod.status.containerStatuses ?? []),
+  ].every(
+    ({ state, lastState }) =>
+      !state?.running &&
+      !state?.terminated &&
+      !lastState?.running &&
+      !lastState?.terminated,
+  );
+}

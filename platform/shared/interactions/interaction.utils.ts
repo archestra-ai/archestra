@@ -88,6 +88,7 @@ const interactionFactories: Record<Interaction["type"], InteractionFactory> = {
   "openai:images": (i) => new AzureImagesInteraction(i),
   "openai:passthrough": (i) => new PassthroughInteraction(i),
   "anthropic:passthrough": (i) => new PassthroughInteraction(i),
+  "gemini:passthrough": (i) => new PassthroughInteraction(i),
   "openai:realtime": (i) => new RealtimeInteraction(i),
   "azure:audio": (i) => new AudioInteraction(i),
   "openai:audio": (i) => new AudioInteraction(i),

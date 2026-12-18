@@ -82,6 +82,7 @@ export const SupportedProvidersDiscriminatorSchema = z.enum([
   "openai:images",
   "openai:passthrough",
   "anthropic:passthrough",
+  "gemini:passthrough",
   "openai:realtime",
   "azure:realtime",
   "github-copilot:chatCompletions",

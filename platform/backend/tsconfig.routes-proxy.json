@@ -15,6 +15,7 @@
     "src/routes/proxy/routes/cerebras.ts",
     "src/routes/proxy/routes/cohere.ts",
     "src/routes/proxy/routes/deepseek.ts",
+    "src/routes/proxy/routes/gemini-vertex-methods.ts",
     "src/routes/proxy/routes/gemini.ts",
     "src/routes/proxy/routes/github-copilot.ts",
     "src/routes/proxy/routes/groq.ts",

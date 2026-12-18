@@ -982,7 +982,11 @@ export const SelectInteractionSchema = z.discriminatedUnion("type", [
     externalAgentIdLabel: z.string().nullable().optional(),
   }),
   BaseSelectInteractionResponseSchema.extend({
-    type: z.enum(["openai:passthrough", "anthropic:passthrough"]),
+    type: z.enum([
+      "openai:passthrough",
+      "anthropic:passthrough",
+      "gemini:passthrough",
+    ]),
     request: withReadFallback(PassthroughRequestSchema),
     processedRequest: withReadFallback(PassthroughRequestSchema)
       .nullable()

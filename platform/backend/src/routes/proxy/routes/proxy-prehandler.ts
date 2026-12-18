@@ -228,47 +228,11 @@ export function createProxyPreHandler(params: {
             pathAndQuery: relative.match(UUID_REGEX)?.[2] ?? relative,
           });
         }
-        // Raw passthrough has neither resolved billing ownership nor a usage
-        // adapter. Fail explicitly rather than let it evade configured quotas.
-        // Metadata, stored results, file transfer and cancellation do not start
-        // inference. Keep these available even when another key has a quota.
-        if (isNonInferenceOperation(request)) return;
-        let configured: boolean;
-        try {
-          configured = await LlmThroughputModel.hasRules();
-        } catch {
-          throw new ThroughputError({
-            status: 503,
-            code: "archestra_quota_storage_unavailable",
-            message: "The gateway cannot verify its throughput quota.",
-          });
-        }
-        if (configured)
-          throw new ThroughputError({
-            status: 400,
-            code: "archestra_quota_unsupported_endpoint",
-            message:
-              "Throughput limits require a supported native inference endpoint. Unhandled inference operations are disabled while throughput limits are configured.",
-          });
-        // Nor can a forwarded call be charged to a spend budget: it names no
-        // model and reports no cost to settle. Refuse it while any hard budget
-        // applies to the caller, unless the provider bills nothing for it.
-        if (!identity || isFreeOperation(request, params.logProvider)) return;
-        const violation = await LimitValidationService.checkLimitsBeforeRequest(
-          {
-            unmeteredOperation: true,
-            allowUnattributed: !!identity.serviceAccountId,
-            agentId: identity.agent.id,
-            agent: identity.agent,
-            userId: identity.userId,
-            virtualKeyId: identity.virtualKeyId,
-            passthroughVirtualKeyId: identity.passthroughVirtualKeyId,
-            llmOauthClientId: identity.authenticatedApp?.id,
-            billingTeamId: identity.billingTeamId,
-            teamMemberUserId: identity.userId ?? null,
-          },
-        );
-        if (violation) throw new ApiError(402, violation[1]);
+        await assertPassthroughWithinLimits({
+          request,
+          identity,
+          provider: params.logProvider,
+        });
       })
       .then(() => rewritePreHandler(request, reply, next))
       .catch((error) => {
@@ -615,6 +579,62 @@ function readBody(params: {
   });
 }
 
+/**
+ * Whether a forwarded call may run. Raw pass-through has neither resolved
+ * billing ownership nor a usage adapter, so it fails explicitly rather than
+ * evade configured quotas.
+ *
+ * @throws ThroughputError while throughput limits are configured, or when the
+ *   quota store cannot be read
+ * @throws ApiError 402 when a hard budget applies to the caller
+ */
+export async function assertPassthroughWithinLimits(params: {
+  request: FastifyRequest;
+  identity: PassthroughIdentity | undefined;
+  provider: SupportedProvider | undefined;
+}): Promise<void> {
+  const { request, identity } = params;
+  // Raw passthrough has neither resolved billing ownership nor a usage
+  // adapter. Fail explicitly rather than let it evade configured quotas.
+  // Metadata, stored results, file transfer and cancellation do not start
+  // inference. Keep these available even when another key has a quota.
+  if (isNonInferenceOperation(request)) return;
+  let configured: boolean;
+  try {
+    configured = await LlmThroughputModel.hasRules();
+  } catch {
+    throw new ThroughputError({
+      status: 503,
+      code: "archestra_quota_storage_unavailable",
+      message: "The gateway cannot verify its throughput quota.",
+    });
+  }
+  if (configured)
+    throw new ThroughputError({
+      status: 400,
+      code: "archestra_quota_unsupported_endpoint",
+      message:
+        "Throughput limits require a supported native inference endpoint. Unhandled inference operations are disabled while throughput limits are configured.",
+    });
+  // Nor can a forwarded call be charged to a spend budget: it names no
+  // model and reports no cost to settle. Refuse it while any hard budget
+  // applies to the caller, unless the provider bills nothing for it.
+  if (!identity || isFreeOperation(request, params.provider)) return;
+  const violation = await LimitValidationService.checkLimitsBeforeRequest({
+    unmeteredOperation: true,
+    allowUnattributed: !!identity.serviceAccountId,
+    agentId: identity.agent.id,
+    agent: identity.agent,
+    userId: identity.userId,
+    virtualKeyId: identity.virtualKeyId,
+    passthroughVirtualKeyId: identity.passthroughVirtualKeyId,
+    llmOauthClientId: identity.authenticatedApp?.id,
+    billingTeamId: identity.billingTeamId,
+    teamMemberUserId: identity.userId ?? null,
+  });
+  if (violation) throw new ApiError(402, violation[1]);
+}
+
 function isNonInferenceOperation(request: FastifyRequest): boolean {
   const path = request.url.split("?")[0].replace(/\/+$/, "");
   // Realtime upgrades can start generation even though the handshake is GET.
@@ -624,7 +644,9 @@ function isNonInferenceOperation(request: FastifyRequest): boolean {
     return true;
   if (request.method !== "POST") return false;
   return (
-    /(?:\/count_tokens|\/input_tokens|:countTokens)$/.test(path) ||
+    /(?:\/count_tokens|\/input_tokens|:countTokens|:fetchPredictOperation)$/.test(
+      path,
+    ) ||
     /\/files(?:\/[^/]+)?(?::upload)?$/.test(path) ||
     /\/uploads(?:\/[^/]+(?:\/(?:parts|complete|cancel))?)?$/.test(path) ||
     /\/(?:batches|responses)\/[^/]+\/cancel$/.test(path)

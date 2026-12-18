@@ -327785,7 +327785,8 @@
                                 "type": "string",
                                 "enum": [
                                   "openai:passthrough",
-                                  "anthropic:passthrough"
+                                  "anthropic:passthrough",
+                                  "gemini:passthrough"
                                 ]
                               },
                               "model": {
@@ -328769,6 +328770,7 @@
                               "openai:images",
                               "openai:passthrough",
                               "anthropic:passthrough",
+                              "gemini:passthrough",
                               "openai:realtime",
                               "azure:realtime",
                               "github-copilot:chatCompletions",
@@ -387657,7 +387659,8 @@
                           "type": "string",
                           "enum": [
                             "openai:passthrough",
-                            "anthropic:passthrough"
+                            "anthropic:passthrough",
+                            "gemini:passthrough"
                           ]
                         },
                         "model": {

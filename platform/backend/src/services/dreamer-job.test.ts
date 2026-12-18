@@ -1152,6 +1152,27 @@ describe("handleDreamerRun", () => {
     const proposals = await db.select().from(schema.dreamerProposalsTable);
     expect(proposals).toHaveLength(1);
     expect(proposals[0]).toMatchObject({ target: "AGENTS.md", sessionsN: 3 });
+    // The finished run keeps the scope's trajectory: each kept turn once, the
+    // replayed ones not again, sourced from the three people's pieces.
+    const [trajectory] = await db
+      .select()
+      .from(schema.dreamerCuratorTrajectoriesTable)
+      .where(eq(schema.dreamerCuratorTrajectoriesTable.runId, id));
+    expect(trajectory.sources).toHaveLength(3);
+    const logged = await db
+      .select()
+      .from(schema.dreamerCuratorTurnsTable)
+      .where(eq(schema.dreamerCuratorTurnsTable.trajectoryId, trajectory.id))
+      .orderBy(schema.dreamerCuratorTurnsTable.id);
+    expect(logged.map(({ ordinal }) => ordinal)).toEqual([0, 1, 2]);
+    expect(logged[0].input).toEqual([
+      expect.objectContaining({ role: "user" }),
+    ]);
+    expect(logged.map(({ output }) => output.kind)).toEqual([
+      "answered",
+      "answered",
+      "answered",
+    ]);
   });
 
   test("a proposal accepted before a compaction is published once, and a restart after it asks the provider nothing again", async ({

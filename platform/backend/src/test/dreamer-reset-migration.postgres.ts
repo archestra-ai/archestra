@@ -69,6 +69,8 @@ const RESET_STATES: Record<string, unknown> = {
   "odd-pieces": minerState([]),
 };
 
+let initialized = false;
+
 before(async () => {
   await admin.connect();
   await admin.query(`CREATE DATABASE "${dbName}"`);
@@ -80,14 +82,20 @@ before(async () => {
     await rm(staged, { recursive: true, force: true });
   }
   await initializeDatabase();
+  initialized = true;
   await seed();
   migrate();
 });
 
+// A failed `before` must still release the admin client, or its open socket
+// keeps node:test waiting forever.
 after(async () => {
-  await db.$client.end();
-  await admin.query(`DROP DATABASE IF EXISTS "${dbName}" WITH (FORCE)`);
-  await admin.end();
+  try {
+    if (initialized) await db.$client.end();
+    await admin.query(`DROP DATABASE IF EXISTS "${dbName}" WITH (FORCE)`);
+  } finally {
+    await admin.end();
+  }
 });
 
 test("the reset leaves the new shape and no lesson tables", async () => {

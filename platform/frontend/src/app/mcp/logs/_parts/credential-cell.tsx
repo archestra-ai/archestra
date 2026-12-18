@@ -110,6 +110,19 @@ function describeCredential(
   switch (executedAs.kind) {
     case "personal": {
       const owner = executedAs.ownerName;
+      // SPDX-SnippetBegin
+      // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+      // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+      const via = executedAs.viaServiceAccount;
+      if (via) {
+        const person = owner ?? "a removed user";
+        return {
+          icon: User,
+          label: `On ${person}'s behalf`,
+          explanation: `Sent on ${person}'s behalf by ${via.name ?? "a service account"}, with their connection to the MCP server.`,
+        };
+      }
+      // SPDX-SnippetEnd
       if (executedAs.ownerUserId && executedAs.ownerUserId === row.userId) {
         return {
           icon: User,

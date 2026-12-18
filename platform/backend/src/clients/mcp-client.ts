@@ -86,6 +86,7 @@ import {
   McpServerModel,
   McpToolCallModel,
   PlaywrightRuntimeModel,
+  ServiceAccountModel,
   TeamModel,
   ToolModel,
   UserModel,
@@ -4738,9 +4739,34 @@ class McpClient {
       }
     }
 
-    return resolvedServer
-      ? await this.describeInstallCredential(resolvedServer)
-      : null;
+    if (!resolvedServer) {
+      return null;
+    }
+    const executedAs = await this.describeInstallCredential(resolvedServer);
+    // SPDX-SnippetBegin
+    // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+    // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+    // A service account reaches a person's own connection only by acting on
+    // their behalf, so the record names both, like "Admin via client-calls".
+    if (
+      executedAs.kind === "personal" &&
+      tokenAuth?.serviceAccountId &&
+      tokenAuth.organizationId
+    ) {
+      const names = await ServiceAccountModel.getNamesByIds(
+        [tokenAuth.serviceAccountId],
+        tokenAuth.organizationId,
+      );
+      return {
+        ...executedAs,
+        viaServiceAccount: {
+          id: tokenAuth.serviceAccountId,
+          name: names.get(tokenAuth.serviceAccountId) ?? null,
+        },
+      };
+    }
+    // SPDX-SnippetEnd
+    return executedAs;
   }
 
   /**

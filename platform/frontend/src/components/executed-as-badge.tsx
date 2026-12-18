@@ -140,6 +140,23 @@ const executedAsDescriptors: {
 } = {
   personal: (executedAs, { meUserId }) => {
     const isMe = !!meUserId && executedAs.ownerUserId === meUserId;
+    const ownerName = executedAs.ownerName;
+    // SPDX-SnippetBegin
+    // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+    // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+    const via = executedAs.viaServiceAccount;
+    if (via) {
+      const viaName = via.name ?? "a service account";
+      const owner = isMe ? SELF_LABEL : (ownerName ?? "Unknown");
+      return {
+        ...scopePeels.personal,
+        label: `${owner} via ${viaName}`,
+        tooltip: isMe
+          ? `Sent on your behalf by ${viaName}, with your connection to the MCP server.`
+          : `Sent on ${ownerName ?? "a removed user"}'s behalf by ${viaName}, with their connection to the MCP server.`,
+      };
+    }
+    // SPDX-SnippetEnd
     if (isMe) {
       return {
         ...scopePeels.personal,
@@ -147,7 +164,6 @@ const executedAsDescriptors: {
         tooltip: "This call used your own connection to the MCP server.",
       };
     }
-    const ownerName = executedAs.ownerName;
     return {
       ...scopePeels.personal,
       label: ownerName ?? scopePeels.personal.label,

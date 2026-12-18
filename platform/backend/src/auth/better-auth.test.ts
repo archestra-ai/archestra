@@ -5775,6 +5775,8 @@ describe("dreamer evidence of a deleted account", () => {
           minerVersion: "test",
           tasks: [{ id: "t0", did: "deployed", skill: null, steps: "" }],
           problems: [],
+          friction: 0,
+          promptHashes: [],
         },
       });
     }
@@ -5783,7 +5785,6 @@ describe("dreamer evidence of a deleted account", () => {
       userId,
       canonicalRepo: "github.com/acme/app",
       day: "2026-12-01",
-      contentHash: null,
     });
     const run = await DreamerRunModel.create({
       organizationId,

@@ -140,7 +140,6 @@ function curatorDecisions(state: CuratorStage): DreamerRunDecision[] {
                   userId: c.owner,
                   canonicalRepo: c.canonical_repo,
                   day: c.day,
-                  contentHash: c.content_hash,
                   intentPrompts: promptsOf.get(piece) ?? null,
                   recordId: record.recordId,
                 },

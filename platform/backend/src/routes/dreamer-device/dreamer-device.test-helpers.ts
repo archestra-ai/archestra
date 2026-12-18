@@ -41,7 +41,6 @@ export async function proposeTo(
     userId: user.id,
     canonicalRepo: "github.com/archestra-ai/archestra",
     day: "2026-12-01",
-    contentHash: null,
   });
   const scope = params.withBob ? "team" : "personal";
   const edits = params.edits ?? [{ old: "", new: "- Ask before you push.\n" }];

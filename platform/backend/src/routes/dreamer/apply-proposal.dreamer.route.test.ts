@@ -72,7 +72,6 @@ describe("POST /api/dreamer/proposals/:id/apply", () => {
       userId: user.id,
       canonicalRepo: REPO,
       day: "2026-12-01",
-      contentHash: null,
     });
     return ctx.makeProposal({
       runId,

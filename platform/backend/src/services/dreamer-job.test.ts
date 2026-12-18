@@ -16,6 +16,7 @@ import {
 } from "@/models";
 import AgentSetupItemModel from "@/models/agent-setup-item";
 import CodingSessionModel from "@/models/coding-session";
+import { dreamerPromptHash } from "@/models/dreamer-evidence";
 import DreamerLabelModel from "@/models/dreamer-label";
 import DreamerRunModel from "@/models/dreamer-run";
 import DreamerSettingsModel from "@/models/dreamer-settings";
@@ -650,6 +651,14 @@ async function setup(fixtures: Fixtures, options?: { model?: boolean }) {
         title: params.what,
         promptsReviewed: 3,
         minerVersion: "0.1.0",
+        friction: 0,
+        promptHashes: Array.from({ length: params.prompts ?? 1 }, (_, n) =>
+          dreamerPromptHash({
+            sessionId: params.sessionId,
+            position: n,
+            text: `prompt ${n}`,
+          }),
+        ),
         tasks: [],
         problems: [
           {
@@ -840,12 +849,6 @@ describe("handleDreamerRun", () => {
         ["cccc3333-0003", world.bob.id, CANONICAL],
       ]),
     );
-    for (const citation of proposal.citations ?? []) {
-      // The evidence version of the record it cites.
-      expect(citation.contentHash).toMatch(
-        new RegExp(`^${recordIds.get(citation.pieceKey)}:`),
-      );
-    }
     expect(
       await db
         .select({ insightId: schema.dreamerProposalInsightsTable.insightId })
@@ -1823,7 +1826,6 @@ describe("handleDreamerRun", () => {
         userId: world.alice.id,
         canonicalRepo: CANONICAL,
         day: "2026-12-01",
-        contentHash: null,
       },
     ];
     const { id: earlierRun } = await DreamerRunModel.create({
@@ -1853,6 +1855,8 @@ describe("handleDreamerRun", () => {
         targetType: "proposal",
         targetId: proposals[0].id,
         label: "good",
+        scope: "personal",
+        pieces: [{ userId: world.alice.id, pieceKey: sessionId }],
       },
       {
         organizationId: world.organization.id,
@@ -1860,6 +1864,8 @@ describe("handleDreamerRun", () => {
         targetId: proposals[1].id,
         label: "bad",
         feedback: "Not for this repo",
+        scope: "personal",
+        pieces: [{ userId: world.alice.id, pieceKey: sessionId }],
       },
     ]);
     // The Miner reads the session anew and words the problem differently;

@@ -47,22 +47,26 @@ export type DreamerCitation = DreamerPieceSnapshot & {
   /** The record's repo in canonical form; null when it has none or is unknown. */
   canonicalRepo: string | null;
   day: string;
-  /** The hash of the cited entries; null for legacy snapshots. */
-  contentHash: string | null;
+};
+
+/**
+ * A task or problem as the Miner gives it: with the hashes of the prompts it
+ * comes from when the Miner named them.
+ */
+export type DreamerMinedTask = DreamerTask & {
+  promptHashes?: DreamerPromptHash[];
+};
+export type DreamerMinedProblem = DreamerProblem & {
+  promptHashes?: DreamerPromptHash[];
 };
 
 /**
  * A task or problem as a record stores it: with the hash of its content, so
- * a link to it holds only while the entry still says the same, and the
- * hashes of the prompts it comes from when the Miner named them.
+ * a link to it holds only while the entry still says the same.
  */
-export type DreamerStoredTask = DreamerTask & {
-  contentHash?: string;
-  promptHashes?: DreamerPromptHash[];
-};
-export type DreamerStoredProblem = DreamerProblem & {
-  contentHash?: string;
-  promptHashes?: DreamerPromptHash[];
+export type DreamerStoredTask = DreamerMinedTask & { contentHash: string };
+export type DreamerStoredProblem = DreamerMinedProblem & {
+  contentHash: string;
 };
 
 /**

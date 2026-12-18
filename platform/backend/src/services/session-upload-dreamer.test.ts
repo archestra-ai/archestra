@@ -11,6 +11,7 @@ import {
   OrganizationModel,
 } from "@/models";
 import CodingSessionModel from "@/models/coding-session";
+import { dreamerPromptHash } from "@/models/dreamer-evidence";
 import DreamerRunModel from "@/models/dreamer-run";
 import {
   signedInDevice,
@@ -370,7 +371,6 @@ describe("mineSession", () => {
       userId,
       canonicalRepo: "example.com/org/demo",
       day: "2026-12-01",
-      contentHash: null,
     });
     const onlyHers = await proposal(owner.organizationId, [
       cite(owner.userId, "s1"),
@@ -384,6 +384,8 @@ describe("mineSession", () => {
       targetType: "proposal",
       targetId: onlyHers,
       label: "good",
+      scope: "personal",
+      pieces: [{ userId: owner.userId, pieceKey: "s1" }],
     });
 
     answer = '{"skip": "medical"}';
@@ -442,6 +444,14 @@ describe("mineSession", () => {
       minerVersion: "cli",
       tasks: [{ id: "t0", did: "built the page", skill: null, steps: "" }],
       problems: [],
+      friction: 0,
+      promptHashes: [0, 1, 2].map((position) =>
+        dreamerPromptHash({
+          sessionId: "s1",
+          position,
+          text: `prompt ${position}`,
+        }),
+      ),
     };
     expect(await publishOver({ piece, record })).toBe("created");
     const [stored] = await db.select().from(schema.dreamerRecordsTable);

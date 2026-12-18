@@ -159,7 +159,7 @@ class EntryTable {
         const ref = {
           recordId: record.id,
           entryId: local[k].id,
-          contentHash: local[k].contentHash ?? "",
+          contentHash: local[k].contentHash,
         };
         this.refs[id] = ref;
         this.byRef.set(linkKey(ref), id);

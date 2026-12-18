@@ -1,8 +1,8 @@
 import type * as Wire from "@archestra/dreamer-rs/wire";
+import logger from "@/logging";
 import { dreamerFeedback } from "@/models/dreamer-feedback";
 import DreamerRunModel from "@/models/dreamer-run";
 import DreamerTrajectoryModel from "@/models/dreamer-trajectory";
-import logger from "@/logging";
 import { replyOf } from "../../../dreamer-curator-agent";
 import type {
   AskedTurn,

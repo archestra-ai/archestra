@@ -508,7 +508,7 @@ class DreamerService {
       await DreamerApplyModel.update({
         id: current.id,
         state: "done",
-        url: current.url,
+        url: null,
         error: params.result.error ?? "It could not be undone.",
       }),
     );
@@ -587,15 +587,16 @@ class DreamerService {
     });
     if (!claimed) return toDreamerApply(apply);
     return toDreamerApply(
-      await saveResult(
-        apply.id,
-        params.result.state === "done"
-          ? { state: "done", url: null }
+      await DreamerApplyModel.update({
+        id: apply.id,
+        ...(params.result.state === "done"
+          ? { state: "done", error: null }
           : {
               state: "failed",
               error: params.result.error ?? "It could not be applied.",
-            },
-      ),
+            }),
+        url: null,
+      }),
     );
   }
 
@@ -614,7 +615,7 @@ class DreamerService {
       throw new ApiError(400, "Say what is wrong with it to mark it Bad");
     }
     await this.requireLabelTarget(params);
-    return DreamerLabelModel.upsert({
+    const label = await DreamerLabelModel.upsert({
       organizationId: params.caller.organizationId,
       targetType: params.targetType,
       targetId: params.targetId,
@@ -622,6 +623,8 @@ class DreamerService {
       feedback: params.feedback.trim(),
       userId: params.caller.userId,
     });
+    if (!label) throw labelTargetNotFound(params.targetType);
+    return label;
   }
 
   async deleteLabel(params: {
@@ -649,7 +652,7 @@ class DreamerService {
       proposal: DreamerProposalModel.findById,
     }[params.targetType];
     if (!(await find({ viewer, id: params.targetId }))) {
-      throw new ApiError(404, `The ${params.targetType} was not found`);
+      throw labelTargetNotFound(params.targetType);
     }
   }
 
@@ -957,6 +960,10 @@ async function runSink(
   }
 }
 
+function labelTargetNotFound(targetType: DreamerLabelTarget): ApiError {
+  return new ApiError(404, `The ${targetType} was not found`);
+}
+
 async function saveResult(
   id: string,
   result: DreamerFinishedApply,
@@ -970,14 +977,14 @@ async function saveResult(
 }
 
 function toDreamerApply(row: DreamerApplyRow): DreamerApply {
-  return {
-    sink: row.sink,
-    state: row.state,
-    url: row.url,
-    error: row.error,
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-  };
+  const { sink, state, url, error, createdAt, updatedAt } = row;
+  const fields = { error, createdAt, updatedAt };
+  if (sink === "archestra_cli") return { ...fields, sink, state, url: null };
+  if (state === "done" && url !== null) return { ...fields, sink, state, url };
+  if ((state === "running" || state === "failed") && url === null) {
+    return { ...fields, sink, state, url };
+  }
+  throw new Error(`Pull request apply ${row.id} is ${state} with url ${url}`);
 }
 
 /**

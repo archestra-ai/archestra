@@ -308,7 +308,6 @@ pub struct LivePiece {
     /// Set by the host when it knows better than the remote; wins over it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub canonical_repo: Option<CanonicalRepo>,
-    pub content_hash: ContentHash,
     pub friction: PieceFriction,
     /// The text of the piece's entries the scope's agent was shown: what a personal draft's
     /// commands, scripts and env vars are checked against, with no repository to read.
@@ -591,7 +590,6 @@ pub struct CitationSnapshot {
     pub owner: OwnerId,
     pub canonical_repo: Option<CanonicalRepo>,
     pub day: Day,
-    pub content_hash: ContentHash,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -960,7 +958,6 @@ fn resolve_for(
                 owner: p.owner.clone(),
                 canonical_repo: p.repo(),
                 day: p.day,
-                content_hash: p.content_hash.clone(),
             })
             .collect(),
         skill: place.skill,
@@ -1969,7 +1966,6 @@ mod tests {
             day: Day::try_from(day).unwrap(),
             repo: remote.into(),
             canonical_repo: None,
-            content_hash: ContentHash(format!("h-{who}-{day}")),
             friction: PieceFriction {
                 tool_errors: 1,
                 user_interruptions: 1,

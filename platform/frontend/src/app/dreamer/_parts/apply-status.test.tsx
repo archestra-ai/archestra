@@ -68,7 +68,7 @@ describe("ApplyStatus", () => {
     },
     {
       name: "applied on the computer",
-      fields: { sink: "archestra_cli", apply: apply("archestra_cli", "done") },
+      fields: { sink: "archestra_cli", apply: onComputer("done") },
       buttons: { row: ["Undo"], detail: ["Undo"] },
       click: { button: "Undo", path: "undo" },
     },
@@ -76,32 +76,32 @@ describe("ApplyStatus", () => {
       name: "applied on the computer, the undo failed",
       fields: {
         sink: "archestra_cli",
-        apply: { ...apply("archestra_cli", "done"), error: "disk full" },
+        apply: { ...onComputer("done"), error: "disk full" },
       },
       buttons: { row: ["Undo"], detail: ["Try again"] },
       click: { button: "Try again", path: "undo" },
     },
     {
       name: "applied on the computer, superseded since",
-      fields: { sink: null, apply: apply("archestra_cli", "done") },
+      fields: { sink: null, apply: onComputer("done") },
       buttons: { row: [], detail: [] },
     },
     {
       name: "failed, a Sink still takes it",
-      fields: { sink: "pull_request", apply: apply("pull_request", "failed") },
+      fields: { sink: "pull_request", apply: pullRequest("failed") },
       buttons: { row: ["Try again"], detail: ["Try again"] },
       click: { button: "Try again", path: "apply" },
     },
     {
       name: "failed, no Sink takes it any more",
-      fields: { sink: null, apply: apply("pull_request", "failed") },
+      fields: { sink: null, apply: pullRequest("failed") },
       buttons: { row: [], detail: [] },
     },
     {
       name: "waiting for the computer",
       fields: {
         sink: "archestra_cli",
-        apply: apply("archestra_cli", "running"),
+        apply: onComputer("running"),
       },
       buttons: { row: [], detail: [] },
     },
@@ -130,7 +130,9 @@ describe("ApplyStatus", () => {
     const opened = {
       sink: null,
       apply: {
-        ...apply("pull_request", "done"),
+        ...APPLY_FIELDS,
+        sink: "pull_request",
+        state: "done",
         url: "https://github.com/acme/tools/pull/7",
       },
     } as const;
@@ -142,29 +144,26 @@ describe("ApplyStatus", () => {
       unmount();
     }
   });
-
-  it("says Failed in a row for a pull request that never got its link", () => {
-    renderStatus({ sink: null, apply: apply("pull_request", "done") }, "row");
-    expect(screen.getByText("Failed")).toBeInTheDocument();
-  });
 });
 
 // === internal ===
 
 type DreamerApply = NonNullable<DreamerProposal["apply"]>;
 
-function apply(
-  sink: DreamerApply["sink"],
-  state: DreamerApply["state"],
+const APPLY_FIELDS = {
+  error: null,
+  createdAt: "2026-12-16T00:00:00Z",
+  updatedAt: "2026-12-16T00:00:00Z",
+};
+
+function onComputer(
+  state: Extract<DreamerApply, { sink: "archestra_cli" }>["state"],
 ): DreamerApply {
-  return {
-    sink,
-    state,
-    url: null,
-    error: null,
-    createdAt: "2026-12-16T00:00:00Z",
-    updatedAt: "2026-12-16T00:00:00Z",
-  };
+  return { ...APPLY_FIELDS, sink: "archestra_cli", state, url: null };
+}
+
+function pullRequest(state: "running" | "failed"): DreamerApply {
+  return { ...APPLY_FIELDS, sink: "pull_request", state, url: null };
 }
 
 function proposal(

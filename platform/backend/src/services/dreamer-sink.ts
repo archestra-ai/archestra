@@ -47,9 +47,9 @@ export type DreamerSinkProposal = Pick<
   | "peopleCount"
 >;
 
-/** How an apply ended, with its link. */
+/** How an apply ended, with its pull request. */
 export type DreamerFinishedApply =
-  | { state: "done"; url: string | null }
+  | { state: "done"; url: string }
   | { state: "failed"; error: string };
 
 /**

@@ -19,7 +19,7 @@ import pg from "pg";
  * `*_test` databases there and drops them. Run from `platform/backend`.
  */
 
-const RESET_TAG = "0702_curvy_invisible_woman";
+const RESET_TAG = "0703_curvy_invisible_woman";
 const BACKEND = process.cwd();
 const MIGRATIONS = path.join(BACKEND, "src/database/migrations");
 const OPENROUTER = "https://openrouter.reset.test/api/v1";
@@ -289,6 +289,11 @@ const EXPECTED_SHAPE = {
     "dreamer_insights.kind": "NO",
     "dreamer_insights.no_change": "YES",
     "dreamer_proposals.citations": "NO",
+    "dreamer_labels.scope": "NO",
+    "dreamer_labels.pieces": "NO",
+    "dreamer_records.friction": "NO",
+    "dreamer_records.entry_id_floor": "NO",
+    "dreamer_records.prompt_hashes": "NO",
   },
 };
 

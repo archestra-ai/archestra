@@ -16,8 +16,7 @@ use dreamer_core::grouper::{GrouperLaneOutput, InsightKey, merge};
 use dreamer_core::lanes::{EntryKey, LaneConfig, UnseenEntry, plan_lanes};
 use dreamer_core::partition::InsightId;
 use dreamer_core::sink::{
-    BatchContext, ContentHash, CorpusStats, FrozenTarget, LivePiece, OrgId, OwnerId,
-    PersonalInventory,
+    BatchContext, CorpusStats, FrozenTarget, LivePiece, OrgId, OwnerId, PersonalInventory,
 };
 use dreamer_core::weight::{LineBudget, PieceFriction, WeightConfig, WeightInputs, weight};
 use dreamer_core::{
@@ -167,7 +166,6 @@ struct Mined {
     day: Day,
     remote: String,
     canonical: Option<CanonicalRepo>,
-    hash: ContentHash,
     friction: PieceFriction,
     recovered: u32,
     outcome: PieceOutcome,
@@ -220,8 +218,8 @@ pub async fn run<L: Llm>(config: &Config, llm: Arc<Metered<L>>) -> Result<RunRes
     let mut prompts = Vec::new();
     for piece in &set.pieces {
         let plan = plan_review(&piece.session, &thresholds, None);
-        let (outcome, hash) = match plan {
-            MinerPlan::Fresh { part, checkpoint } | MinerPlan::Continue { part, checkpoint } => {
+        let outcome = match plan {
+            MinerPlan::Fresh { part, .. } | MinerPlan::Continue { part, .. } => {
                 let prompt = miner_prompt(&piece.session, part, None);
                 counts.miner_prompt_chars += prompt.system.len() + prompt.user.len();
                 prompts.push(MinerJob {
@@ -230,18 +228,15 @@ pub async fn run<L: Llm>(config: &Config, llm: Arc<Metered<L>>) -> Result<RunRes
                     prompt,
                     labels: PromptLabels::of(&piece.session, part),
                 });
-                (PieceOutcome::Failed, checkpoint.hash)
+                PieceOutcome::Failed
             }
-            MinerPlan::TooShort | MinerPlan::UpToDate => {
-                (PieceOutcome::TooShort, ContentHash::default())
-            }
+            MinerPlan::TooShort | MinerPlan::UpToDate => PieceOutcome::TooShort,
         };
         mined.push(Mined {
             key: PieceKey(piece.session.id.clone()),
             day: piece.day,
             remote: piece.remote.clone(),
             canonical: piece.canonical.clone(),
-            hash,
             friction: PieceFriction {
                 tool_errors: piece.count(Role::Error),
                 user_interruptions: piece.count(Role::Interrupted),
@@ -444,7 +439,6 @@ pub async fn run<L: Llm>(config: &Config, llm: Arc<Metered<L>>) -> Result<RunRes
                     day: m.day,
                     repo: m.remote.clone(),
                     canonical_repo: m.canonical.clone(),
-                    content_hash: m.hash.clone(),
                     friction: m.friction,
                     evidence: match (cited.contains(&m.key), &m.outcome) {
                         (true, PieceOutcome::Record(record)) => record_texts(record),

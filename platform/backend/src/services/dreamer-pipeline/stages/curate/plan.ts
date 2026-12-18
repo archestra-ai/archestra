@@ -280,8 +280,7 @@ async function pin(params: {
       const piece = pieceOf(entry);
       if (piece in citations) continue;
       const ref = state.refs[entry.id];
-      const version = ref ? state.evidence[ref.recordId] : undefined;
-      if (!version) continue;
+      if (!ref || !state.evidence[ref.recordId]) continue;
       citations[piece] = {
         owner: entry.person,
         day: entry.day,
@@ -289,7 +288,6 @@ async function pin(params: {
         ...(entry.canonical_repo
           ? { canonical_repo: entry.canonical_repo }
           : {}),
-        content_hash: version,
         friction: {
           tool_errors: params.corpus.frictionOf.get(piece) ?? 0,
           user_interruptions: 0,

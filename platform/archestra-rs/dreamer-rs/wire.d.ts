@@ -170,7 +170,7 @@ export type CheckoutIndexRequest = { repo: CanonicalRepo, files: Array<TrackedFi
 /**
  * A citation as the proposal stores it (D23 snapshot).
  */
-export type CitationSnapshot = { piece_key: PieceKey, owner: OwnerId, canonical_repo: CanonicalRepo | null, day: Day, content_hash: ContentHash, };
+export type CitationSnapshot = { piece_key: PieceKey, owner: OwnerId, canonical_repo: CanonicalRepo | null, day: Day, };
 
 /**
  * The linear combination of the features.
@@ -726,7 +726,7 @@ repo: string,
 /**
  * Set by the host when it knows better than the remote; wins over it.
  */
-canonical_repo?: CanonicalRepo | null, content_hash: ContentHash, friction: PieceFriction, 
+canonical_repo?: CanonicalRepo | null, friction: PieceFriction, 
 /**
  * The text of the piece's entries the scope's agent was shown: what a personal draft's
  * commands, scripts and env vars are checked against, with no repository to read.

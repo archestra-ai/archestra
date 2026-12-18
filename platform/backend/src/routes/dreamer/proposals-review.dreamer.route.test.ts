@@ -58,7 +58,6 @@ describe("proposals up for review, and what their labels feed back", () => {
     userId: user.id,
     canonicalRepo,
     day: "2026-12-01",
-    contentHash: null,
   });
   const hashes = (...prompts: string[]) => prompts as DreamerPromptHash[];
 
@@ -300,6 +299,10 @@ describe("proposals up for review, and what their labels feed back", () => {
         promptHashes: null,
         intentPrompts: null,
       }));
+    // An insight's pieces are its records', which name the prompts they
+    // reviewed: none in these fixtures.
+    const recordSnapshot = (...refs: Array<[{ id: string }, string]>) =>
+      snapshot(...refs).map((piece) => ({ ...piece, promptHashes: [] }));
 
     test("a proposal's label keeps its scope, repo and pieces as read when labeled, and again when relabeled", async () => {
       await sendSessions();
@@ -353,7 +356,7 @@ describe("proposals up for review, and what their labels feed back", () => {
       expect(await stored(insight)).toEqual({
         scope: "team",
         canonicalRepo: REPO,
-        pieces: snapshot([ctx.bob, "b2"], [ctx.alice, "s1"]),
+        pieces: recordSnapshot([ctx.bob, "b2"], [ctx.alice, "s1"]),
       });
     });
 
@@ -432,7 +435,7 @@ describe("proposals up for review, and what their labels feed back", () => {
       }
 
       expect((await stored(known))?.pieces).toEqual(
-        snapshot([ctx.bob, "b2"], [ctx.alice, "s1"]).map((piece) => ({
+        recordSnapshot([ctx.bob, "b2"], [ctx.alice, "s1"]).map((piece) => ({
           ...piece,
           intentPrompts: piece.pieceKey === "s1" ? ["h1", "h2"] : ["h9"],
         })),
@@ -533,14 +536,6 @@ describe("proposals up for review, and what their labels feed back", () => {
       await label(ctx.alice, "proposal", personal, "bad", "Mine, and wrong");
       await label(ctx.bob, "proposal", elsewhere, "bad", "Wrong repo");
       await label(ctx.carol, "insight", insight, "bad", "Not a pattern");
-      // A label from before labels kept a scope.
-      await db.insert(schema.dreamerLabelsTable).values({
-        organizationId: ctx.organizationId,
-        targetType: "proposal",
-        targetId: crypto.randomUUID(),
-        label: "bad",
-        feedback: "legacy",
-      });
 
       const feedback = await dreamerFeedback.forCuratorScope({
         organizationId: ctx.organizationId,

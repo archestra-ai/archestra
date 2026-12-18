@@ -109,7 +109,6 @@ async function citationsOf(insightIds: string[]): Promise<DreamerCitation[]> {
   return rows.map(({ repo, promptHashes, ...row }) => ({
     ...row,
     canonicalRepo: dreamerCore.canonicalRepo({ remote: repo }),
-    contentHash: null,
     promptHashes,
   }));
 }
@@ -184,6 +183,8 @@ export function useDreamerTestApp(): DreamerTestApp {
             problems: problems.map((problem) =>
               DreamerProblemSchema.parse(problem),
             ),
+            friction: 0,
+            promptHashes: [],
           },
         });
       }

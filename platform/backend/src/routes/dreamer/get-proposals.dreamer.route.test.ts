@@ -380,7 +380,6 @@ describe("GET /api/dreamer/proposals", () => {
     userId: user.id,
     canonicalRepo,
     day: "2026-12-01",
-    contentHash: null,
   });
 
   test("a proposal reads the scope it was stored with, whatever its citations", async () => {

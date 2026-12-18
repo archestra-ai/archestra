@@ -6,7 +6,7 @@ export async function publishOver(
 ) {
   const { version } = await dreamerEvidence.read({
     piece: params.piece,
-    promptHashes: params.record.promptHashes ?? null,
+    promptHashes: params.record.promptHashes,
   });
   return dreamerEvidence.publish({ ...params, version });
 }

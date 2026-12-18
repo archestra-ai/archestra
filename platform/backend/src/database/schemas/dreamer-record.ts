@@ -49,14 +49,19 @@ const dreamerRecordsTable = pgTable(
       .notNull()
       .default([]),
     /** The piece's friction (`dreamer_core::PieceFriction`'s value). */
-    friction: integer("friction"),
+    friction: integer("friction").notNull(),
     /** The next free entry numbers, past every id the record ever gave. */
-    entryIdFloor: jsonb("entry_id_floor").$type<DreamerEntryIdFloor>(),
+    entryIdFloor: jsonb("entry_id_floor")
+      .$type<DreamerEntryIdFloor>()
+      .notNull(),
     /**
      * Each prompt of the piece the Miner reviewed, so its tombstone covers
-     * those prompts however the session is cut later; null when unknown.
+     * those prompts however the session is cut later.
      */
-    promptHashes: text("prompt_hashes").array().$type<DreamerPromptHash[]>(),
+    promptHashes: text("prompt_hashes")
+      .array()
+      .$type<DreamerPromptHash[]>()
+      .notNull(),
     createdAt: timestamp("created_at", { mode: "date" }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { mode: "date" })
       .notNull()

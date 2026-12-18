@@ -55,7 +55,7 @@ type ApplyView =
   | { kind: "ready"; sink: DreamerSinkId }
   | { kind: "waiting"; sink: DreamerSinkId; undoing: boolean }
   | { kind: "on_computer"; canUndo: boolean; undoError: string | null }
-  | { kind: "pr_opened"; url: string | null }
+  | { kind: "pr_opened"; url: string }
   | {
       kind: "failed";
       sink: DreamerSinkId;
@@ -134,11 +134,7 @@ function RowStatus({ view, actions }: { view: ApplyView; actions: Actions }) {
         </>
       );
     case "pr_opened":
-      return view.url ? (
-        <PullRequestLink url={view.url} />
-      ) : (
-        <span className="text-destructive">Failed</span>
-      );
+      return <PullRequestLink url={view.url} />;
     case "failed":
       return (
         <>
@@ -237,9 +233,7 @@ function DetailStatus({
         <p className="flex flex-wrap items-center gap-2 text-sm">
           <GitPullRequest className="size-4 text-green-600" />
           <span>Pull request opened:</span>
-          {view.url ? (
-            <PullRequestLink url={view.url} className="font-medium" />
-          ) : null}
+          <PullRequestLink url={view.url} className="font-medium" />
         </p>
       );
     case "failed":

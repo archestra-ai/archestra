@@ -57,6 +57,8 @@ const RECORD: DreamerPublishedRecord = {
   minerVersion: "test",
   tasks: [{ id: "t0", did: "deployed", skill: null, steps: "" }],
   problems: [],
+  friction: 0,
+  promptHashes: [],
 };
 
 /** Holds the writers that touch `table` until `release` commits. */
@@ -151,7 +153,6 @@ test(
                 userId,
                 canonicalRepo: "github.com/acme/app",
                 day: "2026-12-01",
-                contentHash: null,
                 recordId: record.id,
               },
             ],

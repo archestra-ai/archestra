@@ -19,7 +19,7 @@ class DreamerLabelModel {
    * Set the item's label, replacing whoever set it before. The label keeps
    * what the item is as it is read now (its scope, canonical repo and cited
    * pieces), so a dismissal still holds after the item is regrouped,
-   * re-proposed under another name or deleted.
+   * re-proposed under another name or deleted. Null when the item is gone.
    */
   static async upsert(params: {
     organizationId: string;
@@ -29,23 +29,21 @@ class DreamerLabelModel {
     feedback: string;
     userId: string;
   }) {
-    const table = schema.dreamerLabelsTable;
-    const snapshot = itemSnapshot(params.targetType, params.targetId);
-    await db
-      .insert(table)
-      .values({ ...params, ...snapshot })
-      .onConflictDoUpdate({
-        target: [table.organizationId, table.targetType, table.targetId],
-        set: {
-          label: params.label,
-          feedback: params.feedback,
-          userId: params.userId,
-          scope: sql`excluded.scope`,
-          canonicalRepo: sql`excluded.canonical_repo`,
-          pieces: sql`excluded.pieces`,
-          updatedAt: new Date(),
-        },
-      });
+    const item = itemSnapshot(params);
+    const written = await db.execute(sql`
+      insert into ${schema.dreamerLabelsTable} (organization_id, target_type,
+        target_id, label, feedback, user_id, scope, canonical_repo, pieces)
+      select ${params.organizationId}, ${params.targetType},
+        ${params.targetId}::uuid, ${params.label}, ${params.feedback},
+        ${params.userId}, ${item.scope}, ${item.canonicalRepo}, ${item.pieces}
+      ${item.from}
+      on conflict (organization_id, target_type, target_id) do update set
+        label = excluded.label, feedback = excluded.feedback,
+        user_id = excluded.user_id, scope = excluded.scope,
+        canonical_repo = excluded.canonical_repo, pieces = excluded.pieces,
+        updated_at = now()
+      returning id`);
+    if (written.rows.length === 0) return null;
     const [label] = await DreamerLabelModel.findForTargets({
       organizationId: params.organizationId,
       targetType: params.targetType,
@@ -131,39 +129,36 @@ function insightPromptsOf(insightId: string): SQL {
 }
 
 /**
- * The item's scope, canonical repo and cited pieces as it is read now, as
- * subqueries of one statement with the label's write. An insight's pieces
- * are its entries' records; a proposal's are its live citations.
+ * The item's scope, canonical repo and cited pieces as it is read now, over
+ * `from`, which holds the item's row or none when it is gone. An insight's
+ * pieces are its entries' records; a proposal's are its live citations.
  */
-function itemSnapshot(
-  targetType: DreamerLabelTarget,
-  targetId: string,
-): { scope: SQL<DreamerScope>; canonicalRepo: SQL; pieces: SQL } {
-  switch (targetType) {
+function itemSnapshot(params: {
+  organizationId: string;
+  targetType: DreamerLabelTarget;
+  targetId: string;
+}): { scope: SQL<DreamerScope>; canonicalRepo: SQL; pieces: SQL; from: SQL } {
+  const { organizationId, targetId } = params;
+  switch (params.targetType) {
     case "proposal": {
-      const proposal = (column: SQL) => sql`(
-        select ${column} from ${schema.dreamerProposalsTable}
-        where ${schema.dreamerProposalsTable.id} = ${targetId}
-      )`;
+      const proposals = schema.dreamerProposalsTable;
       return {
-        scope: sql<DreamerScope>`${proposal(sql`${schema.dreamerProposalsTable.scope}`)}`,
-        canonicalRepo: proposal(proposalCanonicalRepo()),
-        pieces: proposal(
-          proposalPieces({ promptHashes: true, intentPrompts: true }),
-        ),
+        scope: sql<DreamerScope>`${proposals.scope}`,
+        canonicalRepo: proposalCanonicalRepo(),
+        pieces: proposalPieces({ promptHashes: true, intentPrompts: true }),
+        from: sql`from ${proposals}
+          where ${proposals.id} = ${targetId}
+            and ${proposals.organizationId} = ${organizationId}`,
       };
     }
     case "insight": {
+      const insights = schema.dreamerInsightsTable;
       const records = sql`
         from ${schema.dreamerInsightEntriesTable} ie
         join ${schema.dreamerRecordsTable} r on r.id = ie.record_id
         where ie.insight_id = ${targetId}`;
       return {
-        scope: sql<DreamerScope>`(
-          select case when ${insightTeam()} then 'team' else 'personal' end
-          from ${schema.dreamerInsightsTable}
-          where ${schema.dreamerInsightsTable.id} = ${targetId}
-        )`,
+        scope: sql<DreamerScope>`case when ${insightTeam()} then 'team' else 'personal' end`,
         canonicalRepo: sql`(
           select case when count(distinct x.repo) = 1 and bool_and(x.repo is not null)
             then min(x.repo) end
@@ -176,6 +171,9 @@ function itemSnapshot(
           intentPrompts: insightPromptsOf(targetId),
           from: records,
         }),
+        from: sql`from ${insights}
+          where ${insights.id} = ${targetId}
+            and ${insights.organizationId} = ${organizationId}`,
       };
     }
   }

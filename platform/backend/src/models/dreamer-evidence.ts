@@ -12,6 +12,8 @@ import type {
   DreamerPieceRef,
   DreamerPieceSnapshot,
   DreamerPromptHash,
+  DreamerMinedProblem,
+  DreamerMinedTask,
   DreamerStoredProblem,
   DreamerStoredTask,
   DreamerTombstoneReason,
@@ -132,7 +134,7 @@ export const dreamerEvidence = {
       await holdRunTask(tx, lease?.task);
       await lockKey(tx, sessionLockKey(piece));
       if (lease) await holdRun(tx, lease);
-      const promptHashes = record.promptHashes ?? null;
+      const { promptHashes } = record;
       if (await isTombstoned(tx, { piece, promptHashes })) return "tombstoned";
       const before = await findRecord(tx, piece);
       if (params.version !== evidenceVersionOf(before)) return "stale";
@@ -164,7 +166,7 @@ export const dreamerEvidence = {
         problems: problems.entries,
         entryIdFloor: floor,
         promptHashes,
-        ...(record.friction === undefined ? {} : { friction: record.friction }),
+        friction: record.friction,
       };
       await tx
         .insert(table)
@@ -544,11 +546,11 @@ export type DreamerPublishedRecord = Omit<
   DreamerRecordFields,
   "sessionId" | "tasks" | "problems"
 > & {
-  tasks: DreamerStoredTask[];
-  problems: DreamerStoredProblem[];
-  friction?: number | null;
+  tasks: DreamerMinedTask[];
+  problems: DreamerMinedProblem[];
+  friction: number;
   /** Of each prompt the Miner reviewed. */
-  promptHashes?: DreamerPromptHash[];
+  promptHashes: DreamerPromptHash[];
 };
 
 /**
@@ -590,8 +592,8 @@ type StoredRecord = {
   day: string;
   tasks: DreamerStoredTask[];
   problems: DreamerStoredProblem[];
-  entryIdFloor: DreamerEntryIdFloor | null;
-  promptHashes: DreamerPromptHash[] | null;
+  entryIdFloor: DreamerEntryIdFloor;
+  promptHashes: DreamerPromptHash[];
 };
 
 async function lockKey(tx: Transaction, key: string): Promise<void> {
@@ -632,10 +634,9 @@ type Withdrawn =
 
 /**
  * The prompts a retraction of the piece withdraws: those the caller gives,
- * its record holds and an earlier tombstone named. Unknown when its record
- * names none and the caller gives none, or, with neither a record nor
- * hashes given, when no tombstone named any: a retraction repeated after
- * the record went keeps what the first withdrew.
+ * its record holds and an earlier tombstone named. With neither a record nor
+ * hashes given, unknown when no tombstone named any: a retraction repeated
+ * after the record went keeps what the first withdrew.
  */
 function withdrawnOf(params: {
   record: StoredRecord | null;
@@ -647,13 +648,8 @@ function withdrawnOf(params: {
     kind: "known" as const,
     hashes: [...new Set(sets.flatMap((set) => set ?? []))],
   });
-  if (given !== undefined) {
+  if (given !== undefined || record) {
     return known(given, record?.promptHashes, tombstone?.promptHashes);
-  }
-  if (record) {
-    return record.promptHashes === null
-      ? { kind: "unknown" }
-      : known(record.promptHashes, tombstone?.promptHashes);
   }
   return tombstone?.promptHashes
     ? known(tombstone.promptHashes)
@@ -1033,8 +1029,7 @@ async function stripPieces(
       from jsonb_array_elements(x.${column}) with ordinality as c(e, n)
       where not ${matches(sql`c.e`)}
     ), '[]'::jsonb)
-    where jsonb_typeof(x.${column}) = 'array'
-      and ${ofThePerson}
+    where ${ofThePerson}
       and ${params.where}
       and exists (
         select 1 from jsonb_array_elements(x.${column}) as m(e)

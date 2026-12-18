@@ -1,5 +1,5 @@
 -- drizzle-migration-linter: allow-breaking
--- drizzle-migration-linter: reason=Resets the dreamer's derived data, which no stable release carries: every run, insight, proposal, label, apply, record and dreamer task goes, and the next run mines every uploaded session again. Tombstones, dreamer settings and the Miner's privacy skips stay; tombstones are reconciled first, so no withdrawal is lost with the records. The lesson tables and dreamer_setups are dropped with all their rows; dreamer_proposal_insights is created empty. kind and citations are set NOT NULL on tables this migration has just emptied, so no row is checked.
+-- drizzle-migration-linter: reason=Resets the dreamer's derived data, which no stable release carries: every run, insight, proposal, label, apply, record and dreamer task goes, and the next run mines every uploaded session again. Tombstones, dreamer settings and the Miner's privacy skips stay; tombstones are reconciled first, so no withdrawal is lost with the records. The lesson tables and dreamer_setups are dropped with all their rows; dreamer_proposal_insights is created empty. dreamer_insights.kind, dreamer_proposals.citations, dreamer_labels' scope and pieces, and dreamer_records' friction, entry_id_floor and prompt_hashes are set NOT NULL on tables this migration has just emptied, so no row is checked.
 -- Reconcile the tombstones first, as reconcileDreamerEvidence
 -- (models/dreamer-evidence.ts) does: the records go below, and with them what
 -- tells a piece its owner deleted. 1: a piece the miner state has a record
@@ -66,6 +66,11 @@ DROP TABLE "dreamer_proposal_lessons" CASCADE;--> statement-breakpoint
 DROP TABLE "dreamer_setups" CASCADE;--> statement-breakpoint
 ALTER TABLE "dreamer_insights" ALTER COLUMN "kind" SET NOT NULL;--> statement-breakpoint
 ALTER TABLE "dreamer_proposals" ALTER COLUMN "citations" SET NOT NULL;--> statement-breakpoint
+ALTER TABLE "dreamer_labels" ALTER COLUMN "scope" SET NOT NULL;--> statement-breakpoint
+ALTER TABLE "dreamer_labels" ALTER COLUMN "pieces" SET NOT NULL;--> statement-breakpoint
+ALTER TABLE "dreamer_records" ALTER COLUMN "friction" SET NOT NULL;--> statement-breakpoint
+ALTER TABLE "dreamer_records" ALTER COLUMN "entry_id_floor" SET NOT NULL;--> statement-breakpoint
+ALTER TABLE "dreamer_records" ALTER COLUMN "prompt_hashes" SET NOT NULL;--> statement-breakpoint
 ALTER TABLE "dreamer_insights" ADD COLUMN "no_change" jsonb;--> statement-breakpoint
 ALTER TABLE "dreamer_proposal_insights" ADD CONSTRAINT "dreamer_proposal_insights_proposal_id_dreamer_proposals_id_fk" FOREIGN KEY ("proposal_id") REFERENCES "public"."dreamer_proposals"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "dreamer_proposal_insights" ADD CONSTRAINT "dreamer_proposal_insights_insight_id_dreamer_insights_id_fk" FOREIGN KEY ("insight_id") REFERENCES "public"."dreamer_insights"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint

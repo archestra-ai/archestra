@@ -219,7 +219,7 @@ class DreamerRecordModel {
       canonical_repo: CanonicalRepo | null;
       skipped: boolean;
       task_only: boolean;
-      friction: number | null;
+      friction: number;
     }>(sql`
       select r.session_id as piece_key, r.user_id, r.day::text as day,
         ${canonicalRepoSql(sql`r.repo`)} as canonical_repo,
@@ -237,7 +237,7 @@ class DreamerRecordModel {
         })}
       union all
       select p.key, cs.user_id, (cs.ended_at at time zone 'UTC')::date::text,
-        ${canonicalRepoSql(sql`cs.repo`)}, true, false, null
+        ${canonicalRepoSql(sql`cs.repo`)}, true, false, 0
       from coding_sessions cs
       cross join lateral jsonb_each(
         case when jsonb_typeof(cs.miner_state -> 'pieces') = 'object'
@@ -260,7 +260,7 @@ class DreamerRecordModel {
       canonicalRepo: row.canonical_repo,
       skipped: row.skipped,
       taskOnly: row.task_only,
-      friction: row.friction ?? 0,
+      friction: row.friction,
     }));
   }
 }
@@ -277,7 +277,7 @@ export type DreamerCorpusPiece = {
   skipped: boolean;
   /** Tasks but no problems: still part of the work done. */
   taskOnly: boolean;
-  /** `tool_errors + 2 * interruptions`; 0 when the record has none. */
+  /** `tool_errors + 2 * interruptions`; 0 for a skipped piece. */
   friction: number;
 };
 

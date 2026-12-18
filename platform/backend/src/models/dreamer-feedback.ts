@@ -3,7 +3,7 @@ import type {
   DreamerLabelTarget,
   DreamerScope,
 } from "@archestra/shared/dreamer";
-import { and, desc, eq, isNotNull, type SQL, sql } from "drizzle-orm";
+import { and, desc, eq, type SQL, sql } from "drizzle-orm";
 import db, { schema } from "@/database";
 import type {
   DreamerPieceRef,
@@ -30,7 +30,6 @@ export const dreamerFeedback = {
     const inScope = and(
       eq(labels.organizationId, params.organizationId),
       eq(labels.label, "bad"),
-      isNotNull(labels.scope),
       sameRepo(labels.canonicalRepo, params.canonicalRepo),
     );
     const rows = await db

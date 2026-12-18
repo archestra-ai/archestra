@@ -425,17 +425,36 @@ export const DreamerProposalBodySchema = z.object({
 });
 export type DreamerProposalBody = z.infer<typeof DreamerProposalBodySchema>;
 
-/** A proposal's apply: which Sink took it, where it is, and its link. */
-export const DreamerApplySchema = z.object({
-  sink: DreamerSinkIdSchema,
-  state: DreamerApplyStateSchema,
-  /** What the Sink made, such as the pull request; null until there is one. */
-  url: z.string().nullable(),
+const DreamerApplyFieldsSchema = z.object({
   /** Why it failed, or why the last undo of a done apply failed. */
   error: z.string().nullable(),
   createdAt: z.date(),
   updatedAt: z.date(),
 });
+
+/**
+ * A proposal's apply: which Sink took it and where it is. Only an opened
+ * pull request has a link; a change on the person's computer has none.
+ */
+export const DreamerApplySchema = z.discriminatedUnion("sink", [
+  z.discriminatedUnion("state", [
+    DreamerApplyFieldsSchema.extend({
+      sink: z.literal("pull_request"),
+      state: z.literal("done"),
+      url: z.string(),
+    }),
+    DreamerApplyFieldsSchema.extend({
+      sink: z.literal("pull_request"),
+      state: z.enum(["running", "failed"]),
+      url: z.null(),
+    }),
+  ]),
+  DreamerApplyFieldsSchema.extend({
+    sink: z.literal("archestra_cli"),
+    state: DreamerApplyStateSchema,
+    url: z.null(),
+  }),
+]);
 export type DreamerApply = z.infer<typeof DreamerApplySchema>;
 
 /**

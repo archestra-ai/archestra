@@ -25,6 +25,8 @@ describe("DreamerTrajectoryModel", () => {
         minerVersion: "v2",
         tasks: [{ id: "t0", did: "a", skill: null, steps: "" }],
         problems: [],
+        friction: 0,
+        promptHashes: [],
       },
     });
 
@@ -240,6 +242,7 @@ describe("DreamerTrajectoryModel", () => {
       targetId,
       label: "bad",
       feedback: "quotes s1",
+      scope: "personal",
       pieces: [{ userId: alice, pieceKey: "s1", promptHashes: null }],
     });
     await DreamerTrajectoryModel.open({

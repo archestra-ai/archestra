@@ -48,6 +48,21 @@ impl Store {
 #[error("the {SYSTEM_LABEL} did not answer: {0}")]
 pub struct SecretError(pub String);
 
+/// Whether this program uses the system store: on macOS only a program
+/// signed by a team, on Windows and Linux every program. A sign-in that a
+/// signed program kept in the Keychain is that program's: one that does
+/// not use the store can neither read nor end it ([`super`] refuses).
+pub fn used_by_this_program() -> bool {
+    os::knows_this_program()
+}
+
+/// Settles [`used_by_this_program`] at the start of the process, while the
+/// program on disk is still the one that runs: an update that replaces it
+/// later would fail the check of the signature.
+pub fn settle() {
+    let _ = os::knows_this_program();
+}
+
 /// The store this computer uses for a new sign-in.
 pub fn preferred() -> Store {
     if cfg!(test)
@@ -66,7 +81,7 @@ pub fn preferred() -> Store {
 /// this program does not use the system store (the sign-in is then signed
 /// out, and the next `archestra login` keeps it in the file).
 pub fn read(account: &str) -> Result<Option<String>, SecretError> {
-    if !os::knows_this_program() {
+    if !used_by_this_program() {
         return Ok(None);
     }
     os::read(account)
@@ -75,7 +90,7 @@ pub fn read(account: &str) -> Result<Option<String>, SecretError> {
 /// Keeps `secret` for `account` in the system store, in place of the one
 /// before.
 pub fn write(account: &str, secret: &str) -> Result<(), SecretError> {
-    if !os::knows_this_program() {
+    if !used_by_this_program() {
         return Err(SecretError(
             "this program keeps the sign-in in a file".to_owned(),
         ));
@@ -87,7 +102,7 @@ pub fn write(account: &str, secret: &str) -> Result<(), SecretError> {
 /// there is removed already. A program that does not use the system store
 /// leaves it as it is: it is a signed program's.
 pub fn delete(account: &str) -> Result<(), SecretError> {
-    if !os::knows_this_program() {
+    if !used_by_this_program() {
         return Ok(());
     }
     os::delete(account)

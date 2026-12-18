@@ -130,6 +130,12 @@ pub enum GrantError {
     },
     #[error("archestra could not keep the sign-in in the {0}")]
     Store(#[from] secrets::SecretError),
+    /// The sign-in is in the Keychain of a signed program, and this one is
+    /// not signed by a team (a local build): it leaves that sign-in alone.
+    #[error(
+        "The sign-in to {0} is in the macOS Keychain, and only a signed archestra can use it. Sign in or out with the installed archestra (~/.archestra/bin/archestra)."
+    )]
+    KeptBySignedProgram(String),
     #[error("archestra could not read or write {}: {source}", path.display())]
     File { path: PathBuf, source: io::Error },
     #[error(transparent)]
@@ -146,6 +152,17 @@ pub fn signed_in(home: &Path, origin: &str) -> Option<SignedIn> {
         store: file.store,
         signed_in_at: file.signed_in_at,
     })
+}
+
+/// Refuses a sign-in that this program may not use: one that a signed
+/// program kept in the macOS Keychain, seen from a local build that no team
+/// signed ([`GrantError::KeptBySignedProgram`]). A command checks it before
+/// it changes anything.
+pub fn check_usable(home: &Path, origin: &str) -> Result<(), GrantError> {
+    match GrantFile::read(home, origin)? {
+        Some(file) => file.check_store(),
+        None => Ok(()),
+    }
 }
 
 /// Every deployment this computer is signed in to.
@@ -180,6 +197,9 @@ pub async fn redeem(
     let origin = remote.base_url().to_owned();
     let _lock = lock(home, &origin)?;
     let mut held = GrantFile::read(home, &origin)?;
+    if let Some(file) = &held {
+        file.check_store()?;
+    }
     let current = match held.as_mut() {
         Some(file) => match connect_locked(home, remote, file).await {
             Ok(token) => Some(token),
@@ -466,12 +486,25 @@ impl GrantFile {
     fn refresh_token(&self) -> Result<Option<String>, GrantError> {
         match self.store {
             Store::File => Ok(self.refresh_token.clone()),
-            Store::System => Ok(secrets::read(&self.origin)?),
+            Store::System => {
+                self.check_store()?;
+                Ok(secrets::read(&self.origin)?)
+            }
         }
     }
 
     /// Keeps the refresh token where the file says. A system store that
     /// refuses makes it the file's.
+    /// A sign-in in the system store that this program does not use (on
+    /// macOS, the Keychain of a signed program) is refused, so that this
+    /// program neither reads, replaces nor removes it.
+    fn check_store(&self) -> Result<(), GrantError> {
+        if self.store == Store::System && !secrets::used_by_this_program() {
+            return Err(GrantError::KeptBySignedProgram(self.origin.clone()));
+        }
+        Ok(())
+    }
+
     fn keep_refresh_token(&mut self, token: &str) -> Result<(), GrantError> {
         if self.store == Store::System {
             match secrets::write(&self.origin, token) {
@@ -564,6 +597,7 @@ async fn connect_locked(
 }
 
 fn forget_file(home: &Path, file: &GrantFile) -> Result<(), GrantError> {
+    file.check_store()?;
     if file.store == Store::System {
         secrets::delete(&file.origin)?;
     }

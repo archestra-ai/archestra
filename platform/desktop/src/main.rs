@@ -33,6 +33,9 @@ fn main() -> ExitCode {
     if words.next().as_deref() == Some("startup-check") {
         return run_startup_check(words);
     }
+    // Before anything can update the program on disk: the Keychain check
+    // reads the signature of the program that runs.
+    archestra_desktop::grant::secrets::settle();
     // Rooms are off by default: where they are off, the command line does
     // not know their word.
     let enabled = Enabled {

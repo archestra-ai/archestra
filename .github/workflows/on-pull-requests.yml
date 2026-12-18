@@ -703,11 +703,14 @@ jobs:
   # (start at login, tray icon, process handling). Each system builds and
   # tests it, so a change for one cannot break another with no signal. It is
   # a Cargo workspace of its own, apart from platform/archestra-rs.
+  # Unlike the other expensive checks it also runs on pull requests that change
+  # its inputs: most of the program is code for one system, and a failure found
+  # first in the merge queue costs a dequeue and a requeue.
   desktop-checks:
     name: Desktop Checks (${{ matrix.os }})
     needs: [changed-inputs]
     # Skips only when the classification succeeded and found no desktop input.
-    if: ${{ !cancelled() && github.event_name == 'merge_group' && (needs.changed-inputs.result != 'success' || needs.changed-inputs.outputs.desktop != 'false') }}
+    if: ${{ !cancelled() && (github.event_name == 'merge_group' || github.event_name == 'pull_request') && (needs.changed-inputs.result != 'success' || needs.changed-inputs.outputs.desktop != 'false') }}
     strategy:
       fail-fast: false
       matrix:
@@ -739,7 +742,7 @@ jobs:
         id: base-lockfile
         if: runner.os == 'Linux'
         env:
-          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          BASE_SHA: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
           GH_TOKEN: ${{ github.token }}
           GIT_CONFIG_COUNT: "2"
           GIT_CONFIG_KEY_0: credential.helper
@@ -765,7 +768,7 @@ jobs:
           GIT_CONFIG_KEY_1: credential.https://github.com.helper
           GIT_CONFIG_VALUE_1: '!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f'
         with:
-          base-sha: ${{ github.event.merge_group.base_sha }}
+          base-sha: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
           lockfiles: platform/desktop/Cargo.lock
 
       # The pinned toolchain of platform/rust-toolchain.toml. No Cargo cache:
@@ -904,11 +907,13 @@ jobs:
   # are untouched skip instead of allocating paid runners. merge_group events
   # do not support `paths:` filters, so this diffs the group's base and head
   # commits itself; .github/scripts/queue-job-inputs.py holds the per-family
-  # rules. A failed or cancelled classification never licenses a skip: every
+  # rules. On a pull request it diffs the base the pull request was opened on
+  # with its merge commit, for the desktop checks only (changes that landed on
+  # the base since then can only add jobs). A failed or cancelled classification never licenses a skip: every
   # consumer below runs (or its gate fails) unless this job succeeded.
   changed-inputs:
     name: Detect Changed Inputs
-    if: github.event_name == 'merge_group'
+    if: github.event_name == 'merge_group' || github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -933,8 +938,8 @@ jobs:
         id: diff
         env:
           GH_TOKEN: ${{ github.token }}
-          BASE_SHA: ${{ github.event.merge_group.base_sha }}
-          HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+          BASE_SHA: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.merge_group.head_sha || github.sha }}
         run: |
           set -euo pipefail
           git -c credential.helper= \

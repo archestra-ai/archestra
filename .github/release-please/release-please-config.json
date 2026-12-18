@@ -65,6 +65,9 @@
   "packages": {
     "platform": {
       "component": "platform",
+      "exclude-paths": [
+        "platform/desktop"
+      ],
       "release-type": "node",
       "versioning": "prerelease",
       "prerelease-type": "rc",

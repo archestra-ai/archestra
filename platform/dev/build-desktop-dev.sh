@@ -28,6 +28,12 @@ esac
 # The target folder of this workspace, also when Tilt points cargo at a shared
 # one: the script must know where the program is.
 CARGO_TARGET_DIR="$PWD/target" cargo build --release --locked
+# On a Mac: signed with the Apple Development certificate of this Mac, when
+# it has one, the program keeps its sign-in in the Keychain as the release
+# does; else in a file (desktop/scripts/sign-macos-dev.sh).
+if [ "$system" = darwin ]; then
+  sh scripts/sign-macos-dev.sh target/release/archestra
+fi
 
 version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
 if [ -z "$version" ]; then
@@ -49,7 +55,8 @@ echo "archestra $version-dev for $system-$cpu is in $out"
 # install command run on the Mac, so also build the program for macOS on the
 # VM's CPU. It needs a macOS SDK at $SDKROOT or the path below, clang, and lld.
 # The dev VM (dev-vm/) has no SDK, so there,
-# as on any other Linux computer, this is skipped.
+# as on any other Linux computer, this is skipped. This build is not signed
+# by a team, so on the Mac it keeps its sign-in in a file.
 sdk="${SDKROOT:-$HOME/.local/share/macos-sdk/MacOSX.sdk}"
 if [ "$system" = linux ] && [ -d "$sdk" ]; then
   case "$cpu" in

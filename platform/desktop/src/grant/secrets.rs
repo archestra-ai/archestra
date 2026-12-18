@@ -1,12 +1,22 @@
 //! The refresh token of a CLI grant, in the credential store of the system:
 //! the Keychain on macOS, the Credential Manager on Windows and the Secret
 //! Service on Linux, each under the service `ai.archestra.cli` and the
-//! origin of the deployment as the account.
+//! origin of the deployment as the account. Where the system store does not
+//! serve, the grant's own file of mode 0600 keeps it ([`Store::File`]):
 //!
-//! A Linux with no Secret Service (WSL, SSH, a server with no desktop) keeps
-//! it in the grant's own file of mode 0600 instead ([`Store::File`]), and so
-//! does a computer where `ARCHESTRA_CLI_CREDENTIAL_STORE=file`. Tests always
-//! use the file.
+//! - A Linux with no Secret Service (WSL, SSH, a server with no desktop).
+//! - On macOS, a program that no team signed: a plain `cargo build`, a
+//!   test, a CI runner. The Keychain knows such a program by the bytes of
+//!   one build, so it would ask the person again after each build, or find
+//!   no keychain under the home folder of a test. The release (Developer
+//!   ID) and a dev build signed with an Apple Development certificate use
+//!   the Keychain. A program that no team signed never calls it, not even
+//!   for a sign-in that a signed one kept there: it signs in again, in the
+//!   file.
+//! - A computer where `ARCHESTRA_CLI_CREDENTIAL_STORE=file`.
+//!
+//! The Credential Manager and the Secret Service know no program, so every
+//! build uses them alike.
 
 use thiserror::Error;
 
@@ -45,27 +55,41 @@ pub fn preferred() -> Store {
     {
         return Store::File;
     }
-    if os::available() {
+    if os::knows_this_program() && os::available() {
         Store::System
     } else {
         Store::File
     }
 }
 
-/// The secret of `account` in the system store. `None`: there is none.
+/// The secret of `account` in the system store. `None`: there is none, or
+/// this program does not use the system store (the sign-in is then signed
+/// out, and the next `archestra login` keeps it in the file).
 pub fn read(account: &str) -> Result<Option<String>, SecretError> {
+    if !os::knows_this_program() {
+        return Ok(None);
+    }
     os::read(account)
 }
 
 /// Keeps `secret` for `account` in the system store, in place of the one
 /// before.
 pub fn write(account: &str, secret: &str) -> Result<(), SecretError> {
+    if !os::knows_this_program() {
+        return Err(SecretError(
+            "this program keeps the sign-in in a file".to_owned(),
+        ));
+    }
     os::write(account, secret)
 }
 
 /// Removes the secret of `account` from the system store. One that is not
-/// there is removed already.
+/// there is removed already. A program that does not use the system store
+/// leaves it as it is: it is a signed program's.
 pub fn delete(account: &str) -> Result<(), SecretError> {
+    if !os::knows_this_program() {
+        return Ok(());
+    }
     os::delete(account)
 }
 
@@ -78,6 +102,9 @@ const SYSTEM_LABEL: &str = "Secret Service of the desktop";
 
 #[cfg(target_os = "macos")]
 mod os {
+    use std::sync::OnceLock;
+
+    use security_framework::os::macos::code_signing::{Flags, SecCode, SecRequirement};
     use security_framework::passwords::{
         delete_generic_password, get_generic_password, set_generic_password,
     };
@@ -86,9 +113,30 @@ mod os {
 
     /// `errSecItemNotFound`.
     const NOT_FOUND: i32 = -25300;
+    /// A signature with a certificate that Apple issued to a team: the
+    /// Developer ID of the release, or an Apple Development certificate.
+    /// An ad-hoc or self-signed signature has no team.
+    const SIGNED_BY_A_TEAM: &str = "anchor apple generic";
 
     pub fn available() -> bool {
         true
+    }
+
+    /// Whether this program is signed by a team. The Keychain lets a program
+    /// read an item without asking only from the partition that the item
+    /// was kept in: `teamid:<team>` for a program signed by a team, the same
+    /// after each build and update; `cdhash:<hash>` for any other, the
+    /// bytes of that one build.
+    pub fn knows_this_program() -> bool {
+        static SIGNED: OnceLock<bool> = OnceLock::new();
+        *SIGNED.get_or_init(|| {
+            let Ok(requirement) = SIGNED_BY_A_TEAM.parse::<SecRequirement>() else {
+                return false;
+            };
+            SecCode::for_self(Flags::NONE)
+                .and_then(|code| code.check_validity(Flags::NONE, &requirement))
+                .is_ok()
+        })
     }
 
     pub fn read(account: &str) -> Result<Option<String>, SecretError> {
@@ -128,6 +176,11 @@ mod os {
     use super::{SERVICE, SecretError};
 
     pub fn available() -> bool {
+        true
+    }
+
+    /// The Credential Manager gives every program of the user its items.
+    pub fn knows_this_program() -> bool {
         true
     }
 
@@ -239,6 +292,11 @@ mod os {
 
     /// `(session, parameters, value, content type)`.
     type Secret = (OwnedObjectPath, Vec<u8>, Vec<u8>, String);
+
+    /// The Secret Service gives every program of the user its items.
+    pub fn knows_this_program() -> bool {
+        true
+    }
 
     pub fn available() -> bool {
         on_own_runtime(CALL_WAIT, async {
@@ -471,6 +529,10 @@ mod os {
         false
     }
 
+    pub fn knows_this_program() -> bool {
+        false
+    }
+
     pub fn read(_: &str) -> Result<Option<String>, SecretError> {
         Ok(None)
     }
@@ -481,5 +543,15 @@ mod os {
 
     pub fn delete(_: &str) -> Result<(), SecretError> {
         Ok(())
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    /// A test binary is signed ad hoc, as a plain `cargo build` is: it
+    /// keeps sign-ins in the file and never calls the Keychain.
+    #[test]
+    fn a_build_no_team_signed_is_not_known_to_the_keychain() {
+        assert!(!super::os::knows_this_program());
     }
 }

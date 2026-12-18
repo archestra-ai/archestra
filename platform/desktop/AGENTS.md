@@ -16,6 +16,10 @@ One program on a computer serves several Archestras of several versions. Every c
 
 Installed programs, operators and infra depend on these: `/api/archestra-cli/*`, `ARCHESTRA_CLI_DIR` and `/app/archestra-cli`, the `archestra-cli/<version>` User-Agent, the Dreamer sink id `archestra_cli`, and the `archestra-cli-release` environment. Do not rename them.
 
+## Keychain on macOS
+
+Only a program signed by an Apple-issued team certificate uses the Keychain (`src/grant/secrets.rs`). An unsigned build keeps sign-ins in the 0600 file and never calls the Keychain. To test Keychain behaviour with a dev build, the Mac needs the setup in README.md, "Keychain access for macOS dev builds". Without it, `scripts/sign-macos-dev.sh` says so and the build uses the file. macOS finds the login keychain under `$HOME`, so a run with a temporary `HOME` has no Keychain.
+
 ## Checks
 
 Run from this folder: `cargo test --locked`, `cargo clippy --all-targets --locked` (also with `--target x86_64-pc-windows-gnu` when you touch Windows code), `cargo fmt --check`.

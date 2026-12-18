@@ -6,7 +6,7 @@
 
 [package]
 name = "archestra_cli"
-version = "0.5.2"
+version = "0.5.3"
 edition = "2024"
 publish = false
 
@@ -156,6 +156,7 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
     "NSTextField",
     "NSTextStorage",
     "NSTextView",
+    "NSTrackingArea",
     "NSUserInterfaceItemIdentification",
     "NSUserInterfaceLayout",
     "NSView",

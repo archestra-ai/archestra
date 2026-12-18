@@ -360,7 +360,6 @@ async function pin(params: {
         budget_lines: plans[item.insight_id].budget,
       })),
       budgets: { batch_lines: budget },
-      rejected_feedback: fed.rejected.map((item) => item.wire),
       dismissed_insight_keys: fed.dismissedInsights,
     },
     rejected: fed.rejected,

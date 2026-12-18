@@ -17,6 +17,7 @@ import {
   tool,
 } from "ai";
 import logger from "@/logging";
+import { DreamerLostClaim } from "@/models/dreamer-write";
 import type { DreamerCuratorTurnInput } from "@/types/dreamer";
 import { holdsLoneSurrogate } from "@/utils/lone-surrogates";
 import {
@@ -365,8 +366,12 @@ export async function startCuratorRelay(params: {
         params.abortSignal,
       );
     } catch (error) {
-      // A call the run could not log is the run's failure, whatever the model did.
-      if (error instanceof DreamerStoreFailed) {
+      // A call the run could not account for, or one it no longer holds the
+      // run for, is the run's failure, whatever the model did.
+      if (
+        error instanceof DreamerStoreFailed ||
+        error instanceof DreamerLostClaim
+      ) {
         fail({ kind: "store_failed", cause: error });
         return errorReply("the turn was not kept");
       }

@@ -42,9 +42,9 @@ export type ScopeProgress = {
   teamPeople: number;
   /** Whose own setups (in `CuratorProgress.setups`) the sink sees. */
   owners: string[];
-  /** What the agent is told, pinned at planning. */
+  /** What the agent is told, pinned at planning, but its rejected feedback. */
   input: PinnedInput;
-  /** The rejected feedback in `input`, each with what it rests on. */
+  /** The rejected feedback the agent is told, each with what it rests on. */
   rejected: RejectedFeedback[];
   /** By ordinal: the model turns the agent asked for, in order. */
   turns: Array<
@@ -89,7 +89,6 @@ type PinnedInput = {
   corpus_stats: Wire.CorpusStats;
   insights: InsightBrief[];
   budgets: { batch_lines: number };
-  rejected_feedback: RejectedFeedback["wire"][];
   dismissed_insight_keys: string[];
 };
 

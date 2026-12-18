@@ -750,6 +750,7 @@ async function mine(codingSessionId: string) {
     ask: askOf(
       await resolveModel(session.organizationId, "miner"),
       "dreamer:miner",
+      { id: run.id, claim: claimed.claim, stage: "miner" },
     ),
     signal: new AbortController().signal,
     lease: { id: run.id, claim: claimed.claim },

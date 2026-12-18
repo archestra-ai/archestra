@@ -2,11 +2,18 @@ import * as napi from "@archestra/dreamer-rs";
 import type * as Wire from "@archestra/dreamer-rs/wire";
 
 /**
+ * A session piece as the core reads it, encoded once for every call about
+ * the piece: its events may run to megabytes.
+ */
+export type EncodedPiece = string & { readonly __brand: "EncodedPiece" };
+
+/**
  * The dreamer core (`@archestra/dreamer-rs`) typed by its generated wire
  * types (`wire.d.ts`): each call stringifies its input and parses its output
  * here, once.
  */
 export const dreamerCore = {
+  encodePiece: (piece: Wire.Session) => JSON.stringify(piece) as EncodedPiece,
   readSession: (sessionId: string, file: Buffer) =>
     parsed<Wire.Session[]>(
       napi.sessionPieces(napi.readClaudeCodeSession(sessionId, file)),
@@ -14,25 +21,25 @@ export const dreamerCore = {
   defaultThresholds: () => parsed<Wire.Thresholds>(napi.defaultThresholds()),
   minerVersion: napi.minerVersion,
   minerPlan: (
-    piece: Wire.Session,
+    piece: EncodedPiece,
     thresholds: Wire.Thresholds,
     checkpoint: Wire.MinerCheckpoint | null,
   ) =>
     parsed<Wire.MinerPlan>(
       napi.minerPlan(
-        JSON.stringify(piece),
+        piece,
         JSON.stringify(thresholds),
         checkpoint ? JSON.stringify(checkpoint) : undefined,
       ),
     ),
   minerPrompt: (
-    piece: Wire.Session,
+    piece: EncodedPiece,
     part: Wire.Part,
     prev: Wire.Record | null,
   ) =>
     parsed<Wire.Prompt>(
       napi.minerPrompt(
-        JSON.stringify(piece),
+        piece,
         JSON.stringify(part),
         prev ? JSON.stringify(prev) : undefined,
       ),
@@ -40,7 +47,7 @@ export const dreamerCore = {
   /** Throws when the answer holds no JSON object. */
   parseMinerAnswer: (
     answer: string,
-    piece: Wire.Session,
+    piece: EncodedPiece,
     part: Wire.Part,
     prev: Wire.Record | null,
     idFloor: Wire.NextIds | null,
@@ -48,7 +55,7 @@ export const dreamerCore = {
     parsed<Wire.MinerOutcome>(
       napi.parseMinerAnswer(
         answer,
-        JSON.stringify(piece),
+        piece,
         JSON.stringify(part),
         prev ? JSON.stringify(prev) : undefined,
         idFloor ? JSON.stringify(idFloor) : undefined,

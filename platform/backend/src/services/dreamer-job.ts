@@ -236,6 +236,7 @@ async function attempt(params: {
       chat: {
         ...(await resolveModel(run.organizationId, "run")),
         source: "dreamer:run",
+        run: { ...run.lease, stage: "curator" },
       },
       signal,
     }));

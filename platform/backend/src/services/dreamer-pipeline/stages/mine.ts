@@ -1,9 +1,10 @@
 import logger from "@/logging";
 import DreamerRunModel from "@/models/dreamer-run";
 import { DreamerLostClaim } from "@/models/dreamer-write";
+import { DreamerStoreFailed } from "../../dreamer-llm";
 import { errorName } from "../../dreamer-run-support";
 import { mineSession } from "../../session-upload-dreamer";
-import { type Ask, askOf, resolveModel } from "../run/calls";
+import { askOf, resolveModel } from "../run/calls";
 import type { RunContext } from "../run/context";
 import { pool } from "../run/pool";
 
@@ -29,22 +30,11 @@ export async function mine(params: {
   });
   if (params.codingSessionIds.length === 0) return;
   const settled = params.settled ?? {};
-  const resolved = askOf(
+  const ask = askOf(
     await resolveModel(run.organizationId, "miner"),
     "dreamer:miner",
+    { ...lease, stage: "miner" },
   );
-  // A worker that lost the run pays for no more reviews: each call is
-  // admitted first, and the first loss stops every session in flight.
-  const ask: Ask = async (call) => {
-    await DreamerRunModel.admit(lease);
-    const answer = await resolved(call);
-    await DreamerRunModel.addCall({
-      ...lease,
-      stage: "miner",
-      usage: answer.usage,
-    });
-    return answer;
-  };
   await pool({
     items: params.codingSessionIds,
     limit: MINER_CONCURRENCY,
@@ -56,7 +46,15 @@ export async function mine(params: {
           settled[codingSessionId] ??
           (await mineSession({ codingSessionId, ask, signal, lease }));
       } catch (error) {
-        if (signal.aborted || error instanceof DreamerLostClaim) throw error;
+        // The first lost claim stops every session in flight; a call the
+        // run could not account for fails the run, not the session.
+        if (
+          signal.aborted ||
+          error instanceof DreamerLostClaim ||
+          error instanceof DreamerStoreFailed
+        ) {
+          throw error;
+        }
         outcome = "failed";
         // The message of the error may quote the session.
         logger.warn(

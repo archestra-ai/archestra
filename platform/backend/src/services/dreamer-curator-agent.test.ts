@@ -6,9 +6,17 @@ import path from "node:path";
 import type * as Wire from "@archestra/dreamer-rs/wire";
 import { asc, eq, sql } from "drizzle-orm";
 import { delay, HttpResponse, http } from "msw";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { createDirectLLMModel } from "@/clients/llm-client";
 import db, { schema } from "@/database";
+import DreamerRunModel from "@/models/dreamer-run";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  test,
+} from "@/test";
 import { useMswServer } from "@/test/msw";
 import {
   type CuratorScopeInput,
@@ -23,10 +31,25 @@ import type {
   HostToolCall,
   StoredTurn,
 } from "./dreamer-curator-ipc";
+import type { DreamerModelParams } from "./dreamer-llm";
 
 const BASE_URL = "https://llm.test/v1";
 const MODEL = "curator-model";
 const server = useMswServer();
+
+/** The run every turn is for: it admits each provider attempt and counts it. */
+let run: DreamerModelParams["run"];
+
+beforeEach(async ({ makeOrganization }) => {
+  const { id } = await DreamerRunModel.create({
+    organizationId: (await makeOrganization()).id,
+    startedByUserId: null,
+    pipelineVersion: "test",
+  });
+  const claimed = await DreamerRunModel.claim(id);
+  if (!claimed) throw new Error("the run was not claimed");
+  run = { id, claim: claimed.claim, stage: "curator" };
+});
 
 let binaryPath: string;
 let fixture: { dir: string; repo: string; commit: string };
@@ -943,6 +966,7 @@ function chatParams(
 ) {
   return {
     source: "dreamer:run" as const,
+    run,
     provider: route.provider,
     model: createDirectLLMModel({
       provider: route.provider,

@@ -235,6 +235,7 @@ async function runScopeAgent(
       isolation: config.dreamer.curatorIsolation,
       input: {
         ...scope.input,
+        rejected_feedback: scope.rejected.map((item) => item.wire),
         canonical_repo: scope.repo,
         commit_sha: repo?.commitSha ?? null,
         repo_root: repo?.root ?? null,

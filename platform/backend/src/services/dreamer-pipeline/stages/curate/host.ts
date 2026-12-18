@@ -7,7 +7,6 @@ import { replyOf } from "../../../dreamer-curator-agent";
 import type {
   AskedTurn,
   CuratorHostTools,
-  CuratorTurnRecord,
   CuratorTurnStore,
   HostToolCall,
   StoredTurn,
@@ -99,23 +98,14 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
   ): Promise<void> {
     const { scope } = this.params;
     scope.turns.length = ordinal;
-    // A summary the provider answered is billed whether or not it is taken.
-    let usage: CuratorTurnRecord["usage"] | null;
+    // Its provider attempts were counted as they were billed.
     switch (stored.kind) {
       case "failed":
         scope.turns.push({ hash: request, failed: stored.reason });
-        usage = stored.usage;
         break;
       case "answered":
         scope.turns.push({ hash: request, turn: stored.turn });
-        usage = stored.turn.usage;
         break;
-    }
-    if (usage) {
-      const { lease } = this.params.run;
-      await this.fenced(() =>
-        DreamerRunModel.addCall({ ...lease, stage: "curator", usage }),
-      );
     }
     await this.fenced(this.params.save);
     await this.log(ordinal, stored, asked);

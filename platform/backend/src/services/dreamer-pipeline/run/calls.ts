@@ -1,9 +1,9 @@
 import type * as Wire from "@archestra/dreamer-rs/wire";
-import type { DreamerRunStage } from "@archestra/shared/dreamer";
 import logger from "@/logging";
-import DreamerRunModel from "@/models/dreamer-run";
 import {
   type DreamerModel,
+  DreamerModelFailed,
+  type DreamerModelParams,
   type DreamerSource,
   dreamerChatTurn,
   dreamerModel,
@@ -13,33 +13,28 @@ import { resolveDreamerModel } from "../../dreamer-settings";
 import type { RunContext } from "./context";
 
 /**
- * Ask the call and apply the answer, counting every answer the provider was
- * paid for. An answer with no JSON object is asked once more; a second one
- * fails the run.
+ * Ask the call and apply the answer. An answer with no JSON object is asked
+ * once more; a second one fails the run.
  */
 export async function answer<T>(params: {
   run: RunContext;
-  stage: DreamerRunStage;
   ask: Ask;
   call: Wire.Call;
   signal: AbortSignal;
   apply: (answer: string) => T;
 }): Promise<T> {
-  const { run, stage, ask, call, signal, apply } = params;
+  const { run, ask, call, signal, apply } = params;
   for (let attempt = 1; ; attempt++) {
     const started = Date.now();
     let turn: Awaited<ReturnType<Ask>>;
-    // A worker that lost the run pays for no more calls.
-    await DreamerRunModel.admit(run.lease);
     try {
       turn = await ask({ prompt: call.prompt, signal });
     } catch (error) {
-      if (signal.aborted) throw error;
+      if (signal.aborted || !(error instanceof DreamerModelFailed)) throw error;
       throw new DreamerRunError(
-        `The model call ${call.id} failed: ${error instanceof Error ? error.message : String(error)}`,
+        `The model call ${call.id} failed: ${error.message}`,
       );
     }
-    await DreamerRunModel.addCall({ ...run.lease, stage, usage: turn.usage });
     logger.debug(
       {
         runId: run.runId,
@@ -74,7 +69,7 @@ export async function answer<T>(params: {
 export type Ask = (params: {
   prompt: Wire.Prompt;
   signal: AbortSignal;
-}) => Promise<{ text: string; usage: Wire.WireUsage }>;
+}) => Promise<{ text: string }>;
 
 /**
  * The step's LLM key and model of the dreamer settings (the Grouper's falls
@@ -102,12 +97,17 @@ export async function resolveModel(
 }
 
 /** Calls of a one-shot stage: its instructions are cached as the system prompt. */
-export function askOf(model: DreamerModel, source: DreamerSource): Ask {
+export function askOf(
+  model: DreamerModel,
+  source: DreamerSource,
+  run: DreamerModelParams["run"],
+): Ask {
   // No temperature: the prototype ran `claude -p` with the model's default.
   return async ({ prompt, signal }) => {
     const turn = await dreamerChatTurn({
       ...model,
       source,
+      run,
       system: prompt.system,
       messages: [{ role: "user", content: prompt.user }],
       cache: "system",
@@ -116,7 +116,7 @@ export function askOf(model: DreamerModel, source: DreamerSource): Ask {
         AbortSignal.timeout(CALL_TIMEOUT_MS),
       ]),
     });
-    return { text: turn.content, usage: turn.usage };
+    return { text: turn.content };
   };
 }
 

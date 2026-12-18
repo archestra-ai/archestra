@@ -452,21 +452,9 @@ class DreamerRunModel {
 
       const standing = await standingRecords(tx, {
         organizationId,
-        // Every record the run read: its done state marks only what stood.
-        recordIds: [
-          ...new Set([
-            ...Object.keys(params.evidence),
-            ...params.insights.flatMap((insight) =>
-              insight.entries.map((entry) => entry.recordId),
-            ),
-            ...params.insights.flatMap((insight) =>
-              insight.quotes.map((quote) => quote.recordId),
-            ),
-            ...changes.flatMap((change) =>
-              change.citations.map((citation) => citation.recordId),
-            ),
-          ]),
-        ],
+        // Every record the run read: its done state marks only what stood,
+        // and a record outside its evidence never stands.
+        recordIds: Object.keys(params.evidence),
         evidence: params.evidence,
       });
       const stored = await storeInsights(tx, {

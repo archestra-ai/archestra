@@ -14,7 +14,7 @@ import type { DreamerRunLease } from "@/models/dreamer-write";
 import { coreThresholds } from "@/services/dreamer-settings";
 import type { DreamerEntryIdFloor, DreamerPromptHash } from "@/types/dreamer";
 import type { CodingSessionMinerState } from "@/types/session-upload";
-import { dreamerCore } from "./dreamer-pipeline/core";
+import { dreamerCore, type EncodedPiece } from "./dreamer-pipeline/core";
 import type { Ask } from "./dreamer-pipeline/run/calls";
 
 /**
@@ -207,6 +207,7 @@ async function loadSession(
 /** A piece that needs a model call, with what its answer is applied with. */
 type PendingReview = {
   piece: Wire.Session;
+  encoded: EncodedPiece;
   ref: DreamerPiece;
   promptHashes: DreamerPromptHash[];
   read: DreamerPieceRead;
@@ -240,8 +241,9 @@ async function planPiece(
   const promptHashes = session.promptHashes.get(piece.id) ?? [];
   const read = await dreamerEvidence.read({ piece: ref, promptHashes });
   if (read.tombstoned) return null;
+  const encoded = dreamerCore.encodePiece(piece);
   const plan = dreamerCore.minerPlan(
-    piece,
+    encoded,
     session.thresholds,
     before?.checkpoint ?? null,
   );
@@ -265,12 +267,13 @@ async function planPiece(
       const prev = plan.plan === "continue" ? (before?.record ?? null) : null;
       return {
         piece,
+        encoded,
         ref,
         promptHashes,
         read,
         day,
         plan,
-        prompt: dreamerCore.minerPrompt(piece, plan.part, prev),
+        prompt: dreamerCore.minerPrompt(encoded, plan.part, prev),
         prev,
         floor:
           plan.plan === "fresh"
@@ -306,7 +309,7 @@ function hashOf(fields: string[]): string {
 function parseAnswer(pending: PendingReview, text: string): Wire.MinerOutcome {
   return dreamerCore.parseMinerAnswer(
     text,
-    pending.piece,
+    pending.encoded,
     pending.plan.part,
     pending.prev,
     pending.floor,

@@ -729,6 +729,8 @@ function settle(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 500));
 }
 
+const BOBS_PROBLEM = "The deploy login expired in the release";
+
 async function threeSessions(world: Awaited<ReturnType<typeof setup>>) {
   await world.record({
     user: world.alice,
@@ -746,7 +748,7 @@ async function threeSessions(world: Awaited<ReturnType<typeof setup>>) {
     user: world.bob,
     sessionId: "cccc3333-0003",
     day: daysAgo(14),
-    what: "The deploy login expired in the release",
+    what: BOBS_PROBLEM,
   });
 }
 
@@ -1569,6 +1571,166 @@ describe("handleDreamerRun", () => {
     expect(await runRow(id)).toMatchObject({
       status: "done",
       claimToken: null,
+    });
+  });
+
+  test("a Grouper call the provider rate-limits after a retraction scrubbed the run is not sent again: the run starts again without the withdrawn record", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const world = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    await threeSessions(world);
+    const [bobs] = await db
+      .select()
+      .from(schema.dreamerRecordsTable)
+      .where(eq(schema.dreamerRecordsTable.userId, world.bob.id));
+    serveModel();
+    // Bob deletes his session while the Grouper is asked, and the provider
+    // then answers 429, which is retried.
+    let retracted = false;
+    let sentWithBobs = 0;
+    server.use(
+      http.post(`${BASE_URL}/chat/completions`, async ({ request }) => {
+        const body = JSON.stringify(await request.clone().json());
+        if ((await modelOf(request)) !== GROUPER_MODEL) return undefined;
+        if (body.includes(BOBS_PROBLEM)) sentWithBobs += 1;
+        if (retracted) return undefined;
+        retracted = true;
+        await dreamerService.deleteRecord({
+          caller: {
+            organizationId: world.organization.id,
+            userId: world.bob.id,
+          },
+          id: bobs.id,
+        });
+        return HttpResponse.json(
+          { error: { message: "Slow down" } },
+          { status: 429 },
+        );
+      }),
+    );
+
+    const id = await world.run();
+
+    expect(retracted).toBe(true);
+    expect(sentWithBobs).toBe(1);
+    expect(await runRow(id)).toMatchObject({ status: "done" });
+  });
+
+  test("every answer the provider billed is counted, one it ended with an error and the retry after it too", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const world = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    await threeSessions(world);
+    serveModel();
+    let asked = 0;
+    let grouperAsked = 0;
+    let ended = false;
+    server.use(
+      http.post(`${BASE_URL}/chat/completions`, async ({ request }) => {
+        asked += 1;
+        if ((await modelOf(request)) !== GROUPER_MODEL) return undefined;
+        grouperAsked += 1;
+        if (ended) return undefined;
+        ended = true;
+        const answer = (await completion("half an ans").json()) as {
+          choices: Array<{ finish_reason: string }>;
+        };
+        answer.choices[0].finish_reason = "error";
+        return HttpResponse.json(answer);
+      }),
+    );
+
+    const id = await world.run();
+
+    const row = await runRow(id);
+    expect(row).toMatchObject({ status: "done", callsDone: asked });
+    expect(row.stageTokens?.grouper).toEqual({
+      input: 10 * grouperAsked,
+      output: 5 * grouperAsked,
+    });
+  });
+
+  test("a Grouper call the provider refuses fails the run without the provider's words", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const world = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    await threeSessions(world);
+    serveModel();
+    const said = `Your prompt says: ${BOBS_PROBLEM}`;
+    server.use(
+      http.post(`${BASE_URL}/chat/completions`, async ({ request }) => {
+        if ((await modelOf(request)) !== GROUPER_MODEL) return undefined;
+        return HttpResponse.json({ error: { message: said } }, { status: 400 });
+      }),
+    );
+
+    const id = await world.run();
+
+    const row = await runRow(id);
+    expect(row.status).toBe("failed");
+    expect(row.error).not.toContain(BOBS_PROBLEM);
+  });
+
+  test("a Miner answer the run cannot count fails the run, not the session", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const world = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    await world.upload({
+      user: world.alice,
+      sessionId: "aaaa1111-0001",
+      day: daysAgo(3),
+      prompts: 3,
+    });
+    serveModel();
+    // The count of calls can take no more when the answer comes back.
+    server.use(
+      http.post(`${BASE_URL}/chat/completions`, async ({ request }) => {
+        if ((await modelOf(request)) !== MINER_MODEL) return undefined;
+        await db.execute(sql`
+          update dreamer_runs set calls_done = 2147483647
+          where organization_id = ${world.organization.id}`);
+        return completion(MINED);
+      }),
+    );
+
+    const id = await world.run();
+
+    expect(await runRow(id)).toMatchObject({
+      status: "failed",
+      error: expect.stringMatching(/^The run failed unexpectedly/),
+      sessionsFailed: 0,
     });
   });
 
@@ -3371,6 +3533,8 @@ describe("the Curator stage, failing", () => {
       "The curator could not finish: a model answer was cut short",
     );
     expect(model.turns).toHaveLength(1);
+    // The cut answer was paid for.
+    expect(row.stageTokens?.curator).toEqual({ input: 10, output: 5 });
     expect(await db.select().from(schema.dreamerProposalsTable)).toEqual([]);
   });
 });

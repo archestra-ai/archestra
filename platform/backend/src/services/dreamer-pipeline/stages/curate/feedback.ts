@@ -201,7 +201,6 @@ export async function revalidateScopes(
     }
     changed = true;
     scope.rejected = kept;
-    scope.input.rejected_feedback = kept.map((item) => item.wire);
     scope.context.dismissals = dismissals;
     scope.input.dismissed_insight_keys = dismissedInsights;
     scope.turns = [];

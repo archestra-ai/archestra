@@ -19,6 +19,7 @@ export async function group(params: {
   const ask = askOf(
     await resolveModel(run.organizationId, "grouper"),
     "dreamer:run",
+    { ...run.lease, stage: "grouper" },
   );
   const save = serialized(() => run.checkpoint(state));
   await pool({
@@ -37,7 +38,6 @@ export async function group(params: {
         } else {
           const answered = await answer({
             run,
-            stage: "grouper",
             ask,
             call,
             signal,
@@ -59,12 +59,10 @@ export async function group(params: {
     await run.thresholds(),
   );
 
-  // Every active insight goes to the Curator: as the lanes left it, or as
-  // it was when no lane changed it. Archived ones stay as they are.
-  const archived = new Set(state.plan.archived);
+  // Every active insight goes to the Curator (preparation kept no archived
+  // one): as the lanes left it, or as it was when no lane changed it.
   const insights = new Map<string, RunInsight>();
   for (const [id, insight] of Object.entries(state.insights)) {
-    if (archived.has(id)) continue;
     insights.set(id, {
       id,
       existing: true,

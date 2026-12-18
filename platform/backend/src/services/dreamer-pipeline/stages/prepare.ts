@@ -80,15 +80,12 @@ export async function prepare(params: {
   return {
     version: STATE_VERSION,
     stage: "grouper",
-    now: run.now,
     evidence: Object.fromEntries(
       records.map((record) => [record.id, evidenceVersionOf(record)]),
     ),
     refs: table.refs,
     entries: table.entries,
     sampled: [...table.fromSample],
-    totalSessions: sampled.length,
-    people: [...new Set(sampled.map((record) => record.userId))],
     insights,
     plan,
     lanes: laneStates({

@@ -92,7 +92,6 @@ const EntryRefSchema = z.object({
 /** What every stage after the Miner's keeps between its calls. */
 const JobBaseSchema = z.object({
   version: z.literal(STATE_VERSION),
-  now: z.string(),
   /** The evidence version of each record the run read. */
   evidence: z.record(z.string(), z.custom<DreamerEvidenceVersion>()),
   /** The core's entry ids, each with the record entry it is. */
@@ -100,10 +99,6 @@ const JobBaseSchema = z.object({
   entries: z.array(z.custom<RunEntry>()),
   /** The entries of the records of the run's sessions: what it goes through. */
   sampled: z.array(z.string()),
-  /** The records of the run's sessions. */
-  totalSessions: z.number(),
-  /** Whose sessions the run took. */
-  people: z.array(z.string()),
   /** What the run's stages could not do, for the finished run to show. */
   notices: z.array(z.string()).optional(),
 });

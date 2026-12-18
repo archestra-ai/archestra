@@ -11,7 +11,7 @@ use super::*;
 /// A deployment with the routes of the grant. The refresh token rotates,
 /// and one that was used is refused, as the deployment's.
 #[derive(Default)]
-struct Fake {
+pub(crate) struct Fake {
     refresh_token: String,
     refreshes: u32,
     issued: Vec<String>,
@@ -21,12 +21,12 @@ struct Fake {
     exchanges: Vec<(String, Option<String>)>,
     revoked: Vec<String>,
     /// The body of each device registration.
-    devices: Vec<Value>,
+    pub(crate) devices: Vec<Value>,
     /// Every refresh is refused, as after a revoke.
     revoked_grant: bool,
 }
 
-type Shared = Arc<Mutex<Fake>>;
+pub(crate) type Shared = Arc<Mutex<Fake>>;
 
 fn serve() -> (String, Shared) {
     let shared: Shared = Arc::new(Mutex::new(Fake {
@@ -160,7 +160,7 @@ async fn revoke(State(fake): State<Shared>, body: String) -> StatusCode {
     StatusCode::OK
 }
 
-fn run<T>(future: impl std::future::Future<Output = T>) -> T {
+pub(crate) fn run<T>(future: impl std::future::Future<Output = T>) -> T {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -178,7 +178,7 @@ fn expire_tokens(home: &Path, origin: &str) {
     fs::write(path, serde_json::to_vec(&file).unwrap()).unwrap();
 }
 
-fn signed_in_home() -> (tempfile::TempDir, Remote, Shared) {
+pub(crate) fn signed_in_home() -> (tempfile::TempDir, Remote, Shared) {
     let (origin, fake) = serve();
     let home = tempfile::tempdir().unwrap();
     let remote = Remote::new(&origin).unwrap().with_home(home.path());
@@ -415,7 +415,7 @@ fn the_device_of_the_bridge_signs_in_with_the_grant() {
 /// What a test sees of `archestra` in the background: the config files it
 /// was asked to start.
 #[derive(Default)]
-struct Started(Mutex<Vec<std::path::PathBuf>>);
+pub(crate) struct Started(pub(crate) Mutex<Vec<std::path::PathBuf>>);
 
 impl crate::contexts::BridgeControl for Started {
     fn status(&self, _: &Path) -> Result<crate::bridge::autostart::Status, String> {
@@ -429,7 +429,7 @@ impl crate::contexts::BridgeControl for Started {
 }
 
 /// `home` with the deployment of `base_url` as its connected context.
-fn connected_to(home: &Path, base_url: &str) {
+pub(crate) fn connected_to(home: &Path, base_url: &str) {
     let mut contexts = crate::contexts::load(home).ready().unwrap();
     let id = contexts.add(base_url, None);
     contexts.current = Some(id);

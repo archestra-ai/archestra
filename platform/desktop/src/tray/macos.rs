@@ -555,6 +555,22 @@ fn check_now_and_then(shared: Arc<Shared>, woken: Receiver<()>) {
                     actions::auto_connect(&due, &worker.auto, seams);
                     After::Nothing
                 });
+            } else if let Some(due) =
+                super::auto_link_due(&shared.home, check.as_ref(), shared.runs.quiet())
+            {
+                // A computer connected and signed in before a connect
+                // linked the MCP bridge: it links itself with the sign-in.
+                // A connect above links it at its end.
+                let worker = Arc::clone(&shared);
+                work(&shared, move |seams| {
+                    actions::auto_link_bridge(
+                        &due,
+                        &worker.auto,
+                        seams,
+                        &crate::contexts::OsBridge,
+                    );
+                    After::Nothing
+                });
             }
             let running = super::instance::at_start(&shared.home);
             // What an earlier version left of an old setup, and that keeps

@@ -1,6 +1,8 @@
 //! The MCP bridge of the connected deployment links itself with the
 //! sign-in of `archestra login`: a connect or a login that ends well leaves
 //! the local MCP servers running, with no second approval in the browser.
+//! The tray icon does the same at its checks for a computer that was
+//! connected and signed in before ([`crate::tray`]'s `auto_link_bridge`).
 //!
 //! The link uses the sign-in only ([`super::sign_in::with_grant`]). With no
 //! sign-in, or a deployment that does not register a device with it (one

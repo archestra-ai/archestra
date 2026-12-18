@@ -28,6 +28,8 @@ export const QUICK_RANGES: QuickRange[] = [
   { from: "now/d", to: "now", label: "Today so far" },
   { from: "now-1d/d", to: "now/d", label: "Yesterday" },
   { from: "now/w", to: "now", label: "This week so far" },
+  { from: "now/M", to: "now", label: "This month so far" },
+  { from: "now/y", to: "now", label: "This year so far" },
 ];
 
 /** No time filter, where a page's data allows asking for everything. */
@@ -43,7 +45,8 @@ export function isAllTime(range: TimeRange) {
  * Exact: "2026-10-13", "2026-10-13 14:30" (local time; "T" works in place of
  * the space) or a full ISO timestamp. Relative: "now", "now-<n><unit>" with a
  * unit of m (minutes), h, d, w, M (months) or y, optionally rounded down to
- * the start of a day or week with "/d" or "/w" ("now/d" is local midnight).
+ * the start of a day, week, month or year with "/d", "/w", "/M" or "/y"
+ * ("now/d" is local midnight, "now/M" the 1st of this month).
  */
 export function parseTimeExpression(text: string, now: Date): Date | undefined {
   const trimmed = text.trim();
@@ -56,6 +59,14 @@ export function parseTimeExpression(text: string, now: Date): Date | undefined {
     if (roundTo === "w") {
       // Weeks start on Monday.
       date.setDate(date.getDate() - ((date.getDay() + 6) % 7));
+      date.setHours(0, 0, 0, 0);
+    }
+    if (roundTo === "M") {
+      date.setDate(1);
+      date.setHours(0, 0, 0, 0);
+    }
+    if (roundTo === "y") {
+      date.setMonth(0, 1);
       date.setHours(0, 0, 0, 0);
     }
     return date;
@@ -212,7 +223,7 @@ function formatMoment(date: Date, sameDayAs?: Date) {
   );
 }
 
-const RELATIVE_PATTERN = /^now(?:\s*-\s*(\d+)\s*([mhdwMy]))?(?:\/([dw]))?$/;
+const RELATIVE_PATTERN = /^now(?:\s*-\s*(\d+)\s*([mhdwMy]))?(?:\/([dwMy]))?$/;
 const ABSOLUTE_PATTERN =
   /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{2}))?$/;
 const ISO_PATTERN =

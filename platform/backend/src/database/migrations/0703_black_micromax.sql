@@ -22,7 +22,6 @@ CREATE UNIQUE INDEX "workload_identity_providers_org_name_unique_idx" ON "worklo
 ALTER TABLE "service_account_federated_credentials" ADD COLUMN "provider_id" uuid;--> statement-breakpoint
 ALTER TABLE "oauth_client_federated_credentials" ADD COLUMN "provider_id" uuid;--> statement-breakpoint
 ALTER TABLE "oauth_client_federated_credentials" ADD COLUMN "admits" text DEFAULT 'subject' NOT NULL;--> statement-breakpoint
-ALTER TABLE "oauth_client_federated_credentials" ADD COLUMN "max_agents" integer;--> statement-breakpoint
 -- One provider per issuer an organization's credentials name, named after
 -- the issuer without its scheme. Keys come from the issuer's metadata, as
 -- they always have for federated credentials.
@@ -55,7 +54,7 @@ ALTER TABLE "service_account_federated_credentials" ADD CONSTRAINT "service_acco
 ALTER TABLE "oauth_client_federated_credentials" ADD CONSTRAINT "oauth_client_federated_credentials_provider_id_workload_identity_providers_id_fk" FOREIGN KEY ("provider_id") REFERENCES "public"."workload_identity_providers"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "service_account_federated_credentials_provider_idx" ON "service_account_federated_credentials" USING btree ("provider_id");--> statement-breakpoint
 CREATE INDEX "oauth_client_federated_credentials_provider_idx" ON "oauth_client_federated_credentials" USING btree ("provider_id");--> statement-breakpoint
-ALTER TABLE "oauth_client_federated_credentials" ADD CONSTRAINT "oauth_client_federated_credentials_admits_check" CHECK (("oauth_client_federated_credentials"."admits" = 'subject' and "oauth_client_federated_credentials"."audience" is not null and "oauth_client_federated_credentials"."subject" is not null and "oauth_client_federated_credentials"."max_agents" is null) or ("oauth_client_federated_credentials"."admits" = 'any_agent' and "oauth_client_federated_credentials"."audience" is null and "oauth_client_federated_credentials"."subject" is null and "oauth_client_federated_credentials"."max_agents" is not null));--> statement-breakpoint
+ALTER TABLE "oauth_client_federated_credentials" ADD CONSTRAINT "oauth_client_federated_credentials_admits_check" CHECK (("oauth_client_federated_credentials"."admits" = 'subject' and "oauth_client_federated_credentials"."audience" is not null and "oauth_client_federated_credentials"."subject" is not null) or ("oauth_client_federated_credentials"."admits" = 'any_agent' and "oauth_client_federated_credentials"."audience" is null and "oauth_client_federated_credentials"."subject" is null));--> statement-breakpoint
 CREATE TABLE "oauth_client_workload_agents" (
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
 	"credential_id" uuid NOT NULL,

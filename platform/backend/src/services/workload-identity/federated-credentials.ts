@@ -12,7 +12,6 @@ import { requireServiceAccountAccess } from "@/services/service-account-access";
 import { ApiError } from "@/types";
 import {
   type CreateOauthClientFederatedCredentialBody,
-  DEFAULT_MAX_WORKLOAD_AGENTS,
   type OauthClientFederatedCredentialResponse,
   oauthClientFederatedCredentialFieldsIssue,
   type UpdateOauthClientFederatedCredentialBody,
@@ -209,10 +208,6 @@ export async function createOauthClientFederatedCredential(params: {
     admits,
     audience: body.audience ?? null,
     subject: body.subject ?? null,
-    maxAgents:
-      admits === "any_agent"
-        ? (body.maxAgents ?? DEFAULT_MAX_WORKLOAD_AGENTS)
-        : (body.maxAgents ?? null),
   };
   assertClientCredentialShape(shape);
   if (
@@ -268,11 +263,6 @@ export async function updateOauthClientFederatedCredential(params: {
     admits,
     audience: keep(body.audience, existing.audience, null),
     subject: keep(body.subject, existing.subject, null),
-    maxAgents: keep(
-      body.maxAgents,
-      existing.maxAgents,
-      admits === "any_agent" ? DEFAULT_MAX_WORKLOAD_AGENTS : null,
-    ),
   };
   assertClientCredentialShape(shape);
   const name = body.name ?? existing.name;

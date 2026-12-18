@@ -521,21 +521,19 @@ describe("POST /api/auth/oauth2/token with a Workload Authorization Grant", () =
     ).toBe(gatewayId);
   });
 
-  test("stops admitting agents at the credential's limit, and still serves the ones it knows", async () => {
-    await db
-      .update(schema.oauthClientFederatedCredentialsTable)
-      .set({ maxAgents: 1 })
-      .where(eq(schema.oauthClientFederatedCredentialsTable.id, credentialId));
-
+  test("lists each agent once, however often it signs in", async () => {
     const first = await exchange(await grant());
     const second = await exchange(await grant({ sub: "agent/another" }));
     const firstAgain = await exchange(await grant());
 
     expect(first.statusCode, first.body).toBe(200);
-    expect(second.statusCode).toBe(400);
-    expect(second.json().error).toBe("invalid_grant");
-    expect(second.json().error_description).toContain("as many agents");
+    expect(second.statusCode, second.body).toBe(200);
     expect(firstAgain.statusCode, firstAgain.body).toBe(200);
+    expect(
+      (await OauthClientFederatedCredentialModel.listAgents(credentialId))
+        .map((agent) => agent.subject)
+        .sort(),
+    ).toEqual(["agent/another", AGENT].sort());
   });
 
   test("refuses every agent once the credential's client is disabled", async () => {
@@ -596,15 +594,15 @@ describe("POST /api/auth/oauth2/token with a Workload Authorization Grant", () =
       expect(await validateMCPGatewayToken(gatewayId, accessToken)).toBeNull();
     });
 
-    test("new claim conditions revoke the tokens and forget the agents; a new limit does neither", async () => {
-      const limited = await OauthClientFederatedCredentialModel.update({
+    test("new claim conditions revoke the tokens and forget the agents; a new name does neither", async () => {
+      const renamed = await OauthClientFederatedCredentialModel.update({
         existing: await credential(),
-        fields: { ...fieldsOf(await credential()), maxAgents: 5 },
+        fields: { ...fieldsOf(await credential()), name: "renamed agents" },
       });
       expect(
         await validateMCPGatewayToken(gatewayId, accessToken),
       ).not.toBeNull();
-      expect(limited).toMatchObject({
+      expect(renamed).toMatchObject({
         ok: true,
         credential: { agentCount: 1 },
       });
@@ -708,7 +706,6 @@ describe("POST /api/auth/oauth2/token with a Workload Authorization Grant", () =
       audience: null,
       subject: null,
       claimConditions: params.claimConditions ?? {},
-      maxAgents: 1000,
       createdBy: null,
     });
     if (!saved.ok) throw new Error(saved.conflict);
@@ -804,6 +801,5 @@ function fieldsOf(
     audience: row.audience,
     subject: row.subject,
     claimConditions: row.claimConditions,
-    maxAgents: row.maxAgents,
   };
 }

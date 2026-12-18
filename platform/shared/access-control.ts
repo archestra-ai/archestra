@@ -452,8 +452,10 @@ export const permissionDescriptions: Record<string, string> = {
   "team:create": "Create new teams",
   "team:update": "Modify team settings",
   "team:delete": "Delete teams",
-  "identityProvider:read": "View identity provider configurations (SSO)",
-  "identityProvider:create": "Set up new identity providers",
+  "identityProvider:read":
+    "View identity provider configurations (single sign-on and workload identity)",
+  "identityProvider:create":
+    "Set up new single sign-on and workload identity providers",
   "identityProvider:update": "Modify identity provider settings",
   "identityProvider:delete": "Remove identity providers",
   "apiKey:read": "View API keys",

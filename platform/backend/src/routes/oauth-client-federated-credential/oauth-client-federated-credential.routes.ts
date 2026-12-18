@@ -65,7 +65,7 @@ const oauthClientFederatedCredentialRoutes: FastifyPluginAsyncZod = async (
       schema: {
         operationId: RouteId.CreateOauthClientFederatedCredential,
         description:
-          "Add a federated credential to an OAuth client that signs in as itself. Name the workload identity provider by providerId, or by issuer (a provider reading keys from the issuer's metadata is added when the organization has none). With admits subject (the default), a token whose audience, subject and listed claims all match exactly can be sent as the client_assertion of a client credentials grant at /api/auth/oauth2/token. With admits any_agent, any agent the provider vouches for can exchange a Workload Authorization Grant (a JWT of type oauth-wag+jwt, grant_type urn:ietf:params:oauth:grant-type:jwt-bearer, resource the MCP gateway URL) for an access token to one of the client's allowed gateways, up to maxAgents agents.",
+          "Add a federated credential to an OAuth client that signs in as itself. Name the workload identity provider by providerId, or by issuer (a provider reading keys from the issuer's metadata is added when the organization has none). With admits subject (the default), a token whose audience, subject and listed claims all match exactly can be sent as the client_assertion of a client credentials grant at /api/auth/oauth2/token. With admits any_agent, any agent the provider vouches for can exchange a Workload Authorization Grant (a JWT of type oauth-wag+jwt, grant_type urn:ietf:params:oauth:grant-type:jwt-bearer, resource the MCP gateway URL) for an access token to one of the client's allowed gateways.",
         tags: TAGS,
         params: z.object({ id: z.string() }),
         body: CreateOauthClientFederatedCredentialBodySchema,

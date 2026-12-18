@@ -251,7 +251,9 @@ export function FederatedCredentialsSection({
                     className="h-auto px-0"
                     onClick={() => setAgentsOf(row.original)}
                   >
-                    {row.original.agentCount} of {row.original.maxAgents}
+                    {row.original.agentCount === 1
+                      ? "1 agent"
+                      : `${row.original.agentCount} agents`}
                   </Button>
                 ) : (
                   <span className="whitespace-nowrap text-muted-foreground">
@@ -646,11 +648,7 @@ type FormValues = {
   audience: string;
   subject: string;
   conditions: ConditionRow[];
-  maxAgents: string;
 };
-
-/** The default agent limit of a credential that admits any agent. */
-const DEFAULT_MAX_AGENTS = 1000;
 
 type ProviderPreset = {
   id: string;
@@ -822,7 +820,6 @@ function FederatedCredentialDialog({
           conditions: Object.entries(credential.claimConditions).map(
             ([claim, value]) => ({ claim, value }),
           ),
-          maxAgents: String(credential.maxAgents ?? DEFAULT_MAX_AGENTS),
         }
       : {
           name: "",
@@ -831,7 +828,6 @@ function FederatedCredentialDialog({
           audience: defaultAudience(),
           subject: "",
           conditions: [],
-          maxAgents: String(DEFAULT_MAX_AGENTS),
         },
   });
   // A new credential starts on the organization's first provider, or on the
@@ -865,7 +861,6 @@ function FederatedCredentialDialog({
           .filter((row) => row.claim.trim())
           .map((row) => [row.claim.trim(), row.value.trim()]),
       ),
-      maxAgents: anyAgent ? Number(values.maxAgents) : null,
     };
     const saved = await save
       .mutateAsync({ credentialId: credential?.id, body })
@@ -880,9 +875,8 @@ function FederatedCredentialDialog({
     form.watch("name").trim() &&
     choice &&
     (choice.kind === "provider" || form.watch("issuer").trim()) &&
-    (anyAgent
-      ? Number(form.watch("maxAgents")) >= 1
-      : form.watch("audience").trim() && form.watch("subject").trim());
+    (anyAgent ||
+      (form.watch("audience").trim() && form.watch("subject").trim()));
 
   return (
     <FormDialog
@@ -1016,23 +1010,7 @@ function FederatedCredentialDialog({
               </RadioGroup>
             </div>
           )}
-          {anyAgent ? (
-            <div className="space-y-2">
-              <Label htmlFor="federated-credential-max-agents">
-                Agent limit
-              </Label>
-              <Input
-                id="federated-credential-max-agents"
-                type="number"
-                min={1}
-                className="w-32"
-                {...form.register("maxAgents")}
-              />
-              <FieldDescription>
-                How many different agents this credential may admit.
-              </FieldDescription>
-            </div>
-          ) : (
+          {!anyAgent && (
             <>
               <div className="space-y-2">
                 <Label htmlFor="federated-credential-audience">Audience</Label>

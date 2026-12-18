@@ -104,7 +104,6 @@ describe("workload identity tools", () => {
       admits: "any_agent",
       audience: null,
       subject: null,
-      maxAgents: 1000,
       agentCount: 0,
     });
     const credentialId = String(credential.structuredContent?.id);
@@ -275,7 +274,7 @@ describe("workload identity tools", () => {
     );
     expect(anyAgent.isError).toBe(true);
     expect(JSON.stringify(anyAgent.content)).toContain(
-      "apply only to OAuth clients",
+      "applies only to OAuth clients",
     );
   });
 

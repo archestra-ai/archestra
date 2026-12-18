@@ -34,7 +34,6 @@ export type OauthClientFederatedCredentialFields = {
   audience: string | null;
   subject: string | null;
   claimConditions: FederatedCredentialClaimConditions;
-  maxAgents: number | null;
 };
 
 type SaveResult =
@@ -118,7 +117,6 @@ class OauthClientFederatedCredentialModel {
       audience: row.audience,
       subject: row.subject,
       claimConditions: row.claimConditions,
-      maxAgents: row.maxAgents,
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
     };
@@ -247,7 +245,6 @@ class OauthClientFederatedCredentialModel {
           audience: fields.audience,
           subject: fields.subject,
           claimConditions: fields.claimConditions,
-          maxAgents: fields.maxAgents,
         })
         .where(eq(table.id, existing.id))
         .returning();
@@ -317,7 +314,7 @@ class OauthClientFederatedCredentialModel {
 
   /**
    * Note that an agent exchanged a grant, and return its id. An agent the
-   * credential has not admitted before is added unless it is at its limit.
+   * credential has not admitted before is added.
    */
   static async recordAgent(params: {
     /** The credential and provider as they were when the grant was verified. */
@@ -325,7 +322,7 @@ class OauthClientFederatedCredentialModel {
     provider: SelectWorkloadIdentityProvider;
     subject: string;
     nickname: string | null;
-  }): Promise<string | "limit_reached" | "trust_changed"> {
+  }): Promise<string | "trust_changed"> {
     const credentialId = params.credential.id;
     return withDbTransaction(async (tx) => {
       // Held against an update of either: a grant verified under an issuer,
@@ -345,43 +342,19 @@ class OauthClientFederatedCredentialModel {
         providerTrustChanged(params.provider, current.provider)
       )
         return "trust_changed";
-      // One writer per credential, so two new agents cannot both take the
-      // last place under the limit.
-      await tx.execute(
-        sql`select pg_advisory_xact_lock(hashtextextended(${`workload_agents:${credentialId}`}, 0))`,
-      );
-      const [existing] = await tx
-        .select({ id: agentsTable.id })
-        .from(agentsTable)
-        .where(
-          and(
-            eq(agentsTable.credentialId, credentialId),
-            eq(agentsTable.subject, params.subject),
-          ),
-        )
-        .limit(1);
-      if (existing) {
-        await tx
-          .update(agentsTable)
-          .set({ nickname: params.nickname, lastSeenAt: new Date() })
-          .where(eq(agentsTable.id, existing.id));
-        return existing.id;
-      }
-      const [known] = await tx
-        .select({ value: count() })
-        .from(agentsTable)
-        .where(eq(agentsTable.credentialId, credentialId));
-      if ((known?.value ?? 0) >= (current.credential.maxAgents ?? 0))
-        return "limit_reached";
-      const [created] = await tx
+      const [agent] = await tx
         .insert(agentsTable)
         .values({
           credentialId,
           subject: params.subject,
           nickname: params.nickname,
         })
+        .onConflictDoUpdate({
+          target: [agentsTable.credentialId, agentsTable.subject],
+          set: { nickname: params.nickname, lastSeenAt: new Date() },
+        })
         .returning({ id: agentsTable.id });
-      return created.id;
+      return agent.id;
     });
   }
 
@@ -520,7 +493,6 @@ function toResponse(
     audience: row.audience,
     subject: row.subject,
     claimConditions: row.claimConditions,
-    maxAgents: row.maxAgents,
     agentCount,
     lastUsedAt: row.lastUsedAt,
     createdAt: row.createdAt,

@@ -199,7 +199,6 @@ Trust an agent platform when its agents call your MCP gateways on their own. Eac
 3. Open the **Federated Credentials** tab and click **Add credential**.
 4. Pick the provider, and under **Admits** pick **Any agent it vouches for**.
 5. For a platform several tenants share, add a **Claim condition** on the claim that marks yours, such as `tenant`.
-6. Optional: change the **Agent limit**, 1,000 by default.
 
 The platform then exchanges each agent's grant, naming the gateway in `resource`:
 
@@ -215,7 +214,7 @@ What to know:
 - The grant's `aud` is your Archestra URL, the `issuer` in `/.well-known/oauth-authorization-server`. That metadata lists `urn:ietf:params:oauth:grant-profile:wag` under `authorization_grant_profiles_supported`.
 - The token works at the one gateway named in `resource`, with the `mcp` scope only. A `scope` parameter on the request may ask for `mcp`, and for nothing else. It lasts until five minutes after the grant expires, one hour at most. There is no refresh token: the agent presents a new grant.
 - A grant is accepted once. It must be RS256 or ES256, of type `oauth-wag+jwt`, valid for an hour at most, with `iss`, `sub`, `aud`, `exp`, `iat`, and `jti`.
-- The credential's **Agents** count opens the agents it admitted, by `sub` and `nickname`. Removing an agent revokes its tokens; it is listed again the next time it signs in. **Agent limit** caps how many different agents one credential may admit.
+- The credential's **Agents** count opens the agents it admitted, by `sub` and `nickname`. Removing an agent revokes its tokens; it is listed again the next time it signs in.
 - Exactly one credential must admit a grant. Two credentials that admit agents of one provider must be told apart: each needs a claim condition on a claim they share, with a different value.
 - Deleting the credential, or changing its provider or conditions, forgets its agents and revokes their tokens. So does changing the provider's issuer or keys.
 - An agent can manage providers, credentials, and agents with the [built-in tools](/docs/reference/archestra-mcp-server/organization), from `list_workload_identity_providers` to `remove_workload_agent`. Provider tools need `identityProvider` access; credential tools need the same access to the account or client as its tab does.
@@ -224,7 +223,7 @@ A refused grant answers `400`, and `error_description` says who must act:
 
 | `error` | Cause |
 | --- | --- |
-| `invalid_grant` | No credential of the client admits agents of the issuer, or its claim conditions don't match, the signature or lifetime is wrong, the grant was already used, or the credential reached its agent limit |
+| `invalid_grant` | No credential of the client admits agents of the issuer, or its claim conditions don't match, the signature or lifetime is wrong, or the grant was already used |
 | `invalid_target` | `resource` is missing, is not a gateway URL of this Archestra, or names a gateway the client does not list |
 | `invalid_scope` | The grant's `scope` leaves out `mcp`, the client lacks it, or the request's `scope` asks for anything but `mcp` |
 

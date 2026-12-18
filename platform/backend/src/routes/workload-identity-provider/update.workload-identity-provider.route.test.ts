@@ -56,7 +56,6 @@ describe("PATCH /api/workload-identity-providers/:id", () => {
         audience: null,
         subject: null,
         claimConditions: {},
-        maxAgents: 1000,
         createdBy: null,
       });
       if (!saved.ok) throw new Error(saved.conflict);

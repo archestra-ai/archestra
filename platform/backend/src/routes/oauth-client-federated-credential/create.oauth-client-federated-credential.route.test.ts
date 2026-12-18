@@ -61,7 +61,6 @@ describe("POST /api/oauth-clients/:id/federated-credentials", () => {
       ...VALID,
       oauthClientId,
       admits: "subject",
-      maxAgents: null,
     });
     const listed = await app.inject({
       method: "GET",
@@ -129,7 +128,6 @@ describe("POST /api/oauth-clients/:id/federated-credentials", () => {
       admits: "any_agent",
       audience: null,
       subject: null,
-      maxAgents: 1000,
       agentCount: 0,
     });
 
@@ -150,10 +148,6 @@ describe("POST /api/oauth-clients/:id/federated-credentials", () => {
     {
       name: "any agent with a subject",
       body: { admits: "any_agent" },
-    },
-    {
-      name: "one workload with an agent limit",
-      body: { maxAgents: 10 },
     },
     {
       name: "a provider and an issuer at once",

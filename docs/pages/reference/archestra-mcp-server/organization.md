@@ -423,7 +423,6 @@ Required RBAC permission: None
 | `credential.audience` | `string \| null` | No |  |
 | `credential.subject` | `string \| null` | No |  |
 | `credential.claimConditions` | `object` | No |  |
-| `credential.maxAgents` | `integer \| null` | No |  |
 
 
 ### update_federated_credential
@@ -445,7 +444,6 @@ Required RBAC permission: None
 | `credential.audience` | `string \| null` | No |  |
 | `credential.subject` | `string \| null` | No |  |
 | `credential.claimConditions` | `object` | No |  |
-| `credential.maxAgents` | `integer \| null` | No |  |
 
 
 ### delete_federated_credential

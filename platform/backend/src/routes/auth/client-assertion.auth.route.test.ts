@@ -103,7 +103,6 @@ describe("POST /api/auth/oauth2/token with a client assertion", () => {
         audience: AUDIENCE,
         subject: SUBJECT,
         claimConditions: { repository: "acme/evals" },
-        maxAgents: null,
         createdBy: null,
       });
       if (!saved.ok) throw new Error(saved.conflict);

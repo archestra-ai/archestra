@@ -198,9 +198,7 @@ type ServiceAccountCredential =
 function asCredential(
   row: ServiceAccountCredential | FederatedCredential,
 ): FederatedCredential {
-  return "admits" in row
-    ? row
-    : { ...row, admits: "subject", maxAgents: null, agentCount: 0 };
+  return "admits" in row ? row : { ...row, admits: "subject", agentCount: 0 };
 }
 
 function saveRequest(params: {

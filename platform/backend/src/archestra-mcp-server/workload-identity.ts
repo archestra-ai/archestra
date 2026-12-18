@@ -190,7 +190,7 @@ const registry = defineArchestraTools([
     shortName: TOOL_CREATE_FEDERATED_CREDENTIAL_SHORT_NAME,
     title: "Create Federated Credential",
     description:
-      "Let a workload identity provider's tokens sign in as a service account or as an OAuth client that signs in as itself. Name the provider by providerId, or by issuer (a provider reading the issuer's metadata is added when the organization has none). By default the credential admits one workload: its token's audience, subject and listed claim conditions must all match exactly. On an OAuth client, admits any_agent instead admits every agent the provider vouches for with a Workload Authorization Grant, up to maxAgents (1000 when left out); claim conditions then pick which grants it takes. A service account's credential takes the authority to issue its tokens; an OAuth client's takes update access to the client.",
+      "Let a workload identity provider's tokens sign in as a service account or as an OAuth client that signs in as itself. Name the provider by providerId, or by issuer (a provider reading the issuer's metadata is added when the organization has none). By default the credential admits one workload: its token's audience, subject and listed claim conditions must all match exactly. On an OAuth client, admits any_agent instead admits every agent the provider vouches for with a Workload Authorization Grant; claim conditions then pick which grants it takes. A service account's credential takes the authority to issue its tokens; an OAuth client's takes update access to the client.",
     schema: z
       .object({
         ...OwnerSchema,
@@ -366,6 +366,6 @@ function ownerOf(args: { serviceAccountId?: string; oauthClientId?: string }): {
 function invalidForServiceAccount(error: z.ZodError): ApiError {
   return new ApiError(
     400,
-    `A service account's credential admits one workload, by audience and subject; admits and maxAgents apply only to OAuth clients. ${formatZodError(error)}`,
+    `A service account's credential admits one workload, by audience and subject; admits applies only to OAuth clients. ${formatZodError(error)}`,
   );
 }

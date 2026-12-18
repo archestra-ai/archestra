@@ -4,7 +4,6 @@ import { sql } from "drizzle-orm";
 import {
   check,
   index,
-  integer,
   jsonb,
   pgTable,
   text,
@@ -65,8 +64,6 @@ const oauthClientFederatedCredentialsTable = pgTable(
       .$type<FederatedCredentialClaimConditions>()
       .notNull()
       .default({}),
-    /** Most agents it may admit. Only for any agent. */
-    maxAgents: integer("max_agents"),
     /** Last access token issued through this credential. */
     lastUsedAt: timestamp("last_used_at", { mode: "date" }),
     createdBy: text("created_by").references(() => usersTable.id, {
@@ -88,7 +85,7 @@ const oauthClientFederatedCredentialsTable = pgTable(
     ),
     check(
       "oauth_client_federated_credentials_admits_check",
-      sql`(${table.admits} = 'subject' and ${table.audience} is not null and ${table.subject} is not null and ${table.maxAgents} is null) or (${table.admits} = 'any_agent' and ${table.audience} is null and ${table.subject} is null and ${table.maxAgents} is not null)`,
+      sql`(${table.admits} = 'subject' and ${table.audience} is not null and ${table.subject} is not null) or (${table.admits} = 'any_agent' and ${table.audience} is null and ${table.subject} is null)`,
     ),
   ],
 );

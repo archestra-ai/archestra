@@ -26044,12 +26044,6 @@
           "notNull": true,
           "default": "'{}'::jsonb"
         },
-        "max_agents": {
-          "name": "max_agents",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
         "last_used_at": {
           "name": "last_used_at",
           "type": "timestamp",
@@ -26181,7 +26175,7 @@
       "checkConstraints": {
         "oauth_client_federated_credentials_admits_check": {
           "name": "oauth_client_federated_credentials_admits_check",
-          "value": "(\"oauth_client_federated_credentials\".\"admits\" = 'subject' and \"oauth_client_federated_credentials\".\"audience\" is not null and \"oauth_client_federated_credentials\".\"subject\" is not null and \"oauth_client_federated_credentials\".\"max_agents\" is null) or (\"oauth_client_federated_credentials\".\"admits\" = 'any_agent' and \"oauth_client_federated_credentials\".\"audience\" is null and \"oauth_client_federated_credentials\".\"subject\" is null and \"oauth_client_federated_credentials\".\"max_agents\" is not null)"
+          "value": "(\"oauth_client_federated_credentials\".\"admits\" = 'subject' and \"oauth_client_federated_credentials\".\"audience\" is not null and \"oauth_client_federated_credentials\".\"subject\" is not null) or (\"oauth_client_federated_credentials\".\"admits\" = 'any_agent' and \"oauth_client_federated_credentials\".\"audience\" is null and \"oauth_client_federated_credentials\".\"subject\" is null)"
         }
       },
       "isRLSEnabled": false

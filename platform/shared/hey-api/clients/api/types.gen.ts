@@ -164357,7 +164357,6 @@ export type GetOauthClientFederatedCredentialsResponses = {
         claimConditions: {
             [key: string]: string;
         };
-        maxAgents: number | null;
         lastUsedAt: string | null;
         createdAt: string;
         updatedAt: string;
@@ -164379,7 +164378,6 @@ export type CreateOauthClientFederatedCredentialData = {
         claimConditions?: {
             [key: string]: string;
         };
-        maxAgents?: number | null;
     };
     path: {
         id: string;
@@ -164471,7 +164469,6 @@ export type CreateOauthClientFederatedCredentialResponses = {
         claimConditions: {
             [key: string]: string;
         };
-        maxAgents: number | null;
         lastUsedAt: string | null;
         createdAt: string;
         updatedAt: string;
@@ -164582,7 +164579,6 @@ export type UpdateOauthClientFederatedCredentialData = {
         claimConditions?: {
             [key: string]: string;
         };
-        maxAgents?: number | null;
     };
     path: {
         id: string;
@@ -164675,7 +164671,6 @@ export type UpdateOauthClientFederatedCredentialResponses = {
         claimConditions: {
             [key: string]: string;
         };
-        maxAgents: number | null;
         lastUsedAt: string | null;
         createdAt: string;
         updatedAt: string;

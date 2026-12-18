@@ -76,8 +76,8 @@
     "searchText": "create deployment environment for MCP servers, Kubernetes namespace, network policy, trusted image registries"
   },
   "create_federated_credential": {
-    "definitionHash": "ed89ecad240c4f25886b8c1032768f3fefa95587d9b70fa3a57163261b049890",
-    "searchText": "create federated credential, secretless sign in with OIDC token, trust GitHub Actions or Kubernetes workload as service account, admit partner agents Workload Authorization Grant to OAuth client, claim conditions, agent limit"
+    "definitionHash": "66ff5e9660a4ad492ebec5f7c9a89380ebf3621fa526ad98888ea743ea450e39",
+    "searchText": "create federated credential, secretless sign in with OIDC token, trust GitHub Actions or Kubernetes workload as service account, admit partner agents Workload Authorization Grant to OAuth client, claim conditions"
   },
   "create_guardrails_repository": {
     "definitionHash": "dbd34e7a29c95419788f69bfc0b5fc896f5d455f2a00f5d9a1e1c53b193d2fb1",
@@ -936,8 +936,8 @@
     "searchText": "edit deployment environment, rename, namespace, network policy, image validation, resource defaults"
   },
   "update_federated_credential": {
-    "definitionHash": "0a74f625f6c547f719192f1149da61891f26e0e52f2ce64dbb12792d7695addc",
-    "searchText": "edit federated credential, change audience subject claim conditions, switch provider, agent limit, rename, revoke issued tokens"
+    "definitionHash": "abf1d28fc2a9ff7e49f4bf379b03ab720ad348c1709a13e346ed513584778211",
+    "searchText": "edit federated credential, change audience subject claim conditions, switch provider, rename, revoke issued tokens"
   },
   "update_guardrails_policy": {
     "definitionHash": "2df157c180637f00cb1021ff4728a2d6a7cf669314661e81976c3681ef29e0ce",

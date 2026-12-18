@@ -271,16 +271,6 @@ export async function exchangeWorkloadAuthorizationGrant(params: {
     });
     return refuse("invalid_grant", UNTRUSTED_MESSAGE);
   }
-  if (recorded === "limit_reached") {
-    await audit({
-      outcome: "denied",
-      details: { reason: "agent_limit_reached", ...evidence },
-    });
-    return refuse(
-      "invalid_grant",
-      "This federated credential has admitted as many agents as it is allowed. The administrator of this authorization server must raise its agent limit or remove agents.",
-    );
-  }
   const workloadAgentId = recorded;
 
   const issued = await issueManagedOauthClientAccessToken({

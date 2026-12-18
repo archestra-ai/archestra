@@ -49,7 +49,6 @@ export const OauthClientFederatedCredentialResponseSchema =
     audience: true,
     subject: true,
     claimConditions: true,
-    maxAgents: true,
     lastUsedAt: true,
     createdAt: true,
     updatedAt: true,
@@ -73,8 +72,6 @@ const OauthClientFederatedCredentialFieldsSchema =
     /** Required for one workload. */
     subject: z.string().trim().min(1).max(1024).nullable().optional(),
     claimConditions: FederatedCredentialClaimConditionsSchema.optional(),
-    /** For any agent: most agents it may admit, 1000 when left out. */
-    maxAgents: z.number().int().min(1).max(100_000).nullable().optional(),
   }).strict();
 
 export const CreateOauthClientFederatedCredentialBodySchema =
@@ -103,24 +100,16 @@ export function oauthClientFederatedCredentialFieldsIssue(fields: {
   admits: OauthClientFederatedCredentialAdmits;
   audience: string | null;
   subject: string | null;
-  maxAgents: number | null;
 }): string | null {
   if (fields.admits === "subject") {
     if (!fields.audience || !fields.subject)
       return "audience and subject are required when the credential admits one workload";
-    if (fields.maxAgents !== null)
-      return "maxAgents applies only when the credential admits any agent";
     return null;
   }
   if (fields.audience || fields.subject)
     return "audience and subject apply only when the credential admits one workload";
-  if (fields.maxAgents === null)
-    return "maxAgents is required when the credential admits any agent";
   return null;
 }
-
-/** The agent limit when a credential that admits any agent sets none. */
-export const DEFAULT_MAX_WORKLOAD_AGENTS = 1000;
 
 export const OauthClientFederatedCredentialParamsSchema = z.object({
   id: z.string(),

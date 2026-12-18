@@ -15265,7 +15265,7 @@ export const getPublicIdentityProviders = <ThrowOnError extends boolean = false>
  *
  * Authorization:
  *
- * [`identityProvider:read`](/docs/reference/permissions#identityProvider:read): View identity provider configurations (SSO)
+ * [`identityProvider:read`](/docs/reference/permissions#identityProvider:read): View identity provider configurations (single sign-on and workload identity)
  */
 export const getIdentityProviders = <ThrowOnError extends boolean = false>(options?: Options<GetIdentityProvidersData, ThrowOnError>) => (options?.client ?? client).get<GetIdentityProvidersResponses, GetIdentityProvidersErrors, ThrowOnError>({ url: '/api/identity-providers', ...options });
 
@@ -15278,7 +15278,7 @@ export const getIdentityProviders = <ThrowOnError extends boolean = false>(optio
  *
  * Authorization:
  *
- * [`identityProvider:create`](/docs/reference/permissions#identityProvider:create): Set up new identity providers
+ * [`identityProvider:create`](/docs/reference/permissions#identityProvider:create): Set up new single sign-on and workload identity providers
  */
 export const createIdentityProvider = <ThrowOnError extends boolean = false>(options: Options<CreateIdentityProviderData, ThrowOnError>) => (options.client ?? client).post<CreateIdentityProviderResponses, CreateIdentityProviderErrors, ThrowOnError>({
     url: '/api/identity-providers',
@@ -15363,7 +15363,7 @@ export const deleteIdentityProvider = <ThrowOnError extends boolean = false>(opt
  *
  * Authorization:
  *
- * [`identityProvider:read`](/docs/reference/permissions#identityProvider:read): View identity provider configurations (SSO)
+ * [`identityProvider:read`](/docs/reference/permissions#identityProvider:read): View identity provider configurations (single sign-on and workload identity)
  */
 export const getIdentityProvider = <ThrowOnError extends boolean = false>(options: Options<GetIdentityProviderData, ThrowOnError>) => (options.client ?? client).get<GetIdentityProviderResponses, GetIdentityProviderErrors, ThrowOnError>({ url: '/api/identity-providers/{id}', ...options });
 
@@ -15434,7 +15434,7 @@ export const updateLogArchive = <ThrowOnError extends boolean = false>(options: 
 export const getOauthClientFederatedCredentials = <ThrowOnError extends boolean = false>(options: Options<GetOauthClientFederatedCredentialsData, ThrowOnError>) => (options.client ?? client).get<GetOauthClientFederatedCredentialsResponses, GetOauthClientFederatedCredentialsErrors, ThrowOnError>({ url: '/api/oauth-clients/{id}/federated-credentials', ...options });
 
 /**
- * Add a federated credential to an OAuth client that signs in as itself. Name the workload identity provider by providerId, or by issuer (a provider reading keys from the issuer's metadata is added when the organization has none). With admits subject (the default), a token whose audience, subject and listed claims all match exactly can be sent as the client_assertion of a client credentials grant at /api/auth/oauth2/token. With admits any_agent, any agent the provider vouches for can exchange a Workload Authorization Grant (a JWT of type oauth-wag+jwt, grant_type urn:ietf:params:oauth:grant-type:jwt-bearer, resource the MCP gateway URL) for an access token to one of the client's allowed gateways, up to maxAgents agents.
+ * Add a federated credential to an OAuth client that signs in as itself. Name the workload identity provider by providerId, or by issuer (a provider reading keys from the issuer's metadata is added when the organization has none). With admits subject (the default), a token whose audience, subject and listed claims all match exactly can be sent as the client_assertion of a client credentials grant at /api/auth/oauth2/token. With admits any_agent, any agent the provider vouches for can exchange a Workload Authorization Grant (a JWT of type oauth-wag+jwt, grant_type urn:ietf:params:oauth:grant-type:jwt-bearer, resource the MCP gateway URL) for an access token to one of the client's allowed gateways.
  *
  * Authentication:
  *
@@ -15859,7 +15859,7 @@ export const getWorkloadGrantIssuerJwks = <ThrowOnError extends boolean = false>
  *
  * Authorization:
  *
- * [`identityProvider:read`](/docs/reference/permissions#identityProvider:read): View identity provider configurations (SSO)
+ * [`identityProvider:read`](/docs/reference/permissions#identityProvider:read): View identity provider configurations (single sign-on and workload identity)
  */
 export const getWorkloadIdentityProviders = <ThrowOnError extends boolean = false>(options?: Options<GetWorkloadIdentityProvidersData, ThrowOnError>) => (options?.client ?? client).get<GetWorkloadIdentityProvidersResponses, GetWorkloadIdentityProvidersErrors, ThrowOnError>({ url: '/api/workload-identity-providers', ...options });
 
@@ -15872,7 +15872,7 @@ export const getWorkloadIdentityProviders = <ThrowOnError extends boolean = fals
  *
  * Authorization:
  *
- * [`identityProvider:create`](/docs/reference/permissions#identityProvider:create): Set up new identity providers
+ * [`identityProvider:create`](/docs/reference/permissions#identityProvider:create): Set up new single sign-on and workload identity providers
  */
 export const createWorkloadIdentityProvider = <ThrowOnError extends boolean = false>(options: Options<CreateWorkloadIdentityProviderData, ThrowOnError>) => (options.client ?? client).post<CreateWorkloadIdentityProviderResponses, CreateWorkloadIdentityProviderErrors, ThrowOnError>({
     url: '/api/workload-identity-providers',
@@ -15905,7 +15905,7 @@ export const deleteWorkloadIdentityProvider = <ThrowOnError extends boolean = fa
  *
  * Authorization:
  *
- * [`identityProvider:read`](/docs/reference/permissions#identityProvider:read): View identity provider configurations (SSO)
+ * [`identityProvider:read`](/docs/reference/permissions#identityProvider:read): View identity provider configurations (single sign-on and workload identity)
  */
 export const getWorkloadIdentityProvider = <ThrowOnError extends boolean = false>(options: Options<GetWorkloadIdentityProviderData, ThrowOnError>) => (options.client ?? client).get<GetWorkloadIdentityProviderResponses, GetWorkloadIdentityProviderErrors, ThrowOnError>({ url: '/api/workload-identity-providers/{id}', ...options });
 

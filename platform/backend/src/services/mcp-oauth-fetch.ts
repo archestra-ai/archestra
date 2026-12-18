@@ -1,4 +1,4 @@
-import type { Agent } from "undici";
+import type { Dispatcher } from "undici";
 import config from "@/config";
 import logger from "@/logging";
 import EnvironmentModel from "@/models/environment";
@@ -93,7 +93,7 @@ class GuardedMcpOAuthFetch {
     const signal = callerSignal
       ? AbortSignal.any([callerSignal, controller.signal])
       : controller.signal;
-    let dispatcher: Agent | undefined;
+    let dispatcher: Dispatcher | undefined;
     let destinationUrl: string | undefined;
     try {
       // Request normalizes URL/method/headers without accepting dispatcher or

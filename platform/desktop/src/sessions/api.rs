@@ -308,6 +308,35 @@ impl Api {
         self.read(&bytes)
     }
 
+    /// The team's Dreamer proposals that are up for review, to show them:
+    /// `GET /api/dreamer-device/proposals/team`. An Archestra older than the
+    /// route answers 404.
+    pub(crate) async fn dreamer_team_proposals(
+        &self,
+    ) -> Result<Vec<crate::dreamer::change::Proposal>, ApiError> {
+        let url = format!("{}/api/dreamer-device/proposals/team", self.base_url);
+        let bytes = self
+            .call(|http, token| http.get(&url).bearer_auth(token).timeout(CALL_TIMEOUT))
+            .await?;
+        self.read(&bytes)
+    }
+
+    /// Has Archestra open the pull request of a team proposal, and returns
+    /// how that went: `PUT /api/dreamer-device/proposals/{id}/pull-request`.
+    pub(crate) async fn put_dreamer_pull_request(
+        &self,
+        id: &str,
+    ) -> Result<crate::dreamer::change::Apply, ApiError> {
+        let url = format!(
+            "{}/api/dreamer-device/proposals/{id}/pull-request",
+            self.base_url
+        );
+        let bytes = self
+            .call(|http, token| http.put(&url).bearer_auth(token).timeout(CALL_TIMEOUT))
+            .await?;
+        self.read(&bytes)
+    }
+
     /// The proposals whose Apply button was clicked and that wait for this
     /// computer, as soon as one does: a long poll of at most `wait`, which
     /// Archestra may hold for less. Empty when the wait ended with none:

@@ -188,7 +188,7 @@ export function trajectoriesHref(runId: string, scopeKey?: string): string {
 // === The owner filter ===
 
 /**
- * Which items a Dreamer list shows: all, "mine" (with an entry of mine),
+ * Which items a Dreamer list shows: all, "mine" (only mine, not the team's),
  * the team's ("shared"), or the user id of one person (a dreamer admin's pick).
  */
 export const OWNER_ALL = "all";

@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { CONNECT_OAUTH_SCOPE, OAUTH_SCOPES } from "@archestra/shared";
 import ipaddr from "ipaddr.js";
-import { type Agent as UndiciAgent, request as undiciRequest } from "undici";
+import { type Dispatcher, request as undiciRequest } from "undici";
 import { LRUCacheManager } from "@/cache-manager";
 import logger from "@/logging";
 import OAuthClientModel from "@/models/oauth-client";
@@ -82,6 +82,7 @@ export async function fetchAndValidateCimdDocument(
     url,
     address: pinned.address,
     family: pinned.family,
+    viaEnvironmentProxy: pinned.viaEnvironmentProxy,
     dispatcher: pinned.dispatcher,
   });
   if (body.length > MAX_CIMD_BODY_SIZE) {
@@ -260,19 +261,26 @@ function asOptionalStringArray(value: unknown): string[] | undefined {
 /**
  * GET the CIMD document from the address that passed the check: the request
  * names that address, and the document's host goes in the Host header, which
- * undici also uses for TLS (SNI and the certificate's name). Redirects are not
- * followed, and the dispatcher is closed once the body is read so the socket
- * does not outlive the request.
+ * undici also uses for TLS (SNI and the certificate's name). Behind the
+ * environment proxy the request names the host instead: the proxy resolves it
+ * (hosts in NO_PROXY are still dialed at the pinned address). Redirects are
+ * not followed, and the dispatcher is closed once the body is read so the
+ * socket does not outlive the request.
  */
 async function fetchCimdBody(params: {
   url: URL;
   address: string;
   family: number;
-  dispatcher: UndiciAgent;
+  viaEnvironmentProxy: boolean;
+  dispatcher: Dispatcher;
 }): Promise<string> {
   const { url } = params;
   const scheme = url.protocol === "https:" ? "https://" : "http://";
-  const host = params.family === 6 ? `[${params.address}]` : params.address;
+  const host = params.viaEnvironmentProxy
+    ? url.hostname
+    : params.family === 6
+      ? `[${params.address}]`
+      : params.address;
   const port = url.port ? `:${url.port}` : "";
   try {
     const response = await undiciRequest(

@@ -1,5 +1,5 @@
 import { getMediaType } from "@archestra/shared";
-import type { Agent as UndiciAgent } from "undici";
+import type { Dispatcher } from "undici";
 import config from "@/config";
 import {
   createPinnedOutboundDispatcher,
@@ -164,7 +164,7 @@ async function fetchFilePart(params: {
           : "the host resolves to a private or loopback address",
       );
     }
-    const dispatcher: UndiciAgent = pinned.dispatcher;
+    const dispatcher: Dispatcher = pinned.dispatcher;
     try {
       let response: Response;
       try {

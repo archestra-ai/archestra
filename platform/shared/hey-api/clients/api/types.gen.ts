@@ -12,6 +12,10 @@ export type LogContentNotStoredInput = {
         kind: 'personal';
         ownerUserId: string | null;
         ownerName: string | null;
+        viaServiceAccount?: {
+            id: string;
+            name: string | null;
+        };
     } | {
         kind: 'team';
         teamId: string;
@@ -40,6 +44,10 @@ export type LogArchivedInput = {
         kind: 'personal';
         ownerUserId: string | null;
         ownerName: string | null;
+        viaServiceAccount?: {
+            id: string;
+            name: string | null;
+        };
     } | {
         kind: 'team';
         teamId: string;
@@ -4652,7 +4660,7 @@ export type JevDecisionsRequestInput = {
             instructions: string | {
                 [key: string]: unknown;
             } | Array<unknown>;
-            criteria: unknown;
+            criteria?: unknown;
             [key: string]: unknown;
         };
     };
@@ -7873,6 +7881,10 @@ export type LogContentNotStored = {
         kind: 'personal';
         ownerUserId: string | null;
         ownerName: string | null;
+        viaServiceAccount?: {
+            id: string;
+            name: string | null;
+        };
     } | {
         kind: 'team';
         teamId: string;
@@ -7901,6 +7913,10 @@ export type LogArchived = {
         kind: 'personal';
         ownerUserId: string | null;
         ownerName: string | null;
+        viaServiceAccount?: {
+            id: string;
+            name: string | null;
+        };
     } | {
         kind: 'team';
         teamId: string;
@@ -12513,7 +12529,7 @@ export type JevDecisionsRequest = {
             instructions: string | {
                 [key: string]: unknown;
             } | Array<unknown>;
-            criteria: unknown;
+            criteria?: unknown;
             [key: string]: unknown;
         };
     };
@@ -41251,6 +41267,732 @@ export type AzureRealtimeTurnWithAgentResponses = {
 
 export type AzureRealtimeTurnWithAgentResponse = AzureRealtimeTurnWithAgentResponses[keyof AzureRealtimeTurnWithAgentResponses];
 
+export type AzureDecisionsWithDefaultAgentData = {
+    body: JevDecisionsRequestInput;
+    headers?: {
+        /**
+         * Virtual API key for native Azure SDK clients
+         */
+        'api-key'?: string;
+        /**
+         * The user agent of the client
+         */
+        'user-agent'?: string;
+        /**
+         * Bearer token for Azure AI Foundry
+         */
+        authorization?: string;
+    };
+    path?: never;
+    query?: never;
+    url: '/v1/azure/providers/microsoft/v1/systemone';
+};
+
+export type AzureDecisionsWithDefaultAgentErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type AzureDecisionsWithDefaultAgentError = AzureDecisionsWithDefaultAgentErrors[keyof AzureDecisionsWithDefaultAgentErrors];
+
+export type AzureDecisionsWithDefaultAgentResponses = {
+    /**
+     * Default Response
+     */
+    200: JevDecisionsResponse;
+};
+
+export type AzureDecisionsWithDefaultAgentResponse = AzureDecisionsWithDefaultAgentResponses[keyof AzureDecisionsWithDefaultAgentResponses];
+
+export type AzureDecisionsWithAgentData = {
+    body: JevDecisionsRequestInput;
+    headers?: {
+        /**
+         * Virtual API key for native Azure SDK clients
+         */
+        'api-key'?: string;
+        /**
+         * The user agent of the client
+         */
+        'user-agent'?: string;
+        /**
+         * Bearer token for Azure AI Foundry
+         */
+        authorization?: string;
+    };
+    path: {
+        agentId: string;
+    };
+    query?: never;
+    url: '/v1/azure/{agentId}/providers/microsoft/v1/systemone';
+};
+
+export type AzureDecisionsWithAgentErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type AzureDecisionsWithAgentError = AzureDecisionsWithAgentErrors[keyof AzureDecisionsWithAgentErrors];
+
+export type AzureDecisionsWithAgentResponses = {
+    /**
+     * Default Response
+     */
+    200: JevDecisionsResponse;
+};
+
+export type AzureDecisionsWithAgentResponse = AzureDecisionsWithAgentResponses[keyof AzureDecisionsWithAgentResponses];
+
+export type AzureRerankWithDefaultAgentData = {
+    body: {
+        /**
+         * The rerank deployment.
+         */
+        model: string;
+        query: string;
+        /**
+         * The texts to rank against the query.
+         */
+        documents: Array<string>;
+        top_n?: number;
+        max_tokens_per_doc?: number;
+        [key: string]: unknown;
+    };
+    headers?: {
+        /**
+         * Virtual API key for native Azure SDK clients
+         */
+        'api-key'?: string;
+        /**
+         * The user agent of the client
+         */
+        'user-agent'?: string;
+        /**
+         * Bearer token for Azure AI Foundry
+         */
+        authorization?: string;
+    };
+    path?: never;
+    query?: never;
+    url: '/v1/azure/providers/cohere/v2/rerank';
+};
+
+export type AzureRerankWithDefaultAgentErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type AzureRerankWithDefaultAgentError = AzureRerankWithDefaultAgentErrors[keyof AzureRerankWithDefaultAgentErrors];
+
+export type AzureRerankWithDefaultAgentResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        id?: string;
+        results: Array<{
+            index: number;
+            relevance_score: number;
+            [key: string]: unknown;
+        }>;
+        meta?: {
+            billed_units?: {
+                input_tokens?: number;
+                search_units?: number;
+                [key: string]: unknown;
+            };
+            [key: string]: unknown;
+        };
+        [key: string]: unknown;
+    };
+};
+
+export type AzureRerankWithDefaultAgentResponse = AzureRerankWithDefaultAgentResponses[keyof AzureRerankWithDefaultAgentResponses];
+
+export type AzureParseWithDefaultAgentData = {
+    body: {
+        /**
+         * The parse deployment.
+         */
+        model: string;
+        document: {
+            /**
+             * The document kind, e.g. "image_url".
+             */
+            type: string;
+            /**
+             * A data URI or an http(s) URL of the page image.
+             */
+            image_url?: string;
+            [key: string]: unknown;
+        };
+        output_format?: string;
+        [key: string]: unknown;
+    };
+    headers?: {
+        /**
+         * Virtual API key for native Azure SDK clients
+         */
+        'api-key'?: string;
+        /**
+         * The user agent of the client
+         */
+        'user-agent'?: string;
+        /**
+         * Bearer token for Azure AI Foundry
+         */
+        authorization?: string;
+    };
+    path?: never;
+    query?: never;
+    url: '/v1/azure/providers/cohere/v2/parse';
+};
+
+export type AzureParseWithDefaultAgentErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type AzureParseWithDefaultAgentError = AzureParseWithDefaultAgentErrors[keyof AzureParseWithDefaultAgentErrors];
+
+export type AzureParseWithDefaultAgentResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        id?: string;
+        pages: Array<{
+            index?: number;
+            type?: string;
+            markdown?: {
+                content?: string;
+                [key: string]: unknown;
+            };
+            [key: string]: unknown;
+        }>;
+        meta?: {
+            billed_units?: {
+                pages?: number;
+                [key: string]: unknown;
+            };
+            [key: string]: unknown;
+        };
+        [key: string]: unknown;
+    };
+};
+
+export type AzureParseWithDefaultAgentResponse = AzureParseWithDefaultAgentResponses[keyof AzureParseWithDefaultAgentResponses];
+
+export type AzureRerankWithAgentData = {
+    body: {
+        /**
+         * The rerank deployment.
+         */
+        model: string;
+        query: string;
+        /**
+         * The texts to rank against the query.
+         */
+        documents: Array<string>;
+        top_n?: number;
+        max_tokens_per_doc?: number;
+        [key: string]: unknown;
+    };
+    headers?: {
+        /**
+         * Virtual API key for native Azure SDK clients
+         */
+        'api-key'?: string;
+        /**
+         * The user agent of the client
+         */
+        'user-agent'?: string;
+        /**
+         * Bearer token for Azure AI Foundry
+         */
+        authorization?: string;
+    };
+    path: {
+        agentId: string;
+    };
+    query?: never;
+    url: '/v1/azure/{agentId}/providers/cohere/v2/rerank';
+};
+
+export type AzureRerankWithAgentErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type AzureRerankWithAgentError = AzureRerankWithAgentErrors[keyof AzureRerankWithAgentErrors];
+
+export type AzureRerankWithAgentResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        id?: string;
+        results: Array<{
+            index: number;
+            relevance_score: number;
+            [key: string]: unknown;
+        }>;
+        meta?: {
+            billed_units?: {
+                input_tokens?: number;
+                search_units?: number;
+                [key: string]: unknown;
+            };
+            [key: string]: unknown;
+        };
+        [key: string]: unknown;
+    };
+};
+
+export type AzureRerankWithAgentResponse = AzureRerankWithAgentResponses[keyof AzureRerankWithAgentResponses];
+
+export type AzureParseWithAgentData = {
+    body: {
+        /**
+         * The parse deployment.
+         */
+        model: string;
+        document: {
+            /**
+             * The document kind, e.g. "image_url".
+             */
+            type: string;
+            /**
+             * A data URI or an http(s) URL of the page image.
+             */
+            image_url?: string;
+            [key: string]: unknown;
+        };
+        output_format?: string;
+        [key: string]: unknown;
+    };
+    headers?: {
+        /**
+         * Virtual API key for native Azure SDK clients
+         */
+        'api-key'?: string;
+        /**
+         * The user agent of the client
+         */
+        'user-agent'?: string;
+        /**
+         * Bearer token for Azure AI Foundry
+         */
+        authorization?: string;
+    };
+    path: {
+        agentId: string;
+    };
+    query?: never;
+    url: '/v1/azure/{agentId}/providers/cohere/v2/parse';
+};
+
+export type AzureParseWithAgentErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type AzureParseWithAgentError = AzureParseWithAgentErrors[keyof AzureParseWithAgentErrors];
+
+export type AzureParseWithAgentResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        id?: string;
+        pages: Array<{
+            index?: number;
+            type?: string;
+            markdown?: {
+                content?: string;
+                [key: string]: unknown;
+            };
+            [key: string]: unknown;
+        }>;
+        meta?: {
+            billed_units?: {
+                pages?: number;
+                [key: string]: unknown;
+            };
+            [key: string]: unknown;
+        };
+        [key: string]: unknown;
+    };
+};
+
+export type AzureParseWithAgentResponse = AzureParseWithAgentResponses[keyof AzureParseWithAgentResponses];
+
 export type AzureImagesWithDefaultAgentData = {
     body: {
         model: string;
@@ -42677,6 +43419,449 @@ export type BedrockOpenaiListModelsWithAgentResponses = {
 
 export type BedrockOpenaiListModelsWithAgentResponse = BedrockOpenaiListModelsWithAgentResponses[keyof BedrockOpenaiListModelsWithAgentResponses];
 
+export type BedrockEmbeddingsWithDefaultAgentData = {
+    body: {
+        model: string;
+        input: string | Array<string>;
+        dimensions?: number;
+        encoding_format?: 'float' | 'base64';
+    };
+    headers?: {
+        /**
+         * The user agent of the client
+         */
+        'user-agent'?: string;
+        /**
+         * Authorization header with Bearer token
+         */
+        authorization?: string;
+    };
+    path?: never;
+    query?: never;
+    url: '/v1/bedrock/embeddings';
+};
+
+export type BedrockEmbeddingsWithDefaultAgentErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type BedrockEmbeddingsWithDefaultAgentError = BedrockEmbeddingsWithDefaultAgentErrors[keyof BedrockEmbeddingsWithDefaultAgentErrors];
+
+export type BedrockEmbeddingsWithDefaultAgentResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        object: 'list';
+        data: Array<{
+            object: 'embedding';
+            embedding: Array<number> | string;
+            index?: number;
+        }>;
+        model: string;
+        usage: {
+            prompt_tokens: number;
+            total_tokens: number;
+        };
+    };
+};
+
+export type BedrockEmbeddingsWithDefaultAgentResponse = BedrockEmbeddingsWithDefaultAgentResponses[keyof BedrockEmbeddingsWithDefaultAgentResponses];
+
+export type BedrockCountTokensWithDefaultAgentAndModelData = {
+    body: {
+        input: {
+            invokeModel: {
+                body: string;
+            };
+        } | {
+            converse: {
+                messages: Array<unknown>;
+                [key: string]: unknown;
+            };
+        };
+    };
+    headers?: {
+        /**
+         * The user agent of the client
+         */
+        'user-agent'?: string;
+        /**
+         * Authorization header with Bearer token
+         */
+        authorization?: string;
+    };
+    path: {
+        modelId: string;
+    };
+    query?: never;
+    url: '/v1/bedrock/model/{modelId}/count-tokens';
+};
+
+export type BedrockCountTokensWithDefaultAgentAndModelErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type BedrockCountTokensWithDefaultAgentAndModelError = BedrockCountTokensWithDefaultAgentAndModelErrors[keyof BedrockCountTokensWithDefaultAgentAndModelErrors];
+
+export type BedrockCountTokensWithDefaultAgentAndModelResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        inputTokens: number;
+    };
+};
+
+export type BedrockCountTokensWithDefaultAgentAndModelResponse = BedrockCountTokensWithDefaultAgentAndModelResponses[keyof BedrockCountTokensWithDefaultAgentAndModelResponses];
+
+export type BedrockEmbeddingsWithAgentData = {
+    body: {
+        model: string;
+        input: string | Array<string>;
+        dimensions?: number;
+        encoding_format?: 'float' | 'base64';
+    };
+    headers?: {
+        /**
+         * The user agent of the client
+         */
+        'user-agent'?: string;
+        /**
+         * Authorization header with Bearer token
+         */
+        authorization?: string;
+    };
+    path: {
+        agentId: string;
+    };
+    query?: never;
+    url: '/v1/bedrock/{agentId}/embeddings';
+};
+
+export type BedrockEmbeddingsWithAgentErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type BedrockEmbeddingsWithAgentError = BedrockEmbeddingsWithAgentErrors[keyof BedrockEmbeddingsWithAgentErrors];
+
+export type BedrockEmbeddingsWithAgentResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        object: 'list';
+        data: Array<{
+            object: 'embedding';
+            embedding: Array<number> | string;
+            index?: number;
+        }>;
+        model: string;
+        usage: {
+            prompt_tokens: number;
+            total_tokens: number;
+        };
+    };
+};
+
+export type BedrockEmbeddingsWithAgentResponse = BedrockEmbeddingsWithAgentResponses[keyof BedrockEmbeddingsWithAgentResponses];
+
+export type BedrockCountTokensWithAgentAndModelData = {
+    body: {
+        input: {
+            invokeModel: {
+                body: string;
+            };
+        } | {
+            converse: {
+                messages: Array<unknown>;
+                [key: string]: unknown;
+            };
+        };
+    };
+    headers?: {
+        /**
+         * The user agent of the client
+         */
+        'user-agent'?: string;
+        /**
+         * Authorization header with Bearer token
+         */
+        authorization?: string;
+    };
+    path: {
+        agentId: string;
+        modelId: string;
+    };
+    query?: never;
+    url: '/v1/bedrock/{agentId}/model/{modelId}/count-tokens';
+};
+
+export type BedrockCountTokensWithAgentAndModelErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type BedrockCountTokensWithAgentAndModelError = BedrockCountTokensWithAgentAndModelErrors[keyof BedrockCountTokensWithAgentAndModelErrors];
+
+export type BedrockCountTokensWithAgentAndModelResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        inputTokens: number;
+    };
+};
+
+export type BedrockCountTokensWithAgentAndModelResponse = BedrockCountTokensWithAgentAndModelResponses[keyof BedrockCountTokensWithAgentAndModelResponses];
+
 export type BedrockConverseWithDefaultAgentData = {
     body: {
         modelId: string;
@@ -43887,6 +45072,382 @@ export type BedrockConverseStreamWithAgentResponses = {
     200: unknown;
 };
 
+export type BedrockConverseWithDefaultAgentAndModelData = {
+    body: {
+        modelId?: string;
+        messages?: Array<{
+            role: 'user' | 'assistant';
+            content: Array<{
+                text: string;
+            } | {
+                image: {
+                    format: 'png' | 'jpeg' | 'gif' | 'webp';
+                    source: {
+                        bytes: string;
+                    } | {
+                        s3Location: {
+                            uri: string;
+                            bucketOwner?: string;
+                        };
+                    };
+                };
+            } | {
+                document: {
+                    format: 'pdf' | 'csv' | 'doc' | 'docx' | 'xls' | 'xlsx' | 'html' | 'txt' | 'md';
+                    name: string;
+                    source: {
+                        bytes: string;
+                    } | {
+                        s3Location: {
+                            uri: string;
+                            bucketOwner?: string;
+                        };
+                    };
+                };
+            } | {
+                guardContent: {
+                    text: {
+                        text: string;
+                        qualifiers?: Array<'grounding_source' | 'query' | 'guard_content'>;
+                    };
+                };
+            } | {
+                toolUse: {
+                    toolUseId: string;
+                    name: string;
+                    input: {
+                        [key: string]: unknown;
+                    };
+                };
+            } | {
+                toolResult: {
+                    toolUseId: string;
+                    content: Array<{
+                        text: string;
+                    } | {
+                        image: {
+                            format: 'png' | 'jpeg' | 'gif' | 'webp';
+                            source: {
+                                bytes: string;
+                            } | {
+                                s3Location: {
+                                    uri: string;
+                                    bucketOwner?: string;
+                                };
+                            };
+                        };
+                    } | {
+                        json: {
+                            [key: string]: unknown;
+                        };
+                    } | {
+                        document: {
+                            format: 'pdf' | 'csv' | 'doc' | 'docx' | 'xls' | 'xlsx' | 'html' | 'txt' | 'md';
+                            name: string;
+                            source: {
+                                bytes: string;
+                            } | {
+                                s3Location: {
+                                    uri: string;
+                                    bucketOwner?: string;
+                                };
+                            };
+                        };
+                    }>;
+                    status?: 'success' | 'error';
+                };
+            } | {
+                cachePoint: {
+                    type: string;
+                    ttl?: string;
+                };
+            } | {
+                reasoningContent: {
+                    reasoningText: {
+                        text: string;
+                        signature?: string;
+                    };
+                } | {
+                    redactedContent: string;
+                } | {
+                    redactedReasoning: {
+                        data: string;
+                    };
+                };
+            }>;
+        }>;
+        system?: Array<{
+            type: 'text';
+            text: string;
+        } | {
+            text: string;
+        } | {
+            guardContent: {
+                text: {
+                    text: string;
+                    qualifiers?: Array<'grounding_source' | 'query' | 'guard_content'>;
+                };
+            };
+        } | {
+            cachePoint: {
+                type: string;
+                ttl?: string;
+            };
+        } | {
+            [key: string]: unknown;
+        }>;
+        inferenceConfig?: {
+            maxTokens?: number;
+            temperature?: number;
+            topP?: number;
+            stopSequences?: Array<string>;
+        };
+        toolConfig?: {
+            tools: Array<{
+                toolSpec: {
+                    name: string;
+                    description?: string;
+                    inputSchema: {
+                        json: {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+                cachePoint?: unknown;
+            } | {
+                cachePoint: {
+                    type: 'default';
+                    ttl?: string;
+                };
+                toolSpec?: unknown;
+            }>;
+            toolChoice?: {
+                tool: {
+                    name: string;
+                };
+                [key: string]: unknown;
+            } | {
+                any: {
+                    [key: string]: unknown;
+                };
+                [key: string]: unknown;
+            } | {
+                auto: {
+                    [key: string]: unknown;
+                };
+                [key: string]: unknown;
+            };
+        };
+        guardrailConfig?: {
+            guardrailIdentifier: string;
+            guardrailVersion: string;
+            trace?: 'enabled' | 'disabled';
+        };
+        additionalModelRequestFields?: {
+            [key: string]: unknown;
+        };
+        additionalModelResponseFieldPaths?: Array<string>;
+        outputConfig?: {
+            textFormat?: {
+                type: string;
+                structure: {
+                    jsonSchema: {
+                        schema: string;
+                        name?: string;
+                        description?: string;
+                    };
+                };
+            };
+        };
+        promptVariables?: {
+            [key: string]: {
+                text: string;
+            } | {
+                json: {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        performanceConfig?: {
+            latency?: 'optimized';
+        };
+        serviceTier?: {
+            type?: 'default' | 'throughput';
+        };
+        requestMetadata?: {
+            [key: string]: string;
+        };
+        _isStreaming?: boolean;
+    };
+    headers?: {
+        /**
+         * The user agent of the client
+         */
+        'user-agent'?: string;
+        /**
+         * Authorization header with Bearer token
+         */
+        authorization?: string;
+    };
+    path: {
+        modelId: string;
+    };
+    query?: never;
+    url: '/v1/bedrock/model/{modelId}/converse';
+};
+
+export type BedrockConverseWithDefaultAgentAndModelErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type BedrockConverseWithDefaultAgentAndModelError = BedrockConverseWithDefaultAgentAndModelErrors[keyof BedrockConverseWithDefaultAgentAndModelErrors];
+
+export type BedrockConverseWithDefaultAgentAndModelResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        $metadata?: {
+            httpStatusCode?: number;
+            requestId?: string;
+            attempts?: number;
+            totalRetryDelay?: number;
+        };
+        output: {
+            message?: {
+                role: 'assistant';
+                content: Array<{
+                    text: string;
+                } | {
+                    toolUse: {
+                        toolUseId: string;
+                        name: string;
+                        input: {
+                            [key: string]: unknown;
+                        };
+                    };
+                } | {
+                    reasoningContent: {
+                        reasoningText: {
+                            text: string;
+                            signature?: string;
+                        };
+                    } | {
+                        redactedContent: string;
+                    } | {
+                        redactedReasoning: {
+                            data: string;
+                        };
+                    };
+                }>;
+            };
+        };
+        stopReason: 'end_turn' | 'tool_use' | 'max_tokens' | 'stop_sequence' | 'guardrail_intervened' | 'content_filtered' | 'malformed_model_output' | 'malformed_tool_use' | 'model_context_window_exceeded' | string;
+        usage: {
+            inputTokens: number;
+            outputTokens: number;
+            totalTokens?: number;
+            cacheReadInputTokens?: number;
+            cacheWriteInputTokens?: number;
+            cacheDetails?: Array<{
+                ttl?: string;
+                inputTokens?: number;
+            }>;
+        };
+        metrics?: {
+            latencyMs?: number;
+        };
+        additionalModelResponseFields?: {
+            [key: string]: unknown;
+        };
+        trace?: {
+            guardrail?: {
+                inputAssessment?: {
+                    [key: string]: unknown;
+                };
+                outputAssessments?: {
+                    [key: string]: unknown;
+                };
+                modelOutput?: Array<string>;
+                actionReason?: string;
+            };
+            promptRouter?: {
+                invokedModelId?: string;
+            };
+        };
+        performanceConfig?: {
+            latency?: 'optimized';
+        };
+        serviceTier?: {
+            type?: 'default' | 'throughput';
+        };
+    };
+};
+
+export type BedrockConverseWithDefaultAgentAndModelResponse = BedrockConverseWithDefaultAgentAndModelResponses[keyof BedrockConverseWithDefaultAgentAndModelResponses];
+
 export type BedrockConverseWithAgentAndModelData = {
     body: {
         modelId?: string;
@@ -44263,6 +45824,237 @@ export type BedrockConverseWithAgentAndModelResponses = {
 };
 
 export type BedrockConverseWithAgentAndModelResponse = BedrockConverseWithAgentAndModelResponses[keyof BedrockConverseWithAgentAndModelResponses];
+
+export type BedrockConverseStreamWithDefaultAgentAndModelData = {
+    body: {
+        modelId?: string;
+        messages?: Array<{
+            role: 'user' | 'assistant';
+            content: Array<{
+                text: string;
+            } | {
+                image: {
+                    format: 'png' | 'jpeg' | 'gif' | 'webp';
+                    source: {
+                        bytes: string;
+                    } | {
+                        s3Location: {
+                            uri: string;
+                            bucketOwner?: string;
+                        };
+                    };
+                };
+            } | {
+                document: {
+                    format: 'pdf' | 'csv' | 'doc' | 'docx' | 'xls' | 'xlsx' | 'html' | 'txt' | 'md';
+                    name: string;
+                    source: {
+                        bytes: string;
+                    } | {
+                        s3Location: {
+                            uri: string;
+                            bucketOwner?: string;
+                        };
+                    };
+                };
+            } | {
+                guardContent: {
+                    text: {
+                        text: string;
+                        qualifiers?: Array<'grounding_source' | 'query' | 'guard_content'>;
+                    };
+                };
+            } | {
+                toolUse: {
+                    toolUseId: string;
+                    name: string;
+                    input: {
+                        [key: string]: unknown;
+                    };
+                };
+            } | {
+                toolResult: {
+                    toolUseId: string;
+                    content: Array<{
+                        text: string;
+                    } | {
+                        image: {
+                            format: 'png' | 'jpeg' | 'gif' | 'webp';
+                            source: {
+                                bytes: string;
+                            } | {
+                                s3Location: {
+                                    uri: string;
+                                    bucketOwner?: string;
+                                };
+                            };
+                        };
+                    } | {
+                        json: {
+                            [key: string]: unknown;
+                        };
+                    } | {
+                        document: {
+                            format: 'pdf' | 'csv' | 'doc' | 'docx' | 'xls' | 'xlsx' | 'html' | 'txt' | 'md';
+                            name: string;
+                            source: {
+                                bytes: string;
+                            } | {
+                                s3Location: {
+                                    uri: string;
+                                    bucketOwner?: string;
+                                };
+                            };
+                        };
+                    }>;
+                    status?: 'success' | 'error';
+                };
+            } | {
+                cachePoint: {
+                    type: string;
+                    ttl?: string;
+                };
+            } | {
+                reasoningContent: {
+                    reasoningText: {
+                        text: string;
+                        signature?: string;
+                    };
+                } | {
+                    redactedContent: string;
+                } | {
+                    redactedReasoning: {
+                        data: string;
+                    };
+                };
+            }>;
+        }>;
+        system?: Array<{
+            type: 'text';
+            text: string;
+        } | {
+            text: string;
+        } | {
+            guardContent: {
+                text: {
+                    text: string;
+                    qualifiers?: Array<'grounding_source' | 'query' | 'guard_content'>;
+                };
+            };
+        } | {
+            cachePoint: {
+                type: string;
+                ttl?: string;
+            };
+        } | {
+            [key: string]: unknown;
+        }>;
+        inferenceConfig?: {
+            maxTokens?: number;
+            temperature?: number;
+            topP?: number;
+            stopSequences?: Array<string>;
+        };
+        toolConfig?: {
+            tools: Array<{
+                toolSpec: {
+                    name: string;
+                    description?: string;
+                    inputSchema: {
+                        json: {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+                cachePoint?: unknown;
+            } | {
+                cachePoint: {
+                    type: 'default';
+                    ttl?: string;
+                };
+                toolSpec?: unknown;
+            }>;
+            toolChoice?: {
+                tool: {
+                    name: string;
+                };
+                [key: string]: unknown;
+            } | {
+                any: {
+                    [key: string]: unknown;
+                };
+                [key: string]: unknown;
+            } | {
+                auto: {
+                    [key: string]: unknown;
+                };
+                [key: string]: unknown;
+            };
+        };
+        guardrailConfig?: {
+            guardrailIdentifier: string;
+            guardrailVersion: string;
+            trace?: 'enabled' | 'disabled';
+        };
+        additionalModelRequestFields?: {
+            [key: string]: unknown;
+        };
+        additionalModelResponseFieldPaths?: Array<string>;
+        outputConfig?: {
+            textFormat?: {
+                type: string;
+                structure: {
+                    jsonSchema: {
+                        schema: string;
+                        name?: string;
+                        description?: string;
+                    };
+                };
+            };
+        };
+        promptVariables?: {
+            [key: string]: {
+                text: string;
+            } | {
+                json: {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        performanceConfig?: {
+            latency?: 'optimized';
+        };
+        serviceTier?: {
+            type?: 'default' | 'throughput';
+        };
+        requestMetadata?: {
+            [key: string]: string;
+        };
+        _isStreaming?: boolean;
+    };
+    headers?: {
+        /**
+         * The user agent of the client
+         */
+        'user-agent'?: string;
+        /**
+         * Authorization header with Bearer token
+         */
+        authorization?: string;
+    };
+    path: {
+        modelId: string;
+    };
+    query?: never;
+    url: '/v1/bedrock/model/{modelId}/converse-stream';
+};
+
+export type BedrockConverseStreamWithDefaultAgentAndModelResponses = {
+    /**
+     * Default Response
+     */
+    200: unknown;
+};
 
 export type BedrockConverseStreamWithAgentAndModelData = {
     body: {
@@ -82709,7 +84501,346 @@ export type GetLlmProxyLogsResponses = {
                 reason: string;
                 blockedToolCallCount: number;
             } | null;
-            type: 'jev:decisions';
+            type: 'jev:decisions' | 'azure:decisions';
+            model: string | null;
+            baselineModel: string | null;
+            durationMs: number | null;
+            /**
+             * Input tokens recorded for this request. Null means unavailable; zero is a recorded zero. The count can be partial if a stream ends early.
+             */
+            inputTokens: number | null;
+            /**
+             * True when the input token count was estimated locally rather than reported by the provider.
+             */
+            inputTokensEstimated: boolean;
+            /**
+             * Output tokens recorded for this request. Null means unavailable; zero is a recorded zero. The count can be partial if a stream ends early.
+             */
+            outputTokens: number | null;
+            /**
+             * Tokens read from provider cache. Null means unavailable or not applicable; zero is a recorded zero.
+             */
+            cacheReadTokens: number | null;
+            /**
+             * Tokens written to provider cache. Null means unavailable or not applicable; zero is a recorded zero.
+             */
+            cacheWriteTokens: number | null;
+            /**
+             * Tokens written to a one-hour provider cache. Null means unavailable or not applicable; zero is a recorded zero.
+             */
+            cacheWrite1hTokens: number | null;
+            baselineCost: string | null;
+            cost: string | null;
+            cacheCost: string | null;
+            cacheSavings: string | null;
+            createdAt: string;
+            chatErrors?: Array<{
+                id: string;
+                conversationId: string;
+                error: {
+                    code: 'rate_limit' | 'usage_limit_exceeded' | 'authentication' | 'permission_denied' | 'invalid_request' | 'provider_insufficient_balance' | 'not_found' | 'context_too_long' | 'request_too_large' | 'request_exceeds_rate_limit' | 'content_filtered' | 'server_error' | 'network_error' | 'empty_response' | 'incomplete_tool_call' | 'tool_call_output_truncated' | 'upstream_stalled' | 'incomplete_response' | 'provider_auth_required' | 'tools_unsupported' | 'aborted' | 'unknown';
+                    message: string;
+                    isRetryable: boolean;
+                    sessionId?: string;
+                    traceId?: string;
+                    spanId?: string;
+                    usageLimitExceeded?: boolean;
+                    usageLimitEntityType?: string;
+                    authAction?: {
+                        provider: 'openai' | 'gemini' | 'anthropic' | 'bedrock' | 'cohere' | 'cerebras' | 'mistral' | 'perplexity' | 'groq' | 'xai' | 'openrouter' | 'vllm' | 'ollama' | 'ollama-native' | 'zhipuai' | 'deepseek' | 'minimax' | 'kimi' | 'kimi-code' | 'azure' | 'github-copilot' | 'microsoft-365-copilot' | 'archestra' | 'voyage' | 'jev';
+                        providerLabel: string;
+                    };
+                    subagent?: {
+                        name: string;
+                        model?: string;
+                    };
+                    originalError?: {
+                        provider?: 'openai' | 'gemini' | 'anthropic' | 'bedrock' | 'cohere' | 'cerebras' | 'mistral' | 'perplexity' | 'groq' | 'xai' | 'openrouter' | 'vllm' | 'ollama' | 'ollama-native' | 'zhipuai' | 'deepseek' | 'minimax' | 'kimi' | 'kimi-code' | 'azure' | 'github-copilot' | 'microsoft-365-copilot' | 'archestra' | 'voyage' | 'jev';
+                        status?: number;
+                        message?: string;
+                        type?: string;
+                        raw?: unknown;
+                    };
+                };
+                createdAt: string;
+            }>;
+            connectorName?: string | null;
+            copilotCredentialSource?: {
+                kind: 'organization';
+                organization: string | null;
+                organizationName?: string | null;
+            } | {
+                kind: 'personal';
+            } | null;
+            virtualKey?: InteractionVirtualKey | null;
+            passthroughVirtualKey?: InteractionVirtualKey | null;
+            externalAgentIdLabel?: string | null;
+        } | {
+            id: string;
+            profileId: string | null;
+            externalAgentId: string | null;
+            runId: string | null;
+            userId: string | null;
+            serviceAccountId: string | null;
+            virtualKeyId: string | null;
+            passthroughVirtualKeyId: string | null;
+            environmentId: string | null;
+            connectorId: string | null;
+            appId: string | null;
+            providerApiKeyId: string | null;
+            modelPoolId: string | null;
+            attempt: number | null;
+            attemptOutcome: string | null;
+            failureReason: string | null;
+            failed: boolean | null;
+            sessionId: string | null;
+            sessionSource: string | null;
+            source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation' | 'dreamer:miner' | 'dreamer:run' | 'dreamer:embed';
+            reasoningEffort: string | null;
+            authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
+            billingMode: 'metered' | 'subscription';
+            authenticatedAppId: string | null;
+            authenticatedAppName: string | null;
+            billingTeamId: string | null;
+            attributionLabels: {
+                [key: string]: string;
+            } | null;
+            request: {
+                /**
+                 * The rerank deployment.
+                 */
+                model: string;
+                query: string;
+                /**
+                 * The texts to rank against the query.
+                 */
+                documents: Array<string>;
+                top_n?: number;
+                max_tokens_per_doc?: number;
+                [key: string]: unknown;
+            } | {
+                [key: string]: unknown;
+            };
+            processedRequest?: {
+                /**
+                 * The rerank deployment.
+                 */
+                model: string;
+                query: string;
+                /**
+                 * The texts to rank against the query.
+                 */
+                documents: Array<string>;
+                top_n?: number;
+                max_tokens_per_doc?: number;
+                [key: string]: unknown;
+            } | {
+                [key: string]: unknown;
+            } | null;
+            response: {
+                id?: string;
+                results: Array<{
+                    index: number;
+                    relevance_score: number;
+                    [key: string]: unknown;
+                }>;
+                meta?: {
+                    billed_units?: {
+                        input_tokens?: number;
+                        search_units?: number;
+                        [key: string]: unknown;
+                    };
+                    [key: string]: unknown;
+                };
+                [key: string]: unknown;
+            } | {
+                error: string;
+            } | LogArchived | LogContentNotStored | {
+                __encryptedChatSealed: string;
+            } | {
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
+            };
+            toolCallBlock?: {
+                reason: string;
+                blockedToolCallCount: number;
+            } | null;
+            type: 'azure:rerank';
+            model: string | null;
+            baselineModel: string | null;
+            durationMs: number | null;
+            /**
+             * Input tokens recorded for this request. Null means unavailable; zero is a recorded zero. The count can be partial if a stream ends early.
+             */
+            inputTokens: number | null;
+            /**
+             * True when the input token count was estimated locally rather than reported by the provider.
+             */
+            inputTokensEstimated: boolean;
+            /**
+             * Output tokens recorded for this request. Null means unavailable; zero is a recorded zero. The count can be partial if a stream ends early.
+             */
+            outputTokens: number | null;
+            /**
+             * Tokens read from provider cache. Null means unavailable or not applicable; zero is a recorded zero.
+             */
+            cacheReadTokens: number | null;
+            /**
+             * Tokens written to provider cache. Null means unavailable or not applicable; zero is a recorded zero.
+             */
+            cacheWriteTokens: number | null;
+            /**
+             * Tokens written to a one-hour provider cache. Null means unavailable or not applicable; zero is a recorded zero.
+             */
+            cacheWrite1hTokens: number | null;
+            baselineCost: string | null;
+            cost: string | null;
+            cacheCost: string | null;
+            cacheSavings: string | null;
+            createdAt: string;
+            chatErrors?: Array<{
+                id: string;
+                conversationId: string;
+                error: {
+                    code: 'rate_limit' | 'usage_limit_exceeded' | 'authentication' | 'permission_denied' | 'invalid_request' | 'provider_insufficient_balance' | 'not_found' | 'context_too_long' | 'request_too_large' | 'request_exceeds_rate_limit' | 'content_filtered' | 'server_error' | 'network_error' | 'empty_response' | 'incomplete_tool_call' | 'tool_call_output_truncated' | 'upstream_stalled' | 'incomplete_response' | 'provider_auth_required' | 'tools_unsupported' | 'aborted' | 'unknown';
+                    message: string;
+                    isRetryable: boolean;
+                    sessionId?: string;
+                    traceId?: string;
+                    spanId?: string;
+                    usageLimitExceeded?: boolean;
+                    usageLimitEntityType?: string;
+                    authAction?: {
+                        provider: 'openai' | 'gemini' | 'anthropic' | 'bedrock' | 'cohere' | 'cerebras' | 'mistral' | 'perplexity' | 'groq' | 'xai' | 'openrouter' | 'vllm' | 'ollama' | 'ollama-native' | 'zhipuai' | 'deepseek' | 'minimax' | 'kimi' | 'kimi-code' | 'azure' | 'github-copilot' | 'microsoft-365-copilot' | 'archestra' | 'voyage' | 'jev';
+                        providerLabel: string;
+                    };
+                    subagent?: {
+                        name: string;
+                        model?: string;
+                    };
+                    originalError?: {
+                        provider?: 'openai' | 'gemini' | 'anthropic' | 'bedrock' | 'cohere' | 'cerebras' | 'mistral' | 'perplexity' | 'groq' | 'xai' | 'openrouter' | 'vllm' | 'ollama' | 'ollama-native' | 'zhipuai' | 'deepseek' | 'minimax' | 'kimi' | 'kimi-code' | 'azure' | 'github-copilot' | 'microsoft-365-copilot' | 'archestra' | 'voyage' | 'jev';
+                        status?: number;
+                        message?: string;
+                        type?: string;
+                        raw?: unknown;
+                    };
+                };
+                createdAt: string;
+            }>;
+            connectorName?: string | null;
+            copilotCredentialSource?: {
+                kind: 'organization';
+                organization: string | null;
+                organizationName?: string | null;
+            } | {
+                kind: 'personal';
+            } | null;
+            virtualKey?: InteractionVirtualKey | null;
+            passthroughVirtualKey?: InteractionVirtualKey | null;
+            externalAgentIdLabel?: string | null;
+        } | {
+            id: string;
+            profileId: string | null;
+            externalAgentId: string | null;
+            runId: string | null;
+            userId: string | null;
+            serviceAccountId: string | null;
+            virtualKeyId: string | null;
+            passthroughVirtualKeyId: string | null;
+            environmentId: string | null;
+            connectorId: string | null;
+            appId: string | null;
+            providerApiKeyId: string | null;
+            modelPoolId: string | null;
+            attempt: number | null;
+            attemptOutcome: string | null;
+            failureReason: string | null;
+            failed: boolean | null;
+            sessionId: string | null;
+            sessionSource: string | null;
+            source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation' | 'dreamer:miner' | 'dreamer:run' | 'dreamer:embed';
+            reasoningEffort: string | null;
+            authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
+            billingMode: 'metered' | 'subscription';
+            authenticatedAppId: string | null;
+            authenticatedAppName: string | null;
+            billingTeamId: string | null;
+            attributionLabels: {
+                [key: string]: string;
+            } | null;
+            request: {
+                /**
+                 * The parse deployment.
+                 */
+                model: string;
+                document: {
+                    /**
+                     * The document kind, e.g. "image_url".
+                     */
+                    type: string;
+                    /**
+                     * A data URI or an http(s) URL of the page image.
+                     */
+                    image_url?: string;
+                    [key: string]: unknown;
+                };
+                output_format?: string;
+                [key: string]: unknown;
+            } | {
+                [key: string]: unknown;
+            };
+            processedRequest?: {
+                /**
+                 * The parse deployment.
+                 */
+                model: string;
+                document: {
+                    /**
+                     * The document kind, e.g. "image_url".
+                     */
+                    type: string;
+                    /**
+                     * A data URI or an http(s) URL of the page image.
+                     */
+                    image_url?: string;
+                    [key: string]: unknown;
+                };
+                output_format?: string;
+                [key: string]: unknown;
+            } | {
+                [key: string]: unknown;
+            } | null;
+            response: {
+                id?: string;
+                pages: Array<{
+                    index?: number;
+                    type?: string;
+                    markdown?: {
+                        content?: string;
+                        [key: string]: unknown;
+                    };
+                    [key: string]: unknown;
+                }>;
+                meta?: {
+                    billed_units?: {
+                        pages?: number;
+                        [key: string]: unknown;
+                    };
+                    [key: string]: unknown;
+                };
+                [key: string]: unknown;
+            } | {
+                error: string;
+            } | LogArchived | LogContentNotStored | {
+                __encryptedChatSealed: string;
+            } | {
+                __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
+            };
+            toolCallBlock?: {
+                reason: string;
+                blockedToolCallCount: number;
+            } | null;
+            type: 'azure:parse';
             model: string | null;
             baselineModel: string | null;
             durationMs: number | null;
@@ -83007,7 +85138,7 @@ export type GetLlmProxyLogsResponses = {
                 reason: string;
                 blockedToolCallCount: number;
             } | null;
-            type: 'openai:passthrough' | 'anthropic:passthrough';
+            type: 'openai:passthrough' | 'anthropic:passthrough' | 'gemini:passthrough';
             model: string | null;
             baselineModel: string | null;
             durationMs: number | null;
@@ -83235,7 +85366,7 @@ export type GetLlmProxyLogSummariesResponses = {
                 [key: string]: string;
             } | null;
             failed: boolean;
-            type: 'openai:chatCompletions' | 'openai:responses' | 'openai:embeddings' | 'gemini:generateContent' | 'gemini:embeddings' | 'anthropic:messages' | 'bedrock:converse' | 'bedrock:invoke' | 'bedrock:embeddings' | 'cohere:chat' | 'cohere:embeddings' | 'cerebras:chatCompletions' | 'mistral:chatCompletions' | 'perplexity:chatCompletions' | 'perplexity:responses' | 'groq:chatCompletions' | 'xai:chatCompletions' | 'xai:responses' | 'openrouter:chatCompletions' | 'vllm:chatCompletions' | 'ollama:chatCompletions' | 'ollama-native:chat' | 'zhipuai:chatCompletions' | 'deepseek:chatCompletions' | 'minimax:chatCompletions' | 'kimi:chatCompletions' | 'kimi-code:chatCompletions' | 'azure:chatCompletions' | 'azure:responses' | 'azure:images' | 'azure:audio' | 'openai:audio' | 'openai:images' | 'openai:passthrough' | 'anthropic:passthrough' | 'openai:realtime' | 'azure:realtime' | 'github-copilot:chatCompletions' | 'github-copilot:responses' | 'github-copilot:messages' | 'microsoft-365-copilot:chatCompletions' | 'archestra:chatCompletions' | 'voyage:embeddings' | 'jev:decisions';
+            type: 'openai:chatCompletions' | 'openai:responses' | 'openai:embeddings' | 'gemini:generateContent' | 'gemini:embeddings' | 'anthropic:messages' | 'bedrock:converse' | 'bedrock:invoke' | 'bedrock:embeddings' | 'cohere:chat' | 'cohere:embeddings' | 'cerebras:chatCompletions' | 'mistral:chatCompletions' | 'perplexity:chatCompletions' | 'perplexity:responses' | 'groq:chatCompletions' | 'xai:chatCompletions' | 'xai:responses' | 'openrouter:chatCompletions' | 'vllm:chatCompletions' | 'ollama:chatCompletions' | 'ollama-native:chat' | 'zhipuai:chatCompletions' | 'deepseek:chatCompletions' | 'minimax:chatCompletions' | 'kimi:chatCompletions' | 'kimi-code:chatCompletions' | 'azure:chatCompletions' | 'azure:responses' | 'azure:images' | 'azure:decisions' | 'azure:rerank' | 'azure:parse' | 'azure:audio' | 'openai:audio' | 'openai:images' | 'openai:passthrough' | 'anthropic:passthrough' | 'gemini:passthrough' | 'openai:realtime' | 'azure:realtime' | 'github-copilot:chatCompletions' | 'github-copilot:responses' | 'github-copilot:messages' | 'microsoft-365-copilot:chatCompletions' | 'archestra:chatCompletions' | 'voyage:embeddings' | 'jev:decisions';
             externalAgentIdLabel: string | null;
             requestType: 'main' | 'subagent';
             source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation' | 'dreamer:miner' | 'dreamer:run' | 'dreamer:embed';
@@ -95323,7 +97454,346 @@ export type GetLlmProxyLogResponses = {
             reason: string;
             blockedToolCallCount: number;
         } | null;
-        type: 'jev:decisions';
+        type: 'jev:decisions' | 'azure:decisions';
+        model: string | null;
+        baselineModel: string | null;
+        durationMs: number | null;
+        /**
+         * Input tokens recorded for this request. Null means unavailable; zero is a recorded zero. The count can be partial if a stream ends early.
+         */
+        inputTokens: number | null;
+        /**
+         * True when the input token count was estimated locally rather than reported by the provider.
+         */
+        inputTokensEstimated: boolean;
+        /**
+         * Output tokens recorded for this request. Null means unavailable; zero is a recorded zero. The count can be partial if a stream ends early.
+         */
+        outputTokens: number | null;
+        /**
+         * Tokens read from provider cache. Null means unavailable or not applicable; zero is a recorded zero.
+         */
+        cacheReadTokens: number | null;
+        /**
+         * Tokens written to provider cache. Null means unavailable or not applicable; zero is a recorded zero.
+         */
+        cacheWriteTokens: number | null;
+        /**
+         * Tokens written to a one-hour provider cache. Null means unavailable or not applicable; zero is a recorded zero.
+         */
+        cacheWrite1hTokens: number | null;
+        baselineCost: string | null;
+        cost: string | null;
+        cacheCost: string | null;
+        cacheSavings: string | null;
+        createdAt: string;
+        chatErrors?: Array<{
+            id: string;
+            conversationId: string;
+            error: {
+                code: 'rate_limit' | 'usage_limit_exceeded' | 'authentication' | 'permission_denied' | 'invalid_request' | 'provider_insufficient_balance' | 'not_found' | 'context_too_long' | 'request_too_large' | 'request_exceeds_rate_limit' | 'content_filtered' | 'server_error' | 'network_error' | 'empty_response' | 'incomplete_tool_call' | 'tool_call_output_truncated' | 'upstream_stalled' | 'incomplete_response' | 'provider_auth_required' | 'tools_unsupported' | 'aborted' | 'unknown';
+                message: string;
+                isRetryable: boolean;
+                sessionId?: string;
+                traceId?: string;
+                spanId?: string;
+                usageLimitExceeded?: boolean;
+                usageLimitEntityType?: string;
+                authAction?: {
+                    provider: 'openai' | 'gemini' | 'anthropic' | 'bedrock' | 'cohere' | 'cerebras' | 'mistral' | 'perplexity' | 'groq' | 'xai' | 'openrouter' | 'vllm' | 'ollama' | 'ollama-native' | 'zhipuai' | 'deepseek' | 'minimax' | 'kimi' | 'kimi-code' | 'azure' | 'github-copilot' | 'microsoft-365-copilot' | 'archestra' | 'voyage' | 'jev';
+                    providerLabel: string;
+                };
+                subagent?: {
+                    name: string;
+                    model?: string;
+                };
+                originalError?: {
+                    provider?: 'openai' | 'gemini' | 'anthropic' | 'bedrock' | 'cohere' | 'cerebras' | 'mistral' | 'perplexity' | 'groq' | 'xai' | 'openrouter' | 'vllm' | 'ollama' | 'ollama-native' | 'zhipuai' | 'deepseek' | 'minimax' | 'kimi' | 'kimi-code' | 'azure' | 'github-copilot' | 'microsoft-365-copilot' | 'archestra' | 'voyage' | 'jev';
+                    status?: number;
+                    message?: string;
+                    type?: string;
+                    raw?: unknown;
+                };
+            };
+            createdAt: string;
+        }>;
+        connectorName?: string | null;
+        copilotCredentialSource?: {
+            kind: 'organization';
+            organization: string | null;
+            organizationName?: string | null;
+        } | {
+            kind: 'personal';
+        } | null;
+        virtualKey?: InteractionVirtualKey | null;
+        passthroughVirtualKey?: InteractionVirtualKey | null;
+        externalAgentIdLabel?: string | null;
+    } | {
+        id: string;
+        profileId: string | null;
+        externalAgentId: string | null;
+        runId: string | null;
+        userId: string | null;
+        serviceAccountId: string | null;
+        virtualKeyId: string | null;
+        passthroughVirtualKeyId: string | null;
+        environmentId: string | null;
+        connectorId: string | null;
+        appId: string | null;
+        providerApiKeyId: string | null;
+        modelPoolId: string | null;
+        attempt: number | null;
+        attemptOutcome: string | null;
+        failureReason: string | null;
+        failed: boolean | null;
+        sessionId: string | null;
+        sessionSource: string | null;
+        source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation' | 'dreamer:miner' | 'dreamer:run' | 'dreamer:embed';
+        reasoningEffort: string | null;
+        authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
+        billingMode: 'metered' | 'subscription';
+        authenticatedAppId: string | null;
+        authenticatedAppName: string | null;
+        billingTeamId: string | null;
+        attributionLabels: {
+            [key: string]: string;
+        } | null;
+        request: {
+            /**
+             * The rerank deployment.
+             */
+            model: string;
+            query: string;
+            /**
+             * The texts to rank against the query.
+             */
+            documents: Array<string>;
+            top_n?: number;
+            max_tokens_per_doc?: number;
+            [key: string]: unknown;
+        } | {
+            [key: string]: unknown;
+        };
+        processedRequest?: {
+            /**
+             * The rerank deployment.
+             */
+            model: string;
+            query: string;
+            /**
+             * The texts to rank against the query.
+             */
+            documents: Array<string>;
+            top_n?: number;
+            max_tokens_per_doc?: number;
+            [key: string]: unknown;
+        } | {
+            [key: string]: unknown;
+        } | null;
+        response: {
+            id?: string;
+            results: Array<{
+                index: number;
+                relevance_score: number;
+                [key: string]: unknown;
+            }>;
+            meta?: {
+                billed_units?: {
+                    input_tokens?: number;
+                    search_units?: number;
+                    [key: string]: unknown;
+                };
+                [key: string]: unknown;
+            };
+            [key: string]: unknown;
+        } | {
+            error: string;
+        } | LogArchived | LogContentNotStored | {
+            __encryptedChatSealed: string;
+        } | {
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
+        };
+        toolCallBlock?: {
+            reason: string;
+            blockedToolCallCount: number;
+        } | null;
+        type: 'azure:rerank';
+        model: string | null;
+        baselineModel: string | null;
+        durationMs: number | null;
+        /**
+         * Input tokens recorded for this request. Null means unavailable; zero is a recorded zero. The count can be partial if a stream ends early.
+         */
+        inputTokens: number | null;
+        /**
+         * True when the input token count was estimated locally rather than reported by the provider.
+         */
+        inputTokensEstimated: boolean;
+        /**
+         * Output tokens recorded for this request. Null means unavailable; zero is a recorded zero. The count can be partial if a stream ends early.
+         */
+        outputTokens: number | null;
+        /**
+         * Tokens read from provider cache. Null means unavailable or not applicable; zero is a recorded zero.
+         */
+        cacheReadTokens: number | null;
+        /**
+         * Tokens written to provider cache. Null means unavailable or not applicable; zero is a recorded zero.
+         */
+        cacheWriteTokens: number | null;
+        /**
+         * Tokens written to a one-hour provider cache. Null means unavailable or not applicable; zero is a recorded zero.
+         */
+        cacheWrite1hTokens: number | null;
+        baselineCost: string | null;
+        cost: string | null;
+        cacheCost: string | null;
+        cacheSavings: string | null;
+        createdAt: string;
+        chatErrors?: Array<{
+            id: string;
+            conversationId: string;
+            error: {
+                code: 'rate_limit' | 'usage_limit_exceeded' | 'authentication' | 'permission_denied' | 'invalid_request' | 'provider_insufficient_balance' | 'not_found' | 'context_too_long' | 'request_too_large' | 'request_exceeds_rate_limit' | 'content_filtered' | 'server_error' | 'network_error' | 'empty_response' | 'incomplete_tool_call' | 'tool_call_output_truncated' | 'upstream_stalled' | 'incomplete_response' | 'provider_auth_required' | 'tools_unsupported' | 'aborted' | 'unknown';
+                message: string;
+                isRetryable: boolean;
+                sessionId?: string;
+                traceId?: string;
+                spanId?: string;
+                usageLimitExceeded?: boolean;
+                usageLimitEntityType?: string;
+                authAction?: {
+                    provider: 'openai' | 'gemini' | 'anthropic' | 'bedrock' | 'cohere' | 'cerebras' | 'mistral' | 'perplexity' | 'groq' | 'xai' | 'openrouter' | 'vllm' | 'ollama' | 'ollama-native' | 'zhipuai' | 'deepseek' | 'minimax' | 'kimi' | 'kimi-code' | 'azure' | 'github-copilot' | 'microsoft-365-copilot' | 'archestra' | 'voyage' | 'jev';
+                    providerLabel: string;
+                };
+                subagent?: {
+                    name: string;
+                    model?: string;
+                };
+                originalError?: {
+                    provider?: 'openai' | 'gemini' | 'anthropic' | 'bedrock' | 'cohere' | 'cerebras' | 'mistral' | 'perplexity' | 'groq' | 'xai' | 'openrouter' | 'vllm' | 'ollama' | 'ollama-native' | 'zhipuai' | 'deepseek' | 'minimax' | 'kimi' | 'kimi-code' | 'azure' | 'github-copilot' | 'microsoft-365-copilot' | 'archestra' | 'voyage' | 'jev';
+                    status?: number;
+                    message?: string;
+                    type?: string;
+                    raw?: unknown;
+                };
+            };
+            createdAt: string;
+        }>;
+        connectorName?: string | null;
+        copilotCredentialSource?: {
+            kind: 'organization';
+            organization: string | null;
+            organizationName?: string | null;
+        } | {
+            kind: 'personal';
+        } | null;
+        virtualKey?: InteractionVirtualKey | null;
+        passthroughVirtualKey?: InteractionVirtualKey | null;
+        externalAgentIdLabel?: string | null;
+    } | {
+        id: string;
+        profileId: string | null;
+        externalAgentId: string | null;
+        runId: string | null;
+        userId: string | null;
+        serviceAccountId: string | null;
+        virtualKeyId: string | null;
+        passthroughVirtualKeyId: string | null;
+        environmentId: string | null;
+        connectorId: string | null;
+        appId: string | null;
+        providerApiKeyId: string | null;
+        modelPoolId: string | null;
+        attempt: number | null;
+        attemptOutcome: string | null;
+        failureReason: string | null;
+        failed: boolean | null;
+        sessionId: string | null;
+        sessionSource: string | null;
+        source?: 'api' | 'model_router' | 'opencode:main' | 'opencode:subagent' | 'opencode:title' | 'opencode:compaction' | 'kilo:main' | 'kilo:subagent' | 'kilo:title' | 'kilo:compaction' | 'chat' | 'chat:compaction' | 'a2a:compaction' | 'chat:title_generation' | 'chat:tool_call_repair' | 'a2a:tool_call_repair' | 'skill:description_generation' | 'guardrail:dual_llm' | 'guardrail:annotator' | 'guardrail:sanitizer' | 'guardrail:hitl_summary' | 'chatops:slack' | 'chatops:ms-teams' | 'chatops:telegram' | 'chatops:jira' | 'email' | 'schedule-trigger' | 'knowledge:embedding' | 'knowledge:reranker' | 'knowledge:query-expansion' | 'knowledge:contextual-retrieval' | 'knowledge:ocr' | 'app:llm_complete' | 'app:recording_enhancement' | 'tool_search_text:generation' | 'dreamer:miner' | 'dreamer:run' | 'dreamer:embed';
+        reasoningEffort: string | null;
+        authMethod?: 'provider_key' | 'virtual_key' | 'passthrough_virtual_key' | 'jwks' | 'oauth_client_credentials' | 'oauth_user' | 'personal_token' | 'internal' | 'unknown';
+        billingMode: 'metered' | 'subscription';
+        authenticatedAppId: string | null;
+        authenticatedAppName: string | null;
+        billingTeamId: string | null;
+        attributionLabels: {
+            [key: string]: string;
+        } | null;
+        request: {
+            /**
+             * The parse deployment.
+             */
+            model: string;
+            document: {
+                /**
+                 * The document kind, e.g. "image_url".
+                 */
+                type: string;
+                /**
+                 * A data URI or an http(s) URL of the page image.
+                 */
+                image_url?: string;
+                [key: string]: unknown;
+            };
+            output_format?: string;
+            [key: string]: unknown;
+        } | {
+            [key: string]: unknown;
+        };
+        processedRequest?: {
+            /**
+             * The parse deployment.
+             */
+            model: string;
+            document: {
+                /**
+                 * The document kind, e.g. "image_url".
+                 */
+                type: string;
+                /**
+                 * A data URI or an http(s) URL of the page image.
+                 */
+                image_url?: string;
+                [key: string]: unknown;
+            };
+            output_format?: string;
+            [key: string]: unknown;
+        } | {
+            [key: string]: unknown;
+        } | null;
+        response: {
+            id?: string;
+            pages: Array<{
+                index?: number;
+                type?: string;
+                markdown?: {
+                    content?: string;
+                    [key: string]: unknown;
+                };
+                [key: string]: unknown;
+            }>;
+            meta?: {
+                billed_units?: {
+                    pages?: number;
+                    [key: string]: unknown;
+                };
+                [key: string]: unknown;
+            };
+            [key: string]: unknown;
+        } | {
+            error: string;
+        } | LogArchived | LogContentNotStored | {
+            __encryptedChatSealed: string;
+        } | {
+            __redacted: 'encrypted_chat' | 'locked_chat' | 'incognito' | 'log_content_policy' | 'log_archive';
+        };
+        toolCallBlock?: {
+            reason: string;
+            blockedToolCallCount: number;
+        } | null;
+        type: 'azure:parse';
         model: string | null;
         baselineModel: string | null;
         durationMs: number | null;
@@ -95621,7 +98091,7 @@ export type GetLlmProxyLogResponses = {
             reason: string;
             blockedToolCallCount: number;
         } | null;
-        type: 'openai:passthrough' | 'anthropic:passthrough';
+        type: 'openai:passthrough' | 'anthropic:passthrough' | 'gemini:passthrough';
         model: string | null;
         baselineModel: string | null;
         durationMs: number | null;

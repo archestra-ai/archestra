@@ -193,10 +193,34 @@ export class BedrockClient {
     modelId: string,
     request: Record<string, unknown>,
   ): Promise<{ body: T; inputTokenCount: number | null }> {
-    const url = this.buildUrl(modelId, "invoke");
+    return this.postJson<T>(modelId, "invoke", request);
+  }
+
+  /**
+   * CountTokens: the input tokens a Converse or InvokeModel request would
+   * use on this model, in `{ inputTokens }`. Free: it runs no model.
+   */
+  async countTokens(
+    modelId: string,
+    request: Record<string, unknown>,
+  ): Promise<{ inputTokens: number }> {
+    const { body } = await this.postJson<{ inputTokens: number }>(
+      modelId,
+      "count-tokens",
+      request,
+    );
+    return body;
+  }
+
+  private async postJson<T>(
+    modelId: string,
+    endpoint: "invoke" | "count-tokens",
+    request: Record<string, unknown>,
+  ): Promise<{ body: T; inputTokenCount: number | null }> {
+    const url = this.buildUrl(modelId, endpoint);
     const body = JSON.stringify(request);
 
-    logger.debug({ modelId, url }, "[BedrockClient] invoke request");
+    logger.debug({ modelId, url }, `[BedrockClient] ${endpoint} request`);
 
     const response = await this.signedFetch(url, {
       method: "POST",
@@ -281,7 +305,8 @@ export class BedrockClient {
       | "converse"
       | "converse-stream"
       | "invoke"
-      | "invoke-with-response-stream",
+      | "invoke-with-response-stream"
+      | "count-tokens",
   ) {
     const encodedModelId = encodeURIComponent(modelId);
     return `${this.config.baseUrl}/model/${encodedModelId}/${endpoint}`;

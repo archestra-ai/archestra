@@ -697,6 +697,34 @@ describe("fetchBedrockModels", () => {
       ]);
     });
 
+    test("skips speech-to-speech and video-understanding models, which Converse rejects", async () => {
+      mockProfiles([]);
+      const model = (modelId: string, inputModalities: string[]) => ({
+        modelId,
+        modelName: modelId,
+        providerName: "Test",
+        inputModalities,
+        outputModalities: ["TEXT"],
+        inferenceTypesSupported: ["ON_DEMAND"],
+        modelLifecycle: { status: "ACTIVE" },
+      });
+      mockFoundationModels([
+        {
+          ...model("amazon.nova-2-sonic-v1:0", ["SPEECH"]),
+          outputModalities: ["SPEECH", "TEXT"],
+        },
+        model("twelvelabs.pegasus-1-2-v1:0", ["TEXT", "VIDEO"]),
+        // Speech input alone does not rule a model out: Voxtral answers Converse.
+        model("mistral.voxtral-mini-3b-2507", ["SPEECH", "TEXT"]),
+      ]);
+
+      const models = await fetchBedrockModels("test-api-key");
+
+      expect(chatOnly(models).map((m) => m.id)).toEqual([
+        "mistral.voxtral-mini-3b-2507",
+      ]);
+    });
+
     test("does not duplicate a model the inference-profile listing already returned", async () => {
       mockProfiles([
         {

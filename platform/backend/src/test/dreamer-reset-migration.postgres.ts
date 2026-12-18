@@ -16,7 +16,7 @@ import pg from "pg";
  * drops it. Run from `platform/backend`.
  */
 
-const RESET_TAG = "0705_curvy_invisible_woman";
+const RESET_TAG = "0706_curvy_invisible_woman";
 const BACKEND = process.cwd();
 const MIGRATIONS = path.join(BACKEND, "src/database/migrations");
 

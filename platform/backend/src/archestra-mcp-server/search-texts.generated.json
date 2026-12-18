@@ -132,8 +132,8 @@
     "searchText": "create scheduled task, recurring agent run, cron job schedule, timezone, prompt message template, automate daily weekly report, remind agent periodically, enable schedule, project agent automation trigger, timer, auto-named schedule"
   },
   "create_service_account": {
-    "definitionHash": "da8e9a426054135a0638da75dfe4b604e0a717cf65eff4027f50758fc5e9908a",
-    "searchText": "create service account machine identity for automation and API access with a role"
+    "definitionHash": "d664963796c23ae6ab8710e06e344391977e5d0cf37c5fccd45e5219b108d1c4",
+    "searchText": "create service account machine identity for automation and API access with a role, optionally acting on behalf of a person"
   },
   "create_skill": {
     "definitionHash": "cd37aa7a01d30bf1c9afa6065bb1cae33f8763d21bdaf3442a3cce63a84de939",
@@ -1016,8 +1016,8 @@
     "searchText": "change security settings, default tool guardrails, chat file uploads, built-in browser Playwright toggle, unauthenticated LLM proxy requests, keep media in logs, block unpriced models without price, new apps disabled locked by default"
   },
   "update_service_account": {
-    "definitionHash": "f82566e4823e2b2de291ac9f433aa3fb2c7cae695119f38a482b4fd8f730aab9",
-    "searchText": "edit service account, rename, change role, disable enable"
+    "definitionHash": "1672bf2d527b866e9342ba490d98efd1c6a7a2627eb44c1266f6096725941770",
+    "searchText": "edit service account, rename, change role, disable enable, act on behalf of a person, delegate to user"
   },
   "update_skill": {
     "definitionHash": "fd69b8f05df9e6f4f9febda1fbb9aed66898b912b0d97637b215dd4097cca354",

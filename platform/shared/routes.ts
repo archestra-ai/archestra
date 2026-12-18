@@ -495,6 +495,10 @@ export const RouteId = {
     "bedrockConverseStreamWithDefaultAgent",
   BedrockConverseStreamWithAgent: "bedrockConverseStreamWithAgent",
   // AI SDK compatible routes (model ID in URL)
+  BedrockConverseWithDefaultAgentAndModel:
+    "bedrockConverseWithDefaultAgentAndModel",
+  BedrockConverseStreamWithDefaultAgentAndModel:
+    "bedrockConverseStreamWithDefaultAgentAndModel",
   BedrockConverseWithAgentAndModel: "bedrockConverseWithAgentAndModel",
   BedrockConverseStreamWithAgentAndModel:
     "bedrockConverseStreamWithAgentAndModel",
@@ -502,6 +506,11 @@ export const RouteId = {
   BedrockInvokeWithDefaultAgentAndModel:
     "bedrockInvokeWithDefaultAgentAndModel",
   BedrockInvokeWithAgentAndModel: "bedrockInvokeWithAgentAndModel",
+  BedrockEmbeddingsWithDefaultAgent: "bedrockEmbeddingsWithDefaultAgent",
+  BedrockEmbeddingsWithAgent: "bedrockEmbeddingsWithAgent",
+  BedrockCountTokensWithDefaultAgentAndModel:
+    "bedrockCountTokensWithDefaultAgentAndModel",
+  BedrockCountTokensWithAgentAndModel: "bedrockCountTokensWithAgentAndModel",
   BedrockInvokeStreamWithDefaultAgentAndModel:
     "bedrockInvokeStreamWithDefaultAgentAndModel",
   BedrockInvokeStreamWithAgentAndModel: "bedrockInvokeStreamWithAgentAndModel",
@@ -577,6 +586,12 @@ export const RouteId = {
   AzureRealtimeTurnWithAgent: "azureRealtimeTurnWithAgent",
   AzureImagesWithDefaultAgent: "azureImagesWithDefaultAgent",
   AzureImagesWithAgent: "azureImagesWithAgent",
+  AzureDecisionsWithDefaultAgent: "azureDecisionsWithDefaultAgent",
+  AzureDecisionsWithAgent: "azureDecisionsWithAgent",
+  AzureRerankWithDefaultAgent: "azureRerankWithDefaultAgent",
+  AzureRerankWithAgent: "azureRerankWithAgent",
+  AzureParseWithDefaultAgent: "azureParseWithDefaultAgent",
+  AzureParseWithAgent: "azureParseWithAgent",
   AzureImageEditsWithDefaultAgent: "azureImageEditsWithDefaultAgent",
   AzureImageEditsWithAgent: "azureImageEditsWithAgent",
   AzureCreateFile: "azureCreateFile",
@@ -672,6 +687,9 @@ export const RouteId = {
     "updateServiceAccountFederatedCredential",
   DeleteServiceAccountFederatedCredential:
     "deleteServiceAccountFederatedCredential",
+  GetMyServiceAccountDelegations: "getMyServiceAccountDelegations",
+  ApproveServiceAccountDelegation: "approveServiceAccountDelegation",
+  RevokeServiceAccountDelegation: "revokeServiceAccountDelegation",
   ExchangeWorkloadIdentityToken: "exchangeWorkloadIdentityToken",
   GetSpiffeDiscoveryDocument: "getSpiffeDiscoveryDocument",
   GetSpiffeJwks: "getSpiffeJwks",
@@ -1275,8 +1293,10 @@ export const RouteId = {
   PutCodingSession: "putCodingSession",
   PutCodingSessionFile: "putCodingSessionFile",
   PutAgentSetup: "putAgentSetup",
-  // Personal Dreamer proposals the `archestra` program applies
+  // Dreamer proposals the `archestra` program shows and applies
   GetDreamerDeviceProposals: "getDreamerDeviceProposals",
+  GetDreamerDeviceTeamProposals: "getDreamerDeviceTeamProposals",
+  PutDreamerDevicePullRequest: "putDreamerDevicePullRequest",
   GetDreamerDeviceWaitingProposals: "getDreamerDeviceWaitingProposals",
   PutDreamerDeviceApply: "putDreamerDeviceApply",
   PutDreamerDeviceUndo: "putDreamerDeviceUndo",

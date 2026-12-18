@@ -183,8 +183,8 @@ export function listQuery(params: {
 // === The owner filter ===
 
 /**
- * Which items a Dreamer list shows: all, mine (with an entry of mine), the
- * team's, or one person's (a dreamer admin's pick).
+ * Which items a Dreamer list shows: all, mine (only mine, not the team's),
+ * the team's, or one person's (a dreamer admin's pick).
  */
 export type OwnerFilter =
   | { kind: "all" }

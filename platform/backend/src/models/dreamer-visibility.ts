@@ -1,16 +1,16 @@
 import { defaultThresholds } from "@archestra/dreamer-rs";
 import { MIN_TEAM_PEOPLE } from "@archestra/shared/dreamer";
-import { and, eq, getTableName, type SQL, sql } from "drizzle-orm";
+import { and, eq, getTableName, not, type SQL, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { schema } from "@/database";
 import { type DreamerPieceSnapshot } from "@/types/dreamer";
 import { dreamerSnapshotWithdrawnSql, pieceRefsOf } from "./dreamer-evidence";
 
 /**
- * Which items a list keeps: the team's ("shared"), or the viewer's ("mine")
- * or one person's (their user id). An insight or a proposal is the team's
- * when it is of the `team` scope, and a person's when it cites them. A
- * record is its person's.
+ * Which items a list keeps: the team's ("shared"), the viewer's own
+ * ("mine"), or those that cite one person (their user id). An insight or a
+ * proposal is the team's when it is of the `team` scope, and the viewer's own
+ * when it cites them and is not the team's. A record is its person's.
  */
 export type DreamerOwnerFilter = "mine" | "shared" | (string & {});
 
@@ -70,11 +70,10 @@ export const dreamerVisibility = {
   ): SQL | undefined {
     if (owner === undefined) return undefined;
     if (owner === "shared") return insightTeam();
-    return sql`exists (
-      select 1 from ${schema.dreamerRecordsTable} orr
-      where orr.id in (${insightRecordIds(qualified(schema.dreamerInsightsTable.id))})
-        and orr.user_id = ${owner === "mine" ? viewer.userId : owner}
-    )`;
+    if (owner === "mine") {
+      return and(insightCites(viewer.userId), not(insightTeam()));
+    }
+    return insightCites(owner);
   },
 
   /** A row of the proposals table that the owner filter keeps. */
@@ -85,10 +84,13 @@ export const dreamerVisibility = {
     if (owner === undefined) return undefined;
     if (owner === "shared")
       return eq(schema.dreamerProposalsTable.scope, "team");
-    return sql`exists (
-      select 1 from (${proposalCitations()}) pc
-      where pc.user_id = ${owner === "mine" ? viewer.userId : owner}
-    )`;
+    if (owner === "mine") {
+      return and(
+        proposalCites(viewer.userId),
+        eq(schema.dreamerProposalsTable.scope, "personal"),
+      );
+    }
+    return proposalCites(owner);
   },
 
   /** A row of the insights table the viewer may see. */
@@ -117,6 +119,23 @@ export function insightTeam(): SQL<boolean> {
   return sql<boolean>`(${insightPeopleCount()} >= ${teamPeople(
     qualified(schema.dreamerInsightsTable.organizationId),
   )})`;
+}
+
+/** Whether one of the insights row's entries is the person's. */
+function insightCites(userId: string): SQL<boolean> {
+  return sql<boolean>`exists (
+    select 1 from ${schema.dreamerRecordsTable} orr
+    where orr.id in (${insightRecordIds(qualified(schema.dreamerInsightsTable.id))})
+      and orr.user_id = ${userId}
+  )`;
+}
+
+/** Whether one of the proposals row's live citations is the person's. */
+function proposalCites(userId: string): SQL<boolean> {
+  return sql<boolean>`exists (
+    select 1 from (${proposalCitations()}) pc
+    where pc.user_id = ${userId}
+  )`;
 }
 
 /**

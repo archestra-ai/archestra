@@ -608,6 +608,20 @@ export const AUDITABLE_ROUTES: Record<string, AuditableRouteConfig> = {
     fetchById: (id, orgId) =>
       ServiceAccountFederatedCredentialModel.findByIdForAudit(id, orgId),
   },
+  // A person allowing (or no longer allowing) the account to act on their
+  // behalf. `:id` is the account.
+  "/api/service-accounts/:id/on-behalf-of/approve": {
+    resourceType: "serviceAccount",
+    resourceIdParam: "id",
+    action: "serviceAccount.delegation_approved",
+    fetchById: (id, orgId) => ServiceAccountModel.findByIdForAudit(id, orgId),
+  },
+  "/api/service-accounts/:id/on-behalf-of/revoke": {
+    resourceType: "serviceAccount",
+    resourceIdParam: "id",
+    action: "serviceAccount.delegation_revoked",
+    fetchById: (id, orgId) => ServiceAccountModel.findByIdForAudit(id, orgId),
+  },
   // SPDX-SnippetEnd
 
   // LLM Provider API Keys (REDACTED — secretId and key material excluded)

@@ -431,6 +431,11 @@ const layerTable = [
       "src/routes/proxy/adapters/anthropic.ts",
       "src/routes/proxy/adapters/archestra.ts",
       "src/routes/proxy/adapters/audio.ts",
+      "src/routes/proxy/adapters/azure-decisions.ts",
+      "src/routes/proxy/adapters/azure-parse.ts",
+      "src/routes/proxy/adapters/azure-rerank.ts",
+      "src/routes/proxy/adapters/bedrock-embeddings.ts",
+      "src/routes/proxy/adapters/azure-foundry-client.ts",
       "src/routes/proxy/adapters/azure-image-edits.ts",
       "src/routes/proxy/adapters/azure-images.ts",
       "src/routes/proxy/adapters/azure-realtime.ts",
@@ -885,6 +890,7 @@ const layerTable = [
           "src/routes/proxy/model-router-resolver.ts",
           "src/routes/proxy/passthrough-log.ts",
           "src/routes/proxy/provider-file-handler.ts",
+          "src/routes/proxy/realtime/gemini-live-proxy.ts",
           "src/routes/proxy/realtime/openai-realtime-proxy.ts",
           "src/routes/proxy/routes/audio.ts",
           "src/routes/proxy/routes/model-router.ts",
@@ -1120,7 +1126,7 @@ export default {
         // Helper modules that scripts or the test setup import, not entry points.
         pathNot: [
           TESTS,
-          "^src/standalone-scripts/(hydration-schema|rebuild-interaction-user-activity-command|build-ext-apps-inline)\\.ts$",
+          "^src/standalone-scripts/(hydration-schema|rebuild-interaction-user-activity-command|build-ext-apps-inline|catalog-check-support)\\.ts$",
         ],
       },
       to: { path: "^src/server/composition\\.ts$" },

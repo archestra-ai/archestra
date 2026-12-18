@@ -230,6 +230,21 @@ A refused grant answers `400`, and `error_description` says who must act:
 
 To send grants from Archestra's own agents to another authorization server, see [Workload Authorization Grant](/docs/mcp/authentication/workload-authorization-grant).
 
+## Act on Behalf of a Person
+
+A service account cannot use personal MCP connections. To run an agent on a schedule with someone's own connections, such as their Slack or calendar, set the account to act on their behalf for that agent. They then approve it under **Account → Acting on your behalf**.
+
+Once approved, the account's runs of those agents use that person's connections. The account still signs in and is authorized as itself, and its other agents keep its own connections.
+
+Only that person can approve it, signed in as themselves: not with an API key, not through an agent, and not by an admin viewing as them. The approval pauses until they approve again when:
+
+- an agent it covers changes, such as its prompt or tools;
+- the account's federated credentials change;
+- the account has an API key;
+- they lose access to an agent or leave the organization.
+
+Revoking takes effect at the next tool call. Approvals and revocations are recorded in the **Audit** events in [Logs](/docs/insights/logs).
+
 ## What Gets Checked
 
 Each exchange checks the token, then the credentials of the service account or OAuth client. Any failure refuses the exchange.

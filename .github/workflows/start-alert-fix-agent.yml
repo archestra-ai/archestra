@@ -56,7 +56,7 @@ on:
       kind:
         description: The alert kind.
         type: choice
-        options: [nightly-e2e, release-image-cves, agent-runtime-update, gemini-catalog-drift, flaky-test]
+        options: [nightly-e2e, release-image-cves, agent-runtime-update, model-catalog-drift, flaky-test]
       source_run_id:
         description: The failed workflow run ID, from its URL.
         type: string

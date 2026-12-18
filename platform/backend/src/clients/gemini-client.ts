@@ -3,6 +3,7 @@ import { GoogleGenAI } from "@google/genai";
 import {
   type AuthClient,
   ExternalAccountClient,
+  GoogleAuth,
   type GoogleAuthOptions,
   OAuth2Client,
 } from "google-auth-library";
@@ -231,6 +232,42 @@ export function getVertexGoogleAuthOptions(
     projectId,
     ...(credentialsFile && { keyFilename: credentialsFile }),
   };
+}
+
+/** The Vertex AI REST host for a location: global, multi-region or regional. */
+export function getVertexRestHost(location: string): string {
+  if (location === VERTEX_GLOBAL_LOCATION) {
+    return "https://aiplatform.googleapis.com";
+  }
+  if (VERTEX_MULTI_REGION_LOCATIONS.has(location)) {
+    return `https://aiplatform.${location}.rep.googleapis.com`;
+  }
+  return `https://${location}-aiplatform.googleapis.com`;
+}
+
+/** One GoogleAuth per connection's settings, so its token is reused until it expires. */
+const vertexAuths = new Map<string, GoogleAuth>();
+
+/**
+ * An access token for a connection's Vertex AI identity, for calls the SDK
+ * does not make (raw REST methods, Live API WebSockets).
+ */
+export async function getVertexAccessToken(
+  vertexAiSettings?: VertexAiSettings | null,
+): Promise<string> {
+  const key = JSON.stringify(vertexAiSettings ?? null);
+  let auth = vertexAuths.get(key);
+  if (!auth) {
+    auth = new GoogleAuth({
+      scopes: [VERTEX_AI_SCOPE],
+      ...getVertexGoogleAuthOptions(vertexAiSettings),
+    });
+    vertexAuths.set(key, auth);
+  }
+  const client = await auth.getClient();
+  const { token } = await client.getAccessToken();
+  if (!token) throw new Error("Vertex AI returned no access token");
+  return token;
 }
 
 /** Full resource name of a workload identity pool provider, prefix included. */

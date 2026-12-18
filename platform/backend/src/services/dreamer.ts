@@ -4,6 +4,7 @@ import {
   type DreamerApply,
   DreamerApplySchema,
   type DreamerDeviceProposal,
+  type DreamerDeviceTeamProposal,
   type DreamerEntry,
   type DreamerInsight,
   type DreamerInsightDetail,
@@ -532,6 +533,49 @@ class DreamerService {
       (proposal) =>
         proposal.apply?.state !== "done" && proposal.apply?.state !== "undoing",
     );
+  }
+
+  /**
+   * The team's proposals the `archestra` program shows (`archestra dreamer
+   * list --team`): those the proposals page lists under Team, less the
+   * dismissed ones.
+   */
+  async listDeviceTeamProposals(params: {
+    caller: DreamerViewer;
+  }): Promise<DreamerDeviceTeamProposal[]> {
+    const proposals = await this.listProposals({
+      caller: params.caller,
+      owner: "shared",
+    });
+    return proposals
+      .filter((proposal) => proposal.label?.label !== "bad")
+      .map((proposal) => ({
+        ...toDeviceProposal(proposal),
+        repo:
+          proposal.repo === null
+            ? null
+            : dreamerCore.canonicalRepo({ remote: proposal.repo }),
+        peopleCount: proposal.peopleCount,
+      }));
+  }
+
+  /**
+   * Open the pull request of a team proposal for the `archestra` program
+   * (`archestra dreamer apply`), as Apply on its page does. A personal one is
+   * not found: the program writes it to the person's files itself.
+   */
+  async openDevicePullRequest(params: {
+    caller: DreamerViewer;
+    id: string;
+  }): Promise<DreamerApply> {
+    const row = await DreamerProposalModel.findById({
+      viewer: params.caller,
+      id: params.id,
+    });
+    if (row?.scope !== "team") {
+      throw new ApiError(404, "No team proposal has this id.");
+    }
+    return this.applyProposal(params);
   }
 
   /**

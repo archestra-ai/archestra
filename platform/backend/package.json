@@ -45,6 +45,8 @@
     "update:openappa-template": "node scripts/update-openappa-template.mjs",
     "generate:grok-toml": "node scripts/generate-grok-toml.mjs",
     "check:migrations": "TSX_TSCONFIG_PATH=standalone-scripts.tsconfig.json node --import tsx src/standalone-scripts/check-drizzle-migration-journal.ts && TSX_TSCONFIG_PATH=standalone-scripts.tsconfig.json node --import tsx src/standalone-scripts/lint-drizzle-migrations.ts",
+    "check:azure-catalog": "TSX_TSCONFIG_PATH=standalone-scripts.tsconfig.json node --import tsx src/standalone-scripts/check-azure-catalog.ts",
+    "check:bedrock-catalog": "TSX_TSCONFIG_PATH=standalone-scripts.tsconfig.json node --import tsx src/standalone-scripts/check-bedrock-catalog.ts",
     "check:gemini-catalog": "TSX_TSCONFIG_PATH=standalone-scripts.tsconfig.json node --import tsx src/standalone-scripts/check-gemini-catalog.ts",
     "check:layers": "node scripts/check-layers.mjs",
     "check:layers:update": "node scripts/check-layers.mjs --update",

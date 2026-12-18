@@ -215,6 +215,8 @@ export const ACTION_LABEL: Record<AuditEventName, string> & {
   "serviceAccount.updated": "Service account updated",
   "serviceAccount.deleted": "Service account deleted",
   "serviceAccount.token_exchanged": "Service account token exchanged",
+  "serviceAccount.delegation_approved": "On-behalf-of approved",
+  "serviceAccount.delegation_revoked": "On-behalf-of revoked",
   "serviceAccountFederatedCredential.created": "Federated credential created",
   "serviceAccountFederatedCredential.updated": "Federated credential updated",
   "serviceAccountFederatedCredential.deleted": "Federated credential deleted",

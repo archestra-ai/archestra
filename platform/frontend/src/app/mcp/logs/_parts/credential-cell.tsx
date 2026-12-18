@@ -9,11 +9,8 @@ import {
   User,
   Users,
 } from "lucide-react";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { McpCredentialTooltipContent } from "@/components/mcp-credential-tooltip";
+import { Tooltip, TooltipTrigger } from "@/components/ui/tooltip";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
 import { formatAuthMethod } from "@/lib/mcp/mcp-tool-call.query";
 import { cn } from "@/lib/utils/tailwind";
@@ -75,17 +72,13 @@ export function CredentialCell({ row }: { row: McpToolCallRow }) {
           ) : null}
         </UnstyledButton>
       </TooltipTrigger>
-      <TooltipContent className="max-w-72 px-2 py-1.5">
-        <dl className="grid grid-cols-[auto_auto] gap-x-4 gap-y-0.5">
-          <dt className="text-muted-foreground">MCP server credential</dt>
-          <dd className="text-right">{credential?.label ?? "None"}</dd>
-          <dt className="text-muted-foreground">Caller signed in with</dt>
-          <dd className="text-right">{auth ?? "—"}</dd>
-        </dl>
-        <p className="mt-1.5 leading-snug text-muted-foreground">
-          {shown.explanation}
-        </p>
-      </TooltipContent>
+      <McpCredentialTooltipContent
+        facts={[
+          ["MCP server credential", credential?.label ?? "None"],
+          ["Caller signed in with", auth ?? "—"],
+        ]}
+        explanation={shown.explanation}
+      />
     </Tooltip>
   );
 }

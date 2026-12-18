@@ -103,9 +103,9 @@ describe("DevicesTable", () => {
     await userEvent.click(
       screen.getByRole("button", { name: "Revoke work-laptop" }),
     );
-    const dialog = screen.getByRole("dialog", { name: "Revoke device" });
+    const dialog = screen.getByRole("dialog", { name: "Revoke work-laptop?" });
     expect(dialog).toHaveTextContent(
-      'The app on "work-laptop" is signed out of Example Platform. Its agents, MCP servers and session uploads stop working with Example Platform until you log in from the app on that computer again.',
+      "Signs out and disconnects this device from Example Platform. You can reconnect anytime.",
     );
     expect(revoke).not.toHaveBeenCalled();
 
@@ -113,6 +113,36 @@ describe("DevicesTable", () => {
       within(dialog).getByRole("button", { name: "Revoke" }),
     );
     expect(revoke).toHaveBeenCalledWith("device-1", expect.anything());
+  });
+
+  it("canceling a revoke leaves the device intact and switching devices targets the new one", async () => {
+    show([
+      device(),
+      device({ id: "device-2", name: "home-desktop", platform: "linux" }),
+    ]);
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Revoke work-laptop" }),
+    );
+    const firstDialog = screen.getByRole("dialog", {
+      name: "Revoke work-laptop?",
+    });
+    await userEvent.click(
+      within(firstDialog).getByRole("button", { name: "Cancel" }),
+    );
+    expect(revoke).not.toHaveBeenCalled();
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Revoke home-desktop" }),
+    );
+    const secondDialog = screen.getByRole("dialog", {
+      name: "Revoke home-desktop?",
+    });
+    await userEvent.click(
+      within(secondDialog).getByRole("button", { name: "Revoke" }),
+    );
+    expect(revoke).toHaveBeenCalledTimes(1);
+    expect(revoke).toHaveBeenCalledWith("device-2", expect.anything());
   });
 
   it("says when the app on a device has an update", () => {

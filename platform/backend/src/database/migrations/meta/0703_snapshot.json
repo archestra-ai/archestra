@@ -1,5 +1,5 @@
 {
-  "id": "fb446510-6522-4c9e-b174-5e063b99736f",
+  "id": "b5ceb867-26f0-4447-827f-10ce778ad9dc",
   "prevId": "78a49ddd-86f4-40e4-a821-127ab3aa958c",
   "version": "7",
   "dialect": "postgresql",
@@ -12102,6 +12102,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "outcome": {
+          "name": "outcome",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp",
@@ -12236,6 +12242,13 @@
           "type": "jsonb",
           "primaryKey": false,
           "notNull": true
+        },
+        "host_results": {
+          "name": "host_results",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
         },
         "created_at": {
           "name": "created_at",
@@ -17216,12 +17229,6 @@
         },
         "aws_iam_config": {
           "name": "aws_iam_config",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "workload_grant_config": {
-          "name": "workload_grant_config",
           "type": "jsonb",
           "primaryKey": false,
           "notNull": false
@@ -25777,18 +25784,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "workload_agent_id": {
-          "name": "workload_agent_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "bound_gateway_id": {
-          "name": "bound_gateway_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
         "refresh_id": {
           "name": "refresh_id",
           "type": "text",
@@ -26012,30 +26007,23 @@
           "primaryKey": false,
           "notNull": true
         },
-        "provider_id": {
-          "name": "provider_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "admits": {
-          "name": "admits",
+        "issuer": {
+          "name": "issuer",
           "type": "text",
           "primaryKey": false,
-          "notNull": true,
-          "default": "'subject'"
+          "notNull": true
         },
         "audience": {
           "name": "audience",
           "type": "text",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
         "subject": {
           "name": "subject",
           "type": "text",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
         "claim_conditions": {
           "name": "claim_conditions",
@@ -26069,20 +26057,20 @@
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
-        },
-        "issuer": {
-          "name": "issuer",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {
-        "oauth_client_federated_credentials_provider_idx": {
-          "name": "oauth_client_federated_credentials_provider_idx",
+        "oauth_client_federated_credentials_client_issuer_idx": {
+          "name": "oauth_client_federated_credentials_client_issuer_idx",
           "columns": [
             {
-              "expression": "provider_id",
+              "expression": "oauth_client_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "issuer",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -26142,19 +26130,6 @@
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
-        "oauth_client_federated_credentials_provider_id_workload_identity_providers_id_fk": {
-          "name": "oauth_client_federated_credentials_provider_id_workload_identity_providers_id_fk",
-          "tableFrom": "oauth_client_federated_credentials",
-          "tableTo": "workload_identity_providers",
-          "columnsFrom": [
-            "provider_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        },
         "oauth_client_federated_credentials_created_by_user_id_fk": {
           "name": "oauth_client_federated_credentials_created_by_user_id_fk",
           "tableFrom": "oauth_client_federated_credentials",
@@ -26172,12 +26147,7 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {
-        "oauth_client_federated_credentials_admits_check": {
-          "name": "oauth_client_federated_credentials_admits_check",
-          "value": "(\"oauth_client_federated_credentials\".\"admits\" = 'subject' and \"oauth_client_federated_credentials\".\"audience\" is not null and \"oauth_client_federated_credentials\".\"subject\" is not null) or (\"oauth_client_federated_credentials\".\"admits\" = 'any_agent' and \"oauth_client_federated_credentials\".\"audience\" is null and \"oauth_client_federated_credentials\".\"subject\" is null)"
-        }
-      },
+      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.oauth_client_labels": {
@@ -26452,94 +26422,6 @@
           ]
         }
       },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.oauth_client_workload_agents": {
-      "name": "oauth_client_workload_agents",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "credential_id": {
-          "name": "credential_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "subject": {
-          "name": "subject",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "nickname": {
-          "name": "nickname",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "first_seen_at": {
-          "name": "first_seen_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "last_seen_at": {
-          "name": "last_seen_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "oauth_client_workload_agents_credential_subject_unique_idx": {
-          "name": "oauth_client_workload_agents_credential_subject_unique_idx",
-          "columns": [
-            {
-              "expression": "credential_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "subject",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "oauth_client_workload_agents_credential_id_oauth_client_federated_credentials_id_fk": {
-          "name": "oauth_client_workload_agents_credential_id_oauth_client_federated_credentials_id_fk",
-          "tableFrom": "oauth_client_workload_agents",
-          "tableTo": "oauth_client_federated_credentials",
-          "columnsFrom": [
-            "credential_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
@@ -33536,9 +33418,9 @@
           "primaryKey": false,
           "notNull": true
         },
-        "provider_id": {
-          "name": "provider_id",
-          "type": "uuid",
+        "issuer": {
+          "name": "issuer",
+          "type": "text",
           "primaryKey": false,
           "notNull": true
         },
@@ -33586,20 +33468,20 @@
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
-        },
-        "issuer": {
-          "name": "issuer",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {
-        "service_account_federated_credentials_provider_idx": {
-          "name": "service_account_federated_credentials_provider_idx",
+        "service_account_federated_credentials_sa_issuer_idx": {
+          "name": "service_account_federated_credentials_sa_issuer_idx",
           "columns": [
             {
-              "expression": "provider_id",
+              "expression": "service_account_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "issuer",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -33657,19 +33539,6 @@
             "id"
           ],
           "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "service_account_federated_credentials_provider_id_workload_identity_providers_id_fk": {
-          "name": "service_account_federated_credentials_provider_id_workload_identity_providers_id_fk",
-          "tableFrom": "service_account_federated_credentials",
-          "tableTo": "workload_identity_providers",
-          "columnsFrom": [
-            "provider_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "restrict",
           "onUpdate": "no action"
         },
         "service_account_federated_credentials_created_by_user_id_fk": {
@@ -39794,152 +39663,6 @@
           "tableTo": "team",
           "columnsFrom": [
             "billing_team_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.workload_identity_providers": {
-      "name": "workload_identity_providers",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "organization_id": {
-          "name": "organization_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "name": {
-          "name": "name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "issuer": {
-          "name": "issuer",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "key_source": {
-          "name": "key_source",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "jwks_url": {
-          "name": "jwks_url",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "jwks": {
-          "name": "jwks",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_by": {
-          "name": "created_by",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "workload_identity_providers_org_issuer_unique_idx": {
-          "name": "workload_identity_providers_org_issuer_unique_idx",
-          "columns": [
-            {
-              "expression": "organization_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "issuer",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "workload_identity_providers_org_name_unique_idx": {
-          "name": "workload_identity_providers_org_name_unique_idx",
-          "columns": [
-            {
-              "expression": "organization_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "name",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "workload_identity_providers_organization_id_organization_id_fk": {
-          "name": "workload_identity_providers_organization_id_organization_id_fk",
-          "tableFrom": "workload_identity_providers",
-          "tableTo": "organization",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "workload_identity_providers_created_by_user_id_fk": {
-          "name": "workload_identity_providers_created_by_user_id_fk",
-          "tableFrom": "workload_identity_providers",
-          "tableTo": "user",
-          "columnsFrom": [
-            "created_by"
           ],
           "columnsTo": [
             "id"

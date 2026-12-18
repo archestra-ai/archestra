@@ -2258,6 +2258,9 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.StopDreamerRun]: {},
   [RouteId.GetDreamerRuns]: {},
   [RouteId.GetDreamerRun]: {},
+  // Dreamer admins only (`DreamerCaller.admin`): trajectories quote sessions.
+  [RouteId.GetDreamerRunTrajectories]: {},
+  [RouteId.GetDreamerTrajectory]: {},
   [RouteId.GetDreamerInsights]: {},
   [RouteId.GetDreamerInsight]: {},
   [RouteId.GetDreamerProposals]: {},
@@ -2451,6 +2454,7 @@ export const requiredPagePermissionsMap: Record<string, Permissions> = {
   "/dreamer/proposals/[id]": {},
   "/dreamer/insights/[id]": {},
   "/dreamer/records/[id]": {},
+  "/dreamer/runs/[id]/trajectories": {},
 
   // Knowledge
   "/knowledge/knowledge-bases": { knowledgeSource: ["read"] },

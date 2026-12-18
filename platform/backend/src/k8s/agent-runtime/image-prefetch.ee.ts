@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Archestra Inc.
 
 import { createHash } from "node:crypto";
+import { followAgentCatalogImage } from "@archestra/shared";
 import config from "@/config";
 import { enterpriseTier } from "@/enterprise-tier";
 import { buildPrepullDaemonSet } from "@/k8s/mcp-server-runtime/image-prepuller.ee";
@@ -12,6 +13,7 @@ import {
   loadKubeConfig,
 } from "@/k8s/shared";
 import logger from "@/logging";
+import { AgentModel } from "@/models";
 import { usesFloatingAgentImageTag } from "./image-pull-policy";
 import { agentSandboxApi } from "./sandbox-api";
 
@@ -73,9 +75,7 @@ class AgentImagePrefetcher {
       // One DaemonSet per image: an unavailable image must not block its peers.
       // Disabled, nothing is desired, so the loop below removes the
       // DaemonSets an earlier run created.
-      const images = config.agentRuntime.imagePrefetchEnabled
-        ? new Set(Object.values(config.agentRuntime.catalogImages))
-        : new Set<string>();
+      const images = await prefetchedImages();
       for (const image of images) {
         const name = `${release.slice(0, 30).replace(/-$/, "")}-agent-image-${hash(`${release}:${image}`).slice(0, 12)}`;
         names.add(name);
@@ -176,6 +176,23 @@ class AgentImagePrefetcher {
 }
 
 export const agentImagePrefetcher = new AgentImagePrefetcher();
+
+/**
+ * The catalog images to keep on every runtime node. With the `in-use` scope,
+ * only those some Agent launches: a saved catalog image of any tag launches as
+ * this release's, so that is the one to pull.
+ */
+async function prefetchedImages(): Promise<Set<string>> {
+  const { imagePrefetchEnabled, imagePrefetchScope, catalogImages } =
+    config.agentRuntime;
+  if (!imagePrefetchEnabled) return new Set();
+  const catalog = new Set(Object.values(catalogImages));
+  if (imagePrefetchScope === "all") return catalog;
+  const launched = (await AgentModel.findRuntimeImages()).map((image) =>
+    followAgentCatalogImage({ image, catalogImages }),
+  );
+  return new Set(launched.filter((image) => catalog.has(image)));
+}
 
 const FINGERPRINT = "archestra.io/agent-image-prefetch-hash";
 function hash(value: string) {

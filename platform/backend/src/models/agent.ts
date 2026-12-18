@@ -341,6 +341,16 @@ class AgentModel {
     }));
   }
 
+  /** The distinct images that Agents which are not deleted are saved to run. */
+  static async findRuntimeImages(): Promise<string[]> {
+    const image = sql<string>`${schema.agentsTable.runtime}->>'image'`;
+    const rows = await db
+      .selectDistinct({ image })
+      .from(schema.agentsTable)
+      .where(and(notDeleted(schema.agentsTable), isNotNull(image)));
+    return rows.map((row) => row.image);
+  }
+
   /**
    * Visibility snapshot for a bulk route's audit record, used for both the
    * before and after side. Ids, names, scope and team assignment only: enough

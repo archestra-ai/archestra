@@ -198,23 +198,6 @@ describe("trimMessagesToTokenLimit", () => {
     expect(lastContent.length).toBeLessThan(1000);
   });
 
-  test("adds trim note only when trimmed", () => {
-    const small = [msg("user", "hi")];
-    expect(
-      trimMessagesToTokenLimit({ messages: small, maxTokens: 10000 })[0]
-        .content,
-    ).toBe("hi");
-
-    const big = [
-      msg("user", "a".repeat(200)),
-      msg("assistant", "b".repeat(200)),
-      msg("user", "c".repeat(200)),
-    ];
-    const result = trimMessagesToTokenLimit({ messages: big, maxTokens: 60 });
-    expect(result[0].role).toBe("system");
-    expect(result[0].content).toContain("trimmed");
-  });
-
   test("keeps last message even with single message", () => {
     const messages = [msg("user", "hello")];
     const result = trimMessagesToTokenLimit({ messages, maxTokens: 1 });

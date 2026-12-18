@@ -21,6 +21,7 @@ import DreamerProposalModel, {
 } from "@/models/dreamer-proposal";
 import DreamerRecordModel from "@/models/dreamer-record";
 import DreamerRunModel from "@/models/dreamer-run";
+import DreamerTrajectoryModel from "@/models/dreamer-trajectory";
 import type {
   DreamerOwnerFilter,
   DreamerViewer,
@@ -57,6 +58,8 @@ import type {
   DreamerRecord,
   DreamerRecordInput,
   DreamerRun,
+  DreamerTrajectory,
+  DreamerTrajectorySummary,
   DreamerSinkId,
   PutDreamerDeviceApplyBody,
 } from "@/types/dreamer";
@@ -266,6 +269,31 @@ class DreamerService {
     });
     if (!run) throw new ApiError(404, "Run not found");
     return withStarterName(params.caller, run);
+  }
+
+  /** A run's curator trajectories; dreamer admins only, as they quote sessions. */
+  async listTrajectories(params: {
+    caller: DreamerCaller;
+    runId: string;
+  }): Promise<DreamerTrajectorySummary[]> {
+    requireAdmin(params.caller);
+    return DreamerTrajectoryModel.findForRun({
+      organizationId: params.caller.organizationId,
+      runId: params.runId,
+    });
+  }
+
+  async getTrajectory(params: {
+    caller: DreamerCaller;
+    id: string;
+  }): Promise<DreamerTrajectory> {
+    requireAdmin(params.caller);
+    const trajectory = await DreamerTrajectoryModel.findById({
+      organizationId: params.caller.organizationId,
+      id: params.id,
+    });
+    if (!trajectory) throw new ApiError(404, "Trajectory not found");
+    return trajectory;
   }
 
   async listInsights(params: {
@@ -1239,6 +1267,12 @@ function toEntry(
     };
   }
   return null;
+}
+
+function requireAdmin(caller: DreamerCaller): void {
+  if (!caller.admin) {
+    throw new ApiError(403, "Only a dreamer admin reads curator trajectories");
+  }
 }
 
 /**

@@ -9,6 +9,8 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 import type {
+  DreamerCuratorHostResult,
+  DreamerCuratorScopeOutcome,
   DreamerCuratorTurnInput,
   DreamerCuratorTurnOutput,
   DreamerCuratorTurnPurpose,
@@ -40,6 +42,8 @@ export const dreamerCuratorTrajectoriesTable = pgTable(
      * withdrawal finds them after their records are gone.
      */
     sources: jsonb("sources").$type<DreamerPieceSnapshot[]>().notNull(),
+    /** How the scope's agent ended; null while it runs, or if it never ended. */
+    outcome: jsonb("outcome").$type<DreamerCuratorScopeOutcome>(),
     createdAt: timestamp("created_at", { mode: "date" }).notNull().defaultNow(),
   },
   (table) => [
@@ -70,6 +74,11 @@ export const dreamerCuratorTurnsTable = pgTable(
     /** What the turn added after the last answer; null for input no store takes. */
     input: jsonb("input").$type<DreamerCuratorTurnInput>(),
     output: jsonb("output").$type<DreamerCuratorTurnOutput>().notNull(),
+    /** The host's answers to the turn's host-tool calls, as it gave them. */
+    hostResults: jsonb("host_results")
+      .$type<DreamerCuratorHostResult[]>()
+      .notNull()
+      .default([]),
     createdAt: timestamp("created_at", { mode: "date" }).notNull().defaultNow(),
   },
   (table) => [

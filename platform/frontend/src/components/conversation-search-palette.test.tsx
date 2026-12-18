@@ -1044,7 +1044,7 @@ describe("ConversationSearchPalette", () => {
     { dreamerEnabled: undefined, offered: false },
     { dreamerEnabled: true, offered: true },
   ] as const)(
-    "offers Dreamer only where the deployment turns it on: $dreamerEnabled",
+    "offers Nocturne only where the deployment turns it on: $dreamerEnabled",
     ({ dreamerEnabled, offered }) => {
       const boot = window as unknown as Record<string, unknown>;
       boot[DOCUMENT_BOOT_GLOBAL] = {
@@ -1064,13 +1064,13 @@ describe("ConversationSearchPalette", () => {
       try {
         render(<ConversationSearchPalette {...defaultProps} />);
         fireEvent.change(screen.getByTestId("command-input"), {
-          target: { value: "dreamer" },
+          target: { value: "nocturne" },
         });
 
         if (offered) {
-          expect(screen.getByText("Dreamer")).toBeInTheDocument();
+          expect(screen.getByText("Nocturne")).toBeInTheDocument();
         } else {
-          expect(screen.queryByText("Dreamer")).not.toBeInTheDocument();
+          expect(screen.queryByText("Nocturne")).not.toBeInTheDocument();
         }
       } finally {
         delete boot[DOCUMENT_BOOT_GLOBAL];

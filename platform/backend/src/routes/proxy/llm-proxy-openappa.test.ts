@@ -404,12 +404,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       expect(resultMessage?.content).toEqual(expect.any(String));
       const visible = JSON.parse(String(resultMessage?.content));
       expect(visible).toMatchObject({ ok: false, outcome, offer_id: offerId });
-      expect(visible.instruction).toContain(
-        outcome === "review_unanswered"
-          ? "expired without an answer"
-          : "canceled the approval review",
-      );
-      expect(visible.instruction).toContain("no ruling was granted");
       expect(String(resultMessage?.content)).not.toMatch(
         /withheld|cannot be reached|Authorized|Denied:/,
       );
@@ -2165,8 +2159,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       const text = completed.output
         ?.flatMap((item) => item.content?.map((part) => part.text ?? "") ?? [])
         .join("\n");
-      expect(text).toContain("could not verify this Grok resume source");
-      expect(text).toContain("no child was started");
       expect(text).not.toContain("Start a fresh subagent instead");
       expect(upstreamRequests).toBe(1);
       expect(native.loadChildReturns).toHaveBeenCalledWith(

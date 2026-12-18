@@ -93,6 +93,19 @@ struct Open {
     view: Option<HostsView>,
     /// The name of each row, as `view.hosts`: its part and its field.
     names: Vec<(Retained<Hover>, Retained<NSTextField>)>,
+    /// The last use of each row, as `view.hosts`: a label for a host this
+    /// computer is signed in to. Its words change every minute and with
+    /// each token, and are written in place, so that the window keeps its
+    /// focus and its tip.
+    last_used: Vec<Option<Retained<NSTextField>>>,
+}
+
+/// What [`content`] keeps of each row, as `view.hosts`: its name, and its
+/// label of the last use.
+#[derive(Default)]
+struct Rows {
+    names: Vec<(Retained<Hover>, Retained<NSTextField>)>,
+    last_used: Vec<Option<Retained<NSTextField>>>,
 }
 
 thread_local! {
@@ -436,6 +449,7 @@ pub(super) fn show(mtm: MainThreadMarker, shared: &Arc<Shared>) {
                     window: Retained::clone(&window),
                     view: None,
                     names: Vec::new(),
+                    last_used: Vec::new(),
                 });
             });
             window
@@ -494,14 +508,32 @@ fn render(mtm: MainThreadMarker, shown: bool) {
     if before.as_ref() == Some(&view) {
         return;
     }
+    // Only the words of a last use changed: they are written in place.
+    if before
+        .as_ref()
+        .is_some_and(|before| before.same_but_last_used_words(&view))
+    {
+        OPEN.with_borrow_mut(|open| {
+            if let Some(open) = open {
+                for (label, host) in open.last_used.iter().zip(&view.hosts) {
+                    if let (Some(label), Some(words)) = (label, &host.last_used) {
+                        label.setStringValue(&NSString::from_str(words));
+                    }
+                }
+                open.view = Some(view);
+            }
+        });
+        return;
+    }
     // The parts under the pointer go: so does a tip of one of them.
     hide_tip();
-    let mut names = Vec::new();
-    let content = content(mtm, &view, &mut names);
+    let mut rows = Rows::default();
+    let content = content(mtm, &view, &mut rows);
     OPEN.with_borrow_mut(|open| {
         if let Some(open) = open {
             open.view = Some(view);
-            open.names = names;
+            open.names = rows.names;
+            open.last_used = rows.last_used;
         }
     });
     let mut size = content.fittingSize();
@@ -519,13 +551,9 @@ fn render(mtm: MainThreadMarker, shown: bool) {
 }
 
 /// The note when the hosts cannot be read, the group of hosts, then the
-/// footer, on a view that ends an edit when it is clicked. `names` takes
-/// the name of each row.
-fn content(
-    mtm: MainThreadMarker,
-    view: &HostsView,
-    names: &mut Vec<(Retained<Hover>, Retained<NSTextField>)>,
-) -> Retained<NSView> {
+/// footer, on a view that ends an edit when it is clicked. `rows` takes
+/// the name and the label of the last use of each row.
+fn content(mtm: MainThreadMarker, view: &HostsView, rows: &mut Rows) -> Retained<NSView> {
     let stack = vertical(mtm, 16.0);
     stack.setEdgeInsets(NSEdgeInsets {
         top: MARGIN,
@@ -537,13 +565,13 @@ fn content(
         Some(_) if view.empty => stack.addArrangedSubview(&group(mtm, &[empty_state(mtm)])),
         Some(note) => stack.addArrangedSubview(&problem(mtm, note)),
         None => {
-            let rows: Vec<Retained<NSView>> = view
+            let lines: Vec<Retained<NSView>> = view
                 .hosts
                 .iter()
                 .enumerate()
-                .map(|(index, host)| host_row(mtm, host, (index as isize, view.busy), names))
+                .map(|(index, host)| host_row(mtm, host, (index as isize, view.busy), rows))
                 .collect();
-            stack.addArrangedSubview(&group(mtm, &rows));
+            stack.addArrangedSubview(&group(mtm, &lines));
         }
     }
     stack.addArrangedSubview(&footer(mtm, !view.empty));
@@ -626,7 +654,7 @@ fn host_row(
     mtm: MainThreadMarker,
     host: &HostRow,
     (index, busy): (isize, bool),
-    names: &mut Vec<(Retained<Hover>, Retained<NSTextField>)>,
+    rows: &mut Rows,
 ) -> Retained<NSView> {
     let row = NSStackView::new(mtm);
     row.setOrientation(NSUserInterfaceLayoutOrientation::Horizontal);
@@ -670,7 +698,7 @@ fn host_row(
             right: NAME_PAD,
         },
     );
-    names.push((Retained::clone(&name), field));
+    rows.names.push((Retained::clone(&name), field));
     let address = label(
         mtm,
         &host.address,
@@ -705,15 +733,18 @@ fn host_row(
         NSLayoutConstraintOrientation::Horizontal,
     );
     row.addView_inGravity(&texts, NSStackViewGravity::Leading);
-    if let Some(last_used) = &host.last_used {
-        let last_used = label(
+    let last_used = host.last_used.as_ref().map(|words| {
+        label(
             mtm,
-            last_used,
+            words,
             &NSFont::systemFontOfSize(NSFont::smallSystemFontSize()),
             Some(&NSColor::secondaryLabelColor()),
-        );
-        row.addView_inGravity(&last_used, NSStackViewGravity::Trailing);
+        )
+    });
+    if let Some(last_used) = &last_used {
+        row.addView_inGravity(last_used, NSStackViewGravity::Trailing);
     }
+    rows.last_used.push(last_used);
     if host.revoke.is_some() {
         row.addView_inGravity(
             &revoke_button(mtm, host, (index, !busy)),

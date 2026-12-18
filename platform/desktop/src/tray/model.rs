@@ -1458,6 +1458,23 @@ pub struct HostRow {
     pub revoke: Option<Action>,
 }
 
+impl HostsView {
+    /// The two windows differ at most in the words of the last uses, which
+    /// change every minute and with each token: a window writes them in
+    /// place, and keeps its focus and its tip. A host that gained or lost
+    /// its sign-in is another window.
+    pub fn same_but_last_used_words(&self, other: &Self) -> bool {
+        let without_words = |view: &Self| {
+            let mut view = view.clone();
+            for host in &mut view.hosts {
+                host.last_used = host.last_used.as_ref().map(|_| String::new());
+            }
+            view
+        };
+        without_words(self) == without_words(other)
+    }
+}
+
 /// The title of the button of a host that signs this computer out of it.
 pub const REVOKE: &str = "Revoke";
 
@@ -3212,6 +3229,19 @@ mod tests {
         // Not signed in: nothing to revoke, and no last use.
         assert_eq!(view.hosts[1].last_used, None);
         assert_eq!(view.hosts[1].revoke, None);
+        // A minute later only the words of the last use differ: a window
+        // writes them in place. A sign-in that ends is another window.
+        let later = hosts_view(
+            &two,
+            &SignIns {
+                now: sign_ins.now + 60,
+                ..sign_ins.clone()
+            },
+        );
+        assert_ne!(later, view);
+        assert!(later.same_but_last_used_words(&view));
+        let signed_out = hosts_view(&two, &SignIns::default());
+        assert!(!signed_out.same_but_last_used_words(&view));
         assert_eq!(view.hosts[1].sign, Sign::Off);
         assert_eq!(view.hosts[1].state, "Disconnected");
         assert_eq!(

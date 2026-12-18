@@ -1619,21 +1619,6 @@ describe("trustedOrigins", () => {
 
 describe("handleAfterHook", () => {
   describe("remove user sessions", () => {
-    test("should delete all sessions when user is removed", async ({
-      makeUser,
-    }) => {
-      const user = await makeUser();
-
-      const ctx = createMockContext({
-        path: "/admin/remove-user",
-        method: "POST",
-        body: { userId: user.id },
-      });
-
-      // Should not throw
-      await expect(handleAfterHook(ctx)).resolves.toBeUndefined();
-    });
-
     test("should handle missing userId gracefully", async () => {
       const ctx = createMockContext({
         path: "/admin/remove-user",

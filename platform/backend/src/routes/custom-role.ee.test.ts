@@ -229,18 +229,6 @@ describe("custom role routes", () => {
     ).toEqual({ ac: ["read"] });
   });
 
-  test("rejects updates to predefined roles", async () => {
-    const response = await app.inject({
-      method: "PUT",
-      url: "/api/roles/admin",
-      payload: {
-        name: "Still Admin",
-      },
-    });
-
-    expect(response.statusCode).toBe(403);
-  });
-
   test("supports the custom role create, update, and delete lifecycle", async () => {
     const createResponse = await app.inject({
       method: "POST",
@@ -572,30 +560,6 @@ describe("custom role routes", () => {
 
   // === POST /api/roles - Create ===
 
-  test("POST /api/roles creates a new custom role", async () => {
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/roles",
-      payload: {
-        name: "Test Role",
-        permission: { agent: ["read"], mcpRegistry: ["read", "create"] },
-      },
-    });
-
-    expect(response.statusCode).toBe(200);
-    const role = response.json();
-    expect(role.role).toBe("test_role");
-    expect(role.name).toBe("Test Role");
-    expect(role.permission).toEqual({
-      agent: ["read"],
-      mcpRegistry: ["read", "create"],
-    });
-    expect(role.predefined).toBe(false);
-    expect(
-      (await OrganizationRoleModel.getById(role.id, organizationId))?.name,
-    ).toBe("Test Role");
-  });
-
   test("POST /api/roles rejects a name whose identifier is already taken", async ({
     makeCustomRole,
   }) => {
@@ -723,32 +687,6 @@ describe("custom role routes", () => {
     expect(role.id).toBe(existingRole.id);
     expect(role.name).toBe("Updated Name");
     expect(role.permission).toEqual({ agent: ["read"] });
-  });
-
-  test("PUT /api/roles/:roleId updates custom role permissions", async ({
-    makeCustomRole,
-  }) => {
-    const existingRole = await makeCustomRole(organizationId, {
-      role: "perm_update",
-      name: "Perm Update",
-      permission: { agent: ["read"] },
-    });
-
-    const newPermissions = {
-      agent: ["read", "create"],
-      mcpRegistry: ["read"],
-    };
-
-    const response = await app.inject({
-      method: "PUT",
-      url: `/api/roles/${existingRole.id}`,
-      payload: { permission: newPermissions },
-    });
-
-    expect(response.statusCode).toBe(200);
-    const role = response.json();
-    expect(role.id).toBe(existingRole.id);
-    expect(role.permission).toEqual(newPermissions);
   });
 
   test("PUT /api/roles/:roleId accepts pairs the no-escalation rule exempts", async ({

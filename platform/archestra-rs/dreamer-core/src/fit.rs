@@ -301,23 +301,28 @@ impl TargetLedger {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Applied {
     pub text: String,
-    /// The replaces, by index, whose anchor is not exactly once in the file: their `with` went at
-    /// its end.
+    /// The replaces, by index, whose anchor is not exactly once in the file: what their `with`
+    /// adds went at its end, unless the file had it already.
     pub stale: Vec<usize>,
 }
 
 /// `file` with `edits` applied as `fit` counted them: each anchor is found in `file` as given,
 /// never in text another edit wrote, so the result does not depend on the edits' order. The
-/// replaces go from the last in the file to the first, then appends and the `with` of stale
-/// anchors at the end, in edit order. An anchor is stale unless it occurs exactly once, as `fit`
-/// requires: in a file that changed since the base, a second occurrence may be another edit's
-/// text. Edits on the same lines are refused as `fit` refuses them.
+/// replaces go from the last in the file to the first, then appends and the [`added_lines`] of
+/// stale anchors at the end, in edit order; a stale edit's lines the file has already are not
+/// added again. An anchor is stale unless it occurs exactly once, as `fit` requires: in a file
+/// that changed since the base, a second occurrence may be another edit's text. Edits on the
+/// same lines are refused as `fit` refuses them.
 pub fn apply(file: &str, edits: &[Edit]) -> Result<Applied, FitRejection> {
     struct Replace<'a> {
         edit: usize,
         bytes: std::ops::Range<usize>,
         lines: RangeInclusive<usize>,
         with: &'a str,
+    }
+    enum AtEnd<'a> {
+        Append(&'a str),
+        Stale(&'a str),
     }
     // Only its view of the file's lines is used; its copy of the file becomes the result.
     let view = TargetLedger::new(file.to_owned(), &[], LineBudget(0));
@@ -326,7 +331,7 @@ pub fn apply(file: &str, edits: &[Edit]) -> Result<Applied, FitRejection> {
     let mut stale = Vec::new();
     for (edit, e) in edits.iter().enumerate() {
         match e {
-            Edit::Append { text } => at_end.push(text.as_str()),
+            Edit::Append { text } => at_end.push(AtEnd::Append(text)),
             Edit::Replace { anchor, with } => match locate(&view.base, anchor, edit) {
                 Ok(start) => replaces.push(Replace {
                     edit,
@@ -337,7 +342,7 @@ pub fn apply(file: &str, edits: &[Edit]) -> Result<Applied, FitRejection> {
                 Err(empty @ FitRejection::EmptyAnchor { .. }) => return Err(empty),
                 Err(_) => {
                     stale.push(edit);
-                    at_end.push(with);
+                    at_end.push(AtEnd::Stale(added_lines(anchor, with)));
                 }
             },
         }
@@ -349,7 +354,15 @@ pub fn apply(file: &str, edits: &[Edit]) -> Result<Applied, FitRejection> {
     for r in replaces {
         text.replace_range(r.bytes, r.with);
     }
-    for added in at_end.into_iter().filter(|a| !a.trim().is_empty()) {
+    for added in at_end {
+        let added = match added {
+            AtEnd::Append(added) => added,
+            AtEnd::Stale(added) if text.contains(added.trim()) => continue,
+            AtEnd::Stale(added) => added,
+        };
+        if added.trim().is_empty() {
+            continue;
+        }
         if !text.is_empty() && !text.ends_with('\n') {
             text.push('\n');
         }
@@ -359,6 +372,27 @@ pub fn apply(file: &str, edits: &[Edit]) -> Result<Applied, FitRejection> {
         }
     }
     Ok(Applied { text, stale })
+}
+
+/// What a stale replace adds: when `with` keeps `anchor` whole, the lines it adds before or after
+/// it, since the anchor only says where they go; else all of `with`. A heading stays with the
+/// lines added under it.
+fn added_lines<'a>(anchor: &str, with: &'a str) -> &'a str {
+    let anchor = anchor.trim_end_matches('\n');
+    let last = anchor.lines().last().unwrap_or_default();
+    if last.trim_start().starts_with('#') {
+        return with;
+    }
+    let after = with
+        .strip_prefix(anchor)
+        .filter(|rest| rest.is_empty() || rest.starts_with('\n'));
+    let before = with
+        .trim_end_matches('\n')
+        .strip_suffix(anchor)
+        .filter(|rest| rest.ends_with('\n'));
+    after
+        .or(before)
+        .map_or(with, |rest| rest.trim_matches('\n'))
 }
 
 /// Where `anchor` starts in `text`, when it occurs there exactly once.
@@ -520,6 +554,23 @@ mod tests {
             Ok(Applied {
                 text: "a\nB\nfirst\nsecond\n".into(),
                 stale: vec![1],
+            })
+        );
+    }
+
+    #[test]
+    fn apply_adds_only_what_a_stale_edit_adds_and_not_twice() {
+        let edits = [
+            // The anchor only says where the new line goes.
+            replace("- A.", "- A.\n- B."),
+            // The file has what it adds already.
+            replace("- C.", "- C.\n- Mine."),
+        ];
+        assert_eq!(
+            apply("- Mine.\n", &edits),
+            Ok(Applied {
+                text: "- Mine.\n- B.\n".into(),
+                stale: vec![0, 1],
             })
         );
     }

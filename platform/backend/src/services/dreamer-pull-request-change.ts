@@ -49,8 +49,9 @@ export function hostRepoOf(params: {
  * The file with the edits applied as their fit counted them: each edit's
  * `old` text found in the file as it is, never in text another edit wrote,
  * and replaced with its `new` one; an empty `old` adds `new` at the end. An
- * edit whose `old` text is no longer in the file adds its `new` text at the
- * end too; those edits are returned by number, from 1.
+ * edit whose `old` text is no longer exactly once in the file adds what is
+ * new in it at the end, unless the file has that already; those edits are
+ * returned by number, from 1.
  */
 export function applyEdits(
   file: string,

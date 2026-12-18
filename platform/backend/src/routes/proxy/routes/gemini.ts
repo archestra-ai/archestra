@@ -3,8 +3,13 @@ import fastifyHttpProxy from "@fastify/http-proxy";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
+import {
+  createVertexClientForLocation,
+  resolveVertexLocation,
+} from "@/clients/gemini-client";
 import config from "@/config";
 import logger from "@/logging";
+import { LlmProviderApiKeyModel } from "@/models";
 import ModelModel from "@/models/model";
 import {
   constructResponseSchema,
@@ -19,7 +24,10 @@ import {
   geminiAdapterFactory,
 } from "../adapters/gemini";
 import { PROXY_API_PREFIX, PROXY_BODY_LIMIT } from "../common";
-import { createPassthroughAuthenticator } from "../llm-proxy-auth";
+import {
+  createPassthroughAuthenticator,
+  validateVirtualApiKey,
+} from "../llm-proxy-auth";
 import { handleLLMProxy } from "../llm-proxy-handler";
 import { cleanForwardedBody } from "./proxy-prehandler";
 
@@ -319,6 +327,11 @@ export default geminiProxyRoutes;
 function createGeminiProxyPreHandler() {
   const authenticateGemini = createPassthroughAuthenticator("gemini");
   return async (request: FastifyRequest, reply: FastifyReply) => {
+    // Read before the authenticator strips it: on Vertex AI, the virtual key
+    // names the connection whose project and identity count tokens.
+    const platformToken = config.llm.gemini.vertexAi.enabled
+      ? presentedPlatformToken(request)
+      : null;
     // Every request passes the platform check before anything below reads the
     // body or forwards it upstream. Google's SDKs send the key in
     // x-goog-api-key or ?key=; the authenticator reads a platform key there and
@@ -366,7 +379,200 @@ function createGeminiProxyPreHandler() {
     }
 
     await cleanForwardedBody(request);
+
+    // This route forwards to the Gemini API (AI Studio). On Vertex AI the
+    // connection holds no key for it, so the request would reach a Google
+    // service the deployment does not use, with no credential, and fail.
+    // Serve token counts on Vertex AI instead, and refuse the rest here.
+    if (
+      config.llm.gemini.vertexAi.enabled &&
+      !forwardsGoogleCredential(request)
+    ) {
+      const method = urlPath.match(/\/models\/([^/:]+):([^/:]+)\/?$/);
+      if (request.method === "POST" && method?.[2] === "countTokens") {
+        return countTokensOnVertex({
+          request,
+          reply,
+          model: decodeURIComponent(method[1]),
+          platformToken,
+        });
+      }
+      return reply.code(400).send({
+        error: {
+          code: 400,
+          message:
+            "Gemini on Vertex AI serves generateContent, streamGenerateContent, countTokens and the OpenAI-compatible /embeddings route through the proxy. Other Gemini API methods are not available.",
+          status: "FAILED_PRECONDITION",
+        },
+      });
+    }
   };
+}
+
+/** Whether a forwarded request still carries a credential Google can read. */
+function forwardsGoogleCredential(request: FastifyRequest): boolean {
+  const url = request.raw.url ?? "";
+  const query = url.includes("?") ? url.slice(url.indexOf("?") + 1) : "";
+  return Boolean(
+    request.raw.headers["x-goog-api-key"] ||
+    request.raw.headers.authorization ||
+    new URLSearchParams(query).get("key"),
+  );
+}
+
+/** The platform credential a caller sent where Google's SDKs send a key. */
+function presentedPlatformToken(request: FastifyRequest): string | null {
+  const header = request.raw.headers["x-goog-api-key"];
+  const bearer = request.raw.headers.authorization?.match(/^Bearer\s+(.+)$/i);
+  const url = request.raw.url ?? "";
+  const query = url.includes("?") ? url.slice(url.indexOf("?") + 1) : "";
+  return (
+    (typeof header === "string" ? header.trim() : null) ||
+    bearer?.[1]?.trim() ||
+    new URLSearchParams(query).get("key") ||
+    null
+  );
+}
+
+/**
+ * countTokens on Vertex AI, with the Vertex AI settings of the connection the
+ * virtual key maps (else the deployment's). Counting tokens is free and runs
+ * no model, so it is not logged as an interaction.
+ */
+async function countTokensOnVertex(params: {
+  request: FastifyRequest;
+  reply: FastifyReply;
+  model: string;
+  platformToken: string | null;
+}) {
+  const { request, reply, model } = params;
+  try {
+    const body = (await readJsonBody(request)) as {
+      contents?: unknown;
+      generateContentRequest?: {
+        contents?: unknown;
+        systemInstruction?: unknown;
+        tools?: unknown;
+      };
+    };
+    const generate = body.generateContentRequest;
+    const settings = await connectionVertexAiSettings(
+      params.platformToken,
+      model,
+    );
+    const client = createVertexClientForLocation(
+      resolveVertexLocation(model, settings),
+      "[GeminiCountTokens]",
+      model,
+      undefined,
+      settings,
+    );
+    const counted = await client.models.countTokens({
+      model,
+      contents: (body.contents ?? generate?.contents ?? []) as never,
+      ...(generate?.systemInstruction || generate?.tools
+        ? {
+            config: {
+              systemInstruction: generate.systemInstruction as never,
+              tools: generate.tools as never,
+            },
+          }
+        : {}),
+    });
+    const { sdkHttpResponse: _http, ...response } =
+      counted as typeof counted & {
+        sdkHttpResponse?: unknown;
+      };
+    return reply.send(response);
+  } catch (error) {
+    const status =
+      typeof (error as { status?: unknown }).status === "number"
+        ? (error as { status: number }).status
+        : 502;
+    logger.warn({ err: error, model }, "[GeminiCountTokens] Vertex AI failed");
+    return reply.code(status >= 400 && status <= 599 ? status : 502).send({
+      error: {
+        code: status,
+        message:
+          error instanceof CountTokensBodyError
+            ? error.message
+            : "Vertex AI could not count tokens for this request.",
+        status:
+          error instanceof CountTokensBodyError
+            ? "INVALID_ARGUMENT"
+            : "UNAVAILABLE",
+      },
+    });
+  }
+}
+
+class CountTokensBodyError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/** Bytes of a countTokens body read; a larger one is refused. */
+const COUNT_TOKENS_BODY_LIMIT = 20 * 1024 * 1024;
+
+/**
+ * The pass-through route leaves a body as Fastify's catch-all parser hands it
+ * over: a stream, a buffer or a string. countTokens is answered here, so read
+ * it as JSON.
+ */
+async function readJsonBody(request: FastifyRequest): Promise<unknown> {
+  let body: unknown = request.body;
+  if (
+    body &&
+    typeof (body as AsyncIterable<unknown>)[Symbol.asyncIterator] === "function"
+  ) {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    for await (const chunk of body as AsyncIterable<Buffer | string>) {
+      const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      size += bytes.length;
+      if (size > COUNT_TOKENS_BODY_LIMIT) {
+        throw new CountTokensBodyError(413, "The request body is too large.");
+      }
+      chunks.push(bytes);
+    }
+    body = Buffer.concat(chunks);
+  }
+  if (Buffer.isBuffer(body) || typeof body === "string") {
+    try {
+      return JSON.parse(body.toString()) as unknown;
+    } catch {
+      throw new CountTokensBodyError(400, "The request body is not JSON.");
+    }
+  }
+  return body ?? {};
+}
+
+async function connectionVertexAiSettings(
+  platformToken: string | null,
+  model: string,
+) {
+  if (!platformToken) return null;
+  try {
+    const { chatApiKeyId } = await validateVirtualApiKey({
+      tokenValue: platformToken,
+      expectedProvider: "gemini",
+      expectedOrganizationId: null,
+      requestedModel: model,
+    });
+    if (!chatApiKeyId) return null;
+    return (
+      (await LlmProviderApiKeyModel.findById(chatApiKeyId))?.vertexAiSettings ??
+      null
+    );
+  } catch {
+    // Not a virtual key (an identity provider or OAuth token): the
+    // deployment's Vertex AI settings apply.
+    return null;
+  }
 }
 
 function stripArchestraHeaders(

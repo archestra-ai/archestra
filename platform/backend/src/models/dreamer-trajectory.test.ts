@@ -199,11 +199,22 @@ describe("DreamerTrajectoryModel", () => {
       ...scope,
       recordIds: [await recordOf(alice, "s1")],
     });
+    if (!first) throw new Error("a trajectory was not opened");
+    // An attempt that logged its end and stopped before the run kept it.
+    await DreamerTrajectoryModel.setOutcome({
+      trajectoryId: first,
+      outcome: { kind: "failed", reason: "aborted" },
+    });
     const again = await DreamerTrajectoryModel.open({
       ...scope,
       recordIds: [await recordOf(bob, "b1")],
     });
     expect(again).toBe(first);
+    // The scope runs again: the earlier attempt's end no longer holds.
+    const [reopened] = await db
+      .select({ outcome: schema.dreamerCuratorTrajectoriesTable.outcome })
+      .from(schema.dreamerCuratorTrajectoriesTable);
+    expect(reopened.outcome).toBeNull();
 
     await dreamerEvidence.retract({
       organizationId,
@@ -285,11 +296,88 @@ describe("DreamerTrajectoryModel", () => {
         .where(eq(schema.dreamerRecordsTable.userId, alice)),
     );
     expect(await trajectoryIds()).toHaveLength(3);
+    // Left behind, yet no admin reads it.
+    expect(
+      await DreamerTrajectoryModel.findById({ organizationId, id: withdrawn }),
+    ).toBeNull();
+    expect(
+      (
+        await DreamerTrajectoryModel.findForRun({
+          organizationId,
+          runId: lease.id,
+        })
+      ).map(({ id }) => id),
+    ).not.toContain(withdrawn);
 
     expect(await DreamerTrajectoryModel.sweep()).toBe(2);
 
     expect(await trajectoryIds()).toEqual([kept]);
     expect(withdrawn).not.toBe(kept);
     expect(await db.select().from(schema.dreamerCuratorTurnsTable)).toEqual([]);
+  });
+
+  test("a host answer goes to the latest logged turn that made the call, once, and nowhere when none did", async ({
+    makeOrganization,
+  }) => {
+    const organizationId = (await makeOrganization()).id;
+    const lease = await claimedRun(organizationId);
+    const id = await DreamerTrajectoryModel.open({
+      lease,
+      scopeKey: "repo:github.com/acme/app",
+      recordIds: [],
+      labels: [],
+    });
+    if (!id) throw new Error("a trajectory was not opened");
+    const asks = (ordinal: number, callId: string) =>
+      DreamerTrajectoryModel.appendTurn({
+        trajectoryId: id,
+        ordinal,
+        purpose: "agent",
+        input: null,
+        output: {
+          kind: "answered",
+          content: "",
+          toolCalls: [{ id: callId, name: "submit_proposal", arguments: {} }],
+          usage: { inputTokens: 1, outputTokens: 1 },
+        },
+      });
+    // Turn 1 was logged, superseded after a restart by a turn 1 that asked
+    // another call, then turn 2 was asked.
+    await asks(1, "old-call");
+    await asks(1, "new-call");
+    await turn(id, 2);
+    const answer = (callId: string) =>
+      DreamerTrajectoryModel.appendHostResult({
+        trajectoryId: id,
+        hostResult: {
+          callId,
+          tool: "submit_proposal",
+          result: { status: "accepted" },
+        },
+      });
+
+    await answer("new-call");
+    await answer("new-call");
+    await answer("never-asked");
+
+    const trajectory = await DreamerTrajectoryModel.findById({
+      organizationId,
+      id,
+    });
+    expect(
+      trajectory?.turns.map(({ ordinal, hostResults }) => [
+        ordinal,
+        hostResults.map(({ callId }) => callId),
+      ]),
+    ).toEqual([
+      [1, []],
+      [1, ["new-call"]],
+      [2, []],
+    ]);
+    expect(trajectory).toMatchObject({
+      turnCount: 3,
+      inputTokens: 3,
+      outputTokens: 3,
+    });
   });
 });

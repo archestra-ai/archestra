@@ -696,39 +696,127 @@ export type DreamerStageTokens = Partial<
 // === Curator trajectories ===
 
 /** What a curator model turn was for. */
-export type DreamerCuratorTurnPurpose = "agent" | "compaction";
+export const DreamerCuratorTurnPurposeSchema = z.enum(["agent", "compaction"]);
+export type DreamerCuratorTurnPurpose = z.infer<
+  typeof DreamerCuratorTurnPurposeSchema
+>;
 
 /**
  * The messages a turn added after the agent's last answer: the brief of the
  * first turn, then each turn's tool results.
  */
-export type DreamerCuratorTurnInput = Array<
-  | { role: "user"; content: string }
-  | {
-      role: "tool";
-      toolCallId: string;
-      name: string;
-      content: string;
-      isError: boolean;
-    }
+export const DreamerCuratorTurnInputSchema = z.array(
+  z.discriminatedUnion("role", [
+    z.object({ role: z.literal("user"), content: z.string() }),
+    z.object({
+      role: z.literal("tool"),
+      toolCallId: z.string(),
+      name: z.string(),
+      content: z.string(),
+      isError: z.boolean(),
+    }),
+  ]),
+);
+export type DreamerCuratorTurnInput = z.infer<
+  typeof DreamerCuratorTurnInputSchema
+>;
+
+/** Why a summary turn was not taken; the scope goes on uncompacted. */
+export const DreamerCuratorCompactionFailureSchema = z.enum([
+  "model_failed",
+  "truncated",
+  "unstorable",
+]);
+export type DreamerCuratorCompactionFailure = z.infer<
+  typeof DreamerCuratorCompactionFailureSchema
 >;
 
 /** A turn's answer as a trajectory keeps it: the reasoning stays with the provider's turn, not here. */
-export type DreamerCuratorTurnOutput =
-  | {
-      kind: "answered";
-      content: string;
-      toolCalls: Array<{
-        id: string;
-        name: string;
-        arguments: Record<string, unknown>;
-      }>;
-      usage: { inputTokens: number; outputTokens: number };
-    }
-  | { kind: "failed"; reason: DreamerCuratorCompactionFailure };
+export const DreamerCuratorTurnOutputSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("answered"),
+    content: z.string(),
+    toolCalls: z.array(
+      z.object({
+        id: z.string(),
+        name: z.string(),
+        arguments: z.record(z.string(), z.unknown()),
+      }),
+    ),
+    usage: z.object({ inputTokens: z.number(), outputTokens: z.number() }),
+  }),
+  z.object({
+    kind: z.literal("failed"),
+    reason: DreamerCuratorCompactionFailureSchema,
+    /** What the provider billed for the call, when it answered. */
+    usage: z
+      .object({ inputTokens: z.number(), outputTokens: z.number() })
+      .nullable()
+      .optional(),
+  }),
+]);
+export type DreamerCuratorTurnOutput = z.infer<
+  typeof DreamerCuratorTurnOutputSchema
+>;
 
-/** Why a summary turn was not taken; the scope goes on uncompacted. */
-export type DreamerCuratorCompactionFailure =
-  | "model_failed"
-  | "truncated"
-  | "unstorable";
+/** What the host answered one of a turn's host-tool calls with. */
+export const DreamerCuratorHostResultSchema = z.object({
+  callId: z.string(),
+  tool: z.enum(["resolve_target", "submit_proposal"]),
+  result: z.record(z.string(), z.unknown()),
+});
+export type DreamerCuratorHostResult = z.infer<
+  typeof DreamerCuratorHostResultSchema
+>;
+
+/** An insight the curator left without a proposal, and why. */
+export const DreamerCuratorSkippedSchema = z.strictObject({
+  insight_id: z.string(),
+  category: DreamerSkipReasonSchema,
+  detail: z.string(),
+});
+
+/** How a curator scope's agent ended. */
+export const DreamerCuratorScopeOutcomeSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("done"),
+    skipped: z.array(DreamerCuratorSkippedSchema),
+  }),
+  z.object({ kind: z.literal("failed"), reason: z.string() }),
+]);
+export type DreamerCuratorScopeOutcome = z.infer<
+  typeof DreamerCuratorScopeOutcomeSchema
+>;
+
+/** A curator scope's trajectory as a run lists it. */
+export const DreamerTrajectorySummarySchema = z.object({
+  id: z.string().uuid(),
+  scopeKey: z.string(),
+  turnCount: z.number().int(),
+  inputTokens: z.number().int(),
+  outputTokens: z.number().int(),
+  outcome: DreamerCuratorScopeOutcomeSchema.nullable(),
+  createdAt: z.coerce.date(),
+});
+export type DreamerTrajectorySummary = z.infer<
+  typeof DreamerTrajectorySummarySchema
+>;
+
+/** One turn of a trajectory. */
+export const DreamerTrajectoryTurnSchema = z.object({
+  id: z.string().uuid(),
+  ordinal: z.number().int(),
+  purpose: DreamerCuratorTurnPurposeSchema,
+  input: DreamerCuratorTurnInputSchema.nullable(),
+  output: DreamerCuratorTurnOutputSchema,
+  hostResults: z.array(DreamerCuratorHostResultSchema),
+  createdAt: z.coerce.date(),
+});
+export type DreamerTrajectoryTurn = z.infer<typeof DreamerTrajectoryTurnSchema>;
+
+/** A curator scope's trajectory with its turns, in the order they were kept. */
+export const DreamerTrajectorySchema = DreamerTrajectorySummarySchema.extend({
+  runId: z.string().uuid(),
+  turns: z.array(DreamerTrajectoryTurnSchema),
+});
+export type DreamerTrajectory = z.infer<typeof DreamerTrajectorySchema>;

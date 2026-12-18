@@ -7,10 +7,10 @@ import { FederatedCredentialClaimConditionsSchema } from "./service-account-fede
 
 /**
  * What a person approved when they let a service account act on their behalf:
- * the version of every allowed agent and every federated credential the
- * account can be signed in with. Comparing it with the live values is how a
- * delegation notices that the agent it runs, or who can sign in as the
- * account, changed after approval.
+ * the version of every allowed agent, every federated credential the account
+ * can be signed in with, and every schedule that runs as it. Comparing it with
+ * the live values is how a delegation notices that the agent it runs, or who
+ * or what can make the account act, changed after approval.
  */
 export const DelegationScopeSchema = z.object({
   /** Agent id -> the agent's version when approved. */
@@ -24,6 +24,16 @@ export const DelegationScopeSchema = z.object({
       claimConditions: FederatedCredentialClaimConditionsSchema,
     }),
   ),
+  /** Absent from approvals made before schedules were part of the scope. */
+  schedules: z
+    .array(
+      z.object({
+        id: z.string(),
+        agentId: z.string(),
+        messageTemplate: z.string(),
+      }),
+    )
+    .optional(),
 });
 export type DelegationScope = z.infer<typeof DelegationScopeSchema>;
 
@@ -70,6 +80,8 @@ export const DelegationPausedReasonSchema = z.enum([
   "agent_changed",
   /** A federated credential was added, changed or removed. */
   "federated_credentials_changed",
+  /** A schedule that runs as the account was added, or what it runs changed. */
+  "schedules_changed",
   /** The account has an API key, which signs in without a workload identity. */
   "service_account_has_api_keys",
   /** The person can no longer use an allowed agent. */
@@ -108,6 +120,15 @@ export const MyDelegationResponseSchema = OnBehalfOfResponseSchema.extend({
       issuer: z.string(),
       audience: z.string(),
       subject: z.string(),
+    }),
+  ),
+  /** Schedules that run as the account, and so act for the person. */
+  schedules: z.array(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      cronExpression: z.string(),
+      timezone: z.string(),
     }),
   ),
 });

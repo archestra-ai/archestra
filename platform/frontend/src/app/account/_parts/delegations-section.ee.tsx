@@ -26,6 +26,7 @@ const PAUSED_REASON_LABELS: Record<
 > = {
   agent_changed: "An agent changed",
   federated_credentials_changed: "Who can sign in as it changed",
+  schedules_changed: "A schedule that runs as it changed",
   service_account_has_api_keys: "It has API keys",
   user_lost_agent_access: "You can no longer use an agent",
   user_inactive: "Your account is inactive",
@@ -33,7 +34,7 @@ const PAUSED_REASON_LABELS: Record<
 
 /**
  * Service accounts that ask to act on your behalf, shown only when one does.
- * Approving covers the agents and sign-ins listed, as they are now.
+ * Approving covers the agents, sign-ins and schedules listed, as they are now.
  */
 export function DelegationsSection() {
   const { data: delegations } = useMyDelegations();
@@ -59,6 +60,11 @@ export function DelegationsSection() {
       id: "signs-in-as",
       header: "Signs in as",
       cell: ({ row }) => <SignsInAs delegation={row.original} />,
+    },
+    {
+      id: "schedules",
+      header: "Schedules",
+      cell: ({ row }) => <Schedules delegation={row.original} />,
     },
     {
       id: "status",
@@ -133,6 +139,29 @@ function SignsInAs({ delegation }: { delegation: MyDelegation }) {
               <code className="text-xs">{credential.subject}</code>
             </TooltipTrigger>
             <TooltipContent>{credential.issuer}</TooltipContent>
+          </Tooltip>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** The schedules that run as the account; when they run on hover. */
+function Schedules({ delegation }: { delegation: MyDelegation }) {
+  if (delegation.schedules.length === 0) {
+    return <span className="text-muted-foreground">None</span>;
+  }
+  return (
+    <ul>
+      {delegation.schedules.map((schedule) => (
+        <li key={schedule.id}>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <span>{schedule.name}</span>
+            </TooltipTrigger>
+            <TooltipContent>
+              <code>{schedule.cronExpression}</code> {schedule.timezone}
+            </TooltipContent>
           </Tooltip>
         </li>
       ))}

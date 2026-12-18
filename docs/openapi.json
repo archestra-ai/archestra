@@ -581422,6 +581422,12 @@
                   "messageTemplate": {
                     "type": "string",
                     "minLength": 1
+                  },
+                  "serviceAccountId": {
+                    "description": "Run as this service account instead of the caller. Takes what issuing the account a credential takes.",
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                   }
                 },
                 "required": [
@@ -587815,6 +587821,7 @@
                             "enum": [
                               "agent_changed",
                               "federated_credentials_changed",
+                              "schedules_changed",
                               "service_account_has_api_keys",
                               "user_lost_agent_access",
                               "user_inactive"
@@ -588332,6 +588339,7 @@
                             "enum": [
                               "agent_changed",
                               "federated_credentials_changed",
+                              "schedules_changed",
                               "service_account_has_api_keys",
                               "user_lost_agent_access",
                               "user_inactive"
@@ -588943,6 +588951,7 @@
                             "enum": [
                               "agent_changed",
                               "federated_credentials_changed",
+                              "schedules_changed",
                               "service_account_has_api_keys",
                               "user_lost_agent_access",
                               "user_inactive"
@@ -650832,6 +650841,7 @@
                           "enum": [
                             "agent_changed",
                             "federated_credentials_changed",
+                            "schedules_changed",
                             "service_account_has_api_keys",
                             "user_lost_agent_access",
                             "user_inactive"
@@ -650913,6 +650923,33 @@
                           ],
                           "additionalProperties": false
                         }
+                      },
+                      "schedules": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            },
+                            "cronExpression": {
+                              "type": "string"
+                            },
+                            "timezone": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name",
+                            "cronExpression",
+                            "timezone"
+                          ],
+                          "additionalProperties": false
+                        }
                       }
                     },
                     "required": [
@@ -650924,7 +650961,8 @@
                       "approvedAt",
                       "serviceAccount",
                       "agents",
-                      "federatedCredentials"
+                      "federatedCredentials",
+                      "schedules"
                     ],
                     "additionalProperties": false
                   }
@@ -651227,6 +651265,7 @@
                         "enum": [
                           "agent_changed",
                           "federated_credentials_changed",
+                          "schedules_changed",
                           "service_account_has_api_keys",
                           "user_lost_agent_access",
                           "user_inactive"
@@ -651547,6 +651586,7 @@
                         "enum": [
                           "agent_changed",
                           "federated_credentials_changed",
+                          "schedules_changed",
                           "service_account_has_api_keys",
                           "user_lost_agent_access",
                           "user_inactive"

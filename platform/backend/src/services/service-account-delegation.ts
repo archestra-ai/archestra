@@ -32,10 +32,11 @@ import type {
  *   an agent through a built-in tool (there is none).
  * - It covers only the agents it names. A subagent is a different agent, so
  *   it does not inherit the delegation.
- * - The approval is for what the person saw: the agents' versions and who can
- *   sign in as the account (its federated credentials). If an agent's prompt
- *   or tools change, or a credential is added or changed, it pauses until the
- *   person approves again.
+ * - The approval is for what the person saw: the agents' versions, who can
+ *   sign in as the account (its federated credentials), and the schedules
+ *   that run as it. If an agent's prompt or tools change, a credential is
+ *   added or changed, or a schedule is added or made to run something else, it
+ *   pauses until the person approves again.
  * - An account with an API key pauses it: a key signs in without a workload
  *   identity, so anyone holding one could act as the person.
  * - The person must still be an active member who can use every agent.
@@ -111,7 +112,7 @@ export async function listMyDelegations(
   const delegations = await ServiceAccountDelegationModel.listForUser(caller);
   return Promise.all(
     delegations.map(async (delegation) => {
-      const [evaluation, account, credentials, agentNames, live] =
+      const [evaluation, account, credentials, agentNames, live, schedules] =
         await Promise.all([
           evaluate(delegation),
           ServiceAccountModel.findAccount(
@@ -130,6 +131,9 @@ export async function listMyDelegations(
             organizationId: caller.organizationId,
             agentIds: delegation.agentIds,
           }),
+          ServiceAccountDelegationModel.listSchedules(
+            delegation.serviceAccountId,
+          ),
         ]);
       return {
         ...toResponse(
@@ -153,6 +157,12 @@ export async function listMyDelegations(
           issuer: credential.issuer,
           audience: credential.audience,
           subject: credential.subject,
+        })),
+        schedules: schedules.map(({ id, name, cronExpression, timezone }) => ({
+          id,
+          name,
+          cronExpression,
+          timezone,
         })),
       };
     }),
@@ -315,6 +325,8 @@ async function evaluate(delegation: SelectServiceAccountDelegation): Promise<{
     reasons.push("agent_changed");
   if (!sameCredentials(delegation.approvedScope, live))
     reasons.push("federated_credentials_changed");
+  if (!schedulesApproved(delegation.approvedScope, live))
+    reasons.push("schedules_changed");
   if (keys > 0) reasons.push("service_account_has_api_keys");
   if (agentAccess.some((allowed) => !allowed))
     reasons.push("user_lost_agent_access");
@@ -352,6 +364,26 @@ function sameCredentials(
     canonical(approved.federatedCredentials) ===
     canonical(live.federatedCredentials)
   );
+}
+
+/**
+ * Every live schedule was approved as it is. Removing one, or changing only
+ * when it runs, does not widen what the account does.
+ */
+function schedulesApproved(
+  approved: DelegationScope,
+  live: DelegationScope,
+): boolean {
+  const approvedById = new Map(
+    (approved.schedules ?? []).map((schedule) => [schedule.id, schedule]),
+  );
+  return (live.schedules ?? []).every((schedule) => {
+    const seen = approvedById.get(schedule.id);
+    return (
+      seen?.agentId === schedule.agentId &&
+      seen.messageTemplate === schedule.messageTemplate
+    );
+  });
 }
 
 /** JSON with object keys sorted, so equal values always compare equal. */

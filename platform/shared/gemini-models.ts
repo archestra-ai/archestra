@@ -57,6 +57,16 @@ const NAMED_GEMINI_ROBOTICS_MODEL_RE =
   /^gemini-robotics-er-\d+(?:\.\d+)?(?:-preview)?(?:-\d[\d-]*)?$/;
 const UNDOCUMENTED_GEMINI_ROBOTICS_MODEL_RE = /^gemini-robotics-er-.*-info$/;
 
+// Gemini Helium: a GA GenerateContent text model whose id drops the generation
+// (it succeeds `gemini-4-hydrogen`). Served from `global` and the `us`
+// multi-region, not from ordinary regions. It takes a `thinkingLevel`
+// (`MINIMAL` through `XHIGH`, `HIGH` by default), returns thought summaries,
+// and rejects `thinking_budget` with a 400.
+// https://docs.cloud.google.com/gemini/platform/models/gemini/helium
+// https://docs.cloud.google.com/gemini/platform/models/guides/gemini-helium
+const NAMED_GEMINI_THINKING_LEVEL_MODEL_RE =
+  /^gemini-helium(?:-preview)?(?:-\d[\d-]*)?$/;
+
 /**
  * Named Gemini release lines the chat cannot serve, with the reason:
  * - Gemini Omni (`gemini-omni-*`): video output through the Interactions API
@@ -106,8 +116,8 @@ const GEMINI_THINKING_LEVEL_MIN_VERSION: GeminiVersion = [3, 0];
 
 /**
  * Why a provider catalog id is or is not offered:
- * - `usable` — first-class Gemini embeddings, named Nano Banana and Robotics ER
- *   releases, and text/image `gemini-`/`gemma-` chat models at or above
+ * - `usable` — first-class Gemini embeddings, named Nano Banana, Robotics ER
+ *   and Helium releases, and text/image `gemini-`/`gemma-` chat models at or above
  *   {@link GEMINI_FAMILY_MIN_VERSION}.
  * - `excluded` — deliberately left out: TTS/audio/live transports, named
  *   releases the chat cannot serve (Omni, Transcribe), older generations,
@@ -173,7 +183,8 @@ export function isUsableGeminiCatalogModel(modelId: string): boolean {
  *   {@link GEMINI_GLOBAL_ENDPOINT_MIN_EMBEDDING_VERSION} on.
  * - `gemini-<major>.<minor>` chat models — global from
  *   {@link GEMINI_GLOBAL_ENDPOINT_MIN_VERSION} on.
- * - Named Nano Banana image and Robotics ER releases — global-only.
+ * - Named Nano Banana image, Robotics ER and Helium releases — global (Helium
+ *   also answers on the `us` multi-region, but not on ordinary regions).
  *
  * Only meaningful in Vertex AI mode; the Gemini API (API-key mode) has one
  * global host and no notion of a location.
@@ -249,6 +260,9 @@ export function supportsGeminiThoughtSummaries(modelId: string): boolean {
   if (!id.startsWith("gemini-") || id.includes("flash-lite")) {
     return false;
   }
+  if (NAMED_GEMINI_THINKING_LEVEL_MODEL_RE.test(id)) {
+    return true;
+  }
   if (NON_TEXT_GEMINI_PATTERNS.some((pattern) => id.includes(pattern))) {
     return false;
   }
@@ -281,6 +295,9 @@ export function geminiMinimalThinkingConfig(
   if (NON_TEXT_GEMINI_PATTERNS.some((pattern) => id.includes(pattern))) {
     return null;
   }
+  if (NAMED_GEMINI_THINKING_LEVEL_MODEL_RE.test(id)) {
+    return { thinkingLevel: "low" };
+  }
 
   const version = parseGeminiFamilyVersion(id);
   if (
@@ -306,6 +323,9 @@ export function supportsGeminiThinkingEffort(modelId: string): boolean {
 
   if (!id.startsWith("gemini-")) {
     return false;
+  }
+  if (NAMED_GEMINI_THINKING_LEVEL_MODEL_RE.test(id)) {
+    return true;
   }
   if (NON_TEXT_GEMINI_PATTERNS.some((pattern) => id.includes(pattern))) {
     return false;
@@ -347,9 +367,11 @@ export function geminiThinkingConfigForEffort(
 /**
  * Pro is the exception: asking it for less than `low` is a hard 400
  * ("Thinking level MINIMAL is not supported"), not a silently-ignored hint.
+ * Helium documents `MINIMAL` on the API.
  */
 function acceptsGeminiMinimalThinking(modelId: string): boolean {
-  return modelId.toLowerCase().includes("flash");
+  const id = modelId.toLowerCase();
+  return id.includes("flash") || NAMED_GEMINI_THINKING_LEVEL_MODEL_RE.test(id);
 }
 
 /**
@@ -397,11 +419,12 @@ export function geminiFamily(modelId: string): string | undefined {
 const GEMINI_TEXT_FAMILY_RE =
   /^(gemini-\d+(?:\.\d+)?-(?:flash-lite|flash|pro))(?:-(?:preview(?:-(?:customtools|\d[\d-]*))?|latest|\d[\d-]*))?$/;
 
-/** Named releases whose id carries no Gemini generation, all global-only. */
+/** Named releases whose id carries no Gemini generation, all routed to global. */
 function isNamedGlobalGeminiModel(lowerId: string): boolean {
   return (
     NAMED_GEMINI_IMAGE_MODEL_RE.test(lowerId) ||
-    NAMED_GEMINI_ROBOTICS_MODEL_RE.test(lowerId)
+    NAMED_GEMINI_ROBOTICS_MODEL_RE.test(lowerId) ||
+    NAMED_GEMINI_THINKING_LEVEL_MODEL_RE.test(lowerId)
   );
 }
 

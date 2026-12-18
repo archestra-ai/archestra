@@ -1,5 +1,33 @@
 # Changelog
 
+## [1.5.6](https://github.com/archestra-ai/archestra/compare/platform-v1.5.5...platform-v1.5.6) (2026-12-18)
+
+
+### Features
+
+* **mcp:** sign in to remote MCP servers with a Client ID Metadata Document (backport release/1.5) ([#12529](https://github.com/archestra-ai/archestra/issues/12529)) ([ab4caa0](https://github.com/archestra-ai/archestra/commit/ab4caa0eb1aaef084253ffd699204c6dc0a36abd))
+* **usage:** add "This month so far" and "This year so far" time ranges (backport release/1.5) ([#12543](https://github.com/archestra-ai/archestra/issues/12543)) ([75d4226](https://github.com/archestra-ai/archestra/commit/75d4226da7a5e1bef750cef313c33ce1899808c3))
+
+
+### Bug Fixes
+
+* **agents:** upgrade liberror-perl for CVE-2026-119252 (backport release/1.5) ([#12528](https://github.com/archestra-ai/archestra/issues/12528)) ([ee4b4b9](https://github.com/archestra-ai/archestra/commit/ee4b4b936d2c0730be37e6ffd2c87d23c95b242d))
+* **agents:** upgrade the base image's perl and krb5 for new CVEs (backport release/1.5) ([#12542](https://github.com/archestra-ai/archestra/issues/12542)) ([c886e7b](https://github.com/archestra-ai/archestra/commit/c886e7bf5f2fc4026153e84bdbf64601808e5d1f))
+* **dev:** make a lite stack without a cluster ready, and keep port 9000 free (backport release/1.5) ([#12505](https://github.com/archestra-ai/archestra/issues/12505)) ([a8e4ad9](https://github.com/archestra-ai/archestra/commit/a8e4ad93c9325f3fedf25268994ba4956dacf09d))
+* **images:** clear new CVEs in sandbox-base and the Hermes Node runtime (backport release/1.5) ([#12549](https://github.com/archestra-ai/archestra/issues/12549)) ([6557aa0](https://github.com/archestra-ai/archestra/commit/6557aa0de404a4e6ea65e47579710cdd365d807b))
+
+
+### Miscellaneous Chores
+
+* update client versions (release/1.5) ([#12519](https://github.com/archestra-ai/archestra/issues/12519)) ([58a01d1](https://github.com/archestra-ai/archestra/commit/58a01d1642945c9d6c45c1f3f755edc09fd9fd69))
+
+## [1.5.5](https://github.com/archestra-ai/archestra/compare/platform-v1.5.4...platform-v1.5.5) (2026-12-17)
+
+
+### Bug Fixes
+
+* **llm-proxy:** let a virtual key use several keys of an endpoint provider (backport release/1.5) ([#12511](https://github.com/archestra-ai/archestra/issues/12511)) ([64d46eb](https://github.com/archestra-ai/archestra/commit/64d46ebffc4501a0bf1e17a2ae356748703a49fe))
+
 ## [1.5.4](https://github.com/archestra-ai/archestra/compare/platform-v1.5.3...platform-v1.5.4) (2026-12-17)
 
 

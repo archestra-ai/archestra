@@ -1,8 +1,13 @@
 "use client";
 
+import { ArrowUpRight, UserRound } from "lucide-react";
 import Link from "@/components/link";
+import {
+  describeServiceAccount,
+  ServiceAccountRow,
+  ServiceAccountSelect,
+} from "@/components/service-account-select";
 import { Label } from "@/components/ui/label";
-import { SearchableSelect } from "@/components/ui/searchable-select";
 import { useScopedCapabilities } from "@/lib/auth/auth.query";
 import { holdsItemGrant } from "@/lib/auth/auth.utils";
 import {
@@ -11,7 +16,6 @@ import {
 } from "@/lib/service-account.query";
 
 const SERVICE_ACCOUNT_PREFIX = "service-account:";
-const YOU = "you";
 
 /** The service account a schedule runs as, or null when it runs as a person. */
 export function scheduleServiceAccountId(actorUserId: string): string | null {
@@ -37,31 +41,32 @@ export function RunAsField({
 }) {
   const { data: grants } = useScopedCapabilities(open);
   const { data: all = [] } = useServiceAccounts({ enabled: open });
-  const accounts = all.filter((account) =>
-    holdsItemGrant({
-      grants,
-      resource: "serviceAccount",
-      action: "update",
-      id: account.id,
-    }),
+  const accounts = all.filter(
+    (account) =>
+      !account.disabled &&
+      holdsItemGrant({
+        grants,
+        resource: "serviceAccount",
+        action: "update",
+        id: account.id,
+      }),
   );
   if (accounts.length === 0) return null;
 
   return (
     <div className="space-y-2">
       <Label htmlFor="schedule-run-as">Run as</Label>
-      <SearchableSelect
+      <ServiceAccountSelect
         id="schedule-run-as"
-        value={value ?? YOU}
-        onValueChange={(next) => onValueChange(next === YOU ? null : next)}
-        pinnedItems={[{ value: YOU, label: "You" }]}
-        items={accounts.map((account) => ({
-          value: account.id,
-          label: account.name,
-          description: account.description ?? undefined,
-        }))}
-        searchPlaceholder="Search service accounts"
         className="w-full"
+        value={value}
+        onValueChange={onValueChange}
+        accounts={accounts}
+        noneOption={{
+          label: "You",
+          description: "Runs with your access and connections",
+          icon: <UserRound className="size-3" aria-hidden />,
+        }}
       />
     </div>
   );
@@ -75,15 +80,25 @@ export function RunAsSummary({
 }) {
   const { data: account } = useServiceAccount(serviceAccountId);
   return (
-    <div className="space-y-1">
+    <div className="space-y-2">
       <Label>Run as</Label>
-      <p className="text-sm">
-        <Link
-          href={`/settings/service-accounts/${serviceAccountId}`}
-          className="cursor-pointer hover:underline"
-        >
-          {account?.name ?? "Service account"}
-        </Link>
+      <Link
+        href={`/settings/service-accounts/${serviceAccountId}`}
+        className="group flex cursor-pointer items-center gap-3 rounded-md border px-3 py-1.5 transition-colors hover:bg-accent/50"
+      >
+        <div className="min-w-0 flex-1">
+          <ServiceAccountRow
+            name={account?.name ?? "Service account"}
+            subtitle={account ? describeServiceAccount(account) : undefined}
+          />
+        </div>
+        <ArrowUpRight
+          className="size-4 shrink-0 text-muted-foreground group-hover:text-foreground"
+          aria-hidden
+        />
+      </Link>
+      <p className="text-xs text-muted-foreground">
+        Set when the schedule was created.
       </p>
     </div>
   );

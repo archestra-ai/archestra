@@ -216,7 +216,6 @@ const live = (owner, day) => ({
   owner,
   day,
   repo: "git@github.com:archestra-ai/archestra.git",
-  content_hash: `h-${owner}-${day}`,
   friction,
 });
 const context = {
@@ -378,6 +377,19 @@ assert.equal(rendered.index[0].evidence_file, "/evidence/i-1.md");
 assert.equal(rendered.index[0].evidence_lines, rendered.files[0].lines);
 assert.deepEqual([rendered.index[0].sessions, rendered.index[0].pieces], [1, 1]);
 assert.equal(dreamer.evidenceFiles(evidenceInput), evidenceJson);
+
+// --- Applying edits: each anchor on the file as it is, not on another edit's text
+const applyEdits = (file, edits) => JSON.parse(dreamer.applyEdits(JSON.stringify({ file, edits })));
+const alphaBeta = [
+  { replace: { anchor: "Alpha one", with: "Alpha Beta" } },
+  { replace: { anchor: "Beta", with: "Gamma" } },
+];
+assert.deepEqual(applyEdits("Alpha one\nBeta two\n", alphaBeta), {
+  applied: { text: "Alpha Beta\nGamma two\n", stale: [] },
+});
+assert.deepEqual(applyEdits("Alpha one, Beta two\n", alphaBeta), {
+  rejected: { overlapping_edits: { first: 0, second: 1 } },
+});
 
 // --- Canonical repos, frozen-target hashes and person aliases
 const repoCases = require("../dreamer-core/src/canonical_repo_cases.json");

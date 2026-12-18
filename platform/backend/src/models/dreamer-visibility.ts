@@ -134,18 +134,6 @@ export function proposalCitesPiece(piece: {
   )`;
 }
 
-/** Whether one of the proposals row's live citations is the person's. */
-export function proposalCites(userId: string): SQL<boolean> {
-  return sql<boolean>`exists (
-    select 1 from (${proposalCitations()}) pc where pc.user_id = ${userId}
-  )`;
-}
-
-/** Whether the proposals row's live citations all bind to one known canonical repo. */
-export function proposalOneRepo(): SQL<boolean> {
-  return sql<boolean>`(${proposalCanonicalRepo()} is not null)`;
-}
-
 /**
  * The one canonical repo the proposals row's live citations all bind to, or
  * null when they bind to several, to none, or to an unknown one.
@@ -204,13 +192,6 @@ export function insightPeopleCount(): SQL<number> {
   );
 }
 
-/** How many people the proposals row's live citations come from. */
-export function proposalPeopleCount(): SQL<number> {
-  return sql<number>`(
-    select count(distinct pc.user_id)::int from (${proposalCitations()}) pc
-  )`.mapWith(Number);
-}
-
 /**
  * The column with its table's name, for a subquery that refers to the outer
  * row. Drizzle leaves a column of a one-table select unqualified in the select
@@ -221,6 +202,13 @@ export function qualified(column: AnyPgColumn): SQL {
 }
 
 // === internal ===
+
+/** Whether one of the proposals row's live citations is the person's. */
+function proposalCites(userId: string): SQL<boolean> {
+  return sql<boolean>`exists (
+    select 1 from (${proposalCitations()}) pc where pc.user_id = ${userId}
+  )`;
+}
 
 const DEFAULT_TEAM_PEOPLE: number = JSON.parse(defaultThresholds()).team_people;
 

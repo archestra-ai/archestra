@@ -97,17 +97,24 @@ export function useDreamerProposals(params: {
     },
     enabled: params.enabled,
     refetchInterval: (query) =>
-      query.state.data?.some((proposal) => waitsForComputer(proposal.apply))
-        ? WAIT_CHECK_MS
-        : false,
+      query.state.data?.some(waitsForComputer) ? WAIT_CHECK_MS : false,
   });
 }
 
 /** An apply or undo on the computer ends whenever its tray icon is done: poll until then. */
 const WAIT_CHECK_MS = 2_000;
 
-function waitsForComputer(apply: DreamerApply | null | undefined): boolean {
+/**
+ * Whether the proposal's apply or undo waits for the person's computer. Once
+ * its Sink is gone (superseded or labeled bad), the program's report of it is
+ * refused: it waits for nothing.
+ */
+export function waitsForComputer({
+  sink,
+  apply,
+}: Pick<DreamerProposal, "sink" | "apply">): boolean {
   return (
+    sink === "archestra_cli" &&
     apply?.sink === "archestra_cli" &&
     (apply.state === "running" || apply.state === "undoing")
   );
@@ -124,7 +131,9 @@ export function useDreamerProposal(id: string) {
       return data ?? null;
     },
     refetchInterval: (query) =>
-      waitsForComputer(query.state.data?.apply) ? WAIT_CHECK_MS : false,
+      query.state.data && waitsForComputer(query.state.data)
+        ? WAIT_CHECK_MS
+        : false,
   });
 }
 

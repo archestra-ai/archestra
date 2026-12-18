@@ -249,6 +249,31 @@ impl TargetLedger {
                 start
             }
         };
+        let (span, old, new) = self.rewrite(start, anchor, with);
+        let (first_line, last_line) = (*span.start(), *span.end());
+        let old_lines: Vec<&str> = old.split_inclusive('\n').map(trim_newline).collect();
+        let new_lines: Vec<&str> = new.split_inclusive('\n').map(trim_newline).collect();
+        let kept = kept_old_lines(&old_lines, &new_lines);
+        let touches_protected = (first_line..=last_line)
+            .any(|line| self.protected.contains(&line) && !kept.contains(&(line - first_line)));
+        if touches_protected {
+            return Err(FitRejection::DeletesProtected { edit: index });
+        }
+        Ok(Resolved {
+            span: Some(first_line..=last_line),
+            changed: new_lines.len() - kept.len(),
+            delta: new_lines.len() as i64 - old_lines.len() as i64,
+        })
+    }
+
+    /// The lines of the base that replacing `anchor` at `start` by `with` rewrites, with their
+    /// text before and after.
+    fn rewrite(
+        &self,
+        start: usize,
+        anchor: &str,
+        with: &str,
+    ) -> (RangeInclusive<usize>, String, String) {
         let end = start + anchor.len();
         let first_line = self.line_of(start);
         let mut last_line = self.line_of(end - 1);
@@ -266,19 +291,7 @@ impl TargetLedger {
             old.push_str(next);
             new.push_str(next);
         }
-        let old_lines: Vec<&str> = old.split_inclusive('\n').map(trim_newline).collect();
-        let new_lines: Vec<&str> = new.split_inclusive('\n').map(trim_newline).collect();
-        let kept = kept_old_lines(&old_lines, &new_lines);
-        let touches_protected = (first_line..=last_line)
-            .any(|line| self.protected.contains(&line) && !kept.contains(&(line - first_line)));
-        if touches_protected {
-            return Err(FitRejection::DeletesProtected { edit: index });
-        }
-        Ok(Resolved {
-            span: Some(first_line..=last_line),
-            changed: new_lines.len() - kept.len(),
-            delta: new_lines.len() as i64 - old_lines.len() as i64,
-        })
+        (first_line..=last_line, old, new)
     }
 
     fn check_overlaps(&self, resolved: &[Resolved]) -> Result<(), FitRejection> {
@@ -291,11 +304,84 @@ impl TargetLedger {
             if self.accepted.iter().any(|b| overlaps(a, b)) {
                 return Err(FitRejection::OverlapsAccepted { edit: first });
             }
-            if let Some(&(second, _)) = spans[k + 1..].iter().find(|(_, b)| overlaps(a, b)) {
-                return Err(FitRejection::OverlappingEdits { first, second });
-            }
+            overlap_after(&spans, k)?;
         }
         Ok(())
+    }
+}
+
+/// A file with a proposal's edits applied.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct Applied {
+    pub text: String,
+    /// The replaces, by index, whose anchor is not in the file: their `with` went at its end.
+    pub stale: Vec<usize>,
+}
+
+/// `file` with `edits` applied as `fit` counted them: each anchor is found in `file` as given,
+/// never in text another edit wrote, so the result does not depend on the edits' order. The
+/// replaces go from the last in the file to the first, then appends and the `with` of stale
+/// anchors at the end, in edit order. In a file that changed since the base, an anchor that
+/// occurs more than once is taken at its first occurrence. Edits on the same lines are refused
+/// as `fit` refuses them.
+pub fn apply(file: &str, edits: &[Edit]) -> Result<Applied, FitRejection> {
+    struct Replace<'a> {
+        edit: usize,
+        bytes: std::ops::Range<usize>,
+        lines: RangeInclusive<usize>,
+        with: &'a str,
+    }
+    // Only its view of the file's lines is used.
+    let view = TargetLedger::new(file.to_owned(), &[], LineBudget(0));
+    let mut replaces = Vec::new();
+    let mut at_end = Vec::new();
+    let mut stale = Vec::new();
+    for (edit, e) in edits.iter().enumerate() {
+        match e {
+            Edit::Append { text } => at_end.push(text.as_str()),
+            Edit::Replace { anchor, .. } if anchor.is_empty() => {
+                return Err(FitRejection::EmptyAnchor { edit });
+            }
+            Edit::Replace { anchor, with } => match file.find(anchor.as_str()) {
+                Some(start) => replaces.push(Replace {
+                    edit,
+                    bytes: start..start + anchor.len(),
+                    lines: view.rewrite(start, anchor, with).0,
+                    with,
+                }),
+                None => {
+                    stale.push(edit);
+                    at_end.push(with);
+                }
+            },
+        }
+    }
+    let spans: Vec<_> = replaces.iter().map(|r| (r.edit, &r.lines)).collect();
+    (0..spans.len()).try_for_each(|k| overlap_after(&spans, k))?;
+    replaces.sort_by_key(|r| std::cmp::Reverse(r.bytes.start));
+    let mut text = file.to_owned();
+    for r in replaces {
+        text.replace_range(r.bytes, r.with);
+    }
+    for added in at_end.into_iter().filter(|a| !a.trim().is_empty()) {
+        if !text.is_empty() && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text.push_str(added);
+        if !added.ends_with('\n') {
+            text.push('\n');
+        }
+    }
+    Ok(Applied { text, stale })
+}
+
+/// Refuses the `k`th edit's lines when a later edit's overlap them.
+fn overlap_after(spans: &[(usize, &RangeInclusive<usize>)], k: usize) -> Result<(), FitRejection> {
+    let (first, a) = spans[k];
+    match spans[k + 1..].iter().find(|(_, b)| overlaps(a, b)) {
+        Some(&(second, _)) => Err(FitRejection::OverlappingEdits { first, second }),
+        None => Ok(()),
     }
 }
 
@@ -392,6 +478,57 @@ mod tests {
     ) -> Result<FitOutcome, FitRejection> {
         let config = WeightConfig::default();
         TargetLedger::new(base.into(), &[], config.budget(weight)).fit(kind, weight, edits, &config)
+    }
+
+    #[test]
+    fn apply_lands_every_edit_on_the_file_as_it_was() {
+        let file = "Alpha one\nBeta two\n";
+        let edits = [replace("Alpha one", "Alpha Beta"), replace("Beta", "Gamma")];
+        assert!(fit_one(file, TargetKind::Rule, w(1.0), &edits).is_ok());
+        let applied = Applied {
+            text: "Alpha Beta\nGamma two\n".into(),
+            stale: vec![],
+        };
+        assert_eq!(apply(file, &edits), Ok(applied.clone()));
+        let reversed = [edits[1].clone(), edits[0].clone()];
+        assert_eq!(apply(file, &reversed), Ok(applied));
+    }
+
+    #[test]
+    fn apply_adds_appends_and_stale_anchors_at_the_end_in_edit_order() {
+        let edits = [
+            append("first"),
+            replace("gone", "second\n"),
+            replace("b", "B"),
+            append(" \n"),
+        ];
+        assert_eq!(
+            apply("a\nb", &edits),
+            Ok(Applied {
+                text: "a\nB\nfirst\nsecond\n".into(),
+                stale: vec![1],
+            })
+        );
+    }
+
+    #[test]
+    fn apply_refuses_edits_on_the_same_lines_as_fit_does() {
+        let file = "one two\nthree\n";
+        for edits in [
+            [replace("one", "1"), replace("two", "2")],
+            // Dropping the newline joins the next line, so both rewrite line 2.
+            [replace("one two\n", "x"), replace("three", "3")],
+        ] {
+            let refused = FitRejection::OverlappingEdits {
+                first: 0,
+                second: 1,
+            };
+            assert_eq!(
+                fit_one(file, TargetKind::SkillEdit, w(1.0), &edits).map(|_| ()),
+                Err(refused)
+            );
+            assert_eq!(apply(file, &edits).map(|_| ()), Err(refused));
+        }
     }
 
     #[test]

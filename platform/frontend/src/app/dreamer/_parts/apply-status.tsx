@@ -19,6 +19,7 @@ import {
   type DreamerProposal,
   useApplyDreamerProposal,
   useUndoDreamerProposal,
+  waitsForComputer,
 } from "./dreamer.query";
 import { pullRequestLabel } from "./dreamer.utils";
 
@@ -93,6 +94,17 @@ function applyViewOf({
   switch (apply.state) {
     case "running":
     case "undoing":
+      if (
+        apply.sink === "archestra_cli" &&
+        !waitsForComputer({ sink, apply })
+      ) {
+        // Its Sink went while it waited (superseded or labeled bad): the
+        // computer's report of it is refused, so an apply never lands and an
+        // undo never happens.
+        return apply.state === "running"
+          ? { kind: "none" }
+          : { kind: "on_computer", canUndo: false, undoError: null, whose };
+      }
       return {
         kind: "waiting",
         sink: apply.sink,

@@ -23,7 +23,9 @@ export function canonicalRepoSql(raw: SQLWrapper): SQL<CanonicalRepo | null> {
   // Same steps as `canonical_repo`: refuse non-ASCII, trim ASCII whitespace
   // and refuse any left inside, split into host and path (URL or scp-like
   // `[user@]host:path`), drop the trailing run of `/` and `.git` (any case),
-  // keep non-empty segments, need at least two.
+  // keep non-empty segments, need at least two. The "C" collation keeps the
+  // case-insensitive match and `lower` ASCII-only whatever the database's
+  // locale, as in Rust.
   return sql<CanonicalRepo | null>`(
     select case
       when s.host <> ''
@@ -45,7 +47,7 @@ export function canonicalRepoSql(raw: SQLWrapper): SQL<CanonicalRepo | null> {
           end
           else regexp_match(t.v, '^(?:[^/:]*@)?([^/:@]{2,}):(.*)$')
         end as parts
-        from (select btrim(${raw}, ${ASCII_WHITESPACE}) as v) t
+        from (select btrim(${raw}, ${ASCII_WHITESPACE}) collate "C" as v) t
       ) m
     ) s
   )`;

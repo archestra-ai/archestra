@@ -111,6 +111,8 @@ export const dreamerCore = {
       napi.canonicalRepo(JSON.stringify(input)),
     ),
   frozenTargetHash: napi.frozenTargetHash,
+  applyEdits: (input: Wire.ApplyEditsRequest) =>
+    parsed<Wire.ApplyEditsOutcome>(napi.applyEdits(JSON.stringify(input))),
   personAlias: (userId: string) =>
     parsed<Wire.PersonAlias>(napi.personAlias(userId)),
 };

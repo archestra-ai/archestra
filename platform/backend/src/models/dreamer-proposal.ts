@@ -4,7 +4,7 @@ import {
   DreamerProposalBodySchema,
   type DreamerScope,
 } from "@archestra/shared/dreamer";
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import db, { schema } from "@/database";
 import type { DreamerPieceSnapshot } from "@/types/dreamer";
 import {
@@ -12,11 +12,8 @@ import {
   type DreamerViewer,
   dreamerVisibility,
   proposalCanonicalRepo,
-  proposalCites,
   proposalCitesPiece,
-  proposalOneRepo,
   proposalPeople,
-  proposalPeopleCount,
   proposalPieces,
   qualified,
 } from "./dreamer-visibility";
@@ -24,16 +21,17 @@ import {
 class DreamerProposalModel {
   /**
    * The proposals of the run (or of every run). With an insight, those made
-   * from it.
+   * from it; with ids, those of them.
    */
   static async findAll(params: {
     viewer: DreamerViewer;
     runId?: string;
     insightId?: string;
+    ids?: string[];
     owner?: DreamerOwnerFilter;
   }) {
     const rows = await db
-      .select(proposalColumns(params.viewer))
+      .select(proposalColumns())
       .from(schema.dreamerProposalsTable)
       .where(
         and(
@@ -42,6 +40,9 @@ class DreamerProposalModel {
           params.runId === undefined
             ? undefined
             : eq(schema.dreamerProposalsTable.runId, params.runId),
+          params.ids === undefined
+            ? undefined
+            : inArray(schema.dreamerProposalsTable.id, params.ids),
           params.insightId === undefined
             ? undefined
             : sql`exists (
@@ -55,15 +56,15 @@ class DreamerProposalModel {
         asc(schema.dreamerProposalsTable.createdAt),
         asc(schema.dreamerProposalsTable.id),
       );
-    return rows.map(asRead);
+    return rows.map((row) => asRead(params.viewer, row));
   }
 
   /**
-   * Every proposal of the organization's finished runs, with what tells whether a newer one supersedes it: its run's number, its
-   * intent and fingerprint, and its live citations' one canonical repo,
-   * pieces and people. The owner filter does not narrow the rows (a proposal
-   * the filter leaves out still supersedes); `ownerKept` says whether it
-   * keeps each.
+   * Every proposal of the organization's finished runs, as only what tells
+   * whether a newer one supersedes it: its run's number, its intent and
+   * fingerprint, and its live citations' one canonical repo, pieces and
+   * people. The owner filter does not narrow the rows (a proposal the filter
+   * leaves out still supersedes); `ownerKept` says whether it keeps each.
    */
   static async findOfFinishedRuns(params: {
     viewer: DreamerViewer;
@@ -73,13 +74,16 @@ class DreamerProposalModel {
     const runs = schema.dreamerRunsTable;
     const rows = await db
       .select({
-        ...proposalColumns(params.viewer),
+        id: table.id,
+        runId: table.runId,
         runSeq: runs.seq,
+        changeKind: table.changeKind,
+        scope: table.scope,
+        canonicalRepo: proposalCanonicalRepo(),
+        citedPeople: proposalPeople(),
         intentKey: table.intentKey,
         fingerprint: table.fingerprint,
-        canonicalRepo: proposalCanonicalRepo(),
         pieces: proposalPieces({ intentPrompts: true }),
-        citedPeople: proposalPeople(),
         ownerKept: sql<boolean>`coalesce(${
           dreamerVisibility.proposalOwner(params.viewer, params.owner) ??
           sql`true`
@@ -91,37 +95,18 @@ class DreamerProposalModel {
         and(dreamerVisibility.proposal(params.viewer), eq(runs.status, "done")),
       )
       .orderBy(asc(table.createdAt), asc(table.id));
-    return rows.map(
-      ({
-        runSeq,
-        intentKey,
-        fingerprint,
-        canonicalRepo,
-        pieces,
-        citedPeople,
-        ownerKept,
-        ...row
-      }) => {
-        const proposal = asRead(row);
-        const identity: DreamerProposalIdentity = {
-          runSeq,
-          changeKind: proposal.changeKind,
-          scope: proposal.scope,
-          canonicalRepo,
-          citedPeople,
-          intentKey,
-          fingerprint,
-          pieces,
-        };
-        return { proposal, identity, ownerKept };
-      },
-    );
+    return rows.map(({ id, runId, ownerKept, ...identity }) => ({
+      id,
+      runId,
+      ownerKept,
+      identity: identity satisfies DreamerProposalIdentity,
+    }));
   }
 
   /** The proposal, when it is of the viewer's organization. */
   static async findById(params: { viewer: DreamerViewer; id: string }) {
     const [proposal] = await db
-      .select(proposalColumns(params.viewer))
+      .select(proposalColumns())
       .from(schema.dreamerProposalsTable)
       .where(
         and(
@@ -130,7 +115,7 @@ class DreamerProposalModel {
         ),
       )
       .limit(1);
-    return proposal ? asRead(proposal) : null;
+    return proposal ? asRead(params.viewer, proposal) : null;
   }
 
   /**
@@ -201,24 +186,34 @@ export type DreamerProposalIdentity = {
 // === internal ===
 
 /**
- * A proposal as it is read: its body checked, and its repo only when all its
- * live citations bind to one.
+ * A proposal as the viewer reads it: its body checked, its repo only when
+ * all its live citations bind to one, and how many people they come from
+ * and whether the viewer is one.
  */
 function asRead<
   T extends {
     repo: string | null;
-    oneRepo: boolean;
+    canonicalRepo: string | null;
+    citedPeople: string[];
     body: DreamerProposalBody;
   },
->({ oneRepo, ...row }: T): Omit<T, "oneRepo"> {
+>(
+  viewer: DreamerViewer,
+  { canonicalRepo, citedPeople, ...row }: T,
+): Omit<T, "canonicalRepo" | "citedPeople"> & {
+  peopleCount: number;
+  fromViewer: boolean;
+} {
   return {
     ...row,
-    repo: oneRepo ? row.repo : null,
+    repo: canonicalRepo === null ? null : row.repo,
     body: DreamerProposalBodySchema.parse(row.body),
+    peopleCount: citedPeople.length,
+    fromViewer: citedPeople.includes(viewer.userId),
   };
 }
 
-function proposalColumns(viewer: DreamerViewer) {
+function proposalColumns() {
   const table = schema.dreamerProposalsTable;
   return {
     id: table.id,
@@ -226,12 +221,11 @@ function proposalColumns(viewer: DreamerViewer) {
     changeKind: table.changeKind,
     scope: table.scope,
     repo: table.repo,
-    oneRepo: proposalOneRepo(),
+    canonicalRepo: proposalCanonicalRepo(),
+    citedPeople: proposalPeople(),
     target: table.target,
     body: table.body,
     supportPieces: table.sessionsN,
     corpusPieces: table.sessionsM,
-    peopleCount: proposalPeopleCount(),
-    fromViewer: proposalCites(viewer.userId),
   };
 }

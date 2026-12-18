@@ -89,6 +89,23 @@ test("applyEdits replaces each old text, appends, and adds the new text of the o
   expect(() => applyEdits("x", [])).toThrow(DreamerSinkError);
 });
 
+test("applyEdits lands every edit on the file as it was, not on what another edit wrote", () => {
+  const edits = [
+    { old: "Alpha one", new: "Alpha Beta" },
+    { old: "Beta", new: "Gamma" },
+  ];
+  expect(applyEdits("Alpha one\nBeta two\n", edits)).toEqual({
+    text: "Alpha Beta\nGamma two\n",
+    atEnd: [],
+  });
+  expect(() =>
+    applyEdits("Alpha one\n", [
+      { old: "Alpha", new: "A" },
+      { old: "one", new: "1" },
+    ]),
+  ).toThrow(DreamerSinkError);
+});
+
 test("referencePath puts a reference beside the new skill's SKILL.md", () => {
   expect(referencePath(".agents/skills/x/SKILL.md", "ci.md")).toBe(
     ".agents/skills/x/references/ci.md",

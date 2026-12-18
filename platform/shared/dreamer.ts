@@ -580,7 +580,7 @@ export type DreamerCuratorTurnInput = z.infer<
   typeof DreamerCuratorTurnInputSchema
 >;
 
-/** Why a summary turn was not taken; the scope goes on uncompacted. */
+/** Why a model turn was not taken (`DreamerCuratorFailedTurnSchema`). */
 export const DreamerCuratorCompactionFailureSchema = z.enum([
   "model_failed",
   "truncated",
@@ -596,8 +596,10 @@ const DreamerCuratorUsageSchema = z.object({
 });
 
 /**
- * A summary turn that failed. One the provider answered was billed, and keeps
- * what it billed, so a trajectory's tokens add up to the run's.
+ * A turn that failed: a summary, after which the scope goes on uncompacted,
+ * or an agent turn, which ends the scope. One the provider answered was
+ * billed, and keeps what it billed, so a trajectory's tokens add up to the
+ * run's.
  */
 export const DreamerCuratorFailedTurnSchema = z.discriminatedUnion("reason", [
   z.object({ kind: z.literal("failed"), reason: z.literal("model_failed") }),

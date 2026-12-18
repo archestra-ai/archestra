@@ -1,24 +1,25 @@
 import { pipelineVersion } from "@archestra/dreamer-rs";
 import { calculatePaginationMeta } from "@archestra/shared";
-import type {
-  DreamerApply,
-  DreamerDeviceProposal,
-  DreamerEntry,
-  DreamerInsight,
-  DreamerInsightDetail,
-  DreamerInsightQuote,
-  DreamerInsightSummary,
-  DreamerLabel,
-  DreamerLabelTarget,
-  DreamerLabelValue,
-  DreamerPeople,
-  DreamerProposal,
-  DreamerProposalDetail,
-  DreamerRecord,
-  DreamerRun,
-  DreamerTrajectory,
-  DreamerTrajectorySummary,
-  PutDreamerDeviceApplyBody,
+import {
+  type DreamerApply,
+  DreamerApplySchema,
+  type DreamerDeviceProposal,
+  type DreamerEntry,
+  type DreamerInsight,
+  type DreamerInsightDetail,
+  type DreamerInsightQuote,
+  type DreamerInsightSummary,
+  type DreamerLabel,
+  type DreamerLabelTarget,
+  type DreamerLabelValue,
+  type DreamerPeople,
+  type DreamerProposal,
+  type DreamerProposalDetail,
+  type DreamerRecord,
+  type DreamerRun,
+  type DreamerTrajectory,
+  type DreamerTrajectorySummary,
+  type PutDreamerDeviceApplyBody,
 } from "@archestra/shared/dreamer";
 import config from "@/config";
 import { GitHostError } from "@/git-hosts/git-host-client";
@@ -51,7 +52,6 @@ import {
 import { dreamerCore } from "@/services/dreamer-pipeline/core";
 import { dreamerPullRequestSink } from "@/services/dreamer-pull-request-sink";
 import {
-  type DreamerApplyStanding,
   type DreamerFinishedApply,
   type DreamerSink,
   DreamerSinkError,
@@ -337,13 +337,14 @@ class DreamerService {
     if (!lastRun) return [];
     const review = await ProposalReview.load(viewer, params.owner);
     const proposals = await review.present(
-      review.candidates.map((candidate) => candidate.proposal),
+      review.candidates.flatMap(({ id, runId, ownerKept }) =>
+        ownerKept && (runId === lastRun.id || !review.isSuperseded(id))
+          ? [id]
+          : [],
+      ),
     );
     return proposals.filter(
-      (proposal, index) =>
-        review.candidates[index].ownerKept &&
-        (proposal.runId === lastRun.id ||
-          (proposal.label === null && !review.isSuperseded(proposal.id))),
+      (proposal) => proposal.runId === lastRun.id || proposal.label === null,
     );
   }
 
@@ -412,8 +413,11 @@ class DreamerService {
     if (!sink) {
       throw new ApiError(400, "This proposal can't be applied yet.");
     }
-    const review = await ProposalReview.load(viewer, "mine");
-    const refusal = sink.refusal(review.standingOf(proposal.id));
+    const review = await ProposalReview.load(viewer);
+    const refusal = sink.refusal({
+      superseded: review.isSuperseded(proposal.id),
+      callersOwn: proposal.fromViewer,
+    });
     if (refusal !== null) throw new ApiError(400, refusal);
     const { claimed, apply } = await DreamerApplyModel.claimOrCurrent({
       organizationId: viewer.organizationId,
@@ -519,7 +523,7 @@ class DreamerService {
   async listDeviceProposals(params: {
     caller: DreamerViewer;
   }): Promise<DreamerDeviceProposal[]> {
-    const review = await ProposalReview.load(params.caller, "mine");
+    const review = await ProposalReview.load(params.caller);
     return (await review.deviceProposals()).filter(
       (proposal) =>
         proposal.apply?.state !== "done" && proposal.apply?.state !== "undoing",
@@ -544,7 +548,7 @@ class DreamerService {
     for (;;) {
       if (signal.aborted) return [];
       // Read anew at each wake: the click is what changed.
-      const review = await ProposalReview.load(caller, "mine");
+      const review = await ProposalReview.load(caller);
       const waiting = (await review.deviceProposals()).filter(
         (proposal) =>
           proposal.apply?.state === "running" ||
@@ -766,26 +770,31 @@ function sinkFor(proposal: DreamerSinkProposal): DreamerSink | null {
   return DREAMER_SINKS.find((sink) => sink.accepts(proposal)) ?? null;
 }
 
-type ProposalCandidate = { proposal: ProposalRow; ownerKept: boolean };
+type ProposalCandidate = {
+  id: string;
+  runId: string;
+  ownerKept: boolean;
+  fromViewer: boolean;
+};
 
 /**
  * The proposals of the organization's finished runs as one request reads
- * them, loaded once: which a newer one supersedes, decided over all of them
- * before `Owner` filters any out, and which the filter keeps. Applies are
- * read as they are now, never from here.
+ * them, loaded once as what tells which a newer one supersedes, decided over
+ * all of them before the owner filter leaves any out. A proposal's row is
+ * read only for those a caller presents. Applies are read as they are now,
+ * never from here.
  */
-class ProposalReview<Owner extends DreamerOwnerFilter | undefined> {
+class ProposalReview {
   private constructor(
     private readonly viewer: DreamerViewer,
-    readonly owner: Owner,
     readonly candidates: ProposalCandidate[],
     private readonly superseded: Set<string>,
   ) {}
 
-  static async load<Owner extends DreamerOwnerFilter | undefined>(
+  static async load(
     viewer: DreamerViewer,
-    owner: Owner,
-  ): Promise<ProposalReview<Owner>> {
+    owner?: DreamerOwnerFilter,
+  ): Promise<ProposalReview> {
     const rows = await DreamerProposalModel.findOfFinishedRuns({
       viewer,
       owner,
@@ -793,12 +802,14 @@ class ProposalReview<Owner extends DreamerOwnerFilter | undefined> {
     const superseded = supersededAmong(rows.map((row) => row.identity));
     return new ProposalReview(
       viewer,
-      owner,
-      rows.map(({ proposal, ownerKept }) => ({ proposal, ownerKept })),
+      rows.map(({ id, runId, ownerKept, identity }) => ({
+        id,
+        runId,
+        ownerKept,
+        fromViewer: identity.citedPeople.includes(viewer.userId),
+      })),
       new Set(
-        rows.flatMap((row, index) =>
-          superseded(index) ? [row.proposal.id] : [],
-        ),
+        rows.flatMap((row, index) => (superseded(index) ? [row.id] : [])),
       ),
     );
   }
@@ -807,36 +818,43 @@ class ProposalReview<Owner extends DreamerOwnerFilter | undefined> {
     return this.superseded.has(id);
   }
 
-  standingOf(this: ProposalReview<"mine">, id: string): DreamerApplyStanding {
-    return {
-      superseded: this.isSuperseded(id),
-      callersOwn: this.candidates.some(
-        (candidate) => candidate.proposal.id === id && candidate.ownerKept,
-      ),
-    };
+  /** The proposals of these ids, presented with this review's supersession. */
+  async present(ids: string[]): Promise<DreamerProposal[]> {
+    if (ids.length === 0) return [];
+    const rows = await DreamerProposalModel.findAll({
+      viewer: this.viewer,
+      ids,
+    });
+    return this.presentRows(rows);
   }
 
-  async present(rows: ProposalRow[]): Promise<DreamerProposal[]> {
+  async presentRows(rows: ProposalRow[]): Promise<DreamerProposal[]> {
     return presentProposals(this.viewer, rows, async () => this);
   }
 
   /**
    * The caller's personal proposals the `archestra` program applies, with
    * their applies: their entries are all the caller's, and none is labeled
-   * bad or superseded.
+   * bad or superseded. With an id, only that one, if it is such.
    */
-  async deviceProposals(
-    this: ProposalReview<"mine">,
-  ): Promise<DreamerDeviceProposal[]> {
-    const proposals = await this.present(
-      this.candidates.map((candidate) => candidate.proposal),
+  async deviceProposals(id?: string): Promise<DreamerDeviceProposal[]> {
+    const ids = this.candidates.flatMap((candidate) =>
+      (id === undefined || candidate.id === id) &&
+      candidate.fromViewer &&
+      !this.isSuperseded(candidate.id)
+        ? [candidate.id]
+        : [],
+    );
+    if (ids.length === 0) return [];
+    const rows = await DreamerProposalModel.findAll({
+      viewer: this.viewer,
+      ids,
+    });
+    const proposals = await this.presentRows(
+      rows.filter((row) => sinkFor(row) === dreamerDeviceSink),
     );
     return proposals
-      .filter(
-        (proposal, index) =>
-          this.candidates[index].ownerKept &&
-          proposal.sink === dreamerDeviceSink.id,
-      )
+      .filter((proposal) => proposal.sink === dreamerDeviceSink.id)
       .map(toDeviceProposal);
   }
 }
@@ -852,7 +870,7 @@ async function presentProposals(
   viewer: DreamerViewer,
   rows: ProposalRow[],
   review: () => Promise<{ isSuperseded(id: string): boolean }> = () =>
-    ProposalReview.load(viewer, undefined),
+    ProposalReview.load(viewer),
 ): Promise<DreamerProposal[]> {
   const [labelled, applies] = await Promise.all([
     withLabels(viewer, "proposal", rows),
@@ -883,11 +901,9 @@ async function deviceProposalOf(
   caller: DreamerViewer,
   id: string,
 ): Promise<DreamerDeviceProposal | null> {
-  const review = await ProposalReview.load(caller, "mine");
-  return (
-    (await review.deviceProposals()).find((proposal) => proposal.id === id) ??
-    null
-  );
+  const review = await ProposalReview.load(caller);
+  const [proposal] = await review.deviceProposals(id);
+  return proposal ?? null;
 }
 
 /** The items, each with its current label (one query). */
@@ -982,14 +998,11 @@ async function saveResult(
 }
 
 function toDreamerApply(row: DreamerApplyRow): DreamerApply {
-  const { sink, state, url, error, createdAt, updatedAt } = row;
-  const fields = { error, createdAt, updatedAt };
-  if (sink === "archestra_cli") return { ...fields, sink, state, url: null };
-  if (state === "done" && url !== null) return { ...fields, sink, state, url };
-  if ((state === "running" || state === "failed") && url === null) {
-    return { ...fields, sink, state, url };
-  }
-  throw new Error(`Pull request apply ${row.id} is ${state} with url ${url}`);
+  // A change on the computer shows no link, whatever its row holds.
+  return DreamerApplySchema.parse({
+    ...row,
+    url: row.sink === "archestra_cli" ? null : row.url,
+  });
 }
 
 /**

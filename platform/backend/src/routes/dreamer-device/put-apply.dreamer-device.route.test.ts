@@ -2,6 +2,7 @@ import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { dreamerService } from "@/services/dreamer";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { useDreamerTestApp } from "@/test/dreamer-route-app";
+import { recordQueries } from "@/test/query-counter";
 import {
   bearer,
   dreamerDeviceApp,
@@ -192,6 +193,35 @@ describe("PUT /api/dreamer-device/proposals/:id/apply", () => {
     ).rejects.toThrow("Only the person this proposal comes from can apply it.");
     expect(await listed()).toEqual([{ id, apply: null }]);
   });
+  test("a report on one proposal reads the history only to tell supersession, not to present it", async () => {
+    const ids: string[] = [];
+    for (let i = 0; i < 5; i += 1) {
+      const id = await proposeTo(ctx, {
+        user: ctx.alice,
+        target: "~/.claude/CLAUDE.md",
+      });
+      const asked = await ctx.app.inject({
+        method: "POST",
+        url: `/api/dreamer/proposals/${id}/apply`,
+        headers: ctx.as(ctx.alice),
+      });
+      expect(asked.json()).toMatchObject({ state: "running" });
+      ids.push(id);
+    }
+
+    const { result, rowCounts } = await recordQueries(() =>
+      dreamerService.saveDeviceApply({
+        caller: { userId: ctx.alice.id, organizationId: ctx.organizationId },
+        // The newest: none supersedes it.
+        id: ids[ids.length - 1],
+        result: { state: "done", error: null },
+      }),
+    );
+    expect(result).toMatchObject({ sink: "archestra_cli", state: "done" });
+    // One read spans the history: the one that tells what supersedes what.
+    expect(rowCounts.filter((rows) => rows >= ids.length)).toHaveLength(1);
+  });
+
   test("a superseded proposal is asked for no more, and the program's late report of it is not found", async () => {
     const older = await proposeTo(ctx, {
       user: ctx.alice,

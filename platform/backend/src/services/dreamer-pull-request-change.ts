@@ -1,3 +1,4 @@
+import type * as Wire from "@archestra/dreamer-rs/wire";
 import type { DreamerProposalEdit } from "@archestra/shared/dreamer";
 import { dreamerCore } from "./dreamer-pipeline/core";
 import { DreamerSinkError, type DreamerSinkProposal } from "./dreamer-sink";
@@ -65,10 +66,11 @@ export function repoPathOf(raw: string): string | null {
 }
 
 /**
- * The file with each edit applied in order: an edit's `old` text replaced
- * with its `new` one, and an empty `old` adding `new` at the end. An edit
- * whose `old` text is no longer in the file adds its `new` text at the end
- * too; those edits are returned by number, from 1.
+ * The file with the edits applied as their fit counted them: each edit's
+ * `old` text found in the file as it is, never in text another edit wrote,
+ * and replaced with its `new` one; an empty `old` adds `new` at the end. An
+ * edit whose `old` text is no longer in the file adds its `new` text at the
+ * end too; those edits are returned by number, from 1.
  */
 export function applyEdits(
   file: string,
@@ -77,17 +79,27 @@ export function applyEdits(
   if (edits.length === 0) {
     throw new DreamerSinkError("The proposal has no edits.");
   }
-  let text = file;
-  const atEnd: number[] = [];
-  edits.forEach((edit, index) => {
-    if (edit.old !== "" && text.includes(edit.old)) {
-      text = text.replace(edit.old, () => edit.new);
-      return;
-    }
-    text = withAtEnd(text, edit.new);
-    if (edit.old !== "") atEnd.push(index + 1);
-  });
-  return { text, atEnd };
+  const request: Wire.ApplyEditsRequest = {
+    file,
+    edits: edits.map((edit) =>
+      edit.old === ""
+        ? { append: { text: edit.new } }
+        : { replace: { anchor: edit.old, with: edit.new } },
+    ),
+  };
+  const outcome = dreamerCore.applyEdits(request);
+  if ("rejected" in outcome) {
+    const { rejected } = outcome;
+    throw new DreamerSinkError(
+      typeof rejected === "object" && "overlapping_edits" in rejected
+        ? `Edits ${rejected.overlapping_edits.first + 1} and ${rejected.overlapping_edits.second + 1} change the same lines of the file.`
+        : `The proposal's edits cannot be applied (${JSON.stringify(rejected)}).`,
+    );
+  }
+  return {
+    text: outcome.applied.text,
+    atEnd: outcome.applied.stale.map((index) => index + 1),
+  };
 }
 
 /**
@@ -160,13 +172,6 @@ export function canonicalOf(repo: string | null): string | null {
 
 function parentOf(path: string): string {
   return path.split("/").slice(0, -1).join("/");
-}
-
-/** `added` after the text, on a line of its own. */
-function withAtEnd(text: string, added: string): string {
-  if (!added.trim()) return text;
-  const head = text === "" || text.endsWith("\n") ? text : `${text}\n`;
-  return added.endsWith("\n") ? `${head}${added}` : `${head}${added}\n`;
 }
 
 function quote(text: string): string {

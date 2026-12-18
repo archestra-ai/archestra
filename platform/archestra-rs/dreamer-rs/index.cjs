@@ -35,6 +35,7 @@ module.exports.groundingLookups = wrapSync(nativeBinding, "groundingLookups");
 module.exports.evidenceFiles = wrapSync(nativeBinding, "evidenceFiles");
 module.exports.curatorAgentSystemPrompt = wrapSync(nativeBinding, "curatorAgentSystemPrompt");
 module.exports.canonicalRepo = wrapSync(nativeBinding, "canonicalRepo");
+module.exports.applyEdits = wrapSync(nativeBinding, "applyEdits");
 module.exports.frozenTargetHash = wrapSync(nativeBinding, "frozenTargetHash");
 module.exports.personAlias = wrapSync(nativeBinding, "personAlias");
 module.exports.pipelineVersion = wrapSync(nativeBinding, "pipelineVersion");

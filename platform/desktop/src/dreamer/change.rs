@@ -6,6 +6,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use dreamer_core::fit::{self, FitRejection};
 use serde::Deserialize;
 
 /// A proposal as `GET /api/dreamer-device/proposals` gives it.
@@ -94,6 +95,12 @@ pub(crate) enum ChangeError {
         number: usize,
         start: String,
     },
+    #[error("edits {first} and {second} of the change to {target} change the same lines")]
+    Overlapping {
+        target: String,
+        first: usize,
+        second: usize,
+    },
     #[error("archestra could not read {path}: {reason}")]
     Read { path: String, reason: String },
 }
@@ -166,47 +173,48 @@ pub(crate) fn home_path(home: &Path, target: &str) -> Result<PathBuf, ChangeErro
     Ok(path)
 }
 
-/// The text with each edit applied in order. An edit whose text is not in
-/// the file stops the apply: the person's file changed since the proposal.
+/// The text with the edits applied, each on the text as it is, as the
+/// proposal's fit counted them. An edit whose text is not in the file stops
+/// the apply: the person's file changed since the proposal.
 fn apply_edits(target: &str, text: &str, edits: &[Edit]) -> Result<String, ChangeError> {
-    let mut text = text.to_owned();
-    for (index, edit) in edits.iter().enumerate() {
-        if edit.old.is_empty() {
-            text = with_at_end(&text, &edit.new);
-            continue;
-        }
-        if !text.contains(&edit.old) {
-            return Err(ChangeError::TextGone {
+    let core: Vec<fit::Edit> = edits
+        .iter()
+        .map(|edit| match edit.old.as_str() {
+            "" => fit::Edit::Append {
+                text: edit.new.clone(),
+            },
+            old => fit::Edit::Replace {
+                anchor: old.to_owned(),
+                with: edit.new.clone(),
+            },
+        })
+        .collect();
+    let applied = match fit::apply(text, &core) {
+        Ok(applied) => applied,
+        Err(FitRejection::OverlappingEdits { first, second }) => {
+            return Err(ChangeError::Overlapping {
                 target: target.to_owned(),
-                number: index + 1,
-                start: edit
-                    .old
-                    .lines()
-                    .next()
-                    .unwrap_or_default()
-                    .trim()
-                    .to_owned(),
+                first: first + 1,
+                second: second + 1,
             });
         }
-        text = text.replacen(&edit.old, &edit.new, 1);
+        // Only a replace can have an empty anchor, and an empty `old` is an append.
+        Err(rejection) => unreachable!("{rejection}"),
+    };
+    match applied.stale.first() {
+        None => Ok(applied.text),
+        Some(&index) => Err(ChangeError::TextGone {
+            target: target.to_owned(),
+            number: index + 1,
+            start: edits[index]
+                .old
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .to_owned(),
+        }),
     }
-    Ok(text)
-}
-
-/// `added` after the text, on a line of its own.
-fn with_at_end(text: &str, added: &str) -> String {
-    if added.trim().is_empty() {
-        return text.to_owned();
-    }
-    let mut out = text.to_owned();
-    if !out.is_empty() && !out.ends_with('\n') {
-        out.push('\n');
-    }
-    out.push_str(added);
-    if !added.ends_with('\n') {
-        out.push('\n');
-    }
-    out
 }
 
 #[cfg(test)]
@@ -259,6 +267,50 @@ mod tests {
         );
         write(&writes).unwrap();
         assert_eq!(fs::read_to_string(&file).unwrap(), writes[0].text);
+    }
+
+    #[test]
+    fn every_edit_lands_on_the_text_as_it_was_not_on_what_another_edit_wrote() {
+        let home = tempfile::tempdir().unwrap();
+        fs::create_dir_all(home.path().join(".claude")).unwrap();
+        fs::write(
+            home.path().join(".claude/CLAUDE.md"),
+            "Alpha one\nBeta two\n",
+        )
+        .unwrap();
+        let change = proposal(
+            "rule",
+            "~/.claude/CLAUDE.md",
+            &[("Alpha one", "Alpha Beta"), ("Beta", "Gamma")],
+        );
+        assert_eq!(
+            plan(home.path(), &change).unwrap()[0].text,
+            "Alpha Beta\nGamma two\n"
+        );
+    }
+
+    #[test]
+    fn edits_on_the_same_lines_stop_the_apply() {
+        let home = tempfile::tempdir().unwrap();
+        fs::create_dir_all(home.path().join(".claude")).unwrap();
+        fs::write(
+            home.path().join(".claude/CLAUDE.md"),
+            "Alpha one\nBeta two\n",
+        )
+        .unwrap();
+        let overlapping = proposal(
+            "rule",
+            "~/.claude/CLAUDE.md",
+            &[("Alpha", "A"), ("one", "1")],
+        );
+        assert_eq!(
+            plan(home.path(), &overlapping),
+            Err(ChangeError::Overlapping {
+                target: "~/.claude/CLAUDE.md".into(),
+                first: 1,
+                second: 2,
+            })
+        );
     }
 
     #[test]

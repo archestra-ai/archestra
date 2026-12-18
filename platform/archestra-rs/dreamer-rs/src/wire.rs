@@ -6,6 +6,7 @@ use dreamer_core::CanonicalRepo;
 use dreamer_core::checkout::TrackedFile;
 use dreamer_core::corpus::{Day, PieceFacts, PieceKey, Scope, ScopeStats, Window};
 use dreamer_core::eligibility::{Dismissal, EligibilityInput, RepoEvidence, TeamFloor, Workflow};
+use dreamer_core::fit::{Applied, Edit, FitRejection};
 use dreamer_core::lanes::{InsightFacts, LaneConfig, LanePlan, UnseenEntry};
 use dreamer_core::partition::InsightId;
 use dreamer_core::sink::{
@@ -202,6 +203,22 @@ pub struct CheckoutBasePathRequest {
 pub enum CanonicalRepoRequest {
     Remote(String),
     Canonical(String),
+}
+
+/// `applyEdits`'s input: a file as it is and a proposal's edits.
+#[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ApplyEditsRequest {
+    pub file: String,
+    pub edits: Vec<Edit>,
+}
+
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum ApplyEditsOutcome {
+    Applied(Applied),
+    Rejected(FitRejection),
 }
 
 #[cfg(test)]

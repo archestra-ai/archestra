@@ -25,10 +25,10 @@ use serde::de::DeserializeOwned;
 mod wire;
 
 use wire::{
-    CanonicalRepoRequest, CheckoutBasePathRequest, CheckoutIndexRequest, CorpusAnswer,
-    CorpusRequest, EligibilityRequest, ErrorCode, LanesPlanOutcome, LanesPlanRequest,
-    SinkResolveOutcome, SinkResolveRequest, SinkSubmitAnswer, SinkSubmitOutcome, SinkSubmitRequest,
-    WeighAnswer, WireError,
+    ApplyEditsOutcome, ApplyEditsRequest, CanonicalRepoRequest, CheckoutBasePathRequest,
+    CheckoutIndexRequest, CorpusAnswer, CorpusRequest, EligibilityRequest, ErrorCode,
+    LanesPlanOutcome, LanesPlanRequest, SinkResolveOutcome, SinkResolveRequest, SinkSubmitAnswer,
+    SinkSubmitOutcome, SinkSubmitRequest, WeighAnswer, WireError,
 };
 
 impl WireError {
@@ -449,6 +449,19 @@ pub fn canonical_repo(input_json: String) -> napi::Result<String> {
             CanonicalRepoRequest::Canonical(value) => CanonicalRepo::try_from(value).ok(),
         };
         to_json(&repo)
+    })
+}
+
+/// `ApplyEditsRequest` JSON to `ApplyEditsOutcome` JSON: the file with the edits applied as
+/// their fit counted them, or why they cannot all be.
+#[napi]
+pub fn apply_edits(input_json: String) -> napi::Result<String> {
+    guarded(|| {
+        let input: ApplyEditsRequest = parse(&input_json, "apply edits input")?;
+        to_json(&match dreamer_core::fit::apply(&input.file, &input.edits) {
+            Ok(applied) => ApplyEditsOutcome::Applied(applied),
+            Err(rejection) => ApplyEditsOutcome::Rejected(rejection),
+        })
     })
 }
 

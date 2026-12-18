@@ -111,6 +111,8 @@ fn generate() -> String {
     d.visit::<EvidenceOutput>();
     d.visit::<AgentScope>();
     d.visit::<CanonicalRepoRequest>();
+    d.visit::<ApplyEditsRequest>();
+    d.visit::<ApplyEditsOutcome>();
     d.visit::<PersonAlias>();
     d.visit::<WireError>();
     // The curator agent: stdin, stdout and the socket's frames.
@@ -131,8 +133,11 @@ fn generate() -> String {
     let mut out = HEADER.to_owned();
     for decl in d.by_name.values() {
         out.push('\n');
-        out += decl;
-        out.push('\n');
+        // ts-rs ends a field's line with a space before the next field's doc comment.
+        for line in decl.lines() {
+            out += line.trim_end();
+            out.push('\n');
+        }
     }
     out
 }

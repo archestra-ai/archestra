@@ -22,6 +22,22 @@ export type AcceptedFit = { kind: TargetKind, weight: Weight, edits: Array<Edit>
 export type AgentScope = "repo" | "personal";
 
 /**
+ * A file with a proposal's edits applied.
+ */
+export type Applied = { text: string,
+/**
+ * The replaces, by index, whose anchor is not in the file: their `with` went at its end.
+ */
+stale: Array<number>, };
+
+export type ApplyEditsOutcome = { "applied": Applied } | { "rejected": FitRejection };
+
+/**
+ * `applyEdits`'s input: a file as it is and a proposal's edits.
+ */
+export type ApplyEditsRequest = { file: string, edits: Array<Edit>, };
+
+/**
  * Who a proposal is for: its one person, or the team of its repository.
  */
 export type Audience = "personal" | "team";
@@ -35,28 +51,28 @@ export type Base = { "state": "new" } | { "state": "existing", text: string, has
  * Everything the sink reads, built by the host once per batch (one scope) and not changed
  * during it.
  */
-export type BatchContext = { org: OrgId, run_day: Day, 
+export type BatchContext = { org: OrgId, run_day: Day,
 /**
  * The live direct citations; a draft citing anything else abstains.
  */
-citations: { [key in PieceKey]: LivePiece }, 
+citations: { [key in PieceKey]: LivePiece },
 /**
  * The scope's insights and the pieces of their evidence: a draft names the insights it
  * acts on and cites only their pieces.
  */
-insights: { [key in InsightId]: Array<PieceKey> }, 
+insights: { [key in InsightId]: Array<PieceKey> },
 /**
  * The prompts behind each insight's entries, by piece; a piece left out has none known.
  */
-insight_prompts?: { [key in InsightId]: { [key in PieceKey]: Array<PromptHash> } }, corpus: CorpusStats, weight: WeightConfig, 
+insight_prompts?: { [key in InsightId]: { [key in PieceKey]: Array<PromptHash> } }, corpus: CorpusStats, weight: WeightConfig,
 /**
  * `max(B)` over the batch's insights: the cumulative cap per target.
  */
-batch_budget: LineBudget, dismissals?: Array<DismissedIntent>, 
+batch_budget: LineBudget, dismissals?: Array<DismissedIntent>,
 /**
  * `None` for a personal scope, or a repo the host could not check out.
  */
-checkout: Checkout | null, personal?: { [key in OwnerId]: PersonalInventory }, 
+checkout: Checkout | null, personal?: { [key in OwnerId]: PersonalInventory },
 /**
  * Facts README, docs and skills already state.
  */
@@ -93,7 +109,7 @@ export type ChangeKind = "rule" | "skill_edit" | "new_skill" | "setup";
 
 export type ChatTurnReply = { content: string, toolCalls: Array<WireToolCall>, usage: WireUsage, };
 
-export type ChatTurnRequest = { token: BearerToken, purpose: TurnPurpose, 
+export type ChatTurnRequest = { token: BearerToken, purpose: TurnPurpose,
 /**
  * Where the turn's prompt-cache breakpoints go, as nitpicker chose them for this request.
  */
@@ -102,40 +118,40 @@ cache: "none" | "system" | "system_and_last", messages: Array<WireMessage>, tool
 /**
  * The scope's checkout at the pinned commit, as the host indexed it.
  */
-export type Checkout = { repo: CanonicalRepo, 
+export type Checkout = { repo: CanonicalRepo,
 /**
  * Every tracked file (physical paths).
  */
-files: Array<RepoPath>, 
+files: Array<RepoPath>,
 /**
  * Symlinked alias -> what it points to, such as `CLAUDE.md -> AGENTS.md`.
  */
-symlinks?: { [key in RepoPath]: RepoPath }, 
+symlinks?: { [key in RepoPath]: RepoPath },
 /**
  * The always-on instruction files the repo actually uses (root and nested).
  */
-rule_files: Array<RepoPath>, 
+rule_files: Array<RepoPath>,
 /**
  * The `SKILL.md` of every skill in the repo.
  */
-skills: Array<RepoPath>, 
+skills: Array<RepoPath>,
 /**
  * Folders new skills go into, such as `.agents/skills`.
  */
-skill_roots: Array<RepoPath>, 
+skill_roots: Array<RepoPath>,
 /**
  * Commands, scripts, env vars, flags, tables and routes found in the repo's files.
  */
-facts: Array<string>, 
+facts: Array<string>,
 /**
  * Tracked symlinks whose target leaves the repository: nothing may be created under them.
  */
-opaque?: Array<RepoPath>, 
+opaque?: Array<RepoPath>,
 /**
  * Each `package.json` that parses, by its own path (`package.json` at the root,
  * `platform/backend/package.json`): the scripts a `pnpm` command may run.
  */
-packages?: { [key in RepoPath]: Package }, 
+packages?: { [key in RepoPath]: Package },
 /**
  * The lines of the skill and rule files as `doc_line` reads them, by physical path: what a
  * draft's added line must not repeat.
@@ -147,16 +163,16 @@ doc_lines?: { [key in RepoPath]: Array<string> }, };
  */
 export type CheckoutBasePathRequest = { checkout: Checkout, target: TargetRef, };
 
-export type CheckoutIndex = { 
+export type CheckoutIndex = {
 /**
  * `facts` start empty: the host adds what its lookups find.
  */
-checkout: Checkout, 
+checkout: Checkout,
 /**
  * Markdown that documents the repo: READMEs, docs folders, skills and rule files. A
  * grounding value found in one of them is already documented.
  */
-docs: Array<RepoPath>, 
+docs: Array<RepoPath>,
 /**
  * `git grep` globs of the files whose strings are no facts, for the host to exclude.
  */
@@ -180,11 +196,11 @@ export type Coefficients = { support?: number, severity?: number, spread?: numbe
 /**
  * A compaction of the agent's context: the events before `at` were summed up.
  */
-export type Compaction = { 
+export type Compaction = {
 /**
  * The index of the first event after the compaction.
  */
-at: number, 
+at: number,
 /**
  * The timestamp of the compaction, as the file has it.
  */
@@ -200,7 +216,7 @@ export type ContentHash = string;
  */
 export type CorpusAnswer = { stats: ScopeStats, support: Support, frictions: Array<PieceFriction>, };
 
-export type CorpusQuery = { scope: Scope, 
+export type CorpusQuery = { scope: Scope,
 /**
  * Left out: none.
  */
@@ -209,7 +225,7 @@ citations?: Array<PieceKey>, };
 /**
  * `corpusEvaluate`'s input: the corpus of the window, queried per scope.
  */
-export type CorpusRequest = { pieces: Array<PieceFacts>, now: Day, 
+export type CorpusRequest = { pieces: Array<PieceFacts>, now: Day,
 /**
  * Left out: the default window.
  */
@@ -218,11 +234,11 @@ window?: Window, queries: Array<CorpusQuery>, };
 /**
  * The scope's corpus in the active window.
  */
-export type CorpusStats = { 
+export type CorpusStats = {
 /**
  * `M`: eligible pieces of the scope's repo (or, for a personal scope, of its owner).
  */
-eligible_pieces: number, 
+eligible_pieces: number,
 /**
  * `U_repo`: people with a non-skipped session in the repo.
  */
@@ -233,20 +249,20 @@ uploaders: number, };
  */
 export type CuratorGrounding = { kind: GroundingKind, value: string, };
 
-export type CuratorInput = { socket_path: string, token: BearerToken, 
+export type CuratorInput = { socket_path: string, token: BearerToken,
 /**
  * `None` for a personal scope that spans no single repo.
  */
-canonical_repo: string | null, commit_sha: string | null, 
+canonical_repo: string | null, commit_sha: string | null,
 /**
  * The read-only checkout at `commit_sha`. `None` runs the agent without repo tools.
  */
-repo_root: string | null, 
+repo_root: string | null,
 /**
  * An existing host dir of per-insight evidence files, read-only, shown to the agent as
  * [`EVIDENCE_ROOT`].
  */
-evidence_dir: string | null, corpus_stats: { [key in string]: JsonValue }, insights: Array<InsightBrief>, budgets: { [key in string]: JsonValue }, rejected_feedback: Array<JsonValue>, dismissed_insight_keys: Array<string>, system_prompt: string, model: string, max_turns?: number, timeout_secs?: number, 
+evidence_dir: string | null, corpus_stats: { [key in string]: JsonValue }, insights: Array<InsightBrief>, budgets: { [key in string]: JsonValue }, rejected_feedback: Array<JsonValue>, dismissed_insight_keys: Array<string>, system_prompt: string, model: string, max_turns?: number, timeout_secs?: number,
 /**
  * The model's context window, `None` when unknown. The agent compacts its history at
  * [`crate::compact_threshold`] of it; the host keeps the value fixed for the scope, so a
@@ -266,7 +282,7 @@ export type CuratorPieceKey = string;
 /**
  * One `references/<file>` of a new skill: detail its compact `SKILL.md` routes to.
  */
-export type CuratorSkillReference = { 
+export type CuratorSkillReference = {
 /**
  * `<name>.md`, placed in the new skill's `references/` folder.
  */
@@ -304,7 +320,7 @@ export type Dismissal = "active" | "dismissed";
  * prompts behind the entries when both sides know theirs, else as pieces: one long session is
  * one piece, but its tasks come from different prompts. The host passes the scope's own.
  */
-export type DismissedIntent = { canonical_repo: CanonicalRepo | null, kind: ChangeKind, destination?: Destination | null, pieces: Array<PieceKey>, 
+export type DismissedIntent = { canonical_repo: CanonicalRepo | null, kind: ChangeKind, destination?: Destination | null, pieces: Array<PieceKey>,
 /**
  * The prompts behind the dismissed entries; `None` when a piece's are unknown.
  */
@@ -327,40 +343,40 @@ export type EligibilityRequest = { repo: RepoEvidence, workflow: Workflow, disti
 /**
  * A task or a problem of one session's record.
  */
-export type Entry = { 
+export type Entry = {
 /**
  * `<first 8 characters of the session id>:<id in the record>`, such as `0a1b2c3d:p0`.
  */
-id: string, kind: EntryKind, session: string, day: string, 
+id: string, kind: EntryKind, session: string, day: string,
 /**
  * The git remote of the session's folder, or "".
  */
-repo: string, 
+repo: string,
 /**
  * `repo` as `host/owner/repo`, when it names one.
  */
-canonical_repo?: CanonicalRepo | null, 
+canonical_repo?: CanonicalRepo | null,
 /**
  * The repo's name, or "no repo".
  */
-project: string, person: string, 
+project: string, person: string,
 /**
  * What was done (a task) or what went wrong (a problem).
  */
-text: string, 
+text: string,
 /**
  * The person's words, for a problem.
  */
-quote: string, 
+quote: string,
 /**
  * The steps of a task, or what a problem needs.
  */
-needed: string, skill: string, 
+needed: string, skill: string,
 /**
  * The hash of the record entry's normalized text: a re-mined entry with other text is
  * another piece of evidence.
  */
-content_hash: ContentHash, 
+content_hash: ContentHash,
 /**
  * The positions in the session of the prompts it comes from; none when unknown.
  */
@@ -369,11 +385,11 @@ prompts?: Array<number>, };
 /**
  * What `merge` needs to know of an entry.
  */
-export type EntryFacts = { session: string, 
+export type EntryFacts = { session: string,
 /**
  * Whose session: two people may name a session alike.
  */
-person: string, kind: EntryKind, 
+person: string, kind: EntryKind,
 /**
  * One of this run's unseen entries.
  */
@@ -389,15 +405,15 @@ export type EntryKind = "task" | "problem";
 /**
  * Where a record comes from: what its entries carry besides their text.
  */
-export type EntryOrigin = { session: string, 
+export type EntryOrigin = { session: string,
 /**
  * The date of the session's last message, `YYYY-MM-DD`.
  */
-day: string, 
+day: string,
 /**
  * The git remote of the session's folder, or "".
  */
-repo: string, 
+repo: string,
 /**
  * `repo` as `host/owner/repo`; the entries derive it from `repo` when it is left out.
  */
@@ -413,7 +429,7 @@ export type ErrorReply = { error: string, };
 /**
  * One event of a session.
  */
-export type Event = { role: Role, text: string, 
+export type Event = { role: Role, text: string,
 /**
  * The tool's name, for a tool call and a recovery; "" for the rest.
  */
@@ -422,24 +438,24 @@ tool?: string, };
 /**
  * One entry of an insight, as its evidence file shows it.
  */
-export type EvidenceEntry = { 
+export type EvidenceEntry = {
 /**
  * The entry's id, such as `0a1b2c3d:p0`.
  */
-id: string, 
+id: string,
 /**
  * The key the Curator cites the entry's piece by.
  */
-piece: PieceKey, 
+piece: PieceKey,
 /**
  * The session id of the piece, `<session>-c<n>` for a continuation: counts sessions, and
  * is not shown.
  */
-session: string, 
+session: string,
 /**
  * The owner's pseudonym.
  */
-owner: string, kind: EntryKind, text: string, quote: string, needed: string, skill: string, 
+owner: string, kind: EntryKind, text: string, quote: string, needed: string, skill: string,
 /**
  * `YYYY-MM-DD`.
  */
@@ -448,7 +464,7 @@ day: string, };
 /**
  * A file to write under the evidence root.
  */
-export type EvidenceFile = { 
+export type EvidenceFile = {
 /**
  * Relative to the root, such as `I009.md` or `pieces/<piece>.md`.
  */
@@ -475,7 +491,7 @@ export type FitRejection = "no_edits" | { "empty_anchor": { edit: number, } } | 
 /**
  * A destination's text at batch start; edits anchor on it.
  */
-export type FrozenTarget = { destination: Destination, text: string, hash: ContentHash, 
+export type FrozenTarget = { destination: Destination, text: string, hash: ContentHash,
 /**
  * Known-good procedures edits may add to but not delete.
  */
@@ -488,25 +504,25 @@ export type Grounding = { kind: GroundingKind, value: string, };
 
 export type GroundingKind = "path" | "command" | "script" | "env" | "flag" | "skill" | "table" | "route";
 
-export type GroupedInsight = { key: InsightKey, kind: InsightKind, what: string, 
+export type GroupedInsight = { key: InsightKey, kind: InsightKind, what: string,
 /**
  * What the insight is, self-standing: the variants seen and, for a problem, its trigger,
  * failure and the fix that worked; for a chore, the task, how it is done and what could be
  * automated.
  */
-description: string, 
+description: string,
 /**
  * At most `QUOTES_MAX` of its entries, verbatim.
  */
-quotes: Array<InsightQuote>, 
+quotes: Array<InsightQuote>,
 /**
  * All its entries.
  */
-entries: Array<string>, 
+entries: Array<string>,
 /**
  * The entries this run put in it: what the host adds to an existing insight.
  */
-added: Array<string>, 
+added: Array<string>,
 /**
  * This run rewrote `description` and `quotes`: what the host updates of an existing
  * insight besides `added`.
@@ -516,16 +532,16 @@ revised: boolean, };
 /**
  * What one lane of the plan starts from.
  */
-export type GrouperLaneInput = { lane: LaneId, 
+export type GrouperLaneInput = { lane: LaneId,
 /**
  * The lane's active insights (`Lane::insights`).
  */
-insights: Array<LaneInsight>, 
+insights: Array<LaneInsight>,
 /**
  * Entries earlier runs went through: the members of `insights`, and the repo's entries in
  * no insight at all, which the Grouper may still pair with a new one.
  */
-earlier: Array<Entry>, 
+earlier: Array<Entry>,
 /**
  * The lane's unseen entries, one call per chunk (`Lane::calls`).
  */
@@ -534,7 +550,7 @@ calls: Array<Array<Entry>>, thresholds?: Thresholds, };
 /**
  * A finished lane.
  */
-export type GrouperLaneOutput = { lane: LaneId, insights: Array<GroupedInsight>, 
+export type GrouperLaneOutput = { lane: LaneId, insights: Array<GroupedInsight>,
 /**
  * Every entry `insights` lists.
  */
@@ -543,11 +559,11 @@ entries: { [key in string]: EntryFacts }, };
 /**
  * One lane of the Grouper between its calls.
  */
-export type GrouperState = { lane: LaneId, entries: { [key in string]: Entry }, 
+export type GrouperState = { lane: LaneId, entries: { [key in string]: Entry },
 /**
  * Shown as `G<k + 1>`; only ever appended to.
  */
-insights: Array<GroupedInsight>, calls: Array<Array<string>>, 
+insights: Array<GroupedInsight>, calls: Array<Array<string>>,
 /**
  * How many calls are applied.
  */
@@ -557,7 +573,7 @@ export type HostToolName = "resolve_target" | "submit_proposal";
 
 export type HostToolReply<R> = { result: R, };
 
-export type HostToolRequest<A> = { token: BearerToken, hostTool: HostToolName, args: A, 
+export type HostToolRequest<A> = { token: BearerToken, hostTool: HostToolName, args: A,
 /**
  * The model's id for the call; the host keys its receipts on it.
  */
@@ -569,15 +585,15 @@ export type InsightBrief = { insight_id: CuratorInsightId, } & ({ [key in string
 
 export type InsightEvidence = { id: InsightId, kind: InsightKind, what: string, description: string, quotes: Array<InsightQuote>, entries: Array<EvidenceEntry>, };
 
-export type InsightFacts = { id: InsightId, canonical_repo: CanonicalRepo | null, 
+export type InsightFacts = { id: InsightId, canonical_repo: CanonicalRepo | null,
 /**
  * The day of its newest entry.
  */
-newest_day: Day, 
+newest_day: Day,
 /**
  * The estimated tokens of the insight in the Grouper prompt.
  */
-tokens: Tokens, 
+tokens: Tokens,
 /**
  * Needed only when the repository's active insights exceed the budget.
  */
@@ -591,15 +607,15 @@ export type InsightId = string;
 /**
  * An insight as the Curator's index lists it; the host adds its weight and budget.
  */
-export type InsightIndexFacts = { insight_id: InsightId, kind: InsightKind, what: string, description: string, 
+export type InsightIndexFacts = { insight_id: InsightId, kind: InsightKind, what: string, description: string,
 /**
  * Distinct (owner, base session): the continuations of a session are one session.
  */
-sessions: number, 
+sessions: number,
 /**
  * Distinct pieces: what the weight counts.
  */
-pieces: number, days: number, 
+pieces: number, days: number,
 /**
  * The agent's path of the insight's file, such as `/evidence/I009.md`.
  */
@@ -620,11 +636,11 @@ export type InsightKind = "problem" | "chore";
  * A representative entry of an insight, verbatim: the entry's quote when it has one, else its
  * text. The Grouper names the entry; code copies the text.
  */
-export type InsightQuote = { 
+export type InsightQuote = {
 /**
  * The entry's id.
  */
-entry: string, 
+entry: string,
 /**
  * The piece the entry comes from, as the host cites it; the Grouper fills in the entry's
  * session, and a host that cites pieces by another key replaces it.
@@ -639,25 +655,25 @@ export type IntentKey = string;
 
 export type JsonValue = number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
 
-export type Lane = { 
+export type Lane = {
 /**
  * `<repo>#<leaf>`, stable for the same input.
  */
-id: LaneId, repo: LaneRepo, leaf: LeafId, 
+id: LaneId, repo: LaneRepo, leaf: LeafId,
 /**
  * Sorted.
  */
-insights: Array<InsightId>, 
+insights: Array<InsightId>,
 /**
  * The repository's unseen entries by day then key, at most `PER_CALL` per call.
  */
 calls: Array<Array<EntryKey>>, };
 
-export type LaneConfig = { 
+export type LaneConfig = {
 /**
  * `INSIGHTS_BUDGET_TOKENS`: a lane's insights fit in this many prompt tokens.
  */
-insights_budget?: Tokens, 
+insights_budget?: Tokens,
 /**
  * Insights without an entry in the window are archived.
  */
@@ -671,17 +687,17 @@ export type LaneId = string;
 /**
  * An insight of the host, as one lane sees it.
  */
-export type LaneInsight = { id: InsightId, kind: InsightKind, what: string, description: string, quotes: Array<InsightQuote>, 
+export type LaneInsight = { id: InsightId, kind: InsightKind, what: string, description: string, quotes: Array<InsightQuote>,
 /**
  * The ids of its entries; those the lane's input does not have are left out.
  */
 entries: Array<string>, };
 
-export type LanePlan = { 
+export type LanePlan = {
 /**
  * Sorted by id.
  */
-lanes: Array<Lane>, 
+lanes: Array<Lane>,
 /**
  * Left out of every lane; kept by the host. Sorted.
  */
@@ -697,7 +713,7 @@ export type LanesPlanOutcome = { "plan": LanePlan } | { "embeddings_required": A
 /**
  * `lanesPlan`'s input.
  */
-export type LanesPlanRequest = { entries: Array<UnseenEntry>, insights: Array<InsightFacts>, now: Day, 
+export type LanesPlanRequest = { entries: Array<UnseenEntry>, insights: Array<InsightFacts>, now: Day,
 /**
  * Left out: the pipeline's own.
  */
@@ -718,15 +734,15 @@ export type LineBudget = number;
 /**
  * A live, directly cited piece: what the host knows of it at batch start.
  */
-export type LivePiece = { owner: OwnerId, day: Day, 
+export type LivePiece = { owner: OwnerId, day: Day,
 /**
  * The raw git remote of the piece's session, or "".
  */
-repo: string, 
+repo: string,
 /**
  * Set by the host when it knows better than the remote; wins over it.
  */
-canonical_repo?: CanonicalRepo | null, friction: PieceFriction, 
+canonical_repo?: CanonicalRepo | null, friction: PieceFriction,
 /**
  * The text of the piece's entries the scope's agent was shown: what a personal draft's
  * commands, scripts and env vars are checked against, with no repository to read.
@@ -778,11 +794,11 @@ export type Part = { from: number, to: number, };
  * The first 6 hex digits of the SHA-256 of a user id: the Curator's evidence files name the
  * person `person-<alias>`, and an admin reads other people's names as `Person <alias>`.
  */
-export type PersonAlias = { 
+export type PersonAlias = {
 /**
  * `person-<6 hex>`, as the evidence files name the person.
  */
-pseudonym: string, 
+pseudonym: string,
 /**
  * `Person <6 hex>`, as an admin reads another person's name.
  */
@@ -791,19 +807,19 @@ display_name: string, };
 /**
  * What a person's own setup has, as far as the host knows it.
  */
-export type PersonalInventory = { 
+export type PersonalInventory = {
 /**
  * The always-on personal instructions, such as `~/.claude/CLAUDE.md`.
  */
-rule: PersonalPath | null, 
+rule: PersonalPath | null,
 /**
  * Settings files a personal setup change may target, such as `~/.claude/settings.json`.
  */
-settings: Array<PersonalPath>, 
+settings: Array<PersonalPath>,
 /**
  * Existing personal skills: name -> `SKILL.md`.
  */
-skills: { [key in SkillName]: PersonalPath }, 
+skills: { [key in SkillName]: PersonalPath },
 /**
  * Where new personal skills go, such as `~/.claude/skills`.
  */
@@ -817,7 +833,7 @@ export type PersonalPath = string;
 /**
  * A piece's whole record: the context around an entry of it.
  */
-export type PieceEvidence = { 
+export type PieceEvidence = {
 /**
  * Unique across owners: the key the entries cite it by.
  */
@@ -826,19 +842,19 @@ piece: PieceKey, day: string, owner: string, record: Record, };
 /**
  * What the host knows about one piece of the window.
  */
-export type PieceFacts = { key: PieceKey, owner: UserId, day: Day, canonical_repo: CanonicalRepo | null, 
+export type PieceFacts = { key: PieceKey, owner: UserId, day: Day, canonical_repo: CanonicalRepo | null,
 /**
  * Skipped by privacy or by the Miner's thresholds: not part of any denominator.
  */
-skipped: boolean, 
+skipped: boolean,
 /**
  * Mined with tasks but no problems. Still eligible: it is part of the work done.
  */
-task_only: boolean, friction: PieceFriction, 
+task_only: boolean, friction: PieceFriction,
 /**
  * One per recurring failure the host found in the piece; repeats count once per piece.
  */
-failures: Array<FailureClass>, 
+failures: Array<FailureClass>,
 /**
  * Tool errors the agent recovered from in the piece.
  */
@@ -857,12 +873,12 @@ export type PieceKey = string;
 /**
  * A problem of a record: something that went wrong, or how the person wants the work done.
  */
-export type Problem = { id: string, what: string, quote: string, skill: string, needed: string, 
+export type Problem = { id: string, what: string, quote: string, skill: string, needed: string,
 /**
  * Of the other fields but `prompts`; set by `parse_miner_answer`, never read back, so a
  * record the host builds (evidence, stored rows) leaves it out.
  */
-content_hash?: ContentHash, 
+content_hash?: ContentHash,
 /**
  * The positions in the session of the prompts it comes from.
  */
@@ -880,11 +896,11 @@ export type Prompt = { system: string, user: string, };
  */
 export type PromptHash = string;
 
-export type ProposalDraft = { change: ChangeKind, target: TargetRef, 
+export type ProposalDraft = { change: ChangeKind, target: TargetRef,
 /**
  * Anchored on the frozen base `resolve` returned; a new file is appends only.
  */
-edits: Array<Edit>, 
+edits: Array<Edit>,
 /**
  * Only for `NewSkill`.
  */
@@ -893,7 +909,7 @@ references?: Array<SkillReference>, citations: Array<PieceKey>, grounding: Array
 /**
  * The record of one session: its tasks and its problems.
  */
-export type Record = { tasks: Array<Task>, problems: Array<Problem>, 
+export type Record = { tasks: Array<Task>, problems: Array<Problem>,
 /**
  * The numbers of the next new ids, `t<task>` and `p<problem>`: an id is never given twice
  * in one session, also when the model drops an entry. Only the Miner reads it: a record
@@ -916,21 +932,21 @@ export type RepoPath = string;
 
 export type ResolveTargetArgs = { target: CuratorTargetRef, citations: Array<CuratorPieceKey>, };
 
-export type ResolveTargetResult = { "status": "resolved", destination: string, 
+export type ResolveTargetResult = { "status": "resolved", destination: string,
 /**
  * The target's text at the pinned commit; edits anchor on it.
  */
 base_text: string, base_hash: string, remaining_budget_lines: number, } | { "status": "abstain", reason: string, };
 
-export type Resolved = { target: TargetRef, destination: Destination, role: TargetRole, base: Base, audience: Audience, scope: ScopeKey, 
+export type Resolved = { target: TargetRef, destination: Destination, role: TargetRole, base: Base, audience: Audience, scope: ScopeKey,
 /**
  * The repo every citation binds to; `None` for personal evidence across repos.
  */
-canonical_repo: CanonicalRepo | null, weight: Weight, budget: LineBudget, 
+canonical_repo: CanonicalRepo | null, weight: Weight, budget: LineBudget,
 /**
  * `min(B, batch cap - lines this batch already changed here)`.
  */
-remaining_budget: LineBudget, support: Support, citations: Array<CitationSnapshot>, 
+remaining_budget: LineBudget, support: Support, citations: Array<CitationSnapshot>,
 /**
  * The skill a skill destination belongs to: its folder's name.
  */
@@ -944,11 +960,11 @@ export type Role = "user" | "assistant" | "tool" | "error" | "interrupted" | "re
 /**
  * Everything the save adapter persists; it infers nothing again.
  */
-export type Routed = { change: ChangeKind, destination: Destination, audience: Audience, canonical_repo: CanonicalRepo | null, 
+export type Routed = { change: ChangeKind, destination: Destination, audience: Audience, canonical_repo: CanonicalRepo | null,
 /**
  * The skill a skill destination belongs to: its folder's name.
  */
-skill: SkillName | null, weight: Weight, budget: LineBudget, 
+skill: SkillName | null, weight: Weight, budget: LineBudget,
 /**
  * `N` of `M`.
  */
@@ -965,19 +981,19 @@ export type Scope = { "repo": CanonicalRepo } | "cross_repo" | { "personal": Use
  */
 export type ScopeKey = { "audience": "team" } | { "audience": "personal", owners: Array<OwnerId>, };
 
-export type ScopeStats = { 
+export type ScopeStats = {
 /**
  * `M`: eligible pieces, task-only ones included.
  */
-eligible_pieces: number, 
+eligible_pieces: number,
 /**
  * `U_repo`: distinct users with at least one eligible piece.
  */
-users: number, 
+users: number,
 /**
  * Eligible pieces with each kind of recurring failure.
  */
-failures: { [key in FailureClass]?: number }, 
+failures: { [key in FailureClass]?: number },
 /**
  * Eligible pieces with at least one recovered error: the recovery examples available.
  */
@@ -986,23 +1002,23 @@ recovery_pieces: number, };
 /**
  * One session, read from the agent's session file.
  */
-export type Session = { id: string, 
+export type Session = { id: string,
 /**
  * The folder the session ran in.
  */
-cwd: string, title: string, 
+cwd: string, title: string,
 /**
  * The earliest and the latest timestamp of the session's messages, as the file has them.
  */
-start: string | null, end: string | null, 
+start: string | null, end: string | null,
 /**
  * How many prompts the person typed.
  */
-prompts: number, events: Array<Event>, 
+prompts: number, events: Array<Event>,
 /**
  * Where the agent compacted its context, in order.
  */
-compactions?: Array<Compaction>, 
+compactions?: Array<Compaction>,
 /**
  * The position in the whole session of this piece's first prompt: the prompts of the
  * pieces before it. A prompt is labeled by its position wherever the session is cut.
@@ -1040,7 +1056,7 @@ export type SkillName = string;
 /**
  * One `references/<file>` of a new skill: detail the compact `SKILL.md` routes to.
  */
-export type SkillReference = { 
+export type SkillReference = {
 /**
  * `<name>.md`, placed in the new skill's `references/` folder.
  */
@@ -1053,7 +1069,7 @@ export type SkipReason = "medical" | "personal data" | "private life" | "finance
 
 export type Skipped = { insight_id: CuratorInsightId, category: CuratorSkipReason, detail: string, };
 
-export type SubmitProposalArgs = { insight_ids: Array<CuratorInsightId>, change: Change, target: CuratorTargetRef, edits: Array<EditPart>, 
+export type SubmitProposalArgs = { insight_ids: Array<CuratorInsightId>, change: Change, target: CuratorTargetRef, edits: Array<EditPart>,
 /**
  * Only for a new skill; the host caps each file like the entry point.
  */
@@ -1085,12 +1101,12 @@ export type TargetRole = "repo_rule_file" | "repo_file" | "personal_rule" | "per
 /**
  * A task of a record: a piece of work the person asked for.
  */
-export type Task = { id: string, did: string, skill: string, steps: string, 
+export type Task = { id: string, did: string, skill: string, steps: string,
 /**
  * Of the other fields but `prompts`; set by `parse_miner_answer`, never read back, so a
  * record the host builds (evidence, stored rows) leaves it out.
  */
-content_hash?: ContentHash, 
+content_hash?: ContentHash,
 /**
  * The positions in the session of the prompts it comes from.
  */
@@ -1101,19 +1117,19 @@ prompts?: Array<number>, };
  * A field the host leaves out keeps its default, the numbers of the pipeline; one it no longer
  * knows (settings stored by an older version) is ignored.
  */
-export type Thresholds = { 
+export type Thresholds = {
 /**
  * A session gets a record from this many typed prompts,
  */
-min_prompts: number, 
+min_prompts: number,
 /**
  * and when it lasted this many minutes.
  */
-min_minutes: number, 
+min_minutes: number,
 /**
  * A new insight: entries from this many sessions.
  */
-insight_sessions: number, 
+insight_sessions: number,
 /**
  * A change is for the team when its cases come from this many people.
  */
@@ -1124,11 +1140,11 @@ export type Tokens = number;
 /**
  * One entry of `git ls-files -s`: a file, or a symlink with the target it stores.
  */
-export type TrackedFile = { path: string, 
+export type TrackedFile = { path: string,
 /**
  * The symlink's target as stored (`readlink`), relative to the link's folder.
  */
-link?: string | null, 
+link?: string | null,
 /**
  * The file's text, for a file `wants_text` names; any other file's is not read.
  */
@@ -1157,33 +1173,33 @@ export type Weight = number;
 /**
  * A field the host leaves out keeps its default.
  */
-export type WeightConfig = { coefficients?: Coefficients, 
+export type WeightConfig = { coefficients?: Coefficients,
 /**
  * An insight below this weight gets no proposal.
  */
-w_min?: number, 
+w_min?: number,
 /**
  * A new skill needs at least this weight.
  */
-new_skill_w_min?: number, min_lines?: number, max_lines?: number, gamma?: number, 
+new_skill_w_min?: number, min_lines?: number, max_lines?: number, gamma?: number,
 /**
  * Files longer than this many lines may grow only proportionally less.
  */
-target_soft_cap?: number, 
+target_soft_cap?: number,
 /**
  * A rule changes at most this many lines, whatever its budget.
  */
-rule_max_lines?: number, 
+rule_max_lines?: number,
 /**
  * A setup fix changes at most this many lines, whatever its budget.
  */
 setup_max_lines?: number, };
 
-export type WeightInputs = { support: Support, distinct_users: number, distinct_days: number, 
+export type WeightInputs = { support: Support, distinct_users: number, distinct_days: number,
 /**
  * Days from the newest supporting piece to the run start.
  */
-age_days: number, 
+age_days: number,
 /**
  * One per supporting piece; none means no friction.
  */

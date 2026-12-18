@@ -4,7 +4,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { ApplyStatus } from "./apply-status";
-import type { DreamerProposal } from "./dreamer.query";
+import { type DreamerProposal, waitsForComputer } from "./dreamer.query";
 
 vi.mock("sonner");
 vi.mock("@/lib/hooks/use-app-name");
@@ -158,6 +158,27 @@ describe("ApplyStatus", () => {
       });
     }
   }
+
+  it("a computer's apply superseded while it waited neither waits nor polls", () => {
+    const waiting = {
+      sink: "archestra_cli",
+      apply: onComputer("running"),
+    } as const;
+    const superseded = { sink: null, apply: onComputer("running") } as const;
+    expect(waitsForComputer(waiting)).toBe(true);
+    expect(waitsForComputer(superseded)).toBe(false);
+    expect(waitsForComputer({ sink: null, apply: onComputer("undoing") })).toBe(
+      false,
+    );
+    for (const variant of ["row", "detail"] as const) {
+      const shown = renderStatus(waiting, variant);
+      expect(shown.container).not.toBeEmptyDOMElement();
+      shown.unmount();
+      const gone = renderStatus(superseded, variant);
+      expect(gone.container).toBeEmptyDOMElement();
+      gone.unmount();
+    }
+  });
 
   it("links an opened pull request by its repo and number", () => {
     const opened = {

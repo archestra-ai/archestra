@@ -505,19 +505,28 @@ fn plugins_of(settings: &Value, name: &str) -> serde_json::Map<String, Value> {
         .collect()
 }
 
-/// The marketplace is registered with the plan's own source, and no entry
-/// of the old receipt keeps it: an earlier setup registered it.
-pub(crate) fn unkept_and_matching(marketplace: &Marketplace, cx: &StepCx<'_>) -> bool {
+/// An earlier setup registered the marketplace, and no entry of the old
+/// receipt keeps it: its source is the plan's own, or names an address of
+/// the setup. A fresh plan gives the marketplace a new credential, so the
+/// source of an earlier setup is the same only up to its credential.
+pub(crate) fn unkept_earlier(marketplace: &Marketplace, cx: &StepCx<'_>) -> bool {
     let Ok(config_dir) = config_dir(cx) else {
         return false;
     };
-    cx.old_entry(&Target::Marketplace(marketplace.name.clone()))
-        .is_none()
-        && decide(
-            read_settings(&settings_path(&config_dir)).as_ref(),
-            &marketplace.name,
-            &marketplace.clone_url,
-        ) == State::Matching
+    if cx
+        .old_entry(&Target::Marketplace(marketplace.name.clone()))
+        .is_some()
+    {
+        return false;
+    }
+    let settings = read_settings(&settings_path(&config_dir));
+    decide(settings.as_ref(), &marketplace.name, &marketplace.clone_url) == State::Matching
+        || settings
+            .as_ref()
+            .and_then(|settings| declaration(settings, &marketplace.name))
+            .and_then(|declared| declared.get("source"))
+            .and_then(|source| source.get("url"))
+            .is_some_and(|url| cx.earlier.names_setup(url))
 }
 
 fn read_settings(settings: &Path) -> Option<Value> {

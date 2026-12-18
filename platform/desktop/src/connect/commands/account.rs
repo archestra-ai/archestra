@@ -321,8 +321,8 @@ pub fn parts(args: &PartsArgs, host: &mut Host<'_>) -> Exit {
             // of the part goes, and what an earlier setup left of it that
             // no receipt keeps goes too. Never an approval: with no fresh
             // plan, the receipt's part comes off as it is.
-            if keeps_setups(&home, &origin) {
-                let _ = connect(
+            let refreshed = keeps_setups(&home, &origin).then(|| {
+                connect(
                     &ConnectArgs {
                         app: Some(id.clone()),
                         url: Some(origin.clone()),
@@ -332,8 +332,8 @@ pub fn parts(args: &PartsArgs, host: &mut Host<'_>) -> Exit {
                         ..ConnectArgs::default()
                     },
                     host,
-                );
-            }
+                )
+            });
             if has_part(&home, &id, part) {
                 disconnect(
                     &DisconnectArgs {
@@ -345,18 +345,22 @@ pub fn parts(args: &PartsArgs, host: &mut Host<'_>) -> Exit {
                     host,
                 )
             } else {
-                Exit::Done
+                // Nothing of the part in the receipt: the refresh was the
+                // only way to take out what an earlier setup left.
+                refreshed.unwrap_or(Exit::Done)
             }
         };
         if changed != Exit::Done {
             exit = Exit::Failed;
         }
     }
-    host.terminal.say(&format!(
-        "{} is {} for every app.",
-        choice::label(part),
-        if on { "on" } else { "off" }
-    ));
+    if exit == Exit::Done {
+        host.terminal.say(&format!(
+            "{} is {} for every app.",
+            choice::label(part),
+            if on { "on" } else { "off" }
+        ));
+    }
     exit
 }
 

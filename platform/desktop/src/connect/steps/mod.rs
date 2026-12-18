@@ -14,7 +14,7 @@ mod profile_block;
 pub(crate) mod toml;
 
 use super::command::{CommandEnv, CommandRunner};
-use super::earlier::Earlier;
+use super::earlier::{Earlier, Group};
 use super::edit::{EditCx, StepError};
 use super::journal::JournalEntry;
 use super::paths::{Environment, PathError, Paths};
@@ -158,8 +158,8 @@ pub(crate) fn apply(
 }
 
 /// An earlier setup's value is in place where `step` writes, and no
-/// receipt keeps it: a value that names the setup, or the marketplace
-/// registered with the plan's own source.
+/// receipt keeps it: a value that names the setup, the marketplace
+/// registered from the setup, or a plugin installed from it.
 pub(crate) fn earlier_setup_in_place(step: &Step, cx: &StepCx<'_>) -> bool {
     match &step.action {
         Action::JsonSet(set) => json::unkept_value(cx, &set.file, &set.at)
@@ -171,10 +171,14 @@ pub(crate) fn earlier_setup_in_place(step: &Step, cx: &StepCx<'_>) -> bool {
         Action::TomlSet(set) => toml::unkept_value(cx, &set.file, &set.at)
             .is_some_and(|current| cx.earlier.names_setup(&current)),
         Action::ClaudeCodeMarketplace(marketplace) => {
-            super::marketplace::unkept_and_matching(marketplace, cx)
+            super::marketplace::unkept_earlier(marketplace, cx)
         }
         Action::CodexMarketplace(marketplace) => {
-            super::codex_marketplace::unkept_and_matching(marketplace, cx)
+            super::codex_marketplace::unkept_earlier(marketplace, cx)
+        }
+        // A plugin of the setup's marketplace (its reference names it).
+        Action::Command(command) if Group::of(step.part) == Some(Group::Marketplace) => {
+            command::unkept_present(step, command, cx)
         }
         _ => false,
     }

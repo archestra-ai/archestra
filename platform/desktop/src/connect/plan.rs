@@ -591,6 +591,30 @@ pub enum PlanError {
     OtherDeployment { found: String, expected: String },
 }
 
+/// The marketplace step of a part that is off belongs to the other part
+/// that installs from the marketplace, while that part is on: Skills and
+/// Plugins share it, and its removal takes the plugins installed from it.
+fn keep_the_marketplace(steps: &mut [Step], off: &[Part]) {
+    const SHARING: [Part; 2] = [Part::Skills, Part::Plugins];
+    let on: Vec<Part> = SHARING
+        .into_iter()
+        .filter(|part| !off.contains(part))
+        .filter(|part| steps.iter().any(|step| step.part == Some(*part)))
+        .collect();
+    for step in steps.iter_mut() {
+        let marketplace = matches!(
+            step.action,
+            Action::ClaudeCodeMarketplace(_) | Action::CodexMarketplace(_)
+        );
+        if let (true, Some(part), Some(other)) = (marketplace, step.part, on.first())
+            && SHARING.contains(&part)
+            && off.contains(&part)
+        {
+            step.part = Some(*other);
+        }
+    }
+}
+
 impl Plan {
     /// Reads a plan from JSON text and checks its shape: the format, the
     /// step types and the path bases.
@@ -716,15 +740,19 @@ impl Plan {
 
     /// The plan without the steps of `off`: the parts the person turned
     /// off on this computer. With Tools off, the sign-in to the MCP gateway
-    /// goes too. The ending keeps the lines of the parts that stay.
+    /// goes too. The ending keeps the lines of the parts that stay. The
+    /// marketplace stays while Skills or Plugins installs from it.
     pub fn without_parts(&self, off: &[Part]) -> Self {
         let mut plan = self.clone();
         if off.is_empty() {
             return plan;
         }
+        let mut steps = self.all_steps().to_vec();
+        keep_the_marketplace(&mut steps, off);
+        plan.steps = steps.clone();
         plan.set_aside = Some(SetAside {
             off: off.to_vec(),
-            steps: self.all_steps().to_vec(),
+            steps,
         });
         plan.steps
             .retain(|step| step.part.is_none_or(|part| !off.contains(&part)));

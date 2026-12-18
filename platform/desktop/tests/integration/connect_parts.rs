@@ -306,3 +306,147 @@ fn with_no_fresh_plan_a_part_turned_off_comes_off_the_receipt() {
         "https://llm.internal.example"
     );
 }
+
+/// Claude Code connected to a deployment that keeps its setups, with the
+/// plan changed by `edit` first.
+fn kept_with(edit: impl Fn(&mut Value)) -> World {
+    let world = World::new();
+    let mut plan = plan_json(EVERYTHING, &world.mock.base_url);
+    edit(&mut plan);
+    world.mock.set_plan("claude-code", plan);
+    let mut keeps = manifest();
+    keeps["setupRefresh"] = json!(true);
+    world.mock.set_manifest(keeps);
+    world.connected()
+}
+
+/// The deployment's next plans give the marketplace a new credential, as a
+/// fresh plan does.
+fn rotate_marketplace_credential(world: &World) {
+    let plan = world.mock.plan("claude-code").expect("a plan is served");
+    let text = serde_json::to_string(&plan)
+        .expect("the plan as JSON")
+        .replace("archestra_skl_token123", "archestra_skl_token456");
+    world.mock.set_plan(
+        "claude-code",
+        serde_json::from_str(&text).expect("the plan"),
+    );
+}
+
+fn enabled_plugins(world: &World) -> Value {
+    let (_, settings) = world.computer.claude_files();
+    world.computer.json(&settings)["enabledPlugins"].clone()
+}
+
+fn marketplaces(world: &World) -> Value {
+    let (_, settings) = world.computer.claude_files();
+    world.computer.json(&settings)["extraKnownMarketplaces"].clone()
+}
+
+/// A marketplace that an earlier setup registered with another credential
+/// is still the setup's: turning Skills off takes it out.
+#[test]
+fn an_earlier_marketplace_with_another_credential_goes_with_its_part() {
+    let world = kept_with(|plan| {
+        let steps = plan["steps"].as_array_mut().expect("steps");
+        steps.retain(|step| step["part"] != "plugins");
+    });
+    forget_part(&world, Part::Skills);
+    // Only the registration is left of the earlier setup.
+    let (_, settings) = world.computer.claude_files();
+    let mut document = world.computer.json(&settings);
+    document["enabledPlugins"]
+        .as_object_mut()
+        .expect("enabled plugins")
+        .remove("acme-skills@acme-skills");
+    std::fs::write(&settings, document.to_string()).expect("settings are written");
+    rotate_marketplace_credential(&world);
+
+    let (exit, person) = parts_off(&world, Part::Skills);
+    assert_eq!(exit, Exit::Done, "{}\n{:?}", person.text(), person.warned);
+    let marketplaces = marketplaces(&world);
+    assert!(marketplaces.get("acme-skills").is_none(), "{marketplaces}");
+}
+
+/// Plugins that an earlier setup installed, which no receipt keeps, go with
+/// their part, though the receipt still keeps the shared marketplace.
+#[test]
+fn earlier_plugins_go_with_their_part_while_skills_keeps_the_marketplace() {
+    let world = kept();
+    forget_part(&world, Part::Plugins);
+    let (exit, person) = parts_off(&world, Part::Plugins);
+    assert_eq!(exit, Exit::Done, "{}\n{:?}", person.text(), person.warned);
+    let plugins = enabled_plugins(&world);
+    assert!(plugins.get("acme-tools@acme-skills").is_none(), "{plugins}");
+    assert!(
+        plugins.get("Acme Review@acme-skills").is_none(),
+        "{plugins}"
+    );
+    assert!(
+        plugins.get("acme-skills@acme-skills").is_some(),
+        "{plugins}"
+    );
+    assert!(marketplaces(&world).get("acme-skills").is_some());
+}
+
+/// Skills off with Plugins on keeps the shared marketplace, and the plugins
+/// installed from it.
+#[test]
+fn skills_off_keeps_the_marketplace_that_plugins_installs_from() {
+    let world = kept();
+    let (exit, person) = parts_off(&world, Part::Skills);
+    assert_eq!(exit, Exit::Done, "{}\n{:?}", person.text(), person.warned);
+    let plugins = enabled_plugins(&world);
+    assert!(
+        plugins.get("acme-skills@acme-skills").is_none(),
+        "{plugins}"
+    );
+    assert!(plugins.get("acme-tools@acme-skills").is_some(), "{plugins}");
+    assert!(marketplaces(&world).get("acme-skills").is_some());
+    let receipt = world.receipt().expect("still connected");
+    assert!(
+        receipt
+            .undo
+            .iter()
+            .any(|entry| entry.part == Some(Part::Plugins)
+                && matches!(
+                    entry.undo,
+                    archestra_desktop::connect::undo::Undo::ClaudeCodeMarketplace(_)
+                )),
+        "{:?}",
+        receipt.undo
+    );
+}
+
+/// An earlier setup's plugin whose install fails now stays the setup's: it
+/// goes with its part.
+#[test]
+fn an_earlier_plugin_whose_install_fails_still_goes_with_its_part() {
+    let world = kept();
+    forget_part(&world, Part::Plugins);
+    world
+        .computer
+        .fail_calls(&["plugin install acme-tools@acme-skills"]);
+    let (exit, person) = parts_off(&world, Part::Plugins);
+    assert_eq!(exit, Exit::Done, "{}\n{:?}", person.text(), person.warned);
+    let plugins = enabled_plugins(&world);
+    assert!(plugins.get("acme-tools@acme-skills").is_none(), "{plugins}");
+}
+
+/// A refresh that fails, with nothing of the part in the receipt to fall
+/// back on, is a failure: the earlier setup is still in place.
+#[test]
+fn a_failed_refresh_with_no_fallback_fails() {
+    let world = kept();
+    forget_part(&world, Part::Tools);
+    world
+        .mock
+        .answer_refresh_with(StatusCode::INTERNAL_SERVER_ERROR, "The deployment failed");
+    let (exit, person) = parts_off(&world, Part::Tools);
+    assert_ne!(exit, Exit::Done, "{}", person.text());
+    assert!(
+        !person.text().contains("for every app"),
+        "{}",
+        person.text()
+    );
+}

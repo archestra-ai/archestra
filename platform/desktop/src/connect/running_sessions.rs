@@ -118,7 +118,14 @@ impl Watch {
         let mut blanked: Vec<&'static str> = Vec::new();
         let written = edit(&file, |current| {
             blanked.clear();
-            let mut document = current.unwrap_or_else(Document::empty);
+            // A file that was there after the run and is gone now was
+            // deleted since: it stays deleted. Only a file that the run
+            // removed is made again, for the moment of the wait.
+            let mut document = match current {
+                Some(document) => document,
+                None if file_was_there => return Ok(Change::Keep),
+                None => Document::empty(),
+            };
             for key in &gone {
                 if document.get(&at(key)).is_none() {
                     document = document.set(&at(key), &blank).map_err(not_json)?;

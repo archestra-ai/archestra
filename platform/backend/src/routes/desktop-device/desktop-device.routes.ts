@@ -148,7 +148,7 @@ const desktopDeviceRoutes: FastifyPluginAsyncZod = async (fastify) => {
       schema: {
         operationId: RouteId.RegisterDesktopDeviceWithGrant,
         description:
-          "Called by the archestra program that holds a CLI grant: registers its device with no approval, for the MCP bridge and the session uploads. Replaces an earlier device of the same user.",
+          "Called by the archestra program that holds a CLI grant: registers its device with no approval, for the MCP bridge and the session uploads. Replaces an earlier device of the same user. With `withoutKey`, the program authenticates the device with the `connect` tokens of its grant, and gets no device key.",
         tags: ["Desktop Devices"],
         body: z.object({
           /** A `connect` token of the CLI grant. */
@@ -156,16 +156,26 @@ const desktopDeviceRoutes: FastifyPluginAsyncZod = async (fastify) => {
           /** Hostname of the computer, shown in the list of devices. */
           deviceName: z.string().trim().min(1).max(64),
           platform: ConnectionSetupPlatformSchema,
+          /**
+           * The program authenticates the device with the `connect` tokens
+           * of its grant: no device key in the answer. A program sends it
+           * only to a deployment whose connect manifest has `grantDevice`.
+           */
+          withoutKey: z.boolean().optional(),
         }),
         response: constructResponseSchema(
-          z.object({ deviceKey: z.string(), tunnelId: z.string() }),
+          z.object({
+            /** Absent with `withoutKey`. */
+            deviceKey: z.string().optional(),
+            tunnelId: z.string(),
+          }),
         ),
       },
     },
     async (request, reply) => {
       await rateLimit({ ip: request.ip, action: "grant", maxRequests: 10 });
       reply.header("Cache-Control", "no-store");
-      const { token, deviceName, platform } = request.body;
+      const { token, deviceName, platform, withoutKey } = request.body;
       const subject = await authenticateArchestraCliConnectToken(token);
       const organizationId = await archestraCliGrantOrganizationId(
         subject.grantId,
@@ -181,6 +191,7 @@ const desktopDeviceRoutes: FastifyPluginAsyncZod = async (fastify) => {
         organizationId,
         deviceName,
         platform,
+        withoutKey,
       });
     },
   );

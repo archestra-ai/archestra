@@ -46,12 +46,18 @@ class DesktopDeviceSignInService {
    * with no approval: the grant is the person's approval. As an approved
    * sign-in, it replaces an earlier device of the same user.
    */
+  /**
+   * `withoutKey`: the program authenticates its device with the `connect`
+   * tokens of its grant, and gets no device key: the device has one that
+   * nobody knows, so that no key of it exists outside Archestra.
+   */
   async registerForGrant(params: {
     userId: string;
     organizationId: string;
     deviceName: string;
     platform: ConnectionSetupPlatform;
-  }) {
+    withoutKey?: boolean;
+  }): Promise<{ deviceKey?: string; tunnelId: string }> {
     const deviceKey = `${DESKTOP_DEVICE_KEY_PREFIX}${randomBytes(32).toString("base64url")}`;
     const device = await DesktopDeviceModel.replaceForUser({
       organizationId: params.organizationId,
@@ -60,10 +66,8 @@ class DesktopDeviceSignInService {
       platform: params.platform,
       keyHash: desktopTunnelService.hashDeviceKey(deviceKey),
     });
-    return {
-      deviceKey,
-      tunnelId: desktopTunnelService.tunnelIdForDevice(device.id),
-    };
+    const tunnelId = desktopTunnelService.tunnelIdForDevice(device.id);
+    return params.withoutKey ? { tunnelId } : { deviceKey, tunnelId };
   }
 
   async start(params: {

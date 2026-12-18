@@ -146,24 +146,26 @@ describe("ApplyStatus", () => {
     }
   });
 
-  it("a computer's apply superseded while it waited neither waits nor polls", () => {
-    const waiting = {
-      sink: "archestra_cli",
-      apply: onComputer("running"),
-    } as const;
-    const superseded = { sink: null, apply: onComputer("running") } as const;
-    expect(waitsForComputer(waiting)).toBe(true);
-    expect(waitsForComputer(superseded)).toBe(false);
-    expect(waitsForComputer({ sink: null, apply: onComputer("undoing") })).toBe(
-      false,
-    );
-    for (const variant of ["row", "detail"] as const) {
-      const shown = renderStatus(waiting, variant);
-      expect(shown.container).not.toBeEmptyDOMElement();
-      shown.unmount();
-      const gone = renderStatus(superseded, variant);
-      expect(gone.container).toBeEmptyDOMElement();
-      gone.unmount();
+  it("a computer's apply or undo superseded while it waited stops polling but stays shown, with no action", () => {
+    expect(
+      waitsForComputer({ sink: "archestra_cli", apply: onComputer("running") }),
+    ).toBe(true);
+    for (const state of ["running", "undoing"] as const) {
+      const superseded = { sink: null, apply: onComputer(state) } as const;
+      expect(waitsForComputer(superseded)).toBe(false);
+      for (const variant of ["row", "detail"] as const) {
+        const applied = renderStatus(
+          { sink: null, apply: onComputer("done") },
+          variant,
+        );
+        const appliedHtml = applied.container.innerHTML;
+        applied.unmount();
+        const shown = renderStatus(superseded, variant);
+        expect(shown.container).not.toBeEmptyDOMElement();
+        expect(shown.container.innerHTML).not.toEqual(appliedHtml);
+        expect(buttonNames()).toEqual([]);
+        shown.unmount();
+      }
     }
   });
 

@@ -21,7 +21,7 @@ export async function pool<T>(params: {
   let next = 0;
   const failures: unknown[] = [];
   const worker = async () => {
-    while (failures.length === 0 && !signal.aborted && next < items.length) {
+    while (!signal.aborted && next < items.length) {
       const item = items[next++];
       try {
         await fn(item, signal);

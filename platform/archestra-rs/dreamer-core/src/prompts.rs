@@ -145,7 +145,6 @@ pub(crate) const CURATOR_AGENT_PERSONAL: &str = r##"SCOPE: one person's own setu
 
 /// The scope a Curator agent works on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum AgentScope {
     /// A canonical repository with its checkout.

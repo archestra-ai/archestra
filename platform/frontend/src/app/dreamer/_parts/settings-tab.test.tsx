@@ -37,6 +37,10 @@ const GET_RESPONSES: Record<string, unknown> = {
   "/api/dreamer/settings": SETTINGS,
   "/api/llm-provider-api-keys/available": [],
   "/api/llm-models/available": [],
+  "/api/dreamer/settings/repo-access": {
+    githubAppConfigId: null,
+    repoAllowlist: [],
+  },
 };
 
 function renderTab() {
@@ -114,5 +118,22 @@ describe("SettingsTab", () => {
     }
     fireEvent.change(minPrompts, { target: { value: "1000" } });
     expect(save).toBeEnabled();
+  });
+
+  it("keeps a deny-all repository list when an admin saves it untouched", async () => {
+    vi.mocked(useHasPermissions).mockReturnValue({ data: true } as never);
+    renderTab();
+    await screen.findByLabelText("Repositories");
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Save" })[1]);
+
+    await waitFor(() =>
+      expect(put).toHaveBeenCalledWith(
+        expect.objectContaining({
+          url: "/api/dreamer/settings/repo-access",
+          body: { githubAppConfigId: null, repoAllowlist: [] },
+        }),
+      ),
+    );
   });
 });

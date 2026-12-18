@@ -69,7 +69,7 @@ describe("PUT /api/dreamer/settings/repo-access", () => {
     });
   });
 
-  test("an empty allowlist is stored as none", async () => {
+  test("an empty allowlist stays deny-all, apart from none", async () => {
     const app = await makeApp(ctx.organizationId);
 
     const response = await put(ctx.admin, {
@@ -80,7 +80,7 @@ describe("PUT /api/dreamer/settings/repo-access", () => {
     expect(response.statusCode, response.body).toBe(200);
     expect(await read()).toEqual({
       githubAppConfigId: app.id,
-      repoAllowlist: null,
+      repoAllowlist: [],
     });
   });
 

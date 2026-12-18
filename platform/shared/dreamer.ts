@@ -255,7 +255,8 @@ export const DreamerRepoAccessSchema = z.object({
   githubAppConfigId: z.string().uuid().nullable(),
   /**
    * The only repositories the App reads, as canonical `host/owner/repo`: a
-   * session can name any repo. Null: public github.com repositories only.
+   * session can name any repo. Null: public github.com repositories only;
+   * empty: none.
    */
   repoAllowlist: z
     .array(z.string().min(1).max(NAME_MAX))

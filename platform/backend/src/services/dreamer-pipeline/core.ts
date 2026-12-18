@@ -117,6 +117,13 @@ export const dreamerCore = {
     parsed<Wire.PersonAlias>(napi.personAlias(userId)),
 };
 
+/** A proposal's edit as the core reads it: an empty `old` adds `new` at the end. */
+export function wireEdit(edit: Wire.EditPart): Wire.Edit {
+  return edit.old === ""
+    ? { append: { text: edit.new } }
+    : { replace: { anchor: edit.old, with: edit.new } };
+}
+
 function parsed<T>(output: string): T {
   return JSON.parse(output) as T;
 }

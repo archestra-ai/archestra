@@ -356,9 +356,15 @@ function RepoAccessForm({ access }: { access: DreamerRepoAccess }) {
           .split("\n")
           .map((line) => line.trim())
           .filter(Boolean);
+        // An untouched list keeps the stored one: a migrated `[]` denies all.
+        const unchanged = allowlist === repoAccessValuesOf(access).allowlist;
         save.mutate({
           githubAppConfigId: appId,
-          repoAllowlist: repos.length > 0 ? repos : null,
+          repoAllowlist: unchanged
+            ? access.repoAllowlist
+            : repos.length > 0
+              ? repos
+              : null,
         });
       })}
     >

@@ -42,26 +42,33 @@ export class FeedbackCache {
 /**
  * The scope's dismissals for the sink and its rejected edits for the agent:
  * the organization's feedback on the scope's repository, or on the
- * repositories (or none) of a person's insights. A person's draft citing
+ * repositories (or none) of a person's entries. A person's draft citing
  * several repositories has none, so a personal scope over several holds
  * back what was dismissed on none too.
  */
 export async function scopeFeedback(params: {
   feedback: FeedbackCache;
   repo: string | null;
+  owner: string | null;
   insights: InsightEvidence[];
 }) {
-  const { feedback, repo, insights } = params;
+  const { feedback, repo, owner, insights } = params;
   const sources = repo
     ? [repo]
-    : unique(insights.map((insight) => insight.repo));
+    : unique(
+        insights.flatMap((insight) =>
+          insight.repo
+            ? [insight.repo]
+            : insight.entries.map((entry) => entry.canonical_repo ?? null),
+        ),
+      );
 
   const dismissals: Wire.DismissedIntent[] = [];
   const rejected: RejectedFeedback[] = [];
   const dismissedInsights: string[] = [];
   for (const sourceRepo of sources) {
     const found = await feedback.get(sourceRepo);
-    const dismissed = dismissalsOn(found, sourceRepo);
+    const dismissed = dismissalsOn(found, sourceRepo, owner);
     dismissals.push(...dismissed.dismissals);
     dismissedInsights.push(...dismissed.insights);
     for (const item of found.rejected) {
@@ -81,7 +88,8 @@ export async function scopeFeedback(params: {
     }
   }
   if (!repo && sources.length > 1 && !sources.includes(null)) {
-    dismissals.push(...dismissalsOn(await feedback.get(null), null).dismissals);
+    const none = dismissalsOn(await feedback.get(null), null, owner);
+    dismissals.push(...none.dismissals);
   }
   return {
     dismissals,
@@ -94,10 +102,20 @@ export async function scopeFeedback(params: {
 function dismissalsOn(
   found: DreamerCuratorFeedback,
   sourceRepo: string | null,
+  /** A personal scope's person: of the dismissals on none, only theirs stand. */
+  owner: string | null = null,
 ): { dismissals: Wire.DismissedIntent[]; insights: string[] } {
   const dismissals: Wire.DismissedIntent[] = [];
   const insights: string[] = [];
   for (const item of found.dismissed) {
+    if (item.targetType === "insight") insights.push(item.targetId);
+    if (
+      sourceRepo === null &&
+      owner &&
+      !item.pieces.some((piece) => piece.userId === owner)
+    ) {
+      continue;
+    }
     // A dismissed insight stands for every kind of change.
     const kinds = item.changeKind
       ? [item.changeKind]
@@ -112,7 +130,6 @@ function dismissalsOn(
         prompts: item.prompts,
       });
     }
-    if (item.targetType === "insight") insights.push(item.targetId);
   }
   return { dismissals, insights };
 }

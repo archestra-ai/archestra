@@ -174,8 +174,8 @@ pub(crate) fn home_path(home: &Path, target: &str) -> Result<PathBuf, ChangeErro
 }
 
 /// The text with the edits applied, each on the text as it is, as the
-/// proposal's fit counted them. An edit whose text is not in the file stops
-/// the apply: the person's file changed since the proposal.
+/// proposal's fit counted them. An edit whose text is not exactly once in the
+/// file stops the apply: the person's file changed since the proposal.
 fn apply_edits(target: &str, text: &str, edits: &[Edit]) -> Result<String, ChangeError> {
     let core: Vec<fit::Edit> = edits
         .iter()
@@ -327,23 +327,28 @@ mod tests {
     }
 
     #[test]
-    fn an_edit_whose_text_is_gone_stops_the_apply() {
+    fn an_edit_whose_text_is_gone_or_no_longer_unique_stops_the_apply() {
         let home = tempfile::tempdir().unwrap();
         fs::create_dir_all(home.path().join(".claude")).unwrap();
-        fs::write(home.path().join(".claude/CLAUDE.md"), "- Something else.\n").unwrap();
         let change = proposal(
             "rule",
             "~/.claude/CLAUDE.md",
             &[("", "- Added.\n"), ("- Be brief.\n- More.", "- New.")],
         );
-        assert_eq!(
-            plan(home.path(), &change),
-            Err(ChangeError::TextGone {
-                target: "~/.claude/CLAUDE.md".into(),
-                number: 2,
-                start: "- Be brief.".into(),
-            })
-        );
+        for file in [
+            "- Something else.\n",
+            "- Be brief.\n- More.\n- Be brief.\n- More.\n",
+        ] {
+            fs::write(home.path().join(".claude/CLAUDE.md"), file).unwrap();
+            assert_eq!(
+                plan(home.path(), &change),
+                Err(ChangeError::TextGone {
+                    target: "~/.claude/CLAUDE.md".into(),
+                    number: 2,
+                    start: "- Be brief.".into(),
+                })
+            );
+        }
     }
 
     #[test]

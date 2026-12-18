@@ -270,6 +270,7 @@ async function pin(params: {
   const fed = await scopeFeedback({
     feedback: params.feedback,
     repo: scope.repo,
+    owner: scope.owner,
     insights: kept,
   });
   const citations: Record<DreamerPieceId, Wire.LivePiece> = {};

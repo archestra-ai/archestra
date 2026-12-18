@@ -10,1219 +10,158 @@
 //   them (counts, line numbers, token usage) comes near 2^53.
 
 export type Abstain = { "code": "no_citations" } | { "code": "unknown_citation", piece: PieceKey, } | { "code": "unknown_repo" } | { "code": "mixed_repos" } | { "code": "repo_mismatch" } | { "code": "no_checkout" } | { "code": "invalid_path", path: string, } | { "code": "path_not_in_repo", path: string, } | { "code": "skill_not_found", path: string, } | { "code": "no_personal_inventory" } | { "code": "foreign_evidence" } | { "code": "personal_path_not_allowed", path: string, } | { "code": "base_not_frozen" } | { "code": "ineligible", reason: IneligibleReason, } | { "code": "too_few_people", people: number, needed: number, } | { "code": "invalid_context", message: string, };
-
-/**
- * One accepted draft's edits on one target, to replay.
- */
 export type AcceptedFit = { kind: TargetKind, weight: Weight, edits: Array<Edit>, };
-
-/**
- * The scope a Curator agent works on.
- */
-export type AgentScope = "repo" | "personal";
-
-/**
- * A file with a proposal's edits applied.
- */
-export type Applied = { text: string,
-/**
- * The replaces, by index, whose anchor is not in the file: their `with` went at its end.
- */
-stale: Array<number>, };
-
+export type Applied = { text: string, stale: Array<number>, };
 export type ApplyEditsOutcome = { "applied": Applied } | { "rejected": FitRejection };
-
-/**
- * `applyEdits`'s input: a file as it is and a proposal's edits.
- */
 export type ApplyEditsRequest = { file: string, edits: Array<Edit>, };
-
-/**
- * Who a proposal is for: its one person, or the team of its repository.
- */
 export type Audience = "personal" | "team";
-
-/**
- * The text edits anchor on.
- */
 export type Base = { "state": "new" } | { "state": "existing", text: string, hash: ContentHash, } | { "state": "unread" };
-
-/**
- * Everything the sink reads, built by the host once per batch (one scope) and not changed
- * during it.
- */
-export type BatchContext = { org: OrgId, run_day: Day,
-/**
- * The live direct citations; a draft citing anything else abstains.
- */
-citations: { [key in PieceKey]: LivePiece },
-/**
- * The scope's insights and the pieces of their evidence: a draft names the insights it
- * acts on and cites only their pieces.
- */
-insights: { [key in InsightId]: Array<PieceKey> },
-/**
- * The prompts behind each insight's entries, by piece; a piece left out has none known.
- */
-insight_prompts?: { [key in InsightId]: { [key in PieceKey]: Array<PromptHash> } }, corpus: CorpusStats, weight: WeightConfig,
-/**
- * `max(B)` over the batch's insights: the cumulative cap per target.
- */
-batch_budget: LineBudget, dismissals?: Array<DismissedIntent>,
-/**
- * `None` for a personal scope, or a repo the host could not check out.
- */
-checkout: Checkout | null, personal?: { [key in OwnerId]: PersonalInventory },
-/**
- * Facts README, docs and skills already state.
- */
-documented?: Array<string>, frozen?: Array<FrozenTarget>, };
-
-/**
- * The per-run secret the relay checks on every frame. Debug never prints it.
- */
+export type BatchContext = { org: OrgId, run_day: Day, citations: { [key in PieceKey]: LivePiece }, insights: { [key in InsightId]: Array<PieceKey> }, insight_prompts?: { [key in InsightId]: { [key in PieceKey]: Array<PromptHash> } }, corpus: CorpusStats, weight: WeightConfig, batch_budget: LineBudget, dismissals?: Array<DismissedIntent>, checkout: Checkout | null, personal?: { [key in OwnerId]: PersonalInventory }, documented?: Array<string>, frozen?: Array<FrozenTarget>, };
 export type BearerToken = string;
-
 export type Branch = "left" | "right";
-
-/**
- * A model call for the host to make: send `prompt`, then pass the answer's text to `apply`
- * with `id`.
- */
 export type Call = { id: string, prompt: Prompt, };
-
-/**
- * A lowercase `host/owner/repo` (owner may span several segments, like GitLab subgroups).
- * Only `canonical_repo` makes one, and JSON gives one only in canonical form, so a value always
- * is canonical.
- */
 export type CanonicalRepo = string;
-
-/**
- * `canonicalRepo`'s input: a raw git remote to parse, or a stored canonical value to check.
- */
 export type CanonicalRepoRequest = { "remote": string } | { "canonical": string };
-
 export type Change = "rule" | "skill_edit" | "new_skill" | "setup";
-
 export type ChangeKind = "rule" | "skill_edit" | "new_skill" | "setup";
-
 export type ChatTurnReply = { content: string, toolCalls: Array<WireToolCall>, usage: WireUsage, };
-
-export type ChatTurnRequest = { token: BearerToken, purpose: TurnPurpose,
-/**
- * Where the turn's prompt-cache breakpoints go, as nitpicker chose them for this request.
- */
-cache: "none" | "system" | "system_and_last", messages: Array<WireMessage>, tools: Array<WireTool>, toolChoice?: WireToolChoice | null, };
-
-/**
- * The scope's checkout at the pinned commit, as the host indexed it.
- */
-export type Checkout = { repo: CanonicalRepo,
-/**
- * Every tracked file (physical paths).
- */
-files: Array<RepoPath>,
-/**
- * Symlinked alias -> what it points to, such as `CLAUDE.md -> AGENTS.md`.
- */
-symlinks?: { [key in RepoPath]: RepoPath },
-/**
- * The always-on instruction files the repo actually uses (root and nested).
- */
-rule_files: Array<RepoPath>,
-/**
- * The `SKILL.md` of every skill in the repo.
- */
-skills: Array<RepoPath>,
-/**
- * Folders new skills go into, such as `.agents/skills`.
- */
-skill_roots: Array<RepoPath>,
-/**
- * Commands, scripts, env vars, flags, tables and routes found in the repo's files.
- */
-facts: Array<string>,
-/**
- * Tracked symlinks whose target leaves the repository: nothing may be created under them.
- */
-opaque?: Array<RepoPath>,
-/**
- * Each `package.json` that parses, by its own path (`package.json` at the root,
- * `platform/backend/package.json`): the scripts a `pnpm` command may run.
- */
-packages?: { [key in RepoPath]: Package },
-/**
- * The lines of the skill and rule files as `doc_line` reads them, by physical path: what a
- * draft's added line must not repeat.
- */
-doc_lines?: { [key in RepoPath]: Array<string> }, };
-
-/**
- * `checkoutBasePath`'s input.
- */
+export type ChatTurnRequest = { token: BearerToken, purpose: TurnPurpose, cache: "none" | "system" | "system_and_last", messages: Array<WireMessage>, tools: Array<WireTool>, toolChoice?: WireToolChoice | null, };
+export type Checkout = { repo: CanonicalRepo, files: Array<RepoPath>, symlinks?: { [key in RepoPath]: RepoPath }, rule_files: Array<RepoPath>, skills: Array<RepoPath>, skill_roots: Array<RepoPath>, facts: Array<string>, opaque?: Array<RepoPath>, packages?: { [key in RepoPath]: Package }, doc_lines?: { [key in RepoPath]: Array<string> }, };
 export type CheckoutBasePathRequest = { checkout: Checkout, target: TargetRef, };
-
-export type CheckoutIndex = {
-/**
- * `facts` start empty: the host adds what its lookups find.
- */
-checkout: Checkout,
-/**
- * Markdown that documents the repo: READMEs, docs folders, skills and rule files. A
- * grounding value found in one of them is already documented.
- */
-docs: Array<RepoPath>,
-/**
- * `git grep` globs of the files whose strings are no facts, for the host to exclude.
- */
-not_facts: Array<string>, };
-
-/**
- * `checkoutIndex`'s input: the `git ls-files -s` listing of the scope's checkout.
- */
+export type CheckoutIndex = { checkout: Checkout, docs: Array<RepoPath>, not_facts: Array<string>, };
 export type CheckoutIndexRequest = { repo: CanonicalRepo, files: Array<TrackedFile>, };
-
-/**
- * A citation as the proposal stores it (D23 snapshot).
- */
 export type CitationSnapshot = { piece_key: PieceKey, owner: OwnerId, canonical_repo: CanonicalRepo | null, day: Day, };
-
-/**
- * The linear combination of the features.
- */
 export type Coefficients = { support?: number, severity?: number, spread?: number, friction?: number, recency?: number, };
-
-/**
- * A compaction of the agent's context: the events before `at` were summed up.
- */
-export type Compaction = {
-/**
- * The index of the first event after the compaction.
- */
-at: number,
-/**
- * The timestamp of the compaction, as the file has it.
- */
-time: string | null, };
-
-/**
- * A content hash (of a frozen target, a piece, or a record's entry), SHA-256 hex.
- */
+export type Compaction = { at: number, time: string | null, };
 export type ContentHash = string;
-
-/**
- * One per `CorpusQuery`, in order.
- */
 export type CorpusAnswer = { stats: ScopeStats, support: Support, frictions: Array<PieceFriction>, };
-
-export type CorpusQuery = { scope: Scope,
-/**
- * Left out: none.
- */
-citations?: Array<PieceKey>, };
-
-/**
- * `corpusEvaluate`'s input: the corpus of the window, queried per scope.
- */
-export type CorpusRequest = { pieces: Array<PieceFacts>, now: Day,
-/**
- * Left out: the default window.
- */
-window?: Window, queries: Array<CorpusQuery>, };
-
-/**
- * The scope's corpus in the active window.
- */
-export type CorpusStats = {
-/**
- * `M`: eligible pieces of the scope's repo (or, for a personal scope, of its owner).
- */
-eligible_pieces: number,
-/**
- * `U_repo`: people with a non-skipped session in the repo.
- */
-uploaders: number, };
-
-/**
- * A concrete fact of the repo or tool the proposal rests on; the host verifies each one.
- */
+export type CorpusQuery = { scope: Scope, citations?: Array<PieceKey>, };
+export type CorpusRequest = { pieces: Array<PieceFacts>, now: Day, window?: Window, queries: Array<CorpusQuery>, };
+export type CorpusStats = { eligible_pieces: number, uploaders: number, };
 export type CuratorGrounding = { kind: GroundingKind, value: string, };
-
-export type CuratorInput = { socket_path: string, token: BearerToken,
-/**
- * `None` for a personal scope that spans no single repo.
- */
-canonical_repo: string | null, commit_sha: string | null,
-/**
- * The read-only checkout at `commit_sha`. `None` runs the agent without repo tools.
- */
-repo_root: string | null,
-/**
- * An existing host dir of per-insight evidence files, read-only, shown to the agent as
- * [`EVIDENCE_ROOT`].
- */
-evidence_dir: string | null, corpus_stats: { [key in string]: JsonValue }, insights: Array<InsightBrief>, budgets: { [key in string]: JsonValue }, rejected_feedback: Array<JsonValue>, dismissed_insight_keys: Array<string>, system_prompt: string, model: string, max_turns?: number, timeout_secs?: number,
-/**
- * The model's context window, `None` when unknown. The agent compacts its history at
- * [`crate::compact_threshold`] of it; the host keeps the value fixed for the scope, so a
- * resumed agent compacts at the same turn as the first one did.
- */
-context_window_tokens: number | null, };
-
+export type CuratorInput = { socket_path: string, token: BearerToken, canonical_repo: string | null, commit_sha: string | null, repo_root: string | null, evidence_dir: string | null, corpus_stats: { [key in string]: JsonValue }, insights: Array<InsightBrief>, budgets: { [key in string]: JsonValue }, rejected_feedback: Array<JsonValue>, dismissed_insight_keys: Array<string>, system_prompt: string, model: string, max_turns?: number, timeout_secs?: number, context_window_tokens: number | null, };
 export type CuratorInsightId = string;
-
 export type CuratorOutput = { skipped: Array<Skipped>, };
-
-/**
- * A cited evidence piece, as the host keys it.
- */
 export type CuratorPieceKey = string;
-
-/**
- * One `references/<file>` of a new skill: detail its compact `SKILL.md` routes to.
- */
-export type CuratorSkillReference = {
-/**
- * `<name>.md`, placed in the new skill's `references/` folder.
- */
-file: string, text: string, };
-
-/**
- * Why an insight got no accepted proposal. Typed so a strong pattern with no sink yet
- * (`no_matching_sink`) stays apart from one the setup already states and from noise.
- */
+export type CuratorSkillReference = { file: string, text: string, };
 export type CuratorSkipReason = "already_covered" | "no_matching_sink" | "not_actionable" | "insufficient_audience" | "dismissed";
-
-/**
- * Where a change would land. The host fills in the repo from the scope, and a personal
- * target's owner from the scope or from the one person the citations come from.
- */
 export type CuratorTargetRef = { "kind": "repo_file", rel_path: string, } | { "kind": "repo_skill", skill_path: string, } | { "kind": "personal_settings", path: string, } | { "kind": "personal_skill", name: string, } | { "kind": "personal_rule" };
-
-/**
- * A calendar day in UTC, as `YYYY-MM-DD` on the wire.
- */
 export type Day = string;
-
-/**
- * A validated destination: a physical file of the bound repo, or of an owner's home.
- */
 export type Destination = { "kind": "repo", repo: CanonicalRepo, path: RepoPath, } | { "kind": "personal", owner: OwnerId, path: PersonalPath, };
-
 export type Dismissal = "active" | "dismissed";
-
-/**
- * Evidence a person dismissed (D48): a draft for the same repo and kind is suppressed when its
- * evidence and the dismissed evidence have a Jaccard index of at least 1/2 (D25), wherever it
- * goes, or, for a dismissal of that very destination, when at least half its evidence is
- * dismissed, so citing a few of a dismissed set does not dodge it. Evidence is compared as the
- * prompts behind the entries when both sides know theirs, else as pieces: one long session is
- * one piece, but its tasks come from different prompts. The host passes the scope's own.
- */
-export type DismissedIntent = { canonical_repo: CanonicalRepo | null, kind: ChangeKind, destination?: Destination | null, pieces: Array<PieceKey>,
-/**
- * The prompts behind the dismissed entries; `None` when a piece's are unknown.
- */
-prompts?: Array<PromptHash> | null, };
-
+export type DismissedIntent = { canonical_repo: CanonicalRepo | null, kind: ChangeKind, destination?: Destination | null, pieces: Array<PieceKey>, prompts?: Array<PromptHash> | null, };
 export type Edit = { "replace": { anchor: string, with: string, } } | { "append": { text: string, } };
-
-/**
- * Replace `old` (unique in the base) with `new`; `old` empty appends `new`.
- */
 export type EditPart = { old: string, new: string, };
-
 export type Eligibility = { "eligible": Audience } | { "ineligible": IneligibleReason };
-
-/**
- * `eligibility`'s input. `team_people` is `Thresholds::team_people`: the hosted team floor.
- */
 export type EligibilityRequest = { repo: RepoEvidence, workflow: Workflow, distinct_users: number, distinct_days: number, weight: Weight, dismissal: Dismissal, team_people: number, };
-
-/**
- * A task or a problem of one session's record.
- */
-export type Entry = {
-/**
- * `<first 8 characters of the session id>:<id in the record>`, such as `0a1b2c3d:p0`.
- */
-id: string, kind: EntryKind, session: string, day: string,
-/**
- * The git remote of the session's folder, or "".
- */
-repo: string,
-/**
- * `repo` as `host/owner/repo`, when it names one.
- */
-canonical_repo?: CanonicalRepo | null,
-/**
- * The repo's name, or "no repo".
- */
-project: string, person: string,
-/**
- * What was done (a task) or what went wrong (a problem).
- */
-text: string,
-/**
- * The person's words, for a problem.
- */
-quote: string,
-/**
- * The steps of a task, or what a problem needs.
- */
-needed: string, skill: string,
-/**
- * The hash of the record entry's normalized text: a re-mined entry with other text is
- * another piece of evidence.
- */
-content_hash: ContentHash,
-/**
- * The positions in the session of the prompts it comes from; none when unknown.
- */
-prompts?: Array<number>, };
-
-/**
- * What `merge` needs to know of an entry.
- */
-export type EntryFacts = { session: string,
-/**
- * Whose session: two people may name a session alike.
- */
-person: string, kind: EntryKind,
-/**
- * One of this run's unseen entries.
- */
-unseen: boolean, };
-
-/**
- * An entry the Grouper has not seen yet, by the host's `done.seen` key.
- */
+export type Entry = { id: string, kind: EntryKind, session: string, day: string, repo: string, canonical_repo?: CanonicalRepo | null, project: string, person: string, text: string, quote: string, needed: string, skill: string, content_hash: ContentHash, prompts?: Array<number>, };
+export type EntryFacts = { session: string, person: string, kind: EntryKind, unseen: boolean, };
 export type EntryKey = string;
-
 export type EntryKind = "task" | "problem";
-
-/**
- * Where a record comes from: what its entries carry besides their text.
- */
-export type EntryOrigin = { session: string,
-/**
- * The date of the session's last message, `YYYY-MM-DD`.
- */
-day: string,
-/**
- * The git remote of the session's folder, or "".
- */
-repo: string,
-/**
- * `repo` as `host/owner/repo`; the entries derive it from `repo` when it is left out.
- */
-canonical_repo?: CanonicalRepo | null, person: string, };
-
-export type ErrorCode = "ARCHESTRA_INTERNAL" | "ARCHESTRA_DREAMER_INVALID_INPUT" | "ARCHESTRA_DREAMER_NO_JSON" | "ARCHESTRA_DREAMER_UNKNOWN_CALL" | "ARCHESTRA_DREAMER_NOT_FINISHED" | "ARCHESTRA_DREAMER_LANES";
-
-/**
- * The reply to any socket request the host could not serve; it ends the agent's run.
- */
-export type ErrorReply = { error: string, };
-
-/**
- * One event of a session.
- */
-export type Event = { role: Role, text: string,
-/**
- * The tool's name, for a tool call and a recovery; "" for the rest.
- */
-tool?: string, };
-
-/**
- * One entry of an insight, as its evidence file shows it.
- */
-export type EvidenceEntry = {
-/**
- * The entry's id, such as `0a1b2c3d:p0`.
- */
-id: string,
-/**
- * The key the Curator cites the entry's piece by.
- */
-piece: PieceKey,
-/**
- * The session id of the piece, `<session>-c<n>` for a continuation: counts sessions, and
- * is not shown.
- */
-session: string,
-/**
- * The owner's pseudonym.
- */
-owner: string, kind: EntryKind, text: string, quote: string, needed: string, skill: string,
-/**
- * `YYYY-MM-DD`.
- */
-day: string, };
-
-/**
- * A file to write under the evidence root.
- */
-export type EvidenceFile = {
-/**
- * Relative to the root, such as `I009.md` or `pieces/<piece>.md`.
- */
-path: string, text: string, lines: number, };
-
+export type EntryOrigin = { session: string, day: string, repo: string, canonical_repo?: CanonicalRepo | null, person: string, };
+export type Event = { role: Role, text: string, tool?: string, };
+export type EvidenceEntry = { id: string, piece: PieceKey, session: string, owner: string, kind: EntryKind, text: string, quote: string, needed: string, skill: string, day: string, };
+export type EvidenceFile = { path: string, text: string, lines: number, };
 export type EvidenceInput = { insights: Array<InsightEvidence>, pieces: Array<PieceEvidence>, };
-
 export type EvidenceOutput = { files: Array<EvidenceFile>, index: Array<InsightIndexFacts>, };
-
-/**
- * The host's classification of a recurring error signature in a piece.
- */
 export type FailureClass = "environment" | "ci" | "sandbox";
-
-/**
- * `hash(org | scope | canonical_repo | target | kind | delta)`, SHA-256 hex.
- */
 export type Fingerprint = string;
-
 export type FitOutcome = { changed_lines: number, positive_net: number, };
-
 export type FitRejection = "no_edits" | { "empty_anchor": { edit: number, } } | { "no_op_edit": { edit: number, } } | { "stale_anchor": { edit: number, } } | { "ambiguous_anchor": { edit: number, } } | { "overlapping_edits": { first: number, second: number, } } | { "overlaps_accepted": { edit: number, } } | { "deletes_protected": { edit: number, } } | "below_new_skill_weight" | { "changed_over_cap": { changed: number, cap: number, } } | { "growth_over_cap": { net: number, allowed: number, } } | { "batch_changed_over_cap": { changed: number, cap: number, } } | { "batch_growth_over_cap": { net: number, allowed: number, } };
-
-/**
- * A destination's text at batch start; edits anchor on it.
- */
-export type FrozenTarget = { destination: Destination, text: string, hash: ContentHash,
-/**
- * Known-good procedures edits may add to but not delete.
- */
-protected?: Array<string>, };
-
-/**
- * A concrete fact of the repo or tool the proposal rests on; the sink verifies each one.
- */
+export type FrozenTarget = { destination: Destination, text: string, hash: ContentHash, protected?: Array<string>, };
 export type Grounding = { kind: GroundingKind, value: string, };
-
 export type GroundingKind = "path" | "command" | "script" | "env" | "flag" | "skill" | "table" | "route";
-
-export type GroupedInsight = { key: InsightKey, kind: InsightKind, what: string,
-/**
- * What the insight is, self-standing: the variants seen and, for a problem, its trigger,
- * failure and the fix that worked; for a chore, the task, how it is done and what could be
- * automated.
- */
-description: string,
-/**
- * At most `QUOTES_MAX` of its entries, verbatim.
- */
-quotes: Array<InsightQuote>,
-/**
- * All its entries.
- */
-entries: Array<string>,
-/**
- * The entries this run put in it: what the host adds to an existing insight.
- */
-added: Array<string>,
-/**
- * This run rewrote `description` and `quotes`: what the host updates of an existing
- * insight besides `added`.
- */
-revised: boolean, };
-
-/**
- * What one lane of the plan starts from.
- */
-export type GrouperLaneInput = { lane: LaneId,
-/**
- * The lane's active insights (`Lane::insights`).
- */
-insights: Array<LaneInsight>,
-/**
- * Entries earlier runs went through: the members of `insights`, and the repo's entries in
- * no insight at all, which the Grouper may still pair with a new one.
- */
-earlier: Array<Entry>,
-/**
- * The lane's unseen entries, one call per chunk (`Lane::calls`).
- */
-calls: Array<Array<Entry>>, thresholds?: Thresholds, };
-
-/**
- * A finished lane.
- */
-export type GrouperLaneOutput = { lane: LaneId, insights: Array<GroupedInsight>,
-/**
- * Every entry `insights` lists.
- */
-entries: { [key in string]: EntryFacts }, };
-
-/**
- * One lane of the Grouper between its calls.
- */
-export type GrouperState = { lane: LaneId, entries: { [key in string]: Entry },
-/**
- * Shown as `G<k + 1>`; only ever appended to.
- */
-insights: Array<GroupedInsight>, calls: Array<Array<string>>,
-/**
- * How many calls are applied.
- */
-done: number, next_new: number, thresholds: Thresholds, };
-
+export type GroupedInsight = { key: InsightKey, kind: InsightKind, what: string, description: string, quotes: Array<InsightQuote>, entries: Array<string>, added: Array<string>, revised: boolean, };
+export type GrouperLaneInput = { lane: LaneId, insights: Array<LaneInsight>, earlier: Array<Entry>, calls: Array<Array<Entry>>, thresholds?: Thresholds, };
+export type GrouperLaneOutput = { lane: LaneId, insights: Array<GroupedInsight>, entries: { [key in string]: EntryFacts }, };
 export type HostToolName = "resolve_target" | "submit_proposal";
-
-export type HostToolReply<R> = { result: R, };
-
-export type HostToolRequest<A> = { token: BearerToken, hostTool: HostToolName, args: A,
-/**
- * The model's id for the call; the host keys its receipts on it.
- */
-toolCallId: string, };
-
+export type HostToolRequest<A> = { token: BearerToken, hostTool: HostToolName, args: A, toolCallId: string, };
 export type IneligibleReason = "no_repo" | "no_uploaders" | "too_few_users" | "too_few_days" | "below_weight" | "dismissed";
-
 export type InsightBrief = { insight_id: CuratorInsightId, } & ({ [key in string]: number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null });
-
 export type InsightEvidence = { id: InsightId, kind: InsightKind, what: string, description: string, quotes: Array<InsightQuote>, entries: Array<EvidenceEntry>, };
-
-export type InsightFacts = { id: InsightId, canonical_repo: CanonicalRepo | null,
-/**
- * The day of its newest entry.
- */
-newest_day: Day,
-/**
- * The estimated tokens of the insight in the Grouper prompt.
- */
-tokens: Tokens,
-/**
- * Needed only when the repository's active insights exceed the budget.
- */
-vector: Array<number> | null, };
-
-/**
- * The stable global id of an insight.
- */
+export type InsightFacts = { id: InsightId, canonical_repo: CanonicalRepo | null, newest_day: Day, tokens: Tokens, vector: Array<number> | null, };
 export type InsightId = string;
-
-/**
- * An insight as the Curator's index lists it; the host adds its weight and budget.
- */
-export type InsightIndexFacts = { insight_id: InsightId, kind: InsightKind, what: string, description: string,
-/**
- * Distinct (owner, base session): the continuations of a session are one session.
- */
-sessions: number,
-/**
- * Distinct pieces: what the weight counts.
- */
-pieces: number, days: number,
-/**
- * The agent's path of the insight's file, such as `/evidence/I009.md`.
- */
-evidence_file: string, evidence_lines: number, };
-
-/**
- * An insight the host stores already, or one this run made.
- */
+export type InsightIndexFacts = { insight_id: InsightId, kind: InsightKind, what: string, description: string, sessions: number, pieces: number, days: number, evidence_file: string, evidence_lines: number, };
 export type InsightKey = { "kind": "existing", id: InsightId, } | { "kind": "new", lane: LaneId, n: number, };
-
-/**
- * What an insight is about. A pure topic or work-history cluster is neither, and the Grouper
- * does not make it.
- */
 export type InsightKind = "problem" | "chore";
-
-/**
- * A representative entry of an insight, verbatim: the entry's quote when it has one, else its
- * text. The Grouper names the entry; code copies the text.
- */
-export type InsightQuote = {
-/**
- * The entry's id.
- */
-entry: string,
-/**
- * The piece the entry comes from, as the host cites it; the Grouper fills in the entry's
- * session, and a host that cites pieces by another key replaces it.
- */
-piece: string, text: string, };
-
-/**
- * D25: one intent per (scope, repo, kind, physical destination, topic), SHA-256 hashed. The topic is the draft's verified grounding facts, so two rules on different
- * facts of the same rule file are two intents.
- */
+export type InsightQuote = { entry: string, piece: string, text: string, };
 export type IntentKey = string;
-
 export type JsonValue = number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
-
-export type Lane = {
-/**
- * `<repo>#<leaf>`, stable for the same input.
- */
-id: LaneId, repo: LaneRepo, leaf: LeafId,
-/**
- * Sorted.
- */
-insights: Array<InsightId>,
-/**
- * The repository's unseen entries by day then key, at most `PER_CALL` per call.
- */
-calls: Array<Array<EntryKey>>, };
-
-export type LaneConfig = {
-/**
- * `INSIGHTS_BUDGET_TOKENS`: a lane's insights fit in this many prompt tokens.
- */
-insights_budget?: Tokens,
-/**
- * Insights without an entry in the window are archived.
- */
-archive_window?: Window, };
-
-/**
- * A Grouper lane, such as `(repo, leaf)`, named by the host.
- */
+export type Lane = { id: LaneId, repo: LaneRepo, leaf: LeafId, insights: Array<InsightId>, calls: Array<Array<EntryKey>>, };
+export type LaneConfig = { insights_budget?: Tokens, archive_window?: Window, };
 export type LaneId = string;
-
-/**
- * An insight of the host, as one lane sees it.
- */
-export type LaneInsight = { id: InsightId, kind: InsightKind, what: string, description: string, quotes: Array<InsightQuote>,
-/**
- * The ids of its entries; those the lane's input does not have are left out.
- */
-entries: Array<string>, };
-
-export type LanePlan = {
-/**
- * Sorted by id.
- */
-lanes: Array<Lane>,
-/**
- * Left out of every lane; kept by the host. Sorted.
- */
-archived: Array<InsightId>, };
-
-/**
- * The repository a lane groups: one canonical repository, or every entry without one.
- */
+export type LaneInsight = { id: InsightId, kind: InsightKind, what: string, description: string, quotes: Array<InsightQuote>, entries: Array<string>, };
+export type LanePlan = { lanes: Array<Lane>, archived: Array<InsightId>, };
 export type LaneRepo = { "repo": CanonicalRepo } | "cross_repo";
-
 export type LanesPlanOutcome = { "plan": LanePlan } | { "embeddings_required": Array<InsightId> };
-
-/**
- * `lanesPlan`'s input.
- */
-export type LanesPlanRequest = { entries: Array<UnseenEntry>, insights: Array<InsightFacts>, now: Day,
-/**
- * Left out: the pipeline's own.
- */
-config?: LaneConfig, };
-
-/**
- * Where a leaf sits in the bisection tree. Stable for the same input.
- */
+export type LanesPlanRequest = { entries: Array<UnseenEntry>, insights: Array<InsightFacts>, now: Day, config?: LaneConfig, };
 export type LeafId = { "embedded": Array<Branch> } | { "unembedded": Array<Branch> };
-
 export type LedgerTarget = { destination: Destination, base_hash: ContentHash | null, accepted: Array<AcceptedFit>, changed: number, };
-
-/**
- * How many lines a proposal may change.
- */
 export type LineBudget = number;
-
-/**
- * A live, directly cited piece: what the host knows of it at batch start.
- */
-export type LivePiece = { owner: OwnerId, day: Day,
-/**
- * The raw git remote of the piece's session, or "".
- */
-repo: string,
-/**
- * Set by the host when it knows better than the remote; wins over it.
- */
-canonical_repo?: CanonicalRepo | null, friction: PieceFriction,
-/**
- * The text of the piece's entries the scope's agent was shown: what a personal draft's
- * commands, scripts and env vars are checked against, with no repository to read.
- */
-evidence?: string, };
-
-/**
- * One grounding value the host looks up: `pattern` is the POSIX ERE (`git grep -E`) of the
- * value as a whole token, the rule `sink::contains_token` applies to the base and the draft.
- */
+export type LivePiece = { owner: OwnerId, day: Day, repo: string, canonical_repo?: CanonicalRepo | null, friction: PieceFriction, evidence?: string, };
 export type Lookup = { value: string, pattern: string, };
-
-/**
- * What the Miner has reviewed of a piece: its first `events` events, which hash to `hash`,
- * under `miner_version`. The host stores it with the record once the review is saved.
- */
 export type MinerCheckpoint = { miner_version: string, events: number, hash: ContentHash, };
-
-/**
- * The Miner's answer for one part.
- */
 export type MinerOutcome = { "record": Record } | { "skip": SkipReason };
-
-/**
- * What to do with a piece, from its last checkpoint.
- */
 export type MinerPlan = { "plan": "up_to_date" } | { "plan": "too_short" } | { "plan": "continue", part: Part, checkpoint: MinerCheckpoint, } | { "plan": "fresh", part: Part, checkpoint: MinerCheckpoint, };
-
 export type NextIds = { task: number, problem: number, };
-
 export type OrgId = string;
-
-/**
- * The user who uploaded a piece, or owns a personal destination.
- */
 export type OwnerId = string;
-
-/**
- * What a `package.json` says a `pnpm` command may select and run.
- */
 export type Package = { name?: string | null, scripts?: Array<string>, };
-
-/**
- * One review of a piece: its events `from..to`.
- */
 export type Part = { from: number, to: number, };
-
-/**
- * The first 6 hex digits of the SHA-256 of a user id: the Curator's evidence files name the
- * person `person-<alias>`, and an admin reads other people's names as `Person <alias>`.
- */
-export type PersonAlias = {
-/**
- * `person-<6 hex>`, as the evidence files name the person.
- */
-pseudonym: string,
-/**
- * `Person <6 hex>`, as an admin reads another person's name.
- */
-display_name: string, };
-
-/**
- * What a person's own setup has, as far as the host knows it.
- */
-export type PersonalInventory = {
-/**
- * The always-on personal instructions, such as `~/.claude/CLAUDE.md`.
- */
-rule: PersonalPath | null,
-/**
- * Settings files a personal setup change may target, such as `~/.claude/settings.json`.
- */
-settings: Array<PersonalPath>,
-/**
- * Existing personal skills: name -> `SKILL.md`.
- */
-skills: { [key in SkillName]: PersonalPath },
-/**
- * Where new personal skills go, such as `~/.claude/skills`.
- */
-skill_root: PersonalPath | null, };
-
-/**
- * A path in a person's home: `~/` then non-empty segments, no `.`/`..`, no backslashes.
- */
+export type PersonAlias = { pseudonym: string, display_name: string, };
+export type PersonalInventory = { rule: PersonalPath | null, settings: Array<PersonalPath>, skills: { [key in SkillName]: PersonalPath }, skill_root: PersonalPath | null, };
 export type PersonalPath = string;
-
-/**
- * A piece's whole record: the context around an entry of it.
- */
-export type PieceEvidence = {
-/**
- * Unique across owners: the key the entries cite it by.
- */
-piece: PieceKey, day: string, owner: string, record: Record, };
-
-/**
- * What the host knows about one piece of the window.
- */
-export type PieceFacts = { key: PieceKey, owner: UserId, day: Day, canonical_repo: CanonicalRepo | null,
-/**
- * Skipped by privacy or by the Miner's thresholds: not part of any denominator.
- */
-skipped: boolean,
-/**
- * Mined with tasks but no problems. Still eligible: it is part of the work done.
- */
-task_only: boolean, friction: PieceFriction,
-/**
- * One per recurring failure the host found in the piece; repeats count once per piece.
- */
-failures: Array<FailureClass>,
-/**
- * Tool errors the agent recovered from in the piece.
- */
-recovered: number, };
-
-/**
- * The friction counters of one supporting piece.
- */
+export type PieceEvidence = { piece: PieceKey, day: string, owner: string, record: Record, };
+export type PieceFacts = { key: PieceKey, owner: UserId, day: Day, canonical_repo: CanonicalRepo | null, skipped: boolean, task_only: boolean, friction: PieceFriction, failures: Array<FailureClass>, recovered: number, };
 export type PieceFriction = { tool_errors: number, user_interruptions: number, };
-
-/**
- * The key of a compaction piece, as the host stores it.
- */
 export type PieceKey = string;
-
-/**
- * A problem of a record: something that went wrong, or how the person wants the work done.
- */
-export type Problem = { id: string, what: string, quote: string, skill: string, needed: string,
-/**
- * Of the other fields but `prompts`; set by `parse_miner_answer`, never read back, so a
- * record the host builds (evidence, stored rows) leaves it out.
- */
-content_hash?: ContentHash,
-/**
- * The positions in the session of the prompts it comes from.
- */
-prompts?: Array<number>, };
-
-/**
- * A one-shot model call: the step's instructions as the system message and the call's data as
- * the one user message. The instructions are the same for every call of a step, so a provider
- * can serve them from its prompt cache; the data is new each call and is never marked.
- */
+export type Problem = { id: string, what: string, quote: string, skill: string, needed: string, content_hash?: ContentHash, prompts?: Array<number>, };
 export type Prompt = { system: string, user: string, };
-
-/**
- * A prompt of an uploaded session, as the host hashes it: the same wherever the session is cut.
- */
 export type PromptHash = string;
-
-export type ProposalDraft = { change: ChangeKind, target: TargetRef,
-/**
- * Anchored on the frozen base `resolve` returned; a new file is appends only.
- */
-edits: Array<Edit>,
-/**
- * Only for `NewSkill`.
- */
-references?: Array<SkillReference>, citations: Array<PieceKey>, grounding: Array<Grounding>, insight_ids: Array<InsightId>, rationale: string, };
-
-/**
- * The record of one session: its tasks and its problems.
- */
-export type Record = { tasks: Array<Task>, problems: Array<Problem>,
-/**
- * The numbers of the next new ids, `t<task>` and `p<problem>`: an id is never given twice
- * in one session, also when the model drops an entry. Only the Miner reads it: a record
- * the host builds (evidence, stored rows) leaves it out.
- */
-next_ids?: NextIds, };
-
+export type ProposalDraft = { change: ChangeKind, target: TargetRef, edits: Array<Edit>, references?: Array<SkillReference>, citations: Array<PieceKey>, grounding: Array<Grounding>, insight_ids: Array<InsightId>, rationale: string, };
+export type Record = { tasks: Array<Task>, problems: Array<Problem>, next_ids?: NextIds, };
 export type Rejected = { "code": "abstained", abstain: Abstain, } | { "code": "resolution_mismatch" } | { "code": "kind_target_mismatch", kind: ChangeKind, role: TargetRole, } | { "code": "references_not_allowed" } | { "code": "invalid_reference", file: string, } | { "code": "too_many_references", count: number, } | { "code": "no_grounding" } | { "code": "unverified_grounding", index: number, value: string, } | { "code": "already_documented" } | { "code": "unresolved_command", command: string, reason: string, } | { "code": "duplicates_existing", line: string, file: string, } | { "code": "skill_already_proposed" } | { "code": "stale_base" } | { "code": "ledger_replay" } | { "code": "fit", rejection: FitRejection, } | { "code": "fit_reference", file: string, rejection: FitRejection, } | { "code": "no_insights" } | { "code": "unknown_insight", insight: InsightId, } | { "code": "citation_outside_insights", piece: PieceKey, } | { "code": "insight_not_cited", insight: InsightId, } | { "code": "insight_too_few_people", insight: InsightId, };
-
-/**
- * The repository the cited evidence is bound to.
- */
 export type RepoEvidence = { "bound": { uploaders: number, } } | "unbound";
-
-/**
- * A path relative to the repository root: no leading `/` or `~`, no `.`/`..` or empty
- * segments, no backslashes, no drive letter. A host checkout path never parses as one.
- */
 export type RepoPath = string;
-
 export type ResolveTargetArgs = { target: CuratorTargetRef, citations: Array<CuratorPieceKey>, };
-
-export type ResolveTargetResult = { "status": "resolved", destination: string,
-/**
- * The target's text at the pinned commit; edits anchor on it.
- */
-base_text: string, base_hash: string, remaining_budget_lines: number, } | { "status": "abstain", reason: string, };
-
-export type Resolved = { target: TargetRef, destination: Destination, role: TargetRole, base: Base, audience: Audience, scope: ScopeKey,
-/**
- * The repo every citation binds to; `None` for personal evidence across repos.
- */
-canonical_repo: CanonicalRepo | null, weight: Weight, budget: LineBudget,
-/**
- * `min(B, batch cap - lines this batch already changed here)`.
- */
-remaining_budget: LineBudget, support: Support, citations: Array<CitationSnapshot>,
-/**
- * The skill a skill destination belongs to: its folder's name.
- */
-skill: SkillName | null, };
-
-/**
- * What an event of a session is.
- */
+export type ResolveTargetResult = { "status": "resolved", destination: string, base_text: string, base_hash: string, remaining_budget_lines: number, } | { "status": "abstain", reason: string, };
+export type Resolved = { target: TargetRef, destination: Destination, role: TargetRole, base: Base, audience: Audience, scope: ScopeKey, canonical_repo: CanonicalRepo | null, weight: Weight, budget: LineBudget, remaining_budget: LineBudget, support: Support, citations: Array<CitationSnapshot>, skill: SkillName | null, };
 export type Role = "user" | "assistant" | "tool" | "error" | "interrupted" | "recovered";
-
-/**
- * Everything the save adapter persists; it infers nothing again.
- */
-export type Routed = { change: ChangeKind, destination: Destination, audience: Audience, canonical_repo: CanonicalRepo | null,
-/**
- * The skill a skill destination belongs to: its folder's name.
- */
-skill: SkillName | null, weight: Weight, budget: LineBudget,
-/**
- * `N` of `M`.
- */
-support: Support, fit: FitOutcome, edits: Array<Edit>, references: Array<SkillReference>, grounding: Array<Grounding>, citations: Array<CitationSnapshot>, insight_ids: Array<InsightId>, rationale: string, normalized_delta: string, fingerprint: Fingerprint, intent_key: IntentKey, };
-
-/**
- * The population an insight's support is measured against.
- */
+export type Routed = { change: ChangeKind, destination: Destination, audience: Audience, canonical_repo: CanonicalRepo | null, skill: SkillName | null, weight: Weight, budget: LineBudget, support: Support, fit: FitOutcome, edits: Array<Edit>, references: Array<SkillReference>, grounding: Array<Grounding>, citations: Array<CitationSnapshot>, insight_ids: Array<InsightId>, rationale: string, normalized_delta: string, fingerprint: Fingerprint, intent_key: IntentKey, };
 export type Scope = { "repo": CanonicalRepo } | "cross_repo" | { "personal": UserId };
-
-/**
- * The scope part of a proposal's identity: personal proposals of different people never
- * share a fingerprint or an intent.
- */
 export type ScopeKey = { "audience": "team" } | { "audience": "personal", owners: Array<OwnerId>, };
-
-export type ScopeStats = {
-/**
- * `M`: eligible pieces, task-only ones included.
- */
-eligible_pieces: number,
-/**
- * `U_repo`: distinct users with at least one eligible piece.
- */
-users: number,
-/**
- * Eligible pieces with each kind of recurring failure.
- */
-failures: { [key in FailureClass]?: number },
-/**
- * Eligible pieces with at least one recovered error: the recovery examples available.
- */
-recovery_pieces: number, };
-
-/**
- * One session, read from the agent's session file.
- */
-export type Session = { id: string,
-/**
- * The folder the session ran in.
- */
-cwd: string, title: string,
-/**
- * The earliest and the latest timestamp of the session's messages, as the file has them.
- */
-start: string | null, end: string | null,
-/**
- * How many prompts the person typed.
- */
-prompts: number, events: Array<Event>,
-/**
- * Where the agent compacted its context, in order.
- */
-compactions?: Array<Compaction>,
-/**
- * The position in the whole session of this piece's first prompt: the prompts of the
- * pieces before it. A prompt is labeled by its position wherever the session is cut.
- */
-first_prompt?: number, };
-
-/**
- * What a batch accepted per physical destination. Serializable, so it can live in the run's
- * durable receipts; `submit` replays it against the frozen base instead of trusting counts.
- */
+export type ScopeStats = { eligible_pieces: number, users: number, failures: { [key in FailureClass]?: number }, recovery_pieces: number, };
+export type Session = { id: string, cwd: string, title: string, start: string | null, end: string | null, prompts: number, events: Array<Event>, compactions?: Array<Compaction>, first_prompt?: number, };
 export type SinkLedger = { targets: Array<LedgerTarget>, };
-
 export type SinkResolveOutcome = { "resolved": Resolved } | { "abstain": Abstain };
-
-/**
- * `sinkResolve`'s input. `team_people` is `Thresholds::team_people`: the hosted team floor.
- */
 export type SinkResolveRequest = { target: TargetRef, citations: Array<PieceKey>, ledger: SinkLedger, context: BatchContext, team_people: number, };
-
-/**
- * `sinkSubmit`'s output: the ledger holds the routed draft's edits, or is unchanged.
- */
 export type SinkSubmitAnswer = { ledger: SinkLedger, } & ({ "routed": Routed } | { "rejected": Rejected });
-
-/**
- * `sinkSubmit`'s input; `resolved` is what `sinkResolve` returned for the draft's target.
- */
 export type SinkSubmitRequest = { draft: ProposalDraft, resolved: Resolved, ledger: SinkLedger, context: BatchContext, team_people: number, };
-
-/**
- * A skill's folder name: ASCII letters, digits, `-`, `_`, `.`, not starting with `.`.
- */
 export type SkillName = string;
-
-/**
- * One `references/<file>` of a new skill: detail the compact `SKILL.md` routes to.
- */
-export type SkillReference = {
-/**
- * `<name>.md`, placed in the new skill's `references/` folder.
- */
-file: string, text: string, };
-
-/**
- * Why the Miner skipped a session. Nothing of a skipped session is kept.
- */
+export type SkillReference = { file: string, text: string, };
 export type SkipReason = "medical" | "personal data" | "private life" | "finances" | "internal company matters" | "private";
-
 export type Skipped = { insight_id: CuratorInsightId, category: CuratorSkipReason, detail: string, };
-
-export type SubmitProposalArgs = { insight_ids: Array<CuratorInsightId>, change: Change, target: CuratorTargetRef, edits: Array<EditPart>,
-/**
- * Only for a new skill; the host caps each file like the entry point.
- */
-references?: Array<CuratorSkillReference>, citations: Array<CuratorPieceKey>, grounding: Array<CuratorGrounding>, rationale: string, };
-
+export type SubmitProposalArgs = { insight_ids: Array<CuratorInsightId>, change: Change, target: CuratorTargetRef, edits: Array<EditPart>, references?: Array<CuratorSkillReference>, citations: Array<CuratorPieceKey>, grounding: Array<CuratorGrounding>, rationale: string, };
 export type SubmitProposalResult = { "status": "accepted", proposal_ref: string, } | { "status": "rejected", reason: string, };
-
-/**
- * `N` supporting pieces out of `M` eligible pieces in the same repository and window.
- */
 export type Support = { supporting: number, eligible: number, };
-
-/**
- * What the target file is; picks the cap on the budget.
- */
 export type TargetKind = "rule" | "setup" | "skill_edit" | "new_skill_entry" | "new_skill_reference";
-
-/**
- * Where a change would land, as the agent names it; the host fills `repo` from the scope's
- * checkout and `owner` from the scope's person. Paths are untrusted text until `resolve`.
- */
 export type TargetRef = { "kind": "repo_file", repo: CanonicalRepo, rel_path: string, } | { "kind": "repo_skill", repo: CanonicalRepo, skill_path: string, } | { "kind": "personal_settings", owner: OwnerId, path: string, } | { "kind": "personal_skill", owner: OwnerId, name: string, } | { "kind": "personal_rule", owner: OwnerId, };
-
-/**
- * What a destination is; decides which kinds of change it takes.
- */
 export type TargetRole = "repo_rule_file" | "repo_file" | "personal_rule" | "personal_settings" | "existing_skill" | "new_skill";
-
-/**
- * A task of a record: a piece of work the person asked for.
- */
-export type Task = { id: string, did: string, skill: string, steps: string,
-/**
- * Of the other fields but `prompts`; set by `parse_miner_answer`, never read back, so a
- * record the host builds (evidence, stored rows) leaves it out.
- */
-content_hash?: ContentHash,
-/**
- * The positions in the session of the prompts it comes from.
- */
-prompts?: Array<number>, };
-
-/**
- * The thresholds of the steps: how much a session, an insight and a team change need.
- * A field the host leaves out keeps its default, the numbers of the pipeline; one it no longer
- * knows (settings stored by an older version) is ignored.
- */
-export type Thresholds = {
-/**
- * A session gets a record from this many typed prompts,
- */
-min_prompts: number,
-/**
- * and when it lasted this many minutes.
- */
-min_minutes: number,
-/**
- * A new insight: entries from this many sessions.
- */
-insight_sessions: number,
-/**
- * A change is for the team when its cases come from this many people.
- */
-team_people: number, };
-
+export type Task = { id: string, did: string, skill: string, steps: string, content_hash?: ContentHash, prompts?: Array<number>, };
+export type Thresholds = { min_prompts: number, min_minutes: number, insight_sessions: number, team_people: number, };
 export type Tokens = number;
-
-/**
- * One entry of `git ls-files -s`: a file, or a symlink with the target it stores.
- */
-export type TrackedFile = { path: string,
-/**
- * The symlink's target as stored (`readlink`), relative to the link's folder.
- */
-link?: string | null,
-/**
- * The file's text, for a file `wants_text` names; any other file's is not read.
- */
-text?: string | null, };
-
-/**
- * What a model turn is for. A failed compaction turn does not end the run: the agent goes on
- * with its history uncompacted.
- */
+export type TrackedFile = { path: string, link?: string | null, text?: string | null, };
 export type TurnPurpose = "agent" | "compaction";
-
 export type UnseenEntry = { key: EntryKey, day: Day, canonical_repo: CanonicalRepo | null, };
-
 export type UserId = string;
-
-/**
- * `weigh`'s output: `w(I)` and its line budget `B`.
- */
 export type WeighAnswer = { weight: Weight, budget: LineBudget, };
-
-/**
- * `w(I)`, always within [0, 1].
- */
 export type Weight = number;
-
-/**
- * A field the host leaves out keeps its default.
- */
-export type WeightConfig = { coefficients?: Coefficients,
-/**
- * An insight below this weight gets no proposal.
- */
-w_min?: number,
-/**
- * A new skill needs at least this weight.
- */
-new_skill_w_min?: number, min_lines?: number, max_lines?: number, gamma?: number,
-/**
- * Files longer than this many lines may grow only proportionally less.
- */
-target_soft_cap?: number,
-/**
- * A rule changes at most this many lines, whatever its budget.
- */
-rule_max_lines?: number,
-/**
- * A setup fix changes at most this many lines, whatever its budget.
- */
-setup_max_lines?: number, };
-
-export type WeightInputs = { support: Support, distinct_users: number, distinct_days: number,
-/**
- * Days from the newest supporting piece to the run start.
- */
-age_days: number,
-/**
- * One per supporting piece; none means no friction.
- */
-frictions: Array<PieceFriction>, };
-
-/**
- * How far back the active window reaches from the run start.
- */
+export type WeightConfig = { coefficients?: Coefficients, w_min?: number, new_skill_w_min?: number, min_lines?: number, max_lines?: number, gamma?: number, target_soft_cap?: number, rule_max_lines?: number, setup_max_lines?: number, };
+export type WeightInputs = { support: Support, distinct_users: number, distinct_days: number, age_days: number, frictions: Array<PieceFriction>, };
 export type Window = { days: number, };
-
-/**
- * What every failed call throws: an `Error` whose message is this JSON.
- */
-export type WireError = { code: ErrorCode, message: string, };
-
 export type WireMessage = { "role": "system", content: string, } | { "role": "user", content: string, } | { "role": "assistant", content: string, toolCalls: Array<WireToolCall>, } | { "role": "tool", toolCallId: string, name: string, content: string, isError: boolean, };
-
 export type WireTool = { name: string, description: string, parameters: JsonValue, };
-
 export type WireToolCall = { id: string, name: string, arguments: { [key in string]: JsonValue }, };
-
 export type WireToolChoice = { "type": "auto" } | { "type": "none" } | { "type": "required" } | { "type": "tools", names: Array<string>, };
-
 export type WireUsage = { inputTokens: number, outputTokens: number, cachedInputTokens?: number, };
-
 export type Workflow = "repo_scoped" | "personal_only";

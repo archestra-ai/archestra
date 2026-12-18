@@ -123,7 +123,6 @@ pub struct GrouperLaneOutput {
 
 /// One lane of the Grouper between its calls.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct GrouperState {
     lane: LaneId,
     entries: BTreeMap<String, Entry>,

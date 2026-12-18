@@ -69,6 +69,7 @@ type ApplyView =
   | { kind: "none" }
   | { kind: "ready"; sink: DreamerSinkId }
   | { kind: "waiting"; sink: DreamerSinkId; undoing: boolean; whose: Whose }
+  | { kind: "unconfirmed"; undoing: boolean; whose: Whose }
   | {
       kind: "on_computer";
       canUndo: boolean;
@@ -104,11 +105,12 @@ function applyViewOf({
         !waitsForComputer({ sink, apply })
       ) {
         // Its Sink went while it waited (superseded or labeled bad): the
-        // computer's report of it is refused, so an apply never lands and an
-        // undo never happens.
-        return apply.state === "running"
-          ? { kind: "none" }
-          : { kind: "on_computer", canUndo: false, undoError: null, whose };
+        // computer's report is refused, yet it may have changed the file.
+        return {
+          kind: "unconfirmed",
+          undoing: apply.state === "undoing",
+          whose,
+        };
       }
       return {
         kind: "waiting",
@@ -173,6 +175,12 @@ function RowStatus({ view, actions }: { view: ApplyView; actions: Actions }) {
           {view.sink === "archestra_cli"
             ? `Waiting for ${view.whose} computer`
             : "Opening…"}
+        </span>
+      );
+    case "unconfirmed":
+      return (
+        <span className="text-muted-foreground">
+          Unconfirmed on {view.whose} computer
         </span>
       );
     case "on_computer":
@@ -268,6 +276,20 @@ function DetailStatus({
           </span>
         </p>
       );
+    case "unconfirmed":
+      return (
+        <InlineNotice variant="warning">
+          <CircleAlert />
+          <span className="font-medium">
+            {view.undoing ? "Undo" : "Apply"} not confirmed by {view.whose}{" "}
+            computer
+          </span>
+          <InlineNoticeText>
+            The proposal changed while it waited, so {view.whose} computer's
+            report was refused. Check the file there to see whether it changed.
+          </InlineNoticeText>
+        </InlineNotice>
+      );
     case "on_computer":
       return view.undoError && view.canUndo ? (
         <InlineNotice variant="error" action={undoButton("Try again")}>
@@ -348,30 +370,24 @@ function ActionButton({
   );
 }
 
+const PULL_REQUEST_STATES = {
+  open: { Icon: GitPullRequest, color: "text-green-600", label: "opened" },
+  merged: { Icon: GitMerge, color: "text-purple-600", label: "merged" },
+  closed: {
+    Icon: GitPullRequestClosed,
+    color: "text-red-600",
+    label: "closed",
+  },
+} satisfies Record<DreamerPullRequestState, unknown>;
+
 function PullRequestState({ state }: { state: DreamerPullRequestState }) {
-  switch (state) {
-    case "merged":
-      return (
-        <>
-          <GitMerge className="size-4 text-purple-600" />
-          <span>Pull request merged:</span>
-        </>
-      );
-    case "closed":
-      return (
-        <>
-          <GitPullRequestClosed className="size-4 text-red-600" />
-          <span>Pull request closed:</span>
-        </>
-      );
-    case "open":
-      return (
-        <>
-          <GitPullRequest className="size-4 text-green-600" />
-          <span>Pull request opened:</span>
-        </>
-      );
-  }
+  const { Icon, color, label } = PULL_REQUEST_STATES[state];
+  return (
+    <>
+      <Icon className={cn("size-4", color)} />
+      <span>Pull request {label}:</span>
+    </>
+  );
 }
 
 function PullRequestLink({

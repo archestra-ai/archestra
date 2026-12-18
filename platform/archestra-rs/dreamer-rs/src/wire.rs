@@ -1,6 +1,6 @@
 //! The JSON shapes of the NAPI functions that only the binding has: requests that bundle several
 //! core values, outcomes that join a core `Result`, and the error body. Every other input and
-//! output is a core type as it is. `wire.d.ts` declares them all for the backend.
+//! output is a core type as it is. `wire.d.ts` declares those the backend names.
 
 use dreamer_core::CanonicalRepo;
 use dreamer_core::checkout::TrackedFile;
@@ -18,14 +18,12 @@ use serde::{Deserialize, Serialize};
 
 /// What every failed call throws: an `Error` whose message is this JSON.
 #[derive(Serialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct WireError {
     pub code: ErrorCode,
     pub message: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
 pub enum ErrorCode {
     /// A bug or a panic in the binding.
     #[serde(rename = "ARCHESTRA_INTERNAL")]

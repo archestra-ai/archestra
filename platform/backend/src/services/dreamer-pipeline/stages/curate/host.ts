@@ -1,6 +1,5 @@
 import type * as Wire from "@archestra/dreamer-rs/wire";
 import type {
-  DreamerCuratorFailedTurn,
   DreamerCuratorHostResult,
   DreamerCuratorScopeOutcome,
 } from "@archestra/shared/dreamer";
@@ -16,7 +15,7 @@ import type {
   ReplayedTurn,
   StoredTurn,
 } from "../../../dreamer-curator-ipc";
-import { dreamerCore } from "../../core";
+import { dreamerCore, wireEdit } from "../../core";
 import type { RunContext } from "../../run/context";
 import type { CuratorStage } from "../../run/state";
 import { FrozenBases, GroundingFacts, type ScopeCheckout } from "./checkout";
@@ -109,15 +108,7 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
         break;
     }
     await this.fenced(this.params.save);
-    await this.log(ordinal, stored, asked);
-  }
-
-  async logFailed(
-    ordinal: number,
-    failed: DreamerCuratorFailedTurn,
-    asked: AskedTurn,
-  ): Promise<void> {
-    await this.log(ordinal, failed, asked);
+    await this.logFailed(ordinal, stored, asked);
   }
 
   /** Record how the scope's agent ended; failing, stop logging. */
@@ -127,8 +118,8 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
     );
   }
 
-  /** Append the kept turn to the scope's trajectory. */
-  private async log(
+  /** Append the turn, kept or failed, to the scope's trajectory. */
+  async logFailed(
     ordinal: number,
     stored: StoredTurn,
     asked: AskedTurn,
@@ -293,51 +284,47 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
     if (!resolved) return reject("call resolve_target for this target first");
     if (resolved === BASE_CHANGED) return reject(BASE_CHANGED);
     const draft: Wire.ProposalDraft = {
-      change: args.change,
+      ...args,
       target,
-      edits: args.edits.map((edit): Wire.Edit =>
-        edit.old === ""
-          ? { append: { text: edit.new } }
-          : { replace: { anchor: edit.old, with: edit.new } },
-      ),
-      references: args.references,
-      citations: args.citations,
-      grounding: args.grounding,
-      insight_ids: args.insight_ids,
-      rationale: args.rationale,
+      edits: args.edits.map(wireEdit),
     };
     const unsearched = await this.grounding.lookUp(draft.grounding);
     if (unsearched) return reject(unsearched);
     // Other scopes may edit the same files: their accepted edits count
-    // against this one until its receipt is kept.
-    return this.writingLedger(async () => {
-      const before = this.ledger();
-      const outcome = dreamerCore.sinkSubmit({
-        draft,
-        resolved,
-        ledger: before,
-        context: this.context(),
-        team_people: this.params.scope.teamPeople,
-      });
-      if ("rejected" in outcome) return reject(describe(outcome.rejected));
+    // against this one until its receipt is kept, so one submits at a time.
+    const { ledgerWrites } = this.params;
+    const next = ledgerWrites.last
+      .catch(() => {})
+      .then(async () => {
+        const before = this.ledger();
+        const outcome = dreamerCore.sinkSubmit({
+          draft,
+          resolved,
+          ledger: before,
+          context: this.context(),
+          team_people: this.params.scope.teamPeople,
+        });
+        if ("rejected" in outcome) return reject(describe(outcome.rejected));
 
-      const { routed } = outcome;
-      if (await this.proposedBefore(routed)) {
-        return reject(
-          "exactly this change was proposed before: propose something else or nothing",
+        const { routed } = outcome;
+        if (await this.proposedBefore(routed)) {
+          return reject(
+            "exactly this change was proposed before: propose something else or nothing",
+          );
+        }
+        return finish(
+          { status: "accepted", proposal_ref: routed.fingerprint.slice(0, 12) },
+          routed,
+          ownLedgerAfter(
+            scopeLedger(this.params.scope),
+            before,
+            outcome.ledger,
+            routed.destination,
+          ),
         );
-      }
-      return finish(
-        { status: "accepted", proposal_ref: routed.fingerprint.slice(0, 12) },
-        routed,
-        ownLedgerAfter(
-          scopeLedger(this.params.scope),
-          before,
-          outcome.ledger,
-          routed.destination,
-        ),
-      );
-    });
+      });
+    ledgerWrites.last = next;
+    return next;
   }
 
   // === private ===
@@ -377,7 +364,11 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
     const { scope, repo } = this.params;
     return {
       ...scope.context,
-      citations: this.citations(),
+      // The cited pieces, each with the text its evidence files show.
+      citations: (this.citedWithEvidence ??= withEvidence(
+        scope.context.citations,
+        this.params.state,
+      )),
       checkout: repo
         ? { ...repo.index.checkout, facts: [...this.grounding.facts] }
         : null,
@@ -390,15 +381,6 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
     };
   }
 
-  /** The cited pieces, each with the text its evidence files show. */
-  private citations(): Record<string, Wire.LivePiece> {
-    this.citedWithEvidence ??= withEvidence(
-      this.params.scope.context.citations,
-      this.params.state,
-    );
-    return this.citedWithEvidence;
-  }
-
   /**
    * The run's scopes' ledgers together: a person's files take edits from
    * several scopes. Each scope keeps only its own, so a replay adds exactly
@@ -406,14 +388,6 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
    */
   private ledger(): Wire.SinkLedger {
     return mergedLedger(this.params.progress.scopes.map(scopeLedger));
-  }
-
-  /** `work`, after every earlier submission to the shared ledger. */
-  private writingLedger<T>(work: () => Promise<T>): Promise<T> {
-    const { ledgerWrites } = this.params;
-    const next = ledgerWrites.last.catch(() => {}).then(work);
-    ledgerWrites.last = next;
-    return next;
   }
 
   /** The sink's last resolve of `target`, its base text read again. */

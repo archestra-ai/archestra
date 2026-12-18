@@ -4,11 +4,7 @@ import {
 } from "@archestra/shared/dreamer";
 import { z } from "zod";
 import config from "@/config";
-import {
-  type GitAccess,
-  gitClient,
-  resolveGitCredentialAccess,
-} from "@/git-hosts/git-access";
+import { gitClient, resolveGitCredentialAccess } from "@/git-hosts/git-access";
 import { GitHostError, type GitHostClient } from "@/git-hosts/git-host-client";
 import DreamerSettingsModel from "@/models/dreamer-settings";
 import {
@@ -49,25 +45,19 @@ export const dreamerPullRequestSink: DreamerSink = {
     superseded ? "A newer proposal supersedes this one." : null,
 
   async apply({ organizationId, proposal }) {
-    const access = await githubAccess({ organizationId, repo: proposal.repo });
-    return openPullRequest({
-      client: gitClient(access),
-      repo: hostRepoOf({
-        repo: proposal.repo,
-        hostname: new URL(access.host.webUrl).hostname,
-      }),
-      proposal,
+    const { client, repo } = await githubAccess({
+      organizationId,
+      repo: proposal.repo,
     });
+    return openPullRequest({ client, repo, proposal });
   },
 
   async check({ organizationId, url, ref }) {
     const { repo: path, number } = PullRequestRefSchema.parse(ref);
     const hostRepo = `${new URL(url).hostname}/${path}`;
-    const access = await githubAccess({ organizationId, repo: hostRepo });
-    const client = gitClient(access);
-    const repo = hostRepoOf({
+    const { client, repo } = await githubAccess({
+      organizationId,
       repo: hostRepo,
-      hostname: new URL(access.host.webUrl).hostname,
     });
     const pull = await client.json<{ state: string; merged: boolean }>(
       `${client.repoApi(repo)}/pulls/${number}`,
@@ -120,7 +110,7 @@ const MAX_FILE_BYTES = 1024 * 1024;
 async function githubAccess(params: {
   organizationId: string;
   repo: string | null;
-}): Promise<GitAccess> {
+}): Promise<{ client: GitHostClient; repo: string }> {
   const { organizationId } = params;
   const settings = await DreamerSettingsModel.find(organizationId);
   if (!settings?.githubAppConfigId) {
@@ -143,7 +133,14 @@ async function githubAccess(params: {
       "The credential under Repository access is not a GitHub one.",
     );
   }
-  return access;
+  return {
+    client: gitClient(access),
+    // `owner/repo` on the credential's host.
+    repo: hostRepoOf({
+      repo: params.repo,
+      hostname: new URL(access.host.webUrl).hostname,
+    }),
+  };
 }
 
 /**

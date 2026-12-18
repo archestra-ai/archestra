@@ -279,7 +279,6 @@ pub struct HostToolRequest<A> {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
 pub struct HostToolReply<R> {
     pub result: R,
@@ -287,7 +286,6 @@ pub struct HostToolReply<R> {
 
 /// The reply to any socket request the host could not serve; it ends the agent's run.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
 pub struct ErrorReply {
     pub error: String,

@@ -10,13 +10,10 @@ use dreamer_core::evidence::{EvidenceInput, EvidenceOutput};
 use dreamer_core::grouper::GrouperLaneOutput;
 use dreamer_core::person::PersonAlias;
 use dreamer_core::weight::WeightInputs;
-use dreamer_core::{
-    AgentScope, Call, EntryOrigin, GrouperLaneInput, GrouperState, MinerOutcome, MinerPlan, Session,
-};
+use dreamer_core::{Call, EntryOrigin, GrouperLaneInput, MinerOutcome, MinerPlan, Session};
 use dreamer_curator_agent::ipc::{
-    ChatTurnReply, ChatTurnRequest, CuratorInput, CuratorOutput, ErrorReply, HostToolReply,
-    HostToolRequest, ResolveTargetArgs, ResolveTargetResult, SubmitProposalArgs,
-    SubmitProposalResult,
+    ChatTurnReply, ChatTurnRequest, CuratorInput, CuratorOutput, HostToolRequest,
+    ResolveTargetArgs, ResolveTargetResult, SubmitProposalArgs, SubmitProposalResult,
 };
 use ts_rs::{Config, TS, TypeVisitor};
 
@@ -33,6 +30,7 @@ const HEADER: &str = "\
 // - Every other field is required.
 // - Integers, `u64` included, are `number`: JSON numbers as `JSON.parse` reads them. None of
 //   them (counts, line numbers, token usage) comes near 2^53.
+
 ";
 
 /// Each type's declaration by its TypeScript name, with its dependencies.
@@ -56,11 +54,7 @@ impl TypeVisitor for Declarations {
         if T::output_path().is_none() {
             return;
         }
-        let decl = format!(
-            "{}export {}",
-            T::docs().unwrap_or_default(),
-            T::decl(&self.cfg)
-        );
+        let decl = format!("export {}", one_line(&T::decl(&self.cfg)));
         let name = T::ident(&self.cfg);
         match self.by_name.get(&name) {
             Some(seen) if *seen != decl => {
@@ -81,8 +75,8 @@ fn generate() -> String {
         by_name: BTreeMap::new(),
         clashes: BTreeSet::new(),
     };
-    // The NAPI functions' inputs and outputs, in the order of `lib.rs`, less those another one
-    // declares.
+    // The NAPI functions' inputs and outputs the backend names, in the order of `lib.rs`, less
+    // those another one declares.
     d.visit::<Session>();
     d.visit::<MinerPlan>();
     d.visit::<MinerOutcome>();
@@ -91,7 +85,6 @@ fn generate() -> String {
     d.visit::<LanesPlanOutcome>();
     d.visit::<GrouperLaneOutput>();
     d.visit::<GrouperLaneInput>();
-    d.visit::<GrouperState>();
     d.visit::<Call>();
     d.visit::<CorpusRequest>();
     d.visit::<CorpusAnswer>();
@@ -109,22 +102,19 @@ fn generate() -> String {
     d.visit::<Lookup>();
     d.visit::<EvidenceInput>();
     d.visit::<EvidenceOutput>();
-    d.visit::<AgentScope>();
     d.visit::<CanonicalRepoRequest>();
     d.visit::<ApplyEditsRequest>();
     d.visit::<ApplyEditsOutcome>();
     d.visit::<PersonAlias>();
-    d.visit::<WireError>();
-    // The curator agent: stdin, stdout and the socket's frames.
+    // The curator agent: stdin, stdout and the socket's frames the backend reads.
     d.visit::<CuratorInput>();
     d.visit::<CuratorOutput>();
     d.visit::<ChatTurnRequest>();
     d.visit::<ChatTurnReply>();
     d.visit::<HostToolRequest<ResolveTargetArgs>>();
-    d.visit::<HostToolReply<ResolveTargetResult>>();
-    d.visit::<HostToolRequest<SubmitProposalArgs>>();
-    d.visit::<HostToolReply<SubmitProposalResult>>();
-    d.visit::<ErrorReply>();
+    d.visit::<ResolveTargetResult>();
+    d.visit::<SubmitProposalArgs>();
+    d.visit::<SubmitProposalResult>();
     assert!(
         d.clashes.is_empty(),
         "two types are declared under one TypeScript name: {:?}",
@@ -132,14 +122,24 @@ fn generate() -> String {
     );
     let mut out = HEADER.to_owned();
     for decl in d.by_name.values() {
+        out += decl;
         out.push('\n');
-        // ts-rs ends a field's line with a space before the next field's doc comment.
-        for line in decl.lines() {
-            out += line.trim_end();
-            out.push('\n');
-        }
     }
     out
+}
+
+/// `decl` without its doc comments, which ts-rs writes before the type and each field, on one
+/// line. The Rust docs are the reference; the backend needs only the shapes.
+fn one_line(decl: &str) -> String {
+    let mut rest = decl;
+    let mut out = String::new();
+    while let Some(start) = rest.find("/**") {
+        out += &rest[..start];
+        let end = rest[start..].find("*/").expect("a doc comment ends") + start;
+        rest = &rest[end + 2..];
+    }
+    out += rest;
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 #[test]

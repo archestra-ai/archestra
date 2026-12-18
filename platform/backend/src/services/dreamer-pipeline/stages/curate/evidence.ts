@@ -2,7 +2,6 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type * as Wire from "@archestra/dreamer-rs/wire";
-import type { DreamerInsightKind } from "@archestra/shared/dreamer";
 import type { DreamerPieceId } from "@/models/dreamer-evidence";
 import {
   type DreamerIntentEvidence,
@@ -19,12 +18,7 @@ import { pieceOf, unique } from "./progress";
 export const WINDOW_DAYS = 90;
 
 /** An insight's evidence, piece by piece. */
-export type InsightEvidence = {
-  id: string;
-  what: string;
-  kind: DreamerInsightKind;
-  description: string;
-  quotes: Wire.InsightQuote[];
+export type InsightEvidence = Omit<Wire.InsightEvidence, "entries"> & {
   entries: RunEntry[];
   pieces: DreamerPieceId[];
   /** The prompts behind its entries, by piece; a piece left out has none known. */
@@ -88,7 +82,6 @@ export function scopeEvidence(
   insights: InsightEvidence[],
 ): Wire.EvidenceOutput {
   const cited = new Set(insights.flatMap((insight) => insight.pieces));
-  const byId = new Map(state.entries.map((entry) => [entry.id, entry]));
   const records = new Map<
     DreamerPieceId,
     { day: string; owner: string; tasks: Wire.Task[]; problems: Wire.Problem[] }
@@ -129,10 +122,7 @@ export function scopeEvidence(
       kind: insight.kind,
       what: insight.what,
       description: insight.description,
-      quotes: insight.quotes.map((quote) => {
-        const entry = byId.get(quote.entry);
-        return entry ? { ...quote, piece: pieceOf(entry) } : quote;
-      }),
+      quotes: insight.quotes,
       entries: insight.entries.map((entry) => ({
         id: entry.id,
         piece: pieceOf(entry),

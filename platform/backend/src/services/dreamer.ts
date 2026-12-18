@@ -7,7 +7,6 @@ import {
   type DreamerEntry,
   type DreamerInsight,
   type DreamerInsightDetail,
-  type DreamerInsightQuote,
   type DreamerInsightSummary,
   type DreamerLabel,
   type DreamerLabelTarget,
@@ -663,14 +662,7 @@ class DreamerService {
   private async insightDetails(params: {
     viewer: DreamerViewer;
     rows: InsightRow[];
-  }): Promise<
-    Array<
-      DreamerInsight & {
-        entries: DreamerEntry[];
-        quotes: DreamerInsightQuote[];
-      }
-    >
-  > {
+  }) {
     const { viewer, rows } = params;
     const insights = await this.insightsWithLabels(viewer, rows);
     const refs = await DreamerInsightModel.findEntryRefs(

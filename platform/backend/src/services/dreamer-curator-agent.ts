@@ -165,15 +165,9 @@ export async function runCuratorAgent(params: {
         return failed({ kind: "spawn_failed", cause: exit.cause });
       case "relay_failed":
         return failed({ kind: "protocol", detail: "relay failed" });
-      case "exited":
-        break;
     }
     if (exit.code !== 0) {
-      return failed({
-        kind: "exited",
-        code: exit.code,
-        signal: exit.signal,
-      });
+      return failed({ kind: "exited", code: exit.code, signal: exit.signal });
     }
     const output = parseOutput(exit.stdout);
     return output ? { ok: true, output } : failed({ kind: "invalid_output" });
@@ -345,6 +339,17 @@ export async function startCuratorRelay(params: {
       }
       return errorReply(COMPACTION_FAILED);
     };
+    // A billed answer that ends an agent turn goes to the trajectory alone.
+    const billedFailure = async (
+      failed: DreamerCuratorFailedTurn,
+      failure: CuratorRunFailure,
+      message: string,
+    ) => {
+      if (compaction) return compactionFailed(failed);
+      await params.turns?.logFailed(ordinal, failed, asked);
+      fail(failure);
+      return errorReply(message);
+    };
     let turn: CuratorTurnRecord;
     try {
       turn = await relayChatTurn(
@@ -368,20 +373,11 @@ export async function startCuratorRelay(params: {
         return errorReply(error.message);
       }
       if (error instanceof TruncatedTurn) {
-        if (compaction) {
-          return compactionFailed({
-            kind: "failed",
-            reason: "truncated",
-            usage: error.usage,
-          });
-        }
-        await params.turns?.logFailed(
-          ordinal,
+        return billedFailure(
           { kind: "failed", reason: "truncated", usage: error.usage },
-          asked,
+          { kind: "truncated" },
+          "the model's answer was cut short",
         );
-        fail({ kind: "truncated" });
-        return errorReply("the model's answer was cut short");
       }
       if (compaction) {
         return compactionFailed({ kind: "failed", reason: "model_failed" });
@@ -392,23 +388,12 @@ export async function startCuratorRelay(params: {
     // The run keeps every turn, and no store takes a NUL or half a
     // surrogate pair: such an answer ends this scope, not the run.
     if (holdsUnstorable(turn)) {
-      if (compaction) {
-        return compactionFailed({
-          kind: "failed",
-          reason: "unstorable",
-          usage: turn.usage,
-        });
-      }
-      await params.turns?.logFailed(
-        ordinal,
+      return billedFailure(
         { kind: "failed", reason: "unstorable", usage: turn.usage },
-        asked,
-      );
-      fail({
-        kind: "protocol",
-        detail: "the model's turn holds a NUL or a lone surrogate",
-      });
-      return errorReply(
+        {
+          kind: "protocol",
+          detail: "the model's turn holds a NUL or a lone surrogate",
+        },
         "the model's answer holds a character that cannot be kept",
       );
     }
@@ -520,7 +505,6 @@ const MAX_STDOUT_BYTES = 1024 * 1024;
 
 class ProtocolError extends Error {}
 
-/** Whether any string in `value`, a key or a value, is no text `jsonb` keeps. */
 /**
  * The turn's purpose, and the messages it added after the agent's last
  * answer: a summary's too, since the tool results of the turn before it may
@@ -542,6 +526,7 @@ function askedOf(request: Wire.ChatTurnRequest): AskedTurn {
   };
 }
 
+/** Whether any string in `value`, a key or a value, is no text `jsonb` keeps. */
 function holdsUnstorable(value: unknown): boolean {
   if (typeof value === "string")
     return value.includes("\0") || holdsLoneSurrogate(value);
@@ -878,10 +863,9 @@ async function runChild(params: {
     child.once("error", (cause) => finish({ kind: "spawn_failed", cause }));
     child.once("close", (code, signal) => {
       if (killedFor) return finish({ kind: killedFor });
-      if (stdoutBytes > MAX_STDOUT_BYTES) {
-        return finish({ kind: "exited", code, signal, stdout: "" });
-      }
-      finish({ kind: "exited", code, signal, stdout });
+      // An oversized output is no answer.
+      const output = stdoutBytes > MAX_STDOUT_BYTES ? "" : stdout;
+      finish({ kind: "exited", code, signal, stdout: output });
     });
   });
 }

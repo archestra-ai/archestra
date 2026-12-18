@@ -1,5 +1,4 @@
 import type * as Wire from "@archestra/dreamer-rs/wire";
-import type { DreamerInsightKind } from "@archestra/shared/dreamer";
 import { z } from "zod";
 import type { DreamerEvidenceVersion } from "@/models/dreamer-evidence";
 import type { DreamerPromptHash } from "@/types/dreamer";
@@ -18,21 +17,11 @@ export type EntryRef = z.infer<typeof EntryRefSchema>;
 /** A core entry, with the prompts it comes from: the host's, the core never reads them. */
 export type RunEntry = Wire.Entry & { prompt_hashes?: DreamerPromptHash[] };
 
-/** An insight, by the run's entry ids. */
-export type Insight = {
-  id: string;
-  what: string;
-  kind: DreamerInsightKind;
-  description: string;
-  quotes: Wire.InsightQuote[];
-  entries: string[];
-};
-
 /** An active insight of an earlier run, by the run's entry ids. */
-export type StoredInsight = Omit<Insight, "id">;
+export type StoredInsight = Omit<Wire.LaneInsight, "id">;
 
 /** An insight the Curator reads. */
-export type RunInsight = Insight & {
+export type RunInsight = Wire.LaneInsight & {
   existing: boolean;
   /** Entries this run put in it: all an earlier insight gets stored. */
   added: string[];

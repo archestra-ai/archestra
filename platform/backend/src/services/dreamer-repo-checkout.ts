@@ -16,6 +16,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve as resolvePath } from "node:path";
 import { getGithubWebOrigin } from "@archestra/shared";
+import type { DreamerRepoAccess } from "@archestra/shared/dreamer";
 import config from "@/config";
 import {
   createRepositoryInstallationToken,
@@ -52,17 +53,6 @@ type RepoAbstainReason =
 
 export type RepoAbstain = { kind: "abstain"; reason: RepoAbstainReason };
 
-/** The dreamer settings that decide which repositories may be read, and how. */
-export type RepoAccessSettings = {
-  githubAppConfigId: string | null;
-  /**
-   * The only repos read with the App. A session can name any repo, so
-   * without an entry here the App's token is never used for it; null reads
-   * public github.com repos anonymously only.
-   */
-  repoAllowlist: readonly string[] | null;
-};
-
 /** Where a repository is cloned from: an https remote on its GitHub host. */
 export type RepoRemote = { webOrigin: string; owner: string; name: string };
 
@@ -88,7 +78,7 @@ export async function materializeRepoCheckout(
   params: {
     organizationId: string;
     repo: CanonicalRepo;
-    settings: RepoAccessSettings;
+    settings: DreamerRepoAccess;
     commitSha?: string;
   },
   options: {

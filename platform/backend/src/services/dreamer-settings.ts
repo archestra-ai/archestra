@@ -119,11 +119,7 @@ export async function resolveDreamerModel(
 export async function getDreamerRepoAccess(
   organizationId: string,
 ): Promise<DreamerRepoAccess> {
-  const row = await DreamerSettingsModel.find(organizationId);
-  return {
-    githubAppConfigId: row?.githubAppConfigId ?? null,
-    repoAllowlist: row?.repoAllowlist ?? null,
-  };
+  return DreamerSettingsModel.findRepoAccessForAudit(organizationId);
 }
 
 /**
@@ -161,7 +157,7 @@ export async function putDreamerRepoAccess(params: {
       action: "use",
     });
   }
-  const repos = (body.repoAllowlist ?? []).map((entry) => {
+  const repos = body.repoAllowlist?.map((entry) => {
     // A remote, or the canonical `host/owner/repo` the settings show.
     const repo =
       dreamerCore.canonicalRepo({ remote: entry }) ??
@@ -177,7 +173,8 @@ export async function putDreamerRepoAccess(params: {
   await DreamerSettingsModel.putRepoAccess({
     organizationId,
     githubAppConfigId: body.githubAppConfigId,
-    repoAllowlist: repos.length > 0 ? [...new Set(repos)] : null,
+    // `[]` denies every repository; only null leaves public reads open.
+    repoAllowlist: repos ? [...new Set(repos)] : null,
   });
   return getDreamerRepoAccess(organizationId);
 }

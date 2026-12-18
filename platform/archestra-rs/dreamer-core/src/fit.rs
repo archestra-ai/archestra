@@ -234,21 +234,7 @@ impl TargetLedger {
             }
             Edit::Replace { anchor, with } => (anchor.as_str(), with.as_str()),
         };
-        let start = match anchor.chars().next() {
-            None => return Err(FitRejection::EmptyAnchor { edit: index }),
-            Some(first) => {
-                let start = self
-                    .base
-                    .find(anchor)
-                    .ok_or(FitRejection::StaleAnchor { edit: index })?;
-                // Searching from the next char also catches overlapping occurrences.
-                let next = start + first.len_utf8();
-                if self.base[next..].contains(anchor) {
-                    return Err(FitRejection::AmbiguousAnchor { edit: index });
-                }
-                start
-            }
-        };
+        let start = locate(&self.base, anchor, index)?;
         let (span, old, new) = self.rewrite(start, anchor, with);
         let (first_line, last_line) = (*span.start(), *span.end());
         let old_lines: Vec<&str> = old.split_inclusive('\n').map(trim_newline).collect();
@@ -315,16 +301,17 @@ impl TargetLedger {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Applied {
     pub text: String,
-    /// The replaces, by index, whose anchor is not in the file: their `with` went at its end.
+    /// The replaces, by index, whose anchor is not exactly once in the file: their `with` went at
+    /// its end.
     pub stale: Vec<usize>,
 }
 
 /// `file` with `edits` applied as `fit` counted them: each anchor is found in `file` as given,
 /// never in text another edit wrote, so the result does not depend on the edits' order. The
 /// replaces go from the last in the file to the first, then appends and the `with` of stale
-/// anchors at the end, in edit order. In a file that changed since the base, an anchor that
-/// occurs more than once is taken at its first occurrence. Edits on the same lines are refused
-/// as `fit` refuses them.
+/// anchors at the end, in edit order. An anchor is stale unless it occurs exactly once, as `fit`
+/// requires: in a file that changed since the base, a second occurrence may be another edit's
+/// text. Edits on the same lines are refused as `fit` refuses them.
 pub fn apply(file: &str, edits: &[Edit]) -> Result<Applied, FitRejection> {
     struct Replace<'a> {
         edit: usize,
@@ -332,7 +319,7 @@ pub fn apply(file: &str, edits: &[Edit]) -> Result<Applied, FitRejection> {
         lines: RangeInclusive<usize>,
         with: &'a str,
     }
-    // Only its view of the file's lines is used.
+    // Only its view of the file's lines is used; its copy of the file becomes the result.
     let view = TargetLedger::new(file.to_owned(), &[], LineBudget(0));
     let mut replaces = Vec::new();
     let mut at_end = Vec::new();
@@ -340,17 +327,15 @@ pub fn apply(file: &str, edits: &[Edit]) -> Result<Applied, FitRejection> {
     for (edit, e) in edits.iter().enumerate() {
         match e {
             Edit::Append { text } => at_end.push(text.as_str()),
-            Edit::Replace { anchor, .. } if anchor.is_empty() => {
-                return Err(FitRejection::EmptyAnchor { edit });
-            }
-            Edit::Replace { anchor, with } => match file.find(anchor.as_str()) {
-                Some(start) => replaces.push(Replace {
+            Edit::Replace { anchor, with } => match locate(&view.base, anchor, edit) {
+                Ok(start) => replaces.push(Replace {
                     edit,
                     bytes: start..start + anchor.len(),
                     lines: view.rewrite(start, anchor, with).0,
                     with,
                 }),
-                None => {
+                Err(empty @ FitRejection::EmptyAnchor { .. }) => return Err(empty),
+                Err(_) => {
                     stale.push(edit);
                     at_end.push(with);
                 }
@@ -360,7 +345,7 @@ pub fn apply(file: &str, edits: &[Edit]) -> Result<Applied, FitRejection> {
     let spans: Vec<_> = replaces.iter().map(|r| (r.edit, &r.lines)).collect();
     (0..spans.len()).try_for_each(|k| overlap_after(&spans, k))?;
     replaces.sort_by_key(|r| std::cmp::Reverse(r.bytes.start));
-    let mut text = file.to_owned();
+    let mut text = view.base;
     for r in replaces {
         text.replace_range(r.bytes, r.with);
     }
@@ -374,6 +359,22 @@ pub fn apply(file: &str, edits: &[Edit]) -> Result<Applied, FitRejection> {
         }
     }
     Ok(Applied { text, stale })
+}
+
+/// Where `anchor` starts in `text`, when it occurs there exactly once.
+fn locate(text: &str, anchor: &str, edit: usize) -> Result<usize, FitRejection> {
+    let first = anchor
+        .chars()
+        .next()
+        .ok_or(FitRejection::EmptyAnchor { edit })?;
+    let start = text
+        .find(anchor)
+        .ok_or(FitRejection::StaleAnchor { edit })?;
+    // Searching from the next char also catches overlapping occurrences.
+    match text[start + first.len_utf8()..].contains(anchor) {
+        true => Err(FitRejection::AmbiguousAnchor { edit }),
+        false => Ok(start),
+    }
 }
 
 /// Refuses the `k`th edit's lines when a later edit's overlap them.
@@ -492,6 +493,18 @@ mod tests {
         assert_eq!(apply(file, &edits), Ok(applied.clone()));
         let reversed = [edits[1].clone(), edits[0].clone()];
         assert_eq!(apply(file, &reversed), Ok(applied));
+    }
+
+    #[test]
+    fn apply_takes_an_anchor_that_is_no_longer_unique_as_stale() {
+        let landed = "Alpha Beta\nBeta two\n";
+        assert_eq!(
+            apply(landed, &[replace("Beta", "Gamma")]),
+            Ok(Applied {
+                text: "Alpha Beta\nBeta two\nGamma\n".into(),
+                stale: vec![0],
+            })
+        );
     }
 
     #[test]

@@ -1,6 +1,5 @@
-import type * as Wire from "@archestra/dreamer-rs/wire";
 import type { DreamerProposalEdit } from "@archestra/shared/dreamer";
-import { dreamerCore } from "./dreamer-pipeline/core";
+import { dreamerCore, wireEdit } from "./dreamer-pipeline/core";
 import { DreamerSinkError, type DreamerSinkProposal } from "./dreamer-sink";
 
 /**
@@ -79,15 +78,7 @@ export function applyEdits(
   if (edits.length === 0) {
     throw new DreamerSinkError("The proposal has no edits.");
   }
-  const request: Wire.ApplyEditsRequest = {
-    file,
-    edits: edits.map((edit) =>
-      edit.old === ""
-        ? { append: { text: edit.new } }
-        : { replace: { anchor: edit.old, with: edit.new } },
-    ),
-  };
-  const outcome = dreamerCore.applyEdits(request);
+  const outcome = dreamerCore.applyEdits({ file, edits: edits.map(wireEdit) });
   if ("rejected" in outcome) {
     const { rejected } = outcome;
     throw new DreamerSinkError(

@@ -129,14 +129,10 @@ export interface HostToolCall {
   turn: number;
 }
 
-/** One model turn as the relay answered it, without the earlier turns. */
-export interface CuratorTurnRecord {
-  content: string;
-  toolCalls: Wire.ChatTurnReply["toolCalls"];
-  usage: Wire.ChatTurnReply["usage"];
-  /** The provider's own messages of this turn. */
+/** One model turn as the relay answered it, with the provider's own messages of it. */
+export type CuratorTurnRecord = Wire.ChatTurnReply & {
   providerTurn: ProviderTurn;
-}
+};
 
 /**
  * A turn as the store keeps it. A compaction turn that failed is kept too: an

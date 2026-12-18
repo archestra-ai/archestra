@@ -20,6 +20,7 @@ import {
 import {
   azureAdapterFactory,
   azureDecisionsAdapterFactory,
+  azureRerankAdapterFactory,
   azureResponsesAdapterFactory,
 } from "../adapters";
 import { azureEmbeddingsAdapterFactory } from "../adapters/azure";
@@ -57,6 +58,8 @@ const azureProxyRoutes: FastifyPluginAsyncZod = async (fastify) => {
   const IMAGES_SUFFIX = "/images/generations";
   // Foundry's path for Microsoft's decision models, on the resource root.
   const DECISIONS_SUFFIX = "/providers/microsoft/v1/systemone";
+  // Foundry's path for Cohere rerank models, on the resource root.
+  const RERANK_SUFFIX = "/providers/cohere/v2/rerank";
 
   logger.debug("[UnifiedProxy] Registering unified Azure AI Foundry routes");
 
@@ -79,6 +82,7 @@ const azureProxyRoutes: FastifyPluginAsyncZod = async (fastify) => {
           "/audio/transcriptions",
           "/audio/translations",
           DECISIONS_SUFFIX,
+          RERANK_SUFFIX,
         ],
         upstream: config.llm.azure.baseUrl,
         providerName: "Azure AI Foundry",
@@ -174,6 +178,29 @@ const azureProxyRoutes: FastifyPluginAsyncZod = async (fastify) => {
           reply,
           azureDecisionsAdapterFactory,
         ),
+    );
+  }
+
+  for (const withAgent of [false, true]) {
+    fastify.post(
+      `${API_PREFIX}${withAgent ? "/:agentId" : ""}${RERANK_SUFFIX}`,
+      {
+        bodyLimit: PROXY_BODY_LIMIT,
+        schema: {
+          operationId: withAgent
+            ? RouteId.AzureRerankWithAgent
+            : RouteId.AzureRerankWithDefaultAgent,
+          description:
+            "Rank documents by relevance to a query with a Cohere rerank model deployed in Azure AI Foundry, using Cohere's v2 rerank format. Uses the virtual key's Azure AI Foundry connection: its API key, or its Microsoft Entra ID identity. Streaming is unsupported.",
+          tags: ["LLM Proxy"],
+          ...(withAgent ? { params: z.object({ agentId: UuidIdSchema }) } : {}),
+          body: Azure.API.RerankRequestSchema,
+          headers: Azure.API.ChatCompletionsHeadersSchema,
+          response: constructResponseSchema(Azure.API.RerankResponseSchema),
+        },
+      },
+      async (request, reply) =>
+        handleLLMProxy(request.body, request, reply, azureRerankAdapterFactory),
     );
   }
 

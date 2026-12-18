@@ -37,6 +37,9 @@ namespace Azure {
     export type Usage = z.infer<typeof AzureAPI.ChatCompletionUsageSchema>;
     export type ResponsesUsage = z.infer<typeof AzureAPI.ResponsesUsageSchema>;
 
+    export type RerankRequest = z.infer<typeof AzureAPI.RerankRequestSchema>;
+    export type RerankResponse = z.infer<typeof AzureAPI.RerankResponseSchema>;
+
     export type FinishReason = z.infer<typeof AzureAPI.FinishReasonSchema>;
     export type Message = z.infer<typeof AzureMessages.MessageParamSchema>;
     export type Role = Message["role"];

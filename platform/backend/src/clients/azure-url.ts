@@ -404,3 +404,11 @@ const AZURE_AI_RESOURCE_HOST_SUFFIXES = [
 export function buildAzureDecisionsUrl(baseUrl: string): string {
   return `${new URL(baseUrl).origin}/providers/microsoft/v1/systemone`;
 }
+
+/**
+ * Where Foundry serves Cohere rerank deployments: on the resource itself,
+ * whatever deployment path the connection's base URL names.
+ */
+export function buildAzureRerankUrl(baseUrl: string): string {
+  return `${new URL(baseUrl).origin}/providers/cohere/v2/rerank`;
+}

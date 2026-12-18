@@ -37,13 +37,13 @@ export const azureImagesAdapterFactory: LLMProvider<
   ...createImageGenerationAdapters("azure"),
   async execute(client, request) {
     try {
-      const response = await imagesClient(
-        client,
-        request.model,
-      ).images.generate({
-        ...request,
-        stream: false,
-      } as OpenAI.Images.ImageGenerateParamsNonStreaming);
+      const fluxPath = azureFluxPath(getAzureBackingModel(client));
+      const response = fluxPath
+        ? await generateWithFlux(client, fluxPath, request)
+        : await imagesClient(client, request.model).images.generate({
+            ...request,
+            stream: false,
+          } as OpenAI.Images.ImageGenerateParamsNonStreaming);
       return Azure.API.ImageGenerationResponseSchema.parse({
         ...response,
         usage: openAiImageUsage(response.usage),
@@ -69,6 +69,40 @@ function imagesClient(client: unknown, deployment: string) {
   return /^mai-image/i.test(getAzureBackingModel(client) ?? "")
     ? getAzureResourceRouteClient(client, "/mai/v1")
     : getAzureClientForRequest(client, deployment);
+}
+
+/**
+ * Black Forest Labs' FLUX models answer at
+ * `/providers/blackforestlabs/v1/<model>?api-version=preview` on the resource,
+ * with the OpenAI images body and answer; the deployment is the body's
+ * `model`. The path names the model family, not the deployment, and the 1.x
+ * names do not follow the catalog's: these were each confirmed live.
+ *
+ * @see https://learn.microsoft.com/azure/foundry/foundry-models/how-to/use-foundry-models-flux
+ */
+const FLUX_PATHS: Readonly<Record<string, string>> = {
+  "flux-1.1-pro": "flux-pro-1.1",
+  "flux.1-kontext-pro": "flux-kontext-pro",
+};
+
+export function azureFluxPath(backingModel: string | undefined): string | null {
+  const name = backingModel?.toLowerCase();
+  if (!name?.startsWith("flux")) return null;
+  // FLUX.2-pro -> flux-2-pro, FLUX.2-flex -> flux-2-flex.
+  const slug = FLUX_PATHS[name] ?? name.replaceAll(".", "-");
+  return `/providers/blackforestlabs/v1/${slug}`;
+}
+
+async function generateWithFlux(
+  client: unknown,
+  path: string,
+  request: ImageRequest,
+): Promise<OpenAI.Images.ImagesResponse> {
+  const sdk = getAzureResourceRouteClient(client, path);
+  return sdk.post<OpenAI.Images.ImagesResponse>(sdk.baseURL, {
+    body: { ...request, stream: undefined },
+    query: { "api-version": "preview" },
+  });
 }
 
 /**

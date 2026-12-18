@@ -434,6 +434,7 @@ const layerTable = [
       "src/routes/proxy/adapters/archestra.ts",
       "src/routes/proxy/adapters/audio.ts",
       "src/routes/proxy/adapters/azure-decisions.ts",
+      "src/routes/proxy/adapters/azure-rerank.ts",
       "src/routes/proxy/adapters/azure-foundry-client.ts",
       "src/routes/proxy/adapters/azure-image-edits.ts",
       "src/routes/proxy/adapters/azure-images.ts",

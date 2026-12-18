@@ -34,6 +34,7 @@ import PassthroughInteraction from "./llmProviders/passthrough";
 import PerplexityChatCompletionInteraction from "./llmProviders/perplexity";
 import PerplexityResponsesInteraction from "./llmProviders/perplexity-responses";
 import RealtimeInteraction from "./llmProviders/realtime";
+import RerankInteraction from "./llmProviders/rerank";
 import VllmChatCompletionInteraction from "./llmProviders/vllm";
 import XaiChatCompletionInteraction from "./llmProviders/xai";
 import ZhipuaiChatCompletionInteraction from "./llmProviders/zhipuai";
@@ -92,6 +93,7 @@ const interactionFactories: Record<Interaction["type"], InteractionFactory> = {
   "azure:responses": (i) => new AzureResponsesInteraction(i),
   "jev:decisions": (i) => new JevDecisionsInteraction(i),
   "azure:decisions": (i) => new JevDecisionsInteraction(i),
+  "azure:rerank": (i) => new RerankInteraction(i),
 };
 
 export interface CostSavingsInput {

@@ -1,7 +1,8 @@
 /**
  * Azure media models the OpenAI v1 surface does not serve: Microsoft's MAI
- * image models answer at the resource's `/mai/v1`, and Whisper only on the
- * classic deployment routes. The proxy picks the route from the deployment's
+ * image models answer at the resource's `/mai/v1`, FLUX at
+ * `/providers/blackforestlabs/v1/<model>`, and Whisper only on the classic
+ * deployment routes. The proxy picks the route from the deployment's
  * verified backing model, never from its alias. The upstream is faked at the
  * network boundary, so the real adapters and HTTP client run.
  */
@@ -56,6 +57,7 @@ describe("Azure media routing by backing model", () => {
     await linkDeployments(key, [
       ["team-image", "MAI-Image-2.6"],
       ["team-stt", "whisper"],
+      ["team-flux", "FLUX-1.1-pro"],
     ]);
     ({ value: virtualKey } = await VirtualApiKeyModel.create({
       name: "azure-media",
@@ -67,6 +69,57 @@ describe("Azure media routing by backing model", () => {
 
   afterEach(async () => {
     await app.close();
+  });
+
+  test("sends a FLUX deployment to its Black Forest Labs route, named by model family", async () => {
+    const requests: { url: string; apiKey: string | null; body: unknown }[] =
+      [];
+    server.use(
+      http.post(
+        `${RESOURCE}/providers/blackforestlabs/v1/flux-pro-1.1`,
+        async ({ request }) => {
+          requests.push({
+            url: request.url,
+            apiKey: request.headers.get("api-key"),
+            body: await request.json(),
+          });
+          return HttpResponse.json({
+            created: 1,
+            data: [{ b64_json: "Zmx1eA==" }],
+            request_meta: { cost: 4, output_mp: 1, total_pixels: 1048576 },
+          });
+        },
+      ),
+    );
+
+    const response = await app.inject({
+      method: "POST",
+      url: "/v1/azure/images/generations",
+      remoteAddress: "203.0.113.5",
+      headers: { authorization: `Bearer ${virtualKey}` },
+      payload: { model: "team-flux", prompt: "A red bicycle.", n: 1 },
+    });
+
+    expect(response.statusCode, response.body).toBe(200);
+    expect(response.json().data[0].b64_json).toBe("Zmx1eA==");
+    expect(requests).toEqual([
+      {
+        url: `${RESOURCE}/providers/blackforestlabs/v1/flux-pro-1.1?api-version=preview`,
+        apiKey: "azure-key",
+        // The deployment, not the model family, goes in the body.
+        body: expect.objectContaining({
+          model: "team-flux",
+          prompt: "A red bicycle.",
+        }),
+      },
+    ]);
+    const [interaction] = await InteractionModel.getAllInteractionsForProfile(
+      agent.id,
+    );
+    expect(interaction).toMatchObject({
+      type: "azure:images",
+      model: "team-flux",
+    });
   });
 
   test("sends a MAI image deployment to the resource's /mai/v1 route and records its usage", async () => {

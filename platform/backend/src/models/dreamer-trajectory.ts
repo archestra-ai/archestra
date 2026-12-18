@@ -17,7 +17,7 @@ import {
 } from "./dreamer-write";
 
 /** A curator trajectory is kept this long, then swept. */
-export const DREAMER_TRAJECTORY_RETENTION_DAYS = 14;
+const DREAMER_TRAJECTORY_RETENTION_DAYS = 14;
 
 /**
  * The curator's trajectories: a log for debugging, never read back by a run.

@@ -15,11 +15,13 @@ export function ScopeList({
   trajectories,
   selectedId,
   people,
+  runActive,
 }: {
   runId: string;
   trajectories: DreamerTrajectorySummary[];
   selectedId: string | undefined;
   people: { userId: string; name: string }[];
+  runActive: boolean;
 }) {
   return (
     <nav className="flex flex-col gap-1" aria-label="Scopes">
@@ -39,7 +41,7 @@ export function ScopeList({
           <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
             <span>{countLabel(item.turnCount, "turn", "turns")}</span>
             <span>{tokensLabel(item)}</span>
-            <OutcomeBadge outcome={item.outcome} />
+            <OutcomeBadge outcome={item.outcome} runActive={runActive} />
           </span>
         </Link>
       ))}
@@ -47,13 +49,26 @@ export function ScopeList({
   );
 }
 
-/** Done, Failed with its reason, or Running while it has no outcome yet. */
+/**
+ * Done, Failed with its reason, or no outcome: Running while the run is, else
+ * none was recorded (kept before outcomes were, or logging stopped).
+ */
 export function OutcomeBadge({
   outcome,
+  runActive,
 }: {
   outcome: DreamerScopeOutcome | null;
+  runActive: boolean;
 }) {
-  if (outcome === null) return <Badge variant="outline">Running</Badge>;
+  if (outcome === null) {
+    return runActive ? (
+      <Badge variant="outline">Running</Badge>
+    ) : (
+      <Badge variant="outline" className="text-muted-foreground">
+        No outcome recorded
+      </Badge>
+    );
+  }
   switch (outcome.kind) {
     case "done":
       return <Badge variant="secondary">Done</Badge>;

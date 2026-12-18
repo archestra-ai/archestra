@@ -1175,14 +1175,22 @@ describe("handleDreamerRun", () => {
     ]);
     // The host's answers are kept with the turn that asked, the accepted
     // proposal's too, and the scope's end with the trajectory.
-    expect(logged.flatMap(({ hostResults }) => hostResults)).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          tool: "submit_proposal",
-          result: expect.objectContaining({ status: "accepted" }),
-        }),
-      ]),
-    );
+    const hostCalls = logged.map(({ output, hostResults }) => ({
+      asked: (output.kind === "answered" ? output.toolCalls : [])
+        .filter(
+          ({ name }) => name === "resolve_target" || name === "submit_proposal",
+        )
+        .map(({ id, name }) => [id, name]),
+      answered: hostResults.map(({ callId, tool }) => [callId, tool]),
+    }));
+    for (const { asked, answered } of hostCalls) {
+      expect(answered).toEqual(asked);
+    }
+    expect(
+      logged.flatMap(({ hostResults }) =>
+        hostResults.map(({ tool, result }) => [tool, result.status]),
+      ),
+    ).toEqual(expect.arrayContaining([["submit_proposal", "accepted"]]));
     expect(trajectory.outcome).toMatchObject({ kind: "done" });
   });
 

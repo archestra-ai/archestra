@@ -10,6 +10,7 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
+import { formatJsonPreview } from "@/lib/chat/format-json-preview";
 import {
   DreamerCard,
   DreamerSection,
@@ -25,19 +26,21 @@ import type {
 } from "../../../../_parts/dreamer.query";
 import { SKIP_REASON_LABELS } from "../../../../_parts/dreamer.utils";
 import { OutcomeBadge, tokensLabel } from "./scope-list";
-import { hostStatus, markRepeats, readableText } from "./trajectory.utils";
+import { hostStatus, markRepeats } from "./trajectory.utils";
 
 /** A scope's trajectory: how it ended, then each turn in the order kept. */
 export function TrajectoryTimeline({
   trajectory,
+  runActive,
 }: {
   trajectory: DreamerTrajectory;
+  runActive: boolean;
 }) {
   const turns = markRepeats(trajectory.turns);
   return (
     <div className="flex min-w-0 flex-col gap-6">
       <DreamerSection label="Outcome">
-        <Outcome trajectory={trajectory} />
+        <Outcome trajectory={trajectory} runActive={runActive} />
       </DreamerSection>
       <DreamerSection label="Turns">
         {turns.length === 0 ? (
@@ -58,12 +61,18 @@ export function TrajectoryTimeline({
 
 // === internal ===
 
-function Outcome({ trajectory }: { trajectory: DreamerTrajectory }) {
+function Outcome({
+  trajectory,
+  runActive,
+}: {
+  trajectory: DreamerTrajectory;
+  runActive: boolean;
+}) {
   const { outcome } = trajectory;
   return (
     <DreamerCard className="flex flex-col gap-3 p-4 text-sm">
       <div className="flex flex-wrap items-center gap-2">
-        <OutcomeBadge outcome={outcome} />
+        <OutcomeBadge outcome={outcome} runActive={runActive} />
         <span className="text-muted-foreground">{tokensLabel(trajectory)}</span>
       </div>
       {outcome?.kind === "done" && outcome.skipped.length > 0 && (
@@ -185,7 +194,7 @@ function InputMessage({
   switch (message.role) {
     case "user":
       return (
-        <Folded label={first ? "Brief" : "Message"} text={message.content} />
+        <Folded label={first ? "Brief" : "Message"} content={message.content} />
       );
     case "tool":
       return (
@@ -198,7 +207,7 @@ function InputMessage({
               {message.isError && <Badge variant="destructive">Error</Badge>}
             </span>
           }
-          text={message.content}
+          content={message.content}
         />
       );
   }
@@ -220,7 +229,7 @@ function ToolCall({
             Calls <span className="font-mono">{call.name}</span>
           </span>
         }
-        text={JSON.stringify(call.arguments, null, 2)}
+        content={call.arguments}
       />
       {hostResult && <HostResult hostResult={hostResult} />}
     </div>
@@ -239,10 +248,7 @@ function HostResult({ hostResult }: { hostResult: DreamerHostResult }) {
           </span>
         )}
       </span>
-      <Folded
-        label="Host answer"
-        text={JSON.stringify(hostResult.result, null, 2)}
-      />
+      <Folded label="Host answer" content={hostResult.result} />
     </div>
   );
 }
@@ -255,8 +261,18 @@ const STATUS_VARIANTS = {
   unknown: "outline",
 } as const;
 
-/** Long text behind its label, closed at first; open, it scrolls in place. */
-function Folded({ label, text }: { label: ReactNode; text: string }) {
+/**
+ * Long content behind its label, closed at first; open, it scrolls in place.
+ * A tool result can run to hundreds of KiB and a scope to hundreds of turns,
+ * so the content is formatted only once opened (the closed panel unmounts it).
+ */
+function Folded({
+  label,
+  content,
+}: {
+  label: ReactNode;
+  content: string | Record<string, unknown>;
+}) {
   return (
     <Collapsible className="group/folded flex flex-col gap-1">
       <CollapsibleTrigger asChild>
@@ -266,10 +282,25 @@ function Folded({ label, text }: { label: ReactNode; text: string }) {
         </Button>
       </CollapsibleTrigger>
       <CollapsibleContent>
-        <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted p-3 font-mono text-xs">
-          {readableText(text)}
-        </pre>
+        <FoldedBody content={content} />
       </CollapsibleContent>
     </Collapsible>
+  );
+}
+
+/** An object indented; a string indented when it is JSON, else as it is. */
+function FoldedBody({
+  content,
+}: {
+  content: string | Record<string, unknown>;
+}) {
+  const text =
+    typeof content === "string"
+      ? (formatJsonPreview(content) ?? content)
+      : JSON.stringify(content, null, 2);
+  return (
+    <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted p-3 font-mono text-xs">
+      {text}
+    </pre>
   );
 }

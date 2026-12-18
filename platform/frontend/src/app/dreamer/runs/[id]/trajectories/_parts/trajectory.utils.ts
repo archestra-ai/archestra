@@ -26,14 +26,28 @@ export function scopeLabel(
   }
 }
 
-/** The scope the URL picks; the first one when it picks none or a gone one. */
+export type TrajectoryPick =
+  | { kind: "picked"; trajectory: DreamerTrajectorySummary }
+  | { kind: "unmatched"; scopeKey: string }
+  | { kind: "empty" };
+
+/**
+ * The scope the URL picks; the first one when it picks none. A scope it
+ * names that the run kept nothing for stays unmatched, so the page never
+ * passes another scope's trace off as the one asked for.
+ */
 export function pickTrajectory(
   trajectories: DreamerTrajectorySummary[],
   scopeKey: string | null,
-): DreamerTrajectorySummary | undefined {
-  return (
-    trajectories.find((item) => item.scopeKey === scopeKey) ?? trajectories[0]
-  );
+): TrajectoryPick {
+  if (trajectories.length === 0) return { kind: "empty" };
+  if (scopeKey === null) {
+    return { kind: "picked", trajectory: trajectories[0] };
+  }
+  const trajectory = trajectories.find((item) => item.scopeKey === scopeKey);
+  return trajectory
+    ? { kind: "picked", trajectory }
+    : { kind: "unmatched", scopeKey };
 }
 
 export type HostStatus = {
@@ -77,15 +91,4 @@ export function markRepeats(
     seen.add(turn.ordinal);
     return { turn, repeat };
   });
-}
-
-/** Text that is JSON, indented to read; any other text as it is. */
-export function readableText(text: string): string {
-  const trimmed = text.trim();
-  if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return text;
-  try {
-    return JSON.stringify(JSON.parse(trimmed), null, 2);
-  } catch {
-    return text;
-  }
 }

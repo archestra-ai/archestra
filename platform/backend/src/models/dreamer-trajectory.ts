@@ -11,7 +11,11 @@ import type {
   DreamerTrajectorySummary,
 } from "@/types/dreamer";
 import { uuidv7 } from "@/utils/uuid";
-import { pieceRefsOf, purgeWithdrawnTrajectories } from "./dreamer-evidence";
+import {
+  pieceRefsOf,
+  purgeWithdrawnTrajectories,
+  trajectoryWithdrawnSql,
+} from "./dreamer-evidence";
 import {
   type DreamerRunLease,
   DreamerLostClaim,
@@ -78,7 +82,9 @@ const DreamerTrajectoryModel = {
           on conflict (run_id, scope_key) do update set sources = (
             select coalesce(jsonb_agg(distinct s.e), '[]'::jsonb)
             from jsonb_array_elements(
-              dreamer_curator_trajectories.sources || excluded.sources) s(e))
+              dreamer_curator_trajectories.sources || excluded.sources) s(e)),
+            -- The scope runs again: how an earlier attempt ended no longer holds.
+            outcome = null
           returning id`);
         return opened.rows[0].id;
       });
@@ -106,21 +112,24 @@ const DreamerTrajectoryModel = {
   },
 
   /**
-   * Add the host's answer to a host-tool call of the turn `ordinal` to the
-   * latest row of that turn; nothing when the turn was not logged.
+   * Add the host's answer to the latest logged turn that made the call, once:
+   * a replayed call is answered again with the same result. Nothing when no
+   * logged turn made it.
    */
   async appendHostResult(params: {
     trajectoryId: string;
-    ordinal: number;
     hostResult: DreamerCuratorHostResult;
   }): Promise<void> {
+    const { callId } = params.hostResult;
     await db.execute(sql`
       update dreamer_curator_turns
       set host_results = host_results || jsonb_build_array(${JSON.stringify(params.hostResult)}::jsonb)
       where id = (
         select t.id from dreamer_curator_turns t
-        where t.trajectory_id = ${params.trajectoryId} and t.ordinal = ${params.ordinal}
-        order by t.id desc limit 1)`);
+        where t.trajectory_id = ${params.trajectoryId}
+          and t.output -> 'toolCalls' @> jsonb_build_array(jsonb_build_object('id', ${callId}::text))
+        order by t.id desc limit 1)
+        and not host_results @> jsonb_build_array(jsonb_build_object('callId', ${callId}::text))`);
   },
 
   /** Record how the scope's agent ended. */
@@ -157,6 +166,7 @@ const DreamerTrajectoryModel = {
         and(
           eq(trajectories.organizationId, params.organizationId),
           eq(trajectories.runId, params.runId),
+          readable(),
         ),
       )
       .groupBy(trajectories.id)
@@ -170,41 +180,56 @@ const DreamerTrajectoryModel = {
   }): Promise<DreamerTrajectory | null> {
     const trajectories = schema.dreamerCuratorTrajectoriesTable;
     const turns = schema.dreamerCuratorTurnsTable;
-    const [summary] = await db
-      .select({
-        id: trajectories.id,
-        runId: trajectories.runId,
-        scopeKey: trajectories.scopeKey,
-        outcome: trajectories.outcome,
-        createdAt: trajectories.createdAt,
-        ...turnTotals(),
-      })
-      .from(trajectories)
-      .leftJoin(turns, eq(turns.trajectoryId, trajectories.id))
-      .where(
-        and(
-          eq(trajectories.organizationId, params.organizationId),
-          eq(trajectories.id, params.id),
-        ),
-      )
-      .groupBy(trajectories.id);
-    if (!summary) return null;
-    const rows = await db
-      .select({
-        id: turns.id,
-        ordinal: turns.ordinal,
-        purpose: turns.purpose,
-        input: turns.input,
-        output: turns.output,
-        hostResults: turns.hostResults,
-        createdAt: turns.createdAt,
-      })
-      .from(turns)
-      .where(eq(turns.trajectoryId, params.id))
-      // Ids are time-ordered: a turn asked again after a restart comes after
-      // the one it replaced.
-      .orderBy(asc(turns.id));
-    return { ...summary, turns: rows };
+    return db.transaction(
+      async (tx) => {
+        const [trajectory] = await tx
+          .select({
+            id: trajectories.id,
+            runId: trajectories.runId,
+            scopeKey: trajectories.scopeKey,
+            outcome: trajectories.outcome,
+            createdAt: trajectories.createdAt,
+          })
+          .from(trajectories)
+          .where(
+            and(
+              eq(trajectories.organizationId, params.organizationId),
+              eq(trajectories.id, params.id),
+              readable(),
+            ),
+          );
+        if (!trajectory) return null;
+        const rows = await tx
+          .select({
+            id: turns.id,
+            ordinal: turns.ordinal,
+            purpose: turns.purpose,
+            input: turns.input,
+            output: turns.output,
+            hostResults: turns.hostResults,
+            createdAt: turns.createdAt,
+          })
+          .from(turns)
+          .where(eq(turns.trajectoryId, params.id))
+          // Ids are time-ordered: a turn asked again after a restart comes
+          // after the one it replaced.
+          .orderBy(asc(turns.id));
+        const tokens = (field: "inputTokens" | "outputTokens") =>
+          rows.reduce(
+            (sum, { output }) => sum + (output.usage?.[field] ?? 0),
+            0,
+          );
+        return {
+          ...trajectory,
+          turnCount: rows.length,
+          inputTokens: tokens("inputTokens"),
+          outputTokens: tokens("outputTokens"),
+          turns: rows,
+        };
+      },
+      // The summary and its turns from one snapshot.
+      { isolationLevel: "repeatable read", accessMode: "read only" },
+    );
   },
 
   /**
@@ -221,6 +246,18 @@ const DreamerTrajectoryModel = {
     return expired.rows.length + (await purgeWithdrawnTrajectories(db));
   },
 };
+
+/**
+ * A trajectory no withdrawal took yet: one an older version left for the
+ * sweep is already unreadable.
+ */
+function readable() {
+  const trajectories = schema.dreamerCuratorTrajectoriesTable;
+  return sql`not ${trajectoryWithdrawnSql({
+    organizationId: sql`${trajectories.organizationId}`,
+    sources: sql`${trajectories.sources}`,
+  })}`;
+}
 
 /** A trajectory's turn count and tokens, over its turns joined as `dreamer_curator_turns`. */
 function turnTotals() {

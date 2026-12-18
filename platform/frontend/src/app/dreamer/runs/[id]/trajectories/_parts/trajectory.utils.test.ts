@@ -7,7 +7,6 @@ import {
   hostStatus,
   markRepeats,
   pickTrajectory,
-  readableText,
   scopeLabel,
 } from "./trajectory.utils";
 
@@ -35,11 +34,27 @@ describe("pickTrajectory", () => {
   const a = summary("repo:a");
   const b = summary("repo:b");
 
-  it("picks the scope of the URL, else the first", () => {
-    expect(pickTrajectory([a, b], "repo:b")).toBe(b);
-    expect(pickTrajectory([a, b], "repo:gone")).toBe(a);
-    expect(pickTrajectory([a, b], null)).toBe(a);
-    expect(pickTrajectory([], null)).toBeUndefined();
+  it("picks the scope of the URL, else the first when it names none", () => {
+    expect(pickTrajectory([a, b], "repo:b")).toEqual({
+      kind: "picked",
+      trajectory: b,
+    });
+    expect(pickTrajectory([a, b], null)).toEqual({
+      kind: "picked",
+      trajectory: a,
+    });
+  });
+
+  it("leaves a named scope the run kept nothing for unmatched", () => {
+    expect(pickTrajectory([a, b], "repo:gone")).toEqual({
+      kind: "unmatched",
+      scopeKey: "repo:gone",
+    });
+  });
+
+  it("has nothing to pick from an empty run, whatever the URL names", () => {
+    expect(pickTrajectory([], null)).toEqual({ kind: "empty" });
+    expect(pickTrajectory([], "repo:a")).toEqual({ kind: "empty" });
   });
 });
 
@@ -75,14 +90,6 @@ describe("markRepeats", () => {
       ["t2", false],
       ["t3", true],
     ]);
-  });
-});
-
-describe("readableText", () => {
-  it("indents JSON and leaves other text alone", () => {
-    expect(readableText('{"a":1}')).toBe('{\n  "a": 1\n}');
-    expect(readableText("{not json")).toBe("{not json");
-    expect(readableText("plain")).toBe("plain");
   });
 });
 

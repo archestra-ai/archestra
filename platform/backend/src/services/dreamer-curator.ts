@@ -1701,7 +1701,6 @@ class ScopeHost implements CuratorHostTools, CuratorTurnStore {
     await this.logging((trajectoryId) =>
       DreamerTrajectoryModel.appendHostResult({
         trajectoryId,
-        ordinal: call.turn,
         hostResult: { callId: call.toolCallId, tool, result },
       }),
     );
@@ -1755,7 +1754,7 @@ class ScopeHost implements CuratorHostTools, CuratorTurnStore {
         output:
           stored.kind === "answered"
             ? { kind: "answered", ...replyOf(stored.turn) }
-            : { kind: "failed", reason: stored.reason },
+            : { kind: "failed", reason: stored.reason, usage: stored.usage },
       }),
     );
   }
@@ -1770,7 +1769,12 @@ class ScopeHost implements CuratorHostTools, CuratorTurnStore {
     const unreadable =
       typeof target === "string" ? undefined : await this.freeze(target);
     const kept = this.receipt("resolve_target", call);
-    if (kept?.tool === "resolve_target") return this.replayResolve(kept);
+    if (kept?.tool === "resolve_target") {
+      // Logged again: a stop between the receipt and its log lost it.
+      const replayed = this.replayResolve(kept);
+      await this.logHostResult(call, "resolve_target", replayed);
+      return replayed;
+    }
     let result: ResolveTargetResult;
     let resolved: KeptResolved | null = null;
     if (typeof target === "string") {
@@ -1834,7 +1838,11 @@ class ScopeHost implements CuratorHostTools, CuratorTurnStore {
     call: HostToolCall,
   ): Promise<SubmitProposalResult> {
     const kept = this.receipt("submit_proposal", call);
-    if (kept) return kept.result as SubmitProposalResult;
+    if (kept) {
+      const replayed = kept.result as SubmitProposalResult;
+      await this.logHostResult(call, "submit_proposal", replayed);
+      return replayed;
+    }
     const finish = async (
       result: SubmitProposalResult,
       routed: Routed | null,

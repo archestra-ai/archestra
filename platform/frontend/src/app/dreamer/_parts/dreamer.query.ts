@@ -1,5 +1,6 @@
 import { archestraApiClient, archestraApiSdk } from "@archestra/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef } from "react";
 import { toast } from "sonner";
 import { handleApiError, throwOnApiError, toApiError } from "@/lib/utils/api";
 
@@ -615,7 +616,12 @@ export type DreamerTurnOutput =
       toolCalls: DreamerToolCall[];
       usage: { inputTokens: number; outputTokens: number };
     }
-  | { kind: "failed"; reason: DreamerTurnFailure };
+  | {
+      kind: "failed";
+      reason: DreamerTurnFailure;
+      /** What the provider billed for the call, when it answered. */
+      usage?: { inputTokens: number; outputTokens: number } | null;
+    };
 
 /** What the host answered a host-tool call with; `result` carries a `status`. */
 export type DreamerHostResult = {
@@ -646,8 +652,9 @@ export type DreamerTrajectory = DreamerTrajectorySummary & {
 export function useDreamerRunTrajectories(params: {
   runId: string;
   enabled: boolean;
+  runActive: boolean;
 }) {
-  return useQuery({
+  const query = useQuery({
     queryKey: [...dreamerKeys.trajectories, "run", params.runId],
     queryFn: async () => {
       const { data, error } = await archestraApiClient.get<{
@@ -657,20 +664,41 @@ export function useDreamerRunTrajectories(params: {
       return data ?? [];
     },
     enabled: params.enabled,
+    refetchInterval: params.runActive ? RUN_REFRESH_MS : false,
   });
+  useRefetchWhenRunEnds(params.runActive, query.refetch);
+  return query;
 }
 
-export function useDreamerTrajectory(id: string) {
-  return useQuery({
-    queryKey: [...dreamerKeys.trajectories, "detail", id],
+export function useDreamerTrajectory(params: {
+  id: string;
+  runActive: boolean;
+}) {
+  const query = useQuery({
+    queryKey: [...dreamerKeys.trajectories, "detail", params.id],
     queryFn: async () => {
       const { data, error } = await archestraApiClient.get<{
         200: DreamerTrajectory;
-      }>({ url: `/api/dreamer/trajectories/${id}` });
+      }>({ url: `/api/dreamer/trajectories/${params.id}` });
       throwOnApiError(error, { toastOnError: false, allowNotFound: true });
       return data ?? null;
     },
+    refetchInterval: params.runActive ? RUN_REFRESH_MS : false,
   });
+  useRefetchWhenRunEnds(params.runActive, query.refetch);
+  return query;
+}
+
+/**
+ * Polling stops once the runs list sees the run end, and its last poll may
+ * predate the run's final writes (the outcomes): read once more then.
+ */
+function useRefetchWhenRunEnds(runActive: boolean, refetch: () => unknown) {
+  const wasActive = useRef(runActive);
+  useEffect(() => {
+    if (wasActive.current && !runActive) refetch();
+    wasActive.current = runActive;
+  }, [runActive, refetch]);
 }
 
 export function useDreamerSettings() {

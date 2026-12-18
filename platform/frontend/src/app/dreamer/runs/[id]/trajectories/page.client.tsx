@@ -15,6 +15,8 @@ import {
 import { useSearchParams } from "@/lib/navigation";
 import { getApiRefusal } from "@/lib/utils/api";
 import {
+  type DreamerTrajectorySummary,
+  isRunActive,
   useDreamerPeople,
   useDreamerRunTrajectories,
   useDreamerRuns,
@@ -23,18 +25,20 @@ import {
 import { runStatusLabel } from "../../../_parts/dreamer.utils";
 import { ScopeList } from "./_parts/scope-list";
 import { TrajectoryTimeline } from "./_parts/trajectory-timeline";
-import { pickTrajectory } from "./_parts/trajectory.utils";
+import { pickTrajectory, scopeLabel } from "./_parts/trajectory.utils";
 
 export function TrajectoriesPage({ runId }: { runId: string }) {
   const searchParams = useSearchParams();
   const people = useDreamerPeople();
   const runs = useDreamerRuns();
   const admin = people.data?.admin === true;
-  const list = useDreamerRunTrajectories({ runId, enabled: admin });
-  const picked = list.data
-    ? pickTrajectory(list.data, searchParams.get("scope"))
-    : undefined;
   const run = runs.data?.find((item) => item.id === runId);
+  const runActive = run !== undefined && isRunActive(run);
+  const list = useDreamerRunTrajectories({
+    runId,
+    enabled: admin,
+    runActive,
+  });
   const title = run ? `Run #${run.seq} · trajectories` : "Run trajectories";
 
   return (
@@ -62,22 +66,14 @@ export function TrajectoriesPage({ runId }: { runId: string }) {
           error={list.error}
           onRetry={() => list.refetch()}
         />
-      ) : list.data.length === 0 ? (
-        <p className="text-sm text-muted-foreground">
-          This run kept no trajectories.
-        </p>
       ) : (
-        <div className="grid items-start gap-6 lg:grid-cols-[18rem_minmax(0,1fr)]">
-          <div className="lg:sticky lg:top-4 lg:max-h-[calc(100dvh-12rem)] lg:overflow-y-auto">
-            <ScopeList
-              runId={runId}
-              trajectories={list.data}
-              selectedId={picked?.id}
-              people={people.data.people}
-            />
-          </div>
-          {picked && <SelectedTrajectory id={picked.id} />}
-        </div>
+        <RunTrajectories
+          runId={runId}
+          trajectories={list.data}
+          scopeKey={searchParams.get("scope")}
+          people={people.data.people}
+          runActive={runActive}
+        />
       )}
     </PageLayout>
   );
@@ -85,8 +81,57 @@ export function TrajectoriesPage({ runId }: { runId: string }) {
 
 // === internal ===
 
-function SelectedTrajectory({ id }: { id: string }) {
-  const trajectory = useDreamerTrajectory(id);
+function RunTrajectories({
+  runId,
+  trajectories,
+  scopeKey,
+  people,
+  runActive,
+}: {
+  runId: string;
+  trajectories: DreamerTrajectorySummary[];
+  scopeKey: string | null;
+  people: { userId: string; name: string }[];
+  runActive: boolean;
+}) {
+  const pick = pickTrajectory(trajectories, scopeKey);
+  if (pick.kind === "empty") {
+    return (
+      <p className="text-sm text-muted-foreground">
+        This run kept no trajectories.
+      </p>
+    );
+  }
+  return (
+    <div className="grid items-start gap-6 lg:grid-cols-[18rem_minmax(0,1fr)]">
+      <div className="lg:sticky lg:top-4 lg:max-h-[calc(100dvh-12rem)] lg:overflow-y-auto">
+        <ScopeList
+          runId={runId}
+          trajectories={trajectories}
+          selectedId={pick.kind === "picked" ? pick.trajectory.id : undefined}
+          people={people}
+          runActive={runActive}
+        />
+      </div>
+      {pick.kind === "picked" ? (
+        <SelectedTrajectory id={pick.trajectory.id} runActive={runActive} />
+      ) : (
+        <p className="text-sm text-muted-foreground">
+          This run kept no trajectory for {scopeLabel(pick.scopeKey, people)}.
+        </p>
+      )}
+    </div>
+  );
+}
+
+function SelectedTrajectory({
+  id,
+  runActive,
+}: {
+  id: string;
+  runActive: boolean;
+}) {
+  const trajectory = useDreamerTrajectory({ id, runActive });
   if (trajectory.isPending) return <LoadingState />;
   if (trajectory.isLoadingError) {
     return (
@@ -102,7 +147,9 @@ function SelectedTrajectory({ id }: { id: string }) {
       <p className="text-sm text-muted-foreground">This trajectory is gone.</p>
     );
   }
-  return <TrajectoryTimeline trajectory={trajectory.data} />;
+  return (
+    <TrajectoryTimeline trajectory={trajectory.data} runActive={runActive} />
+  );
 }
 
 function AdminsOnly() {

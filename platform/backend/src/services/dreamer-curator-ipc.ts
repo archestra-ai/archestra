@@ -8,7 +8,7 @@ import {
   type DreamerCuratorCompactionFailure,
   type DreamerCuratorTurnInput,
   type DreamerCuratorTurnPurpose,
-  DreamerSkipReasonSchema,
+  DreamerCuratorSkippedSchema,
 } from "@/types/dreamer";
 
 // ===== stdin / stdout =====
@@ -39,13 +39,7 @@ export interface CuratorScopeInput {
 }
 
 export const CuratorOutputSchema = z.strictObject({
-  skipped: z.array(
-    z.strictObject({
-      insight_id: z.string(),
-      category: DreamerSkipReasonSchema,
-      detail: z.string(),
-    }),
-  ),
+  skipped: z.array(DreamerCuratorSkippedSchema),
 });
 export type CuratorOutput = z.infer<typeof CuratorOutputSchema>;
 

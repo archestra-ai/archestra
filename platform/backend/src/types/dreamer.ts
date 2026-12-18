@@ -748,6 +748,11 @@ export const DreamerCuratorTurnOutputSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("failed"),
     reason: DreamerCuratorCompactionFailureSchema,
+    /** What the provider billed for the call, when it answered. */
+    usage: z
+      .object({ inputTokens: z.number(), outputTokens: z.number() })
+      .nullable()
+      .optional(),
   }),
 ]);
 export type DreamerCuratorTurnOutput = z.infer<
@@ -764,17 +769,18 @@ export type DreamerCuratorHostResult = z.infer<
   typeof DreamerCuratorHostResultSchema
 >;
 
+/** An insight the curator left without a proposal, and why. */
+export const DreamerCuratorSkippedSchema = z.strictObject({
+  insight_id: z.string(),
+  category: DreamerSkipReasonSchema,
+  detail: z.string(),
+});
+
 /** How a curator scope's agent ended. */
 export const DreamerCuratorScopeOutcomeSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("done"),
-    skipped: z.array(
-      z.object({
-        insight_id: z.string(),
-        category: DreamerSkipReasonSchema,
-        detail: z.string(),
-      }),
-    ),
+    skipped: z.array(DreamerCuratorSkippedSchema),
   }),
   z.object({ kind: z.literal("failed"), reason: z.string() }),
 ]);

@@ -84,3 +84,48 @@ export const RealtimeTurnRequestSchema = ChatCompletionRequestSchema.extend({
 }).describe(
   "A bounded realtime audio turn. Translation requires WAV input and target_language; tools are not supported.",
 );
+
+/**
+ * Cohere's v2 rerank, as Azure AI Foundry serves Cohere rerank deployments at
+ * `POST /providers/cohere/v2/rerank`. `model` is the deployment.
+ *
+ * @see https://learn.microsoft.com/azure/foundry/foundry-models/how-to/use-cohere-rerank
+ */
+export const RerankRequestSchema = z
+  .object({
+    model: z.string().describe("The rerank deployment."),
+    query: z.string(),
+    documents: z
+      .array(z.string())
+      .min(1)
+      .describe("The texts to rank against the query."),
+    top_n: z.number().int().positive().optional(),
+    max_tokens_per_doc: z.number().int().positive().optional(),
+  })
+  .passthrough();
+
+export const RerankResponseSchema = z
+  .object({
+    id: z.string().optional(),
+    results: z.array(
+      z
+        .object({
+          index: z.number().int(),
+          relevance_score: z.number(),
+        })
+        .passthrough(),
+    ),
+    meta: z
+      .object({
+        billed_units: z
+          .object({
+            input_tokens: z.number().optional(),
+            search_units: z.number().optional(),
+          })
+          .passthrough()
+          .optional(),
+      })
+      .passthrough()
+      .optional(),
+  })
+  .passthrough();

@@ -112,22 +112,18 @@ export function expectedAzureModel(
 }
 
 /**
- * Models Foundry serves only on their vendor's native API
- * (`/providers/<vendor>/...`), not on the OpenAI routes the rules type. Not
- * drift; remove an entry once its route exists.
+ * Models the name rules leave untyped on purpose, with why. Not drift; remove
+ * an entry once the rules type its models.
  */
-export const UNSERVED_AZURE_MODELS: readonly {
+export const UNTYPED_AZURE_MODELS: readonly {
   matches: (name: string, format: string) => boolean;
   reason: string;
 }[] = [
   {
-    // The catalog flags them `chatCompletion`, but they only rerank.
+    // The catalog flags some `chatCompletion`, but they only rerank.
     matches: (name) => /rerank/i.test(name),
-    reason: "Cohere rerank, served at /providers/cohere/v2/rerank",
-  },
-  {
-    matches: (_, format) => format === "Black Forest Labs",
-    reason: "FLUX, served at /providers/blackforestlabs/v1/<model>",
+    reason:
+      "Cohere rerank: its own route (/providers/cohere/v2/rerank) serves it without model evidence",
   },
 ];
 
@@ -177,7 +173,7 @@ export function findAzureCatalogDrift(params: {
     const expected = expectedAzureModel(flags);
     if (
       !expected ||
-      UNSERVED_AZURE_MODELS.some((model) => model.matches(name, format ?? ""))
+      UNTYPED_AZURE_MODELS.some((model) => model.matches(name, format ?? ""))
     )
       continue;
     // What model sync sees: the backing name and format, no flags.

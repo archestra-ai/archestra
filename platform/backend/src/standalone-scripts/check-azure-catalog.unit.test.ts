@@ -73,11 +73,14 @@ describe("findAzureCatalogDrift", () => {
         entry("gpt-realtime-translate", ["realtimeTranslation"]),
         entry("text-embedding-3-large", ["embeddings"]),
         entry("cohere-command-a", ["chatCompletion"], { format: "Cohere" }),
+        entry("FLUX.2-pro", ["imageGenerations", "imageEdits"], {
+          format: "Black Forest Labs",
+        }),
       ]),
     ).toEqual([]);
   });
 
-  test("skips retired, undeployable, native-API-only and untyped models", () => {
+  test("skips retired, undeployable and deliberately untyped models", () => {
     expect(
       drift([
         entry("acme-old", ["chatCompletion"], {
@@ -90,9 +93,6 @@ describe("findAzureCatalogDrift", () => {
         // Cohere rerank claims chatCompletion; it only reranks.
         entry("Cohere-rerank-v4.0-pro", ["chatCompletion"], {
           format: "Cohere",
-        }),
-        entry("FLUX.2-pro", ["imageGenerations"], {
-          format: "Black Forest Labs",
         }),
         entry("Microsoft-Decision-1.1", ["decision"], { format: "Microsoft" }),
         entry("sora-3", ["videoGenerations"]),

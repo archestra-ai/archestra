@@ -228,6 +228,7 @@ export const InteractionRequestSchema = z.union([
   Azure.API.ImageGenerationRequestSchema,
   Azure.API.RealtimeTurnRequestSchema,
   Jev.API.DecisionsRequestSchema,
+  Azure.API.RerankRequestSchema,
   PassthroughRequestSchema,
   RealtimeInteractionRequestSchema,
 ]);
@@ -286,6 +287,7 @@ export const InteractionResponseSchema = z.union([
   Azure.API.ResponsesResponseSchema,
   Azure.API.ImageGenerationResponseSchema,
   Jev.API.DecisionsResponseSchema,
+  Azure.API.RerankResponseSchema,
   InteractionErrorResponseSchema,
   PassthroughResponseSchema,
   RealtimeInteractionResponseSchema,
@@ -944,6 +946,16 @@ export const SelectInteractionSchema = z.discriminatedUnion("type", [
       .nullable()
       .optional(),
     response: withErrorResponse(Jev.API.DecisionsResponseSchema),
+    /** Resolved prompt name if externalAgentId matches a prompt ID */
+    externalAgentIdLabel: z.string().nullable().optional(),
+  }),
+  BaseSelectInteractionResponseSchema.extend({
+    type: z.enum(["azure:rerank"]),
+    request: withReadFallback(Azure.API.RerankRequestSchema),
+    processedRequest: withReadFallback(Azure.API.RerankRequestSchema)
+      .nullable()
+      .optional(),
+    response: withErrorResponse(Azure.API.RerankResponseSchema),
     /** Resolved prompt name if externalAgentId matches a prompt ID */
     externalAgentIdLabel: z.string().nullable().optional(),
   }),

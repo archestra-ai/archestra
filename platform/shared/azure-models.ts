@@ -36,7 +36,8 @@ export function getAzureModelKind(underlyingModelName: string): AzureModelKind {
   if (
     name.startsWith("gpt-image-") ||
     /^dall-e-[23]$/.test(name) ||
-    name.startsWith("mai-image-")
+    name.startsWith("mai-image-") ||
+    name.startsWith("flux")
   )
     return "image";
   if (name.startsWith("gpt-realtime-translate")) return "translation";

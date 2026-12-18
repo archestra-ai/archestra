@@ -17,6 +17,7 @@ import {
   getE2eRequestUrl,
   MCP_GATEWAY_URL_SUFFIX,
   ORGANIZATION_USE_GRANT,
+  UI_BASE_URL,
 } from "../consts";
 import {
   assignWhoamiToolToProfile,
@@ -96,19 +97,16 @@ test.describe("MCP Gateway - Workload Authorization Grant", () => {
 
       // What an agent's platform discovers before it signs anything: the
       // gateway names its authorization server, which says it takes grants.
+      // An agent reaches the gateway at the deployment's public URL, the only
+      // origin a grant's resource may name, so discovery goes there.
       const resource = (await (
-        await makeApiRequest({
+        await publicGet(
           request,
-          method: "get",
-          urlSuffix: `/.well-known/oauth-protected-resource${MCP_GATEWAY_URL_SUFFIX}/${gatewayId}`,
-        })
+          `/.well-known/oauth-protected-resource${MCP_GATEWAY_URL_SUFFIX}/${gatewayId}`,
+        )
       ).json()) as { resource: string; authorization_servers: string[] };
       const metadata = (await (
-        await makeApiRequest({
-          request,
-          method: "get",
-          urlSuffix: "/.well-known/oauth-authorization-server",
-        })
+        await publicGet(request, "/.well-known/oauth-authorization-server")
       ).json()) as {
         issuer: string;
         authorization_grant_profiles_supported?: string[];
@@ -245,6 +243,13 @@ async function createGateway(
     },
   });
   return ((await response.json()) as { id: string }).id;
+}
+
+/** A discovery request to the deployment's public URL, as an agent sends it. */
+async function publicGet(request: APIRequestContext, urlSuffix: string) {
+  const response = await request.get(`${UI_BASE_URL}${urlSuffix}`);
+  expect(response.status(), await response.text()).toBe(200);
+  return response;
 }
 
 /** Presents a grant as an agent would: no client, no cookies. */

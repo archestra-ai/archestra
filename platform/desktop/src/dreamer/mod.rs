@@ -829,13 +829,17 @@ mod tests {
                 new: "- Ask before you push.\n".into(),
             }],
         );
-        let gone = waits(
-            "00000000-0000-4000-8000-000000000002",
-            vec![Edit {
-                old: "- Be brief.".into(),
-                new: "- Be plain.".into(),
-            }],
-        );
+        let gone = Proposal {
+            change_kind: "skill_edit".into(),
+            target: "~/.claude/skills/push/SKILL.md".into(),
+            ..waits(
+                "00000000-0000-4000-8000-000000000002",
+                vec![Edit {
+                    old: "- Be brief.".into(),
+                    new: "- Be plain.".into(),
+                }],
+            )
+        };
         let not_asked = proposal("00000000-0000-4000-8000-000000000003");
         let all = [applied.clone(), gone.clone(), not_asked];
         let mut handled = Handled::default();
@@ -854,7 +858,7 @@ mod tests {
             gone.id.clone(),
             serde_json::json!({
                 "state": "failed",
-                "error": "~/.claude/CLAUDE.md no longer has the text that edit 1 replaces: - Be brief."
+                "error": "~/.claude/skills/push/SKILL.md does not exist, so there is nothing to change."
             }),
         );
         assert_eq!(*reports.lock().unwrap(), vec![done.clone(), failed.clone()]);

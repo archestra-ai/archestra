@@ -641,9 +641,9 @@ Actions:
   show <id>         Show one change in full, yours or the team's: the lines
                     it takes out and puts in.
   apply <id>        Apply the proposal, and mark it applied in Archestra.
-                    Yours: write the change to your files here. It stops,
-                    and changes nothing, when your file no longer has the
-                    text the change replaces.
+                    Yours: write the change to your files here. When your
+                    file does not have the text the change replaces, the new
+                    text goes at its end. A CLAUDE.md you do not have is made.
                     The team's: open a pull request in its repo, and show
                     the link.
 

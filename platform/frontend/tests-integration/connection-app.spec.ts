@@ -495,10 +495,14 @@ test("the signed-in page starts with the reader's devices, and one Revoke ends a
   });
 
   await row.getByRole("button", { name: "Revoke work-laptop" }).click();
-  const dialog = page.getByRole("dialog", { name: "Revoke device" });
+  const dialog = page.getByRole("dialog", { name: "Revoke work-laptop?" });
   await expect(dialog).toContainText(
-    "Its agents, MCP servers and session uploads stop working",
+    "Signs out and disconnects this device from Archestra. You can reconnect anytime.",
   );
+  await testInfo.attach("revoke-dialog", {
+    body: await dialog.screenshot(),
+    contentType: "image/png",
+  });
   // The computer is revoked: the page reads what is signed in again.
   await mswControl.registerMany([
     { method: "get", url: "/api/connected-devices", body: [] },

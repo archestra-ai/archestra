@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use super::actions::Runs;
 use super::model::{
-    Account, AppLine, AppStatus, Bridge, ContextLine, Contexts, Health, PRODUCT, ProposalLine,
-    Reach, SessionsLine, Setup, Sign, State, Step,
+    Account, AppLine, AppStatus, Bridge, ContextLine, Contexts, Health, HostRun, PRODUCT,
+    ProposalLine, Reach, SessionsLine, Setup, Sign, State, Step,
 };
 use super::status::{NO_APP, setup_needs_person, setup_steps};
 use crate::bridge::Update;
@@ -144,7 +144,7 @@ pub fn check(home: &Path, base_url: &str) -> Check {
                     })
                     .map(|app| app.id.clone())
                     .collect(),
-                proposals: runtime.block_on(proposals(home, base_url)),
+                proposals: proposals(home, base_url),
             }
         }
         Err(ManifestError::Remote(_)) => unreachable,
@@ -180,36 +180,46 @@ pub fn check(home: &Path, base_url: &str) -> Check {
 /// The person's personal Dreamer proposals not applied yet, for the menu:
 /// none when this computer is not signed in or the ask fails. It never
 /// signs in: `archestra dreamer list` does. Those whose Apply button was
-/// clicked are applied by [`super::dreamer_watch`], not here.
-async fn proposals(home: &Path, base_url: &str) -> Vec<ProposalLine> {
-    let Some(context) = contexts::load(home)
+/// clicked are applied by [`super::dreamer_watch`], not here. The ask
+/// carries the device key, which is in the credential store of the system:
+/// `archestra dreamer tray-list` asks, as the tray icon reads no secret.
+fn proposals(home: &Path, base_url: &str) -> Vec<ProposalLine> {
+    let signed_in = contexts::load(home)
         .ready()
         .ok()
         .and_then(|contexts| contexts.by_address(base_url).cloned())
-    else {
-        return Vec::new();
-    };
-    let Ok(api) = crate::sessions::api::Api::new(home, &context) else {
-        return Vec::new();
-    };
-    if !api.is_signed_in() {
+        .and_then(|context| crate::sessions::api::Api::new(home, &context).ok())
+        .is_some_and(|api| api.is_signed_in());
+    if !signed_in {
         return Vec::new();
     }
-    // As short as the ask of the manifest: the check waits for it.
-    match tokio::time::timeout(REQUEST_TIMEOUT, api.dreamer_proposals()).await {
-        Ok(Ok(proposals)) => proposals
-            .iter()
-            .map(|proposal| ProposalLine {
-                label: crate::dreamer::menu_label(proposal),
-                url: proposal.url.clone(),
-            })
-            .collect(),
-        Ok(Err(error)) => {
-            tracing::debug!(%error, "the tray icon could not read the Dreamer proposals");
-            Vec::new()
-        }
-        Err(_) => Vec::new(),
+    // The program of the tests is the test harness: it runs no command.
+    if cfg!(test) {
+        return Vec::new();
     }
+    let program = super::child::ChildProgram::new(super::program_to_start(home));
+    let ran = super::actions::Program::run(
+        &program,
+        &["dreamer".to_owned(), "tray-list".to_owned()],
+        &super::actions::Cancel::after(REQUEST_TIMEOUT),
+    );
+    #[derive(serde::Deserialize)]
+    struct Listed {
+        label: String,
+        url: String,
+    }
+    ran.lines
+        .iter()
+        .rev()
+        .filter(|line| !line.error)
+        .find_map(|line| serde_json::from_str::<Vec<Listed>>(&line.text).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|listed| ProposalLine {
+            label: listed.label,
+            url: listed.url,
+        })
+        .collect()
 }
 
 /// Whether the Archestra at `base_url` answers, as [`check`] finds it:
@@ -357,6 +367,9 @@ pub fn read(sources: &Sources<'_>) -> State {
                 signs: sources.signs,
                 host_run: None,
                 shared_cancel: false,
+                approval_code: None,
+                host_failure: None,
+                faded: false,
             };
         }
     };
@@ -403,6 +416,12 @@ pub fn read(sources: &Sources<'_>) -> State {
         signs: sources.signs,
         host_run: runs.host(),
         shared_cancel: false,
+        approval_code: runs
+            .statuses()
+            .running(NO_APP)
+            .and_then(|tracked| tracked.status().waiting_code()),
+        host_failure: runs.host_failure(),
+        faded: super::pulse::faded_now(),
     };
     // A run of all clients that works on none of them yet has its own Cancel.
     state.shared_cancel = runs.shared_cancellable()
@@ -484,14 +503,19 @@ fn reach(check: Option<&Check>) -> Reach {
 pub struct Face {
     pub tooltip: String,
     pub health: Health,
+    /// The faded frame of the pulse of a badge that pulses (connecting),
+    /// on the beat of [`super::pulse`].
+    pub faded: bool,
 }
 
 /// The face of the icon now. Unlike [`read`] it reads only the contexts,
 /// so that a timer may ask it every few seconds.
-/// `leaving`: the address of the deployment that a run in work disconnects
-/// or removes ([`super::actions::Runs::leaving`]); it is not connected on
-/// the icon.
-pub fn face(home: &Path, check: Option<&Check>, leaving: Option<&str>) -> Face {
+/// `host_run`: the host that a run in work connects, disconnects or removes
+/// ([`super::actions::Runs::host`]). The icon follows it from the click on,
+/// as the line of the host does: a host that a run disconnects is not
+/// connected, and one that a run connects is connecting (also one that is
+/// not the current one yet), whatever the last check of the host said.
+pub fn face(home: &Path, check: Option<&Check>, host_run: Option<(&str, HostRun)>) -> Face {
     let contexts = match contexts::load(home).ready() {
         Ok(contexts) => contexts,
         Err(error) => {
@@ -502,19 +526,42 @@ pub fn face(home: &Path, check: Option<&Check>, leaving: Option<&str>) -> Face {
             return Face {
                 tooltip: super::model::tooltip(&state),
                 health: super::model::health(&state),
+                faded: false,
             };
         }
     };
-    let current = contexts.current().cloned();
-    let connected = contexts.connected().is_some()
-        && current
-            .as_ref()
-            .is_none_or(|current| Some(current.base_url.as_str()) != leaving);
+    let joining = match host_run {
+        Some((base_url, HostRun::Connecting)) => contexts
+            .contexts
+            .iter()
+            .find(|context| context.base_url == base_url),
+        _ => None,
+    };
+    let leaving = match host_run {
+        Some((base_url, HostRun::Disconnecting)) => Some(base_url),
+        _ => None,
+    };
+    let current = joining.or_else(|| contexts.current()).cloned();
+    let connected = joining.is_some()
+        || (contexts.connected().is_some()
+            && current
+                .as_ref()
+                .is_none_or(|current| Some(current.base_url.as_str()) != leaving));
     let check = check.filter(|check| {
-        current
-            .as_ref()
-            .is_some_and(|current| current.base_url == check.base_url)
+        joining.is_none()
+            && current
+                .as_ref()
+                .is_some_and(|current| current.base_url == check.base_url)
     });
+    // It answers and signs this computer in, and this computer has no
+    // credential for it (the person revoked it): not connected, as the
+    // line of the host says.
+    let signed_out = connected
+        && check.is_some_and(|check| check.reachable && check.sign_in)
+        && current.as_ref().is_some_and(|current| {
+            crate::grant::signed_in(home, &crate::connect::remote::origin_of(&current.base_url))
+                .is_none()
+        });
     let state = blank(
         current
             .as_ref()
@@ -531,9 +578,19 @@ pub fn face(home: &Path, check: Option<&Check>, leaving: Option<&str>) -> Face {
             })
             .collect(),
     );
+    if signed_out && let Contexts::Ready(lines) = &state.contexts {
+        let shown = lines.first().map(ContextLine::shown).unwrap_or_default();
+        return Face {
+            tooltip: format!("{}\nNot connected to {shown}", state.product),
+            health: Health::NotConnected,
+            faded: false,
+        };
+    }
+    let health = super::model::health(&state);
     Face {
         tooltip: super::model::tooltip(&state),
-        health: super::model::health(&state),
+        health,
+        faded: health == Health::Connecting && super::pulse::faded_now(),
     }
 }
 
@@ -556,6 +613,7 @@ pub fn hosts(home: &Path, check: Option<&Check>, runs: &Runs) -> super::model::H
                     runs,
                 ),
                 host_run: runs.host(),
+                host_failure: runs.host_failure(),
                 ..blank(
                     PRODUCT.to_owned(),
                     reach(check),
@@ -598,6 +656,9 @@ fn blank(product: String, reach: Reach, contexts: Vec<ContextLine>) -> State {
         signs: false,
         host_run: None,
         shared_cancel: false,
+        approval_code: None,
+        host_failure: None,
+        faded: false,
     }
 }
 
@@ -1361,6 +1422,7 @@ mod tests {
         let connecting = Face {
             tooltip: "Acme AI\nConnecting to acme".to_owned(),
             health: Health::Connecting,
+            faded: false,
         };
         assert_eq!(face(home.path(), None, None), connecting);
         let check = Check {
@@ -1378,6 +1440,7 @@ mod tests {
             Face {
                 tooltip: "Acme AI\nCan't reach acme".to_owned(),
                 health: Health::Failed,
+                faded: false,
             }
         );
         let answered = Check {
@@ -1389,6 +1452,7 @@ mod tests {
             Face {
                 tooltip: "Acme AI\nConnected to acme".to_owned(),
                 health: Health::Connected,
+                faded: false,
             }
         );
         // A run that disconnects it: not connected from its start, though
@@ -1397,16 +1461,46 @@ mod tests {
         let leaving = face(
             home.path(),
             Some(&answered),
-            Some("https://acme.example.com"),
+            Some(("https://acme.example.com", HostRun::Disconnecting)),
         );
         assert_eq!(leaving.health, Health::NotConnected);
         assert_eq!(
             face(
                 home.path(),
                 Some(&answered),
-                Some("https://other.example.com")
+                Some(("https://other.example.com", HostRun::Disconnecting))
             )
             .health,
+            Health::Connected
+        );
+        // A run that connects it, as the sign-in after this computer was
+        // revoked: connecting from the click on, though the last check
+        // found it, until the run ends.
+        assert_eq!(
+            face(
+                home.path(),
+                Some(&answered),
+                Some(("https://acme.example.com", HostRun::Connecting))
+            ),
+            connecting
+        );
+        // It signs this computer in, and this computer has no credential
+        // for it (revoked): not connected, as the line of the host says.
+        let offers = Check {
+            sign_in: true,
+            ..answered.clone()
+        };
+        assert_eq!(
+            face(home.path(), Some(&offers), None),
+            Face {
+                tooltip: "Acme AI\nNot connected to acme".to_owned(),
+                health: Health::NotConnected,
+                faded: false,
+            }
+        );
+        crate::grant::sign_in_for_tests(home.path(), "https://acme.example.com", "ada@example.com");
+        assert_eq!(
+            face(home.path(), Some(&offers), None).health,
             Health::Connected
         );
         // After no answer the next check comes sooner, so that the icon
@@ -1441,6 +1535,7 @@ mod tests {
             Face {
                 tooltip: "Archestra\nNot connected".to_owned(),
                 health: Health::NotConnected,
+                faded: false,
             }
         );
         // Contexts that cannot be read: the reason, and a failure.
@@ -1517,6 +1612,7 @@ mod tests {
             Face {
                 tooltip: "Acme AI\nDisconnected from acme".to_owned(),
                 health: Health::NotConnected,
+                faded: false,
             }
         );
 

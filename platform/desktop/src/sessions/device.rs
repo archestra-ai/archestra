@@ -21,15 +21,47 @@ pub enum DeviceError {
     Files(String),
 }
 
-/// The device key of this computer at `base_url`, read now: a sign-in of
-/// the MCP bridge can change it at any time.
-pub(crate) fn key(home: &Path, base_url: &str) -> Option<String> {
+/// How this computer's device authenticates at an Archestra.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum DeviceAuth {
+    /// With its device key.
+    Key(String),
+    /// With the `connect` tokens of the CLI grant: the device has no key.
+    Grant,
+}
+
+/// How this computer's device authenticates at `base_url`, read now: a
+/// sign-in of the MCP bridge can change it at any time. A device key comes
+/// from the credential store of the system: for `archestra`, never for the
+/// tray icon.
+pub(crate) fn auth(home: &Path, base_url: &str) -> Option<DeviceAuth> {
     let contexts = contexts::load(home).ready().ok()?;
     let path = contexts.by_address(base_url)?.bridge_config_path(home)?;
-    let config = Config::load(&path).ok().flatten()?;
+    let config = Config::load_with_key(&path).ok().flatten()?;
     let control_plane = config.control_plane;
-    (same_address(&control_plane.base_url, base_url) && !control_plane.api_key.is_empty())
-        .then_some(control_plane.api_key)
+    if !same_address(&control_plane.base_url, base_url) {
+        return None;
+    }
+    Some(match control_plane.grant {
+        true => DeviceAuth::Grant,
+        false => DeviceAuth::Key(control_plane.api_key),
+    })
+}
+
+/// This computer has a device key at `base_url`, as the config file says:
+/// it reads no secret, so the tray icon asks it too.
+pub(crate) fn has_key(home: &Path, base_url: &str) -> bool {
+    let Some(path) = contexts::load(home)
+        .ready()
+        .ok()
+        .and_then(|contexts| contexts.by_address(base_url)?.bridge_config_path(home))
+    else {
+        return false;
+    };
+    Config::load(&path)
+        .ok()
+        .flatten()
+        .is_some_and(|config| same_address(&config.control_plane.base_url, base_url))
 }
 
 /// Signs this computer in to `base_url` and keeps the key in the bridge's
@@ -59,6 +91,7 @@ pub(crate) async fn sign_in_here(
     let options = SignInOptions {
         open_browser,
         setup_code: None,
+        background: false,
     };
     let control_plane = sign_in(&http, base_url, &options)
         .await

@@ -343,22 +343,23 @@ fn children(entries: &[Entry], parent: &str, ids: &mut Ids) -> Vec<Node> {
                 let named = label
                     .split_once(" · ")
                     .map_or(label.as_str(), |(name, _)| name);
-                // A host whose connect waits for the approval keeps the id of
-                // its line: the run's Cancel is behind it.
-                let waiting_host = entries.iter().any(|entry| {
-                    matches!(
-                        entry,
-                        Entry::Item {
-                            action: Some(Action::OpenApprovalPage),
-                            ..
-                        }
-                    ) || matches!(
-                        entry,
-                        Entry::Item {
-                            action: Some(Action::Cancel { app }),
-                            ..
-                        } if app.is_empty()
-                    )
+                // A host keeps the id of its line while a run's Cancel, the
+                // approval of a connect or the Try again of one that failed
+                // is behind it. The Cancel of the start of the MCP bridge
+                // is under Local MCPs, not under a host.
+                let waiting_host = entries.iter().any(|entry| match entry {
+                    Entry::Item {
+                        action: Some(action),
+                        ..
+                    } => match action {
+                        Action::OpenApprovalPage
+                        | Action::UseContext { .. }
+                        | Action::ConnectContext { .. }
+                        | Action::DisconnectContext { .. } => true,
+                        Action::Cancel { app } => *app != super::model::BRIDGE_KEY,
+                        _ => false,
+                    },
+                    _ => false,
                 });
                 let name = match detail {
                     _ if waiting_host => key(format!("{parent}/host {named}")),
@@ -923,6 +924,9 @@ mod tests {
             host_run: None,
             signs: false,
             shared_cancel: false,
+            approval_code: None,
+            host_failure: None,
+            faded: false,
         }
     }
 
@@ -1088,7 +1092,7 @@ mod tests {
             behind,
             [
                 "Approve connection in the browser",
-                "Your connection code ABCD-1234",
+                "ABCD-1234 is your device code",
                 "Cancel"
             ]
         );
@@ -1178,14 +1182,14 @@ mod tests {
             lines,
             [
                 "0  [children-display=submenu]",
-                "  1 prod · Connected [enabled=false]",
-                "  2 my__staging · Disconnected [enabled=false]",
-                "  3 Manage hosts []",
-                "  4  [type=separator]",
-                "  5 Connect all [enabled=false]",
-                "  6  [type=separator]",
-                "  7 Claude Code · Connecting [icon-data=claude-code]",
-                "  8 Cancel []",
+                "  1 prod · Connected [children-display=submenu]",
+                "    2 Cancel []",
+                "  3 my__staging · Disconnected [enabled=false]",
+                "  4 Manage hosts []",
+                "  5  [type=separator]",
+                "  6 Connect all [enabled=false]",
+                "  7  [type=separator]",
+                "  8 Claude Code · Connecting [icon-data=claude-code]",
                 "  9 Codex · Not connected [icon-data=codex]",
                 "  10  [type=separator]",
                 "  11 Local MCPs [children-display=submenu]",
@@ -1201,13 +1205,14 @@ mod tests {
             ]
         );
         // While a run is in work, the hosts do nothing, nor do the notes
-        // and the line of the app that the run works on; the hosts window
-        // opens all the same, and a click on another app opens it.
-        for id in [1, 2, 5, 7, 12] {
+        // and the line of the app that the run works on; the Cancel of the
+        // run is behind the current host, the hosts window opens all the
+        // same, and a click on another app opens it.
+        for id in [1, 3, 6, 8, 12] {
             assert_eq!(tree.find(id).and_then(|node| node.action.clone()), None);
         }
         assert_eq!(
-            tree.find(8).and_then(|node| node.action.clone()),
+            tree.find(2).and_then(|node| node.action.clone()),
             Some(Action::Cancel { app: "claude-code" })
         );
         assert_eq!(
@@ -1215,7 +1220,7 @@ mod tests {
             Some(Action::Open { app: "codex" })
         );
         assert_eq!(
-            tree.find(3).and_then(|node| node.action.clone()),
+            tree.find(4).and_then(|node| node.action.clone()),
             Some(Action::ManageHosts)
         );
 
@@ -1397,14 +1402,8 @@ mod tests {
         // Each sign is a PNG file of the size of a menu, and not the file
         // of another sign.
         let mut files = Vec::new();
-        for sign in [
-            Sign::On,
-            Sign::Off,
-            Sign::Reached,
-            Sign::Working,
-            Sign::Needs,
-            Sign::Failed,
-        ] {
+        // One sign for each colour ([`badge::sign_badge`]).
+        for sign in [Sign::On, Sign::Off, Sign::Working, Sign::Failed] {
             let file = menu_icon(Icon::sign(sign)).expect("a picture");
             let (size, pixels) = decoded(file);
             assert_eq!(size, MENU_ICON_SIZE);
@@ -1580,7 +1579,7 @@ mod tests {
         assert_eq!(find(&start_bridge), Some(13));
         assert_eq!(find(&Action::Quit), Some(quit));
         // The line of Claude Code is gone, and its id is no other item.
-        assert!(after.find(7).is_none());
+        assert!(after.find(8).is_none());
         // The line of the update that runs is a new item with a new id.
         assert!(
             after
@@ -1617,9 +1616,9 @@ mod tests {
         // Items that the layout brings are not among them.
         assert!(new.iter().all(|(id, _)| before.find(*id).is_some()));
         assert_eq!(lost, Vec::new());
-        // The line of an app has no submenu; the Cancel of its run is a new
-        // line of the top, which is read again.
-        assert_eq!(parents, vec![0]);
+        // The line of an app has no submenu, and the Cancel of the run is
+        // behind the line of the host already: no submenu is read again.
+        assert_eq!(parents, Vec::<i32>::new());
         assert_eq!(changes(&before, &before), Changes::default());
     }
 
@@ -1634,7 +1633,9 @@ mod tests {
             .filter(|node| node.submenu)
             .map(|node| node.id)
             .collect();
-        assert_eq!(submenus, [11]);
+        // The host, with the Cancel of the run that works on Claude Code
+        // behind it, and Local MCPs.
+        assert_eq!(submenus, [1, 11]);
         assert_eq!(unread_submenus(&tree, 1), submenus);
         assert_eq!(unread_submenus(&tree, -1), Vec::<i32>::new());
         assert_eq!(unread_submenus(&tree, 0), Vec::<i32>::new());

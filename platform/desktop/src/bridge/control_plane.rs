@@ -50,6 +50,10 @@ pub enum ControlPlaneError {
     Status(u16),
     #[error("Archestra sent an answer that is not valid: {0}")]
     Decode(#[from] serde_json::Error),
+    /// The `connect` token of the CLI grant did not come: no answer of the
+    /// deployment, or of the credential store of the system.
+    #[error("the sign-in of archestra gave no token: {0}")]
+    Grant(String),
 }
 
 impl ControlPlaneError {
@@ -65,6 +69,7 @@ impl ControlPlaneError {
             Self::Transport(_) => true,
             Self::Status(status) => matches!(status, 408 | 429 | 502 | 503 | 504),
             Self::Decode(_) => false,
+            Self::Grant(_) => true,
         }
     }
 }
@@ -199,16 +204,47 @@ pub(crate) struct ControlPlane {
     http: reqwest::Client,
     base_url: String,
     tunnel_id: String,
-    api_key: String,
+    auth: Auth,
+}
+
+/// What a request of the tunnel carries.
+#[derive(Debug)]
+enum Auth {
+    /// The device key.
+    Key(String),
+    /// A `connect` token of the CLI grant of this computer, renewed when it
+    /// is about to end: the device has no key ([`ControlPlaneConfig::grant`]).
+    Grant(Box<crate::connect::remote::Remote>),
 }
 
 impl ControlPlane {
     pub(crate) fn new(http: reqwest::Client, config: &ControlPlaneConfig) -> Self {
+        let remote = config
+            .grant
+            .then(|| crate::connect::remote::Remote::new(&config.base_url).ok())
+            .flatten();
         Self {
             http,
             base_url: config.base_url.clone(),
             tunnel_id: config.tunnel_id.clone(),
-            api_key: config.api_key.clone(),
+            auth: match remote {
+                Some(remote) => Auth::Grant(Box::new(remote)),
+                None => Auth::Key(config.api_key.clone()),
+            },
+        }
+    }
+
+    /// The bearer token of a request. A sign-in that ended is a refusal, as
+    /// a device key that Archestra does not know: the device signs in again.
+    async fn bearer(&self) -> Result<String, ControlPlaneError> {
+        match &self.auth {
+            Auth::Key(key) => Ok(key.clone()),
+            Auth::Grant(remote) => remote.connect_token().await.map_err(|error| match error {
+                crate::connect::remote::RemoteError::SignedOut { .. } => {
+                    ControlPlaneError::Status(401)
+                }
+                other => ControlPlaneError::Grant(other.to_string()),
+            }),
         }
     }
 
@@ -216,18 +252,22 @@ impl ControlPlane {
         format!("{}/v1/tunnels/{}{suffix}", self.base_url, self.tunnel_id)
     }
 
-    fn request(&self, method: reqwest::Method, url: String) -> reqwest::RequestBuilder {
+    async fn request(
+        &self,
+        method: reqwest::Method,
+        url: String,
+    ) -> Result<reqwest::RequestBuilder, ControlPlaneError> {
         let request = self
             .http
             .request(method, url)
-            .bearer_auth(&self.api_key)
+            .bearer_auth(self.bearer().await?)
             .header(CLIENT_NAME_HEADER, CLIENT_NAME)
             .header(CLIENT_VERSION_HEADER, CLIENT_VERSION)
             .header(CLIENT_TARGET_HEADER, crate::program::target());
-        match crate::program::own_sha256() {
+        Ok(match crate::program::own_sha256() {
             Some(sha256) => request.header(CLIENT_SHA256_HEADER, sha256),
             None => request,
-        }
+        })
     }
 
     /// The desktop MCP servers that the user of this device installed, with
@@ -235,6 +275,7 @@ impl ControlPlane {
     pub(crate) async fn tunnel_metadata(&self) -> Result<TunnelMetadata, ControlPlaneError> {
         let response = self
             .request(reqwest::Method::GET, self.tunnel_url(""))
+            .await?
             .timeout(REQUEST_TIMEOUT)
             .send()
             .await?;
@@ -246,6 +287,7 @@ impl ControlPlane {
     pub(crate) async fn remove_device(&self) -> Result<(), ControlPlaneError> {
         let status = self
             .request(reqwest::Method::DELETE, self.tunnel_url(""))
+            .await?
             .timeout(REMOVE_DEVICE_TIMEOUT)
             .send()
             .await?
@@ -272,6 +314,7 @@ impl ControlPlane {
         ));
         let response = self
             .request(reqwest::Method::GET, url)
+            .await?
             .header(SERVER_INFO_HEADER, server_info_header(ready_channels))
             .timeout(wait + guard)
             .send()
@@ -328,6 +371,7 @@ impl ControlPlane {
     async fn try_post_response(&self, response: &TunnelResponse) -> Result<(), ControlPlaneError> {
         let status = self
             .request(reqwest::Method::POST, self.tunnel_url("/response"))
+            .await?
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .body(serde_json::to_vec(response)?)
             .timeout(REQUEST_TIMEOUT)
@@ -524,7 +568,10 @@ pub(crate) async fn start_sign_in(
 #[derive(Debug, Clone, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct GrantDevice {
-    pub device_key: String,
+    /// None for a device without a key, which authenticates with the
+    /// `connect` tokens of the grant.
+    #[serde(default)]
+    pub device_key: Option<String>,
     pub tunnel_id: String,
 }
 
@@ -536,8 +583,13 @@ pub(crate) async fn register_with_grant(
     token: &str,
     device_name: &str,
     platform: &str,
+    without_key: bool,
 ) -> Result<GrantDevice, ControlPlaneError> {
-    let body = json!({ "token": token, "deviceName": device_name, "platform": platform });
+    let mut body = json!({ "token": token, "deviceName": device_name, "platform": platform });
+    // Only to a deployment whose manifest has `grantDevice`.
+    if without_key {
+        body["withoutKey"] = json!(true);
+    }
     post_json(http, format!("{base_url}/api/desktop-devices/grant"), &body).await
 }
 
@@ -581,6 +633,7 @@ mod tests {
                 base_url: "https://archestra.example.com".to_owned(),
                 tunnel_id: "tunnel_6b1f0c2e4d5a4f7e8a9b0c1d2e3f4a5b".to_owned(),
                 api_key: format!("{DEVICE_KEY_PREFIX}code"),
+                grant: false,
             },
         )
     }
@@ -598,13 +651,40 @@ mod tests {
         );
     }
 
+    fn built(control_plane: &ControlPlane) -> Result<reqwest::Request, ControlPlaneError> {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime")
+            .block_on(
+                control_plane.request(reqwest::Method::GET, control_plane.tunnel_url("/poll")),
+            )
+            .map(|request| request.build().expect("the request builds"))
+    }
+
+    /// A device of the grant has no key: a request carries a `connect`
+    /// token of the sign-in of `archestra login`. With no sign-in, the
+    /// request is refused as a key that Archestra does not know, and the
+    /// device signs in again.
+    #[test]
+    fn a_device_of_the_grant_has_no_key_and_needs_the_sign_in() {
+        let control_plane = ControlPlane::new(
+            http_client().expect("client"),
+            &ControlPlaneConfig {
+                base_url: "https://no-sign-in.example.invalid".to_owned(),
+                tunnel_id: "tunnel_abc".to_owned(),
+                api_key: String::new(),
+                grant: true,
+            },
+        );
+        let refused = built(&control_plane).expect_err("no sign-in");
+        assert!(refused.is_auth(), "{refused}");
+    }
+
     #[test]
     fn requests_have_the_bearer_key_and_the_client_headers() {
         let control_plane = control_plane();
-        let request = control_plane
-            .request(reqwest::Method::GET, control_plane.tunnel_url("/poll"))
-            .build()
-            .expect("the request builds");
+        let request = built(&control_plane).expect("a key");
         let header = |name: &str| {
             request
                 .headers()

@@ -328,6 +328,7 @@ impl Home {
             base_url: url.to_owned(),
             tunnel_id: "tunnel_t0".to_owned(),
             api_key: key.to_owned(),
+            grant: false,
         });
         config.synced_at = Some("2026-01-02T10:00:00Z".to_owned());
         let scratch = self.path().join("config-scratch.yaml");

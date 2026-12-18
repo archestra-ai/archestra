@@ -471,6 +471,10 @@ pub struct Runs {
     /// own, so this keeps the time: a failure of one client before it is
     /// old news ([`super::snapshot`]).
     shared_success_at: Mutex<Option<std::time::SystemTime>>,
+    /// The host whose last connect failed, and why, as the run said it:
+    /// the line of the host shows it until the next run of a host, or a
+    /// run of all clients that goes well ([`Runs::host_failure`]).
+    host_failure: Mutex<Option<(String, String)>>,
 }
 
 /// The longest an open menu holds the start again. A desktop that never
@@ -628,6 +632,24 @@ impl Runs {
             .shared_success_at
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Some(at);
+        self.set_host_failure(None);
+    }
+
+    /// The host whose last connect failed: its address, and why. The
+    /// person clicked the host, so its line says why, and not a
+    /// notification that the menu bar does not show.
+    pub fn host_failure(&self) -> Option<(String, String)> {
+        self.host_failure
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn set_host_failure(&self, failure: Option<(String, String)>) {
+        *self
+            .host_failure
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = failure;
     }
 
     /// A run of all clients ended well after `at`.
@@ -748,6 +770,8 @@ impl Runs {
     }
 
     fn mark_host(&self, base_url: &str, run: HostRun) -> Marked<'_> {
+        // A new run of a host: the failure of the last one is old news.
+        self.set_host_failure(None);
         let number = self.next_mark.fetch_add(1, Ordering::SeqCst);
         self.hosts
             .lock()
@@ -1812,6 +1836,22 @@ fn operate(operation: &Operation<'_>, said: Option<Said>, seams: &Seams<'_>) -> 
             status.operation_failure().map(|text| plain(&text)),
         )
     };
+    // A connect of the host that failed: its line says why.
+    if matches!(operation, Operation::Connect(_) | Operation::SignIn(_))
+        && !ran.succeeded()
+        && !ran.cancelled
+    {
+        // The warning of the run says it in one sentence; the last
+        // paragraph has what the run printed before it too.
+        let why = status
+            .failure()
+            .or_else(|| status.operation_failure())
+            .map(|text| plain(&text))
+            .unwrap_or_else(|| outcome.text.clone());
+        seams
+            .runs
+            .set_host_failure(Some((context.base_url.clone(), why)));
+    }
     end(seams, &tracked, outcome, ran.cancelled);
     ran.succeeded()
 }
@@ -4646,7 +4686,7 @@ mod tests {
                 (
                     "staging · Connecting".to_owned(),
                     vec![
-                        "Approve connection in the browser (Your connection code ABCD-1234) -> Some(OpenApprovalPage)".to_owned(),
+                        "Approve connection in the browser (ABCD-1234 is your device code) -> Some(OpenApprovalPage)".to_owned(),
                         cancel(),
                     ]
                 )
@@ -4718,6 +4758,41 @@ mod tests {
                 assert_eq!(view.title, "Connected to staging");
             }
         }
+    }
+
+    /// A connect of a host that fails: the line of the host says why, as the
+    /// run said it, until the next run of a host. A cancel is no failure.
+    #[test]
+    fn a_failed_host_connect_leaves_its_reason_on_the_host() {
+        let use_staging = Action::UseContext {
+            name: "staging".to_owned(),
+        };
+        let home = home();
+        let test = Test::new(home.path());
+        let program = Scripted::new(home.path())
+            .offering_credential(true)
+            .then(|_, _| {
+                said(
+                    1,
+                    &[
+                        r#"{"event":"line","level":"say","text":"Looking for apps on this computer that connect to staging..."}"#,
+                        r#"{"event":"line","level":"warn","text":"https://staging.example.com answered with an error (400): body/programVersion Invalid string. Nothing was changed."}"#,
+                    ],
+                )
+            })
+            .then(|_, _| said(0, &[]));
+        let person = Person::default();
+        perform(&use_staging, &test.seams(&program, &person));
+        assert_eq!(
+            test.runs.host_failure(),
+            Some((
+                "https://staging.example.com".to_owned(),
+                "https://staging.example.com answered with an error (400): body/programVersion Invalid string. Nothing was changed.".to_owned()
+            ))
+        );
+        // The next connect of the host goes well: the failure is gone.
+        perform(&use_staging, &test.seams(&program, &person));
+        assert_eq!(test.runs.host_failure(), None);
     }
 
     /// "Connect all" is one run for the current deployment, with no

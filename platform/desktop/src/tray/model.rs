@@ -58,6 +58,15 @@ pub struct State {
     /// A run of all clients waits before it works on any client (the
     /// approval in the browser), and a Cancel of it stops it with no harm.
     pub shared_cancel: bool,
+    /// The code to compare with the browser, while the run of all clients,
+    /// a connect of a host or a sign-in waits for the approval there.
+    pub approval_code: Option<String>,
+    /// The host whose last connect failed: its address, and why
+    /// ([`super::actions::Runs::host_failure`]).
+    pub host_failure: Option<(String, String)>,
+    /// The frame of the pulse of now ([`super::pulse`]): the signs of a
+    /// connection in work are faded in it.
+    pub faded: bool,
     /// The menu of this desktop draws a picture before a line: a line says
     /// its state with its [`Sign`], and not with words. The renderer sets
     /// it; the words are for a menu that draws no picture.
@@ -168,16 +177,19 @@ pub enum Sign {
     On,
     /// Not connected, stopped, not started: a grey ring.
     Off,
-    /// It answers, and this computer is signed out of it: a green ring.
-    /// Nothing failed, so it is no sign of alarm; it is not the green dot
-    /// either, which says that all of it is on.
+    /// It answers, and this computer is signed out of it: the grey ring of
+    /// [`Sign::Off`], since nothing failed and not all of it is on (green
+    /// says that). Its words tell it apart from "off".
     Reached,
     /// In work: a blue ring with a gap, as a spinner.
     Working,
-    /// It needs the person: an amber dot with an exclamation mark.
+    /// It needs the person: an amber dot.
     Needs,
-    /// It failed, or does not answer: a red dot with an exclamation mark.
+    /// It failed, or does not answer: a red dot.
     Failed,
+    /// Its connect failed, and it is not connected: the ring of "off", in
+    /// red.
+    ConnectFailed,
     /// Not on this computer. A logo is faint; a line with no logo has no
     /// picture.
     Missing,
@@ -545,6 +557,9 @@ pub struct Icon {
     pub sign: Option<Sign>,
     /// A pictogram of what the line does, drawn in the colour of the text.
     pub glyph: Option<Glyph>,
+    /// The faded frame of a sign that pulses (a connection in work), on the
+    /// beat of [`super::pulse`]: the menu shows one frame, then the other.
+    pub faded: bool,
 }
 
 /// The pictogram of a line that does something to the account.
@@ -564,6 +579,7 @@ impl Icon {
             app: Some(app),
             sign: None,
             glyph: None,
+            faded: false,
         }
     }
 
@@ -572,6 +588,7 @@ impl Icon {
             app: None,
             sign: Some(sign),
             glyph: None,
+            faded: false,
         }
     }
 
@@ -580,6 +597,7 @@ impl Icon {
             app: None,
             sign: None,
             glyph: Some(glyph),
+            faded: false,
         }
     }
 }
@@ -589,6 +607,40 @@ pub const CLIENTS: &str = "Clients";
 
 /// The menu, built again each time it opens.
 pub fn menu(state: &State) -> Vec<Entry> {
+    let mut entries = lines(state);
+    if state.faded {
+        pulse(&mut entries);
+    }
+    entries
+}
+
+/// The signs of a connection in work, in the faded frame of their pulse:
+/// the menu shows one frame, then the other ([`super::pulse`]).
+fn pulse(entries: &mut [Entry]) {
+    for entry in entries {
+        match entry {
+            Entry::Item {
+                icon: Some(icon), ..
+            }
+            | Entry::Submenu {
+                icon: Some(icon), ..
+            }
+            | Entry::Stated { icon, .. } => {
+                if icon.sign == Some(Sign::Working) {
+                    icon.faded = true;
+                }
+                if let Entry::Submenu { entries, .. } = entry {
+                    pulse(entries);
+                }
+            }
+            Entry::Submenu { entries, .. } => pulse(entries),
+            _ => {}
+        }
+    }
+}
+
+/// The lines of the menu, in the full frame of every pulse.
+fn lines(state: &State) -> Vec<Entry> {
     let contexts = match &state.contexts {
         Contexts::Ready(contexts) if !contexts.is_empty() => contexts,
         Contexts::Ready(_) => return not_set_up(),
@@ -626,10 +678,15 @@ pub fn menu(state: &State) -> Vec<Entry> {
         });
     }
     entries.push(Entry::Separator);
-    if let Some(current) = current {
+    // Until this computer is connected to the current host, the menu is the
+    // hosts and the way to connect one: the clients, the MCP bridge and the
+    // uploads have nothing to say before. A run that works on the clients
+    // shows them all the same, with how far it is.
+    if let Some(current) = current.filter(|current| connected_here(current, state)) {
         // A deployment that signs this computer in connects every app on
-        // its own. One of before has "Connect all" instead.
-        if state.account == Account::NotOffered {
+        // its own. One of before has "Connect all" instead, once a check
+        // found that it is one of before.
+        if state.account == Account::NotOffered && state.reach == Reach::Reachable {
             entries.push(connect_all(state));
             entries.push(Entry::Separator);
         }
@@ -695,6 +752,17 @@ pub fn menu(state: &State) -> Vec<Entry> {
     entries.push(version_note());
     entries.push(quit());
     entries
+}
+
+/// This computer is connected to the current host, as far as the menu goes:
+/// the host is the connected one, and this computer is not signed out of a
+/// deployment that signs it in. Also while a run works on the clients.
+fn connected_here(current: &ContextLine, state: &State) -> bool {
+    let signed = !matches!(
+        state.account,
+        Account::SignedOut | Account::LoggingIn { .. }
+    );
+    (current.connected && signed) || any_in_work(&state.apps)
 }
 
 /// The version of the program that the tray icon runs, above Quit: a line
@@ -928,30 +996,53 @@ pub const MANAGE_HOSTS: &str = "Manage hosts";
 fn host_entry(context: &ContextLine, state: &State) -> Entry {
     let (_, action) = host_action(context, state);
     let (sign, words) = host_state(context, state);
-    // A connect that waits for the approval in the browser: the line says
-    // so, and behind it the code opens the approval page again, and Cancel
-    // ends the run.
-    if let (Some(HostRun::Connecting), Account::LoggingIn { code }) =
-        (host_run(context, state), &state.account)
-    {
+    // A connect of the host that Cancel stops: the line says so, and
+    // behind it Cancel ends the run. While the run waits for the approval
+    // in the browser, the code opens the approval page again.
+    if let Some(cancel) = host_cancel(context, state) {
+        // The code to compare with the browser, while a connect waits for
+        // the approval there.
+        let connecting = host_run(context, state) == Some(HostRun::Connecting)
+            || matches!(state.account, Account::LoggingIn { .. });
+        let code = match &state.account {
+            Account::LoggingIn { code: Some(code) } => Some(code),
+            _ => state.approval_code.as_ref(),
+        };
         let mut entries: Vec<Entry> = code
-            .iter()
+            .filter(|_| connecting)
+            .into_iter()
             .map(|code| Entry::Item {
                 label: APPROVE_CONNECTION.to_owned(),
-                subtitle: Some(format!("Your connection code {code}")),
+                subtitle: Some(format!("{code} is your device code")),
                 action: Some(Action::OpenApprovalPage),
                 mark: Mark::None,
                 icon: None,
                 help: None,
             })
             .collect();
-        entries.push(item(
-            "Cancel".to_owned(),
-            Action::Cancel {
-                app: super::status::NO_APP,
+        entries.push(item("Cancel".to_owned(), cancel, Mark::None));
+        return Entry::Submenu {
+            label: if state.signs {
+                context.shown()
+            } else {
+                format!("{} · {words}", context.shown())
             },
-            Mark::None,
-        ));
+            detail: None,
+            icon: state.signs.then_some(Icon::sign(sign)),
+            entries,
+        };
+    }
+    // A connect of the host that failed: the line says so, and behind it
+    // why, as the run said it, and the way to try again. The person clicked
+    // the host: its line is where they look, and the menu bar shows no
+    // notification.
+    if let Some(why) = host_failure(context, state) {
+        let mut entries: Vec<Entry> = wrapped(why, WRAP_AT).into_iter().map(Entry::Note).collect();
+        entries.push(Entry::Separator);
+        entries.push(match in_work(state) {
+            false => item(TRY_AGAIN.to_owned(), action, Mark::None),
+            true => Entry::Note(TRY_AGAIN.to_owned()),
+        });
         return Entry::Submenu {
             label: if state.signs {
                 context.shown()
@@ -989,6 +1080,81 @@ fn host_entry(context: &ContextLine, state: &State) -> Entry {
 /// The line that opens the approval page of a connect that waits for it
 /// again, with the code to compare under it.
 const APPROVE_CONNECTION: &str = "Approve connection in the browser";
+
+/// The state of a host whose last connect failed.
+pub const CONNECT_FAILED: &str = "Couldn't connect";
+
+/// The line behind a host whose connect failed that connects it again.
+const TRY_AGAIN: &str = "Try again";
+
+/// How many characters a line of a reason in the menu has at most: a menu
+/// is as wide as its widest line.
+const WRAP_AT: usize = 56;
+
+/// Why the last connect of the host of `context` failed, until the next
+/// run of a host. Not while a run connects or disconnects it.
+fn host_failure<'s>(context: &ContextLine, state: &'s State) -> Option<&'s str> {
+    if host_run(context, state).is_some() {
+        return None;
+    }
+    state
+        .host_failure
+        .as_ref()
+        .filter(|(base_url, _)| *base_url == context.base_url)
+        .map(|(_, why)| why.as_str())
+}
+
+/// `text` in lines of at most `width` characters, broken between words. A
+/// word longer than that (an address) is a line of its own.
+fn wrapped(text: &str, width: usize) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for word in text.split_whitespace() {
+        match lines.last_mut() {
+            Some(line) if line.chars().count() + 1 + word.chars().count() <= width => {
+                line.push(' ');
+                line.push_str(word);
+            }
+            _ => lines.push(word.to_owned()),
+        }
+    }
+    lines
+}
+
+/// The Cancel of the run in work, when a Cancel stops it with no harm: the
+/// sign-in of `archestra login`, a run over the clients before it works on
+/// any of them (the approval in the browser waits), else the client that a
+/// run works on now. `None`: no run, or one that a Cancel would stop in the
+/// middle of a change.
+fn run_cancel(state: &State) -> Option<Action> {
+    if matches!(state.account, Account::LoggingIn { .. }) || state.shared_cancel {
+        return Some(Action::Cancel {
+            app: super::status::NO_APP,
+        });
+    }
+    state
+        .apps
+        .iter()
+        .find(|app| {
+            app.cancellable
+                && matches!(
+                    app.status,
+                    AppStatus::Connecting | AppStatus::Disconnecting | AppStatus::SigningIn
+                )
+        })
+        .map(|app| Action::Cancel { app: app.id })
+}
+
+/// The Cancel on the line of the host of `context`. Every Cancel is on the
+/// line of a host, and none is among the clients: on the host that a run
+/// connects or disconnects, else on the current host, whose clients a run
+/// connects, disconnects or signs in.
+fn host_cancel(context: &ContextLine, state: &State) -> Option<Action> {
+    let here = match &state.host_run {
+        Some((base_url, _)) => *base_url == context.base_url,
+        None => context.current,
+    };
+    run_cancel(state).filter(|_| here)
+}
 
 /// What a click on a host does, in the words of the hosts window: it
 /// connects a host that is not connected, and one that is connected with no
@@ -1044,6 +1210,9 @@ pub fn host_state(context: &ContextLine, state: &State) -> (Sign, &'static str) 
         Some(HostRun::Connecting) => return (Sign::Working, "Connecting"),
         Some(HostRun::Disconnecting) => return (Sign::Working, "Disconnecting"),
         None => {}
+    }
+    if host_failure(context, state).is_some() {
+        return (Sign::ConnectFailed, CONNECT_FAILED);
     }
     match (context.connected, context.current) {
         (false, _) => (Sign::Off, "Disconnected"),
@@ -1163,8 +1332,9 @@ fn any_in_work(apps: &[AppLine]) -> bool {
 }
 
 /// The lines of the clients: one for each client that the program
-/// connects here, its sign saying its state, and under it only what a
-/// click does: the Cancel of its run, or its sign-in. A client
+/// connects here, its sign saying its state, and under it only its
+/// sign-in. The Cancel of a run is on the line of its host
+/// ([`host_cancel`]), never among the clients. A client
 /// that the program cannot connect to the current deployment has no line:
 /// one that the deployment does not offer, and one that it sets up on its
 /// Connect page only.
@@ -1175,21 +1345,6 @@ fn clients_entries(state: &State) -> Vec<Entry> {
             continue;
         };
         entries.push(line);
-        // The run that works on the client stops with Cancel under it: a
-        // sign-in that waits for a browser the person closed, a connect, a
-        // disconnect, or a run of all clients.
-        if app.cancellable
-            && matches!(
-                app.status,
-                AppStatus::Connecting | AppStatus::Disconnecting | AppStatus::SigningIn
-            )
-        {
-            entries.push(item(
-                "Cancel".to_owned(),
-                Action::Cancel { app: app.id },
-                Mark::None,
-            ));
-        }
         // A connected client that waits for its sign-in has the line that
         // the texts of the tray point to.
         if app.status == AppStatus::Connected
@@ -1205,17 +1360,6 @@ fn clients_entries(state: &State) -> Vec<Entry> {
     }
     if entries.is_empty() {
         return vec![Entry::Note(NO_CLIENTS.to_owned())];
-    }
-    // A run of all clients that works on none of them yet (it waits for the
-    // approval in the browser) has its Cancel after them.
-    if state.shared_cancel {
-        entries.push(item(
-            "Cancel".to_owned(),
-            Action::Cancel {
-                app: super::status::NO_APP,
-            },
-            Mark::None,
-        ));
     }
     entries
 }
@@ -1759,6 +1903,9 @@ mod tests {
             host_run: None,
             signs: false,
             shared_cancel: false,
+            approval_code: None,
+            host_failure: None,
+            faded: false,
         }
     }
 
@@ -2064,14 +2211,37 @@ mod tests {
             ),
             ("a connect in work", Account::LoggingIn { code: None }),
         ] {
-            let lines = drawn(&menu(&with(account)));
+            let lines = drawn(&menu(&with(account.clone())));
             let top = lines.iter().position(|line| line == "---").unwrap();
             let next = &lines[top + 1];
+            // Signed out, or signing in: nothing but the way to connect
+            // until this computer is connected.
+            let connected = !matches!(account, Account::SignedOut | Account::LoggingIn { .. });
             assert!(
-                next.starts_with("Connect all") || next.starts_with("[claude-code]"),
+                if connected {
+                    next.starts_with("Connect all") || next.starts_with("[claude-code]")
+                } else {
+                    next.starts_with("Version")
+                },
                 "{case}: {next}"
             );
         }
+        // Before a check answers, the menu does not take the deployment for
+        // one of before: no "Connect all", which only those have.
+        let unanswered = State {
+            reach: Reach::Unknown,
+            ..with(Account::NotOffered)
+        };
+        assert!(
+            !top(&unanswered)
+                .iter()
+                .any(|line| line.starts_with("Connect all"))
+        );
+        assert!(
+            top(&with(Account::NotOffered))
+                .iter()
+                .any(|line| line.starts_with("Connect all"))
+        );
         let host = |state: &State| drawn(&menu(state))[0].clone();
         // A connected host with a credential: a click disconnects it.
         assert_eq!(
@@ -2113,7 +2283,7 @@ mod tests {
             [
                 "acme.example.com · Connecting >",
                 "    Approve connection in the browser -> OpenApprovalPage",
-                "      Your connection code ABCD-1234",
+                "      ABCD-1234 is your device code",
                 "    Cancel -> Cancel { app: \"\" }",
             ]
         );
@@ -2125,6 +2295,130 @@ mod tests {
                 "    Cancel -> Cancel { app: \"\" }",
             ]
         );
+
+        // A connect of the host that is no sign-in (`context use`, as after
+        // this computer was revoked while its file still says signed in),
+        // which waits for the approval of its clients: the same lines on the
+        // host, and no second Cancel under the clients.
+        let switching = State {
+            account: Account::SignedIn("ada@example.com".to_owned()),
+            host_run: Some(("https://acme.example.com".to_owned(), HostRun::Connecting)),
+            shared_cancel: true,
+            approval_code: Some("WXYZ-9876".to_owned()),
+            busy: true,
+            switching: true,
+            ..state()
+        };
+        let lines = drawn(&menu(&switching));
+        assert_eq!(
+            lines[..4],
+            [
+                "acme.example.com · Connecting >",
+                "    Approve connection in the browser -> OpenApprovalPage",
+                "      WXYZ-9876 is your device code",
+                "    Cancel -> Cancel { app: \"\" }",
+            ]
+        );
+        assert_eq!(
+            lines.iter().filter(|line| line.contains("Cancel")).count(),
+            1,
+            "{lines:#?}"
+        );
+        // A connect of the host that failed: the line says so, with why
+        // behind it, in lines that keep the menu narrow, and Try again.
+        let failed = State {
+            account: Account::SignedOut,
+            host_failure: Some((
+                "https://acme.example.com".to_owned(),
+                "https://acme.example.com answered with an error (400): body/programVersion Invalid string. Nothing was changed.".to_owned(),
+            )),
+            ..state()
+        };
+        let lines = drawn(&menu(&failed));
+        assert_eq!(
+            lines[..5],
+            [
+                "acme.example.com · Couldn't connect >",
+                "    https://acme.example.com answered with an error (400):",
+                "    body/programVersion Invalid string. Nothing was changed.",
+                "    ---",
+                "    Try again -> ConnectContext { name: \"acme.example.com\" }",
+            ]
+        );
+        let acme = || match &state().contexts {
+            Contexts::Ready(contexts) => contexts[0].clone(),
+            Contexts::Unreadable(_) => unreachable!("the contexts of the test"),
+        };
+        assert_eq!(
+            host_state(&acme(), &failed),
+            (Sign::ConnectFailed, CONNECT_FAILED)
+        );
+        // A run of the host takes it away: the line says what the run does.
+        let again = State {
+            host_run: Some(("https://acme.example.com".to_owned(), HostRun::Connecting)),
+            ..failed
+        };
+        assert_eq!(host_state(&acme(), &again), (Sign::Working, "Connecting"));
+
+        // A run of all clients with no host to connect: its Cancel is on
+        // the line of the current host, as the other Cancels are.
+        let all = State {
+            host_run: None,
+            ..switching
+        };
+        let lines = drawn(&menu(&all));
+        assert_eq!(
+            lines[..2],
+            [
+                "acme.example.com · Connected >",
+                "    Cancel -> Cancel { app: \"\" }",
+            ]
+        );
+    }
+
+    /// A connection in work pulses in the menu as on the icon: in the faded
+    /// frame of the pulse, the signs of work are faded, and no other sign.
+    #[test]
+    fn the_signs_of_work_pulse_in_the_menu() {
+        let working = State {
+            signs: true,
+            faded: true,
+            host_run: Some(("https://acme.example.com".to_owned(), HostRun::Connecting)),
+            apps: vec![
+                app("claude-code", "Claude Code", AppStatus::Connected),
+                app("codex", "Codex", AppStatus::Connecting),
+            ],
+            ..state()
+        };
+        let mut icons = Vec::new();
+        fn collect(entries: &[Entry], icons: &mut Vec<Icon>) {
+            for entry in entries {
+                match entry {
+                    Entry::Item {
+                        icon: Some(icon), ..
+                    }
+                    | Entry::Stated { icon, .. } => icons.push(*icon),
+                    Entry::Submenu { icon, entries, .. } => {
+                        icons.extend(*icon);
+                        collect(entries, icons);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        collect(&menu(&working), &mut icons);
+        assert!(icons.iter().any(|icon| icon.sign == Some(Sign::Working)));
+        for icon in &icons {
+            assert_eq!(icon.faded, icon.sign == Some(Sign::Working), "{icon:?}");
+        }
+        // The full frame: nothing is faded.
+        let full = State {
+            faded: false,
+            ..working
+        };
+        let mut icons = Vec::new();
+        collect(&menu(&full), &mut icons);
+        assert!(icons.iter().all(|icon| !icon.faded));
     }
 
     #[test]
@@ -2221,7 +2515,7 @@ mod tests {
             ],
             ..state
         };
-        for waits in [switching, busy, connecting] {
+        for waits in [switching, busy] {
             assert_eq!(
                 drawn(&menu(&waits))[..3],
                 [
@@ -2232,6 +2526,18 @@ mod tests {
             );
             assert!(hosts_view(&waits).busy);
         }
+        // A run that works on a client of the current host: the host has
+        // its Cancel behind it, and the other host does nothing.
+        assert_eq!(
+            drawn(&menu(&connecting))[..4],
+            [
+                "acme.example.com · Connected >",
+                "    Cancel -> Cancel { app: \"codex\" }",
+                "staging · Disconnected",
+                "Manage hosts -> ManageHosts",
+            ]
+        );
+        assert!(hosts_view(&connecting).busy);
     }
 
     /// The current deployment was removed: no deployment is connected,
@@ -2413,38 +2719,24 @@ mod tests {
                 "[codex] Codex · Not connected -> Open { app: \"codex\" }",
             ]
         );
-        // "Connect all" connects it with every client; a click on the
-        // host connects it with the clients that it had. Its MCP bridge
-        // stopped with it, and has nothing to start: it starts when the
-        // deployment connects.
-        assert_eq!(
-            top(&disconnected)[4..10],
-            [
-                "Connect all -> ConnectAll",
-                "---",
-                "[claude-code] Claude Code · Disconnected -> Open { app: \"claude-code\" }",
-                "[codex] Codex · Not connected -> Open { app: \"codex\" }",
-                "---",
-                "Local MCPs >",
-            ]
-        );
-        // A disconnected deployment that had no client has none to bring
-        // back.
-        let had_none = State {
-            apps: vec![app("codex", "Codex", AppStatus::NotConnected)],
-            ..disconnected.clone()
-        };
-        assert_eq!(top(&had_none)[4..6], ["Connect all -> ConnectAll", "---"]);
-        // Until a check of the deployment answers, the menu cannot tell the
-        // clients of its Connect page apart: "Connect all" waits, as for a
-        // connected deployment.
-        for reach in [Reach::Unknown, Reach::Unreachable] {
-            let unanswered = State {
+        // Until this computer connects the host again, the menu is the
+        // hosts and the way to connect one: no clients, no "Connect all",
+        // no MCP bridge, whether a check answered or not. A click on the
+        // host connects it with the clients that it had.
+        let version = format!("Version {}", crate::connect::plan::PROGRAM_VERSION);
+        for reach in [Reach::Reachable, Reach::Unknown, Reach::Unreachable] {
+            let state = State {
                 reach,
                 ..disconnected.clone()
             };
-            assert_eq!(top(&unanswered)[4], "Connect all");
+            assert_eq!(
+                drawn(&menu(&state))[3..],
+                ["---".to_owned(), version.clone(), "Quit -> Quit".to_owned()],
+                "{reach:?}"
+            );
         }
+        // The MCP bridge of a disconnected deployment, as `archestra status`
+        // says it.
         for (bridge, line) in [
             // A connect starts no bridge that was never set up.
             (Bridge::NotLinked, "Not set up on this computer"),
@@ -2460,7 +2752,7 @@ mod tests {
                 bridge,
                 ..disconnected.clone()
             };
-            assert_eq!(bridge_lines(&state), [line]);
+            assert_eq!(overview(&state).bridge.expect("the bridge").state, line);
         }
     }
 
@@ -2615,26 +2907,39 @@ mod tests {
     /// its Cancel after them.
     #[test]
     fn cancel_shows_only_for_a_run_that_stops_with_no_harm() {
+        let cancels = |state: &State| {
+            drawn(&menu(state))
+                .into_iter()
+                .filter(|line| line.contains("Cancel ->"))
+                .collect::<Vec<_>>()
+        };
         let mut by_itself = app("codex", "Codex", AppStatus::Connecting);
         by_itself.cancellable = false;
         let stopping_in_the_middle = State {
             apps: vec![by_itself],
             ..state()
         };
-        assert!(
-            !clients(&stopping_in_the_middle)
-                .iter()
-                .any(|line| line.starts_with("Cancel"))
-        );
+        assert_eq!(cancels(&stopping_in_the_middle), Vec::<String>::new());
+        // A run of all clients that waits, and one that works on a client:
+        // one Cancel, on the line of the current host, none among the
+        // clients.
         let waiting = State {
             apps: vec![app("codex", "Codex", AppStatus::NotConnected)],
             shared_cancel: true,
             ..state()
         };
-        assert_eq!(
-            clients(&waiting).last().map(String::as_str),
-            Some("Cancel -> Cancel { app: \"\" }")
-        );
+        let on_one = State {
+            apps: vec![app("codex", "Codex", AppStatus::Connecting)],
+            ..state()
+        };
+        for (state, cancel) in [
+            (&waiting, "    Cancel -> Cancel { app: \"\" }"),
+            (&on_one, "    Cancel -> Cancel { app: \"codex\" }"),
+        ] {
+            assert_eq!(cancels(state), [cancel]);
+            assert_eq!(drawn(&menu(state))[1], cancel);
+            assert!(!clients(state).iter().any(|line| line.contains("Cancel")));
+        }
     }
 
     /// The texts of the tray say "Sign in to the MCP gateway in the menu"
@@ -2847,14 +3152,6 @@ mod tests {
                         ..Icon::app("codex")
                     },
                     help: Some("Connecting".to_owned()),
-                },
-                Entry::Item {
-                    subtitle: None,
-                    label: "Cancel".to_owned(),
-                    action: Some(Action::Cancel { app: "codex" }),
-                    mark: Mark::None,
-                    icon: None,
-                    help: None,
                 },
             ]
         );
@@ -3192,9 +3489,7 @@ mod tests {
             [
                 "[claude-code] Claude Code · Not connected -> Open { app: \"claude-code\" }",
                 "[codex] Codex · Connecting",
-                "Cancel -> Cancel { app: \"codex\" }",
                 "[cursor] Cursor · Disconnecting",
-                "Cancel -> Cancel { app: \"cursor\" }",
                 "[pi] Pi · Set up by an earlier version -> Open { app: \"pi\" }",
             ]
         );
@@ -3324,9 +3619,9 @@ mod tests {
             lines[0],
             "[Off] acme.example.com -> ConnectContext { name: \"acme.example.com\" }"
         );
-        // The MCP bridge of a deployment that is disconnected says so in
-        // words: its line has no sign.
-        assert!(lines.contains(&"Local MCPs >".to_owned()));
+        // A disconnected deployment has no line of its MCP bridge: it waits
+        // for the connect.
+        assert!(!lines.contains(&"Local MCPs >".to_owned()));
         // No deployment is the current one: the host is off, and there
         // are no clients.
         let none = State {
@@ -3411,7 +3706,6 @@ mod tests {
                 // Each client is one line: its sign says its state.
                 "[claude-code Needs] Claude Code -> Open { app: \"claude-code\" }",
                 "[codex Working] Codex",
-                "Cancel -> Cancel { app: \"codex\" }",
                 "[cursor Off] Cursor",
             ]
         );

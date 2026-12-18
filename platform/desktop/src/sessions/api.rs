@@ -168,13 +168,42 @@ impl Api {
         &self.base_url
     }
 
-    /// Whether this computer has a device key of the context.
+    /// Whether this computer has a device key of the context, as the config
+    /// file says: no secret is read.
     pub(crate) fn is_signed_in(&self) -> bool {
-        self.key().is_some()
+        super::device::has_key(&self.home, &self.base_url)
     }
 
-    fn key(&self) -> Option<String> {
-        super::device::key(&self.home, &self.base_url)
+    /// The bearer of a call: the device key, or, for a device of the CLI
+    /// grant, a `connect` token of the sign-in of `archestra login`.
+    async fn key(&self) -> Option<String> {
+        match super::device::auth(&self.home, &self.base_url)? {
+            super::device::DeviceAuth::Key(key) => Some(key),
+            super::device::DeviceAuth::Grant => self.grant().ok()?.connect_token().await.ok(),
+        }
+    }
+
+    /// The bearer after Archestra refused `refused`: the device key read
+    /// again (a sign-in of the MCP bridge since can have changed it), or a
+    /// new `connect` token of the grant. A grant that Archestra ended gives
+    /// none: the caller signs in again.
+    async fn key_after_refusal(&self, refused: &str) -> Option<String> {
+        match super::device::auth(&self.home, &self.base_url)? {
+            super::device::DeviceAuth::Key(key) => (key != refused).then_some(key),
+            super::device::DeviceAuth::Grant => {
+                let remote = self.grant().ok()?;
+                crate::grant::connect_token_after_refusal(&self.home, &remote, refused)
+                    .await
+                    .ok()
+                    .filter(|fresh| fresh != refused)
+            }
+        }
+    }
+
+    fn grant(&self) -> Result<crate::connect::remote::Remote, ApiError> {
+        crate::connect::remote::Remote::new(&self.base_url)
+            .map(|remote| remote.with_home(&self.home))
+            .map_err(|error| ApiError::Client(error.to_string()))
     }
 
     pub(crate) async fn state(&self) -> Result<ServerState, ApiError> {
@@ -372,13 +401,13 @@ impl Api {
         Ok(())
     }
 
-    /// One call with the device key. A 401 reads the key again: a sign-in
-    /// of the MCP bridge since can have changed it, tried once.
+    /// One call with the device's credential ([`Api::key`]). A 401 gets it
+    /// again ([`Api::key_after_refusal`]), tried once.
     async fn call(
         &self,
         request: impl Fn(&reqwest::Client, &str) -> reqwest::RequestBuilder,
     ) -> Result<bytes::Bytes, ApiError> {
-        let Some(mut key) = self.key() else {
+        let Some(mut key) = self.key().await else {
             return Err(ApiError::NotSignedIn(self.base_url.clone()));
         };
         let mut read_again = false;
@@ -386,9 +415,9 @@ impl Api {
             match self.send(request(&self.http, &key)).await {
                 Err(ApiError::Status { status: 401, .. }) if !read_again => {
                     read_again = true;
-                    match self.key() {
-                        Some(fresh) if fresh != key => key = fresh,
-                        _ => return Err(ApiError::Refused(self.base_url.clone())),
+                    match self.key_after_refusal(&key).await {
+                        Some(fresh) => key = fresh,
+                        None => return Err(ApiError::Refused(self.base_url.clone())),
                     }
                 }
                 Err(ApiError::Status { status: 401, .. }) => {

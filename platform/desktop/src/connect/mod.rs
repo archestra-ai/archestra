@@ -56,6 +56,7 @@ pub(crate) mod files;
 pub mod install;
 pub mod journal;
 pub mod json_text;
+pub mod kept;
 pub mod leftover;
 pub mod legacy;
 pub(crate) mod lock;

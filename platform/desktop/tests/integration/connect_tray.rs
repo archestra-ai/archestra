@@ -798,10 +798,9 @@ fn the_disconnect_of_a_deployment_takes_its_clients_off_and_its_connect_brings_t
         world.app_lines(&machine)[0],
         ("claude-code", AppStatus::Remembered)
     );
-    assert_eq!(
-        world.app_line(&machine, "Claude Code"),
-        "Claude Code · Disconnected"
-    );
+    // The menu of a disconnected deployment is its hosts and the way to
+    // connect one: no line of a client until it is connected again.
+    assert_eq!(world.app_line(&machine, "Claude Code"), "");
 
     // A click on the line again: connected with no approval, in one run.
     let screen = Screen::default();
@@ -1469,6 +1468,7 @@ fn the_real_program_has_no_tray_icon_on_this_system() {
         let output = Command::new(env!("CARGO_BIN_EXE_archestra"))
             .args(args)
             .env_clear()
+            .env("ARCHESTRA_CLI_CREDENTIAL_STORE", "file")
             .env("HOME", &home)
             .stdin(Stdio::null())
             .output()
@@ -1485,6 +1485,7 @@ fn the_real_program_has_no_tray_icon_on_this_system() {
     let output = Command::new(env!("CARGO_BIN_EXE_archestra"))
         .arg("--help")
         .env_clear()
+        .env("ARCHESTRA_CLI_CREDENTIAL_STORE", "file")
         .env("HOME", &home)
         .output()
         .expect("the program runs");

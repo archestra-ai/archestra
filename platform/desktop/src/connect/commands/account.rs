@@ -106,6 +106,9 @@ pub fn logout(args: &LogoutArgs, host: &mut Host<'_>) -> Exit {
             }
         };
     }
+    // The device first: a device of the grant authenticates its removal
+    // with the grant, which the sign-out ends.
+    let device = sign_out_device(&home, &origin);
     let signed_out = Remote::new(&origin)
         .map_err(|error| error.to_string())
         .and_then(|remote| {
@@ -117,7 +120,7 @@ pub fn logout(args: &LogoutArgs, host: &mut Host<'_>) -> Exit {
         Ok(()) => {
             host.terminal
                 .say(&format!("archestra is signed out of {shown}."));
-            if let Some(line) = sign_out_device(&home, &origin) {
+            if let Some(line) = device {
                 host.terminal.say(&line);
             }
             exit
@@ -370,18 +373,18 @@ fn sign_out_device(home: &Path, origin: &str) -> Option<String> {
         .iter()
         .find(|context| origin_of(&context.base_url) == origin)?
         .bridge_config_path(home)?;
-    let config = crate::bridge::config::Config::load(&path).ok().flatten()?;
-    if config.control_plane.api_key.is_empty()
-        || origin_of(&config.control_plane.base_url) != origin
-    {
+    let config = crate::bridge::config::Config::load_with_key(&path)
+        .ok()
+        .flatten()?;
+    if origin_of(&config.control_plane.base_url) != origin {
         return None;
     }
     let was_on = crate::bridge::is_on(&path);
     if let Err(error) = crate::bridge::turn_off(&path) {
         tracing::warn!(%error, "the MCP bridge was not turned off");
     }
-    // The key stays in the file, refused from now on: the bridge and the
-    // uploads sign in again when they meet the refusal.
+    // A key that Archestra did not remove stays, refused from now on: the
+    // bridge and the uploads sign in again when they meet the refusal.
     let removal = runtime().block_on(crate::bridge::remove::unlink(&path));
     let bridge = if was_on {
         " The MCP bridge is stopped: `archestra bridge start` starts it again after `archestra login`."

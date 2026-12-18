@@ -21,9 +21,10 @@ use crate::bridge::files;
 use crate::bridge::template::Variables;
 use crate::bridge::timestamp;
 
-/// The file holds the device key: only the user can read it. On Windows the
-/// file is in the profile folder of the user, which only that user (and the
-/// administrators) can read; no mode is set there.
+/// Only the user can read the file: on a computer with no system credential
+/// store it holds the device key. On Windows the file is in the profile
+/// folder of the user, which only that user (and the administrators) can
+/// read; no mode is set there.
 #[cfg(unix)]
 const CONFIG_FILE_MODE: u32 = 0o600;
 
@@ -31,7 +32,8 @@ const HEADER: &str = "\
 # Archestra MCP bridge.
 # The tunnel client writes this file. Do not edit it: each sync with Archestra
 # overwrites your changes.
-# - `control_plane` is the sign-in of this device.
+# - `control_plane` is the sign-in of this device. Its key is in the
+#   credential store of the system; only a computer with none has it here.
 # - `synced_at` is the time of the last sync that changed `mcp`.
 # - `mcp` is a copy of the config in Archestra: one entry for each desktop MCP
 #   server that you installed.
@@ -52,6 +54,12 @@ pub enum ConfigError {
     Write { path: PathBuf, source: io::Error },
     #[error("cannot write the config as YAML: {message}")]
     Serialize { message: String },
+    #[error(
+        "the key of this device for {base_url} is not in the credential store of the system: run `archestra bridge start` to sign the device in again"
+    )]
+    NoKey { base_url: String },
+    #[error("the credential store of the system did not answer: {0}")]
+    Store(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,8 +78,23 @@ pub struct Config {
 pub struct ControlPlaneConfig {
     pub base_url: String,
     pub tunnel_id: String,
-    /// The device key.
+    /// The device key. Empty, with no `api_key` in the file, when it is in
+    /// the credential store of the system ([`device_key_account`]):
+    /// [`Config::load`] reads no secret, and [`Config::load_with_key`]
+    /// brings it from there.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub api_key: String,
+    /// The device has no key: it authenticates with the `connect` tokens of
+    /// the CLI grant of this computer (`archestra login`), the one
+    /// credential of the program. A file of before has no such key.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub grant: bool,
+}
+
+/// The account of the device key of `base_url` in the credential store of
+/// the system.
+pub fn device_key_account(base_url: &str) -> String {
+    format!("device {base_url}")
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -214,10 +237,50 @@ impl Config {
         Ok(Some(config))
     }
 
+    /// [`Config::load`] with the device key, from the credential store of
+    /// the system when the file has none. A file with the key of an older
+    /// program has it moved to the store, where the computer has one.
+    /// Reads the store: for `archestra`, never for the tray icon.
+    pub fn load_with_key(path: &Path) -> Result<Option<Self>, ConfigError> {
+        let Some(mut config) = Self::load(path)? else {
+            return Ok(None);
+        };
+        let base_url = config.control_plane.base_url.clone();
+        // A device of the grant has no key to bring.
+        if config.control_plane.grant {
+            return Ok(Some(config));
+        }
+        if config.control_plane.api_key.is_empty() {
+            let key = crate::grant::secrets::read(&device_key_account(&base_url))
+                .map_err(|error| ConfigError::Store(error.0))?
+                .filter(|key| is_valid_key(key))
+                .ok_or(ConfigError::NoKey { base_url })?;
+            config.control_plane.api_key = key;
+        } else if crate::grant::secrets::preferred() == crate::grant::secrets::Store::System {
+            config.save(path)?;
+        }
+        Ok(Some(config))
+    }
+
     /// Writes the file with mode `0600`. The file is replaced in one step, so
-    /// a reader never sees half of it.
+    /// a reader never sees half of it. The device key goes into the
+    /// credential store of the system, and the file has none; a computer
+    /// with no store, or whose store refuses it, keeps it in the file.
     pub fn save(&self, path: &Path) -> Result<(), ConfigError> {
-        let yaml = serde_saphyr::to_string(self).map_err(|error| ConfigError::Serialize {
+        let mut on_disk = self.clone();
+        let key = &self.control_plane.api_key;
+        if !key.is_empty()
+            && crate::grant::secrets::preferred() == crate::grant::secrets::Store::System
+        {
+            let account = device_key_account(&self.control_plane.base_url);
+            match crate::grant::secrets::write(&account, key) {
+                Ok(()) => on_disk.control_plane.api_key.clear(),
+                Err(error) => {
+                    tracing::warn!(%error, "the device key stays in the config file");
+                }
+            }
+        }
+        let yaml = serde_saphyr::to_string(&on_disk).map_err(|error| ConfigError::Serialize {
             message: error.to_string(),
         })?;
         files::replace_file(path, |temporary| {
@@ -242,12 +305,17 @@ impl ControlPlaneConfig {
         if !is_valid_tunnel_id(&self.tunnel_id) {
             return Err(invalid("tunnel_id"));
         }
-        // The key goes into an HTTP header.
-        if self.api_key.is_empty() || !self.api_key.chars().all(|c| c.is_ascii_graphic()) {
+        // No key: it is in the credential store of the system.
+        if !self.api_key.is_empty() && !is_valid_key(&self.api_key) {
             return Err(invalid("api_key"));
         }
         Ok(())
     }
+}
+
+/// A device key goes into an HTTP header.
+fn is_valid_key(key: &str) -> bool {
+    !key.is_empty() && key.chars().all(|c| c.is_ascii_graphic())
 }
 
 impl McpConfig {
@@ -455,6 +523,7 @@ mcp:
             base_url: "https://archestra.example.com".to_owned(),
             tunnel_id: "tunnel_ab".to_owned(),
             api_key: "archestra_dev_abc".to_owned(),
+            grant: false,
         }
     }
 
@@ -1065,5 +1134,70 @@ mcp:
             normalize_base_url(" https://archestra.example.com// "),
             "https://archestra.example.com"
         );
+    }
+
+    /// With a system credential store the device key is there, and the file
+    /// has none: `load` reads no secret, and `load_with_key` brings it. A
+    /// file of an older program with the key in it has it moved there.
+    #[test]
+    fn the_device_key_is_in_the_credential_store_and_not_in_the_file() {
+        crate::grant::secrets::memory::use_system_store_in_this_thread();
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join("config.yaml");
+        let config = Config::new(ControlPlaneConfig {
+            base_url: "https://store.example.com".to_owned(),
+            tunnel_id: "tunnel_store".to_owned(),
+            api_key: "archestra_dev_secret".to_owned(),
+            grant: false,
+        });
+        config.save(&path).expect("save");
+        let text = fs::read_to_string(&path).expect("text");
+        assert!(!text.contains("archestra_dev_secret"), "{text}");
+        assert!(!text.contains("api_key"), "{text}");
+        let account = device_key_account("https://store.example.com");
+        assert_eq!(
+            crate::grant::secrets::read(&account)
+                .expect("store")
+                .as_deref(),
+            Some("archestra_dev_secret")
+        );
+        let without = Config::load(&path).expect("load").expect("the file");
+        assert_eq!(without.control_plane.api_key, "");
+        let with = Config::load_with_key(&path)
+            .expect("load")
+            .expect("the file");
+        assert_eq!(with, config);
+
+        // The file of an older program: the key moves at the first load
+        // with it.
+        crate::grant::secrets::delete(&account).expect("delete");
+        let older = serde_saphyr::to_string(&config).expect("yaml");
+        fs::write(&path, &older).expect("older file");
+        assert!(
+            fs::read_to_string(&path)
+                .expect("text")
+                .contains("archestra_dev_secret")
+        );
+        let moved = Config::load_with_key(&path)
+            .expect("load")
+            .expect("the file");
+        assert_eq!(moved.control_plane.api_key, "archestra_dev_secret");
+        assert!(
+            !fs::read_to_string(&path)
+                .expect("text")
+                .contains("archestra_dev_secret")
+        );
+        assert!(
+            crate::grant::secrets::read(&account)
+                .expect("store")
+                .is_some()
+        );
+
+        // A key that is gone from the store: the device signs in again.
+        crate::grant::secrets::delete(&account).expect("delete");
+        assert!(matches!(
+            Config::load_with_key(&path),
+            Err(ConfigError::NoKey { .. })
+        ));
     }
 }

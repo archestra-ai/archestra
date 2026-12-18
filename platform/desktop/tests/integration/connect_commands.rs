@@ -869,6 +869,7 @@ fn a_computer_from_before_contexts_uses_the_archestra_of_its_bridge() {
         base_url: world.mock.base_url.clone(),
         tunnel_id: "tunnel_abc".to_owned(),
         api_key: "archestra_dev_key".to_owned(),
+        grant: false,
     })
     .save(&layout::bridge_config_path(&world.computer.home()))
     .expect("bridge config");
@@ -1933,6 +1934,7 @@ fn the_real_program_installs_itself_connects_and_disconnects() {
         let output = Command::new(program)
             .args(args)
             .env_clear()
+            .env("ARCHESTRA_CLI_CREDENTIAL_STORE", "file")
             .env("HOME", &home)
             .env("PATH", &path)
             .stdin(Stdio::null())

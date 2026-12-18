@@ -181,6 +181,12 @@ define_class!(
             refresh(self.mtm());
         }
 
+        /// The beat of the pulse of a connection in work.
+        #[unsafe(method(pulse:))]
+        fn pulse_timer(&self, _timer: &NSTimer) {
+            pulse(self.mtm());
+        }
+
         /// A click on a line of the menu.
         #[unsafe(method(picked:))]
         fn picked(&self, sender: &NSMenuItem) {
@@ -462,6 +468,15 @@ fn show(mtm: MainThreadMarker, _app: &NSApplication, home: &Path) -> std::io::Re
             true,
         );
         NSRunLoop::mainRunLoop().addTimer_forMode(&timer, NSRunLoopCommonModes);
+        // The beat of a pulse, as often as its frames change.
+        let beat = NSTimer::timerWithTimeInterval_target_selector_userInfo_repeats(
+            super::pulse::BEAT.as_secs_f64(),
+            &controller,
+            sel!(pulse:),
+            None,
+            true,
+        );
+        NSRunLoop::mainRunLoop().addTimer_forMode(&beat, NSRunLoopCommonModes);
     }
     // A link that came with the start.
     take_links();
@@ -594,6 +609,15 @@ fn check_now_and_then(shared: Arc<Shared>, woken: Receiver<()>) {
     });
 }
 
+/// The next frame of a pulse, while a run that the menu shows is in work:
+/// the badge of the item and the signs of the open menu fade and come back.
+/// Nothing pulses otherwise, and the beat does nothing.
+fn pulse(mtm: MainThreadMarker) {
+    if with_shared(|shared| shared.runs.busy()) == Some(true) {
+        refresh(mtm);
+    }
+}
+
 /// Brings the picture and the tooltip of the item up to date, and wakes
 /// the check when the current context changed (a switch in a terminal, or
 /// from the menu). The picture is made again for another face, another
@@ -607,8 +631,14 @@ fn refresh(mtm: MainThreadMarker) {
     hosts_window::refresh(mtm);
     menu_changed();
     let check = lock(&shared.check).clone();
-    let leaving = shared.runs.leaving();
-    let face = snapshot::face(&shared.home, check.as_ref(), leaving.as_deref());
+    let host_run = shared.runs.host();
+    let face = snapshot::face(
+        &shared.home,
+        check.as_ref(),
+        host_run
+            .as_ref()
+            .map(|(base_url, run)| (base_url.as_str(), *run)),
+    );
     let base_url = current_base_url(&shared.home);
     let revision = brand::follow(&shared.home);
     TRAY.with_borrow_mut(|tray| {
@@ -632,7 +662,7 @@ fn refresh(mtm: MainThreadMarker) {
             return;
         }
         let (face, _, _) = &wanted;
-        let images: Vec<(usize, Vec<u8>)> = menu_bar::images(face.health, dark)
+        let images: Vec<(usize, Vec<u8>)> = menu_bar::images(face.health, dark, face.faded)
             .into_iter()
             .map(|image| (image.size, image.rgba))
             .collect();

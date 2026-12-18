@@ -24,6 +24,9 @@ struct Fake {
     devices: Vec<Value>,
     /// Every refresh is refused, as after a revoke.
     revoked_grant: bool,
+    /// The manifest says that the device takes the grant's tokens
+    /// (`grantDevice`). Else the deployment has no manifest.
+    grant_device: bool,
 }
 
 type Shared = Arc<Mutex<Fake>>;
@@ -44,6 +47,10 @@ fn serve() -> (String, Shared) {
                 .route("/api/auth/oauth2/token", post(token))
                 .route("/api/auth/oauth2/revoke", post(revoke))
                 .route("/api/desktop-devices/grant", post(device))
+                .route(
+                    "/api/archestra-cli/connect-manifest",
+                    axum::routing::get(manifest),
+                )
                 .with_state(state);
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             sender.send(listener.local_addr().unwrap()).unwrap();
@@ -55,11 +62,28 @@ fn serve() -> (String, Shared) {
 
 async fn device(State(fake): State<Shared>, Json(body): Json<Value>) -> Json<Value> {
     let mut fake = fake.lock().unwrap();
+    let without_key = body["withoutKey"] == json!(true);
     fake.devices.push(body);
+    let mut answer = json!({ "tunnelId": "tunnel_0123456789abcdef0123456789abcdef" });
+    if !without_key {
+        answer["deviceKey"] = json!(format!("archestra_dev_{}", fake.devices.len()));
+    }
+    Json(answer)
+}
+
+async fn manifest(State(fake): State<Shared>) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    if !fake.lock().unwrap().grant_device {
+        return StatusCode::NOT_FOUND.into_response();
+    }
     Json(json!({
-        "deviceKey": format!("archestra_dev_{}", fake.devices.len()),
-        "tunnelId": "tunnel_0123456789abcdef0123456789abcdef",
+        "format": 1,
+        "appName": "Archestra",
+        "minProgramVersion": "0.0.1",
+        "cliGrant": true,
+        "grantDevice": true,
     }))
+    .into_response()
 }
 
 fn account() -> Value {
@@ -410,4 +434,141 @@ fn the_device_of_the_bridge_signs_in_with_the_grant() {
         ))
         .is_none()
     );
+
+    // A deployment that takes the grant's tokens for the device: the device
+    // gets no key, and the program has one credential, the grant.
+    fake.lock().unwrap().grant_device = true;
+    let keyless = run(crate::bridge::sign_in::with_grant(
+        home.path(),
+        &http,
+        remote.base_url(),
+    ))
+    .expect("a device");
+    assert!(keyless.grant);
+    assert_eq!(keyless.api_key, "");
+    assert_eq!(fake.lock().unwrap().devices[1]["withoutKey"], json!(true));
+}
+
+/// The grant of `signed_in_home`, moved to the system store as a computer
+/// with one keeps it: the refresh token and the short-lived tokens there.
+fn in_system_store(home: &Path, origin: &str) {
+    let mut file = GrantFile::read_with_tokens(home, origin).unwrap().unwrap();
+    let refresh_token = file.refresh_token.take().expect("a refresh token");
+    file.store = Store::System;
+    file.keep_refresh_token(&refresh_token).unwrap();
+    file.write(home).unwrap();
+}
+
+/// The text of the grant file.
+fn grant_text(home: &Path, origin: &str) -> String {
+    fs::read_to_string(grant_path(home, origin)).unwrap()
+}
+
+/// With a system store, the file has no secret: not the refresh token, and
+/// not the short-lived tokens, which are in the store beside it.
+#[test]
+fn a_system_store_keeps_every_token_and_the_file_none() {
+    let (home, remote, _fake) = signed_in_home();
+    let origin = remote.base_url();
+    in_system_store(home.path(), origin);
+    let gateway = Purpose::Mcp {
+        resource: format!("{origin}/v1/mcp/prod"),
+    };
+    let held = run(token_for(home.path(), &remote, &gateway)).unwrap();
+    assert_eq!(
+        run(connect_token(home.path(), &remote)).unwrap(),
+        "cli_at_grant_1"
+    );
+    let text = grant_text(home.path(), origin);
+    for secret in ["cli_rt", "cli_at_grant_1", held.token.as_str()] {
+        assert!(!text.contains(secret), "{secret} in {text}");
+    }
+    assert!(
+        !text.contains("refreshToken") && !text.contains("tokens"),
+        "{text}"
+    );
+    let kept = secrets::read(&tokens_account(origin)).unwrap().unwrap();
+    assert!(
+        kept.contains("cli_at_grant_1") && kept.contains(&held.token),
+        "{kept}"
+    );
+    // The tray icon reads who is signed in from the file alone.
+    assert_eq!(
+        signed_in(home.path(), origin).map(|held| held.store),
+        Some(Store::System)
+    );
+    // The same token is served again, from the store.
+    assert_eq!(
+        run(token_for(home.path(), &remote, &gateway)).unwrap(),
+        held
+    );
+}
+
+/// A file of an older program has the short-lived tokens while the refresh
+/// token is in the system store: they are used, and moved into the store.
+#[test]
+fn the_tokens_an_older_program_left_in_the_file_move_to_the_system_store() {
+    let (home, remote, fake) = signed_in_home();
+    let origin = remote.base_url();
+    in_system_store(home.path(), origin);
+    let path = grant_path(home.path(), origin);
+    let mut older: Value = serde_json::from_str(&grant_text(home.path(), origin)).unwrap();
+    older["tokens"] = json!({ "connect": { "token": "cli_at_older", "expiresAt": now() + 600 } });
+    fs::write(&path, older.to_string()).unwrap();
+    secrets::delete(&tokens_account(origin)).unwrap();
+
+    assert_eq!(
+        run(connect_token(home.path(), &remote)).unwrap(),
+        "cli_at_older"
+    );
+    assert_eq!(fake.lock().unwrap().refreshes, 0);
+    assert!(!grant_text(home.path(), origin).contains("cli_at_older"));
+    assert!(
+        secrets::read(&tokens_account(origin))
+            .unwrap()
+            .is_some_and(|kept| kept.contains("cli_at_older"))
+    );
+}
+
+/// Forgetting the sign-in takes both items out of the system store.
+#[test]
+fn a_forgotten_grant_leaves_nothing_in_the_system_store() {
+    let (home, remote, _fake) = signed_in_home();
+    let origin = remote.base_url();
+    in_system_store(home.path(), origin);
+    assert!(secrets::read(origin).unwrap().is_some());
+    assert!(secrets::read(&tokens_account(origin)).unwrap().is_some());
+    forget(home.path(), origin).unwrap();
+    assert_eq!(secrets::read(origin).unwrap(), None);
+    assert_eq!(secrets::read(&tokens_account(origin)).unwrap(), None);
+    assert!(signed_in(home.path(), origin).is_none());
+}
+
+/// A setup's own token (a deployment from before the grant) goes into the
+/// system store, and files keep what names it there. The grant's marker,
+/// and any token on a computer with no store, stay as they are.
+#[test]
+fn a_setup_token_is_kept_in_the_system_store() {
+    assert_eq!(
+        keep_token("s-file", "archestra_cst_file"),
+        "archestra_cst_file"
+    );
+    secrets::memory::use_system_store_in_this_thread();
+    let kept = keep_token("s-kept", "archestra_cst_secret");
+    assert_eq!(kept, "archestra-kept:s-kept");
+    assert_eq!(kept_token(&kept).unwrap(), "archestra_cst_secret");
+    assert_eq!(keep_token("s-kept", &kept), kept);
+    assert_eq!(keep_token("s-grant", &marker("s-grant")), marker("s-grant"));
+    assert_eq!(
+        kept_token("archestra_cst_plain").unwrap(),
+        "archestra_cst_plain"
+    );
+    // With no setup id, a digest of the token names it.
+    let unnamed = keep_token("", "archestra_cst_unnamed");
+    assert!(unnamed.starts_with("archestra-kept:"));
+    assert!(!unnamed.contains("unnamed"));
+    assert_eq!(kept_token(&unnamed).unwrap(), "archestra_cst_unnamed");
+    // Its setup revoked: the token leaves the store.
+    forget_kept(&kept);
+    assert!(kept_token(&kept).is_err());
 }

@@ -125,24 +125,35 @@ export function proposalTitle(proposal: DreamerProposal): string {
 
 type DiffLine = { kind: "add" | "remove"; text: string };
 
+/** One file of a change, as a diff. */
+export type DiffFile = { path: string; lines: DiffLine[] };
+
 /**
- * The change as a diff: the file it goes to, and each edit's `old` lines
- * removed and its `new` lines added, in order. An edit with an empty `old`
- * only adds.
+ * The change as a diff per file: the file it goes to, with each edit's `old`
+ * lines removed and its `new` lines added, in order (an edit with an empty
+ * `old` only adds); then each reference file of a new skill, added whole in
+ * `references/` beside its SKILL.md, where apply writes it.
  */
-export function proposalDiff(proposal: DreamerProposal): {
-  path: string;
-  lines: DiffLine[];
-} {
+export function proposalDiff(proposal: DreamerProposal): DiffFile[] {
   const lines = (kind: DiffLine["kind"], text: string): DiffLine[] =>
     splitLines(text).map((line) => ({ kind, text: line }));
-  return {
-    path: proposal.body.to.path,
-    lines: proposal.body.edits.flatMap((edit) => [
-      ...lines("remove", edit.old),
-      ...lines("add", edit.new),
-    ]),
-  };
+  const { to, edits, new_skill } = proposal.body;
+  const skillFolder = to.path.split("/").slice(0, -1).join("/");
+  const references =
+    proposal.changeKind === "new_skill" ? (new_skill?.references ?? []) : [];
+  return [
+    {
+      path: to.path,
+      lines: edits.flatMap((edit) => [
+        ...lines("remove", edit.old),
+        ...lines("add", edit.new),
+      ]),
+    },
+    ...references.map((reference) => ({
+      path: `${skillFolder}/references/${reference.file.trim()}`,
+      lines: lines("add", reference.text),
+    })),
+  ];
 }
 
 /** A pull request's link as `owner/repo#12`; another link as it is. */

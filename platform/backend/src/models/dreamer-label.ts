@@ -4,9 +4,9 @@ import type {
   DreamerScope,
 } from "@archestra/shared/dreamer";
 import { and, eq, inArray, type SQL, sql } from "drizzle-orm";
-import db, { schema } from "@/database";
+import db, { schema, withDbTransaction } from "@/database";
 import { canonicalRepoSql } from "./dreamer-canonical-repo";
-import { pieceRefsOf } from "./dreamer-evidence";
+import { lockDreamerOrganization, pieceRefsOf } from "./dreamer-evidence";
 import {
   insightTeam,
   proposalCanonicalRepo,
@@ -20,6 +20,8 @@ class DreamerLabelModel {
    * what the item is as it is read now (its scope, canonical repo and cited
    * pieces), so a dismissal still holds after the item is regrouped,
    * re-proposed under another name or deleted. Null when the item is gone.
+   * It reads the item under the organization's run lock, which a retraction
+   * holds until it commits: a label never keeps pieces a retraction took.
    */
   static async upsert(params: {
     organizationId: string;
@@ -30,7 +32,9 @@ class DreamerLabelModel {
     userId: string;
   }) {
     const item = itemSnapshot(params);
-    const written = await db.execute(sql`
+    const written = await withDbTransaction(async (tx) => {
+      await lockDreamerOrganization(tx, params.organizationId);
+      return tx.execute(sql`
       insert into ${schema.dreamerLabelsTable} (organization_id, target_type,
         target_id, label, feedback, user_id, scope, canonical_repo, pieces)
       select ${params.organizationId}, ${params.targetType},
@@ -43,6 +47,7 @@ class DreamerLabelModel {
         canonical_repo = excluded.canonical_repo, pieces = excluded.pieces,
         updated_at = now()
       returning id`);
+    });
     if (written.rows.length === 0) return null;
     const [label] = await DreamerLabelModel.findForTargets({
       organizationId: params.organizationId,

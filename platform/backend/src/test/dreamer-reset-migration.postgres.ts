@@ -144,10 +144,15 @@ test("every derived row is gone; tombstones, settings and other tasks stay", asy
   );
   assert.deepEqual(
     await rows(
-      "SELECT thresholds FROM dreamer_settings WHERE organization_id = $1",
+      "SELECT thresholds, repo_allowlist FROM dreamer_settings WHERE organization_id = $1",
       [world.organizationId],
     ),
-    [{ thresholds: { teamPeople: 3 } }],
+    [
+      {
+        thresholds: { teamPeople: 3 },
+        repo_allowlist: ["github.com/acme/demo"],
+      },
+    ],
   );
   assert.deepEqual(
     await rows(
@@ -462,8 +467,17 @@ async function seed() {
     const org = world.organizationId;
     const alice = world.alice;
     await q(
-      `INSERT INTO dreamer_settings (organization_id, thresholds) VALUES ($1, '{"teamPeople": 3}')`,
-      [org],
+      `INSERT INTO dreamer_settings (organization_id, thresholds, repo_allowlist) VALUES ($1, '{"teamPeople": 3}', $2)`,
+      // As the normalizer before the reset stored `.../demo.GIT`, `.../demo`
+      // and `.../.GIT`.
+      [
+        org,
+        [
+          "github.com/acme/demo.git",
+          "github.com/acme/demo",
+          "github.com/acme/.git",
+        ],
+      ],
     );
     await q(
       `INSERT INTO dreamer_tombstones (organization_id, user_id, piece_key, reason, direct) VALUES ($1, $2, $3, 'deleted', true)`,

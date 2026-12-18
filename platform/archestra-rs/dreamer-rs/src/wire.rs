@@ -52,8 +52,8 @@ pub struct LanesPlanRequest {
     pub now: Day,
     /// Left out: the pipeline's own.
     #[serde(default)]
-    #[cfg_attr(test, ts(optional))]
-    pub config: Option<LaneConfig>,
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub config: LaneConfig,
 }
 
 #[derive(Serialize)]
@@ -73,8 +73,8 @@ pub struct CorpusRequest {
     pub now: Day,
     /// Left out: the default window.
     #[serde(default)]
-    #[cfg_attr(test, ts(optional))]
-    pub window: Option<Window>,
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub window: Window,
     pub queries: Vec<CorpusQuery>,
 }
 
@@ -84,8 +84,8 @@ pub struct CorpusQuery {
     pub scope: Scope,
     /// Left out: none.
     #[serde(default)]
-    #[cfg_attr(test, ts(optional))]
-    pub citations: Option<Vec<PieceKey>>,
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub citations: Vec<PieceKey>,
 }
 
 /// One per `CorpusQuery`, in order.

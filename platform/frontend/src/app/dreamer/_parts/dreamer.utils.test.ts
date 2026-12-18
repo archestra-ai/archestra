@@ -26,10 +26,12 @@ describe("proposalDiff", () => {
       }),
     );
 
-    expect(diff).toEqual({
-      path: "AGENTS.md",
-      lines: [{ kind: "add", text: "- Ask before pushing." }],
-    });
+    expect(diff).toEqual([
+      {
+        path: "AGENTS.md",
+        lines: [{ kind: "add", text: "- Ask before pushing." }],
+      },
+    ]);
   });
 
   it("shows a setup change as the lines it replaces and the lines it adds", () => {
@@ -43,14 +45,16 @@ describe("proposalDiff", () => {
       }),
     );
 
-    expect(diff).toEqual({
-      path: ".gitignore",
-      lines: [
-        { kind: "remove", text: "dist/" },
-        { kind: "add", text: "dist/" },
-        { kind: "add", text: ".turbo/" },
-      ],
-    });
+    expect(diff).toEqual([
+      {
+        path: ".gitignore",
+        lines: [
+          { kind: "remove", text: "dist/" },
+          { kind: "add", text: "dist/" },
+          { kind: "add", text: ".turbo/" },
+        ],
+      },
+    ]);
   });
 
   it("shows a skill edit's edits in order", () => {
@@ -67,18 +71,20 @@ describe("proposalDiff", () => {
       }),
     );
 
-    expect(diff).toEqual({
-      path: ".agents/skills/deploy/SKILL.md",
-      lines: [
-        { kind: "remove", text: "Run the tests." },
-        { kind: "add", text: "Run the tests." },
-        { kind: "add", text: "Run lint." },
-        { kind: "add", text: "Tag the release." },
-      ],
-    });
+    expect(diff).toEqual([
+      {
+        path: ".agents/skills/deploy/SKILL.md",
+        lines: [
+          { kind: "remove", text: "Run the tests." },
+          { kind: "add", text: "Run the tests." },
+          { kind: "add", text: "Run lint." },
+          { kind: "add", text: "Tag the release." },
+        ],
+      },
+    ]);
   });
 
-  it("shows a new skill as its whole file added", () => {
+  it("shows a new skill as its whole file added, and each reference file beside it", () => {
     const diff = proposalDiff(
       proposal({
         changeKind: "new_skill",
@@ -93,15 +99,21 @@ describe("proposalDiff", () => {
       }),
     );
 
-    expect(diff).toEqual({
-      path: ".agents/skills/release/SKILL.md",
-      lines: [
-        { kind: "add", text: "---" },
-        { kind: "add", text: "name: release" },
-        { kind: "add", text: "---" },
-        { kind: "add", text: "# Release" },
-      ],
-    });
+    expect(diff).toEqual([
+      {
+        path: ".agents/skills/release/SKILL.md",
+        lines: [
+          { kind: "add", text: "---" },
+          { kind: "add", text: "name: release" },
+          { kind: "add", text: "---" },
+          { kind: "add", text: "# Release" },
+        ],
+      },
+      {
+        path: ".agents/skills/release/references/steps.md",
+        lines: [{ kind: "add", text: "- a step" }],
+      },
+    ]);
   });
 });
 
@@ -269,6 +281,7 @@ function proposal(
     supportPieces: 1,
     corpusPieces: 10,
     peopleCount: 1,
+    fromViewer: false,
     label: null,
     sink: null,
     apply: null,

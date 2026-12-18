@@ -505,6 +505,11 @@ export const DreamerProposalSchema = z.object({
   corpusPieces: z.number().int(),
   /** All the people its live citations come from, not only those the viewer may see. */
   peopleCount: z.number().int(),
+  /**
+   * One of its live citations is the viewer's: only then is a change on the
+   * person's computer (`archestra_cli`) theirs to apply or undo.
+   */
+  fromViewer: z.boolean(),
   label: DreamerLabelSchema.nullable(),
   /** The Sink that can apply it; null when none can, it is labeled bad, or a newer proposal supersedes it. */
   sink: DreamerSinkIdSchema.nullable(),

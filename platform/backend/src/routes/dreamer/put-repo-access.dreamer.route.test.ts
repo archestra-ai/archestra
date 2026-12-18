@@ -40,6 +40,7 @@ describe("PUT /api/dreamer/settings/repo-access", () => {
       repoAllowlist: [
         "github.com/Acme/API",
         "git@github.com:acme/api.git",
+        "github.com/acme/API.GIT",
         " https://github.com/acme/web ",
       ],
     });

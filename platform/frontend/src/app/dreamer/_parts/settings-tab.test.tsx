@@ -10,9 +10,12 @@ vi.mock("sonner");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/organization.query");
 
+const MINER_KEY_ID = "6f1c2a4e-1b2d-4c3e-8f4a-5b6c7d8e9f01";
+const MINER_MODEL_ID = "0a9b8c7d-6e5f-4a3b-9c2d-1e0f2a3b4c5d";
+
 const SETTINGS: DreamerSettings = {
-  minerLlmApiKeyId: "key-miner",
-  minerModelId: "model-miner",
+  minerLlmApiKeyId: MINER_KEY_ID,
+  minerModelId: MINER_MODEL_ID,
   runLlmApiKeyId: null,
   runModelId: null,
   grouperModelId: null,
@@ -88,8 +91,8 @@ describe("SettingsTab", () => {
         expect.objectContaining({
           url: "/api/dreamer/settings",
           body: {
-            minerLlmApiKeyId: "key-miner",
-            minerModelId: "model-miner",
+            minerLlmApiKeyId: MINER_KEY_ID,
+            minerModelId: MINER_MODEL_ID,
             runLlmApiKeyId: null,
             runModelId: null,
             grouperModelId: null,
@@ -104,6 +107,20 @@ describe("SettingsTab", () => {
         }),
       ),
     );
+  });
+
+  it("does not save a threshold above its maximum", async () => {
+    renderTab();
+    const minPrompts = await screen.findByLabelText(
+      "Prompts a session needs for a record",
+    );
+    const save = screen.getByRole("button", { name: "Save" });
+
+    fireEvent.change(minPrompts, { target: { value: "1001" } });
+    expect(save).toBeDisabled();
+
+    fireEvent.change(minPrompts, { target: { value: "1000" } });
+    expect(save).toBeEnabled();
   });
 
   it("does not save a threshold below its minimum or left empty", async () => {

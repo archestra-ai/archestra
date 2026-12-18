@@ -505,7 +505,6 @@ describe("startCuratorRelay, turn by turn", () => {
         const kept = stored.get(ordinal);
         return kept?.hash === hash ? kept.turn : undefined;
       },
-      admit: async () => {},
       record: async (ordinal, hash, turn, asked) => {
         stored.set(ordinal, { hash, turn, asked });
       },
@@ -599,7 +598,6 @@ describe("startCuratorRelay, turn by turn", () => {
     expect(stored.get(1)?.turn).toEqual({
       kind: "failed",
       reason: "model_failed",
-      usage: null,
     });
 
     // Started again, the agent gets every turn back, the failed summary
@@ -638,7 +636,6 @@ describe("startCuratorRelay, turn by turn", () => {
       hostTools: stubHostTools(),
       turns: {
         replay: () => undefined,
-        admit: async () => {},
         record: async (ordinal) => {
           recorded.push(ordinal);
         },
@@ -680,7 +677,7 @@ describe("startCuratorRelay, turn by turn", () => {
     }
   });
 
-  test("a summary cut at its output limit is kept failed with what the provider billed for it", async () => {
+  test("a summary cut at its output limit is kept failed, and the run counts what the provider billed for it", async () => {
     serveAnswers(() => summaryAnswer("<summary>cut", "length"));
     const stored: StoredTurn[] = [];
     const relay = await startCuratorRelay({
@@ -688,7 +685,6 @@ describe("startCuratorRelay, turn by turn", () => {
       hostTools: stubHostTools(),
       turns: {
         replay: () => undefined,
-        admit: async () => {},
         record: async (_, __, turn) => {
           stored.push(turn);
         },
@@ -706,13 +702,18 @@ describe("startCuratorRelay, turn by turn", () => {
 
       expect(reply).toHaveProperty("error");
       expect(relay.failure()).toBeUndefined();
-      expect(stored).toEqual([
-        {
-          kind: "failed",
-          reason: "truncated",
-          usage: expect.objectContaining({ inputTokens: 10, outputTokens: 5 }),
-        },
-      ]);
+      expect(stored).toEqual([{ kind: "failed", reason: "truncated" }]);
+      const [counted] = await db
+        .select({
+          callsDone: schema.dreamerRunsTable.callsDone,
+          stageTokens: schema.dreamerRunsTable.stageTokens,
+        })
+        .from(schema.dreamerRunsTable)
+        .where(eq(schema.dreamerRunsTable.id, run.id));
+      expect(counted).toEqual({
+        callsDone: 1,
+        stageTokens: { curator: { input: 10, output: 5 } },
+      });
     } finally {
       await relay.close();
     }
@@ -733,7 +734,6 @@ describe("startCuratorRelay, turn by turn", () => {
       hostTools: stubHostTools(),
       turns: {
         replay: () => undefined,
-        admit: async () => {},
         record: async () => {},
       },
       abortSignal: new AbortController().signal,
@@ -801,7 +801,6 @@ describe("startCuratorRelay, turn by turn", () => {
         hostTools: stubHostTools(),
         turns: {
           replay: () => undefined,
-          admit: async () => {},
           record: async (slot) => {
             recorded.push(slot);
           },

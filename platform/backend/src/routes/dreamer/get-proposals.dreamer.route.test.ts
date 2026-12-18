@@ -2,6 +2,7 @@ import db, { schema } from "@/database";
 import { describe, expect, test } from "@/test";
 import { dreamerProposalBody } from "@/test/dreamer-proposal-body";
 import { useDreamerTestApp } from "@/test/dreamer-route-app";
+import { recordQueries } from "@/test/query-counter";
 import type { DreamerCitation } from "@/types/dreamer";
 
 /** The fixture repo spelled another way: the same canonical repo. */
@@ -672,5 +673,85 @@ describe("GET /api/dreamer/proposals", () => {
     expect(insightsOf(response.json())).toEqual({
       [insightId]: [{ recordId: bobs, entryId: "t0" }],
     });
+  });
+  test("a change on a person's computer reads as theirs to them alone", async () => {
+    const runId = await ctx.makeRun();
+    const personal = await ctx.makeProposal({
+      runId,
+      scope: "personal",
+      target: "~/.claude/CLAUDE.md",
+      citations: [
+        {
+          pieceKey: "s1",
+          userId: ctx.alice.id,
+          canonicalRepo: CANONICAL_REPO,
+          day: "2026-12-01",
+        },
+      ],
+      insightIds: [],
+    });
+
+    for (const [user, fromViewer] of [
+      [ctx.alice, true],
+      [ctx.bob, false],
+    ] as const) {
+      const read = await get(user, `/api/dreamer/proposals/${personal}`);
+      expect(read.statusCode, read.body).toBe(200);
+      expect(read.json()).toMatchObject({ sink: "archestra_cli", fromViewer });
+      const listed = await get(user, `/api/dreamer/proposals?runId=${runId}`);
+      expect(listed.json()).toEqual([
+        expect.objectContaining({ id: personal, fromViewer }),
+      ]);
+    }
+    const applied = await ctx.app.inject({
+      method: "POST",
+      url: `/api/dreamer/proposals/${personal}/apply`,
+      headers: ctx.as(ctx.bob),
+    });
+    expect(applied.statusCode).toBe(400);
+  });
+
+  test("a run whose proposals none can apply is read without the organization's history", async () => {
+    const runId = await ctx.makeRun();
+    const bad = await ctx.makeProposal({
+      runId,
+      scope: "team",
+      insightIds: [],
+      citations: [],
+    });
+    const labeled = await ctx.app.inject({
+      method: "PUT",
+      url: "/api/dreamer/labels",
+      headers: ctx.as(ctx.alice),
+      payload: {
+        targetType: "proposal",
+        targetId: bad,
+        label: "bad",
+        feedback: "Too generic.",
+      },
+    });
+    expect(labeled.statusCode, labeled.body).toBe(200);
+    const rowsRead = async () => {
+      const { result, rowCounts } = await recordQueries(() =>
+        get(ctx.alice, `/api/dreamer/proposals?runId=${runId}`),
+      );
+      expect(ids(result)).toEqual([bad]);
+      return rowCounts.reduce((total, rows) => total + rows, 0);
+    };
+    // A first read may fill caches the next ones skip.
+    await rowsRead();
+    const before = await rowsRead();
+
+    const other = await ctx.makeRun();
+    for (const intentKey of ["a", "b", "c"]) {
+      await ctx.makeProposal({
+        runId: other,
+        scope: "team",
+        insightIds: [],
+        intentKey,
+      });
+    }
+
+    expect(await rowsRead()).toBe(before);
   });
 });

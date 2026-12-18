@@ -330,25 +330,16 @@ export async function startCuratorRelay(params: {
         break;
     }
     const asked = askedOf(request);
-    try {
-      await params.turns?.admit();
-    } catch (error) {
-      fail({ kind: "store_failed", cause: error });
-      return errorReply("the turn was not kept");
-    }
     // A failed summary is kept, so an agent started again goes on uncompacted
     // from the same turn; the scope goes on either way.
-    const compactionFailed = async (
-      reason: CompactionFailure,
-      usage: CuratorTurnRecord["usage"] | null,
-    ) => {
+    const compactionFailed = async (reason: CompactionFailure) => {
       // A call cut short by the run ending is not the model's failure.
       if (params.abortSignal.aborted) return errorReply("the run has ended");
       try {
         await params.turns?.record(
           ordinal,
           hash,
-          { kind: "failed", reason, usage },
+          { kind: "failed", reason },
           asked,
         );
       } catch (error) {
@@ -380,18 +371,18 @@ export async function startCuratorRelay(params: {
         return errorReply(error.message);
       }
       if (error instanceof TruncatedTurn) {
-        if (compaction) return compactionFailed("truncated", error.usage);
+        if (compaction) return compactionFailed("truncated");
         fail({ kind: "truncated" });
         return errorReply("the model's answer was cut short");
       }
-      if (compaction) return compactionFailed("model_failed", null);
+      if (compaction) return compactionFailed("model_failed");
       fail({ kind: "model_failed", cause: error });
       return errorReply("the model call failed");
     }
     // The run keeps every turn, and no store takes a NUL or half a
     // surrogate pair: such an answer ends this scope, not the run.
     if (holdsUnstorable(turn)) {
-      if (compaction) return compactionFailed("unstorable", turn.usage);
+      if (compaction) return compactionFailed("unstorable");
       fail({
         kind: "protocol",
         detail: "the model's turn holds a NUL or a lone surrogate",
@@ -660,7 +651,7 @@ async function serveConnection(
 
 /** An answer that hit the output limit: its tool calls are never run. */
 class TruncatedTurn extends Error {
-  constructor(readonly usage: CuratorTurnRecord["usage"]) {
+  constructor() {
     super("the model's answer was cut short");
   }
 }
@@ -685,7 +676,7 @@ async function relayChatTurn(
     abortSignal,
     cache: request.cache,
   });
-  if (turn.finishReason === "length") throw new TruncatedTurn(turn.usage);
+  if (turn.finishReason === "length") throw new TruncatedTurn();
   const toolCalls = turn.toolCalls.map(({ toolCallId, toolName, input }) => {
     if (typeof input !== "object" || input === null || Array.isArray(input)) {
       throw new ProtocolError(`the model called ${toolName} without an object`);

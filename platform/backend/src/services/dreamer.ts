@@ -297,15 +297,14 @@ class DreamerService {
     const viewer = params.caller;
     const row = await DreamerInsightModel.findById({ viewer, id: params.id });
     if (!row) throw new ApiError(404, "Insight not found");
-    const [[insight], proposalRows, review] = await Promise.all([
+    const [[insight], proposalRows] = await Promise.all([
       this.insightDetails({ viewer, rows: [row] }),
       DreamerProposalModel.findAll({ viewer, insightId: row.id }),
-      ProposalReview.load(viewer, undefined),
     ]);
     const [counted] = await this.insightsWithCounts(viewer, [insight]);
     return {
       ...counted,
-      proposals: await review.present(proposalRows),
+      proposals: await presentProposals(viewer, proposalRows),
       noChange: row.noChange && {
         reason: row.noChange.reason,
         category: row.noChange.category,
@@ -325,15 +324,12 @@ class DreamerService {
   }): Promise<DreamerProposal[]> {
     const viewer = params.caller;
     if (params.runId !== undefined) {
-      const [rows, review] = await Promise.all([
-        DreamerProposalModel.findAll({
-          viewer,
-          runId: params.runId,
-          owner: params.owner,
-        }),
-        ProposalReview.load(viewer, undefined),
-      ]);
-      return review.present(rows);
+      const rows = await DreamerProposalModel.findAll({
+        viewer,
+        runId: params.runId,
+        owner: params.owner,
+      });
+      return presentProposals(viewer, rows);
     }
     const lastRun = await DreamerRunModel.findLastDone(viewer.organizationId);
     if (!lastRun) return [];
@@ -362,9 +358,7 @@ class DreamerService {
     const row = await DreamerProposalModel.findById({ viewer, id: params.id });
     if (!row) throw new ApiError(404, "Proposal not found");
     const [[proposal], insightIds, refs] = await Promise.all([
-      ProposalReview.load(viewer, undefined).then((review) =>
-        review.present([row]),
-      ),
+      presentProposals(viewer, [row]),
       DreamerProposalModel.findInsightIds(row.id),
       DreamerProposalModel.findCitedInsightEntries(row.id),
     ]);
@@ -578,24 +572,19 @@ class DreamerService {
         "No personal proposal of yours to apply has this id.",
       );
     }
-    const { claimed, apply } = await DreamerApplyModel.claimOrCurrent({
-      organizationId: viewer.organizationId,
-      proposalId: params.id,
-      sink: dreamerDeviceSink.id,
-      userId: viewer.userId,
-      staleBefore: new Date(Date.now() - dreamerDeviceSink.staleAfterMs),
-    });
-    if (!claimed) return toDreamerApply(apply);
     return toDreamerApply(
-      await DreamerApplyModel.update({
-        id: apply.id,
-        ...(params.result.state === "done"
-          ? { state: "done", error: null }
-          : {
-              state: "failed",
-              error: params.result.error ?? "It could not be applied.",
-            }),
-        url: null,
+      await DreamerApplyModel.saveDeviceResult({
+        organizationId: viewer.organizationId,
+        proposalId: params.id,
+        sink: dreamerDeviceSink.id,
+        userId: viewer.userId,
+        result:
+          params.result.state === "done"
+            ? { state: "done" }
+            : {
+                state: "failed",
+                error: params.result.error ?? "It could not be applied.",
+              },
       }),
     );
   }
@@ -825,31 +814,8 @@ class ProposalReview<Owner extends DreamerOwnerFilter | undefined> {
     };
   }
 
-  /**
-   * The proposals with their label, the Sink that can apply each, and its
-   * apply. A proposal labeled bad, or one a newer proposal supersedes, has
-   * no Sink: it is not up for review.
-   */
   async present(rows: ProposalRow[]): Promise<DreamerProposal[]> {
-    const [labelled, applies] = await Promise.all([
-      withLabels(this.viewer, "proposal", rows),
-      DreamerApplyModel.findForProposals({
-        organizationId: this.viewer.organizationId,
-        proposalIds: rows.map((row) => row.id),
-      }),
-    ]);
-    return labelled.map((proposal) => {
-      const apply = applies.find((item) => item.proposalId === proposal.id);
-      const shown =
-        proposal.label?.label === "bad" || this.isSuperseded(proposal.id)
-          ? null
-          : sinkFor(proposal);
-      return {
-        ...proposal,
-        sink: shown?.id ?? null,
-        apply: apply ? toDreamerApply(apply) : null,
-      };
-    });
+    return presentProposals(this.viewer, rows, async () => this);
   }
 
   /**
@@ -871,6 +837,43 @@ class ProposalReview<Owner extends DreamerOwnerFilter | undefined> {
       )
       .map(toDeviceProposal);
   }
+}
+
+/**
+ * The proposals with their label, the Sink that can apply each, and its
+ * apply. A proposal labeled bad, or one a newer proposal supersedes, has no
+ * Sink: it is not up for review. Which are superseded is read over the
+ * organization's whole history, so only when some proposal has a Sink to
+ * lose; by default as the viewer reads it.
+ */
+async function presentProposals(
+  viewer: DreamerViewer,
+  rows: ProposalRow[],
+  review: () => Promise<{ isSuperseded(id: string): boolean }> = () =>
+    ProposalReview.load(viewer, undefined),
+): Promise<DreamerProposal[]> {
+  const [labelled, applies] = await Promise.all([
+    withLabels(viewer, "proposal", rows),
+    DreamerApplyModel.findForProposals({
+      organizationId: viewer.organizationId,
+      proposalIds: rows.map((row) => row.id),
+    }),
+  ]);
+  const sinks = labelled.map((proposal) =>
+    proposal.label?.label === "bad" ? null : sinkFor(proposal),
+  );
+  const superseded = sinks.some((sink) => sink !== null)
+    ? await review()
+    : null;
+  return labelled.map((proposal, index) => {
+    const apply = applies.find((item) => item.proposalId === proposal.id);
+    const shown = superseded?.isSuperseded(proposal.id) ? null : sinks[index];
+    return {
+      ...proposal,
+      sink: shown?.id ?? null,
+      apply: apply ? toDreamerApply(apply) : null,
+    };
+  });
 }
 
 /** The caller's personal proposal the `archestra` program applies, when `id` is one. */

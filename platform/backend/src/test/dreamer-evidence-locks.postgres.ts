@@ -9,8 +9,10 @@ import {
   dreamerEvidence,
   dreamerPromptHash,
 } from "@/models/dreamer-evidence";
+import DreamerLabelModel from "@/models/dreamer-label";
 import DreamerRunModel from "@/models/dreamer-run";
 import OrganizationModel from "@/models/organization";
+import { dreamerService } from "@/services/dreamer";
 import { publishOver } from "@/test/dreamer-evidence";
 import { dreamerProposalBody } from "@/test/dreamer-proposal-body";
 
@@ -60,6 +62,48 @@ const RECORD: DreamerPublishedRecord = {
   friction: 0,
   promptHashes: [],
 };
+
+/** A personal rule of a finished run, citing only the person's piece. */
+async function finishedProposal(params: {
+  organizationId: string;
+  userId: string;
+  pieceKey: string;
+  target: string;
+}) {
+  const { organizationId, userId, pieceKey } = params;
+  const run = await DreamerRunModel.create({
+    organizationId,
+    startedByUserId: null,
+    pipelineVersion: "test",
+  });
+  await db
+    .update(schema.dreamerRunsTable)
+    .set({ status: "done" })
+    .where(eq(schema.dreamerRunsTable.id, run.id));
+  const [proposal] = await db
+    .insert(schema.dreamerProposalsTable)
+    .values({
+      organizationId,
+      runId: run.id,
+      changeKind: "rule",
+      scope: "personal",
+      repo: null,
+      target: params.target,
+      body: dreamerProposalBody(),
+      sessionsN: 1,
+      sessionsM: 1,
+      citations: [
+        {
+          pieceKey,
+          userId,
+          canonicalRepo: "github.com/acme/app",
+          day: "2026-12-01",
+        },
+      ],
+    })
+    .returning({ id: schema.dreamerProposalsTable.id });
+  return { runId: run.id, proposalId: proposal.id };
+}
 
 /** Holds the writers that touch `table` until `release` commits. */
 async function holdTable(table: string) {
@@ -372,6 +416,125 @@ test(
         .delete(schema.dreamerRunsTable)
         .where(eq(schema.dreamerRunsTable.id, runId));
     }
+    await db.delete(schema.usersTable).where(eq(schema.usersTable.id, userId));
+  },
+);
+
+test(
+  "a label set while a retraction takes its proposal waits for it, and is not kept",
+  { timeout: 30_000 },
+  async () => {
+    const { organizationId, userId } = await person();
+    const piece = { organizationId, userId, pieceKey: `s-${userId}` };
+    await publishOver({ piece, record: RECORD });
+    const { runId, proposalId } = await finishedProposal({
+      ...piece,
+      target: "CLAUDE.md",
+    });
+
+    // The retraction stops after it took the proposal and its labels, at
+    // the curator trajectories, before it commits.
+    const held = await holdTable("dreamer_curator_trajectories");
+    try {
+      const retraction = dreamerEvidence.retract({
+        ...piece,
+        reason: "deleted",
+      });
+      void retraction.catch(() => {});
+      await waitForLockWaiters(1);
+      const label = DreamerLabelModel.upsert({
+        organizationId,
+        targetType: "proposal",
+        targetId: proposalId,
+        label: "bad",
+        feedback: "Too generic.",
+        userId,
+      });
+      void label.catch(() => {});
+      // Read now, the proposal would still be there to label.
+      await waitForLockWaiters(2);
+      await held.release();
+
+      await retraction;
+      assert.equal(await label, null);
+    } finally {
+      await held.end();
+    }
+
+    assert.deepEqual(
+      await db
+        .select({ id: schema.dreamerLabelsTable.id })
+        .from(schema.dreamerLabelsTable)
+        .where(eq(schema.dreamerLabelsTable.targetId, proposalId)),
+      [],
+    );
+    await db
+      .delete(schema.dreamerRunsTable)
+      .where(eq(schema.dreamerRunsTable.id, runId));
+    await db.delete(schema.usersTable).where(eq(schema.usersTable.id, userId));
+  },
+);
+
+test(
+  "a failure the computer reports late never replaces the done apply it raced",
+  { timeout: 30_000 },
+  async () => {
+    const { organizationId, userId } = await person();
+    const { runId, proposalId } = await finishedProposal({
+      organizationId,
+      userId,
+      pieceKey: `s-${userId}`,
+      target: "~/.claude/CLAUDE.md",
+    });
+    // The click on Apply: the apply waits for the computer.
+    await db.insert(schema.dreamerAppliesTable).values({
+      organizationId,
+      proposalId,
+      sink: "archestra_cli",
+      state: "running",
+      userId,
+    });
+
+    // Both reports reach the apply while it is still running: the success
+    // first, then the failure.
+    const gate = await db.$client.connect();
+    try {
+      await gate.query("BEGIN");
+      await gate.query(
+        "SELECT 1 FROM dreamer_applies WHERE proposal_id = $1 FOR UPDATE",
+        [proposalId],
+      );
+      const caller = { organizationId, userId };
+      const done = dreamerService.saveDeviceApply({
+        caller,
+        id: proposalId,
+        result: { state: "done", error: null },
+      });
+      void done.catch(() => {});
+      await waitForLockWaiters(1);
+      const failed = dreamerService.saveDeviceApply({
+        caller,
+        id: proposalId,
+        result: { state: "failed", error: "Gone" },
+      });
+      void failed.catch(() => {});
+      await waitForLockWaiters(2);
+      await gate.query("COMMIT");
+
+      await Promise.all([done, failed]);
+    } finally {
+      await gate.query("ROLLBACK").catch(() => {});
+      gate.release();
+    }
+
+    const [apply] = await db
+      .select({ state: schema.dreamerAppliesTable.state })
+      .from(schema.dreamerAppliesTable)
+      .where(eq(schema.dreamerAppliesTable.proposalId, proposalId));
+    assert.equal(apply.state, "done");
+    await db
+      .delete(schema.dreamerRunsTable)
+      .where(eq(schema.dreamerRunsTable.id, runId));
     await db.delete(schema.usersTable).where(eq(schema.usersTable.id, userId));
   },
 );

@@ -26,7 +26,6 @@ import logger from "@/logging";
 import type { CanonicalRepo } from "@/models/dreamer-canonical-repo";
 import RuntimeCredentialConnectionModel from "@/models/runtime-credential-connection";
 import RuntimeCredentialDefinitionModel from "@/models/runtime-credential-definition";
-import { dreamerCore } from "@/services/dreamer-pipeline/core";
 import { ApiError } from "@/types";
 
 /**
@@ -102,12 +101,8 @@ export async function materializeRepoCheckout(
   } = {},
 ): Promise<RepoCheckout | RepoAbstain> {
   const { organizationId, repo, settings } = params;
-  // Entries are canonical `host/owner/repo`, or any remote spelling of one.
-  const allowlist = settings.repoAllowlist?.map(
-    (entry) =>
-      dreamerCore.canonicalRepo({ remote: entry }) ??
-      entry.trim().toLowerCase(),
-  );
+  // Entries are stored canonical (`host/owner/repo`).
+  const allowlist = settings.repoAllowlist ?? undefined;
   if (allowlist && !allowlist.includes(repo)) return abstain("not_allowlisted");
   // A forged session can name any repo: only an admin's entry lends it the App.
   const appMayRead = allowlist !== undefined && allowlist.length > 0;

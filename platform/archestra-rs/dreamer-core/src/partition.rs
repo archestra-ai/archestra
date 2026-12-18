@@ -26,7 +26,6 @@ pub struct InsightId(pub String);
 pub struct Tokens(pub u64);
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct PartitionItem {
     pub id: InsightId,
     /// The estimated tokens of the insight in the Grouper prompt.
@@ -54,7 +53,6 @@ pub enum LeafId {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Leaf {
     pub id: LeafId,
     /// Sorted.
@@ -357,11 +355,9 @@ pub struct LaneId(pub String);
 
 /// A problem the Miner found, by its stable id.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ProblemId(pub String);
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct LaneOutput<V> {
     pub lane: LaneId,
     /// What the lane did with each problem, such as the insight it put the problem in.
@@ -369,7 +365,6 @@ pub struct LaneOutput<V> {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Claim<V> {
     pub lane: LaneId,
     pub value: V,

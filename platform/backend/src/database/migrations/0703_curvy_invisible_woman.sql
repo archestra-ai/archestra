@@ -1,5 +1,5 @@
 -- drizzle-migration-linter: allow-breaking
--- drizzle-migration-linter: reason=Resets the dreamer's derived data, which no stable release carries: every run, insight, proposal, label, apply, record and dreamer task goes, and the next run mines every uploaded session again. Tombstones, dreamer settings and the Miner's privacy skips stay; tombstones are reconciled first, so no withdrawal is lost with the records. The lesson tables and dreamer_setups are dropped with all their rows; dreamer_proposal_insights is created empty. dreamer_insights.kind, dreamer_proposals.citations, dreamer_labels' scope and pieces, and dreamer_records' friction, entry_id_floor and prompt_hashes are set NOT NULL on tables this migration has just emptied, so no row is checked.
+-- drizzle-migration-linter: reason=Resets the dreamer's derived data, which no stable release carries: every run, insight, proposal, label, apply, record and dreamer task goes, and the next run mines every uploaded session again. Tombstones, dreamer settings (each allowlisted repo rewritten to canonicalRepoSql's current form) and the Miner's privacy skips stay; tombstones are reconciled first, so no withdrawal is lost with the records. The lesson tables and dreamer_setups are dropped with all their rows; dreamer_proposal_insights is created empty. dreamer_insights.kind, dreamer_proposals.citations, dreamer_labels' scope and pieces, and dreamer_records' friction, entry_id_floor and prompt_hashes are set NOT NULL on tables this migration has just emptied, so no row is checked.
 -- Reconcile the tombstones first, as reconcileDreamerEvidence
 -- (models/dreamer-evidence.ts) does: the records go below, and with them what
 -- tells a piece its owner deleted. 1: a piece the miner state has a record
@@ -47,6 +47,26 @@ UPDATE "coding_sessions" SET "miner_state" = jsonb_set("miner_state", '{pieces}'
   FROM jsonb_each("miner_state" -> 'pieces') AS piece
 ))
 WHERE jsonb_typeof("miner_state" -> 'pieces') = 'object';--> statement-breakpoint
+-- An allowlisted repo is canonical as canonicalRepoSql
+-- (models/dreamer-canonical-repo.ts) wrote it before it dropped a trailing
+-- `.git` of any case and refused non-ASCII: rewrite each in today's form
+-- (none left for one that names no repo now), first spelling's place kept.
+UPDATE "dreamer_settings" s SET "repo_allowlist" = (
+  SELECT array_agg(d.repo ORDER BY d.first)
+  FROM (
+    SELECT c.repo, min(e.n) AS first
+    FROM unnest(s."repo_allowlist") WITH ORDINALITY AS e(v, n)
+    CROSS JOIN LATERAL (
+      SELECT lower(regexp_replace(
+        btrim(e.v, ' ' || chr(9) || chr(10) || chr(11) || chr(12) || chr(13)),
+        '(/|[.]git)+$', '', 'i')) AS repo
+    ) c
+    WHERE octet_length(e.v) = char_length(e.v)
+      AND c.repo ~ '^[^/]+(/[^/]+){2,}$'
+    GROUP BY c.repo
+  ) d
+)
+WHERE s."repo_allowlist" IS NOT NULL;--> statement-breakpoint
 CREATE TABLE "dreamer_proposal_insights" (
 	"proposal_id" uuid NOT NULL,
 	"insight_id" uuid NOT NULL,

@@ -213,7 +213,7 @@ pub fn lanes_plan(input_json: String) -> napi::Result<String> {
             input.entries,
             input.insights,
             input.now,
-            &input.config.unwrap_or_default(),
+            &input.config,
         ) {
             Ok(plan) => LanesPlanOutcome::Plan(plan),
             Err(LaneError::EmbeddingsRequired(ids)) => LanesPlanOutcome::EmbeddingsRequired(ids),
@@ -288,17 +288,14 @@ pub fn grouper_finish(state_json: String) -> napi::Result<String> {
 pub fn corpus_evaluate(input_json: String) -> napi::Result<String> {
     guarded(|| {
         let input: CorpusRequest = parse(&input_json, "corpus input")?;
-        let corpus = Corpus::build(input.pieces, input.now, input.window.unwrap_or_default())?;
+        let corpus = Corpus::build(input.pieces, input.now, input.window)?;
         let answers: Vec<CorpusAnswer> = input
             .queries
             .into_iter()
-            .map(|q| {
-                let citations = q.citations.unwrap_or_default();
-                CorpusAnswer {
-                    stats: corpus.stats(&q.scope),
-                    support: corpus.support(&q.scope, &citations),
-                    frictions: corpus.frictions(&q.scope, &citations),
-                }
+            .map(|q| CorpusAnswer {
+                stats: corpus.stats(&q.scope),
+                support: corpus.support(&q.scope, &q.citations),
+                frictions: corpus.frictions(&q.scope, &q.citations),
             })
             .collect();
         to_json(&answers)

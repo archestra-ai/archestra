@@ -154,12 +154,7 @@ export interface CuratorTurnRecord {
  */
 export type StoredTurn =
   | { kind: "answered"; turn: CuratorTurnRecord }
-  | {
-      kind: "failed";
-      reason: CompactionFailure;
-      /** What the provider billed for an answer that was not taken; null when none came. */
-      usage: Wire.ChatTurnReply["usage"] | null;
-    };
+  | { kind: "failed"; reason: CompactionFailure };
 
 export type CompactionFailure = DreamerCuratorCompactionFailure;
 
@@ -173,11 +168,6 @@ export type CompactionFailure = DreamerCuratorCompactionFailure;
  */
 export interface CuratorTurnStore {
   replay(ordinal: number, request: string): StoredTurn | undefined;
-  /**
-   * Resolves while a turn the store does not have may be paid for; throws
-   * (the run is no longer the worker's) before the provider is asked.
-   */
-  admit(): Promise<void>;
   /** Resolves once the turn is kept; the agent gets it only then. */
   record(
     ordinal: number,

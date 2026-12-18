@@ -191,7 +191,37 @@ mod fidelity {
             ..Session::default()
         };
         let written = serde_json::to_value(&session).unwrap();
-        assert_eq!(written["start"], Value::Null);
+        assert_eq!(written.get("start"), Some(&Value::Null));
         assert_eq!(serde_json::from_value::<Session>(written).unwrap(), session);
+    }
+
+    /// `config?: LaneConfig`, `window?: Window`, `citations?: Array<PieceKey>`: left out reads
+    /// the default; `null` is not a value of the declared type.
+    #[test]
+    fn an_optional_field_is_not_nullable() {
+        let lanes = |config: Option<Value>| {
+            let mut request = json!({ "entries": [], "insights": [], "now": "2026-12-01" });
+            if let Some(config) = config {
+                request["config"] = config;
+            }
+            serde_json::from_value::<LanesPlanRequest>(request)
+        };
+        assert!(lanes(None).is_ok());
+        assert!(lanes(Some(Value::Null)).is_err());
+
+        let corpus = |window: Option<Value>, citations: Option<Value>| {
+            let mut query = json!({ "scope": "cross_repo" });
+            if let Some(citations) = citations {
+                query["citations"] = citations;
+            }
+            let mut request = json!({ "pieces": [], "now": "2026-12-01", "queries": [query] });
+            if let Some(window) = window {
+                request["window"] = window;
+            }
+            serde_json::from_value::<CorpusRequest>(request)
+        };
+        assert!(corpus(None, None).is_ok());
+        assert!(corpus(Some(Value::Null), None).is_err());
+        assert!(corpus(None, Some(Value::Null)).is_err());
     }
 }

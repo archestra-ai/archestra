@@ -22,12 +22,16 @@ import {
 } from "./dreamer.query";
 import { pullRequestLabel } from "./dreamer.utils";
 
-/** Where a proposal's apply is, and its next action; `row` is a list cell's compact form. */
+/**
+ * Where a proposal's apply is, and its next action; `row` is a list cell's
+ * compact form. A change on a person's computer is theirs alone to apply or
+ * undo: others see where it is, with no action.
+ */
 export function ApplyStatus({
   proposal,
   variant,
 }: {
-  proposal: DreamerProposal;
+  proposal: Pick<DreamerProposal, "id" | "sink" | "apply" | "fromViewer">;
   variant: "row" | "detail";
 }) {
   const applyProposal = useApplyDreamerProposal();
@@ -49,22 +53,43 @@ export function ApplyStatus({
 
 // === internal ===
 
-/** `canApply`/`canUndo`: a Sink still takes it, i.e. it is not labeled bad or superseded. */
+/**
+ * `canApply`/`canUndo`: the viewer may act through a Sink that still takes
+ * it (it is not labeled bad or superseded, and a change on a person's
+ * computer is the viewer's own). `whose`: the computer's person, as the
+ * viewer reads them.
+ */
 type ApplyView =
   | { kind: "none" }
   | { kind: "ready"; sink: DreamerSinkId }
-  | { kind: "waiting"; sink: DreamerSinkId; undoing: boolean }
-  | { kind: "on_computer"; canUndo: boolean; undoError: string | null }
+  | { kind: "waiting"; sink: DreamerSinkId; undoing: boolean; whose: Whose }
+  | {
+      kind: "on_computer";
+      canUndo: boolean;
+      undoError: string | null;
+      whose: Whose;
+    }
   | { kind: "pr_opened"; url: string }
   | {
       kind: "failed";
       sink: DreamerSinkId;
       error: string | null;
       canApply: boolean;
+      whose: Whose;
     };
 
-function applyViewOf({ sink, apply }: DreamerProposal): ApplyView {
-  if (!apply) return sink ? { kind: "ready", sink } : { kind: "none" };
+type Whose = "your" | "their";
+
+function applyViewOf({
+  sink,
+  apply,
+  fromViewer,
+}: Pick<DreamerProposal, "sink" | "apply" | "fromViewer">): ApplyView {
+  const actionable = sink === "archestra_cli" ? fromViewer : sink !== null;
+  const whose: Whose = fromViewer ? "your" : "their";
+  if (!apply) {
+    return sink && actionable ? { kind: "ready", sink } : { kind: "none" };
+  }
   switch (apply.state) {
     case "running":
     case "undoing":
@@ -72,20 +97,23 @@ function applyViewOf({ sink, apply }: DreamerProposal): ApplyView {
         kind: "waiting",
         sink: apply.sink,
         undoing: apply.state === "undoing",
+        whose,
       };
     case "failed":
       return {
         kind: "failed",
         sink: apply.sink,
         error: apply.error,
-        canApply: sink !== null,
+        canApply: actionable,
+        whose,
       };
     case "done":
       return apply.sink === "archestra_cli"
         ? {
             kind: "on_computer",
-            canUndo: sink !== null,
+            canUndo: actionable,
             undoError: apply.error,
+            whose,
           }
         : { kind: "pr_opened", url: apply.url };
   }
@@ -122,14 +150,14 @@ function RowStatus({ view, actions }: { view: ApplyView; actions: Actions }) {
       return (
         <span className="text-muted-foreground">
           {view.sink === "archestra_cli"
-            ? "Waiting for your computer"
+            ? `Waiting for ${view.whose} computer`
             : "Opening…"}
         </span>
       );
     case "on_computer":
       return (
         <>
-          <span>On your computer</span>
+          <span>On {view.whose} computer</span>
           {view.canUndo ? button("Undo", actions.undo, true) : null}
         </>
       );
@@ -205,8 +233,8 @@ function DetailStatus({
             {view.sink === "pull_request"
               ? "Opening pull request…"
               : view.undoing
-                ? `Undoing. Waiting for the ${appName} tray icon on your computer.`
-                : `Waiting for the ${appName} tray icon on your computer.`}
+                ? `Undoing. Waiting for the ${appName} tray icon on ${view.whose} computer.`
+                : `Waiting for the ${appName} tray icon on ${view.whose} computer.`}
           </span>
         </p>
       );
@@ -215,7 +243,7 @@ function DetailStatus({
         <InlineNotice variant="error" action={undoButton("Try again")}>
           <CircleAlert />
           <span className="font-medium">
-            Applied on your computer, but couldn't undo it
+            Applied on {view.whose} computer, but couldn't undo it
           </span>
           <InlineNoticeText>{view.undoError}</InlineNoticeText>
         </InlineNotice>
@@ -223,7 +251,7 @@ function DetailStatus({
         <div className="flex flex-wrap items-center gap-3">
           <p className="flex items-center gap-2 text-sm">
             <CircleCheck className="size-4 text-green-600" />
-            <span>Applied on your computer.</span>
+            <span>Applied on {view.whose} computer.</span>
           </p>
           {view.canUndo ? undoButton("Undo") : null}
         </div>
@@ -249,7 +277,7 @@ function DetailStatus({
           <CircleAlert />
           <span className="font-medium">
             {view.sink === "archestra_cli"
-              ? "Couldn't apply it on your computer"
+              ? `Couldn't apply it on ${view.whose} computer`
               : "Couldn't open the pull request"}
           </span>
           <InlineNoticeText>{view.error ?? "Unknown error"}</InlineNoticeText>

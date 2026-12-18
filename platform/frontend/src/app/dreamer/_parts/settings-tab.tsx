@@ -1,10 +1,12 @@
 "use client";
 
 import { providerSupportsChat } from "@archestra/shared";
-import type {
-  DreamerRepoAccess,
-  DreamerThresholds,
-  PutDreamerSettingsBody,
+import {
+  type DreamerRepoAccess,
+  type DreamerThresholds,
+  MIN_TEAM_PEOPLE,
+  type PutDreamerSettingsBody,
+  PutDreamerSettingsBodySchema,
 } from "@archestra/shared/dreamer";
 import { Info } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -96,8 +98,11 @@ const THRESHOLDS: {
   { key: "minPrompts", label: "Prompts a session needs for a record", min: 0 },
   { key: "minMinutes", label: "Minutes a session needs for a record", min: 0 },
   { key: "insightSessions", label: "Sessions a new insight needs", min: 0 },
-  // One person is never a team.
-  { key: "teamPeople", label: "People a team change needs", min: 2 },
+  {
+    key: "teamPeople",
+    label: "People a team change needs",
+    min: MIN_TEAM_PEOPLE,
+  },
 ];
 
 type DreamerSettingsForm = UseFormReturn<PutDreamerSettingsBody>;
@@ -109,7 +114,7 @@ function SettingsForm({ settings }: { settings: DreamerSettings }) {
   });
   const { reset } = form;
   useEffect(() => reset(inputOf(settings)), [settings, reset]);
-  const valid = isValidInput(form.watch());
+  const valid = PutDreamerSettingsBodySchema.safeParse(form.watch()).success;
 
   return (
     <form
@@ -178,19 +183,6 @@ function SettingsForm({ settings }: { settings: DreamerSettings }) {
         </Button>
       </div>
     </form>
-  );
-}
-
-/** Whole thresholds at their minimums, and each step's key with a model or neither. */
-function isValidInput(input: PutDreamerSettingsBody): boolean {
-  return (
-    THRESHOLDS.every(
-      ({ key, min }) =>
-        Number.isInteger(input.thresholds[key]) && input.thresholds[key] >= min,
-    ) &&
-    STEPS.every(
-      ({ keyField, modelField }) => !!input[keyField] === !!input[modelField],
-    )
   );
 }
 

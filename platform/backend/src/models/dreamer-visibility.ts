@@ -135,7 +135,7 @@ export function proposalCitesPiece(piece: {
 }
 
 /** Whether one of the proposals row's live citations is the person's. */
-function proposalCites(userId: string): SQL<boolean> {
+export function proposalCites(userId: string): SQL<boolean> {
   return sql<boolean>`exists (
     select 1 from (${proposalCitations()}) pc where pc.user_id = ${userId}
   )`;

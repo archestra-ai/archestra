@@ -12,6 +12,7 @@ import {
   type DreamerViewer,
   dreamerVisibility,
   proposalCanonicalRepo,
+  proposalCites,
   proposalCitesPiece,
   proposalOneRepo,
   proposalPeople,
@@ -32,7 +33,7 @@ class DreamerProposalModel {
     owner?: DreamerOwnerFilter;
   }) {
     const rows = await db
-      .select(proposalColumns())
+      .select(proposalColumns(params.viewer))
       .from(schema.dreamerProposalsTable)
       .where(
         and(
@@ -72,7 +73,7 @@ class DreamerProposalModel {
     const runs = schema.dreamerRunsTable;
     const rows = await db
       .select({
-        ...proposalColumns(),
+        ...proposalColumns(params.viewer),
         runSeq: runs.seq,
         intentKey: table.intentKey,
         fingerprint: table.fingerprint,
@@ -120,7 +121,7 @@ class DreamerProposalModel {
   /** The proposal, when it is of the viewer's organization. */
   static async findById(params: { viewer: DreamerViewer; id: string }) {
     const [proposal] = await db
-      .select(proposalColumns())
+      .select(proposalColumns(params.viewer))
       .from(schema.dreamerProposalsTable)
       .where(
         and(
@@ -217,7 +218,7 @@ function asRead<
   };
 }
 
-function proposalColumns() {
+function proposalColumns(viewer: DreamerViewer) {
   const table = schema.dreamerProposalsTable;
   return {
     id: table.id,
@@ -231,5 +232,6 @@ function proposalColumns() {
     supportPieces: table.sessionsN,
     corpusPieces: table.sessionsM,
     peopleCount: proposalPeopleCount(),
+    fromViewer: proposalCites(viewer.userId),
   };
 }

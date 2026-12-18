@@ -35,7 +35,6 @@ pub struct Part {
 /// The positions in the whole session of the prompts a part shows, `from..to`: the labels an
 /// answer may name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct PromptLabels {
     pub from: u32,
     pub to: u32,
@@ -452,14 +451,12 @@ impl Record {
 
 /// The record as the prompt shows it: without `next_ids` and the hashes.
 #[derive(Serialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 struct RecordView<'a> {
     tasks: Vec<TaskView<'a>>,
     problems: Vec<ProblemView<'a>>,
 }
 
 #[derive(Serialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 struct TaskView<'a> {
     id: &'a str,
     did: &'a str,
@@ -468,7 +465,6 @@ struct TaskView<'a> {
 }
 
 #[derive(Serialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 struct ProblemView<'a> {
     id: &'a str,
     what: &'a str,

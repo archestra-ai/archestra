@@ -95,27 +95,43 @@ class DreamerApplyModel {
   }
 
   /**
-   * Take the done applies among `ids` that were not touched since
-   * `staleBefore`, to check where they are: each is taken once per interval,
-   * by one request.
+   * Keep how the person's computer applied the proposal, in one write that
+   * never replaces a done or undoing apply: two reports of one apply race,
+   * and a late failure must not reopen an applied change. Such an apply is
+   * returned as it is.
    */
-  static async claimChecks(params: {
-    ids: string[];
-    staleBefore: Date;
-  }): Promise<ApplyRow[]> {
-    if (params.ids.length === 0) return [];
+  static async saveDeviceResult(params: {
+    organizationId: string;
+    proposalId: string;
+    sink: DreamerSinkId;
+    userId: string;
+    result: { state: "done" } | { state: "failed"; error: string };
+  }): Promise<ApplyRow> {
     const table = schema.dreamerAppliesTable;
-    return db
-      .update(table)
-      .set({ updatedAt: new Date() })
-      .where(
-        and(
-          inArray(table.id, params.ids),
-          eq(table.state, "done"),
-          lt(table.updatedAt, params.staleBefore),
-        ),
-      )
-      .returning();
+    const fields = {
+      sink: params.sink,
+      state: params.result.state,
+      url: null,
+      error: params.result.state === "failed" ? params.result.error : null,
+      userId: params.userId,
+    };
+    const [saved] = await db
+      .insert(table)
+      .values({
+        ...fields,
+        organizationId: params.organizationId,
+        proposalId: params.proposalId,
+      })
+      .onConflictDoUpdate({
+        target: table.proposalId,
+        set: { ...fields, updatedAt: new Date() },
+        setWhere: inArray(table.state, ["running", "failed"]),
+      })
+      .returning(columns);
+    if (saved) return saved;
+    const current = await DreamerApplyModel.findForProposal(params);
+    if (!current) throw new Error(`No apply of proposal ${params.proposalId}`);
+    return current;
   }
 
   /** Save where the apply is, as its Sink said. */

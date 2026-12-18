@@ -1,7 +1,6 @@
 import type * as Wire from "@archestra/dreamer-rs/wire";
 import logger from "@/logging";
 import { dreamerFeedback } from "@/models/dreamer-feedback";
-import DreamerRunModel from "@/models/dreamer-run";
 import DreamerTrajectoryModel from "@/models/dreamer-trajectory";
 import { replyOf } from "../../../dreamer-curator-agent";
 import type {
@@ -74,7 +73,7 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
     const kept = scope.turns[ordinal];
     if (kept?.hash === request) {
       return "failed" in kept
-        ? { kind: "failed", reason: kept.failed, usage: null }
+        ? { kind: "failed", reason: kept.failed }
         : { kind: "answered", turn: kept.turn };
     }
     if (kept) {
@@ -84,10 +83,6 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
       scope.receipts = scope.receipts.filter((r) => r.turn < ordinal);
     }
     return undefined;
-  }
-
-  async admit(): Promise<void> {
-    await this.fenced(() => DreamerRunModel.admit(this.params.run.lease));
   }
 
   async record(

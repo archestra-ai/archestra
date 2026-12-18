@@ -11,16 +11,20 @@ vi.mock("@/lib/hooks/use-app-name");
 
 type Variant = "row" | "detail";
 
-function renderStatus(
-  fields: Pick<DreamerProposal, "sink" | "apply">,
-  variant: Variant,
-) {
+type Fields = Pick<DreamerProposal, "sink" | "apply"> &
+  Partial<Pick<DreamerProposal, "fromViewer">>;
+
+/** The proposal's apply as `fields` has it; the viewer's own unless told. */
+function renderStatus(fields: Fields, variant: Variant) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   return render(
     <QueryClientProvider client={client}>
-      <ApplyStatus proposal={proposal(fields)} variant={variant} />
+      <ApplyStatus
+        proposal={{ id: "p-1", fromViewer: true, ...fields }}
+        variant={variant}
+      />
     </QueryClientProvider>,
   );
 }
@@ -44,7 +48,7 @@ describe("ApplyStatus", () => {
 
   const cases: {
     name: string;
-    fields: Pick<DreamerProposal, "sink" | "apply">;
+    fields: Fields;
     buttons: Record<Variant, string[]>;
     /** The button whose click is checked, and the endpoint it posts to. */
     click?: { button: string; path: "apply" | "undo" };
@@ -96,6 +100,35 @@ describe("ApplyStatus", () => {
       name: "failed, no Sink takes it any more",
       fields: { sink: null, apply: pullRequest("failed") },
       buttons: { row: [], detail: [] },
+    },
+    {
+      name: "not applied, on another person's computer",
+      fields: { sink: "archestra_cli", apply: null, fromViewer: false },
+      buttons: { row: [], detail: [] },
+    },
+    {
+      name: "applied on another person's computer",
+      fields: {
+        sink: "archestra_cli",
+        apply: onComputer("done"),
+        fromViewer: false,
+      },
+      buttons: { row: [], detail: [] },
+    },
+    {
+      name: "failed on another person's computer",
+      fields: {
+        sink: "archestra_cli",
+        apply: onComputer("failed"),
+        fromViewer: false,
+      },
+      buttons: { row: [], detail: [] },
+    },
+    {
+      name: "not applied, a pull request of other people's sessions",
+      fields: { sink: "pull_request", apply: null, fromViewer: false },
+      buttons: { row: ["Apply"], detail: ["Open pull request"] },
+      click: { button: "Apply", path: "apply" },
     },
     {
       name: "waiting for the computer",
@@ -164,32 +197,4 @@ function onComputer(
 
 function pullRequest(state: "running" | "failed"): DreamerApply {
   return { ...APPLY_FIELDS, sink: "pull_request", state, url: null };
-}
-
-function proposal(
-  fields: Pick<DreamerProposal, "sink" | "apply">,
-): DreamerProposal {
-  return {
-    id: "p-1",
-    runId: "r-1",
-    changeKind: "rule",
-    scope: "team",
-    repo: null,
-    target: "AGENTS.md",
-    body: {
-      rationale: "People asked before every push.",
-      to: { scope: "team", path: "AGENTS.md", destination: "AGENTS.md" },
-      edits: [{ old: "", new: "- Ask before pushing.\n" }],
-      grounding: [],
-      weight: 1,
-      budget: 20,
-      fit: { changed_lines: 1, positive_net: 1 },
-      new_skill: null,
-    },
-    supportPieces: 1,
-    corpusPieces: 10,
-    peopleCount: 1,
-    label: null,
-    ...fields,
-  };
 }

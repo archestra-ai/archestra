@@ -147,7 +147,6 @@ function SettingsForm({ settings }: { settings: DreamerSettings }) {
             <GrouperRow form={form} />
           </TableBody>
         </Table>
-        <MinerBatch form={form} />
       </section>
 
       <section className="flex flex-col gap-4">
@@ -207,7 +206,10 @@ function StageRow({
   };
   return (
     <TableRow className="hover:bg-transparent">
-      <StageCell label={stage.label} description={stage.description} />
+      <TableCell>
+        <div className="font-medium">{stage.label}</div>
+        <div className="text-xs text-muted-foreground">{stage.description}</div>
+      </TableCell>
       <TableCell>
         <LlmProviderApiKeyDropdown
           availableKeys={keys}
@@ -230,7 +232,7 @@ function StageRow({
           popoverClassName="w-80"
         />
       </TableCell>
-      <TableCell>
+      <TableCell className="space-y-2">
         {keyId ? (
           <LlmModelSearchableSelect
             ariaLabel={`${stage.label} model`}
@@ -240,10 +242,9 @@ function StageRow({
             placeholder={loading ? "Loading models..." : "Select model..."}
             disabled={loading}
           />
-        ) : (
-          <span className="text-sm text-muted-foreground">
-            Organization default
-          </span>
+        ) : null}
+        {stage.keyField === "minerLlmApiKeyId" && (
+          <MinerBatch form={form} keys={keys} />
         )}
       </TableCell>
     </TableRow>
@@ -266,7 +267,12 @@ function GrouperRow({ form }: { form: DreamerSettingsForm }) {
     : "Organization default";
   return (
     <TableRow className="hover:bg-transparent">
-      <StageCell label="Grouper" description="Groups records into insights." />
+      <TableCell>
+        <div className="font-medium">Grouper</div>
+        <div className="text-xs text-muted-foreground">
+          Groups records into insights.
+        </div>
+      </TableCell>
       <TableCell className="truncate text-sm text-muted-foreground">
         {keyName}
       </TableCell>
@@ -292,41 +298,31 @@ function GrouperRow({ form }: { form: DreamerSettingsForm }) {
   );
 }
 
-function StageCell({
-  label,
-  description,
-}: {
-  label: string;
-  description: string;
-}) {
-  return (
-    <TableCell>
-      <div className="font-medium">{label}</div>
-      <div className="text-xs text-muted-foreground">{description}</div>
-    </TableCell>
-  );
-}
-
 /**
  * The Miner's batching. Only an OpenRouter key sends batches, so another
  * key cannot switch it on; one already on can still be switched off. A key
  * not listed (or not loaded yet) is not held against it.
  */
-function MinerBatch({ form }: { form: DreamerSettingsForm }) {
+function MinerBatch({
+  form,
+  keys,
+}: {
+  form: DreamerSettingsForm;
+  keys: { id: string; provider: string }[];
+}) {
   const { data: organization } = useOrganization();
-  const minerKeyId = form.watch("minerLlmApiKeyId");
+  const keyId =
+    form.watch("minerLlmApiKeyId") ?? organization?.defaultLlmApiKeyId;
   const batch = form.watch("minerBatch");
-  const keys = useChatKeys(minerKeyId);
-  const effectiveKeyId = minerKeyId ?? organization?.defaultLlmApiKeyId;
-  const provider = keys.find((key) => key.id === effectiveKeyId)?.provider;
+  const provider = keys.find((key) => key.id === keyId)?.provider;
   const unsupported =
     !batch && provider !== undefined && provider !== "openrouter";
   return (
-    <div className="flex flex-col gap-1">
+    <>
       <div className="flex items-center gap-2">
         <Tooltip>
           <TooltipTrigger asChild>
-            {/* A disabled switch gets no pointer events; its wrapper does. */}
+            {/* Hover reaches the wrapper of a disabled switch. */}
             <span className="inline-flex">
               <Switch
                 id="dreamer-miner-batch"
@@ -335,6 +331,7 @@ function MinerBatch({ form }: { form: DreamerSettingsForm }) {
                   form.setValue("minerBatch", value, { shouldDirty: true })
                 }
                 disabled={unsupported}
+                className="disabled:pointer-events-none"
               />
             </span>
           </TooltipTrigger>
@@ -342,14 +339,14 @@ function MinerBatch({ form }: { form: DreamerSettingsForm }) {
             <TooltipContent>Needs an OpenRouter key</TooltipContent>
           )}
         </Tooltip>
-        <Label htmlFor="dreamer-miner-batch">Batch the Miner</Label>
+        <Label htmlFor="dreamer-miner-batch">Batch</Label>
       </div>
       {batch && (
         <p role="note" className="text-xs text-muted-foreground">
           OpenRouter keeps batch inputs for up to 30 days.
         </p>
       )}
-    </div>
+    </>
   );
 }
 

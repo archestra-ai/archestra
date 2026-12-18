@@ -95,7 +95,7 @@ describe("SettingsTab", () => {
     );
 
     fireEvent.change(minPrompts, { target: { value: "7" } });
-    fireEvent.click(screen.getByLabelText("Batch the Miner"));
+    fireEvent.click(screen.getByLabelText("Batch"));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() =>
@@ -133,14 +133,14 @@ describe("SettingsTab", () => {
   it("does not batch the Miner on a key other than OpenRouter's", async () => {
     responses["/api/llm-provider-api-keys/available"] = [minerKey("anthropic")];
     renderTab();
-    const batch = await screen.findByLabelText("Batch the Miner");
+    const batch = await screen.findByLabelText("Batch");
     await waitFor(() => expect(batch).toBeDisabled());
     expect(screen.queryByRole("note")).not.toBeInTheDocument();
   });
 
   it("notes the batch retention only while batching is on", async () => {
     renderTab();
-    const batch = await screen.findByLabelText("Batch the Miner");
+    const batch = await screen.findByLabelText("Batch");
     // The Miner's key is loaded: the switch is enabled by its provider.
     await waitFor(() =>
       expect(screen.getByLabelText("Miner key")).toHaveTextContent(

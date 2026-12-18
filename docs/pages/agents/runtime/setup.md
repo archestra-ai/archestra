@@ -92,7 +92,7 @@ Only Docker-in-Docker or nested Kubernetes needs privilege. Set [`ARCHESTRA_AGEN
 
 Archestra prefetches maintained catalog images onto runtime nodes. Registry and tag settings follow [`ARCHESTRA_AGENT_RUNTIME_IMAGE_REGISTRY`](/docs/admin/deployment/configuration#ARCHESTRA_AGENT_RUNTIME_IMAGE_REGISTRY) and [`ARCHESTRA_AGENT_RUNTIME_IMAGE_TAG`](/docs/admin/deployment/configuration#ARCHESTRA_AGENT_RUNTIME_IMAGE_TAG). Custom images download when a run starts.
 
-Prefetch uses the runtime namespace's default ServiceAccount image pull secrets. Each image consumes disk on every matching node. Fresh nodes still need their first download; an unavailable image does not block other launches.
+Prefetch uses the runtime namespace's default ServiceAccount image pull secrets. Each image consumes disk on every matching node; to prefetch only the catalog images your Agents run, set [`ARCHESTRA_AGENT_RUNTIME_IMAGE_PREFETCH_SCOPE`](/docs/admin/deployment/configuration#ARCHESTRA_AGENT_RUNTIME_IMAGE_PREFETCH_SCOPE) to `in-use`. Fresh nodes still need their first download; an unavailable image does not block other launches.
 
 <!-- SPDX-SnippetEnd -->
 

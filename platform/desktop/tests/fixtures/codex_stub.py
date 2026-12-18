@@ -71,7 +71,9 @@ def load(path):
 
 def read_config():
     try:
-        with open(CONFIG, encoding="utf-8") as file:
+        # newline="": the text as it is on disk, like Codex reads it (no
+        # "\r\n" to "\n" on Windows).
+        with open(CONFIG, encoding="utf-8", newline="") as file:
             return file.read()
     except FileNotFoundError:
         return None
@@ -79,7 +81,9 @@ def read_config():
 
 def write_config(text):
     os.makedirs(CODEX_HOME, exist_ok=True)
-    with open(CONFIG, "w", encoding="utf-8") as file:
+    # newline="": write "\n" as "\n". Text mode would write "\r\n" on
+    # Windows, which Codex does not, and every line of the file would change.
+    with open(CONFIG, "w", encoding="utf-8", newline="") as file:
         file.write(text)
 
 

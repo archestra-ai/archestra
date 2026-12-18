@@ -206,6 +206,47 @@ export function recordServedPassthrough(
   );
 }
 
+/**
+ * Logs a session the gateway bridged rather than a single request, such as a
+ * Gemini Live WebSocket: one row, written when the session ends, with what it
+ * was set up with, a summary of what it returned and the tokens it reported.
+ */
+export function recordPassthroughSession(params: {
+  provider: SupportedProvider;
+  identity: PassthroughIdentity;
+  startedAt: number;
+  path: string;
+  requestBody: unknown;
+  status: number;
+  responseBody: unknown;
+  usage?: { input?: number; output?: number };
+}): void {
+  const body = Buffer.from(JSON.stringify(params.responseBody ?? null));
+  const context: PassthroughContext = {
+    provider: params.provider,
+    identity: params.identity,
+    startedAt: params.startedAt,
+    method: "GET",
+    path: params.path,
+    body: params.requestBody,
+  };
+  trackBackgroundWork(
+    recordPassthroughInteraction({
+      context,
+      status: params.status,
+      contentType: "application/json",
+      bytes: body.length,
+      body: body.length <= PASSTHROUGH_LOG_BODY_LIMIT ? body : undefined,
+      usage: params.usage,
+    }).catch((error) => {
+      logger.warn(
+        { error, provider: params.provider, path: params.path },
+        "Could not log a pass-through session",
+      );
+    }),
+  );
+}
+
 async function recordPassthroughInteraction(params: {
   context: PassthroughContext;
   status: number;

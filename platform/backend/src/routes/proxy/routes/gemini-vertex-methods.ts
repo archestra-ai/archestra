@@ -1,11 +1,10 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
-import { GoogleAuth } from "google-auth-library";
 import {
   createVertexClientForLocation,
-  getVertexGoogleAuthOptions,
+  getVertexAccessToken,
   getVertexProject,
+  getVertexRestHost,
   resolveVertexLocation,
-  VERTEX_GLOBAL_LOCATION,
 } from "@/clients/gemini-client";
 import logger from "@/logging";
 import { LlmProviderApiKeyModel } from "@/models";
@@ -363,9 +362,9 @@ async function postVertex(params: {
   method: string;
   body: unknown;
 }): Promise<Served> {
-  const token = await vertexAccessToken(params.settings);
+  const token = await getVertexAccessToken(params.settings);
   const response = await fetch(
-    `${vertexHost(params.location)}/v1/${params.resource}:${params.method}`,
+    `${getVertexRestHost(params.location)}/v1/${params.resource}:${params.method}`,
     {
       method: "POST",
       headers: {
@@ -391,40 +390,6 @@ async function postVertex(params: {
     };
   }
   return { status: response.status, body };
-}
-
-/** The Vertex AI host for a location: global, multi-region or regional. */
-function vertexHost(location: string): string {
-  if (location === VERTEX_GLOBAL_LOCATION) {
-    return "https://aiplatform.googleapis.com";
-  }
-  if (location === "eu" || location === "us") {
-    return `https://aiplatform.${location}.rep.googleapis.com`;
-  }
-  return `https://${location}-aiplatform.googleapis.com`;
-}
-
-const VERTEX_AI_SCOPE = "https://www.googleapis.com/auth/cloud-platform";
-
-/** One GoogleAuth per connection's settings, so its token is reused until it expires. */
-const auths = new Map<string, GoogleAuth>();
-
-async function vertexAccessToken(
-  settings: VertexAiSettings | null,
-): Promise<string> {
-  const key = JSON.stringify(settings ?? null);
-  let auth = auths.get(key);
-  if (!auth) {
-    auth = new GoogleAuth({
-      scopes: [VERTEX_AI_SCOPE],
-      ...getVertexGoogleAuthOptions(settings),
-    });
-    auths.set(key, auth);
-  }
-  const client = await auth.getClient();
-  const { token } = await client.getAccessToken();
-  if (!token) throw new Error("Vertex AI returned no access token");
-  return token;
 }
 
 function vertexClient(model: string, settings: VertexAiSettings | null) {

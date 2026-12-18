@@ -135,6 +135,12 @@ Empty fields fall back to the deployment's settings. **Test & Create** makes a r
 
 Workload Identity Federation exchanges the OIDC token in [`ARCHESTRA_GEMINI_VERTEX_AI_WORKLOAD_IDENTITY_TOKEN_FILE`](/docs/admin/deployment/configuration#ARCHESTRA_GEMINI_VERTEX_AI_WORKLOAD_IDENTITY_TOKEN_FILE), such as a Kubernetes projected service account token. Grant `roles/aiplatform.user` in the project to the federated principal, or to the service account it impersonates. See [Workload Identity Federation with Kubernetes](https://cloud.google.com/iam/docs/workload-identity-federation-with-kubernetes).
 
+## Live API
+
+The Gemini SDKs' `live.connect()` works through the proxy. Point the SDK's base URL at `https://<archestra-host>/v1/gemini` (or `/v1/gemini/<llm-proxy-id>`) and use a virtual key as the API key. The session's `setup` names the model, and Archestra opens the session on the Gemini API with the virtual key's connection, or on Vertex AI in Vertex AI mode. Frames pass unchanged in both directions.
+
+Each session appears under **Logs → LLM Proxy** when it ends, with its setup, the text or transcript it returned, and the tokens Gemini reported. Live sessions are not priced, so a hard spend limit refuses them, as do throughput limits and enforced Guardrails.
+
 ## Prompt Caching
 
 Cache a long system prompt or tool list once, and every request that references it bills its input at Gemini's cached rate.

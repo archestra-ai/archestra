@@ -204,5 +204,32 @@ class CachePolicyTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)
 
 
+class DesktopCacheTests(unittest.TestCase):
+    """warm-desktop-check-caches.yml saves the cache that Desktop Checks restore."""
+
+    @staticmethod
+    def setup_step(source):
+        step = source.split("        uses: $/.github/actions/setup-rust-build\n", 1)[1]
+        return dict(re.findall(r"^          ([a-z-]+): (.+)$", step.split("\n\n", 1)[0], re.M))
+
+    def test_the_warm_job_and_the_checks_share_runners_key_and_toolchain_order(self):
+        warm = (ROOT / ".github/workflows/warm-desktop-check-caches.yml").read_text()
+        checks = (ROOT / ".github/workflows/on-pull-requests.yml").read_text()
+        checks = checks.split("\n  desktop-checks:\n", 1)[1].split("\n  desktop-clean-image:", 1)[0]
+        self.assertEqual(self.setup_step(warm), self.setup_step(checks))
+        self.assertEqual(self.setup_step(warm)["shared-key"], "desktop-checks")
+        matrix = "        os: [macos-latest, ubuntu-latest, windows-latest]\n"
+        self.assertIn(matrix, warm)
+        self.assertIn(matrix, checks)
+        # The environment goes into the cache key.
+        self.assertIn('      AWS_LC_SYS_PREBUILT_NASM: "1"\n', warm)
+        self.assertIn('      AWS_LC_SYS_PREBUILT_NASM: "1"\n', checks)
+
+    def test_an_exact_hit_compiles_nothing(self):
+        warm = (ROOT / ".github/workflows/warm-desktop-check-caches.yml").read_text()
+        step = warm.split("      - name: Warm check and test dependencies\n", 1)[1]
+        self.assertIn("        if: steps.cargo-cache.outputs.cache-hit != 'true'\n", step)
+
+
 if __name__ == "__main__":
     unittest.main()

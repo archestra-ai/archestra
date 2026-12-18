@@ -241,6 +241,9 @@ workflows:
     '.github/workflows/warm-e2e-image-caches.yml':
         - 'actions/cache@v6.1.0'
         - 'actions/checkout@v7.0.1'
+    '.github/workflows/warm-desktop-check-caches.yml':
+        - 'actions/checkout@v7.0.1'
+        - 'swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0'
     '.github/workflows/warm-rust-check-caches.yml':
         - 'actions/checkout@v7.0.1'
         - 'swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0'

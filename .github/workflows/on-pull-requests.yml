@@ -776,13 +776,16 @@ jobs:
           base-sha: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
           lockfiles: platform/desktop/Cargo.lock
 
-      # The pinned toolchain of platform/rust-toolchain.toml. No Cargo cache:
-      # only default-branch runs may save one, and none builds this workspace.
+      # The pinned toolchain of platform/rust-toolchain.toml, and the Cargo
+      # dependencies that warm-desktop-check-caches.yml saves from main for
+      # each system (same shared key and toolchain order). Runs here only
+      # restore it.
       - name: Install pinned Rust toolchain
         uses: $/.github/actions/setup-rust-build
         with:
           workspaces: platform/desktop
-          cache: "false"
+          shared-key: desktop-checks
+          toolchain-before-cache: "true"
 
       # The pinned toolchain has the minimal profile: no clippy.
       - name: Install clippy
@@ -806,7 +809,12 @@ jobs:
       - name: Rust tests
         run: cargo test --locked
 
+      # On Linux only: the dev commands serve the backend's parity tests and
+      # the clean-image check, which run on Linux, and clippy above compiles
+      # them on every system. A second full suite on macOS and Windows cost
+      # three to four minutes of the queue's longest job.
       - name: Rust tests with the dev commands
+        if: runner.os == 'Linux'
         run: cargo test --locked --features dev-commands
 
   # The archestra program on a Linux computer with no Node and no Python,

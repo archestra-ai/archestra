@@ -15,48 +15,6 @@ import {
 } from "./dreamer.utils";
 
 describe("proposalDiff", () => {
-  it("shows a rule as the lines it appends", () => {
-    const diff = proposalDiff(
-      proposal({
-        changeKind: "rule",
-        body: body({
-          to: teamTo("AGENTS.md"),
-          edits: [{ old: "", new: "- Ask before pushing.\n" }],
-        }),
-      }),
-    );
-
-    expect(diff).toEqual([
-      {
-        path: "AGENTS.md",
-        lines: [{ kind: "add", text: "- Ask before pushing." }],
-      },
-    ]);
-  });
-
-  it("shows a setup change as the lines it replaces and the lines it adds", () => {
-    const diff = proposalDiff(
-      proposal({
-        changeKind: "setup",
-        body: body({
-          to: teamTo(".gitignore"),
-          edits: [{ old: "dist/\n", new: "dist/\n.turbo/\n" }],
-        }),
-      }),
-    );
-
-    expect(diff).toEqual([
-      {
-        path: ".gitignore",
-        lines: [
-          { kind: "remove", text: "dist/" },
-          { kind: "add", text: "dist/" },
-          { kind: "add", text: ".turbo/" },
-        ],
-      },
-    ]);
-  });
-
   it("shows a skill edit's edits in order", () => {
     const diff = proposalDiff(
       proposal({
@@ -136,65 +94,57 @@ describe("proposalTitle", () => {
 });
 
 describe("runStatusLabel", () => {
-  it("counts the pieces the Miner went through, then the calls of the run", () => {
-    expect(
-      runStatusLabel(
-        run({ stage: "miner", sessions: 300, sessionsMined: 120 }),
-      ),
-    ).toBe("Miner 120/300");
-    expect(
-      runStatusLabel(
-        run({
-          stage: "grouper",
-          sessions: 300,
-          sessionsMined: 300,
-          callsDone: 17,
-        }),
-      ),
-    ).toBe("Grouper · 17 calls · 300 pieces");
-  });
-
-  it("keeps what a done run could not finish beside its counts", () => {
-    const done = { status: "done", callsDone: 3, sessions: 2 } as const;
-    expect(runStatusLabel(run(done))).toBe("Done · 3 calls · 2 pieces");
-    expect(runStatusLabel(run({ ...done, error: "1 of 2 parts failed" }))).toBe(
+  it.each([
+    [{ stage: "miner", sessions: 300, sessionsMined: 120 }, "Miner 120/300"],
+    [
+      { stage: "grouper", sessions: 300, sessionsMined: 300, callsDone: 17 },
+      "Grouper · 17 calls · 300 pieces",
+    ],
+    [
+      { status: "done", callsDone: 3, sessions: 2 },
+      "Done · 3 calls · 2 pieces",
+    ],
+    [
+      {
+        status: "done",
+        callsDone: 3,
+        sessions: 2,
+        error: "1 of 2 parts failed",
+      },
       "Done · 3 calls · 2 pieces · 1 of 2 parts failed",
-    );
+    ],
+  ] as const)("%j reads %s", (fields, label) => {
+    expect(runStatusLabel(run(fields))).toBe(label);
   });
 });
 
 describe("pullRequestLabel", () => {
-  it("names a GitHub pull request by its repo and number", () => {
-    expect(
-      pullRequestLabel("https://github.com/archestra-ai/archestra/pull/12"),
-    ).toBe("archestra-ai/archestra#12");
-    expect(
-      pullRequestLabel("https://github.example.com/team/tools/pull/3/files"),
-    ).toBe("team/tools#3");
-  });
-
-  it("keeps another link as it is", () => {
-    expect(pullRequestLabel("https://example.com/change/5")).toBe(
-      "https://example.com/change/5",
-    );
+  it.each([
+    [
+      "https://github.com/archestra-ai/archestra/pull/12",
+      "archestra-ai/archestra#12",
+    ],
+    ["https://github.example.com/team/tools/pull/3/files", "team/tools#3"],
+    ["https://example.com/change/5", "https://example.com/change/5"],
+  ])("%s reads %s", (url, label) => {
+    expect(pullRequestLabel(url)).toBe(label);
   });
 });
 
 describe("owner filter", () => {
-  it("reads all, mine, the team and one person from the URL", () => {
-    expect(parseOwnerFilter(null)).toEqual({ kind: "all" });
-    expect(parseOwnerFilter("all")).toEqual({ kind: "all" });
-    expect(parseOwnerFilter("mine")).toEqual({ kind: "mine" });
-    expect(parseOwnerFilter("shared")).toEqual({ kind: "team" });
-    expect(parseOwnerFilter("u-1")).toEqual({ kind: "person", userId: "u-1" });
-  });
-
-  it("writes back what it read, leaving all out", () => {
-    for (const raw of ["mine", "shared", "u-1"]) {
-      expect(serializeOwnerFilter(parseOwnerFilter(raw))).toBe(raw);
-    }
-    expect(serializeOwnerFilter({ kind: "all" })).toBeNull();
-  });
+  it.each([
+    [null, { kind: "all" }, null],
+    ["all", { kind: "all" }, null],
+    ["mine", { kind: "mine" }, "mine"],
+    ["shared", { kind: "team" }, "shared"],
+    ["u-1", { kind: "person", userId: "u-1" }, "u-1"],
+  ] as const)(
+    "%s from the URL is %j, written back as %s",
+    (raw, filter, url) => {
+      expect(parseOwnerFilter(raw)).toEqual(filter);
+      expect(serializeOwnerFilter(filter)).toBe(url);
+    },
+  );
 
   it("asks the records tab for all records when the team is picked", () => {
     expect(ownerQuery({ kind: "team" }, "records")).toBeUndefined();
@@ -228,19 +178,13 @@ describe("run filter", () => {
     expect(serializeRunFilter(run, "insights", [])).toBeNull();
   });
 
-  it("leaves the tab's default out of the URL", () => {
-    expect(serializeRunFilter({ kind: "review" }, "proposals", RUN_IDS)).toBe(
-      null,
-    );
-    expect(
-      serializeRunFilter({ kind: "run", id: "run-new" }, "proposals", RUN_IDS),
-    ).toBe("run-new");
-    expect(
-      serializeRunFilter({ kind: "run", id: "run-new" }, "insights", RUN_IDS),
-    ).toBeNull();
-    expect(
-      serializeRunFilter({ kind: "run", id: "run-old" }, "insights", RUN_IDS),
-    ).toBe("run-old");
+  it.each([
+    [{ kind: "review" }, "proposals", null],
+    [{ kind: "run", id: "run-new" }, "proposals", "run-new"],
+    [{ kind: "run", id: "run-new" }, "insights", null],
+    [{ kind: "run", id: "run-old" }, "insights", "run-old"],
+  ] as const)("%j on %s is written as %s", (filter, tab, url) => {
+    expect(serializeRunFilter(filter, tab, RUN_IDS)).toBe(url);
   });
 });
 

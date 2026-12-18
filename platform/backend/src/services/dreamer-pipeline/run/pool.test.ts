@@ -77,35 +77,26 @@ describe("pool", () => {
     ).rejects.toThrow("boom");
   });
 
-  test("a lost claim is thrown over a failure that came before it", async () => {
-    await expect(
-      pool({
-        items: [1, 2],
-        limit: 2,
-        signal: new AbortController().signal,
-        fn: async (item, signal) => {
-          if (item === 1) throw new Error("boom");
-          await aborted(signal);
-          throw new DreamerLostClaim();
-        },
-      }),
-    ).rejects.toBeInstanceOf(DreamerLostClaim);
-  });
-
-  test("a lost claim is thrown over a failure that came after it", async () => {
-    await expect(
-      pool({
-        items: [1, 2],
-        limit: 2,
-        signal: new AbortController().signal,
-        fn: async (item, signal) => {
-          if (item === 1) throw new DreamerLostClaim();
-          await aborted(signal);
-          throw new Error("boom");
-        },
-      }),
-    ).rejects.toBeInstanceOf(DreamerLostClaim);
-  });
+  test.each([
+    ["before", Error, DreamerLostClaim],
+    ["after", DreamerLostClaim, Error],
+  ] as const)(
+    "a lost claim is thrown over a failure that came %s it",
+    async (_, First, Then) => {
+      await expect(
+        pool({
+          items: [1, 2],
+          limit: 2,
+          signal: new AbortController().signal,
+          fn: async (item, signal) => {
+            if (item === 1) throw new First();
+            await aborted(signal);
+            throw new Then();
+          },
+        }),
+      ).rejects.toBeInstanceOf(DreamerLostClaim);
+    },
+  );
 });
 
 function gate() {

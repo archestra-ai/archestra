@@ -250,9 +250,9 @@ const target = { kind: "repo_skill", repo: REPO, skill_path: SKILL };
 const citations = ["a1", "a2", "b1"];
 const ledger = JSON.parse(dreamer.sinkLedgerNew());
 assert.deepEqual(ledger, { targets: [] });
-const resolved = JSON.parse(
-  dreamer.sinkResolve(JSON.stringify({ target, citations, ledger, context, team_people: 2 })),
-).resolved;
+const sink = (name, request) =>
+  JSON.parse(dreamer[name](JSON.stringify({ ledger, context, team_people: 2, ...request })));
+const { resolved } = sink("sinkResolve", { target, citations });
 assert.equal(resolved.audience, "team");
 const draft = {
   change: "skill_edit",
@@ -270,33 +270,14 @@ const draft = {
   insight_ids: ["i-1"],
   rationale: "seen three times",
 };
-const submitted = JSON.parse(
-  dreamer.sinkSubmit(JSON.stringify({ draft, resolved, ledger, context, team_people: 2 })),
-);
+const submitted = sink("sinkSubmit", { draft, resolved });
 assert.match(submitted.routed.fingerprint, /^[0-9a-f]{64}$/);
 assert.match(submitted.routed.intent_key, /^[0-9a-f]{64}$/);
 assert.equal(submitted.ledger.targets.length, 1);
-const ungrounded = JSON.parse(
-  dreamer.sinkSubmit(
-    JSON.stringify({
-      draft: { ...draft, grounding: [] },
-      resolved,
-      ledger,
-      context,
-      team_people: 2,
-    }),
-  ),
-);
+const ungrounded = sink("sinkSubmit", { draft: { ...draft, grounding: [] }, resolved });
 assert.equal(ungrounded.rejected.code, "no_grounding");
 assert.deepEqual(ungrounded.ledger, ledger);
-assert.equal(
-  JSON.parse(
-    dreamer.sinkResolve(
-      JSON.stringify({ target, citations: [], ledger, context, team_people: 2 }),
-    ),
-  ).abstain.code,
-  "no_citations",
-);
+assert.equal(sink("sinkResolve", { target, citations: [] }).abstain.code, "no_citations");
 
 // --- Checkout index, base path and grounding lookups
 const index = JSON.parse(
@@ -401,8 +382,9 @@ for (const { raw, expected } of repoCases) {
   }
 }
 // A stored value is checked, not parsed again: a raw remote or another spelling is no value.
-assert.equal(canonicalRepo({ canonical: "git@github.com:archestra-ai/archestra.git" }), null);
-assert.equal(canonicalRepo({ canonical: "GitHub.com/archestra-ai/archestra" }), null);
+for (const stored of ["git@github.com:archestra-ai/archestra.git", "GitHub.com/archestra-ai/archestra"]) {
+  assert.equal(canonicalRepo({ canonical: stored }), null, stored);
+}
 // Expected values from Node's `createHash("sha256")`.
 assert.equal(
   dreamer.frozenTargetHash("zażółć gęślą jaźń\r\n"),

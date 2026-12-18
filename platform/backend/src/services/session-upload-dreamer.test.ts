@@ -18,7 +18,7 @@ import {
   sha256,
 } from "@/routes/session-upload/session-upload.test-helpers";
 import { encodeOpenAiCodexCredential } from "@/services/openai-codex-credentials";
-import { describe, expect, test } from "@/test";
+import { test as baseTest, describe, expect } from "@/test";
 import { publishOver } from "@/test/dreamer-evidence";
 import { dreamerProposalBody } from "@/test/dreamer-proposal-body";
 import { useMswServer } from "@/test/msw";
@@ -31,19 +31,28 @@ const BASE_URL = "https://llm.test/v1";
 const MODEL = "dreamer-model";
 const server = useMswServer();
 
+/** `owner`: what `setup` makes on its default route. */
+const test = baseTest.extend<{ owner: Awaited<ReturnType<typeof setup>> }>({
+  owner: async (
+    { makeOrganization, makeUser, makeSecret, makeLlmProviderApiKey },
+    use,
+  ) => {
+    await use(
+      await setup({
+        makeOrganization,
+        makeUser,
+        makeSecret,
+        makeLlmProviderApiKey,
+      }),
+    );
+  },
+});
+
 describe("mineSession", () => {
   test("reviews an uploaded session into a dreamer record, and an unchanged piece costs no call again", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    owner,
   }) => {
-    const { organizationId, userId, deviceId } = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
+    const { organizationId, userId, deviceId } = owner;
     const model = serveModel(
       '{"tasks": [{"id": "", "did": "built the page", "steps": "ran the tests"}]}',
     );
@@ -131,17 +140,8 @@ describe("mineSession", () => {
   });
 
   test("a piece that grew is reviewed on from its last review, and keeps the ids it gave", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    owner,
   }) => {
-    const owner = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     let answer = '{"tasks": [{"id": "", "did": "built the page"}]}';
     const model = serveModelBy(() => answer);
     const id = await upload({ ...owner, prompts: 3 });
@@ -168,17 +168,8 @@ describe("mineSession", () => {
   });
 
   test("a piece whose start changed is reviewed again from scratch, under ids its record never gave", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    owner,
   }) => {
-    const owner = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     let answer = '{"tasks": [{"id": "", "did": "built the page"}]}';
     const model = serveModelBy(() => answer);
     const id = await upload({ ...owner, prompts: 3 });
@@ -207,17 +198,8 @@ describe("mineSession", () => {
   });
 
   test("a piece another Miner reviewed is reviewed again from scratch", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    owner,
   }) => {
-    const owner = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     const model = serveModel(
       '{"tasks": [{"id": "", "did": "built the page"}]}',
     );
@@ -244,17 +226,8 @@ describe("mineSession", () => {
   });
 
   test("a piece that fell below the Miner's thresholds loses the Miner's record, with no call and no tombstone", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    owner,
   }) => {
-    const owner = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     const model = serveModel(
       '{"tasks": [{"id": "", "did": "built the page"}]}',
     );
@@ -270,17 +243,8 @@ describe("mineSession", () => {
   });
 
   test("keeps no record of a session the Miner finds private, and never reviews it again", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    owner,
   }) => {
-    const owner = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     const model = serveModel('{"skip": "medical"}');
     const id = await upload({ ...owner, prompts: 3 });
 
@@ -300,17 +264,8 @@ describe("mineSession", () => {
   });
 
   test("reviews each piece between two compactions as a session of its own", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    owner,
   }) => {
-    const owner = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     // Prompts are labeled by their place in the whole session: U4 is the
     // second prompt of the second piece, U0 the first of the first.
     const model = serveModel(
@@ -350,17 +305,9 @@ describe("mineSession", () => {
   });
 
   test("a piece the Miner finds private after it had a record is retracted: the proposals citing it lose it, and one citing only it goes", async ({
-    makeOrganization,
+    owner,
     makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
   }) => {
-    const owner = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     let answer = '{"tasks": [{"id": "", "did": "built the page"}]}';
     const model = serveModelBy(() => answer);
     const id = await upload({ ...owner, prompts: 3 });
@@ -415,17 +362,8 @@ describe("mineSession", () => {
   });
 
   test("a session its person deleted is never published again, nor sent to the model", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    owner,
   }) => {
-    const owner = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     const model = serveModel(
       '{"tasks": [{"id": "", "did": "built the page"}]}',
     );
@@ -465,17 +403,8 @@ describe("mineSession", () => {
   });
 
   test("a piece no longer in the session loses its record, and leaves no tombstone", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    owner,
   }) => {
-    const owner = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     serveModel('{"tasks": [{"id": "", "did": "built the page"}]}');
     const id = await upload({ ...owner, prompts: 6, compactAfter: 3 });
     await mine(id);
@@ -501,17 +430,8 @@ describe("mineSession", () => {
   });
 
   test("prompts of a retracted piece never reach the Miner again, however the session is cut anew", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    owner,
   }) => {
-    const owner = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     const model = serveModel(
       '{"tasks": [{"id": "", "did": "built the page"}]}',
     );
@@ -547,17 +467,8 @@ describe("mineSession", () => {
   });
 
   test("prompts a piece withdrew as it grew never reach the Miner, though its record knew fewer", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    owner,
   }) => {
-    const owner = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     let answer = '{"tasks": [{"id": "", "did": "built the page"}]}';
     const model = serveModelBy(() => answer);
     const id = await upload({ ...owner, prompts: 3 });
@@ -579,17 +490,8 @@ describe("mineSession", () => {
   });
 
   test("a prompt typed again in another piece is not withdrawn with the first", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    owner,
   }) => {
-    const owner = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     const answers = [
       '{"skip": "medical"}',
       '{"tasks": [{"id": "", "did": "built the page"}]}',
@@ -613,17 +515,8 @@ describe("mineSession", () => {
   });
 
   test("a session with a tombstone whose prompts are unknown is not reviewed, however it is cut", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    owner,
   }) => {
-    const owner = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     const model = serveModel(
       '{"tasks": [{"id": "", "did": "built the page"}]}',
     );
@@ -650,17 +543,8 @@ describe("mineSession", () => {
   });
 
   test("a piece whose day is not a date is never sent to the model", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    owner,
   }) => {
-    const owner = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     const model = serveModel(
       '{"tasks": [{"id": "", "did": "built the page"}]}',
     );

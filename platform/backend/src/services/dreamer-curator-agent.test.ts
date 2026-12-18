@@ -274,11 +274,7 @@ describe("startCuratorRelay", () => {
   test("a frame with a wrong token is refused before any model or host call", async () => {
     const provider = serveAnswers();
     const hostTools = stubHostTools();
-    const relay = await startCuratorRelay({
-      chat: chatParams(),
-      hostTools,
-      abortSignal: new AbortController().signal,
-    });
+    const relay = await startRelay({ hostTools });
     try {
       const reply = await sendFrame(relay.socketPath, {
         token: `${relay.token}x`,
@@ -361,11 +357,7 @@ describe("startCuratorRelay, cache breakpoints", () => {
     "$route.modelName, $purpose frame with cache $cache: markers $marked",
     async ({ route, purpose, cache, marked }) => {
       const provider = serveAnswers(() => summaryAnswer("done", "stop"));
-      const relay = await startCuratorRelay({
-        chat: chatParams(route),
-        hostTools: stubHostTools(),
-        abortSignal: new AbortController().signal,
-      });
+      const relay = await startRelay({ route });
       try {
         await sendFrame(relay.socketPath, {
           token: relay.token,
@@ -393,11 +385,7 @@ describe("startCuratorRelay, cache breakpoints", () => {
     "a frame with cache %o is refused before any model call",
     async (field) => {
       const provider = serveAnswers();
-      const relay = await startCuratorRelay({
-        chat: chatParams(anthropic),
-        hostTools: stubHostTools(),
-        abortSignal: new AbortController().signal,
-      });
+      const relay = await startRelay({ route: anthropic });
       try {
         const reply = await sendFrame(relay.socketPath, {
           token: relay.token,
@@ -426,11 +414,7 @@ describe("startCuratorRelay, turn by turn", () => {
       () => toolCalls([call("call-1", "read_file", { path: "README.md" })]),
       () => toolCalls([call("call-2", "finish_curation", { skipped: [] })]),
     );
-    const relay = await startCuratorRelay({
-      chat: chatParams(),
-      hostTools: stubHostTools(),
-      abortSignal: new AbortController().signal,
-    });
+    const relay = await startRelay();
     const opening = [
       { role: "system", content: "You curate." },
       { role: "user", content: "the brief" },
@@ -555,12 +539,7 @@ describe("startCuratorRelay, turn by turn", () => {
       },
     ];
     const replies = async () => {
-      const relay = await startCuratorRelay({
-        chat: chatParams(),
-        hostTools: stubHostTools(),
-        turns: store,
-        abortSignal: new AbortController().signal,
-      });
+      const relay = await startRelay({ turns: store });
       try {
         const out: unknown[] = [];
         for (const frame of conversation(relay.token)) {
@@ -632,17 +611,10 @@ describe("startCuratorRelay, turn by turn", () => {
       () => toolCalls([call("call-2", "finish_curation", { skipped: [] })]),
     );
     const recorded: number[] = [];
-    const relay = await startCuratorRelay({
-      chat: chatParams(),
-      hostTools: stubHostTools(),
-      turns: {
-        replay: () => undefined,
-        record: async (ordinal) => {
-          recorded.push(ordinal);
-        },
-        logFailed: async () => {},
+    const relay = await startRelay({
+      record: async (ordinal) => {
+        recorded.push(ordinal);
       },
-      abortSignal: new AbortController().signal,
     });
     try {
       const opening = [{ role: "user", content: "the brief" }];
@@ -682,17 +654,10 @@ describe("startCuratorRelay, turn by turn", () => {
   test("a summary cut at its output limit is kept failed with what the provider billed for it, which the run counts", async () => {
     serveAnswers(() => summaryAnswer("<summary>cut", "length"));
     const stored: StoredTurn[] = [];
-    const relay = await startCuratorRelay({
-      chat: chatParams(),
-      hostTools: stubHostTools(),
-      turns: {
-        replay: () => undefined,
-        record: async (_, __, turn) => {
-          stored.push(turn);
-        },
-        logFailed: async () => {},
+    const relay = await startRelay({
+      record: async (_, __, turn) => {
+        stored.push(turn);
       },
-      abortSignal: new AbortController().signal,
     });
     try {
       const reply = await sendFrame(relay.socketPath, {
@@ -738,16 +703,7 @@ describe("startCuratorRelay, turn by turn", () => {
       create trigger dreamer_test_refuse_row before insert on interactions
       for each row execute function dreamer_test_refuse_row()
     `);
-    const relay = await startCuratorRelay({
-      chat: chatParams(),
-      hostTools: stubHostTools(),
-      turns: {
-        replay: () => undefined,
-        record: async () => {},
-        logFailed: async () => {},
-      },
-      abortSignal: new AbortController().signal,
-    });
+    const relay = await startRelay({ record: async () => {} });
     try {
       const reply = await sendFrame(relay.socketPath, {
         token: relay.token,
@@ -770,11 +726,7 @@ describe("startCuratorRelay, turn by turn", () => {
 
   test("an answer the relay did not give is refused", async () => {
     const provider = serveAnswers();
-    const relay = await startCuratorRelay({
-      chat: chatParams(),
-      hostTools: stubHostTools(),
-      abortSignal: new AbortController().signal,
-    });
+    const relay = await startRelay();
     try {
       const reply = await sendFrame(relay.socketPath, {
         token: relay.token,
@@ -806,17 +758,10 @@ describe("startCuratorRelay, turn by turn", () => {
         toolCalls([call("call-1", "read_file", { path: `READ${bad}ME.md` })]),
       );
       const recorded: number[] = [];
-      const relay = await startCuratorRelay({
-        chat: chatParams(),
-        hostTools: stubHostTools(),
-        turns: {
-          replay: () => undefined,
-          record: async (slot) => {
-            recorded.push(slot);
-          },
-          logFailed: async () => {},
+      const relay = await startRelay({
+        record: async (slot) => {
+          recorded.push(slot);
         },
-        abortSignal: new AbortController().signal,
       });
       try {
         const reply = await sendFrame(relay.socketPath, {
@@ -843,11 +788,7 @@ describe("startCuratorRelay, turn by turn", () => {
     "%s in a host tool's arguments fails the scope before the host tool runs",
     async (_, bad) => {
       const hostTools = stubHostTools();
-      const relay = await startCuratorRelay({
-        chat: chatParams(),
-        hostTools,
-        abortSignal: new AbortController().signal,
-      });
+      const relay = await startRelay({ hostTools });
       try {
         const reply = await sendFrame(relay.socketPath, {
           token: relay.token,
@@ -889,11 +830,7 @@ describe("startCuratorRelay, turn by turn", () => {
         usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
       }),
     );
-    const relay = await startCuratorRelay({
-      chat: chatParams(),
-      hostTools: stubHostTools(),
-      abortSignal: new AbortController().signal,
-    });
+    const relay = await startRelay();
     try {
       const reply = await sendFrame(relay.socketPath, {
         token: relay.token,
@@ -966,6 +903,29 @@ function scopeInput(): CuratorScopeInput {
     timeout_secs: 60,
     context_window_tokens: null,
   };
+}
+
+/** A relay of `chatParams(route)`; given `record`, it keeps turns there and replays none. */
+function startRelay(
+  params: {
+    route?: Parameters<typeof chatParams>[0];
+    hostTools?: CuratorHostTools;
+    record?: CuratorTurnStore["record"];
+    turns?: CuratorTurnStore;
+  } = {},
+) {
+  return startCuratorRelay({
+    chat: chatParams(params.route),
+    hostTools: params.hostTools ?? stubHostTools(),
+    turns:
+      params.turns ??
+      (params.record && {
+        replay: () => undefined,
+        record: params.record,
+        logFailed: async () => {},
+      }),
+    abortSignal: new AbortController().signal,
+  });
 }
 
 function chatParams(

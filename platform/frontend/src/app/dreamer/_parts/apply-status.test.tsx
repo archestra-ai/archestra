@@ -46,118 +46,105 @@ describe("ApplyStatus", () => {
     } as never);
   });
 
-  const cases: {
-    name: string;
-    fields: Fields;
-    buttons: Record<Variant, string[]>;
-    /** The button whose click is checked, and the endpoint it posts to. */
-    click?: { button: string; path: "apply" | "undo" };
-  }[] = [
-    {
-      name: "not applied, a pull request",
-      fields: { sink: "pull_request", apply: null },
-      buttons: { row: ["Apply"], detail: ["Open pull request"] },
-      click: { button: "Apply", path: "apply" },
-    },
-    {
-      name: "not applied, on the computer",
-      fields: { sink: "archestra_cli", apply: null },
-      buttons: { row: ["Apply"], detail: ["Apply on my computer"] },
-      click: { button: "Apply on my computer", path: "apply" },
-    },
-    {
-      name: "not applied, no Sink takes it",
-      fields: { sink: null, apply: null },
-      buttons: { row: [], detail: [] },
-    },
-    {
-      name: "applied on the computer",
-      fields: { sink: "archestra_cli", apply: onComputer("done") },
-      buttons: { row: ["Undo"], detail: ["Undo"] },
-      click: { button: "Undo", path: "undo" },
-    },
-    {
-      name: "applied on the computer, the undo failed",
-      fields: {
+  it.each([
+    [
+      "a pull request",
+      { sink: "pull_request", apply: null },
+      ["Apply"],
+      ["Open pull request"],
+      "apply",
+    ],
+    [
+      "the computer",
+      { sink: "archestra_cli", apply: null },
+      ["Apply"],
+      ["Apply on my computer"],
+      "apply",
+    ],
+    [
+      "a pull request of other people's sessions",
+      { sink: "pull_request", apply: null, fromViewer: false },
+      ["Apply"],
+      ["Open pull request"],
+      "apply",
+    ],
+    [
+      "applied on the computer",
+      { sink: "archestra_cli", apply: onComputer("done") },
+      ["Undo"],
+      ["Undo"],
+      "undo",
+    ],
+    [
+      "the undo failed",
+      {
         sink: "archestra_cli",
         apply: { ...onComputer("done"), error: "disk full" },
       },
-      buttons: { row: ["Undo"], detail: ["Try again"] },
-      click: { button: "Try again", path: "undo" },
-    },
-    {
-      name: "applied on the computer, superseded since",
-      fields: { sink: null, apply: onComputer("done") },
-      buttons: { row: [], detail: [] },
-    },
-    {
-      name: "failed, a Sink still takes it",
-      fields: { sink: "pull_request", apply: pullRequest("failed") },
-      buttons: { row: ["Try again"], detail: ["Try again"] },
-      click: { button: "Try again", path: "apply" },
-    },
-    {
-      name: "failed, no Sink takes it any more",
-      fields: { sink: null, apply: pullRequest("failed") },
-      buttons: { row: [], detail: [] },
-    },
-    {
-      name: "not applied, on another person's computer",
-      fields: { sink: "archestra_cli", apply: null, fromViewer: false },
-      buttons: { row: [], detail: [] },
-    },
-    {
-      name: "applied on another person's computer",
-      fields: {
-        sink: "archestra_cli",
-        apply: onComputer("done"),
-        fromViewer: false,
-      },
-      buttons: { row: [], detail: [] },
-    },
-    {
-      name: "failed on another person's computer",
-      fields: {
-        sink: "archestra_cli",
-        apply: onComputer("failed"),
-        fromViewer: false,
-      },
-      buttons: { row: [], detail: [] },
-    },
-    {
-      name: "not applied, a pull request of other people's sessions",
-      fields: { sink: "pull_request", apply: null, fromViewer: false },
-      buttons: { row: ["Apply"], detail: ["Open pull request"] },
-      click: { button: "Apply", path: "apply" },
-    },
-    {
-      name: "waiting for the computer",
-      fields: {
-        sink: "archestra_cli",
-        apply: onComputer("running"),
-      },
-      buttons: { row: [], detail: [] },
-    },
-  ];
-
-  for (const variant of ["row", "detail"] as const) {
-    for (const { name, fields, buttons, click } of cases) {
-      it(`${variant}: ${name}`, async () => {
-        renderStatus(fields, variant);
-        expect(buttonNames()).toEqual(buttons[variant]);
-        if (!click || !buttons[variant].includes(click.button)) return;
-
-        fireEvent.click(screen.getByRole("button", { name: click.button }));
+      ["Undo"],
+      ["Try again"],
+      "undo",
+    ],
+    [
+      "failed, a Sink still takes it",
+      { sink: "pull_request", apply: pullRequest("failed") },
+      ["Try again"],
+      ["Try again"],
+      "apply",
+    ],
+  ] as const)(
+    "%s offers its button, which posts to the endpoint",
+    async (_name, fields, row, detail, endpoint) => {
+      for (const [variant, names] of [
+        ["row", row],
+        ["detail", detail],
+      ] as const) {
+        post.mockClear();
+        const { unmount } = renderStatus(fields, variant);
+        expect(buttonNames()).toEqual(names);
+        fireEvent.click(screen.getByRole("button"));
         await waitFor(() =>
           expect(post).toHaveBeenCalledWith(
             expect.objectContaining({
-              url: `/api/dreamer/proposals/p-1/${click.path}`,
+              url: `/api/dreamer/proposals/p-1/${endpoint}`,
             }),
           ),
         );
-      });
+        unmount();
+      }
+    },
+  );
+
+  it.each([
+    ["not applied, no Sink takes it", { sink: null, apply: null }],
+    ["applied, superseded since", { sink: null, apply: onComputer("done") }],
+    [
+      "failed, no Sink takes it any more",
+      { sink: null, apply: pullRequest("failed") },
+    ],
+    [
+      "waiting for the computer",
+      { sink: "archestra_cli", apply: onComputer("running") },
+    ],
+    [
+      "not applied, on another person's computer",
+      { sink: "archestra_cli", apply: null, fromViewer: false },
+    ],
+    [
+      "applied on another person's computer",
+      { sink: "archestra_cli", apply: onComputer("done"), fromViewer: false },
+    ],
+    [
+      "failed on another person's computer",
+      { sink: "archestra_cli", apply: onComputer("failed"), fromViewer: false },
+    ],
+  ] as const)("%s offers no button", (_name, fields) => {
+    for (const variant of ["row", "detail"] as const) {
+      const { unmount } = renderStatus(fields, variant);
+      expect(buttonNames()).toEqual([]);
+      unmount();
     }
-  }
+  });
 
   it("a computer's apply superseded while it waited neither waits nor polls", () => {
     const waiting = {
@@ -180,61 +167,40 @@ describe("ApplyStatus", () => {
     }
   });
 
-  it("links an opened pull request by its repo and number", () => {
-    const opened = {
-      sink: null,
-      apply: {
-        ...APPLY_FIELDS,
-        sink: "pull_request",
-        state: "done",
-        url: "https://github.com/acme/tools/pull/7",
-        pullRequestState: "open",
-      },
-    } as const;
-    for (const variant of ["row", "detail"] as const) {
-      const { unmount } = renderStatus(opened, variant);
+  it.each([
+    ["row", "open", null],
+    ["row", "merged", "Merged"],
+    ["row", "closed", "Closed"],
+    ["detail", "open", "Pull request opened:"],
+    ["detail", "merged", "Pull request merged:"],
+    ["detail", "closed", "Pull request closed:"],
+  ] as const)(
+    "%s: an opened pull request, %s, links by repo and number",
+    (variant, pullRequestState, label) => {
+      renderStatus(
+        {
+          sink: null,
+          apply: {
+            ...APPLY_FIELDS,
+            sink: "pull_request",
+            state: "done",
+            url: "https://github.com/acme/tools/pull/7",
+            pullRequestState,
+          },
+        },
+        variant,
+      );
       expect(
         screen.getByRole("link", { name: "acme/tools#7" }),
       ).toHaveAttribute("href", "https://github.com/acme/tools/pull/7");
-      unmount();
-    }
-  });
-
-  it("says when the pull request was merged or closed", () => {
-    const shown = {
-      row: { open: null, merged: "Merged", closed: "Closed" },
-      detail: {
-        open: "Pull request opened:",
-        merged: "Pull request merged:",
-        closed: "Pull request closed:",
-      },
-    } as const;
-    for (const variant of ["row", "detail"] as const) {
-      for (const state of ["open", "merged", "closed"] as const) {
-        const { unmount } = renderStatus(
-          {
-            sink: null,
-            apply: {
-              ...APPLY_FIELDS,
-              sink: "pull_request",
-              state: "done",
-              url: "https://github.com/acme/tools/pull/7",
-              pullRequestState: state,
-            },
-          },
-          variant,
-        );
-        const label = shown[variant][state];
-        for (const other of ["Merged", "Closed"]) {
-          if (other !== label) {
-            expect(screen.queryByText(other)).not.toBeInTheDocument();
-          }
+      for (const other of ["Merged", "Closed"]) {
+        if (other !== label) {
+          expect(screen.queryByText(other)).not.toBeInTheDocument();
         }
-        if (label) expect(screen.getByText(label)).toBeInTheDocument();
-        unmount();
       }
-    }
-  });
+      if (label) expect(screen.getByText(label)).toBeInTheDocument();
+    },
+  );
 });
 
 // === internal ===

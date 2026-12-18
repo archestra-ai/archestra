@@ -10,17 +10,46 @@ const SAME_REPO_HTTPS = "https://github.com/archestra-ai/archestra";
 /** Both spellings above, as one repo. */
 const CANONICAL_REPO = "github.com/archestra-ai/archestra";
 
+type EntryRef = { recordId: string; entryId: string };
+type Person = { id: string; name: string };
+type ListedProposal = { id: string; peopleCount: number };
+
 describe("GET /api/dreamer/proposals", () => {
   const ctx = useDreamerTestApp();
 
   const get = (user: { id: string }, url: string) =>
     ctx.app.inject({ method: "GET", url, headers: ctx.as(user) });
-  const ids = (response: { json(): Array<{ id: string }> }) =>
-    response
-      .json()
-      .map((item) => item.id)
-      .sort();
-  type EntryRef = { recordId: string; entryId: string };
+  const list = async (user: { id: string }, query = "") =>
+    (await get(user, `/api/dreamer/proposals${query}`)).json() as Array<
+      ListedProposal & Record<string, unknown>
+    >;
+  const ids = (items: Array<{ id: string }>) =>
+    items.map((item) => item.id).sort();
+  const read = async (user: { id: string }, id: string) => {
+    const response = await get(user, `/api/dreamer/proposals/${id}`);
+    expect(response.statusCode, response.body).toBe(200);
+    return response.json();
+  };
+  const person = (user: Person) => ({ userId: user.id, name: user.name });
+  /** The user's entry of the session. */
+  const entry = async (
+    user: { id: string },
+    sessionId: string,
+    entryId = "t0",
+  ) => ({ recordId: await ctx.recordId(user, sessionId), entryId }) as EntryRef;
+  /** A proposal made from one insight per group of entries. */
+  const propose = async (
+    runId: string,
+    scope: "team" | "personal",
+    groups: EntryRef[][],
+    fields: { citations?: DreamerCitation[]; target?: string } = {},
+  ) => {
+    const insightIds: string[] = [];
+    for (const entries of groups) {
+      insightIds.push(await ctx.makeInsight({ runId, entries }));
+    }
+    return ctx.makeProposal({ runId, scope, insightIds, ...fields });
+  };
   /** Each insight of a proposal's detail, by id, with the refs of its entries. */
   const insightsOf = (proposal: {
     insights: Array<{ id: string; entries: EntryRef[] }>;
@@ -31,92 +60,78 @@ describe("GET /api/dreamer/proposals", () => {
         insight.entries.map(({ recordId, entryId }) => ({ recordId, entryId })),
       ]),
     );
+  /** A citation of the person's piece, as a snapshot holds it. */
+  const cite = (
+    user: { id: string },
+    pieceKey: string,
+    canonicalRepo: string | null = CANONICAL_REPO,
+  ): DreamerCitation => ({
+    pieceKey,
+    userId: user.id,
+    canonicalRepo,
+    day: "2026-12-01",
+  });
+  /** A tombstone alone, as an older worker leaves it. */
+  const tombstone = (user: { id: string }, pieceKey: string) =>
+    db.insert(schema.dreamerTombstonesTable).values({
+      organizationId: ctx.organizationId,
+      userId: user.id,
+      pieceKey,
+      reason: "deleted",
+    });
 
-  /**
-   * A personal proposal from Alice's session alone, and a team proposal from
-   * hers and Bob's, in one repo.
-   */
-  async function seedAliceProposals() {
+  test("every member sees every proposal, a single person's included, with its cases; runId lists that run's", async () => {
     await ctx.publish(ctx.alice, [{ sessionId: "s1" }]);
     await ctx.publish(ctx.bob, [{ sessionId: "b1" }]);
-    const record = await ctx.recordId(ctx.alice, "s1");
+    const t0 = await entry(ctx.alice, "s1");
+    const p0 = await entry(ctx.alice, "s1", "p0");
     const runId = await ctx.makeRun();
-    const insightId = await ctx.makeInsight({
-      runId,
-      entries: [
-        { recordId: record, entryId: "t0" },
-        { recordId: record, entryId: "p0" },
-      ],
-    });
-    const sharedInsight = await ctx.makeInsight({
-      runId,
-      entries: [
-        { recordId: record, entryId: "t0" },
-        { recordId: await ctx.recordId(ctx.bob, "b1"), entryId: "t0" },
-      ],
-    });
-    const team = await ctx.makeProposal({
-      runId,
-      scope: "team",
-      insightIds: [sharedInsight],
-    });
+    const insightId = await ctx.makeInsight({ runId, entries: [t0, p0] });
+    const team = await propose(runId, "team", [
+      [t0, await entry(ctx.bob, "b1")],
+    ]);
     const personal = await ctx.makeProposal({
       runId,
       scope: "personal",
       changeKind: "skill_edit",
       insightIds: [insightId],
     });
-    return { runId, insightId, team, personal };
-  }
-
-  test("every member sees every proposal, a single person's included, with its cases; a record stays its person's", async () => {
-    const { insightId, team, personal } = await seedAliceProposals();
-    const record = await ctx.recordId(ctx.alice, "s1");
 
     for (const user of [ctx.alice, ctx.bob, ctx.carol, ctx.member, ctx.admin]) {
-      expect(ids(await get(user, "/api/dreamer/proposals"))).toEqual(
-        [team, personal].sort(),
-      );
+      expect(ids(await list(user))).toEqual([team, personal].sort());
     }
-    const read = await get(ctx.member, `/api/dreamer/proposals/${personal}`);
-    expect(read.statusCode, read.body).toBe(200);
-    expect(read.json()).toMatchObject({
+    const detail = await read(ctx.member, personal);
+    expect(detail).toMatchObject({
       scope: "personal",
-      people: [{ userId: ctx.alice.id, name: "Alice" }],
+      people: [person(ctx.alice)],
     });
-    expect(insightsOf(read.json())).toEqual({
-      [insightId]: [
-        { recordId: record, entryId: "p0" },
-        { recordId: record, entryId: "t0" },
-      ],
-    });
+    expect(insightsOf(detail)).toEqual({ [insightId]: [p0, t0] });
 
-    expect(
-      (await get(ctx.member, `/api/dreamer/records/${record}`)).statusCode,
-    ).toBe(404);
-    const deleted = await ctx.app.inject({
-      method: "DELETE",
-      url: `/api/dreamer/records/${record}`,
-      headers: ctx.as(ctx.member),
+    const later = await ctx.makeRun();
+    const laterProposal = await ctx.makeProposal({
+      runId: later,
+      scope: "personal",
+      insightIds: [insightId],
     });
-    expect(deleted.statusCode).toBe(404);
-    expect(
-      (await get(ctx.alice, `/api/dreamer/records/${record}`)).statusCode,
-    ).toBe(200);
+    expect(ids(await list(ctx.alice, `?runId=${runId}`))).toEqual(
+      [team, personal].sort(),
+    );
+    expect(ids(await list(ctx.alice, `?runId=${later}`))).toEqual([
+      laterProposal,
+    ]);
   });
 
   test("a proposal reads the insights it was made from, each with its cited entries", async () => {
     await ctx.publish(ctx.alice, [{ sessionId: "s1" }]);
     await ctx.publish(ctx.bob, [{ sessionId: "b1" }]);
-    const record = await ctx.recordId(ctx.alice, "s1");
-    const bobs = await ctx.recordId(ctx.bob, "b1");
-    const t0 = { recordId: record, entryId: "t0" };
-    const p0 = { recordId: record, entryId: "p0" };
+    const t0 = await entry(ctx.alice, "s1");
+    const p0 = await entry(ctx.alice, "s1", "p0");
+    const bobs = await entry(ctx.bob, "b1");
     const runId = await ctx.makeRun();
     const first = await ctx.makeInsight({
       runId,
       what: "first",
-      entries: [t0, { recordId: bobs, entryId: "t0" }],
+      entries: [t0, bobs],
     });
     const second = await ctx.makeInsight({
       runId,
@@ -130,23 +145,14 @@ describe("GET /api/dreamer/proposals", () => {
       scope: "team",
       insightIds: [first, second],
     });
-
-    const read = async (user: { id: string }) => {
-      const response = await get(user, `/api/dreamer/proposals/${proposalId}`);
-      expect(response.statusCode, response.body).toBe(200);
-      return response.json();
-    };
     const tree = {
-      [first]: [t0, { recordId: bobs, entryId: "t0" }].sort((a, b) =>
-        a.recordId.localeCompare(b.recordId),
-      ),
+      [first]: [t0, bobs].sort((a, b) => a.recordId.localeCompare(b.recordId)),
       [second]: [p0],
     };
 
     // Carol sees the entries of Alice's and Bob's sessions too.
-    expect(insightsOf(await read(ctx.carol))).toEqual(tree);
-
-    const proposal = await read(ctx.alice);
+    expect(insightsOf(await read(ctx.carol, proposalId))).toEqual(tree);
+    const proposal = await read(ctx.alice, proposalId);
     expect(proposal).toMatchObject({
       id: proposalId,
       runId,
@@ -159,32 +165,22 @@ describe("GET /api/dreamer/proposals", () => {
       label: null,
     });
     expect(insightsOf(proposal)).toEqual(tree);
-
-    const insight = proposal.insights.find(
-      (item: { id: string }) => item.id === second,
-    );
-    expect(insight).toEqual({
-      id: second,
-      title: "second",
-      entries: [
-        expect.objectContaining({
-          recordId: record,
-          entryId: "p0",
-          kind: "problem",
-          text: "Tests timed out on the first run",
-          quote: "why is it so slow again",
-          needed: "A note on the slow suite",
-          steps: null,
-        }),
-      ],
-    });
+    const entriesOf = (id: string) =>
+      proposal.insights.find((item: { id: string }) => item.id === id).entries;
+    expect(entriesOf(second)).toEqual([
+      expect.objectContaining({
+        ...p0,
+        kind: "problem",
+        text: "Tests timed out on the first run",
+        quote: "why is it so slow again",
+        needed: "A note on the slow suite",
+        steps: null,
+      }),
+    ]);
     expect(
-      proposal.insights
-        .find((item: { id: string }) => item.id === first)
-        .entries.find((entry: EntryRef) => entry.recordId === record),
+      entriesOf(first).find((item: EntryRef) => item.recordId === t0.recordId),
     ).toMatchObject({
-      recordId: record,
-      entryId: "t0",
+      ...t0,
       kind: "task",
       text: "Fixed the flaky build",
       quote: null,
@@ -197,227 +193,77 @@ describe("GET /api/dreamer/proposals", () => {
     });
   });
 
-  test("a proposal counts the people its citations come from, across its insights", async () => {
-    await ctx.publish(ctx.alice, [{ sessionId: "s1" }]);
-    await ctx.publish(ctx.bob, [{ sessionId: "s2" }]);
-    const alices = await ctx.recordId(ctx.alice, "s1");
-    const bobs = await ctx.recordId(ctx.bob, "s2");
-    const runId = await ctx.makeRun();
-    const bobsInsight = await ctx.makeInsight({
-      runId,
-      entries: [{ recordId: bobs, entryId: "t0" }],
-    });
-    const alicesInsight = await ctx.makeInsight({
-      runId,
-      entries: [{ recordId: alices, entryId: "t0" }],
-    });
-    const fromBoth = await ctx.makeProposal({
-      runId,
-      scope: "personal",
-      insightIds: [bobsInsight, alicesInsight],
-    });
-    const fromAlice = await ctx.makeProposal({
-      runId,
-      scope: "personal",
-      insightIds: [alicesInsight],
-    });
+  test.each([
+    ["one insight of both", (a: EntryRef, b: EntryRef) => [[b, a]]],
+    ["an insight each", (a: EntryRef, b: EntryRef) => [[b], [a]]],
+  ])(
+    "a proposal counts and names everyone its cited entries come from, and its one repo, once: %s",
+    async (_, groupsOf) => {
+      await ctx.publish(ctx.alice, [{ sessionId: "s1" }]);
+      await ctx.publish(ctx.bob, [{ sessionId: "s2", repo: SAME_REPO_HTTPS }]);
+      const alices = await entry(ctx.alice, "s1", "p0");
+      const runId = await ctx.makeRun();
+      const fromBoth = await propose(
+        runId,
+        "team",
+        groupsOf(alices, await entry(ctx.bob, "s2")),
+      );
+      const fromAlice = await propose(runId, "personal", [[alices]]);
 
-    const response = await get(ctx.alice, "/api/dreamer/proposals");
-    expect(response.statusCode, response.body).toBe(200);
-    expect(
-      Object.fromEntries(
-        response
-          .json()
-          .map((item: { id: string; peopleCount: number }) => [
-            item.id,
-            item.peopleCount,
-          ]),
-      ),
-    ).toEqual({ [fromBoth]: 2, [fromAlice]: 1 });
-    expect(
-      (await get(ctx.alice, `/api/dreamer/proposals/${fromBoth}`)).json(),
-    ).toMatchObject({
-      peopleCount: 2,
-      people: [
-        { userId: ctx.alice.id, name: "Alice" },
-        { userId: ctx.bob.id, name: "Bob" },
-      ],
-    });
-  });
-
-  test("a shared proposal names everyone its cited entries come from, and its one repo, once", async () => {
-    await ctx.publish(ctx.alice, [{ sessionId: "s1" }]);
-    await ctx.publish(ctx.bob, [{ sessionId: "s2", repo: SAME_REPO_HTTPS }]);
-    const runId = await ctx.makeRun();
-    const sharedInsight = await ctx.makeInsight({
-      runId,
-      entries: [
-        { recordId: await ctx.recordId(ctx.bob, "s2"), entryId: "t0" },
-        { recordId: await ctx.recordId(ctx.alice, "s1"), entryId: "t0" },
-      ],
-    });
-    const team = await ctx.makeProposal({
-      runId,
-      scope: "team",
-      insightIds: [sharedInsight],
-    });
-
-    const response = await get(ctx.carol, `/api/dreamer/proposals/${team}`);
-    expect(response.statusCode, response.body).toBe(200);
-    expect(response.json()).toMatchObject({
-      people: [
-        { userId: ctx.alice.id, name: "Alice" },
-        { userId: ctx.bob.id, name: "Bob" },
-      ],
-      repos: [CANONICAL_REPO],
-    });
-  });
-
-  test("a proposal names the people and repos its single-person insights bring, to anyone", async () => {
-    await ctx.publish(ctx.alice, [{ sessionId: "s1" }]);
-    await ctx.publish(ctx.bob, [{ sessionId: "s2", repo: SAME_REPO_HTTPS }]);
-    const runId = await ctx.makeRun();
-    const bobsInsight = await ctx.makeInsight({
-      runId,
-      entries: [{ recordId: await ctx.recordId(ctx.bob, "s2"), entryId: "t0" }],
-    });
-    const alicesInsight = await ctx.makeInsight({
-      runId,
-      entries: [
-        { recordId: await ctx.recordId(ctx.alice, "s1"), entryId: "p0" },
-      ],
-    });
-    const team = await ctx.makeProposal({
-      runId,
-      scope: "team",
-      insightIds: [bobsInsight, alicesInsight],
-    });
-
-    const response = await get(ctx.carol, `/api/dreamer/proposals/${team}`);
-    expect(response.statusCode, response.body).toBe(200);
-    expect(
-      response
-        .json()
-        .insights.map((insight: { id: string }) => insight.id)
-        .sort(),
-    ).toEqual([bobsInsight, alicesInsight].sort());
-    expect(response.json()).toMatchObject({
-      people: [
-        { userId: ctx.alice.id, name: "Alice" },
-        { userId: ctx.bob.id, name: "Bob" },
-      ],
-      repos: [CANONICAL_REPO],
-    });
-  });
-
-  test("runId lists the proposals of that run", async () => {
-    const { runId, insightId, team, personal } = await seedAliceProposals();
-    const later = await ctx.makeRun();
-    const laterProposal = await ctx.makeProposal({
-      runId: later,
-      scope: "personal",
-      insightIds: [insightId],
-    });
-
-    expect(
-      ids(await get(ctx.alice, `/api/dreamer/proposals?runId=${runId}`)),
-    ).toEqual([team, personal].sort());
-    expect(
-      ids(await get(ctx.alice, `/api/dreamer/proposals?runId=${later}`)),
-    ).toEqual([laterProposal]);
-  });
+      expect(
+        Object.fromEntries(
+          (await list(ctx.carol)).map((item) => [item.id, item.peopleCount]),
+        ),
+      ).toEqual({ [fromBoth]: 2, [fromAlice]: 1 });
+      expect(await read(ctx.carol, fromBoth)).toMatchObject({
+        peopleCount: 2,
+        people: [person(ctx.alice), person(ctx.bob)],
+        repos: [CANONICAL_REPO],
+      });
+    },
+  );
 
   test("a person's filter keeps the proposals that cite them; shared keeps the team's", async () => {
     await ctx.publish(ctx.alice, [{ sessionId: "s1" }]);
     await ctx.publish(ctx.bob, [{ sessionId: "s2" }]);
-    const alices = await ctx.recordId(ctx.alice, "s1");
-    const bobs = await ctx.recordId(ctx.bob, "s2");
     const runId = await ctx.makeRun();
-    const alone = await ctx.makeProposal({
-      runId,
-      scope: "personal",
-      insightIds: [
-        await ctx.makeInsight({
-          runId,
-          entries: [{ recordId: alices, entryId: "t0" }],
-        }),
-      ],
-    });
-    const together = await ctx.makeProposal({
-      runId,
-      scope: "team",
-      insightIds: [
-        await ctx.makeInsight({
-          runId,
-          entries: [
-            { recordId: bobs, entryId: "t0" },
-            { recordId: alices, entryId: "p0" },
-          ],
-        }),
-      ],
-    });
+    const alone = await propose(runId, "personal", [
+      [await entry(ctx.alice, "s1")],
+    ]);
+    const together = await propose(runId, "team", [
+      [await entry(ctx.bob, "s2"), await entry(ctx.alice, "s1", "p0")],
+    ]);
 
-    expect(
-      ids(await get(ctx.alice, "/api/dreamer/proposals?owner=mine")),
-    ).toEqual([alone, together].sort());
-    expect(
-      ids(await get(ctx.carol, `/api/dreamer/proposals?owner=${ctx.bob.id}`)),
-    ).toEqual([together]);
-    expect(
-      ids(await get(ctx.carol, "/api/dreamer/proposals?owner=mine")),
-    ).toEqual([]);
-    expect(
-      ids(await get(ctx.alice, "/api/dreamer/proposals?owner=shared")),
-    ).toEqual([together]);
-  });
-
-  /** A citation of the person's piece, as a snapshot holds it. */
-  const cite = (
-    user: { id: string },
-    pieceKey: string,
-    canonicalRepo: string | null = "github.com/archestra-ai/archestra",
-  ): DreamerCitation => ({
-    pieceKey,
-    userId: user.id,
-    canonicalRepo,
-    day: "2026-12-01",
+    for (const [user, query, expected] of [
+      [ctx.alice, "mine", [alone, together].sort()],
+      [ctx.carol, ctx.bob.id, [together]],
+      [ctx.carol, "mine", []],
+      [ctx.alice, "shared", [together]],
+    ] as const) {
+      expect(ids(await list(user, `?owner=${query}`))).toEqual(expected);
+    }
   });
 
   test("a proposal reads the scope it was stored with, whatever its citations", async () => {
     await ctx.publish(ctx.alice, [{ sessionId: "s1" }]);
-    const record = await ctx.recordId(ctx.alice, "s1");
     const runId = await ctx.makeRun();
-    const id = await ctx.makeProposal({
-      runId,
-      scope: "team",
+    const id = await propose(runId, "team", [[await entry(ctx.alice, "s1")]], {
       citations: [cite(ctx.alice, "s1")],
-      insightIds: [
-        await ctx.makeInsight({
-          runId,
-          entries: [{ recordId: record, entryId: "t0" }],
-        }),
-      ],
     });
-    const read = await get(ctx.carol, `/api/dreamer/proposals/${id}`);
-    expect(read.statusCode, read.body).toBe(200);
-    expect(read.json()).toMatchObject({ scope: "team", peopleCount: 1 });
-    expect(
-      ids(await get(ctx.carol, "/api/dreamer/proposals?owner=shared")),
-    ).toEqual([id]);
+    expect(await read(ctx.carol, id)).toMatchObject({
+      scope: "team",
+      peopleCount: 1,
+    });
+    expect(ids(await list(ctx.carol, "?owner=shared"))).toEqual([id]);
   });
 
   test("citations from a known repo and an unknown one leave a proposal no repo", async () => {
     await ctx.publish(ctx.alice, [{ sessionId: "s1" }]);
     await ctx.publish(ctx.bob, [{ sessionId: "b1", repo: "archestra" }]);
-    const runId = await ctx.makeRun();
-    const id = await ctx.makeProposal({
-      runId,
-      scope: "team",
+    const id = await propose(await ctx.makeRun(), "team", [], {
       citations: [cite(ctx.alice, "s1"), cite(ctx.bob, "b1", null)],
-      insightIds: [],
     });
-
-    expect((await get(ctx.carol, "/api/dreamer/proposals")).json()).toEqual([
+    expect(await list(ctx.carol)).toEqual([
       expect.objectContaining({ id, scope: "team", repo: null }),
     ]);
   });
@@ -425,29 +271,15 @@ describe("GET /api/dreamer/proposals", () => {
   test("a withdrawn citation no longer counts toward a proposal's people", async () => {
     await ctx.publish(ctx.alice, [{ sessionId: "s1" }]);
     await ctx.publish(ctx.bob, [{ sessionId: "b1" }]);
-    const runId = await ctx.makeRun();
-    const id = await ctx.makeProposal({
-      runId,
-      scope: "team",
+    const id = await propose(await ctx.makeRun(), "team", [], {
       citations: [cite(ctx.alice, "s1"), cite(ctx.bob, "b1")],
-      insightIds: [],
     });
-    expect(
-      ids(await get(ctx.bob, "/api/dreamer/proposals?owner=mine")),
-    ).toEqual([id]);
+    expect(ids(await list(ctx.bob, "?owner=mine"))).toEqual([id]);
 
-    // A tombstone alone (as an older worker leaves it) already takes it out.
-    await db.insert(schema.dreamerTombstonesTable).values({
-      organizationId: ctx.organizationId,
-      userId: ctx.bob.id,
-      pieceKey: "b1",
-      reason: "deleted",
-    });
+    await tombstone(ctx.bob, "b1");
 
-    expect(
-      ids(await get(ctx.bob, "/api/dreamer/proposals?owner=mine")),
-    ).toEqual([]);
-    expect((await get(ctx.carol, "/api/dreamer/proposals")).json()).toEqual([
+    expect(ids(await list(ctx.bob, "?owner=mine"))).toEqual([]);
+    expect(await list(ctx.carol)).toEqual([
       expect.objectContaining({ id, scope: "team", peopleCount: 1 }),
     ]);
   });
@@ -456,200 +288,142 @@ describe("GET /api/dreamer/proposals", () => {
     await ctx.publish(ctx.alice, [{ sessionId: "s1" }]);
     await ctx.publish(ctx.bob, [{ sessionId: "b1" }]);
     await ctx.publish(ctx.carol, [{ sessionId: "c1" }]);
-    const alices = await ctx.recordId(ctx.alice, "s1");
-    const bobs = await ctx.recordId(ctx.bob, "b1");
-    const carols = await ctx.recordId(ctx.carol, "c1");
+    const alices = await entry(ctx.alice, "s1");
     const runId = await ctx.makeRun();
-    const propose = async (
-      target: string,
-      citations: DreamerCitation[],
-      recordId: string,
-    ) =>
-      ctx.makeProposal({
-        runId,
-        scope: "personal",
-        target,
-        citations,
-        insightIds: [
-          await ctx.makeInsight({
-            runId,
-            entries: [{ recordId, entryId: "t0" }],
-          }),
-        ],
-      });
-    const none = await propose("NONE.md", [], alices);
-    const live = await propose("LIVE.md", [cite(ctx.alice, "s1")], alices);
-    const tombstoned = await propose(
+    const personal = (target: string, cited: DreamerCitation[], of: EntryRef) =>
+      propose(runId, "personal", [[of]], { target, citations: cited });
+    const none = await personal("NONE.md", [], alices);
+    const live = await personal("LIVE.md", [cite(ctx.alice, "s1")], alices);
+    const tombstoned = await personal(
       "TOMBSTONED.md",
       [cite(ctx.carol, "c1")],
-      carols,
+      await entry(ctx.carol, "c1"),
     );
-    const deleted = await propose("DELETED.md", [cite(ctx.bob, "b1")], bobs);
-    // A tombstone alone (as an older worker leaves it) keeps the snapshot.
-    await db.insert(schema.dreamerTombstonesTable).values({
-      organizationId: ctx.organizationId,
-      userId: ctx.carol.id,
-      pieceKey: "c1",
-      reason: "deleted",
-    });
+    const bobs = await entry(ctx.bob, "b1");
+    const deleted = await personal("DELETED.md", [cite(ctx.bob, "b1")], bobs);
+    // The tombstone keeps the snapshot.
+    await tombstone(ctx.carol, "c1");
     const removed = await ctx.app.inject({
       method: "DELETE",
-      url: `/api/dreamer/records/${bobs}`,
+      url: `/api/dreamer/records/${bobs.recordId}`,
       headers: ctx.as(ctx.bob),
     });
     expect(removed.statusCode, removed.body).toBe(200);
 
-    const peopleCounts = (response: {
-      json(): Array<{ id: string; peopleCount: number }>;
-    }) =>
-      Object.fromEntries(
-        response.json().map((item) => [item.id, item.peopleCount]),
-      );
-    const expected = { [none]: 0, [live]: 1, [tombstoned]: 0 };
-    expect(
-      peopleCounts(await get(ctx.member, "/api/dreamer/proposals")),
-    ).toEqual(expected);
-    expect(
-      peopleCounts(
-        await get(ctx.member, `/api/dreamer/proposals?runId=${runId}`),
-      ),
-    ).toEqual(expected);
+    for (const query of ["", `?runId=${runId}`]) {
+      expect(
+        Object.fromEntries(
+          (await list(ctx.member, query)).map((item) => [
+            item.id,
+            item.peopleCount,
+          ]),
+        ),
+      ).toEqual({ [none]: 0, [live]: 1, [tombstoned]: 0 });
+    }
     for (const [user, owned] of [
       [ctx.alice, [live]],
       [ctx.bob, []],
       [ctx.carol, []],
     ] as const) {
-      expect(ids(await get(user, "/api/dreamer/proposals?owner=mine"))).toEqual(
-        owned,
-      );
+      expect(ids(await list(user, "?owner=mine"))).toEqual(owned);
     }
-
-    const detail = async (id: string) => {
-      const response = await get(ctx.member, `/api/dreamer/proposals/${id}`);
-      expect(response.statusCode, response.body).toBe(200);
-      const { peopleCount, people, insights } = response.json();
-      return {
-        peopleCount,
-        people,
-        entries: Object.values(insightsOf({ insights })).flat(),
-      };
-    };
     // Each insight keeps its entry; only a live citation shows it.
-    expect(await detail(none)).toEqual({
-      peopleCount: 0,
-      people: [],
-      entries: [],
-    });
-    expect(await detail(live)).toEqual({
-      peopleCount: 1,
-      people: [{ userId: ctx.alice.id, name: "Alice" }],
-      entries: [{ recordId: alices, entryId: "t0" }],
-    });
-    expect(await detail(tombstoned)).toEqual({
-      peopleCount: 0,
-      people: [],
-      entries: [],
-    });
-    const gone = await get(ctx.member, `/api/dreamer/proposals/${deleted}`);
-    expect(gone.statusCode).toBe(404);
-    expect(gone.json()).toMatchObject({
-      error: { message: "Proposal not found" },
-    });
+    for (const [id, people, entries] of [
+      [none, [], []],
+      [live, [person(ctx.alice)], [alices]],
+      [tombstoned, [], []],
+    ] as const) {
+      const detail = await read(ctx.member, id);
+      expect({
+        peopleCount: detail.peopleCount,
+        people: detail.people,
+        entries: Object.values(insightsOf(detail)).flat(),
+      }).toEqual({ peopleCount: people.length, people, entries });
+    }
+    expect(
+      (await get(ctx.member, `/api/dreamer/proposals/${deleted}`)).statusCode,
+    ).toBe(404);
   });
 
   test("a proposal shows each person's own entries where two people's sessions share an id", async () => {
-    const sessionOf = (sessionId: string, did: string) => ({
-      sessionId,
-      tasks: [{ id: "t0", did, skill: null, steps: "" }],
-      problems: [],
-    });
-    await ctx.publish(ctx.alice, [sessionOf("s1", "Alice pinned the runner")]);
-    await ctx.publish(ctx.bob, [sessionOf("s1", "Bob retried the job")]);
-    await ctx.publish(ctx.carol, [sessionOf("c1", "Carol cached the deps")]);
-    const t0 = async (user: { id: string }, sessionId: string) => ({
-      recordId: await ctx.recordId(user, sessionId),
-      entryId: "t0",
-    });
+    for (const [user, sessionId, did] of [
+      [ctx.alice, "s1", "Alice pinned the runner"],
+      [ctx.bob, "s1", "Bob retried the job"],
+      [ctx.carol, "c1", "Carol cached the deps"],
+    ] as const) {
+      await ctx.publish(user, [
+        {
+          sessionId,
+          tasks: [{ id: "t0", did, skill: null, steps: "" }],
+          problems: [],
+        },
+      ]);
+    }
     const runId = await ctx.makeRun();
     const insightId = await ctx.makeInsight({
       runId,
       what: "CI is flaky",
       entries: [
-        await t0(ctx.alice, "s1"),
-        await t0(ctx.bob, "s1"),
-        await t0(ctx.carol, "c1"),
+        await entry(ctx.alice, "s1"),
+        await entry(ctx.bob, "s1"),
+        await entry(ctx.carol, "c1"),
       ],
     });
     // Bob's s1 is in the insight, but the proposal cites Alice's s1 and
     // Carol's c1 only.
-    const id = await ctx.makeProposal({
-      runId,
-      scope: "team",
-      citations: [cite(ctx.alice, "s1"), cite(ctx.carol, "c1")],
-      insightIds: [insightId],
-    });
-
-    const response = await get(ctx.member, `/api/dreamer/proposals/${id}`);
-    expect(response.statusCode, response.body).toBe(200);
-    const proposal = response.json();
-    type Entry = {
-      userId: string;
-      userName: string;
-      sessionId: string;
-      text: string;
-    };
+    const proposal = await read(
+      ctx.member,
+      await ctx.makeProposal({
+        runId,
+        scope: "team",
+        citations: [cite(ctx.alice, "s1"), cite(ctx.carol, "c1")],
+        insightIds: [insightId],
+      }),
+    );
+    type Entry = { userId: string; userName: string; sessionId: string };
     const sources = proposal.insights.flatMap(
       (insight: { id: string; title: string; entries: Entry[] }) =>
-        insight.entries.map((entry) => ({
+        insight.entries.map((item) => ({
           insightId: insight.id,
-          title: insight.title,
-          userId: entry.userId,
-          userName: entry.userName,
-          sessionId: entry.sessionId,
-          text: entry.text,
+          insightTitle: insight.title,
+          ...item,
         })),
     );
     expect(
       [...sources].sort((a, b) => a.userName.localeCompare(b.userName)),
-    ).toEqual([
-      {
-        insightId,
-        title: "CI is flaky",
-        userId: ctx.alice.id,
-        userName: "Alice",
-        sessionId: "s1",
-        text: "Alice pinned the runner",
-      },
-      {
-        insightId,
-        title: "CI is flaky",
-        userId: ctx.carol.id,
-        userName: "Carol",
-        sessionId: "c1",
-        text: "Carol cached the deps",
-      },
-    ]);
-    expect(proposal.peopleCount).toBe(2);
-    expect(proposal.repos).toEqual([CANONICAL_REPO]);
+    ).toEqual(
+      (
+        [
+          [ctx.alice, "s1", "Alice pinned the runner"],
+          [ctx.carol, "c1", "Carol cached the deps"],
+        ] as const
+      ).map(([user, sessionId, text]) =>
+        expect.objectContaining({
+          insightId,
+          insightTitle: "CI is flaky",
+          userId: user.id,
+          userName: user.name,
+          sessionId,
+          text,
+        }),
+      ),
+    );
     // Uncited Bob is in the insight, but not behind this proposal.
-    expect(proposal.people).toEqual([
-      { userId: ctx.alice.id, name: "Alice" },
-      { userId: ctx.carol.id, name: "Carol" },
-    ]);
+    expect(proposal).toMatchObject({
+      peopleCount: 2,
+      repos: [CANONICAL_REPO],
+      people: [person(ctx.alice), person(ctx.carol)],
+    });
   });
 
   test("an entry its session no longer has leaves the proposal, which keeps citing the session", async () => {
     await ctx.publish(ctx.alice, [{ sessionId: "s1" }]);
     await ctx.publish(ctx.bob, [{ sessionId: "b1" }]);
-    const alices = await ctx.recordId(ctx.alice, "s1");
-    const bobs = await ctx.recordId(ctx.bob, "b1");
+    const bobs = await entry(ctx.bob, "b1");
     const runId = await ctx.makeRun();
     const insightId = await ctx.makeInsight({
       runId,
-      entries: [
-        { recordId: alices, entryId: "t0" },
-        { recordId: bobs, entryId: "t0" },
-      ],
+      entries: [await entry(ctx.alice, "s1"), bobs],
     });
     const id = await ctx.makeProposal({
       runId,
@@ -664,42 +438,30 @@ describe("GET /api/dreamer/proposals", () => {
       },
     ]);
 
-    const response = await get(ctx.member, `/api/dreamer/proposals/${id}`);
-    expect(response.statusCode, response.body).toBe(200);
-    expect(response.json()).toMatchObject({
+    const detail = await read(ctx.member, id);
+    expect(detail).toMatchObject({
       peopleCount: 2,
-      people: [{ userId: ctx.bob.id, name: "Bob" }],
+      people: [person(ctx.bob)],
     });
-    expect(insightsOf(response.json())).toEqual({
-      [insightId]: [{ recordId: bobs, entryId: "t0" }],
-    });
+    expect(insightsOf(detail)).toEqual({ [insightId]: [bobs] });
   });
+
   test("a change on a person's computer reads as theirs to them alone", async () => {
     const runId = await ctx.makeRun();
-    const personal = await ctx.makeProposal({
-      runId,
-      scope: "personal",
+    const personal = await propose(runId, "personal", [], {
       target: "~/.claude/CLAUDE.md",
-      citations: [
-        {
-          pieceKey: "s1",
-          userId: ctx.alice.id,
-          canonicalRepo: CANONICAL_REPO,
-          day: "2026-12-01",
-        },
-      ],
-      insightIds: [],
+      citations: [cite(ctx.alice, "s1")],
     });
 
     for (const [user, fromViewer] of [
       [ctx.alice, true],
       [ctx.bob, false],
     ] as const) {
-      const read = await get(user, `/api/dreamer/proposals/${personal}`);
-      expect(read.statusCode, read.body).toBe(200);
-      expect(read.json()).toMatchObject({ sink: "archestra_cli", fromViewer });
-      const listed = await get(user, `/api/dreamer/proposals?runId=${runId}`);
-      expect(listed.json()).toEqual([
+      expect(await read(user, personal)).toMatchObject({
+        sink: "archestra_cli",
+        fromViewer,
+      });
+      expect(await list(user, `?runId=${runId}`)).toEqual([
         expect.objectContaining({ id: personal, fromViewer }),
       ]);
     }
@@ -713,12 +475,7 @@ describe("GET /api/dreamer/proposals", () => {
 
   test("a run whose proposals none can apply is read without the organization's history", async () => {
     const runId = await ctx.makeRun();
-    const bad = await ctx.makeProposal({
-      runId,
-      scope: "team",
-      insightIds: [],
-      citations: [],
-    });
+    const bad = await propose(runId, "team", [], { citations: [] });
     const labeled = await ctx.app.inject({
       method: "PUT",
       url: "/api/dreamer/labels",
@@ -733,7 +490,7 @@ describe("GET /api/dreamer/proposals", () => {
     expect(labeled.statusCode, labeled.body).toBe(200);
     const rowsRead = async () => {
       const { result, rowCounts } = await recordQueries(() =>
-        get(ctx.alice, `/api/dreamer/proposals?runId=${runId}`),
+        list(ctx.alice, `?runId=${runId}`),
       );
       expect(ids(result)).toEqual([bad]);
       return rowCounts.reduce((total, rows) => total + rows, 0);

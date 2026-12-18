@@ -41,7 +41,7 @@ jobs:
       # If this fails, the first attempt's failure reaches nobody, so try
       # more than once before giving up.
       - name: Set up retry
-        uses: archestra-ai/.github/actions/retry@v1.53.0
+        uses: archestra-ai/.github/actions/retry@v1.53.1
 
       - name: Re-run the failed jobs
         env:
@@ -49,6 +49,6 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RUN_ID: ${{ github.event.workflow_run.id }}
         run: |
-          retry --delay 20 gh run rerun "${RUN_ID}" --failed && exit 0
+          retry --attempts 3 --delay 20 gh run rerun "${RUN_ID}" --failed && exit 0
           echo "::error::Could not re-run the failed jobs of run ${RUN_ID}; its failure was not reported to #alerts."
           exit 1

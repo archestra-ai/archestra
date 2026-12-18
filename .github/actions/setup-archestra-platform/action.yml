@@ -160,7 +160,7 @@ runs:
     # `retry <command...>` for the registry pulls below: transfers fail now
     # and then with a connection reset or a header timeout.
     - name: Set up retry
-      uses: archestra-ai/.github/actions/retry@4f3a3f2c56ca7eac5315cfcc65c536971476ff0c # v1.53.0
+      uses: archestra-ai/.github/actions/retry@8a50e04a391b58b54f5e3c896efb56e9b0d69d3d # v1.53.1
 
     # Fetch all three MCP dependency images concurrently. On a cache hit we
     # `docker load` the tarball; on a miss we pull from the registry. These

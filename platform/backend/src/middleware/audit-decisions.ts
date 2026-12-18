@@ -1176,6 +1176,11 @@ export const AUDIT_DECISIONS = {
     audited: true,
     model: ServiceAccountFederatedCredentialModel,
   },
+  serviceAccountDelegationsTable: {
+    audited: false,
+    reason:
+      "Child of a service account: proposing, approving and revoking are audited on the account",
+  },
   oauthClientFederatedCredentialsTable: {
     audited: true,
     model: OauthClientFederatedCredentialModel,

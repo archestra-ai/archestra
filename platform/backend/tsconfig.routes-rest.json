@@ -105,6 +105,7 @@
     "src/routes/schedule-trigger.ts",
     "src/routes/secrets.ts",
     "src/routes/oauth-client-federated-credential/oauth-client-federated-credential.routes.ts",
+    "src/routes/service-account-delegation/service-account-delegation.routes.ts",
     "src/routes/service-account-federated-credential/service-account-federated-credential.routes.ts",
     "src/routes/workload-identity-provider/workload-identity-provider.routes.ts",
     "src/routes/service-account.ts",

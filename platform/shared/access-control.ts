@@ -1298,6 +1298,10 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.CreateServiceAccountFederatedCredential]: {},
   [RouteId.UpdateServiceAccountFederatedCredential]: {},
   [RouteId.DeleteServiceAccountFederatedCredential]: {},
+  // Any member: each acts only on delegations that name the caller.
+  [RouteId.GetMyServiceAccountDelegations]: {},
+  [RouteId.ApproveServiceAccountDelegation]: {},
+  [RouteId.RevokeServiceAccountDelegation]: {},
   // Public: the OIDC token in the body is the proof, checked in the handler
   // against the account's federated credentials. The authnz layer exempts it.
   [RouteId.ExchangeWorkloadIdentityToken]: {},

@@ -673,6 +673,9 @@ export const RouteId = {
     "updateServiceAccountFederatedCredential",
   DeleteServiceAccountFederatedCredential:
     "deleteServiceAccountFederatedCredential",
+  GetMyServiceAccountDelegations: "getMyServiceAccountDelegations",
+  ApproveServiceAccountDelegation: "approveServiceAccountDelegation",
+  RevokeServiceAccountDelegation: "revokeServiceAccountDelegation",
   ExchangeWorkloadIdentityToken: "exchangeWorkloadIdentityToken",
   GetSpiffeDiscoveryDocument: "getSpiffeDiscoveryDocument",
   GetSpiffeJwks: "getSpiffeJwks",

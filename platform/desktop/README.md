@@ -1,0 +1,58 @@
+# Archestra Desktop
+
+The `archestra` program on users' computers: one Rust binary that is the CLI, the tray app (`Archestra.app` on macOS) and the MCP bridge.
+
+- **Connect:** `archestra connect` sets up Claude Code and Codex for an Archestra deployment; `disconnect` undoes it.
+- **MCP bridge:** lets agents in Archestra use MCP servers that only run on this computer. The computer polls Archestra; Archestra never connects in.
+- **Tray:** status, hosts and clients, session upload.
+
+User docs: [`docs/pages/reference/archestra-cli.md`](../../docs/pages/reference/archestra-cli.md).
+
+## Layout
+
+| Path | What |
+| --- | --- |
+| `src/main.rs`, `src/cli.rs` | Commands |
+| `src/contexts/` | Deployments the computer knows (`contexts.json`) |
+| `src/connect/` | `connect` / `disconnect` / `setup`: plans, steps, undo |
+| `src/bridge/` | MCP bridge and its per-OS autostart |
+| `src/tray/` | Tray app: shared model in `model.rs`, one backend per OS (`macos.rs`, `windows.rs`, `linux.rs`) |
+| `src/sessions/`, `src/dreamer/` | Claude Code session upload and Dreamer proposals |
+| `src/rooms/` | Rooms |
+| `src/update.rs` | Self-update (forward only) |
+| `src/links/` | `archestra://` links |
+| `tests/integration/` | Integration tests against a mock Archestra |
+| `tests/fixtures/compatibility/` | Frozen fixtures: never edit to pass a test |
+
+## Develop
+
+Run from this folder:
+
+```bash
+cargo fmt --check
+cargo clippy --all-targets --locked -- -D warnings
+cargo test --locked    # needs python3
+```
+
+- `--features dev-commands` adds `archestra dev …` for tests. Release builds leave it off.
+- Windows x86_64: set `AWS_LC_SYS_PREBUILT_NASM=1` (or install NASM).
+- With Tilt, the `desktop-build` resource builds this checkout and serves it from the local Archestra (`ARCHESTRA_CLI_DIR`).
+- CI: `Desktop Checks` (macOS, Linux, Windows) runs on PRs that touch this folder and in the merge queue.
+
+## Compatibility
+
+One program serves several Archestras of several versions. Every change keeps three rules:
+
+1. **Only forward.** Nothing installs an older program over a newer one.
+2. **Keep what older programs wrote.** Add fields with defaults; never rename, remove or change one.
+3. **Talk to every Archestra from 1.6.0 on.** New routes need a 404/400 fallback; new request fields only when the manifest lists them.
+
+`tests/integration/compatibility.rs` enforces these.
+
+## Release
+
+1. A PR that changes the binary bumps `version` in `Cargo.toml` (CI fails if you forget).
+2. On merge, `.github/workflows/build-desktop.yml` builds 6 binaries + 2 macOS disk images, signs them (one approval in #approvals), attests them and publishes `archestra-desktop-v<version>`.
+3. CI opens the lock PR (`release.lock.json`, auto-merge). Platform images built after it carry that version.
+
+Staging gets it once the lock merges. Customers get it with the next Archestra release. Devices update within minutes, forward only.

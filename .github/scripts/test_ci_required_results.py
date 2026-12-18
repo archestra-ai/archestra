@@ -64,9 +64,9 @@ class RequiredResultTests(unittest.TestCase):
                 )
         self.assertNotEqual(self.backend(RUN_SHARDS="").returncode, 0)
 
-    def archestra_cli(self, **overrides):
+    def desktop(self, **overrides):
         return subprocess.run(
-            ["bash", "-e", "-c", gate_script("on-pull-requests.yml", "archestra-cli-checks-gate")],
+            ["bash", "-e", "-c", gate_script("on-pull-requests.yml", "desktop-checks-gate")],
             env=os.environ | {
                 "INPUTS_RESULT": "success", "RUN_CHECKS": "true",
                 "CHECKS_RESULT": "success", "CLEAN_IMAGE_RESULT": "success",
@@ -74,28 +74,28 @@ class RequiredResultTests(unittest.TestCase):
             capture_output=True, text=True,
         )
 
-    def test_archestra_cli_requires_every_system_and_the_clean_image(self):
-        self.assertEqual(self.archestra_cli().returncode, 0)
+    def test_desktop_requires_every_system_and_the_clean_image(self):
+        self.assertEqual(self.desktop().returncode, 0)
         # A Windows job that the merge of the group cancelled is not a pass.
         for variable in ("INPUTS_RESULT", "CHECKS_RESULT", "CLEAN_IMAGE_RESULT"):
             for result in ("failure", "cancelled", "skipped", ""):
                 with self.subTest(variable=variable, result=result):
-                    self.assertNotEqual(self.archestra_cli(**{variable: result}).returncode, 0)
+                    self.assertNotEqual(self.desktop(**{variable: result}).returncode, 0)
 
-    def test_archestra_cli_skip_requires_explicit_input_decision(self):
+    def test_desktop_skip_requires_explicit_input_decision(self):
         skipped = {"RUN_CHECKS": "false", "CHECKS_RESULT": "skipped", "CLEAN_IMAGE_RESULT": "skipped"}
-        self.assertEqual(self.archestra_cli(**skipped).returncode, 0)
+        self.assertEqual(self.desktop(**skipped).returncode, 0)
         for result in ("failure", "cancelled", ""):
             with self.subTest(result=result):
                 self.assertNotEqual(
-                    self.archestra_cli(**skipped | {"INPUTS_RESULT": result}).returncode, 0
+                    self.desktop(**skipped | {"INPUTS_RESULT": result}).returncode, 0
                 )
         for variable in ("CHECKS_RESULT", "CLEAN_IMAGE_RESULT"):
             with self.subTest(variable=variable):
                 self.assertNotEqual(
-                    self.archestra_cli(**skipped | {variable: "failure"}).returncode, 0
+                    self.desktop(**skipped | {variable: "failure"}).returncode, 0
                 )
-        self.assertNotEqual(self.archestra_cli(**skipped | {"RUN_CHECKS": ""}).returncode, 0)
+        self.assertNotEqual(self.desktop(**skipped | {"RUN_CHECKS": ""}).returncode, 0)
 
     def frontend(self, **overrides):
         return subprocess.run(

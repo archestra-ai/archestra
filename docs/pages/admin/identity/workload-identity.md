@@ -234,7 +234,7 @@ To send grants from Archestra's own agents to another authorization server, see 
 
 A service account cannot use personal MCP connections. To run an agent on a schedule with your own connections (your Slack, your calendar), let a service account act on your behalf for that agent.
 
-1. Someone who can edit the account sets `onBehalfOf` with your user ID and the agents it covers: `PATCH /api/service-accounts/<id>` with `{"onBehalfOf": {"userId": "...", "agentIds": ["..."]}}`, or the `update_service_account` tool.
+1. Someone who can edit the account sets `onBehalfOf` with your user ID and the agents it covers: [`PATCH /api/service-accounts/<id>`](/docs/reference/api/organization#tag/service-accounts/PATCH/api/service-accounts/{id}) with `{"onBehalfOf": {"userId": "...", "agentIds": ["..."]}}`, or the [`update_service_account`](/docs/reference/archestra-mcp-server#update_service_account) tool.
 2. You approve it under **Account → Acting on your behalf**.
 
 Once approved, the account's runs of those agents resolve dynamic tools with your connections. The account still signs in and is authorized as itself, and its other agents and subagents keep its own connections.

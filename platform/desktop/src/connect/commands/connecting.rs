@@ -145,13 +145,14 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
         if crate::grant::signed_in(&home, remote.base_url()).is_some() {
             match runtime.block_on(crate::grant::whoami(&home, &remote)) {
                 Ok(who) => {
+                    // A computer signed in before the bridge linked itself
+                    // gets its local MCP servers now. Before the last line,
+                    // which the tray icon shows.
+                    link_bridge(&home, &remote, &runtime, system.bridge(), true, terminal);
                     terminal.say(&format!(
                         "archestra is signed in to {deployment} as {}. Run `archestra connect` to connect more apps.",
                         who.describe()
                     ));
-                    // A computer signed in before the bridge linked itself
-                    // gets its local MCP servers now.
-                    link_bridge(&home, &remote, &runtime, system.bridge(), terminal);
                     return Ok(Exit::Done);
                 }
                 // It ended: this login signs in again.
@@ -222,18 +223,19 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
         None if args.login => every_connectable(&rows, &deployment)?,
         // Every app is connected already (a switch back to a deployment
         // whose apps the switch put back): the run ends well, and the MCP
-        // bridge links itself as at the end of any connect.
+        // bridge links itself as at the end of any connect, with no line:
+        // the last paragraph (the notification of the tray icon) is said.
         None if args.all => match every_unconnected(&rows, &deployment, terminal) {
             Some(ids) => ids,
             None => {
-                link_bridge(&home, &remote, &runtime, bridge, terminal);
+                link_bridge(&home, &remote, &runtime, bridge, false, terminal);
                 return Ok(Exit::Done);
             }
         },
         None if args.again => match every_kept(&rows, &manifest, &deployment, terminal)? {
             Some(ids) => ids,
             None => {
-                link_bridge(&home, &remote, &runtime, bridge, terminal);
+                link_bridge(&home, &remote, &runtime, bridge, false, terminal);
                 return Ok(Exit::Done);
             }
         },
@@ -732,6 +734,12 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
     if connected && let Err(error) = config::save(&home, remote.base_url()) {
         tracing::warn!(%error, "the address of the deployment could not be saved");
     }
+    // Only a run that ended well: after a failure, the tray icon links the
+    // bridge at its next check. Before the summary, so that the last
+    // paragraph (the notification of the tray icon) stays the run's.
+    if !cancelled && !any_failed {
+        link_bridge(&home, &remote, &runtime, bridge, true, terminal);
+    }
     terminal.say("");
     let mut summary: Vec<(String, String)> = made
         .off
@@ -786,27 +794,25 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
             "`{name}` is saved as a context. `archestra context use {name}` makes it the one that commands use."
         ));
     }
-    // Only a run that ended well: after a failure, the tray icon links the
-    // bridge at its next check.
-    if !cancelled && !any_failed {
-        link_bridge(&home, &remote, &runtime, bridge, terminal);
-    }
     Ok(if any_failed { Exit::Failed } else { Exit::Done })
 }
 
 /// The MCP bridge of the deployment of a run that ended well links itself
 /// with the sign-in of this computer, and starts ([`crate::bridge::link`]):
-/// the local MCP servers run with no second approval.
+/// the local MCP servers run with no second approval. `say`: a line says
+/// that they run; a bridge that did not start is said in any case.
 fn link_bridge(
     home: &Path,
     remote: &Remote,
     runtime: &tokio::runtime::Runtime,
     bridge: &dyn crate::contexts::BridgeControl,
+    say: bool,
     terminal: &mut dyn Terminal,
 ) {
     use crate::bridge::link::{Linked, with_login};
     match runtime.block_on(with_login(home, remote.base_url(), bridge)) {
         Linked::Nothing => {}
+        Linked::Started if !say => {}
         Linked::Started => {
             terminal.say("");
             terminal.say(&format!(

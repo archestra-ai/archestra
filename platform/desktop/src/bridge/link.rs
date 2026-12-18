@@ -35,9 +35,9 @@ const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 const LOCK_STALE: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// The lock of the links of the MCP bridge on this computer: the link of
-/// [`with_login`] and the sign-in of the session uploads hold it while they
-/// register a device and save its key, so that two of them do not register
-/// two devices. `None`: another one held it too long, or it cannot be made.
+/// [`with_login`] holds it while it registers a device and saves its key,
+/// and the sign-in of the session uploads while it saves its key, so that
+/// two of them do not keep two devices. `None`: another one held it too long, or it cannot be made.
 pub(crate) fn lock(home: &Path) -> Option<OwnedLock> {
     let path = crate::layout::bridge_dir(home).join("link.lock");
     std::fs::create_dir_all(path.parent()?).ok()?;
@@ -108,7 +108,9 @@ pub(crate) async fn with_login(home: &Path, base_url: &str, bridge: &dyn BridgeC
         None => {
             // Off before the config file is there: `archestra` in the
             // background must not start the bridge before it is complete.
-            if let Err(error) = super::turn_off(&path) {
+            // Never started, not stopped by the person: a link that does
+            // not end here starts it the next time.
+            if let Err(error) = super::mark_not_started(&path) {
                 forget(&http, &control_plane).await;
                 return Linked::NotStarted(error.to_string());
             }
@@ -136,7 +138,10 @@ pub(crate) async fn with_login(home: &Path, base_url: &str, bridge: &dyn BridgeC
 
 /// Asks Archestra to remove a device that this link registered and could
 /// not keep, so that the Device tab shows no device with a lost key.
-async fn forget(http: &reqwest::Client, control_plane: &super::config::ControlPlaneConfig) {
+pub(crate) async fn forget(
+    http: &reqwest::Client,
+    control_plane: &super::config::ControlPlaneConfig,
+) {
     let removed = super::control_plane::ControlPlane::new(http.clone(), control_plane)
         .remove_device()
         .await;

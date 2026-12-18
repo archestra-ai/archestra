@@ -46,10 +46,6 @@ pub(crate) async fn sign_in_here(
         base_url: base_url.to_owned(),
         reason,
     };
-    // One registration at a time with the link of the MCP bridge
-    // ([`crate::bridge::link::lock`]): two would register two devices.
-    let _lock = crate::bridge::link::lock(home)
-        .ok_or_else(|| failed("another sign-in of this device runs".to_owned()))?;
     let mut contexts = contexts::load(home).ready()?;
     let id = contexts
         .by_address(base_url)
@@ -64,9 +60,28 @@ pub(crate) async fn sign_in_here(
         open_browser,
         setup_code: None,
     };
+    let key_before = existing
+        .as_ref()
+        .map(|config| config.control_plane.api_key.clone());
     let control_plane = sign_in(&http, base_url, &options)
         .await
         .map_err(|error| failed(error.to_string()))?;
+    // The save holds the lock of the links of the MCP bridge
+    // ([`crate::bridge::link::lock`]), not the sign-in, which can wait on
+    // the browser for minutes. A link that saved another key meanwhile
+    // keeps it, and the device of this sign-in goes again.
+    let _lock = crate::bridge::link::lock(home)
+        .ok_or_else(|| failed("another sign-in of this device runs".to_owned()))?;
+    let mut contexts = contexts::load(home).ready()?;
+    let path = contexts::commands::give_bridge_config(home, &mut contexts, &id);
+    let existing = Config::load(&path).map_err(|error| failed(error.to_string()))?;
+    if let Some(config) = &existing
+        && Some(&config.control_plane.api_key) != key_before.as_ref()
+        && !config.control_plane.api_key.is_empty()
+    {
+        crate::bridge::link::forget(&http, &control_plane).await;
+        return Ok(config.control_plane.api_key.clone());
+    }
     let key = control_plane.api_key.clone();
 
     let files = |error: String| DeviceError::Files(error);

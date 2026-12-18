@@ -328,11 +328,12 @@ pub fn turn_off(config_path: &Path) -> io::Result<bool> {
 /// programs only look whether the file is there.
 const SIGNED_OUT: &str = "signed-out";
 
-/// Turns the MCP bridge off for a logout. A bridge that was off already
-/// keeps its `stopped` file: the person stopped it. `false`: it was off
-/// already.
+/// Turns the MCP bridge off for a logout: Archestra refuses its key from
+/// then on, so the next sign-in gives it a new one. A bridge that the
+/// person stopped keeps its stop. `false`: it was off already.
 pub fn turn_off_for_sign_out(config_path: &Path) -> io::Result<bool> {
-    if !is_on(config_path) {
+    let was_on = is_on(config_path);
+    if !was_on && stopped_reason(config_path).as_deref() == Some("") {
         return Ok(false);
     }
     let path = stopped_path(config_path);
@@ -340,7 +341,7 @@ pub fn turn_off_for_sign_out(config_path: &Path) -> io::Result<bool> {
         std::fs::create_dir_all(parent)?;
     }
     std::fs::write(path, SIGNED_OUT)?;
-    Ok(true)
+    Ok(was_on)
 }
 
 /// What the `stopped` file holds when a sign-in wrote the config file but

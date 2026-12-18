@@ -516,10 +516,47 @@ fn a_bridge_signed_in_for_the_uploads_starts_with_its_key() {
     assert_eq!(started.0.lock().unwrap().len(), 2);
     assert!(crate::bridge::is_on(&path));
 
-    // The person's stop stays: a sign-in of the uploads does not change it.
+    // A logout after a sign-in of the uploads: the key goes, and the next
+    // sign-in gives the bridge a new one.
+    crate::bridge::mark_not_started(&path).unwrap();
+    assert!(!crate::bridge::turn_off_for_sign_out(&path).unwrap());
+    assert!(crate::bridge::off_for_sign_out(&path));
+
+    // The person's stop stays: a sign-in of the uploads does not change it,
+    // nor does a logout.
     crate::bridge::turn_off(&path).unwrap();
     crate::bridge::mark_not_started(&path).unwrap();
     assert!(!crate::bridge::never_started(&path));
+    assert!(!crate::bridge::turn_off_for_sign_out(&path).unwrap());
+    assert!(!crate::bridge::off_for_sign_out(&path));
+}
+
+/// A first link whose start fails leaves a bridge that was never started,
+/// not one the person stopped: the next link starts it with its key.
+#[test]
+fn a_first_link_that_does_not_start_links_again() {
+    use crate::bridge::link::{Linked, with_login};
+    struct Refused;
+    impl crate::contexts::BridgeControl for Refused {
+        fn status(&self, _: &Path) -> Result<crate::bridge::autostart::Status, String> {
+            Ok(crate::bridge::autostart::Status { running: false })
+        }
+        fn start(&self, _: &Path, _: &Path) -> Result<(), String> {
+            Err("the OS refused".to_owned())
+        }
+    }
+    let (home, remote, fake) = signed_in_home();
+    connected_to(home.path(), remote.base_url());
+    assert_eq!(
+        run(with_login(home.path(), remote.base_url(), &Refused)),
+        Linked::NotStarted("the OS refused".to_owned())
+    );
+    let started = Started::default();
+    assert_eq!(
+        run(with_login(home.path(), remote.base_url(), &started)),
+        Linked::Started
+    );
+    assert_eq!(fake.lock().unwrap().devices.len(), 1);
 }
 
 /// The tray icon and a command can link at once: the second waits for the

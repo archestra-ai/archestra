@@ -149,6 +149,9 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
                         "archestra is signed in to {deployment} as {}. Run `archestra connect` to connect more apps.",
                         who.describe()
                     ));
+                    // A computer signed in before the bridge linked itself
+                    // gets its local MCP servers now.
+                    link_bridge(&home, &remote, &runtime, system.bridge(), false, terminal);
                     return Ok(Exit::Done);
                 }
                 // It ended: this login signs in again.
@@ -774,7 +777,38 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
             "`{name}` is saved as a context. `archestra context use {name}` makes it the one that commands use."
         ));
     }
+    if !cancelled {
+        link_bridge(&home, &remote, &runtime, bridge, args.login, terminal);
+    }
     Ok(if any_failed { Exit::Failed } else { Exit::Done })
+}
+
+/// The MCP bridge of the deployment of a run that ended well links itself
+/// with the sign-in of this computer, and starts ([`crate::bridge::link`]):
+/// the local MCP servers run with no second approval. `login`: the run
+/// signed this computer in.
+fn link_bridge(
+    home: &Path,
+    remote: &Remote,
+    runtime: &tokio::runtime::Runtime,
+    bridge: &dyn crate::contexts::BridgeControl,
+    login: bool,
+    terminal: &mut dyn Terminal,
+) {
+    use crate::bridge::link::{Linked, with_login};
+    match runtime.block_on(with_login(home, remote.base_url(), bridge, login)) {
+        Linked::Nothing => {}
+        Linked::Started => {
+            terminal.say("");
+            terminal.say(&format!(
+                "The local MCP servers of {} run on this computer.",
+                host_of(remote.base_url())
+            ));
+        }
+        Linked::NotStarted(reason) => terminal.warn(&format!(
+            "The local MCP servers did not start: {reason}. Run `archestra bridge start` to start them."
+        )),
+    }
 }
 
 /// The context of the deployment of a run, when it has one: by its

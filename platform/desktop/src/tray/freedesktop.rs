@@ -1188,16 +1188,14 @@ mod tests {
                 "  8 Cancel []",
                 "  9 Codex · Not connected [icon-data=codex]",
                 "  10  [type=separator]",
-                "  11 Local MCPs [children-display=submenu]",
-                "    12 Stopped [enabled=false]",
-                "    13 Start []",
-                "  14  [type=separator]",
+                "  11 Start local MCPs []",
+                "  12  [type=separator]",
                 concat!(
-                    "  15 Version ",
+                    "  13 Version ",
                     env!("CARGO_PKG_VERSION"),
                     " [enabled=false]"
                 ),
-                "  16 Quit []",
+                "  14 Quit []",
             ]
         );
         // While a run is in work, the hosts do nothing, nor do the notes
@@ -1391,6 +1389,8 @@ mod tests {
                 // and not greyed, in a run too.
                 ("Claude Code", working, true),
                 ("Codex", off, true),
+                // The MCP bridge that stopped: a click starts it.
+                ("Start local MCPs", Icon::sign(Sign::Off), true),
             ]
         );
 
@@ -1557,12 +1557,12 @@ mod tests {
         let mut ids = Ids::default();
         let before = layout(&model::menu(&state()), &mut ids);
         let start_bridge = before
-            .find(13)
+            .find(11)
             .expect("the item")
             .action
             .clone()
             .expect("an action");
-        let quit = 16;
+        let quit = 14;
 
         let mut changed = state();
         changed.apps.remove(0);
@@ -1577,7 +1577,7 @@ mod tests {
             }
             walk(&after, action).map(|node| node.id)
         };
-        assert_eq!(find(&start_bridge), Some(13));
+        assert_eq!(find(&start_bridge), Some(11));
         assert_eq!(find(&Action::Quit), Some(quit));
         // The line of Claude Code is gone, and its id is no other item.
         assert!(after.find(7).is_none());
@@ -1627,14 +1627,18 @@ mod tests {
     /// a reading of every level leaves out none.
     #[test]
     fn the_submenus_that_a_reading_leaves_out() {
-        let tree = layout(&model::menu(&state()), &mut Ids::default());
+        let state = State {
+            sessions: Some(model::SessionsLine::default()),
+            ..state()
+        };
+        let tree = layout(&model::menu(&state), &mut Ids::default());
         let submenus: Vec<i32> = tree
             .children
             .iter()
             .filter(|node| node.submenu)
             .map(|node| node.id)
             .collect();
-        assert_eq!(submenus, [11]);
+        assert_eq!(submenus.len(), 1, "Upload sessions: {submenus:?}");
         assert_eq!(unread_submenus(&tree, 1), submenus);
         assert_eq!(unread_submenus(&tree, -1), Vec::<i32>::new());
         assert_eq!(unread_submenus(&tree, 0), Vec::<i32>::new());

@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use super::actions::Runs;
 use super::model::{
-    Account, AppLine, AppStatus, Bridge, ContextLine, Contexts, Health, PRODUCT, ProposalLine,
-    Reach, SessionsLine, Setup, Sign, State, Step,
+    Account, AppLine, AppStatus, Bridge, ContextLine, Contexts, Health, McpServer, PRODUCT,
+    ProposalLine, Reach, SessionsLine, Setup, Sign, State, Step,
 };
 use super::status::{NO_APP, setup_needs_person, setup_steps};
 use crate::bridge::Update;
@@ -843,19 +843,43 @@ fn bridge(home: &Path, current: Option<&Listed>, sources: &Sources<'_>) -> Bridg
     if !status.running {
         return Bridge::Stopped;
     }
-    let servers = state(home).and_then(|state| state.servers).map(|servers| {
-        servers
-            .into_iter()
-            .map(|server| (server.name, server.state))
-            .collect()
-    });
+    let config = contexts::current_bridge_config(home);
+    let servers = config
+        .as_deref()
+        .and_then(|config| state_file::read(&state_file::path_beside(config)))
+        .and_then(|state| state.servers)
+        .map(|servers| {
+            let channels = config.as_deref().map(channels).unwrap_or_default();
+            servers
+                .into_iter()
+                .map(|server| McpServer {
+                    channel: channels.get(&server.name).cloned(),
+                    name: server.name,
+                    state: server.state,
+                    error: server.error,
+                })
+                .collect()
+        });
     Bridge::Running { servers }
 }
 
-/// The state file of the MCP bridge of the current context.
-fn state(home: &Path) -> Option<state_file::StateFile> {
-    let config = contexts::current_bridge_config(home)?;
-    state_file::read(&state_file::path_beside(&config))
+/// The id of the catalog item of each MCP server of the config file, by
+/// its name: the line of a server opens the page of its catalog item. The
+/// state file of an MCP bridge does not have the ids.
+fn channels(config: &Path) -> std::collections::HashMap<String, String> {
+    let Ok(Some(config)) = crate::bridge::config::Config::load(config) else {
+        return std::collections::HashMap::new();
+    };
+    let mcp = config.mcp;
+    let commands = mcp
+        .commands
+        .into_iter()
+        .map(|entry| (entry.name, entry.channel));
+    let urls = mcp
+        .server_urls
+        .into_iter()
+        .map(|entry| (entry.name, entry.channel));
+    commands.chain(urls).collect()
 }
 
 #[cfg(test)]
@@ -1183,7 +1207,12 @@ mod tests {
         assert_eq!(
             state.bridge,
             Bridge::Running {
-                servers: Some(vec![("files".to_owned(), "running".to_owned())]),
+                servers: Some(vec![crate::tray::model::McpServer {
+                    name: "files".to_owned(),
+                    state: "running".to_owned(),
+                    error: None,
+                    channel: None,
+                }]),
             }
         );
         // No check ended yet.

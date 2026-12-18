@@ -973,6 +973,14 @@ pub fn perform(action: &Action, seams: &Seams<'_>) -> After {
             }
         }
         Action::Open { app } => open_client(app, seams),
+        Action::OpenMcpServer { channel, .. } => {
+            if let Some(context) = current(home) {
+                open_page(
+                    &mcp_server_page(&context.base_url, channel.as_deref()),
+                    seams,
+                );
+            }
+        }
         Action::OpenConnectPage => {
             if let Some(context) = current(home) {
                 let base_url = context.base_url.trim_end_matches('/');
@@ -2607,6 +2615,24 @@ fn open_client(id: &str, seams: &Seams<'_>) {
 
 /// Opens `address` in the browser, and says the address when it did not
 /// open.
+/// The page of a local MCP server in Archestra: the page of its catalog
+/// item, or the MCP registry when the config file does not name the item.
+/// An id is a UUID: one with other characters than those of a path segment
+/// opens the registry too.
+fn mcp_server_page(base_url: &str, channel: Option<&str>) -> String {
+    let base_url = base_url.trim_end_matches('/');
+    let segment = |channel: &&str| {
+        !channel.is_empty()
+            && channel
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    };
+    match channel.filter(segment) {
+        Some(channel) => format!("{base_url}/mcp/registry/{channel}"),
+        None => format!("{base_url}/mcp/registry"),
+    }
+}
+
 fn open_page(address: &str, seams: &Seams<'_>) {
     if !seams.desktop.open(address) {
         seams.desktop.notify(Notice::warning(format!(
@@ -2697,6 +2723,23 @@ mod tests {
     use crate::contexts::Contexts;
     use crate::tray::status::View;
 
+    /// A local MCP server opens the page of its catalog item, else the
+    /// registry: an id that is not one segment of a path opens no other
+    /// page.
+    #[test]
+    fn a_local_mcp_server_opens_the_page_of_its_catalog_item() {
+        let id = "0b6f6b1e-6c1d-4f3a-9b1a-2f5e8c7d9a10";
+        assert_eq!(
+            mcp_server_page("https://acme.example.com/", Some(id)),
+            format!("https://acme.example.com/mcp/registry/{id}")
+        );
+        for channel in [None, Some(""), Some("../settings"), Some("a?b")] {
+            assert_eq!(
+                mcp_server_page("https://acme.example.com", channel),
+                "https://acme.example.com/mcp/registry"
+            );
+        }
+    }
     #[test]
     fn an_upload_of_the_sessions_goes_on_beside_the_clients_and_the_mcp_bridge() {
         let sessions = Job::Sessions;

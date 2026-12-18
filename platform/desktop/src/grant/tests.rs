@@ -411,3 +411,86 @@ fn the_device_of_the_bridge_signs_in_with_the_grant() {
         .is_none()
     );
 }
+
+/// What a test sees of `archestra` in the background: the config files it
+/// was asked to start.
+#[derive(Default)]
+struct Started(Mutex<Vec<std::path::PathBuf>>);
+
+impl crate::contexts::BridgeControl for Started {
+    fn status(&self, _: &Path) -> Result<crate::bridge::autostart::Status, String> {
+        Ok(crate::bridge::autostart::Status { running: false })
+    }
+
+    fn start(&self, _: &Path, config: &Path) -> Result<(), String> {
+        self.0.lock().unwrap().push(config.to_owned());
+        Ok(())
+    }
+}
+
+/// `home` with the deployment of `base_url` as its connected context.
+fn connected_to(home: &Path, base_url: &str) {
+    let mut contexts = crate::contexts::load(home).ready().unwrap();
+    let id = contexts.add(base_url, None);
+    contexts.current = Some(id);
+    contexts.disconnected = false;
+    crate::contexts::save(home, &contexts).unwrap();
+}
+
+/// A connect or a login that ends well links the MCP bridge of the
+/// connected deployment with the sign-in, and starts it: no approval in the
+/// browser. A login also gives a new key to a bridge that a logout turned
+/// off; a connect leaves a linked bridge as it is.
+#[test]
+fn a_connect_with_the_sign_in_links_the_bridge_and_starts_it() {
+    use crate::bridge::link::{Linked, with_login};
+    let (home, remote, fake) = signed_in_home();
+    connected_to(home.path(), remote.base_url());
+    let started = Started::default();
+
+    let linked = run(with_login(home.path(), remote.base_url(), &started, false));
+    assert_eq!(linked, Linked::Started);
+    let contexts = crate::contexts::load(home.path()).ready().unwrap();
+    let context = contexts.connected().unwrap();
+    assert!(context.is_linked(home.path()));
+    let path = context.bridge_config_path(home.path()).unwrap();
+    let config = crate::bridge::config::Config::load(&path).unwrap().unwrap();
+    assert_eq!(config.control_plane.api_key, "archestra_dev_1");
+    assert_eq!(*started.0.lock().unwrap(), std::slice::from_ref(&path));
+    assert_eq!(fake.lock().unwrap().devices.len(), 1);
+
+    // Linked: a connect changes nothing, whether the bridge runs or not.
+    let linked = run(with_login(home.path(), remote.base_url(), &started, false));
+    assert_eq!(linked, Linked::Nothing);
+    assert_eq!(fake.lock().unwrap().devices.len(), 1);
+
+    // Off after a logout: a login registers the device again and starts it.
+    crate::bridge::turn_off(&path).unwrap();
+    let linked = run(with_login(home.path(), remote.base_url(), &started, true));
+    assert_eq!(linked, Linked::Started);
+    assert_eq!(fake.lock().unwrap().devices.len(), 2);
+    assert_eq!(started.0.lock().unwrap().len(), 2);
+}
+
+/// With no sign-in, or with another deployment connected, the bridge is
+/// not linked: `archestra bridge start` links it, with its approval.
+#[test]
+fn with_no_sign_in_the_bridge_waits_for_its_set_up() {
+    use crate::bridge::link::{Linked, with_login};
+    let (home, remote, fake) = signed_in_home();
+    let started = Started::default();
+    // Another deployment is connected.
+    connected_to(home.path(), "https://other.example.com");
+    let linked = run(with_login(home.path(), remote.base_url(), &started, true));
+    assert_eq!(linked, Linked::Nothing);
+
+    // No sign-in for the connected deployment.
+    let other = tempfile::tempdir().unwrap();
+    connected_to(other.path(), remote.base_url());
+    let linked = run(with_login(other.path(), remote.base_url(), &started, true));
+    assert_eq!(linked, Linked::Nothing);
+    let contexts = crate::contexts::load(other.path()).ready().unwrap();
+    assert!(!contexts.connected().unwrap().is_linked(other.path()));
+    assert!(started.0.lock().unwrap().is_empty());
+    assert!(fake.lock().unwrap().devices.is_empty());
+}

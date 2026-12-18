@@ -2257,7 +2257,6 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.GetRoomFile]: {},
   // Dreamer: open to every member, where the deployment turns it on; the
   // models decide which items a caller sees.
-  [RouteId.PostDreamerRecords]: {},
   [RouteId.GetDreamerRecords]: {},
   [RouteId.GetDreamerRecord]: {},
   [RouteId.StartDreamerRun]: {},

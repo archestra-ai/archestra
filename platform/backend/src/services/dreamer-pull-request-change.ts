@@ -1,4 +1,5 @@
-import { canonicalRepoOf } from "./dreamer-canonical-repo";
+import type { DreamerProposalEdit } from "@archestra/shared/dreamer";
+import { dreamerCore, wireEdit } from "./dreamer-pipeline/core";
 import { DreamerSinkError, type DreamerSinkProposal } from "./dreamer-sink";
 
 /**
@@ -24,7 +25,7 @@ export function acceptsPullRequest(proposal: DreamerSinkProposal): boolean {
       proposal.changeKind === "new_skill" ||
       proposal.changeKind === "setup") &&
     canonicalOf(proposal.repo) !== null &&
-    repoPathOf(proposal.target) !== null &&
+    dreamerCore.sinkPath(proposal.target, false) !== null &&
     proposal.body.edits.length > 0
   );
 }
@@ -45,48 +46,33 @@ export function hostRepoOf(params: {
 }
 
 /**
- * A path relative to the repo's root, as dreamer-core's `RepoPath` takes it:
- * no leading `/` or `~`, no `.`, `..` or empty parts, no backslash or drive
- * letter. Null for anything else.
- */
-export function repoPathOf(raw: string): string | null {
-  const trimmed = raw.trim();
-  const path = trimmed.startsWith("./") ? trimmed.slice(2) : trimmed;
-  const parts = path.split("/");
-  const bad =
-    !path ||
-    path.startsWith("/") ||
-    path.startsWith("~") ||
-    parts[0].includes(":") ||
-    parts.some((part) => part === "" || part === "." || part === "..") ||
-    /[\\\0]/.test(path);
-  return bad ? null : path;
-}
-
-/**
- * The file with each edit applied in order: an edit's `old` text replaced
- * with its `new` one, and an empty `old` adding `new` at the end. An edit
- * whose `old` text is no longer in the file adds its `new` text at the end
- * too; those edits are returned by number, from 1.
+ * The file with the edits applied as their fit counted them: each edit's
+ * `old` text found in the file as it is, never in text another edit wrote,
+ * and replaced with its `new` one; an empty `old` adds `new` at the end. An
+ * edit whose `old` text is no longer exactly once in the file adds what is
+ * new in it at the end, unless the file has that already; those edits are
+ * returned by number, from 1.
  */
 export function applyEdits(
   file: string,
-  edits: Array<{ old: string; new: string }>,
+  edits: DreamerProposalEdit[],
 ): { text: string; atEnd: number[] } {
   if (edits.length === 0) {
     throw new DreamerSinkError("The proposal has no edits.");
   }
-  let text = file;
-  const atEnd: number[] = [];
-  edits.forEach((edit, index) => {
-    if (edit.old !== "" && text.includes(edit.old)) {
-      text = text.replace(edit.old, () => edit.new);
-      return;
-    }
-    text = withAtEnd(text, edit.new);
-    if (edit.old !== "") atEnd.push(index + 1);
-  });
-  return { text, atEnd };
+  const outcome = dreamerCore.applyEdits({ file, edits: edits.map(wireEdit) });
+  if ("rejected" in outcome) {
+    const { rejected } = outcome;
+    throw new DreamerSinkError(
+      typeof rejected === "object" && "overlapping_edits" in rejected
+        ? `Edits ${rejected.overlapping_edits.first + 1} and ${rejected.overlapping_edits.second + 1} change the same lines of the file.`
+        : `The proposal's edits cannot be applied (${JSON.stringify(rejected)}).`,
+    );
+  }
+  return {
+    text: outcome.applied.text,
+    atEnd: outcome.applied.stale.map((index) => index + 1),
+  };
 }
 
 /**
@@ -95,7 +81,11 @@ export function applyEdits(
  */
 export function referencePath(skillFile: string, file: string): string {
   const name = file.trim();
-  if (!name || name.includes("/") || repoPathOf(name) === null) {
+  if (
+    !name ||
+    name.includes("/") ||
+    dreamerCore.sinkPath(name, false) === null
+  ) {
     throw new DreamerSinkError(`${file} is not a reference file name.`);
   }
   return `${parentOf(skillFile)}/references/${name}`;
@@ -129,7 +119,12 @@ export function pullRequestText(params: {
   const references = change.new_skill?.references.length ?? 0;
   const what =
     proposal.changeKind === "rule"
-      ? `Adds this rule to \`${path}\`:\n\n${quote(change.text.trim())}`
+      ? `Adds this rule to \`${path}\`:\n\n${quote(
+          change.edits
+            .map((edit) => edit.new)
+            .join("\n")
+            .trim(),
+        )}`
       : proposal.changeKind === "setup"
         ? `Changes the setup in \`${path}\`.`
         : proposal.changeKind === "skill_edit"
@@ -137,7 +132,7 @@ export function pullRequestText(params: {
           : `Adds the \`${skill}\` skill in \`${parentOf(path)}\`${references > 0 ? `, with ${countOf(references, "reference file", "reference files")}` : ""}.`;
   const sections = [
     `**Change.** ${what}`,
-    change.lesson.trim() && `**Why.** ${change.lesson.trim()}`,
+    change.rationale.trim() && `**Why.** ${change.rationale.trim()}`,
     `Seen in ${proposal.supportPieces} of the ${countOf(proposal.corpusPieces, "piece", "pieces")} the run looked at, by ${countOf(proposal.peopleCount, "person", "people")}.`,
     atEndNote(params.atEnd ?? []),
     `[The proposal in Dreamer](${params.proposalUrl})`,
@@ -147,30 +142,13 @@ export function pullRequestText(params: {
 
 // === internal ===
 
-/**
- * The repo as `host/owner/repo`: the Curator stores it so; a git remote
- * (a proposal from before) is read the same way.
- */
-/** The canonical `host/owner/repo` of a proposal's repo, or null. */
+/** The proposal's repo as the Curator stored it, `host/owner/repo`, or null. */
 export function canonicalOf(repo: string | null): string | null {
-  if (repo === null) return null;
-  return (
-    canonicalRepoOf(repo) ??
-    (CANONICAL_REPO.test(repo) ? repo.toLowerCase() : null)
-  );
+  return repo === null ? null : dreamerCore.canonicalRepo({ canonical: repo });
 }
-
-const CANONICAL_REPO = /^[^\s/:@]+(\/[^\s/:]+){2,}$/;
 
 function parentOf(path: string): string {
   return path.split("/").slice(0, -1).join("/");
-}
-
-/** `added` after the text, on a line of its own. */
-function withAtEnd(text: string, added: string): string {
-  if (!added.trim()) return text;
-  const head = text === "" || text.endsWith("\n") ? text : `${text}\n`;
-  return added.endsWith("\n") ? `${head}${added}` : `${head}${added}\n`;
 }
 
 function quote(text: string): string {

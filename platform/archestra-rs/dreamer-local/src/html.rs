@@ -278,6 +278,7 @@ struct Skip<'a> {
     detail: &'a str,
 }
 
+#[derive(Default)]
 struct Gathered<'a> {
     routed: Vec<&'a Value>,
     rejected: Vec<&'a Value>,
@@ -289,15 +290,7 @@ struct Gathered<'a> {
 }
 
 fn gather(scopes: &[Value]) -> Gathered<'_> {
-    let mut g = Gathered {
-        routed: Vec::new(),
-        rejected: Vec::new(),
-        abstained: Vec::new(),
-        routed_insights: HashSet::new(),
-        skipped_by_insight: HashMap::new(),
-        skip_counts: BTreeMap::new(),
-        failures: Vec::new(),
-    };
+    let mut g = Gathered::default();
     for sc in scopes {
         for p in list(sc, "routed") {
             g.routed.push(p);

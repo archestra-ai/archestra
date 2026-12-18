@@ -16,9 +16,10 @@ import {
   entryCountsLabel,
   formatDay,
   INSIGHT_KIND_LABELS,
+  listQuery,
   ofLabel,
 } from "./dreamer.utils";
-import { listQuery } from "./item-stepper";
+import type { RunListProps } from "./proposals-tab";
 
 export function InsightsTab({
   runId,
@@ -26,15 +27,7 @@ export function InsightsTab({
   ready,
   hasActiveFilters,
   onClearFilters,
-}: {
-  runId: string | undefined;
-  /** The owner filter as the server takes it; undefined for all. */
-  owner: string | undefined;
-  /** False until the run to show is known. */
-  ready: boolean;
-  hasActiveFilters: boolean;
-  onClearFilters: () => void;
-}) {
+}: RunListProps) {
   const router = useRouter();
   const query = listQuery({ runId, owner });
   const columns = useMemo(() => columnsFor(query), [query]);
@@ -85,11 +78,9 @@ const columnsFor = (query: string): ColumnDef<DreamerInsightSummary>[] => [
       <TitleCell
         title={
           <span className="flex min-w-0 items-center gap-2">
-            {row.original.kind ? (
-              <Badge variant="outline" className="shrink-0">
-                {INSIGHT_KIND_LABELS[row.original.kind]}
-              </Badge>
-            ) : null}
+            <Badge variant="outline" className="shrink-0">
+              {INSIGHT_KIND_LABELS[row.original.kind]}
+            </Badge>
             <span className="truncate">{row.original.what}</span>
           </span>
         }

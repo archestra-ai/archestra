@@ -1,14 +1,8 @@
 import { createHash } from "node:crypto";
 import { promisify } from "node:util";
 import { gunzip } from "node:zlib";
-import {
-  minerPlan,
-  minerPrompt,
-  minerVersion,
-  parseMinerAnswer,
-  readClaudeCodeSession,
-  sessionPieces,
-} from "@archestra/dreamer-rs";
+import type * as Wire from "@archestra/dreamer-rs/wire";
+import type { DreamerProblem, DreamerTask } from "@archestra/shared/dreamer";
 import CodingSessionModel from "@/models/coding-session";
 import {
   type DreamerPiece,
@@ -17,26 +11,11 @@ import {
   dreamerPromptHash,
 } from "@/models/dreamer-evidence";
 import type { DreamerRunLease } from "@/models/dreamer-write";
-import {
-  type DreamerModel,
-  type DreamerPrompt,
-  dreamerChatTurn,
-  dreamerModel,
-} from "@/services/dreamer-llm";
-import {
-  coreThresholds,
-  resolveDreamerModel,
-} from "@/services/dreamer-settings";
-import type {
-  DreamerEntryIdFloor,
-  DreamerProblem,
-  DreamerPromptHash,
-  DreamerTask,
-} from "@/types/dreamer";
-import type {
-  CodingSessionMinerCheckpoint,
-  CodingSessionMinerState,
-} from "@/types/session-upload";
+import { coreThresholds } from "@/services/dreamer-settings";
+import type { DreamerEntryIdFloor, DreamerPromptHash } from "@/types/dreamer";
+import type { CodingSessionMinerState } from "@/types/session-upload";
+import { dreamerCore, type EncodedPiece } from "./dreamer-pipeline/core";
+import type { Ask } from "./dreamer-pipeline/run/calls";
 
 /**
  * The Miner: the dreamer's review of an uploaded coding session, with the
@@ -65,85 +44,7 @@ import type {
  */
 export async function mineSession(params: {
   codingSessionId: string;
-  ask: MinerAsk;
-  signal: AbortSignal;
-  lease: DreamerRunLease;
-}): Promise<MinerSessionOutcome> {
-  return review(params);
-}
-
-export type MinerSessionOutcome = "succeeded" | "skipped";
-
-/** One call to the Miner's model: `resolveMiner` makes it. */
-export type MinerAsk = (params: {
-  prompt: DreamerPrompt;
-  signal: AbortSignal;
-}) => Promise<MinerAnswer>;
-
-export type MinerAnswer = {
-  text: string;
-  usage: { inputTokens: number; outputTokens: number };
-};
-
-// === internal ===
-
-/** One model call; the CLI allows 15 minutes for one `claude -p`. */
-const CALL_TIMEOUT_MS = 15 * 60_000;
-/** Calls for one part: an answer with no JSON is asked once more. */
-const ATTEMPTS = 2;
-/** The characters of the first prompt that name a session with no title. */
-const TITLE_CHARS = 120;
-
-const gunzipAsync = promisify(gunzip);
-
-/** The core's `Session`, as far as this module reads it. */
-type CoreSession = {
-  id: string;
-  title: string;
-  end: string | null;
-  prompts: number;
-  events: Array<{ role: string; text: string }>;
-  /** The position in the whole session of the piece's first prompt. */
-  first_prompt: number;
-};
-
-/** The core's `Record`, as far as this module reads it. */
-type CoreRecord = {
-  tasks: Array<{
-    id: string;
-    did: string;
-    skill: string;
-    steps: string;
-    prompts?: number[];
-  }>;
-  problems: Array<{
-    id: string;
-    what: string;
-    quote: string;
-    skill: string;
-    needed: string;
-    prompts?: number[];
-  }>;
-  next_ids?: CoreNextIds;
-};
-
-type CoreNextIds = { task: number; problem: number };
-
-type CorePart = { from: number; to: number };
-
-/** `dreamer_core::MinerPlan`. */
-type CoreMinerPlan =
-  | { plan: "up_to_date" }
-  | { plan: "too_short" }
-  | {
-      plan: "continue" | "fresh";
-      part: CorePart;
-      checkpoint: CodingSessionMinerCheckpoint;
-    };
-
-async function review(params: {
-  codingSessionId: string;
-  ask: MinerAsk;
+  ask: Ask;
   signal: AbortSignal;
   lease: DreamerRunLease;
 }): Promise<MinerSessionOutcome> {
@@ -161,6 +62,17 @@ async function review(params: {
   }
   return finishSession(session);
 }
+
+export type MinerSessionOutcome = "succeeded" | "skipped";
+
+// === internal ===
+
+/** Calls for one part: an answer with no JSON is asked once more. */
+const ATTEMPTS = 2;
+/** The characters of the first prompt that name a session with no title. */
+const TITLE_CHARS = 120;
+
+const gunzipAsync = promisify(gunzip);
 
 /**
  * The Miner's requests for the pieces of a session that need a model call,
@@ -194,7 +106,7 @@ export async function minerRequests(
 /** A model call the Miner needs for one piece. */
 export type MinerRequest = {
   pieceKey: string;
-  prompt: DreamerPrompt;
+  prompt: Wire.Prompt;
   /** The events the call reviews. */
   part: { from: number; to: number };
   /** Of the prompt, the record it goes on from and the id floor. */
@@ -238,7 +150,7 @@ export async function applyMinerAnswers(params: {
       outcomes.set(given.pieceKey, "dropped");
       continue;
     }
-    let outcome: MinerOutcome;
+    let outcome: Wire.MinerOutcome;
     try {
       outcome = parseAnswer(pending, given.text);
     } catch {
@@ -258,12 +170,12 @@ type LoadedSession = {
   row: NonNullable<
     Awaited<ReturnType<typeof CodingSessionModel.findForMining>>
   >;
-  pieces: CoreSession[];
+  pieces: Wire.Session[];
   /** Of each piece's prompts, by piece id. */
   promptHashes: Map<string, DreamerPromptHash[]>;
   state: CodingSessionMinerState;
   version: string;
-  thresholds: string;
+  thresholds: Wire.Thresholds;
   /** The run the review is for: every write of it is fenced by it. */
   lease: DreamerRunLease;
 };
@@ -276,11 +188,9 @@ async function loadSession(
   const row = await CodingSessionModel.findForMining(codingSessionId);
   if (!row) return null;
   const file = await gunzipAsync(row.gzip);
-  const pieces = JSON.parse(
-    sessionPieces(readClaudeCodeSession(row.sessionId, file)),
-  ) as CoreSession[];
+  const pieces = dreamerCore.readSession(row.sessionId, file);
   const state: CodingSessionMinerState = {
-    minerVersion: minerVersion(),
+    minerVersion: dreamerCore.minerVersion(),
     pieces: { ...row.minerState?.pieces },
   };
   return {
@@ -289,23 +199,23 @@ async function loadSession(
     promptHashes: promptHashesOf(row.sessionId, pieces),
     state,
     version: state.minerVersion,
-    thresholds: JSON.stringify(await coreThresholds(row.organizationId)),
+    thresholds: await coreThresholds(row.organizationId),
     lease,
   };
 }
 
 /** A piece that needs a model call, with what its answer is applied with. */
 type PendingReview = {
-  piece: CoreSession;
+  piece: Wire.Session;
+  encoded: EncodedPiece;
   ref: DreamerPiece;
   promptHashes: DreamerPromptHash[];
   read: DreamerPieceRead;
   day: string;
-  plan: Extract<CoreMinerPlan, { plan: "continue" | "fresh" }>;
-  pieceJson: string;
-  prompt: DreamerPrompt;
-  prev: string | undefined;
-  floor: string | undefined;
+  plan: Extract<Wire.MinerPlan, { plan: "continue" | "fresh" }>;
+  prompt: Wire.Prompt;
+  prev: Wire.Record | null;
+  floor: Wire.NextIds | null;
 };
 
 /**
@@ -314,7 +224,7 @@ type PendingReview = {
  */
 async function planPiece(
   session: LoadedSession,
-  piece: CoreSession,
+  piece: Wire.Session,
 ): Promise<PendingReview | null> {
   const { row, state } = session;
   const before = state.pieces[piece.id];
@@ -331,14 +241,12 @@ async function planPiece(
   const promptHashes = session.promptHashes.get(piece.id) ?? [];
   const read = await dreamerEvidence.read({ piece: ref, promptHashes });
   if (read.tombstoned) return null;
-  const pieceJson = JSON.stringify(piece);
-  const plan = JSON.parse(
-    minerPlan(
-      pieceJson,
-      session.thresholds,
-      before?.checkpoint ? JSON.stringify(before.checkpoint) : undefined,
-    ),
-  ) as CoreMinerPlan;
+  const encoded = dreamerCore.encodePiece(piece);
+  const plan = dreamerCore.minerPlan(
+    encoded,
+    session.thresholds,
+    before?.checkpoint ?? null,
+  );
 
   switch (plan.plan) {
     case "up_to_date":
@@ -356,27 +264,21 @@ async function planPiece(
     }
     case "continue":
     case "fresh": {
-      const prev =
-        plan.plan === "continue" && before?.record
-          ? JSON.stringify(before.record)
-          : undefined;
-      const idFloor =
-        plan.plan === "fresh"
-          ? idFloorOf(before?.record, read.idFloor)
-          : undefined;
+      const prev = plan.plan === "continue" ? (before?.record ?? null) : null;
       return {
         piece,
+        encoded,
         ref,
         promptHashes,
         read,
         day,
         plan,
-        pieceJson,
-        prompt: JSON.parse(
-          minerPrompt(pieceJson, JSON.stringify(plan.part), prev),
-        ) as DreamerPrompt,
+        prompt: dreamerCore.minerPrompt(encoded, plan.part, prev),
         prev,
-        floor: idFloor ? JSON.stringify(idFloor) : undefined,
+        floor:
+          plan.plan === "fresh"
+            ? idFloorOf(before?.record ?? null, read.idFloor)
+            : null,
       };
     }
   }
@@ -390,8 +292,8 @@ function requestOf(pending: PendingReview): MinerRequest {
     inputHash: hashOf([
       pending.prompt.system,
       pending.prompt.user,
-      pending.prev ?? "",
-      pending.floor ?? "",
+      pending.prev ? JSON.stringify(pending.prev) : "",
+      pending.floor ? JSON.stringify(pending.floor) : "",
     ]),
     // The version names the record row: run states quote no record ids, or
     // a retraction would scrub them (`dreamerEvidence.retract`).
@@ -403,18 +305,14 @@ function hashOf(fields: string[]): string {
   return createHash("sha256").update(JSON.stringify(fields)).digest("hex");
 }
 
-type MinerOutcome = { record: CoreRecord } | { skip: unknown };
-
 /** The answer read by the core; throws when it holds no JSON object. */
-function parseAnswer(pending: PendingReview, text: string): MinerOutcome {
-  return JSON.parse(
-    parseMinerAnswer(
-      text,
-      pending.pieceJson,
-      JSON.stringify(pending.plan.part),
-      pending.prev,
-      pending.floor,
-    ),
+function parseAnswer(pending: PendingReview, text: string): Wire.MinerOutcome {
+  return dreamerCore.parseMinerAnswer(
+    text,
+    pending.encoded,
+    pending.plan.part,
+    pending.prev,
+    pending.floor,
   );
 }
 
@@ -428,7 +326,7 @@ function parseAnswer(pending: PendingReview, text: string): MinerOutcome {
 async function applyOutcome(
   session: LoadedSession,
   pending: PendingReview,
-  outcome: MinerOutcome,
+  outcome: Wire.MinerOutcome,
 ): Promise<boolean> {
   const { row, state, lease } = session;
   const { piece, ref } = pending;
@@ -443,7 +341,7 @@ async function applyOutcome(
     const next = {
       checkpoint: null,
       record: null,
-      skipped: String(outcome.skip),
+      skipped: outcome.skip,
     };
     const retracted = await dreamerEvidence.retract({
       ...ref,
@@ -523,10 +421,10 @@ async function finishSession(
 
 /** The Miner's answer to one part; an answer with no JSON is asked once more. */
 async function answer(params: {
-  ask: MinerAsk;
+  ask: Ask;
   pending: PendingReview;
   signal: AbortSignal;
-}): Promise<MinerOutcome> {
+}): Promise<Wire.MinerOutcome> {
   let failure: unknown;
   for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
     const { text } = await params.ask({
@@ -546,13 +444,13 @@ async function answer(params: {
 
 /**
  * Past every id the piece's last record gave: its own next ids, and the
- * stored record's floor (which also counts ids links still name).
+ * stored record's floor.
  */
 function idFloorOf(
-  record: unknown,
+  record: Wire.Record | null,
   stored: DreamerEntryIdFloor | null,
-): CoreNextIds {
-  const next = (record as Partial<CoreRecord> | null)?.next_ids;
+): Wire.NextIds {
+  const next = record?.next_ids;
   return {
     task: Math.max(next?.task ?? 0, stored?.t ?? 0),
     problem: Math.max(next?.problem ?? 0, stored?.p ?? 0),
@@ -568,7 +466,7 @@ function idFloorOf(
  */
 function promptHashesOf(
   sessionId: string,
-  pieces: CoreSession[],
+  pieces: Wire.Session[],
 ): Map<string, DreamerPromptHash[]> {
   return new Map(
     pieces.map((piece) => [
@@ -578,7 +476,7 @@ function promptHashesOf(
         .map(({ text }, k) =>
           dreamerPromptHash({
             sessionId,
-            position: piece.first_prompt + k,
+            position: (piece.first_prompt ?? 0) + k,
             text,
           }),
         ),
@@ -587,7 +485,7 @@ function promptHashesOf(
 }
 
 /** `tool_errors + 2 * interruptions` of the piece (`dreamer_core::PieceFriction`). */
-function frictionOf(piece: CoreSession): number {
+function frictionOf(piece: Wire.Session): number {
   let friction = 0;
   for (const { role } of piece.events) {
     if (role === "error") friction += 1;
@@ -597,7 +495,7 @@ function frictionOf(piece: CoreSession): number {
 }
 
 /** The day the piece ended, `YYYY-MM-DD`; null when it has none that is a date. */
-function dayOf(piece: CoreSession): string | null {
+function dayOf(piece: Wire.Session): string | null {
   const day = (piece.end ?? "").slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
   const date = new Date(`${day}T00:00:00Z`);
@@ -606,7 +504,7 @@ function dayOf(piece: CoreSession): string | null {
     : null;
 }
 
-function titleOf(session: CoreSession): string {
+function titleOf(session: Wire.Session): string {
   if (session.title) return session.title;
   const first = session.events.find(({ role }) => role === "user");
   return [...(first?.text ?? "")].slice(0, TITLE_CHARS).join("");
@@ -622,12 +520,12 @@ function promptsOf(
 ): { promptHashes?: DreamerPromptHash[] } {
   const promptHashes = (entry.prompts ?? []).flatMap(
     (position) =>
-      pending.promptHashes[position - pending.piece.first_prompt] ?? [],
+      pending.promptHashes[position - (pending.piece.first_prompt ?? 0)] ?? [],
   );
   return promptHashes.length > 0 ? { promptHashes } : {};
 }
 
-function toTask(task: CoreRecord["tasks"][number]): DreamerTask {
+function toTask(task: Wire.Task): DreamerTask {
   return {
     id: task.id,
     did: task.did,
@@ -636,7 +534,7 @@ function toTask(task: CoreRecord["tasks"][number]): DreamerTask {
   };
 }
 
-function toProblem(problem: CoreRecord["problems"][number]): DreamerProblem {
+function toProblem(problem: Wire.Problem): DreamerProblem {
   return {
     id: problem.id,
     what: problem.what,
@@ -645,49 +543,3 @@ function toProblem(problem: CoreRecord["problems"][number]): DreamerProblem {
     needed: problem.needed || null,
   };
 }
-
-/**
- * The Miner's LLM key and model of the dreamer settings (else the
- * organization's defaults), and how to reach it (`dreamerModel`). Throws
- * `MinerModelError` when there is none.
- */
-export async function resolveMinerModel(
-  organizationId: string,
-): Promise<DreamerModel & { keyId: string }> {
-  const chosen = await resolveDreamerModel(organizationId, "miner");
-  if (!chosen) throw new MinerModelError(NO_MODEL);
-  const model = await dreamerModel({
-    keyId: chosen.keyId,
-    modelName: chosen.model.modelId,
-  });
-  if (!model) throw new MinerModelError(NO_MODEL);
-  return { ...model, keyId: chosen.keyId };
-}
-
-/**
- * A model call with the Miner's model (`resolveMinerModel`), as the dreamer
- * job makes its own calls (`resolveModel` in services/dreamer-job.ts).
- */
-export async function resolveMiner(organizationId: string): Promise<MinerAsk> {
-  const miner = await resolveMinerModel(organizationId);
-  return async ({ prompt, signal }) => {
-    const turn = await dreamerChatTurn({
-      ...miner,
-      source: "dreamer:miner",
-      system: prompt.system,
-      messages: [{ role: "user", content: prompt.user }],
-      cache: "system",
-      abortSignal: AbortSignal.any([
-        signal,
-        AbortSignal.timeout(CALL_TIMEOUT_MS),
-      ]),
-    });
-    return { text: turn.content, usage: turn.usage };
-  };
-}
-
-/** The Miner has no model to call: its message is for people. */
-export class MinerModelError extends Error {}
-
-const NO_MODEL =
-  "The dreamer needs the organization's default LLM API key and default model to review uploaded sessions.";

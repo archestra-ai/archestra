@@ -14,6 +14,7 @@ import {
   copyFileSync,
   mkdirSync,
   readFileSync,
+  rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -487,6 +488,73 @@ export const safeAddonTable = pgTable("safe_addon", {
         log: () => {},
       }),
       /SQL was modified in-place/,
+    );
+  },
+);
+
+test(
+  "verifies a main PR that drops one table and creates another, and still rejects wrong SQL or uncommitted drift",
+  {
+    skip: !serverDatabaseUrl && "set ARCHESTRA_MIGRATION_TEST_DATABASE_URL",
+    timeout: 180_000,
+  },
+  async (t) => {
+    const fx = await createMultiReleaseRepoFixture(t);
+    const verifyMainOnly = () =>
+      verifyPrMigrationBackports({
+        backendDir: fx.backendDir,
+        serverDatabaseUrl,
+        baseBranch: "main",
+        backportTargets: [],
+        log: () => {},
+      });
+    const gadgetsSchema = `import { pgTable, text } from "drizzle-orm/pg-core";
+export const gadgetsTable = pgTable("gadgets", {
+  id: text("id").primaryKey(),
+  label: text("label").notNull(),
+});\n`;
+
+    // Two one-sided migrations never prompt, but the verifier diffs main's
+    // snapshot against the final schemas in one step, where drizzle-kit asks
+    // whether `gadgets` is a rename of the dropped `main_only_features`.
+    rmSync(path.join(fx.schemasDir, "main-only.ts"));
+    fx.drizzleKit("generate", "--name=drop_main_only_features");
+    fx.setLastJournalWhen(HASH_TRACKED_MIGRATIONS_AFTER_WHEN + 400_000);
+    writeFileSync(path.join(fx.schemasDir, "gadgets.ts"), gadgetsSchema);
+    fx.drizzleKit("generate", "--name=add_gadgets");
+    const gadgetsEntry = fx.setLastJournalWhen(
+      HASH_TRACKED_MIGRATIONS_AFTER_WHEN + 400_001,
+    );
+    fx.git("add", ".");
+    fx.git("commit", "-qm", "feat(db): replace main_only_features with gadgets");
+    const prHead = fx.git("rev-parse", "HEAD");
+
+    await verifyMainOnly();
+
+    // SQL that leaves out a column the TypeScript schema declares.
+    writeFileSync(
+      path.join(fx.migrationsDir, `${gadgetsEntry.tag}.sql`),
+      `CREATE TABLE "gadgets" (\n\t"id" text PRIMARY KEY NOT NULL\n);\n`,
+    );
+    fx.git("add", ".");
+    fx.git("commit", "-qm", "chore: drop a column from the gadgets SQL");
+    await assert.rejects(
+      verifyMainOnly(),
+      /'gadgets\.label' expected .* got MISSING after running SQL migrations/,
+    );
+
+    // A drop-and-create left out of the migrations is still drift.
+    fx.git("reset", "--hard", prHead);
+    rmSync(path.join(fx.schemasDir, "gadgets.ts"));
+    writeFileSync(
+      path.join(fx.schemasDir, "gizmos.ts"),
+      gadgetsSchema.replaceAll("gadgets", "gizmos"),
+    );
+    fx.git("add", ".");
+    fx.git("commit", "-qm", "feat(db): rename gadgets without a migration");
+    await assert.rejects(
+      verifyMainOnly(),
+      /Interactive Drizzle prompt detected — uncommitted database schema drift exists/,
     );
   },
 );

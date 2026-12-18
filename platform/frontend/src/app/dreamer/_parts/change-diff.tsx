@@ -4,18 +4,22 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DreamerCard } from "./dreamer-ui";
 import type { DreamerProposal } from "./dreamer.query";
-import { proposalDiff } from "./dreamer.utils";
+import { type DiffFile, proposalDiff } from "./dreamer.utils";
 
 /** A change longer than this many lines shows only its start until opened. */
 const COLLAPSED_LINES = 10;
 
-/**
- * The proposal's change: the file it goes to, then its lines as a diff. Long
- * lines wrap; a change of more than ten lines shows its first ten and a
- * button for the rest.
- */
 export function ChangeDiff({ proposal }: { proposal: DreamerProposal }) {
-  const { path, lines } = proposalDiff(proposal);
+  return (
+    <div className="flex flex-col gap-3">
+      {proposalDiff(proposal).map((file) => (
+        <FileDiff key={file.path} file={file} />
+      ))}
+    </div>
+  );
+}
+
+function FileDiff({ file: { path, lines } }: { file: DiffFile }) {
   const [expanded, setExpanded] = useState(false);
   const long = lines.length > COLLAPSED_LINES;
   const shown = long && !expanded ? lines.slice(0, COLLAPSED_LINES) : lines;

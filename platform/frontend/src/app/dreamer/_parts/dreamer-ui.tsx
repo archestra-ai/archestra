@@ -48,16 +48,13 @@ export function MonoChip({ children }: { children: ReactNode }) {
   );
 }
 
-/**
- * The people and the repos an item comes from, as one row of chips: names
- * first, then repos in mono. Nothing when there are none.
- */
+/** People, then repos in mono, as one row of chips. */
 export function SourceChips({
   people = [],
-  repos,
+  repos = [],
 }: {
   people?: string[];
-  repos: string[];
+  repos?: string[];
 }) {
   if (people.length === 0 && repos.length === 0) return null;
   return (

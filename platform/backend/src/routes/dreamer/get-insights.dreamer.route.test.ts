@@ -1,4 +1,5 @@
 import { describe, expect, test } from "@/test";
+import { dreamerProposalBody } from "@/test/dreamer-proposal-body";
 import { useDreamerTestApp } from "@/test/dreamer-route-app";
 
 describe("GET /api/dreamer/insights", () => {
@@ -8,8 +9,8 @@ describe("GET /api/dreamer/insights", () => {
     ctx.app.inject({ method: "GET", url, headers: ctx.as(user) });
 
   test("an insight from two people is the team's; from one, personal; everyone sees both", async () => {
-    await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
-    await ctx.send(ctx.bob, [{ sessionId: "s2" }]);
+    await ctx.publish(ctx.alice, [{ sessionId: "s1" }]);
+    await ctx.publish(ctx.bob, [{ sessionId: "s2" }]);
     const s1 = await ctx.recordId(ctx.alice, "s1");
     const s2 = await ctx.recordId(ctx.bob, "s2");
     const runId = await ctx.makeRun();
@@ -51,8 +52,8 @@ describe("GET /api/dreamer/insights", () => {
   });
 
   test("a shared insight shows another person's entries to everyone in the organization", async () => {
-    await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
-    await ctx.send(ctx.bob, [{ sessionId: "s2" }]);
+    await ctx.publish(ctx.alice, [{ sessionId: "s1" }]);
+    await ctx.publish(ctx.bob, [{ sessionId: "s2" }]);
     const insightId = await ctx.makeInsight({
       runId: await ctx.makeRun(),
       entries: [
@@ -81,8 +82,8 @@ describe("GET /api/dreamer/insights", () => {
    * problem and Bob's task; a team proposal and a personal one made from it.
    */
   async function seedCountedInsight() {
-    await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
-    await ctx.send(ctx.bob, [{ sessionId: "s2", problems: [] }]);
+    await ctx.publish(ctx.alice, [{ sessionId: "s1" }]);
+    await ctx.publish(ctx.bob, [{ sessionId: "s2", problems: [] }]);
     const alices = await ctx.recordId(ctx.alice, "s1");
     const bobs = await ctx.recordId(ctx.bob, "s2");
     const runId = await ctx.makeRun();
@@ -94,17 +95,15 @@ describe("GET /api/dreamer/insights", () => {
         { recordId: bobs, entryId: "t0" },
       ],
     });
-    const lesson = (scope: "team" | "personal") =>
-      ctx.makeLesson({ runId, scope, insightIds: [insightId] });
     const team = await ctx.makeProposal({
       runId,
       scope: "team",
-      lessonIds: [await lesson("team")],
+      insightIds: [insightId],
     });
     const personal = await ctx.makeProposal({
       runId,
       scope: "personal",
-      lessonIds: [await lesson("personal")],
+      insightIds: [insightId],
     });
     return { insightId, team, personal };
   }
@@ -145,8 +144,8 @@ describe("GET /api/dreamer/insights", () => {
 
   test("the pieces a session was cut into at its compactions are one session", async () => {
     // Alice's `s1` and its continuation `s1-c1`, and Bob's own `s1`.
-    await ctx.send(ctx.alice, [{ sessionId: "s1" }, { sessionId: "s1-c1" }]);
-    await ctx.send(ctx.bob, [{ sessionId: "s1" }]);
+    await ctx.publish(ctx.alice, [{ sessionId: "s1" }, { sessionId: "s1-c1" }]);
+    await ctx.publish(ctx.bob, [{ sessionId: "s1" }]);
     await ctx.makeInsight({
       runId: await ctx.makeRun(),
       entries: [
@@ -161,7 +160,7 @@ describe("GET /api/dreamer/insights", () => {
   });
 
   test("an insight's page shows its kind, description and the quotes of its own entries", async () => {
-    await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
+    await ctx.publish(ctx.alice, [{ sessionId: "s1" }]);
     const s1 = await ctx.recordId(ctx.alice, "s1");
     const insightId = await ctx.makeInsight({
       runId: await ctx.makeRun(),
@@ -188,7 +187,7 @@ describe("GET /api/dreamer/insights", () => {
   });
 
   test("an insight whose run made no proposal has no session total", async () => {
-    await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
+    await ctx.publish(ctx.alice, [{ sessionId: "s1" }]);
     await ctx.makeInsight({
       runId: await ctx.makeRun(),
       entries: [
@@ -224,27 +223,25 @@ describe("GET /api/dreamer/insights", () => {
     expect(alices.proposals[0]).toMatchObject({
       changeKind: "rule",
       target: "CLAUDE.md",
-      body: { rule: "Check the runner image before rerunning CI." },
+      body: dreamerProposalBody(),
       label: null,
     });
     expect(proposalIds(await read(ctx.carol))).toEqual([team, personal].sort());
   });
 
-  test("an insight's page says why the last run that curated it proposed no change, until one proposes a change", async () => {
-    await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
+  test("an insight's page says why the last run that curated it proposed no change", async () => {
+    await ctx.publish(ctx.alice, [{ sessionId: "s1" }]);
     const entries = [
       { recordId: await ctx.recordId(ctx.alice, "s1"), entryId: "t0" },
     ];
-    const first = await ctx.makeRun();
-    const insightId = await ctx.makeInsight({ runId: first, entries });
-    await ctx.makeLesson({
-      runId: first,
-      scope: "personal",
-      insightIds: [insightId],
-      changeKind: "none",
-      whyNone: { reason: "A recurring task", category: "no_matching_sink" },
+    const runId = await ctx.makeRun();
+    const unchanged = await ctx.makeInsight({
+      runId,
+      entries,
+      noChange: { reason: "A recurring task", category: "no_matching_sink" },
     });
-    const read = async () => {
+    const undecided = await ctx.makeInsight({ runId, entries });
+    const read = async (insightId: string) => {
       const response = await get(
         ctx.carol,
         `/api/dreamer/insights/${insightId}`,
@@ -253,22 +250,15 @@ describe("GET /api/dreamer/insights", () => {
       return response.json();
     };
 
-    expect((await read()).noChange).toEqual({
+    expect((await read(unchanged)).noChange).toEqual({
       reason: "A recurring task",
       category: "no_matching_sink",
     });
-
-    await ctx.makeLesson({
-      runId: await ctx.makeRun(),
-      scope: "personal",
-      insightIds: [insightId],
-      changeKind: "rule",
-    });
-    expect((await read()).noChange).toBeNull();
+    expect((await read(undecided)).noChange).toBeNull();
   });
 
   test("a run lists the insights it touched", async () => {
-    await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
+    await ctx.publish(ctx.alice, [{ sessionId: "s1" }]);
     const record = await ctx.recordId(ctx.alice, "s1");
     const first = await ctx.makeRun();
     const second = await ctx.makeRun();
@@ -289,8 +279,8 @@ describe("GET /api/dreamer/insights", () => {
   });
 
   test("mine keeps the caller's own insights, shared the team's, a person's filter those with an entry of theirs", async () => {
-    await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
-    await ctx.send(ctx.bob, [{ sessionId: "s2" }]);
+    await ctx.publish(ctx.alice, [{ sessionId: "s1" }]);
+    await ctx.publish(ctx.bob, [{ sessionId: "s2" }]);
     const s1 = await ctx.recordId(ctx.alice, "s1");
     const s2 = await ctx.recordId(ctx.bob, "s2");
     const runId = await ctx.makeRun();

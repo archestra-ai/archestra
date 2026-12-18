@@ -36,6 +36,21 @@ const oauthAccessToken = pgTable(
       () => oauthClientFederatedCredentialsTable.id,
       { onDelete: "cascade" },
     ),
+    /**
+     * The `oauth_client_workload_agents.id` a token was issued to through a
+     * Workload Authorization Grant. Such a token is valid only while that
+     * agent is still known, so forgetting the agent, or deleting or narrowing
+     * its provider, revokes it. Not a foreign key: a cascade would scan this
+     * table once per agent removed; the model deletes these tokens in one
+     * statement instead.
+     */
+    workloadAgentId: uuid("workload_agent_id"),
+    /**
+     * The one MCP gateway a client's token may be used at, when the grant
+     * named it as its `resource`. Null leaves the token valid at every
+     * gateway the client is allowed on.
+     */
+    boundGatewayId: uuid("bound_gateway_id"),
     refreshId: text("refresh_id").references(() => oauthRefreshToken.id, {
       onDelete: "set null",
     }),

@@ -4,6 +4,7 @@ import {
   createLocalJWKSet,
   decodeJwt,
   decodeProtectedHeader,
+  type JSONWebKeySet,
   type JWTPayload,
   errors as joseErrors,
   jwtVerify,
@@ -13,8 +14,13 @@ import AuditLogModel from "@/models/audit-log";
 import { ApiError } from "@/types";
 import type { AuditOutcome } from "@/types/audit-log";
 import type { FederatedCredentialClaimConditions } from "@/types/service-account-federated-credential";
+import type { SelectWorkloadIdentityProvider } from "@/types/workload-identity-provider";
 import { isPrivateOrLoopbackHostname } from "@/utils/network";
-import { OidcIssuerKeysError, oidcIssuerKeys } from "./oidc-issuer-keys";
+import {
+  type IssuerKeySource,
+  OidcIssuerKeysError,
+  oidcIssuerKeys,
+} from "./oidc-issuer-keys";
 
 /*
  * The checks every workload OIDC token passes before it acts as a service
@@ -46,15 +52,15 @@ export const ALLOWED_ALGORITHMS = ["RS256", "ES256"];
  * first, when the candidates are read.
  */
 export type FederatedTrustPolicy = {
-  audience: string;
-  subject: string;
+  audience: string | null;
+  subject: string | null;
   claimConditions: FederatedCredentialClaimConditions;
 };
 
 /**
  * The server fetches the issuer's discovery document and keys, so an issuer
- * on a private or loopback address is refused when a credential is saved as
- * well as at fetch time.
+ * on a private or loopback address is refused when a provider is made for it
+ * as well as at fetch time.
  */
 export function assertPublicIssuer(issuer: string): void {
   if (isPrivateOrLoopbackHostname(new URL(issuer).hostname))
@@ -79,18 +85,20 @@ export function readUnverified(
   }
 }
 
+/** Verify a workload's token with the keys of the provider it names. */
 export async function verifyIssuerToken(params: {
   token: string;
-  issuer: string;
+  provider: SelectWorkloadIdentityProvider;
 }): Promise<
   | { ok: true; claims: VerifiedClaims }
   | { ok: false; reason: string; message: string }
 > {
+  const { provider } = params;
   const attempt = async (refresh: boolean) => {
-    const keys = await oidcIssuerKeys.getKeySet(params.issuer, { refresh });
+    const keys = await providerKeySet(provider, refresh);
     return jwtVerify(params.token, createLocalJWKSet(keys), {
       algorithms: ALLOWED_ALGORITHMS,
-      issuer: params.issuer,
+      issuer: provider.issuer,
       clockTolerance: CLOCK_SKEW_SECONDS,
       requiredClaims: ["exp", "iat", "sub", "aud"],
     });
@@ -102,7 +110,12 @@ export async function verifyIssuerToken(params: {
       ({ payload } = await attempt(false));
     } catch (error) {
       // A key we have not seen: the issuer may have rotated since we cached.
-      if (!(error instanceof joseErrors.JWKSNoMatchingKey)) throw error;
+      // Pasted keys have nothing to refresh.
+      if (
+        !(error instanceof joseErrors.JWKSNoMatchingKey) ||
+        provider.keySource === "inline_jwks"
+      )
+        throw error;
       ({ payload } = await attempt(true));
     }
   } catch (error) {
@@ -151,6 +164,27 @@ export async function verifyIssuerToken(params: {
   return { ok: true, claims: { ...payload, exp, iat, sub } };
 }
 
+/** A provider's keys, from the one place the provider names. */
+export async function providerKeySet(
+  provider: SelectWorkloadIdentityProvider,
+  refresh: boolean,
+): Promise<JSONWebKeySet> {
+  if (provider.keySource === "inline_jwks") {
+    if (!provider.jwks)
+      throw new Error("A provider with pasted keys has no keys stored");
+    return provider.jwks as JSONWebKeySet;
+  }
+  let source: IssuerKeySource;
+  if (provider.keySource === "jwks_url") {
+    if (!provider.jwksUrl)
+      throw new Error("A provider with a JWK Set URL has no URL stored");
+    source = { kind: "jwks_url", url: provider.jwksUrl };
+  } else {
+    source = { kind: "issuer_metadata", issuer: provider.issuer };
+  }
+  return oidcIssuerKeys.getKeySetFrom(source, { refresh });
+}
+
 export function toAudienceList(aud: JWTPayload["aud"]): string[] {
   if (typeof aud === "string") return [aud];
   if (Array.isArray(aud)) return aud.filter((v) => typeof v === "string");
@@ -163,12 +197,21 @@ export function mismatchReason(params: {
   audiences: string[];
 }): string | null {
   const { credential, claims, audiences } = params;
-  if (!audiences.includes(credential.audience)) return "audience_mismatch";
+  if (!credential.audience || !audiences.includes(credential.audience))
+    return "audience_mismatch";
   if (claims.sub !== credential.subject) return "subject_mismatch";
-  for (const [claim, expected] of Object.entries(credential.claimConditions)) {
+  const claim = unmetClaimCondition(credential.claimConditions, claims);
+  return claim === null ? null : `claim_mismatch:${claim}`;
+}
+
+/** The first claim condition a token's claims do not meet, or null. */
+export function unmetClaimCondition(
+  conditions: FederatedCredentialClaimConditions,
+  claims: JWTPayload,
+): string | null {
+  for (const [claim, expected] of Object.entries(conditions)) {
     const actual = claims[claim];
-    if (!isScalar(actual) || String(actual) !== expected)
-      return `claim_mismatch:${claim}`;
+    if (!isScalar(actual) || String(actual) !== expected) return claim;
   }
   return null;
 }

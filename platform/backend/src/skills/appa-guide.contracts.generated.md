@@ -913,9 +913,33 @@ Protocol constraints:
 
 OpenAPPA rejects responses containing unknown keys, null values, empty audience objects, duplicate emitted effects, or values outside configured permits. If a response violates permits, OpenAPPA denies the call and logs the violating field and allowed set (e.g. `field=delta.audience allowed=declaration.audiences`) without echoing the unvetted value. Built-in model classifiers return the inner `answer` object directly.
 
+An annotator that uses `command` or `url` MAY return a `refusal` object instead of an `answer` object:
+
+```json
+{
+  "version": 1,
+  "refusal": {
+    "retry": "revise",
+    "arguments": ["network_hosts"]
+  }
+}
+```
+
+Refusal constraints:
+- The response MUST include `"version": 1` and either `answer` or `refusal`. The response MUST NOT include both.
+- `refusal` MUST include `retry`. Its value MUST be `"revise"`, `"later"`, or `"after_repair"`.
+  - `"revise"` indicates that the agent must change the call arguments before retrying.
+  - `"later"` indicates that the same call can succeed later without changes.
+  - `"after_repair"` indicates that an operator must repair the deployment first.
+- `refusal` MAY include `arguments` only when `retry` is `"revise"`. In all other cases, omit `arguments`.
+- When present, `arguments` MUST be a JSON array of 0 to 8 unique strings (not `null`). Each string MUST be 1 to 64 ASCII characters matching `^[A-Za-z_][A-Za-z0-9_-]*$`.
+- `refusal` MUST NOT include unknown keys.
+
+OpenAPPA treats a refusal as no answer. If the route declares `on_no_answer`, OpenAPPA uses that fallback. Otherwise, OpenAPPA refuses the call with `missing_fact` and the retry hint. OpenAPPA builds model feedback from the validated argument names. If any constraint fails, OpenAPPA discards the entire refusal and uses `after_repair` as the retry hint.
+
 Annotations are bound strictly to the specific call evaluated. Any change to call arguments requires a fresh annotation. Replaying a recorded session reuses cached annotations and membership data without re-querying annotators.
 
-If an annotator fails, times out, or returns values outside its permits, the call is denied. OpenAPPA checks that the answer uses permitted values; the annotator is responsible for classifying the call correctly.
+Without `on_no_answer`, OpenAPPA denies the call if an annotator fails, times out, or returns values outside its permits. OpenAPPA checks that the answer uses permitted values; the annotator is responsible for classifying the call correctly.
 
 ### Test an annotator
 

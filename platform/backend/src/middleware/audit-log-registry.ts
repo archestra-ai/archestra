@@ -60,6 +60,7 @@ import TeamModel from "@/models/team";
 import UserLimitUsageResetModel from "@/models/user-limit-usage-reset";
 import UserTokenModel from "@/models/user-token";
 import VirtualApiKeyModel from "@/models/virtual-api-key";
+import WorkloadIdentityProviderModel from "@/models/workload-identity-provider";
 import { findConnectedDeviceForAudit } from "@/services/connected-device";
 import { type AuditEventName, AuditEventNameSchema } from "@/types/audit-log";
 import type { AuditableRouteConfig } from "@/types/audit-route-config";
@@ -1269,6 +1270,25 @@ export const AUDITABLE_ROUTES: Record<string, AuditableRouteConfig> = {
     resourceIdParam: "credentialId",
     fetchById: (id, orgId) =>
       OauthClientFederatedCredentialModel.findByIdForAudit(id, orgId),
+  },
+  // The credential is the audited resource; the agent is in the path.
+  "/api/oauth-clients/:id/federated-credentials/:credentialId/agents/:agentId":
+    {
+      resourceType: "oauthClientFederatedCredential",
+      resourceIdParam: "credentialId",
+      action: "oauthClientFederatedCredential.agent_removed",
+      fetchById: (id, orgId) =>
+        OauthClientFederatedCredentialModel.findByIdForAudit(id, orgId),
+    },
+  "/api/workload-identity-providers": {
+    resourceType: "workloadIdentityProvider",
+    fetchById: (id, orgId) =>
+      WorkloadIdentityProviderModel.findByIdForAudit(id, orgId),
+  },
+  "/api/workload-identity-providers/:id": {
+    resourceType: "workloadIdentityProvider",
+    fetchById: (id, orgId) =>
+      WorkloadIdentityProviderModel.findByIdForAudit(id, orgId),
   },
   // SPDX-SnippetEnd
   "/api/oauth-clients/:id/rotate-secret": {

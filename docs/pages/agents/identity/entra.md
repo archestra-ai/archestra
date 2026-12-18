@@ -138,7 +138,7 @@ Create one agent identity per Archestra agent, and grant it only the APIs that a
 
 Point Archestra at the blueprint, so it can request a token for each agent identity.
 
-1. Go to **Settings → Identity Providers**, click **Edit** on **Microsoft Entra ID**, and open **Tool Access**.
+1. Go to **Settings → Identity Providers → Single Sign-On**, click **Edit** on **Microsoft Entra ID**, and open **Tool Access**.
 2. Under **Entra Agent ID**, paste `<blueprint-id>` into **Agent Identity Blueprint Client ID**.
 3. Paste the certificate's private key into **Certificate Private Key** and its thumbprint into **Certificate Thumbprint**. To test with a secret, use **Blueprint Client Secret** instead.
 4. Click **Update Provider**.

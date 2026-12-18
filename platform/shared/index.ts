@@ -96,3 +96,4 @@ export * from "./types";
 export * from "./utils";
 export * from "./visibility";
 export * from "./websocket";
+export * from "./workload-identity";

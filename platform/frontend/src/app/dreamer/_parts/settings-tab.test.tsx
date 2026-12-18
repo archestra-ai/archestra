@@ -32,10 +32,18 @@ const SETTINGS: DreamerSettings = {
   updatedAt: null,
 };
 
-/** The server: the dreamer settings, and no LLM keys or models. */
+/** The Miner's key, of the provider a test gives it. */
+const minerKey = (provider: string) => ({
+  id: MINER_KEY_ID,
+  name: "Shared key",
+  provider,
+  scope: "org",
+});
+
+/** The server: the dreamer settings, the Miner's key, and no models. */
 const GET_RESPONSES: Record<string, unknown> = {
   "/api/dreamer/settings": SETTINGS,
-  "/api/llm-provider-api-keys/available": [],
+  "/api/llm-provider-api-keys/available": [minerKey("openrouter")],
   "/api/llm-models/available": [],
   "/api/dreamer/settings/repo-access": {
     githubAppConfigId: null,
@@ -57,15 +65,18 @@ function renderTab() {
 describe("SettingsTab", () => {
   let put: ReturnType<typeof vi.spyOn>;
 
+  let responses: Record<string, unknown>;
+
   beforeEach(() => {
+    responses = { ...GET_RESPONSES };
     vi.mocked(useHasPermissions).mockReturnValue({ data: false } as never);
     vi.spyOn(archestraApiClient, "get").mockImplementation((async ({
       url,
     }: {
       url: string;
     }) => {
-      if (!(url in GET_RESPONSES)) throw new Error(`Unexpected GET ${url}`);
-      return { data: GET_RESPONSES[url], error: undefined };
+      if (!(url in responses)) throw new Error(`Unexpected GET ${url}`);
+      return { data: responses[url], error: undefined };
     }) as never);
     put = vi.spyOn(archestraApiClient, "put").mockImplementation((async ({
       body,
@@ -103,6 +114,46 @@ describe("SettingsTab", () => {
         }),
       ),
     );
+  });
+
+  it("lists each stage with its key and model", async () => {
+    renderTab();
+    await screen.findByLabelText("Miner model");
+
+    for (const name of ["Stage", "Key", "Model"]) {
+      expect(screen.getByRole("columnheader", { name })).toBeInTheDocument();
+    }
+    for (const label of ["Miner key", "Curator key", "Grouper model"]) {
+      expect(screen.getByLabelText(label)).toBeInTheDocument();
+    }
+    // The Curator runs on the organization's default key: no model to pick.
+    expect(screen.queryByLabelText("Curator model")).not.toBeInTheDocument();
+  });
+
+  it("does not batch the Miner on a key other than OpenRouter's", async () => {
+    responses["/api/llm-provider-api-keys/available"] = [minerKey("anthropic")];
+    renderTab();
+    const batch = await screen.findByLabelText("Batch the Miner");
+    await waitFor(() => expect(batch).toBeDisabled());
+    expect(screen.queryByRole("note")).not.toBeInTheDocument();
+  });
+
+  it("notes the batch retention only while batching is on", async () => {
+    renderTab();
+    const batch = await screen.findByLabelText("Batch the Miner");
+    // The Miner's key is loaded: the switch is enabled by its provider.
+    await waitFor(() =>
+      expect(screen.getByLabelText("Miner key")).toHaveTextContent(
+        "Shared key",
+      ),
+    );
+    expect(batch).toBeEnabled();
+    expect(screen.queryByRole("note")).not.toBeInTheDocument();
+
+    fireEvent.click(batch);
+    expect(screen.getByRole("note")).toBeInTheDocument();
+    fireEvent.click(batch);
+    expect(screen.queryByRole("note")).not.toBeInTheDocument();
   });
 
   it("does not save a threshold outside its limits or left empty", async () => {

@@ -236,6 +236,8 @@ type SingleSelectProps = SharedProps & {
   multiple?: false;
   value: string;
   onValueChange: (value: string) => void;
+  /** Accessible name of the trigger, for a select with no visible label. */
+  ariaLabel?: string;
 };
 
 type MultiSelectProps = SharedProps & {
@@ -347,6 +349,7 @@ export function LlmModelSearchableSelect(props: LlmModelSearchableSelectProps) {
     <SearchableSelect
       value={props.value}
       onValueChange={props.onValueChange}
+      ariaLabel={props.ariaLabel}
       placeholder={placeholder}
       searchPlaceholder={searchPlaceholder}
       disabled={disabled}

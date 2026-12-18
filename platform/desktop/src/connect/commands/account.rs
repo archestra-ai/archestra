@@ -106,9 +106,11 @@ pub fn logout(args: &LogoutArgs, host: &mut Host<'_>) -> Exit {
             }
         };
     }
-    // The device first: a device of the grant authenticates its removal
-    // with the grant, which the sign-out ends.
-    let device = sign_out_device(&home, &origin);
+    // A device of the grant first: it authenticates its removal with the
+    // grant, which the sign-out ends. A device with a key goes after a
+    // sign-out that went well, as it always did.
+    let keyless = device_of_grant(&home, &origin);
+    let mut device = keyless.then(|| sign_out_device(&home, &origin)).flatten();
     let signed_out = Remote::new(&origin)
         .map_err(|error| error.to_string())
         .and_then(|remote| {
@@ -120,6 +122,9 @@ pub fn logout(args: &LogoutArgs, host: &mut Host<'_>) -> Exit {
         Ok(()) => {
             host.terminal
                 .say(&format!("archestra is signed out of {shown}."));
+            if !keyless {
+                device = sign_out_device(&home, &origin);
+            }
             if let Some(line) = device {
                 host.terminal.say(&line);
             }
@@ -129,9 +134,28 @@ pub fn logout(args: &LogoutArgs, host: &mut Host<'_>) -> Exit {
             host.terminal.warn(&format!(
                 "archestra could not sign out of {shown}: {error}. Run `archestra logout` again when {shown} answers, or `archestra logout --local` to forget the sign-in on this computer only."
             ));
+            // What already happened to the device of the grant.
+            if let Some(line) = device {
+                host.terminal.say(&line);
+            }
             Exit::Failed
         }
     }
+}
+
+/// The MCP bridge of the context of `origin` is a device of the grant, with
+/// no key of its own, as its config file says. Reads no secret.
+fn device_of_grant(home: &Path, origin: &str) -> bool {
+    let Ok(contexts) = contexts::load(home).ready() else {
+        return false;
+    };
+    contexts
+        .contexts
+        .iter()
+        .find(|context| origin_of(&context.base_url) == origin)
+        .and_then(|context| context.bridge_config_path(home))
+        .and_then(|path| crate::bridge::config::Config::load(&path).ok().flatten())
+        .is_some_and(|config| config.control_plane.grant)
 }
 
 /// Prints a short-lived token of the grant for an app. With the LLM proxy

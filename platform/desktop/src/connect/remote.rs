@@ -144,9 +144,14 @@ impl Remote {
     pub async fn credential(&self, token: &str) -> Result<(String, Option<String>), RemoteError> {
         let Some(setup_id) = crate::grant::marked_setup(token) else {
             // A setup's own token, from the credential store of the system
-            // when its file names it there.
+            // when its file names it there. One that the store has no more
+            // names no setup, as a sign-in that ended: a revoke of it is
+            // unknown, and a connect asks for a new approval.
             let token = crate::grant::kept_token(token)
-                .map_err(|error| RemoteError::Grant(error.to_string()))?;
+                .map_err(|error| RemoteError::Grant(error.to_string()))?
+                .ok_or_else(|| RemoteError::SignedOut {
+                    base_url: self.base_url.clone(),
+                })?;
             return Ok((token, None));
         };
         Ok((self.connect_token().await?, Some(setup_id.to_owned())))

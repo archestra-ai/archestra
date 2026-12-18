@@ -33,23 +33,37 @@ pub(crate) enum DeviceAuth {
 /// How this computer's device authenticates at `base_url`, read now: a
 /// sign-in of the MCP bridge can change it at any time. A device key comes
 /// from the credential store of the system: for `archestra`, never for the
-/// tray icon.
-pub(crate) fn auth(home: &Path, base_url: &str) -> Option<DeviceAuth> {
-    let contexts = contexts::load(home).ready().ok()?;
-    let path = contexts.by_address(base_url)?.bridge_config_path(home)?;
-    let config = Config::load_with_key(&path).ok().flatten()?;
+/// tray icon. `Ok(None)`: no device here, or one whose key is gone from the
+/// store. `Err`: the store did not answer (denied, locked): a later try can
+/// work, and it is no reason to sign in again.
+pub(crate) fn auth(home: &Path, base_url: &str) -> Result<Option<DeviceAuth>, String> {
+    let Some(path) = contexts::load(home)
+        .ready()
+        .ok()
+        .and_then(|contexts| contexts.by_address(base_url)?.bridge_config_path(home))
+    else {
+        return Ok(None);
+    };
+    let config = match Config::load_with_key(&path) {
+        Ok(Some(config)) => config,
+        Err(crate::bridge::config::ConfigError::Store(reason)) => return Err(reason),
+        Ok(None) | Err(_) => return Ok(None),
+    };
     let control_plane = config.control_plane;
     if !same_address(&control_plane.base_url, base_url) {
-        return None;
+        return Ok(None);
     }
-    Some(match control_plane.grant {
+    Ok(Some(match control_plane.grant {
         true => DeviceAuth::Grant,
         false => DeviceAuth::Key(control_plane.api_key),
-    })
+    }))
 }
 
 /// This computer has a device key at `base_url`, as the config file says:
-/// it reads no secret, so the tray icon asks it too.
+/// it reads no secret, so the tray icon asks it too. A key that is gone from
+/// the credential store (deleted by hand) still counts here: the first call
+/// with it is refused, and the caller signs in again, or says the refusal
+/// where it may not sign in.
 pub(crate) fn has_key(home: &Path, base_url: &str) -> bool {
     let Some(path) = contexts::load(home)
         .ready()

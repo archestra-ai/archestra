@@ -54,13 +54,18 @@ pub enum ControlPlaneError {
     /// deployment, or of the credential store of the system.
     #[error("the sign-in of archestra gave no token: {0}")]
     Grant(String),
+    /// A device of the grant, on a computer that is not signed in (any
+    /// more): no request was sent. As a refused key, the device signs in
+    /// again.
+    #[error("archestra is not signed in to Archestra")]
+    SignedOut,
 }
 
 impl ControlPlaneError {
     /// `401` or `403`: the device key is not valid (any more). The user must
     /// sign in again; a retry does not help.
     pub fn is_auth(&self) -> bool {
-        matches!(self, Self::Status(401 | 403))
+        matches!(self, Self::Status(401 | 403) | Self::SignedOut)
     }
 
     /// A failure of a response POST that can go away with a retry.
@@ -68,7 +73,7 @@ impl ControlPlaneError {
         match self {
             Self::Transport(_) => true,
             Self::Status(status) => matches!(status, 408 | 429 | 502 | 503 | 504),
-            Self::Decode(_) => false,
+            Self::Decode(_) | Self::SignedOut => false,
             Self::Grant(_) => true,
         }
     }
@@ -215,22 +220,24 @@ enum Auth {
     /// A `connect` token of the CLI grant of this computer, renewed when it
     /// is about to end: the device has no key ([`ControlPlaneConfig::grant`]).
     Grant(Box<crate::connect::remote::Remote>),
+    /// A device of the grant whose address the program cannot use: why.
+    BadAddress(String),
 }
 
 impl ControlPlane {
     pub(crate) fn new(http: reqwest::Client, config: &ControlPlaneConfig) -> Self {
-        let remote = config
-            .grant
-            .then(|| crate::connect::remote::Remote::new(&config.base_url).ok())
-            .flatten();
+        let auth = match config.grant {
+            false => Auth::Key(config.api_key.clone()),
+            true => match crate::connect::remote::Remote::new(&config.base_url) {
+                Ok(remote) => Auth::Grant(Box::new(remote)),
+                Err(error) => Auth::BadAddress(error.to_string()),
+            },
+        };
         Self {
             http,
             base_url: config.base_url.clone(),
             tunnel_id: config.tunnel_id.clone(),
-            auth: match remote {
-                Some(remote) => Auth::Grant(Box::new(remote)),
-                None => Auth::Key(config.api_key.clone()),
-            },
+            auth,
         }
     }
 
@@ -241,10 +248,11 @@ impl ControlPlane {
             Auth::Key(key) => Ok(key.clone()),
             Auth::Grant(remote) => remote.connect_token().await.map_err(|error| match error {
                 crate::connect::remote::RemoteError::SignedOut { .. } => {
-                    ControlPlaneError::Status(401)
+                    ControlPlaneError::SignedOut
                 }
                 other => ControlPlaneError::Grant(other.to_string()),
             }),
+            Auth::BadAddress(reason) => Err(ControlPlaneError::Grant(reason.clone())),
         }
     }
 

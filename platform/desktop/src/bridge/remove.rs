@@ -6,7 +6,7 @@ use std::io;
 use std::path::Path;
 
 use super::config::Config;
-use super::control_plane::{self, ControlPlane};
+use super::control_plane::{self, ControlPlane, ControlPlaneError};
 use crate::layout;
 
 /// What Archestra knows about this computer after the uninstall.
@@ -68,6 +68,11 @@ pub async fn unlink(config_path: &Path) -> DeviceRemoval {
         .await
     {
         Ok(()) => DeviceRemoval::Removed,
+        // A device of the grant on a computer that is no longer signed in:
+        // Archestra was not asked, and the device stays there.
+        Err(ControlPlaneError::SignedOut) => failed(
+            "archestra is not signed in to it any more, so it could not ask Archestra".to_owned(),
+        ),
         // Archestra does not know the key: the user removed the device there.
         Err(error) if error.is_auth() => DeviceRemoval::Removed,
         Err(error) => failed(error.to_string()),

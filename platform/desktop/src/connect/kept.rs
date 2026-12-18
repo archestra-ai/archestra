@@ -145,13 +145,13 @@ mod tests {
             .revoke_token;
         assert_eq!(kept, "archestra-kept:s-before");
         assert_eq!(
-            grant::kept_token(&kept).expect("kept"),
-            "archestra_cst_older"
+            grant::kept_token(&kept).expect("kept").as_deref(),
+            Some("archestra_cst_older")
         );
         let waiting = &pending::load(home.path())[0].token;
         assert_eq!(
-            grant::kept_token(waiting).expect("kept"),
-            "archestra_cst_waiting"
+            grant::kept_token(waiting).expect("kept").as_deref(),
+            Some("archestra_cst_waiting")
         );
     }
 }

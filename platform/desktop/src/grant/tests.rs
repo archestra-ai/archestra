@@ -560,19 +560,26 @@ fn a_setup_token_is_kept_in_the_system_store() {
     secrets::memory::use_system_store_in_this_thread();
     let kept = keep_token("s-kept", "archestra_cst_secret");
     assert_eq!(kept, "archestra-kept:s-kept");
-    assert_eq!(kept_token(&kept).unwrap(), "archestra_cst_secret");
+    assert_eq!(
+        kept_token(&kept).unwrap().as_deref(),
+        Some("archestra_cst_secret")
+    );
     assert_eq!(keep_token("s-kept", &kept), kept);
     assert_eq!(keep_token("s-grant", &marker("s-grant")), marker("s-grant"));
     assert_eq!(
-        kept_token("archestra_cst_plain").unwrap(),
-        "archestra_cst_plain"
+        kept_token("archestra_cst_plain").unwrap().as_deref(),
+        Some("archestra_cst_plain")
     );
     // With no setup id, a digest of the token names it.
     let unnamed = keep_token("", "archestra_cst_unnamed");
     assert!(unnamed.starts_with("archestra-kept:"));
     assert!(!unnamed.contains("unnamed"));
-    assert_eq!(kept_token(&unnamed).unwrap(), "archestra_cst_unnamed");
-    // Its setup revoked: the token leaves the store.
+    assert_eq!(
+        kept_token(&unnamed).unwrap().as_deref(),
+        Some("archestra_cst_unnamed")
+    );
+    // Its setup revoked: the token leaves the store, and the reference
+    // names no token any more.
     forget_kept(&kept);
-    assert!(kept_token(&kept).is_err());
+    assert_eq!(kept_token(&kept).unwrap(), None);
 }

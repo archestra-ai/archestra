@@ -103,16 +103,14 @@ pub fn keep_token(id: &str, token: &str) -> String {
 
 /// A setup's own token for a call to the deployment: from the credential
 /// store when a file keeps it there ([`keep_token`]), else the token
-/// itself. Reads the store: for `archestra`, never for the tray icon.
-pub fn kept_token(token: &str) -> Result<String, GrantError> {
+/// itself. `None`: the store has it no more (removed by hand, or a store of
+/// another computer): the setup can no longer be named. Reads the store: for
+/// `archestra`, never for the tray icon.
+pub fn kept_token(token: &str) -> Result<Option<String>, GrantError> {
     let Some(id) = token.strip_prefix(KEPT).filter(|id| !id.is_empty()) else {
-        return Ok(token.to_owned());
+        return Ok(Some(token.to_owned()));
     };
-    secrets::read(&kept_account(id))?.ok_or_else(|| {
-        GrantError::Store(secrets::SecretError(
-            "the token of the setup is not in it any more".to_owned(),
-        ))
-    })
+    Ok(secrets::read(&kept_account(id))?)
 }
 
 /// Takes a token that [`keep_token`] kept out of the credential store: its

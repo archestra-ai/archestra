@@ -181,7 +181,7 @@ impl Api {
     /// come for another reason (no answer, a store that did not answer) is a
     /// network error: the call can be tried again.
     async fn key(&self) -> Result<Option<String>, ApiError> {
-        match super::device::auth(&self.home, &self.base_url) {
+        match self.device_auth()? {
             None => Ok(None),
             Some(super::device::DeviceAuth::Key(key)) => Ok(Some(key)),
             Some(super::device::DeviceAuth::Grant) => {
@@ -195,7 +195,7 @@ impl Api {
     /// new `connect` token of the grant. A grant that Archestra ended gives
     /// none: the caller signs in again.
     async fn key_after_refusal(&self, refused: &str) -> Result<Option<String>, ApiError> {
-        let fresh = match super::device::auth(&self.home, &self.base_url) {
+        let fresh = match self.device_auth()? {
             None => None,
             Some(super::device::DeviceAuth::Key(key)) => Some(key),
             Some(super::device::DeviceAuth::Grant) => {
@@ -212,6 +212,15 @@ impl Api {
             }
         };
         Ok(fresh.filter(|fresh| fresh != refused))
+    }
+
+    /// How the device authenticates: a credential store that did not answer
+    /// is a network error, which a later try can get past.
+    fn device_auth(&self) -> Result<Option<super::device::DeviceAuth>, ApiError> {
+        super::device::auth(&self.home, &self.base_url).map_err(|reason| ApiError::Network {
+            base_url: self.base_url.clone(),
+            reason: format!("the credential store of the system did not answer: {reason}"),
+        })
     }
 
     /// A token of the grant, as [`Api::key`] takes it: a sign-in that ended

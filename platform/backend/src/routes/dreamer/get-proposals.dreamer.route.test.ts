@@ -735,7 +735,7 @@ describe("GET /api/dreamer/proposals", () => {
       },
     ]);
     expect(proposal.peopleCount).toBe(2);
-    expect(proposal.repos).toEqual([DREAMER_TEST_REPO]);
+    expect(proposal.repos).toEqual([CANONICAL_REPO]);
     // People are read from the insight's entries too, uncited Bob's included.
     expect(proposal.people).toEqual([
       { userId: ctx.alice.id, name: "Alice" },

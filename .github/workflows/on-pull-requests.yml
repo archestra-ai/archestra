@@ -38,7 +38,12 @@ jobs:
             exit 0
           fi
 
-          if [[ "$HEAD_REF" == release-please--* ]]; then
+          # The desktop app's release PR is a track of its own: it ships to
+          # customers only inside a platform release, which the freeze holds.
+          if [[ "$HEAD_REF" == release-please--*--components--archestra-desktop ]]; then
+            echo "should_check=false" >> "$GITHUB_OUTPUT"
+            echo "✅ Desktop release PR - not held by the platform release freeze"
+          elif [[ "$HEAD_REF" == release-please--* ]]; then
             echo "should_check=true" >> "$GITHUB_OUTPUT"
             echo "🔖 This is a release-please PR - checking freeze status"
           else

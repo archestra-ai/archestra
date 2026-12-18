@@ -2,6 +2,7 @@
 
 import hashlib
 import importlib.util
+import json
 import os
 from pathlib import Path
 import re
@@ -22,7 +23,7 @@ SPEC.loader.exec_module(writer)
 
 JOBS = dict(re.findall(r"^  ([a-z-]+):\n((?:    .*\n|\n|  #.*\n)+)", WORKFLOW.split("\njobs:\n", 1)[1], re.M))
 CHECK = importlib.util.spec_from_file_location(
-    "desktop_version_check", Path(__file__).with_name("desktop-version-check.py"),
+    "desktop_version", Path(__file__).with_name("desktop-version.py"),
 )
 check = importlib.util.module_from_spec(CHECK)
 CHECK.loader.exec_module(check)
@@ -212,55 +213,6 @@ class ReleaseStepTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertTrue(calls[-1].startswith("release create "))
 
-    def test_published_version_fails_only_when_main_has_changes_it_lacks(self):
-        root = Path(self.temp.name)
-        origin = root / "origin"
-        env = os.environ | {"GIT_CONFIG_GLOBAL": str(root / "gitconfig"), "GIT_CONFIG_NOSYSTEM": "1"}
-
-        def git(*args, cwd=origin):
-            subprocess.run(["git", *args], cwd=cwd, env=env, check=True, capture_output=True)
-
-        def write(name, text):
-            target = origin / name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(text)
-
-        origin.mkdir()
-        git("init", "-q", "-b", "main")
-        git("config", "user.email", "ci@example.test")
-        git("config", "user.name", "CI")
-        write(
-            ".github/scripts/desktop-version-check.py",
-            (ROOT / ".github/scripts/desktop-version-check.py").read_text(),
-        )
-        write("platform/desktop/Cargo.toml", f'[package]\nname = "archestra_desktop"\nversion = "{VERSION}"\n')
-        write("platform/desktop/src/main.rs", "fn main() {}\n")
-        git("add", "-A")
-        git("commit", "-qm", "released")
-        git("tag", TAG)
-        for change, text, passes in (
-            ("platform/desktop/README.md", "# archestra\n", True),
-            ("platform/desktop/src/main.rs", "fn main() { println!(); }\n", False),
-        ):
-            with self.subTest(change=change):
-                write(change, text)
-                git("add", "-A")
-                git("commit", "-qm", "later")
-                checkout = root / f"checkout-{passes}"
-                # As actions/checkout leaves it: the head commit alone, no tags.
-                git("clone", "-q", "--depth=1", "--no-tags", origin.as_uri(), str(checkout), cwd=root)
-                result, _, _ = self.run_step(
-                    "release-state", "Skip a published version", checkout,
-                    ARCHESTRA_TEST_RELEASE="found", GH_TOKEN="fixture", GITHUB_ACTIONS="true", **{
-                        key: env[key] for key in ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM")
-                    },
-                )
-                self.assertIn(f"::notice::{TAG} is already published", result.stdout)
-                self.assertEqual(result.returncode == 0, passes, result.stderr)
-                if not passes:
-                    self.assertIn(f"{VERSION} is already released as {TAG}", result.stderr)
-                    self.assertIn("platform/desktop/src/main.rs", result.stderr)
-
     def test_lock_job_proceeds_only_for_the_version_on_main(self):
         for released, proceed in ((MAIN_VERSION, "true"), ("0.0.0", "false")):
             with self.subTest(released=released):
@@ -284,6 +236,56 @@ class ReleaseStepTests(unittest.TestCase):
         arguments = command.replace(f"/tmp/{TAG}/SHA256SUMS", str(listed)).split()[1:]
         subprocess.run(["python3", *arguments, "--output", str(lock)], cwd=ROOT, check=True, capture_output=True)
         self.assertIn(f'"version": "{VERSION}"', lock.read_text())
+
+
+class ReleasePullRequestLabelTests(unittest.TestCase):
+    """The lock job moves the merged release pull request from pending to tagged."""
+
+    def run_step(self, pulls):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            calls = root / "calls"
+            # `gh api` with --jq runs the filter on the fixture with jq, as gh does.
+            write_fakes(root, {"gh": (
+                'printf "%s\\n" "$*" >> "$ARCHESTRA_TEST_GH_CALLS"\n'
+                'for ((i = 1; i <= $#; i++)); do\n'
+                '  if [ "${!i}" = --jq ]; then j=$((i + 1)); printf "%s" "$ARCHESTRA_TEST_PULLS" | jq -r "${!j}"; exit; fi\n'
+                "done\n"
+            )})
+            result = subprocess.run(
+                ["bash", "-c", run_script("lock", "Mark the release pull request released")],
+                cwd=ROOT, capture_output=True, text=True,
+                env=os.environ | {
+                    "PATH": f"{root}:{os.environ['PATH']}", "GITHUB_REPOSITORY": "archestra-ai/archestra",
+                    "ARCHESTRA_TEST_GH_CALLS": str(calls), "ARCHESTRA_TEST_PULLS": json.dumps(pulls),
+                    "VERSION": VERSION, "TAG": TAG, "GH_TOKEN": "fixture",
+                    "PENDING": "autorelease(desktop): pending", "TAGGED": "autorelease(desktop): tagged",
+                },
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return [line for line in calls.read_text().splitlines() if line.startswith("api -X ")]
+
+    @staticmethod
+    def pull(number, title, labels, merged=True):
+        return {"number": number, "title": title, "merged_at": "2026-12-18T00:00:00Z" if merged else None,
+                "labels": [{"name": name} for name in labels]}
+
+    def test_moves_only_the_merged_release_pull_request_of_this_version(self):
+        pending = "autorelease(desktop): pending"
+        calls = self.run_step([
+            self.pull(7, f"chore(archestra-desktop): release {VERSION}", [pending]),
+            self.pull(8, "chore(archestra-desktop): release 0.0.1", [pending]),
+            self.pull(9, f"chore(archestra-desktop): release {VERSION}", [pending], merged=False),
+            self.pull(10, f"chore(archestra-desktop): release {VERSION}", ["autorelease(desktop): tagged"]),
+            self.pull(11, f"chore(main): release platform {VERSION}", ["autorelease: pending"]),
+        ])
+        self.assertEqual(calls, [
+            "api -X POST repos/archestra-ai/archestra/issues/7/labels -f labels[]=autorelease(desktop): tagged --silent",
+            "api -X DELETE repos/archestra-ai/archestra/issues/7/labels/autorelease%28desktop%29%3A%20pending --silent",
+        ])
+
+    def test_nothing_to_move_changes_nothing(self):
+        self.assertEqual(self.run_step([]), [])
 
 
 class LockPullRequestTests(unittest.TestCase):
@@ -331,7 +333,7 @@ class LockPullRequestTests(unittest.TestCase):
         self.git("config", "user.name", "Developer")
         scripts = self.checkout / ".github/scripts"
         scripts.mkdir(parents=True)
-        for name in ("desktop-release-lock.py", "desktop-version-check.py"):
+        for name in ("desktop-release-lock.py", "desktop-version.py"):
             (scripts / name).write_text((ROOT / ".github/scripts" / name).read_text())
         lock = self.checkout / self.LOCK_FILE
         lock.parent.mkdir(parents=True)
@@ -458,7 +460,7 @@ class LockPullRequestTests(unittest.TestCase):
 
 class WorkflowPolicyTests(unittest.TestCase):
     def test_jobs(self):
-        self.assertEqual(list(JOBS), ["version", "build", "release-state", "sign-windows", "sign-macos", "publish", "lock"])
+        self.assertEqual(list(JOBS), ["build", "release-state", "sign-windows", "sign-macos", "publish", "lock"])
         self.assertEqual(SIGNING_JOBS, ["sign-windows", "sign-macos"])
 
     def test_every_action_is_locked_or_is_this_repository_s_own(self):
@@ -499,7 +501,7 @@ class WorkflowPolicyTests(unittest.TestCase):
             for job, text in JOBS.items()
         }
         self.assertEqual(permissions, {
-            "version": [("contents", "read")], "build": [("contents", "read")],
+            "build": [("contents", "read")],
             "release-state": [("contents", "read")], "publish": [("contents", "write")], "lock": [("contents", "read")],
         } | {job: [("contents", "read")] for job in SIGNING_JOBS})
         # OIDC tokens: Azure login in sign-windows, the attestation in publish.
@@ -529,6 +531,16 @@ class WorkflowPolicyTests(unittest.TestCase):
                 self.assertTrue("    needs: [build, release-state]\n" in JOBS[job])
                 self.assertTrue("    if: needs.release-state.outputs.published == 'false'\n" in JOBS[job])
         self.assertTrue(f"    needs: [build, release-state, {', '.join(SIGNING_JOBS)}]\n" in JOBS["publish"])
+        # Only an unpublished version builds on main; a published one still
+        # reaches publish and lock, which re-attempt their idempotent steps.
+        self.assertTrue("    needs: [release-state]\n" in JOBS["build"])
+        self.assertTrue(
+            "      && (needs.release-state.outputs.published == 'false'\n"
+            "        || (github.ref != 'refs/heads/main' && needs.release-state.result == 'skipped'))\n" in JOBS["build"]
+        )
+        self.assertTrue(
+            "      && (needs.build.result == 'success' || needs.release-state.outputs.published == 'true')\n" in JOBS["publish"]
+        )
         # A new version publishes only when every signing job succeeded.
         all_signed = " && ".join(f"needs.{job}.result == 'success'" for job in SIGNING_JOBS)
         self.assertTrue(
@@ -537,13 +549,11 @@ class WorkflowPolicyTests(unittest.TestCase):
         self.assertTrue("    needs: [release-state, publish]\n" in JOBS["lock"])
         # A published version skips the signing jobs; lock still re-attempts its pull request.
         self.assertTrue("      && !cancelled()\n      && needs.publish.result == 'success'\n" in JOBS["lock"])
-        self.assertTrue("    if: github.event_name == 'pull_request'\n" in JOBS["version"])
-        # Both triggers are for main: nothing is built or published from another branch's pushes.
+        # Pushes to main only: nothing is built or published from another branch's pushes.
         triggers = WORKFLOW.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
-        self.assertEqual(re.findall(r"^  ([a-z_]+):", triggers, re.M), ["push", "pull_request", "workflow_dispatch"])
-        self.assertEqual(triggers.count("    branches: [main]\n"), 2)
-        self.assertTrue("github.event_name != 'pull_request'\n" in JOBS["build"])
-        self.assertTrue("  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n" in WORKFLOW)
+        self.assertEqual(re.findall(r"^  ([a-z_]+):", triggers, re.M), ["push", "workflow_dispatch"])
+        self.assertEqual(triggers.count("    branches: [main]\n"), 1)
+        self.assertTrue("  cancel-in-progress: false\n" in WORKFLOW)
 
     def test_only_the_signing_jobs_see_the_signing_secrets(self):
         for job, text in JOBS.items():

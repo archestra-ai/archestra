@@ -51,8 +51,11 @@ One program serves several Archestras of several versions. Every change keeps th
 
 ## Release
 
-1. A PR that changes the binary bumps `version` in `Cargo.toml` (CI fails if you forget).
-2. On merge, `.github/workflows/build-desktop.yml` builds 6 binaries + 2 macOS disk images, signs them (one approval in #approvals), attests them and publishes `archestra-desktop-v<version>`.
-3. CI opens the lock PR (`release.lock.json`, auto-merge). Platform images built after it carry that version.
+1. Merge PRs with conventional titles (`feat(desktop): …`, `fix(desktop): …`). Never bump the version by hand.
+2. `release-please-desktop.yml` keeps one release PR open: `chore(archestra-desktop): release X.Y.Z` (version, `Cargo.lock`, `CHANGELOG.md`).
+3. Merge it when you want a release. `build-desktop.yml` builds 6 binaries + 2 macOS disk images, signs them (one approval in #approvals), attests them and publishes `archestra-desktop-vX.Y.Z`.
+4. CI opens the lock PR (`release.lock.json`, auto-merge). Platform images built after it carry that version.
 
-Staging gets it once the lock merges. Customers get it with the next Archestra release. Devices update within minutes, forward only.
+- Staging gets it once the lock merges. Customers get it with the next Archestra release. Devices update within minutes, forward only.
+- Try a branch's build before merging: run `build-desktop.yml` on the branch (unsigned, not published).
+- Changes outside this folder (e.g. `archestra-rs/dreamer-core`) ship with the next release but do not open one by themselves.

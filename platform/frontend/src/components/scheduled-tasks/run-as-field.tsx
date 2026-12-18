@@ -56,8 +56,15 @@ export function RunAsField({
   return (
     <div className="space-y-2">
       <Label htmlFor="schedule-run-as">Run as</Label>
+      <p
+        id="schedule-run-as-description"
+        className="text-xs text-muted-foreground"
+      >
+        Who each run acts as. Its access decides what the agent can reach.
+      </p>
       <ServiceAccountSelect
         id="schedule-run-as"
+        aria-describedby="schedule-run-as-description"
         className="w-full"
         value={value}
         onValueChange={onValueChange}

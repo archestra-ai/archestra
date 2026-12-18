@@ -4,7 +4,9 @@
 
 import type { ColumnDef } from "@tanstack/react-table";
 import { Ban, Check } from "lucide-react";
+import { useEffect } from "react";
 import { LinkedItemList } from "@/components/linked-item-list";
+import { OnboardingDot } from "@/components/onboarding-dot";
 import { DelegationStatusBadge } from "@/components/service-account-status-badge";
 import { SettingsSection } from "@/components/settings-section";
 import { TableRowActions } from "@/components/table-row-actions";
@@ -16,6 +18,8 @@ import {
 } from "@/components/ui/tooltip";
 import {
   type MyDelegation,
+  DELEGATIONS_SECTION_ID,
+  needsYou,
   useApproveDelegation,
   useMyDelegations,
   useRevokeDelegation,
@@ -41,7 +45,18 @@ export function DelegationsSection() {
   const { data: delegations } = useMyDelegations();
   const approve = useApproveDelegation();
   const revoke = useRevokeDelegation();
+  const loaded = delegations !== undefined;
+  // The user menu links here when one waits on you; the section loads after
+  // the page, so the browser's own jump to the anchor finds nothing.
+  useEffect(() => {
+    if (loaded && window.location.hash === `#${DELEGATIONS_SECTION_ID}`) {
+      document
+        .getElementById(DELEGATIONS_SECTION_ID)
+        ?.scrollIntoView({ block: "start", behavior: "smooth" });
+    }
+  }, [loaded]);
   if (!delegations?.length) return null;
+  const awaiting = delegations.filter(needsYou).length;
 
   const columns: ColumnDef<MyDelegation>[] = [
     {
@@ -133,13 +148,29 @@ export function DelegationsSection() {
 
   return (
     <SettingsSection
+      id={DELEGATIONS_SECTION_ID}
+      className="scroll-mt-6"
       title="Acting on your behalf"
       description="Service accounts that run agents with your connections."
+      headerExtra={
+        awaiting > 0 && (
+          <span className="flex items-center gap-1.5 text-xs font-medium text-sidebar-attention-foreground">
+            <OnboardingDot label="" />
+            <span>{awaiting} waiting for you</span>
+          </span>
+        )
+      }
     >
       <DataTable
         columns={columns}
         data={delegations}
         getRowId={(row) => row.serviceAccount.id}
+        // A thin accent on the rows that wait on you.
+        getRowClassName={(row) =>
+          needsYou(row)
+            ? "[&>td:first-child]:shadow-[inset_2px_0_0_var(--sidebar-attention-foreground)]"
+            : undefined
+        }
         hidePaginationWhenSinglePage
         fixedWidthColumnIds={["status", "actions"]}
         flexibleColumnIds={["agents", "signs-in-as", "schedules"]}

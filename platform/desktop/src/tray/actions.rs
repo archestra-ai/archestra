@@ -384,6 +384,10 @@ enum Job {
     Login,
     /// A change of the contexts themselves: a rename, a removal.
     Contexts,
+    /// "Revoke" of a host: `archestra logout`. No Cancel stops it: one
+    /// stopped half way would leave apps disconnected and the sign-in
+    /// alive.
+    SignOut,
     /// The update of the program, which the tray icon starts by itself.
     Update,
     /// The upload of the Claude Code sessions.
@@ -392,19 +396,22 @@ enum Job {
 
 impl Job {
     /// Two runs that must not run at the same time: two of one app, two
-    /// that move the MCP bridge, and an update, a change of the contexts
-    /// or a run over the clients of a deployment with any other.
+    /// that move the MCP bridge, and an update, a change of the contexts,
+    /// a sign-out or a run over the clients of a deployment with any other.
     fn conflicts(self, other: Self) -> bool {
         // An upload goes on beside the clients and the MCP bridge: only a
-        // second one, an update of the program and a removal of its
-        // context stop it.
+        // second one, an update of the program, a removal of its context
+        // and a sign-out, which ends the device it uploads with, stop it.
         if self == Self::Sessions || other == Self::Sessions {
             return matches!(
                 (self, other),
                 (
                     Self::Sessions,
-                    Self::Sessions | Self::Update | Self::Contexts
-                ) | (Self::Update | Self::Contexts, Self::Sessions)
+                    Self::Sessions | Self::Update | Self::Contexts | Self::SignOut
+                ) | (
+                    Self::Update | Self::Contexts | Self::SignOut,
+                    Self::Sessions
+                )
             );
         }
         let app = |job: Self| match job {
@@ -416,7 +423,12 @@ impl Job {
         let alone = |job: Self| {
             matches!(
                 job,
-                Self::Update | Self::Contexts | Self::Switch | Self::Clients | Self::Login
+                Self::Update
+                    | Self::Contexts
+                    | Self::Switch
+                    | Self::Clients
+                    | Self::Login
+                    | Self::SignOut
             )
         };
         if alone(self) || alone(other) {
@@ -2515,7 +2527,7 @@ fn renamed(context: &Context, typed: &str, seams: &Seams<'_>) -> Renamed {
 fn revoke(context: &Context, seams: &Seams<'_>) {
     let shown = shown(context);
     let cancel = Cancel::default();
-    let Some(_running) = seams.runs.begin(Job::Clients, cancel.clone()) else {
+    let Some(_running) = seams.runs.begin(Job::SignOut, cancel.clone()) else {
         return busy(seams);
     };
     // The run takes off the apps of the sign-in, and the host with them:
@@ -4403,9 +4415,10 @@ mod tests {
         let test = Test::new(home.path());
         let (started, wait) = std::sync::mpsc::channel();
         let (go_on, held) = std::sync::mpsc::channel::<()>();
-        let program = Scripted::new(home.path()).then(move |_, _| {
+        let program = Scripted::new(home.path()).then(move |_, cancel| {
             started.send(()).expect("started");
             held.recv().expect("the test goes on");
+            assert!(!cancel.is_cancelled(), "no Cancel stops a sign-out");
             said(0, &["archestra is signed out of acme.example.com."])
         });
         let person = Person::default();
@@ -4424,6 +4437,9 @@ mod tests {
                     HostRun::Disconnecting
                 ))
             );
+            // A Cancel of a client, from a menu that still shows one, does
+            // not stop the sign-out half way.
+            test.runs.cancel("codex");
             go_on.send(()).expect("the run ends");
             worker.join().expect("the worker");
         });
@@ -6529,6 +6545,13 @@ mod tests {
         assert!(Job::SignIn("codex").conflicts(connect("codex")));
         assert!(Job::SignIn("codex").conflicts(Job::Disconnect("codex")));
         assert!(!Job::SignIn("codex").conflicts(Job::SignIn("cursor")));
+        // A sign-out runs alone, also beside an upload, whose device it
+        // ends; and no Cancel of a client stops it.
+        for other in [connect("codex"), Job::Bridge, Job::Clients, Job::Sessions] {
+            assert!(Job::SignOut.conflicts(other) && other.conflicts(Job::SignOut));
+        }
+        assert_eq!(cancel_key(Job::SignOut, "codex"), None);
+        assert_eq!(cancel_key(Job::Clients, "codex"), Some(NO_APP));
     }
 
     /// A receipt with the tools set up and the sign-in in `sign_in`.

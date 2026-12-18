@@ -6,6 +6,8 @@ import type { DreamerCitation } from "@/types/dreamer";
 
 /** The fixture repo spelled another way: the same canonical repo. */
 const SAME_REPO_HTTPS = "https://github.com/archestra-ai/archestra";
+/** Both spellings above, as one repo. */
+const CANONICAL_REPO = "github.com/archestra-ai/archestra";
 
 describe("GET /api/dreamer/proposals", () => {
   const ctx = useDreamerTestApp();
@@ -217,7 +219,7 @@ describe("GET /api/dreamer/proposals", () => {
         steps: "Read the failing log, pinned the runner image. No trouble.",
         sessionId: "s1",
         day: "2026-12-01",
-        repo: DREAMER_TEST_REPO,
+        repo: CANONICAL_REPO,
         userId: ctx.alice.id,
         userName: "Alice",
       }),
@@ -319,7 +321,7 @@ describe("GET /api/dreamer/proposals", () => {
         { userId: ctx.alice.id, name: "Alice" },
         { userId: ctx.bob.id, name: "Bob" },
       ],
-      repos: [DREAMER_TEST_REPO, SAME_REPO_HTTPS].sort(),
+      repos: [CANONICAL_REPO],
     });
   });
 
@@ -354,7 +356,7 @@ describe("GET /api/dreamer/proposals", () => {
         { userId: ctx.alice.id, name: "Alice" },
         { userId: ctx.bob.id, name: "Bob" },
       ],
-      repos: [DREAMER_TEST_REPO, SAME_REPO_HTTPS].sort(),
+      repos: [CANONICAL_REPO],
     });
   });
 

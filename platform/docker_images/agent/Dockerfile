@@ -65,6 +65,9 @@ RUN printf '%s\n' 'Acquire::http::No-Cache "true";' > /etc/apt/apt.conf.d/99dhi-
 # DHI's 7.1.5 builds; the floor below keeps a cached layer from holding 7.1.5.
 # git pulls in liberror-perl, which the base ships as +dhi1: upgrade it to
 # DHI's +dhi2 for CVE-2026-119252.
+# The base also ships perl +dhi5 (CVE-2026-151128, CVE-2026-151129) and krb5
+# +dhi1 (CVE-2026-144713, CVE-2026-144714): upgrade every installed binary of
+# those source packages, whichever ones the base carries.
 RUN apt-get update -qq \
  && apt-get install -y --no-upgrade --no-install-recommends \
       apt libapt-pkg7.0 build-essential ca-certificates curl ffmpeg fonts-dejavu-core git jq less \
@@ -72,6 +75,8 @@ RUN apt-get update -qq \
       openssh-client pkg-config procps python3 python3-venv ripgrep tmux ncurses-term gzip hostname bsdutils \
  && apt-get install -y --no-install-recommends \
       libattr1 libssl-dev libssl3t64 openssl openssl-provider-legacy liberror-perl \
+ && apt-get install -y --no-install-recommends --only-upgrade \
+      $(dpkg-query -W -f='${binary:Package} ${source:Package}\n' | awk '$2 == "perl" || $2 == "krb5" { print $1 }') \
  && for package in apt libapt-pkg7.0; do \
       dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge '3.0.4' || exit 1; \
     done \
@@ -88,6 +93,13 @@ RUN apt-get update -qq \
       dpkg --compare-versions "$version" ge '7:7.1.6-0+deb13u1' || exit 1; \
     done < /tmp/ffmpeg-versions \
  && rm /tmp/ffmpeg-versions \
+ && dpkg-query -W -f='${source:Package} ${Version}\n' | awk '$1 == "perl" || $1 == "krb5"' | sort -u > /tmp/base-versions \
+ && grep -q '^perl ' /tmp/base-versions && grep -q '^krb5 ' /tmp/base-versions \
+ && while read -r source version; do \
+      case "$source" in perl) floor='5.40.1-6+deb13u1+dhi6' ;; *) floor='1.21.3-5+deb13u2+dhi2' ;; esac; \
+      dpkg --compare-versions "$version" ge "$floor" || exit 1; \
+    done < /tmp/base-versions \
+ && rm /tmp/base-versions \
  && rm -rf /var/lib/apt/lists/* \
  && for record in /var/lib/dpkg/status.d/*; do \
       package=$(sed -n 's/^Package: //p' "$record" | head -n 1); \

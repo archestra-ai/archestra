@@ -565,6 +565,114 @@ export function useDreamerPeople() {
   });
 }
 
+/** How a curator scope's agent ended; null while it runs (or if it never ended). */
+export type DreamerScopeOutcome =
+  | {
+      kind: "done";
+      skipped: {
+        insight_id: string;
+        category: DreamerSkipReason;
+        detail: string;
+      }[];
+    }
+  | { kind: "failed"; reason: string };
+
+/** A curator scope's trajectory as a run lists it. Dreamer admins only. */
+export type DreamerTrajectorySummary = {
+  id: string;
+  /** `repo:<host/owner/repo>` or `personal:<user id>`. */
+  scopeKey: string;
+  turnCount: number;
+  inputTokens: number;
+  outputTokens: number;
+  outcome: DreamerScopeOutcome | null;
+  createdAt: string;
+};
+
+/** The messages a turn added: the brief of the first turn, then tool results. */
+export type DreamerTurnInputMessage =
+  | { role: "user"; content: string }
+  | {
+      role: "tool";
+      toolCallId: string;
+      name: string;
+      content: string;
+      isError: boolean;
+    };
+
+export type DreamerToolCall = {
+  id: string;
+  name: string;
+  arguments: Record<string, unknown>;
+};
+
+export type DreamerTurnFailure = "model_failed" | "truncated" | "unstorable";
+
+export type DreamerTurnOutput =
+  | {
+      kind: "answered";
+      content: string;
+      toolCalls: DreamerToolCall[];
+      usage: { inputTokens: number; outputTokens: number };
+    }
+  | { kind: "failed"; reason: DreamerTurnFailure };
+
+/** What the host answered a host-tool call with; `result` carries a `status`. */
+export type DreamerHostResult = {
+  callId: string;
+  tool: "resolve_target" | "submit_proposal";
+  result: Record<string, unknown>;
+};
+
+export type DreamerTrajectoryTurn = {
+  id: string;
+  /** A turn asked again after a restart repeats its ordinal. */
+  ordinal: number;
+  /** `compaction`: a summary turn. */
+  purpose: "agent" | "compaction";
+  input: DreamerTurnInputMessage[] | null;
+  output: DreamerTurnOutput;
+  hostResults: DreamerHostResult[];
+  createdAt: string;
+};
+
+export type DreamerTrajectory = DreamerTrajectorySummary & {
+  runId: string;
+  /** In the order they were kept. */
+  turns: DreamerTrajectoryTurn[];
+};
+
+/** A run's curator trajectories, one per scope, by scope key. */
+export function useDreamerRunTrajectories(params: {
+  runId: string;
+  enabled: boolean;
+}) {
+  return useQuery({
+    queryKey: [...dreamerKeys.trajectories, "run", params.runId],
+    queryFn: async () => {
+      const { data, error } = await archestraApiClient.get<{
+        200: DreamerTrajectorySummary[];
+      }>({ url: `/api/dreamer/runs/${params.runId}/trajectories` });
+      throwOnApiError(error, { toastOnError: false });
+      return data ?? [];
+    },
+    enabled: params.enabled,
+  });
+}
+
+export function useDreamerTrajectory(id: string) {
+  return useQuery({
+    queryKey: [...dreamerKeys.trajectories, "detail", id],
+    queryFn: async () => {
+      const { data, error } = await archestraApiClient.get<{
+        200: DreamerTrajectory;
+      }>({ url: `/api/dreamer/trajectories/${id}` });
+      throwOnApiError(error, { toastOnError: false, allowNotFound: true });
+      return data ?? null;
+    },
+  });
+}
+
 export function useDreamerSettings() {
   return useQuery({
     queryKey: dreamerKeys.settings,
@@ -690,6 +798,7 @@ const dreamerKeys = {
   settings: ["dreamer", "settings"] as const,
   repoAccess: ["dreamer", "settings", "repo-access"] as const,
   people: ["dreamer", "people"] as const,
+  trajectories: ["dreamer", "trajectories"] as const,
 };
 
 function runItemsQuery(params: {

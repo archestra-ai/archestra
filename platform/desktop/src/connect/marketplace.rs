@@ -102,7 +102,11 @@ pub(crate) fn apply(
         restore,
     };
     let entry = MarketplaceEntry {
-        was_present: old.map_or(state == State::Matching, |old| old.was_present),
+        // Registered by an earlier setup that no receipt keeps: the setup's.
+        was_present: old.map_or(
+            state == State::Matching && !cx.earlier.found(step.part),
+            |old| old.was_present,
+        ),
         restore: None,
         ..before.clone()
     };
@@ -193,6 +197,7 @@ pub(crate) fn apply(
             &Value::Bool(true),
             true,
             true,
+            &|_| false,
             &mut |more| {
                 let mut all = first.clone();
                 all.extend_from_slice(more);
@@ -498,6 +503,30 @@ fn plugins_of(settings: &Value, name: &str) -> serde_json::Map<String, Value> {
         .filter(|(reference, _)| reference.ends_with(&suffix))
         .map(|(reference, value)| (reference.clone(), value.clone()))
         .collect()
+}
+
+/// An earlier setup registered the marketplace, and no entry of the old
+/// receipt keeps it: its source is the plan's own, or names an address of
+/// the setup. A fresh plan gives the marketplace a new credential, so the
+/// source of an earlier setup is the same only up to its credential.
+pub(crate) fn unkept_earlier(marketplace: &Marketplace, cx: &StepCx<'_>) -> bool {
+    let Ok(config_dir) = config_dir(cx) else {
+        return false;
+    };
+    if cx
+        .old_entry(&Target::Marketplace(marketplace.name.clone()))
+        .is_some()
+    {
+        return false;
+    }
+    let settings = read_settings(&settings_path(&config_dir));
+    decide(settings.as_ref(), &marketplace.name, &marketplace.clone_url) == State::Matching
+        || settings
+            .as_ref()
+            .and_then(|settings| declaration(settings, &marketplace.name))
+            .and_then(|declared| declared.get("source"))
+            .and_then(|source| source.get("url"))
+            .is_some_and(|url| cx.earlier.names_setup(url))
 }
 
 fn read_settings(settings: &Path) -> Option<Value> {

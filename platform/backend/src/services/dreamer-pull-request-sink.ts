@@ -1,16 +1,13 @@
-import { z } from "zod";
-import config from "@/config";
-import {
-  type GitAccess,
-  gitClient,
-  resolveGitCredentialAccess,
-} from "@/git-hosts/git-access";
-import { GitHostError, type GitHostClient } from "@/git-hosts/git-host-client";
-import DreamerSettingsModel from "@/models/dreamer-settings";
 import {
   type DreamerPullRequestState,
   DreamerPullRequestStateSchema,
-} from "@/types/dreamer";
+} from "@archestra/shared/dreamer";
+import { z } from "zod";
+import config from "@/config";
+import { gitClient, resolveGitCredentialAccess } from "@/git-hosts/git-access";
+import { GitHostError, type GitHostClient } from "@/git-hosts/git-host-client";
+import DreamerSettingsModel from "@/models/dreamer-settings";
+import { dreamerCore } from "./dreamer-pipeline/core";
 import {
   acceptsPullRequest,
   applyEdits,
@@ -18,9 +15,9 @@ import {
   hostRepoOf,
   pullRequestText,
   referencePath,
-  repoPathOf,
 } from "./dreamer-pull-request-change";
 import {
+  type DreamerDoneApply,
   type DreamerSink,
   DreamerSinkError,
   type DreamerSinkProposal,
@@ -40,34 +37,33 @@ import {
 export const dreamerPullRequestSink: DreamerSink = {
   id: "pull_request",
 
+  staleAfterMs: 10 * 60_000,
+
   accepts: acceptsPullRequest,
 
+  refusal: ({ superseded }) =>
+    superseded ? "A newer proposal supersedes this one." : null,
+
   async apply({ organizationId, proposal }) {
-    const access = await githubAccess({ organizationId, repo: proposal.repo });
-    return openPullRequest({
-      client: gitClient(access),
-      repo: hostRepoOf({
-        repo: proposal.repo,
-        hostname: new URL(access.host.webUrl).hostname,
-      }),
-      proposal,
+    const { client, repo } = await githubAccess({
+      organizationId,
+      repo: proposal.repo,
     });
+    return openPullRequest({ client, repo, proposal });
   },
 
   async check({ organizationId, url, ref }) {
     const { repo: path, number } = PullRequestRefSchema.parse(ref);
     const hostRepo = `${new URL(url).hostname}/${path}`;
-    const access = await githubAccess({ organizationId, repo: hostRepo });
-    const client = gitClient(access);
-    const repo = hostRepoOf({
+    const { client, repo } = await githubAccess({
+      organizationId,
       repo: hostRepo,
-      hostname: new URL(access.host.webUrl).hostname,
     });
     const pull = await client.json<{ state: string; merged: boolean }>(
       `${client.repoApi(repo)}/pulls/${number}`,
       { signal: AbortSignal.timeout(CHECK_TIMEOUT_MS) },
     );
-    const state = pull.merged
+    const state: DreamerPullRequestState = pull.merged
       ? "merged"
       : pull.state === "closed"
         ? "closed"
@@ -80,7 +76,10 @@ export const dreamerPullRequestSink: DreamerSink = {
   },
 };
 
-/** Where the pull request of an apply was when last checked, from its `ref`. */
+/**
+ * Where the pull request of a done apply was when last checked, from its
+ * `ref`; null when the `ref` is not one the Sink keeps.
+ */
 export function pullRequestStateOf(
   ref: Record<string, unknown> | null,
 ): DreamerPullRequestState | null {
@@ -89,12 +88,12 @@ export function pullRequestStateOf(
 
 // === internal ===
 
-/** What the Sink keeps of a pull request. One kept without a state was just opened. */
+/** What the Sink keeps of a pull request. */
 const PullRequestRefSchema = z.object({
   /** `owner/repo` on the host. */
   repo: z.string(),
   number: z.number().int(),
-  state: DreamerPullRequestStateSchema.default("open"),
+  state: DreamerPullRequestStateSchema,
 });
 type PullRequestRef = z.infer<typeof PullRequestRefSchema>;
 
@@ -111,7 +110,7 @@ const MAX_FILE_BYTES = 1024 * 1024;
 async function githubAccess(params: {
   organizationId: string;
   repo: string | null;
-}): Promise<GitAccess> {
+}): Promise<{ client: GitHostClient; repo: string }> {
   const { organizationId } = params;
   const settings = await DreamerSettingsModel.find(organizationId);
   if (!settings?.githubAppConfigId) {
@@ -134,7 +133,14 @@ async function githubAccess(params: {
       "The credential under Repository access is not a GitHub one.",
     );
   }
-  return access;
+  return {
+    client: gitClient(access),
+    // `owner/repo` on the credential's host.
+    repo: hostRepoOf({
+      repo: params.repo,
+      hostname: new URL(access.host.webUrl).hostname,
+    }),
+  };
 }
 
 /**
@@ -243,7 +249,7 @@ async function changedFiles(params: {
   atEnd: number[];
 }> {
   const { proposal } = params;
-  const path = repoPathOf(proposal.target);
+  const path = dreamerCore.sinkPath(proposal.target, false);
   if (!path) {
     throw new DreamerSinkError("The proposal names no file in the repo.");
   }
@@ -274,7 +280,7 @@ async function changedFiles(params: {
 function opened(params: {
   repo: string;
   pull: { number: number; html_url: string };
-}): DreamerSinkResult {
+}): DreamerDoneApply {
   return {
     state: "done",
     url: params.pull.html_url,

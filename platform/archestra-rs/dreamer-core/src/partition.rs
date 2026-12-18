@@ -18,9 +18,11 @@ const MAX_ITERATIONS: usize = 32;
 
 /// The stable global id of an insight.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct InsightId(pub String);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Tokens(pub u64);
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -33,6 +35,7 @@ pub struct PartitionItem {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum Branch {
     Left,
@@ -41,6 +44,7 @@ pub enum Branch {
 
 /// Where a leaf sits in the bisection tree. Stable for the same input.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum LeafId {
     Embedded(Vec<Branch>),
@@ -102,10 +106,10 @@ pub fn partition(
 
     let mut rng = SplitMix64(SEED);
     let mut clusters = Vec::new();
-    bisect(embedded, Vec::new(), budget, &mut rng, &mut clusters);
+    bisect(embedded, Vec::new(), budget, Some(&mut rng), &mut clusters);
     let mut leaves = soft_route(clusters);
     let mut rest = Vec::new();
-    halve(unembedded, Vec::new(), budget, &mut rest);
+    bisect(unembedded, Vec::new(), budget, None, &mut rest);
     leaves.extend(rest.into_iter().map(|(path, nodes)| Leaf {
         id: LeafId::Unembedded(path),
         members: nodes.into_iter().map(|n| n.id).collect(),
@@ -136,12 +140,13 @@ fn over_budget(nodes: &[Node], budget: Tokens) -> bool {
     total(nodes.iter().map(|n| n.tokens)) > budget.0 && nodes.len() > 2
 }
 
-/// `nodes` stay sorted by id at every level.
+/// `nodes` stay sorted by id at every level. Without `rng` (nodes with no embedding) every split
+/// is by id.
 fn bisect(
     nodes: Vec<Node>,
     path: Vec<Branch>,
     budget: Tokens,
-    rng: &mut SplitMix64,
+    mut rng: Option<&mut SplitMix64>,
     out: &mut Vec<(Vec<Branch>, Vec<Node>)>,
 ) {
     if nodes.is_empty() {
@@ -151,7 +156,7 @@ fn bisect(
         out.push((path, nodes));
         return;
     }
-    let (left, right) = match two_means(&nodes, rng) {
+    let (left, right) = match rng.as_deref_mut().and_then(|rng| two_means(&nodes, rng)) {
         Some(sides) => {
             let mut left = Vec::new();
             let mut right = Vec::new();
@@ -169,28 +174,7 @@ fn bisect(
     for (branch, side) in [(Branch::Left, left), (Branch::Right, right)] {
         let mut sub = path.clone();
         sub.push(branch);
-        bisect(side, sub, budget, rng, out);
-    }
-}
-
-fn halve(
-    nodes: Vec<Node>,
-    path: Vec<Branch>,
-    budget: Tokens,
-    out: &mut Vec<(Vec<Branch>, Vec<Node>)>,
-) {
-    if nodes.is_empty() {
-        return;
-    }
-    if !over_budget(&nodes, budget) {
-        out.push((path, nodes));
-        return;
-    }
-    let (left, right) = split_half(nodes);
-    for (branch, side) in [(Branch::Left, left), (Branch::Right, right)] {
-        let mut sub = path.clone();
-        sub.push(branch);
-        halve(side, sub, budget, out);
+        bisect(side, sub, budget, rng.as_deref_mut(), out);
     }
 }
 
@@ -346,6 +330,7 @@ impl SplitMix64 {
 
 /// A Grouper lane, such as `(repo, leaf)`, named by the host.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct LaneId(pub String);
 
 /// A problem the Miner found, by its stable id.

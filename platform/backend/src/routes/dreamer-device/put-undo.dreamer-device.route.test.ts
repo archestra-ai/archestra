@@ -47,10 +47,11 @@ describe("undo of a personal change: POST /api/dreamer/proposals/:id/undo and PU
       })
     ).json();
 
-  const applied = async () => {
+  const applied = async (intentKey?: string) => {
     const id = await proposeTo(ctx, {
       user: ctx.alice,
       target: "~/.claude/CLAUDE.md",
+      intentKey,
     });
     await click(id, "apply");
     await device("PUT", `/api/dreamer-device/proposals/${id}/apply`, {
@@ -141,5 +142,28 @@ describe("undo of a personal change: POST /api/dreamer/proposals/:id/undo and PU
     });
     expect((await click(id, "undo", ctx.bob)).statusCode).toBe(400);
     expect((await page(id)).apply).toMatchObject({ state: "done" });
+  });
+
+  test("the program's late report of an undo of a proposal superseded meanwhile is not found, and the undo waits as it was", async () => {
+    const id = await applied("ask before pushing");
+    expect((await click(id, "undo")).json()).toMatchObject({
+      state: "undoing",
+    });
+    await proposeTo(ctx, {
+      user: ctx.alice,
+      target: "~/.claude/CLAUDE.md",
+      intentKey: "ask before pushing",
+    });
+
+    const late = await device(
+      "PUT",
+      `/api/dreamer-device/proposals/${id}/undo`,
+      { state: "done" },
+    );
+    expect(late.statusCode).toBe(404);
+    expect(late.json()).toMatchObject({
+      error: { message: "No personal proposal of yours has this id." },
+    });
+    expect((await page(id)).apply).toMatchObject({ state: "undoing" });
   });
 });

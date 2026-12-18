@@ -22,7 +22,7 @@ use crate::ipc::{
     CuratorOutput, EVIDENCE_ROOT, HostToolName, InsightId, JsonObject, ResolveTargetArgs,
     ResolveTargetResult, SkipReason, SubmitProposalArgs, SubmitProposalResult,
 };
-use crate::relay::HostLink;
+use crate::relay::{HostLink, lock};
 
 pub const FINISH_TOOL: &str = "finish_curation";
 const GIT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -541,9 +541,8 @@ impl Tool for GrepTool {
                     (root.clone(), root.resolve(relative, path)?)
                 }
                 None => {
-                    let root = roots.default_root().clone();
-                    let base = root.path.clone();
-                    (root, base)
+                    let root = roots.default_root();
+                    (root.clone(), root.path.clone())
                 }
             };
             tokio::task::spawn_blocking(move || {
@@ -726,10 +725,6 @@ fn glob_in(root: &Root, pattern: &glob::Pattern, raw: &str) -> eyre::Result<Stri
     })
 }
 
-fn is_shallow(checkout: &Checkout) -> bool {
-    checkout.root.join(".git").join("shallow").exists()
-}
-
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct GitLogArgs {
@@ -787,7 +782,7 @@ impl Tool for GitLogTool {
             if out.trim().is_empty() {
                 out = "No commits.\n".to_owned();
             }
-            if is_shallow(&checkout) {
+            if checkout.root.join(".git").join("shallow").exists() {
                 out.push_str(SHALLOW_NOTE);
             }
             Ok(out)
@@ -853,20 +848,6 @@ impl Tool for GitShowTool {
     }
 }
 
-async fn relay_host_tool<A, R>(
-    link: &HostLink,
-    host_tool: HostToolName,
-    tool_name: &str,
-    args: Value,
-) -> eyre::Result<String>
-where
-    A: Serialize + DeserializeOwned + Clone,
-    R: Serialize + DeserializeOwned,
-{
-    let (_, result) = relay_host_call::<A, R>(link, host_tool, tool_name, args).await?;
-    Ok(serde_json::to_string_pretty(&result)?)
-}
-
 /// One host-tool call: the arguments as the model gave them, and the host's typed answer.
 async fn relay_host_call<A, R>(
     link: &HostLink,
@@ -924,13 +905,14 @@ impl Tool for ResolveTargetTool {
     fn call(&self, args: Value, _work_dir: PathBuf) -> ToolFuture {
         let link = Arc::clone(&self.link);
         Box::pin(async move {
-            relay_host_tool::<ResolveTargetArgs, ResolveTargetResult>(
+            let (_, result) = relay_host_call::<ResolveTargetArgs, ResolveTargetResult>(
                 &link,
                 HostToolName::ResolveTarget,
                 "resolve_target",
                 args,
             )
-            .await
+            .await?;
+            Ok(serde_json::to_string_pretty(&result)?)
         })
     }
 }
@@ -1015,10 +997,7 @@ impl Tool for SubmitProposalTool {
             )
             .await?;
             if let SubmitProposalResult::Accepted { .. } = result {
-                covered
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .extend(submitted.insight_ids);
+                lock(&covered).extend(submitted.insight_ids);
             }
             Ok(serde_json::to_string_pretty(&result)?)
         })
@@ -1061,7 +1040,7 @@ impl FinishTool {
     /// cannot are dropped, and the host records an insight left without an outcome with no category.
     fn settle(&self, output: CuratorOutput) -> eyre::Result<CuratorOutput> {
         let last_turn = self.link.agent_turns() >= self.max_turns;
-        let covered = self.covered.lock().unwrap_or_else(|p| p.into_inner());
+        let covered = lock(&self.covered);
         let mut seen = BTreeSet::new();
         let mut kept = Vec::with_capacity(output.skipped.len());
         for skipped in output.skipped {
@@ -1141,7 +1120,7 @@ impl Tool for FinishTool {
         let result = Arc::clone(&self.result);
         Box::pin(async move {
             let output = parsed?;
-            *result.lock().unwrap_or_else(|p| p.into_inner()) = Some(output);
+            *lock(&result) = Some(output);
             Ok("ok".to_owned())
         })
     }

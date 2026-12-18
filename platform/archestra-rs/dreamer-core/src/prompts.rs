@@ -10,6 +10,7 @@ pub(crate) const SYSTEM: &str = r##"You analyze coding agent session data for th
 /// the one user message. The instructions are the same for every call of a step, so a provider
 /// can serve them from its prompt cache; the data is new each call and is never marked.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Prompt {
     pub system: String,
     pub user: String,
@@ -107,7 +108,7 @@ RESPOND WITH ONLY A VALID JSON OBJECT:
 pub(crate) const CURATOR_AGENT: &str = r##"You improve the setup of coding agents from what repeated in their sessions. The setup is the always-on rule files, the skills (instructions loaded for one kind of work), and the tooling: scripts, hooks, configs, harness settings. The input is an INDEX of INSIGHTS, with the corpus stats, the line budgets, proposals reviewers rejected with their reasons, and dismissed insights. Each insight comes with its weight and its `budget_lines`: they decide how much may change for it. You decide whether a concrete fix that the setup does not already state exists within that budget; when one does, propose it, however small.
 
 INSIGHTS
-- The kind of an insight is "problem" (a trigger, the failure it leads to, and the fix that worked) or "chore" (a task done again and again, how it is done, and what could be automated). An insight with no kind is older than kinds: its evidence tells which it is.
+- The kind of an insight is "problem" (a trigger, the failure it leads to, and the fix that worked) or "chore" (a task done again and again, how it is done, and what could be automated).
 - A session is cut into pieces at its compactions. `pieces` counts the pieces the evidence comes from, `sessions` the distinct sessions, `days` the distinct days. The weight counts pieces.
 - The index has each insight's description, not its evidence. The evidence is the file `evidence_file` under /evidence, `evidence_lines` lines long: a header with the insight's quotes, then one block per entry, each headed by one line `## <entry id> piece=<piece> owner=<owner> kind=<task|problem> day=<day> skill=<skill>`. The `piece=` values are what a proposal cites. /evidence/pieces/ has the whole record of each piece, the other tasks and problems of that part of the session, for context. Read these files with read_file, grep and glob; grep a long one for what you need.
 

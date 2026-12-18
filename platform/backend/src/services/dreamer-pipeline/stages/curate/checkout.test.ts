@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
-import { trackedFiles } from "./dreamer-curator";
+import { trackedFiles } from "./checkout";
 
 describe("trackedFiles", () => {
   let root: string | undefined;

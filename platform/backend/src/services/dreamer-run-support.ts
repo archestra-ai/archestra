@@ -9,15 +9,22 @@ export class DreamerRunError extends Error {}
  * code, never its message, which may quote session data or a secret.
  */
 export function unexpectedFailure(error: unknown): string {
-  const name = error instanceof Error ? error.name : typeof error;
-  const code = (error as { code?: unknown } | null)?.code;
-  const said = [name, code].filter(
-    (part): part is string =>
-      typeof part === "string" && /^[A-Za-z0-9_.-]{1,60}$/.test(part),
+  const said = [errorName(error), errorCode(error)].filter(
+    (part) => part !== undefined,
   );
   return said.length > 0
     ? `The run failed unexpectedly (${said.join(", ")})`
     : "The run failed unexpectedly";
+}
+
+/** The error's name (its type when it is no `Error`), when it is a plain token. */
+export function errorName(error: unknown): string | undefined {
+  return token(error instanceof Error ? error.name : typeof error);
+}
+
+/** The error's string `code`, when it is a plain token. */
+export function errorCode(error: unknown): string | undefined {
+  return token((error as { code?: unknown } | null)?.code);
 }
 
 /**
@@ -32,17 +39,11 @@ export function serialized(save: () => Promise<void>): () => Promise<void> {
   };
 }
 
-/** Run `fn` over `items`, at most `limit` at once. */
-export async function eachLimited<T>(
-  items: T[],
-  limit: number,
-  fn: (item: T) => Promise<void>,
-): Promise<void> {
-  let next = 0;
-  const worker = async () => {
-    while (next < items.length) await fn(items[next++]);
-  };
-  await Promise.all(
-    Array.from({ length: Math.min(limit, items.length) }, worker),
-  );
+// === internal ===
+
+/** A name or code that cannot carry session text or a secret. */
+function token(part: unknown): string | undefined {
+  return typeof part === "string" && /^[A-Za-z0-9_.-]{1,60}$/.test(part)
+    ? part
+    : undefined;
 }

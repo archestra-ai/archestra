@@ -236,10 +236,13 @@ A service account cannot use personal MCP connections. To run an agent on a sche
 
 Once approved, the account's runs of those agents use that person's connections. The account still signs in and is authorized as itself, and its other agents keep its own connections.
 
+To run such an agent on a schedule, create the schedule to run as the account (see [Scheduled Tasks](/docs/chat/projects#scheduled-tasks)). The person sees it with the agents and sign-ins they approve.
+
 Only that person can approve it, signed in as themselves: not with an API key, not through an agent, and not by an admin viewing as them. The approval pauses until they approve again when:
 
 - an agent it covers changes, such as its prompt or tools;
 - the account's federated credentials change;
+- a schedule that runs as the account is added, or what it runs changes;
 - the account has an API key;
 - they lose access to an agent or leave the organization.
 

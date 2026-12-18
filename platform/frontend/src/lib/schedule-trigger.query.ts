@@ -93,6 +93,8 @@ type ScheduleTriggerRequestBody = {
   timezone: string;
   messageTemplate: string;
   enabled?: boolean;
+  // Create only: run as this service account instead of the caller.
+  serviceAccountId?: string;
 };
 
 export const scheduleTriggerKeys = {

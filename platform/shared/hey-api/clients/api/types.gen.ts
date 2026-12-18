@@ -149225,6 +149225,10 @@ export type CreateScheduleTriggerData = {
         cronExpression: string;
         timezone: string;
         messageTemplate: string;
+        /**
+         * Run as this service account instead of the caller. Takes what issuing the account a credential takes.
+         */
+        serviceAccountId?: string;
     };
     path?: never;
     query?: never;
@@ -151016,7 +151020,7 @@ export type CreateServiceAccountResponses = {
             userName: string | null;
             agentIds: Array<string>;
             status: 'pending_approval' | 'active' | 'paused';
-            pausedReasons: Array<'agent_changed' | 'federated_credentials_changed' | 'service_account_has_api_keys' | 'user_lost_agent_access' | 'user_inactive'>;
+            pausedReasons: Array<'agent_changed' | 'federated_credentials_changed' | 'schedules_changed' | 'service_account_has_api_keys' | 'user_lost_agent_access' | 'user_inactive'>;
             approvedAt: string | null;
         } | null;
     };
@@ -151235,7 +151239,7 @@ export type GetServiceAccountResponses = {
             userName: string | null;
             agentIds: Array<string>;
             status: 'pending_approval' | 'active' | 'paused';
-            pausedReasons: Array<'agent_changed' | 'federated_credentials_changed' | 'service_account_has_api_keys' | 'user_lost_agent_access' | 'user_inactive'>;
+            pausedReasons: Array<'agent_changed' | 'federated_credentials_changed' | 'schedules_changed' | 'service_account_has_api_keys' | 'user_lost_agent_access' | 'user_inactive'>;
             approvedAt: string | null;
         } | null;
     };
@@ -151389,7 +151393,7 @@ export type UpdateServiceAccountResponses = {
             userName: string | null;
             agentIds: Array<string>;
             status: 'pending_approval' | 'active' | 'paused';
-            pausedReasons: Array<'agent_changed' | 'federated_credentials_changed' | 'service_account_has_api_keys' | 'user_lost_agent_access' | 'user_inactive'>;
+            pausedReasons: Array<'agent_changed' | 'federated_credentials_changed' | 'schedules_changed' | 'service_account_has_api_keys' | 'user_lost_agent_access' | 'user_inactive'>;
             approvedAt: string | null;
         } | null;
     };
@@ -168904,7 +168908,7 @@ export type GetMyServiceAccountDelegationsResponses = {
         userName: string | null;
         agentIds: Array<string>;
         status: 'pending_approval' | 'active' | 'paused';
-        pausedReasons: Array<'agent_changed' | 'federated_credentials_changed' | 'service_account_has_api_keys' | 'user_lost_agent_access' | 'user_inactive'>;
+        pausedReasons: Array<'agent_changed' | 'federated_credentials_changed' | 'schedules_changed' | 'service_account_has_api_keys' | 'user_lost_agent_access' | 'user_inactive'>;
         approvedAt: string | null;
         serviceAccount: {
             id: string;
@@ -168921,6 +168925,13 @@ export type GetMyServiceAccountDelegationsResponses = {
             issuer: string;
             audience: string;
             subject: string;
+        }>;
+        schedules: Array<{
+            id: string;
+            name: string;
+            projectId: string | null;
+            cronExpression: string;
+            timezone: string;
         }>;
     }>;
 };
@@ -169013,7 +169024,7 @@ export type ApproveServiceAccountDelegationResponses = {
         userName: string | null;
         agentIds: Array<string>;
         status: 'pending_approval' | 'active' | 'paused';
-        pausedReasons: Array<'agent_changed' | 'federated_credentials_changed' | 'service_account_has_api_keys' | 'user_lost_agent_access' | 'user_inactive'>;
+        pausedReasons: Array<'agent_changed' | 'federated_credentials_changed' | 'schedules_changed' | 'service_account_has_api_keys' | 'user_lost_agent_access' | 'user_inactive'>;
         approvedAt: string | null;
     };
 };
@@ -169106,7 +169117,7 @@ export type RevokeServiceAccountDelegationResponses = {
         userName: string | null;
         agentIds: Array<string>;
         status: 'pending_approval' | 'active' | 'paused';
-        pausedReasons: Array<'agent_changed' | 'federated_credentials_changed' | 'service_account_has_api_keys' | 'user_lost_agent_access' | 'user_inactive'>;
+        pausedReasons: Array<'agent_changed' | 'federated_credentials_changed' | 'schedules_changed' | 'service_account_has_api_keys' | 'user_lost_agent_access' | 'user_inactive'>;
         approvedAt: string | null;
     };
 };

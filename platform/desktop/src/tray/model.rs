@@ -341,9 +341,9 @@ pub enum Bridge {
     NotLinked,
     Stopped,
     Running {
-        /// One line for each MCP server: its name and its state. `None`:
-        /// the MCP bridge did not write them yet.
-        servers: Option<Vec<(String, String)>>,
+        /// One line for each MCP server, in the order of the config file.
+        /// `None`: the MCP bridge did not write them yet.
+        servers: Option<Vec<McpServer>>,
     },
     /// A stop from the tray is in work, or a run that moves the deployment.
     Busy,
@@ -353,6 +353,20 @@ pub enum Bridge {
     Starting {
         linked: bool,
     },
+}
+
+/// One MCP server of the MCP bridge, as its state file says it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpServer {
+    pub name: String,
+    /// The name of the state in the state file: `running`, `starting`,
+    /// `failed`, `no_command` or `stopped`.
+    pub state: String,
+    /// Why the MCP server failed.
+    pub error: Option<String>,
+    /// The id of its catalog item in Archestra, from the config file.
+    /// `None`: the config file does not name it.
+    pub channel: Option<String>,
 }
 
 /// What [`Action::Cancel`] names to end a start of the MCP bridge: the
@@ -425,6 +439,12 @@ pub enum Action {
     RemoveContext {
         name: String,
     },
+    /// "Revoke" of the hosts window: signs this computer out of the
+    /// context's deployment, as `archestra logout --context <name>` does.
+    /// The context stays.
+    RevokeContext {
+        name: String,
+    },
     StartBridge,
     /// The page of the app's maker that installs it.
     Install {
@@ -434,6 +454,13 @@ pub enum Action {
     /// window that runs its command.
     Open {
         app: &'static str,
+    },
+    /// The page of a local MCP server in Archestra: the page of its catalog
+    /// item, else the MCP registry. `name` keeps the lines of two servers
+    /// apart where the menu names a line by its action.
+    OpenMcpServer {
+        name: String,
+        channel: Option<String>,
     },
     /// The Connect page of the current context.
     OpenConnectPage,
@@ -693,20 +720,16 @@ fn lines(state: &State) -> Vec<Entry> {
         // Every client, one line each, in the menu itself: a client line
         // has nothing to click, so a submenu would only hide its state.
         entries.extend(clients_entries(state));
-        entries.push(Entry::Separator);
-        entries.push(Entry::Submenu {
-            label: LOCAL_MCPS.to_owned(),
-            detail: None,
-            // No sign: the MCP bridge runs while the tray icon does. A
-            // bridge that stopped says so inside.
-            icon: None,
-            entries: bridge_entries(&state.bridge, current, state.signs),
-        });
+        // The local MCP servers, one line each, in the menu itself as the
+        // clients are: a submenu would hide a server that failed.
+        let local_mcps = local_mcp_entries(&state.bridge, current, state.signs);
+        if !local_mcps.is_empty() {
+            entries.push(Entry::Separator);
+            entries.extend(local_mcps);
+        }
         // The upload and the proposals, in a part of their own.
         let sessions = state.sessions.as_ref().filter(|_| current.connected);
-        if sessions.is_some() || !state.proposals.is_empty() {
-            entries.push(Entry::Separator);
-        }
+        entries.push(Entry::Separator);
         if let Some(sessions) = sessions {
             entries.push(Entry::Submenu {
                 label: UPLOAD_SESSIONS.to_owned(),
@@ -741,7 +764,9 @@ fn lines(state: &State) -> Vec<Entry> {
                     .collect(),
             });
         }
-        entries.push(Entry::Separator);
+        if sessions.is_some() || !state.proposals.is_empty() {
+            entries.push(Entry::Separator);
+        }
     }
     // The program updates itself: no line asks for it. While the update
     // that the tray icon started runs, a line with no action says why the
@@ -911,7 +936,13 @@ fn bridge_line(bridge: &Bridge, current: &ContextLine) -> Line {
         Bridge::Running { servers } if current.connected => servers
             .iter()
             .flatten()
-            .map(|(name, state)| Line::of(name, server_words(state), server_sign(state)))
+            .map(|server| {
+                Line::of(
+                    &server.name,
+                    server_words(server),
+                    server_sign(&server.state),
+                )
+            })
             .collect(),
         _ => Vec::new(),
     };
@@ -1519,6 +1550,54 @@ pub const ADD_FROM_PROFILE: &str = "Add from profile";
 /// The title of the hosts window.
 pub const HOSTS_TITLE: &str = "Hosts";
 
+/// The sign-ins of this computer, for the hosts window: when each was last
+/// used, by the origin of its deployment, and the time now, in seconds
+/// since 1970.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SignIns {
+    pub last_used: Vec<(String, u64)>,
+    pub now: u64,
+}
+
+impl SignIns {
+    /// When the sign-in to the deployment of `base_url` was last used.
+    /// `None`: this computer is not signed in there.
+    fn last_used(&self, base_url: &str) -> Option<u64> {
+        let origin = crate::connect::remote::origin_of(base_url);
+        self.last_used
+            .iter()
+            .find(|(of, _)| *of == origin)
+            .map(|(_, at)| *at)
+    }
+}
+
+/// When a sign-in was last used, in words, as the devices table of the
+/// Connect page says it of this computer: "Last used 5 minutes ago".
+pub fn last_used_words(at: u64, now: u64) -> String {
+    const MINUTE: u64 = 60;
+    const HOUR: u64 = 60 * MINUTE;
+    const DAY: u64 = 24 * HOUR;
+    const MONTH: u64 = 30 * DAY;
+    const YEAR: u64 = 365 * DAY;
+    let ago = now.saturating_sub(at);
+    if ago < MINUTE {
+        return "Last used just now".to_owned();
+    }
+    let (count, unit) = if ago < HOUR {
+        (ago / MINUTE, "minute")
+    } else if ago < DAY {
+        (ago / HOUR, "hour")
+    } else if ago < MONTH {
+        (ago / DAY, "day")
+    } else if ago < YEAR {
+        (ago / MONTH, "month")
+    } else {
+        (ago / YEAR, "year")
+    };
+    let plural = if count == 1 { "" } else { "s" };
+    format!("Last used {count} {unit}{plural} ago")
+}
+
 /// The hosts window, ready to draw: one row for each host, then "Add from
 /// profile" and "Close". Every desktop draws it from this.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1549,10 +1628,37 @@ pub struct HostRow {
     pub toggle: (&'static str, Action),
     pub rename: Action,
     pub remove: Action,
+    /// When this computer last used its sign-in to the host
+    /// ([`last_used_words`]). `None`: it is not signed in there.
+    pub last_used: Option<String>,
+    /// "Revoke": signs this computer out of the host, as the Revoke of the
+    /// device on its Connect page does from the other side. `None`: it is
+    /// not signed in there.
+    pub revoke: Option<Action>,
 }
 
-/// The hosts window of `state`.
-pub fn hosts_view(state: &State) -> HostsView {
+impl HostsView {
+    /// The two windows differ at most in the words of the last uses, which
+    /// change every minute and with each token: a window writes them in
+    /// place, and keeps its focus and its tip. A host that gained or lost
+    /// its sign-in is another window.
+    pub fn same_but_last_used_words(&self, other: &Self) -> bool {
+        let without_words = |view: &Self| {
+            let mut view = view.clone();
+            for host in &mut view.hosts {
+                host.last_used = host.last_used.as_ref().map(|_| String::new());
+            }
+            view
+        };
+        without_words(self) == without_words(other)
+    }
+}
+
+/// The title of the button of a host that signs this computer out of it.
+pub const REVOKE: &str = "Revoke";
+
+/// The hosts window of `state`, with the sign-ins of this computer.
+pub fn hosts_view(state: &State, sign_ins: &SignIns) -> HostsView {
     let busy = in_work(state);
     let contexts = match &state.contexts {
         Contexts::Ready(contexts) => contexts,
@@ -1571,6 +1677,7 @@ pub fn hosts_view(state: &State) -> HostsView {
             let name = context.name.clone();
             let (sign, words) = host_state(context, state);
             let toggle = host_action(context, state);
+            let last_used = sign_ins.last_used(&context.base_url);
             HostRow {
                 shown: context.shown(),
                 address: context.base_url.clone(),
@@ -1578,7 +1685,9 @@ pub fn hosts_view(state: &State) -> HostsView {
                 state: words,
                 toggle,
                 rename: Action::RenameContext { name: name.clone() },
-                remove: Action::RemoveContext { name },
+                remove: Action::RemoveContext { name: name.clone() },
+                last_used: last_used.map(|at| last_used_words(at, sign_ins.now)),
+                revoke: last_used.map(|_| Action::RevokeContext { name }),
             }
         })
         .collect();
@@ -1617,74 +1726,95 @@ pub fn help(action: &Action) -> Option<String> {
     }
 }
 
-/// The lines of the MCP bridge, which is the connected deployment's: it
-/// starts when the deployment connects or the tray icon starts, and stops
-/// when it disconnects. It has no Stop: while the tray icon runs, the MCP
-/// bridge runs. Start is there only to start again one that stopped. A
-/// deployment that is disconnected has nothing to start here.
-fn bridge_entries(bridge: &Bridge, current: &ContextLine, signs: bool) -> Vec<Entry> {
-    // The MCP bridge runs only with the connected deployment: while this
-    // one is disconnected its lines say so, and start nothing.
-    if !current.connected {
-        return vec![Entry::Note(
-            match bridge {
-                Bridge::NotLinked => BRIDGE_NOT_SET_UP,
-                Bridge::Busy | Bridge::Starting { .. } => bridge_working(bridge),
-                Bridge::Stopped | Bridge::Running { .. } => BRIDGE_WAITS,
-            }
-            .to_owned(),
-        )];
-    }
-    let start = || item("Start".to_owned(), Action::StartBridge, Mark::None);
+/// The lines of the local MCP servers, in the menu itself: one line for
+/// each MCP server that the MCP bridge of the connected deployment serves,
+/// its sign saying its state. A click opens its page in Archestra, and its
+/// state in words, with why it failed, shows when the pointer rests on it.
+///
+/// The MCP bridge starts when the deployment connects or the tray icon
+/// starts, and stops when it disconnects. It has no Stop: while the tray
+/// icon runs, the MCP bridge runs. Its own line shows only when it needs the
+/// person: to set it up, to start one that stopped, or while a run of the
+/// tray icon moves it. One that runs with no MCP server has no line, and
+/// neither has the one of a deployment that is disconnected: the line of
+/// the host says so.
+fn local_mcp_entries(bridge: &Bridge, current: &ContextLine, signs: bool) -> Vec<Entry> {
+    let working = |words: &str| Entry::Note(format!("{LOCAL_MCPS} · {words}"));
+    let cancel = || {
+        item(
+            "Cancel".to_owned(),
+            Action::Cancel { app: BRIDGE_KEY },
+            Mark::None,
+        )
+    };
     match bridge {
-        Bridge::NotLinked => vec![
-            Entry::Note(BRIDGE_NOT_SET_UP.to_owned()),
-            item("Set up".to_owned(), Action::StartBridge, Mark::None),
-        ],
-        // The line of the MCP bridge has no sign: one that stopped (it
-        // ended, or `archestra bridge stop` stopped it) says so here.
-        Bridge::Stopped => vec![Entry::Note("Stopped".to_owned()), start()],
-        Bridge::Running { servers } => {
-            let mut entries = Vec::new();
-            if !signs {
-                entries.push(Entry::Note(running_line(servers.as_deref())));
-            } else if servers.as_ref().is_some_and(Vec::is_empty) {
-                // The MCP bridge runs and has nothing to serve: the person
-                // added no MCP server of this computer yet.
-                entries.push(Entry::Note(NO_MCP_SERVERS.to_owned()));
-            }
-            for (name, state) in servers.iter().flatten() {
-                entries.push(if signs {
-                    Entry::Stated {
-                        label: name.clone(),
-                        icon: Icon::sign(server_sign(state)),
-                        help: None,
-                    }
-                } else {
-                    Entry::Note(format!("{name}: {}", server_words(state)))
-                });
-            }
-            entries
-        }
-        Bridge::Busy => vec![Entry::Note(bridge_working(bridge).to_owned())],
+        Bridge::Busy => vec![working(bridge_working(bridge))],
         // A start may wait for the person for minutes: Cancel ends it, so
         // that a person who closed the page of the approval can start again.
-        Bridge::Starting { .. } => vec![
-            Entry::Note(bridge_working(bridge).to_owned()),
-            item(
-                "Cancel".to_owned(),
-                Action::Cancel { app: BRIDGE_KEY },
-                Mark::None,
-            ),
-        ],
+        Bridge::Starting { .. } => vec![working(bridge_working(bridge)), cancel()],
+        _ if !current.connected => Vec::new(),
+        Bridge::NotLinked => vec![Entry::Item {
+            subtitle: None,
+            label: SET_UP_LOCAL_MCPS.to_owned(),
+            action: Some(Action::StartBridge),
+            mark: Mark::None,
+            icon: signs.then_some(Icon::sign(Sign::Off)),
+            help: Some(SET_UP_LOCAL_MCPS_HELP.to_owned()),
+        }],
+        // It ended, or `archestra bridge stop` stopped it.
+        Bridge::Stopped => vec![Entry::Item {
+            subtitle: None,
+            label: START_LOCAL_MCPS.to_owned(),
+            action: Some(Action::StartBridge),
+            mark: Mark::None,
+            icon: signs.then_some(Icon::sign(Sign::Off)),
+            help: Some(START_LOCAL_MCPS_HELP.to_owned()),
+        }],
+        Bridge::Running { servers } => servers
+            .iter()
+            .flatten()
+            .map(|server| server_entry(server, signs))
+            .collect(),
     }
 }
+
+/// The line of a local MCP server: its name with the sign of its state, or
+/// on a menu with no pictures its state in words after it.
+fn server_entry(server: &McpServer, signs: bool) -> Entry {
+    let label = if signs {
+        server.name.clone()
+    } else {
+        format!("{} · {}", server.name, server_state_word(&server.state))
+    };
+    Entry::Item {
+        subtitle: None,
+        label,
+        action: Some(Action::OpenMcpServer {
+            name: server.name.clone(),
+            channel: server.channel.clone(),
+        }),
+        mark: Mark::None,
+        icon: signs.then_some(Icon::sign(server_sign(&server.state))),
+        help: Some(format!("{}\n{SERVER_HELP}", server_words(server))),
+    }
+}
+
+/// The line of a local MCP bridge that this computer is not linked to.
+const SET_UP_LOCAL_MCPS: &str = "Set up local MCPs";
+const SET_UP_LOCAL_MCPS_HELP: &str = "Run the MCP servers that you add in Archestra on this computer. Approve this computer in the browser first.";
+/// The line of a local MCP bridge that stopped.
+const START_LOCAL_MCPS: &str = "Start local MCPs";
+const START_LOCAL_MCPS_HELP: &str = "The local MCP servers stopped. Click to start them again.";
+/// The second line of the help of a local MCP server: what it is, and what
+/// a click does. A server can have the name of an app ("Chrome").
+const SERVER_HELP: &str = "Local MCP server · Click to open it in Archestra";
 
 /// What the MCP bridge says while a run of the tray icon moves it. The
 /// start of a computer that is not linked says what it waits for.
 fn bridge_working(bridge: &Bridge) -> &'static str {
     match bridge {
         Bridge::Starting { linked: false } => BRIDGE_APPROVAL,
+        Bridge::Starting { linked: true } => "Starting",
         _ => "Working",
     }
 }
@@ -1716,13 +1846,8 @@ const BRIDGE_WAITS: &str = "Stopped · starts when you connect";
 const BRIDGE_NOT_SET_UP: &str = "Not set up on this computer";
 /// What the MCP bridge says while "Set up" waits for the person.
 const BRIDGE_APPROVAL: &str = "Waiting for your approval in the browser";
-/// What the lines of an MCP bridge that runs say with no MCP server: the
-/// MCP bridge serves the MCP servers of this computer that the person
-/// added in the deployment, and there is none. "Local", as in the name of
-/// the line: the deployment itself may have many MCP servers.
-const NO_MCP_SERVERS: &str = "No local MCP servers";
 
-fn running_line(servers: Option<&[(String, String)]>) -> String {
+fn running_line(servers: Option<&[McpServer]>) -> String {
     match servers.map(<[_]>::len) {
         None => "Running".to_owned(),
         Some(0) => "Running · no local MCP servers".to_owned(),
@@ -1731,10 +1856,31 @@ fn running_line(servers: Option<&[(String, String)]>) -> String {
     }
 }
 
-/// The state of an MCP server in the words of the menu of before: the
-/// names of the state file, with a space for the underscore.
-fn server_words(state: &str) -> String {
-    state.replace('_', " ")
+/// The state of an MCP server in words, with why it failed: the words of
+/// `archestra bridge status`, with a capital.
+fn server_words(server: &McpServer) -> String {
+    capitalized(&crate::bridge::status::server_state(
+        &server.state,
+        server.error.as_deref(),
+    ))
+}
+
+/// The state of an MCP server in one or two words, after its name on a menu
+/// with no pictures.
+fn server_state_word(state: &str) -> String {
+    match state {
+        "no_command" => "No command".to_owned(),
+        "stopped" => "Turned off".to_owned(),
+        other => capitalized(other),
+    }
+}
+
+fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
 }
 
 fn quit() -> Entry {
@@ -1901,7 +2047,7 @@ mod tests {
                 app("codex", "Codex", AppStatus::NotConnected),
             ],
             bridge: Bridge::Running {
-                servers: Some(vec![("files".to_owned(), "running".to_owned())]),
+                servers: Some(vec![server("files", "running")]),
             },
             updating: false,
             switching: false,
@@ -2041,8 +2187,8 @@ mod tests {
         let lines = drawn(&menu(&state));
         let bridge = lines
             .iter()
-            .position(|line| line.starts_with("Local MCPs"))
-            .expect("the line of the bridge");
+            .position(|line| line.starts_with("files"))
+            .expect("the line of the local MCP server");
         let after: Vec<&str> = lines[bridge..]
             .iter()
             .skip_while(|line| !line.starts_with("Upload sessions"))
@@ -2184,17 +2330,36 @@ mod tests {
             .collect()
     }
 
-    /// The lines behind the line of the MCP bridge.
+    /// An MCP server of the MCP bridge with no error and no catalog item.
+    fn server(name: &str, state: &str) -> McpServer {
+        McpServer {
+            name: name.to_owned(),
+            state: state.to_owned(),
+            error: None,
+            channel: None,
+        }
+    }
+
+    /// The local MCP lines of the menu, drawn.
     fn bridge_lines(state: &State) -> Vec<String> {
-        menu(state)
+        drawn(&local_mcps(state))
+    }
+
+    fn local_mcps(state: &State) -> Vec<Entry> {
+        let current = current(state).expect("a current context");
+        local_mcp_entries(&state.bridge, current, state.signs)
+    }
+
+    /// The help of each local MCP line: what shows when the pointer rests
+    /// on it.
+    fn bridge_help(state: &State) -> Vec<String> {
+        local_mcps(state)
             .into_iter()
-            .find_map(|entry| match entry {
-                Entry::Submenu { label, entries, .. } if label == "Local MCPs" => {
-                    Some(drawn(&entries))
-                }
+            .filter_map(|entry| match entry {
+                Entry::Item { help, .. } => help,
                 _ => None,
             })
-            .expect("the MCP bridge")
+            .collect()
     }
 
     /// The lines of the clients: in the menu itself, each with the logo
@@ -2454,9 +2619,7 @@ mod tests {
                 "[claude-code] Claude Code · Connected -> Open { app: \"claude-code\" }",
                 "[codex] Codex · Not connected -> Open { app: \"codex\" }",
                 "---",
-                "Local MCPs >",
-                "    Running · 1 local MCP server",
-                "    files: running",
+                "files · Running -> OpenMcpServer { name: \"files\", channel: None }",
                 "---",
                 concat!("Version ", env!("CARGO_PKG_VERSION")),
                 "Quit -> Quit",
@@ -2544,7 +2707,7 @@ mod tests {
                     "Manage hosts -> ManageHosts",
                 ]
             );
-            assert!(hosts_view(&waits).busy);
+            assert!(hosts_view(&waits, &SignIns::default()).busy);
         }
         // A run that works on a client of the current host: the host has
         // its Cancel behind it, and the other host does nothing.
@@ -2557,7 +2720,7 @@ mod tests {
                 "Manage hosts -> ManageHosts",
             ]
         );
-        assert!(hosts_view(&connecting).busy);
+        assert!(hosts_view(&connecting, &SignIns::default()).busy);
     }
 
     /// The current deployment was removed: no deployment is connected,
@@ -3357,7 +3520,7 @@ mod tests {
 
         // The hosts window and `archestra status` say the same.
         let row = |state: &State| {
-            let view = hosts_view(state);
+            let view = hosts_view(state, &SignIns::default());
             (view.hosts[0].sign, view.hosts[0].state)
         };
         assert_eq!(row(&signed_in()), (Sign::On, "Connected"));
@@ -3426,7 +3589,12 @@ mod tests {
             reach: Reach::Unreachable,
             ..state()
         };
-        let view = hosts_view(&two);
+        // This computer is signed in to the first host, not to the second.
+        let sign_ins = SignIns {
+            last_used: vec![("https://acme.example.com".to_owned(), 1_000)],
+            now: 1_000 + 5 * 60,
+        };
+        let view = hosts_view(&two, &sign_ins);
         assert!(!view.busy);
         assert_eq!(view.note, None);
         assert_eq!(
@@ -3448,8 +3616,28 @@ mod tests {
                 remove: Action::RemoveContext {
                     name: "acme.example.com".to_owned()
                 },
+                last_used: Some("Last used 5 minutes ago".to_owned()),
+                revoke: Some(Action::RevokeContext {
+                    name: "acme.example.com".to_owned()
+                }),
             }
         );
+        // Not signed in: nothing to revoke, and no last use.
+        assert_eq!(view.hosts[1].last_used, None);
+        assert_eq!(view.hosts[1].revoke, None);
+        // A minute later only the words of the last use differ: a window
+        // writes them in place. A sign-in that ends is another window.
+        let later = hosts_view(
+            &two,
+            &SignIns {
+                now: sign_ins.now + 60,
+                ..sign_ins.clone()
+            },
+        );
+        assert_ne!(later, view);
+        assert!(later.same_but_last_used_words(&view));
+        let signed_out = hosts_view(&two, &SignIns::default());
+        assert!(!signed_out.same_but_last_used_words(&view));
         assert_eq!(view.hosts[1].sign, Sign::Off);
         assert_eq!(view.hosts[1].state, "Disconnected");
         assert_eq!(
@@ -3462,13 +3650,13 @@ mod tests {
             )
         );
         let busy = State { busy: true, ..two };
-        assert!(hosts_view(&busy).busy);
+        assert!(hosts_view(&busy, &SignIns::default()).busy);
         // No host yet: the window says where one comes from.
         let none = State {
             contexts: Contexts::Ready(Vec::new()),
             ..state()
         };
-        let view = hosts_view(&none);
+        let view = hosts_view(&none, &SignIns::default());
         assert!(view.hosts.is_empty());
         assert!(view.empty, "macOS draws its empty state");
         assert_eq!(
@@ -3483,9 +3671,28 @@ mod tests {
             contexts: Contexts::Unreadable("contexts.json is broken".to_owned()),
             ..state()
         };
-        let view = hosts_view(&unreadable);
+        let view = hosts_view(&unreadable, &SignIns::default());
         assert_eq!(view.note.as_deref(), Some("contexts.json is broken"));
         assert!(!view.empty, "an error is no empty state");
+    }
+
+    /// The last use of a sign-in in words, as the Connect page says the
+    /// last activity of a device.
+    #[test]
+    fn the_last_use_of_a_sign_in_in_words() {
+        let now = 10_000_000_000;
+        let words = |ago: u64| last_used_words(now - ago, now);
+        assert_eq!(words(0), "Last used just now");
+        assert_eq!(words(59), "Last used just now");
+        assert_eq!(words(60), "Last used 1 minute ago");
+        assert_eq!(words(59 * 60), "Last used 59 minutes ago");
+        assert_eq!(words(3600), "Last used 1 hour ago");
+        assert_eq!(words(26 * 3600), "Last used 1 day ago");
+        assert_eq!(words(3 * 86_400), "Last used 3 days ago");
+        assert_eq!(words(65 * 86_400), "Last used 2 months ago");
+        assert_eq!(words(800 * 86_400), "Last used 2 years ago");
+        // A clock that went back is no use in the future.
+        assert_eq!(last_used_words(now + 100, now), "Last used just now");
     }
 
     #[test]
@@ -3558,7 +3765,10 @@ mod tests {
             lines[1],
             "127.0.0.1:3611 · Disconnected -> UseContext { name: \"127.0.0.1-3611\" }"
         );
-        assert_eq!(hosts_view(&state).hosts[1].address, "http://127.0.0.1:3611");
+        assert_eq!(
+            hosts_view(&state, &SignIns::default()).hosts[1].address,
+            "http://127.0.0.1:3611"
+        );
         // A name that a person gave shows as given; the hosts window still
         // says which Archestra it is.
         let named = State {
@@ -3572,7 +3782,10 @@ mod tests {
             drawn(&menu(&named))[0],
             "My company · Connected -> DisconnectContext { name: \"My company\" }"
         );
-        assert_eq!(hosts_view(&named).hosts[0].address, "http://127.0.0.1:3611");
+        assert_eq!(
+            hosts_view(&named, &SignIns::default()).hosts[0].address,
+            "http://127.0.0.1:3611"
+        );
         let state = State {
             contexts: Contexts::Ready(vec![local(true)]),
             ..state
@@ -3603,8 +3816,7 @@ mod tests {
                 "[claude-code On] Claude Code -> Open { app: \"claude-code\" }",
                 "[codex Off] Codex -> Open { app: \"codex\" }",
                 "---",
-                "Local MCPs >",
-                "    [On] files",
+                "[On] files -> OpenMcpServer { name: \"files\", channel: None }",
                 "---",
                 concat!("Version ", env!("CARGO_PKG_VERSION")),
                 "Quit -> Quit",
@@ -3639,9 +3851,10 @@ mod tests {
             lines[0],
             "[Off] acme.example.com -> ConnectContext { name: \"acme.example.com\" }"
         );
-        // A disconnected deployment has no line of its MCP bridge: it waits
-        // for the connect.
+        // A disconnected deployment has no line of its MCP bridge, nor of its
+        // servers: it waits for the connect.
         assert!(!lines.contains(&"Local MCPs >".to_owned()));
+        assert!(!lines.iter().any(|line| line.contains("files")));
         // No deployment is the current one: the host is off, and there
         // are no clients.
         let none = State {
@@ -3730,47 +3943,91 @@ mod tests {
             ]
         );
 
-        // The MCP bridge: no sign on its line, a sign for each server.
-        let bridge = |bridge: Bridge| {
-            let state = signed(State { bridge, ..state() });
-            let line = top(&state)
-                .into_iter()
-                .find(|line| line.ends_with("Local MCPs >"))
-                .expect("the MCP bridge");
-            (line, bridge_lines(&state))
-        };
+        // The local MCP servers: in the menu itself, a sign for each.
+        let bridge = |bridge: Bridge| bridge_lines(&signed(State { bridge, ..state() }));
         let servers = |servers: &[(&str, &str)]| Bridge::Running {
             servers: Some(
                 servers
                     .iter()
-                    .map(|(name, state)| ((*name).to_owned(), (*state).to_owned()))
+                    .map(|(name, state)| server(name, state))
                     .collect(),
             ),
         };
-        let (line, lines) = bridge(servers(&[
-            ("files", "running"),
-            ("git", "starting"),
-            ("db", "failed"),
-            ("mail", "no_command"),
-            ("old", "stopped"),
-        ]));
-        assert_eq!(line, "Local MCPs >");
+        let open = |name: &str| format!(" -> OpenMcpServer {{ name: \"{name}\", channel: None }}");
         assert_eq!(
-            lines[..5],
+            bridge(servers(&[
+                ("files", "running"),
+                ("git", "starting"),
+                ("db", "failed"),
+                ("mail", "no_command"),
+                ("old", "stopped"),
+            ])),
             [
-                "[On] files",
-                "[Working] git",
-                "[Failed] db",
-                "[Needs] mail",
-                "[Off] old"
+                format!("[On] files{}", open("files")),
+                format!("[Working] git{}", open("git")),
+                format!("[Failed] db{}", open("db")),
+                format!("[Needs] mail{}", open("mail")),
+                format!("[Off] old{}", open("old")),
             ]
         );
-        assert_eq!(bridge(servers(&[])).1[0], "No local MCP servers");
-        let (line, lines) = bridge(Bridge::Stopped);
-        assert_eq!(line, "Local MCPs >");
-        assert_eq!(lines, ["Stopped", "Start -> StartBridge"]);
-        assert_eq!(bridge(Bridge::Busy).0, "Local MCPs >");
-        assert_eq!(bridge(Bridge::NotLinked).0, "Local MCPs >");
+        assert!(bridge(servers(&[])).is_empty());
+        assert_eq!(
+            bridge(Bridge::Stopped),
+            ["[Off] Start local MCPs -> StartBridge"]
+        );
+        assert_eq!(
+            bridge(Bridge::NotLinked),
+            ["[Off] Set up local MCPs -> StartBridge"]
+        );
+        assert_eq!(bridge(Bridge::Busy), ["Local MCPs · Working"]);
+        // No submenu hides them.
+        assert!(
+            !top(&signed(state()))
+                .iter()
+                .any(|line| line.contains("Local MCPs"))
+        );
+    }
+
+    /// A local MCP server says its state in words, with why it failed,
+    /// when the pointer rests on it, and a click opens its page in
+    /// Archestra: the line itself has nothing else to say why it is red.
+    #[test]
+    fn a_local_mcp_server_says_why_it_failed_and_opens_its_page() {
+        let state = State {
+            signs: true,
+            bridge: Bridge::Running {
+                servers: Some(vec![
+                    McpServer {
+                        error: Some("cannot start the program: file not found".to_owned()),
+                        channel: Some("0b6f".to_owned()),
+                        ..server("Chrome", "failed")
+                    },
+                    server("files", "running"),
+                    server("notes", "no_command"),
+                    server("old", "stopped"),
+                ]),
+            },
+            ..state()
+        };
+        assert_eq!(
+            bridge_help(&state),
+            [
+                "Failed: cannot start the program: file not found\nLocal MCP server · Click to open it in Archestra",
+                "Running\nLocal MCP server · Click to open it in Archestra",
+                "No command: set it in Archestra\nLocal MCP server · Click to open it in Archestra",
+                "Turned off in Archestra\nLocal MCP server · Click to open it in Archestra",
+            ]
+        );
+        assert_eq!(
+            bridge_lines(&state)[0],
+            "[Failed] Chrome -> OpenMcpServer { name: \"Chrome\", channel: Some(\"0b6f\") }"
+        );
+        // `archestra status` says why too.
+        let overview = overview(&state).bridge.expect("the MCP bridge");
+        assert_eq!(
+            overview.lines[0].state,
+            "Failed: cannot start the program: file not found"
+        );
     }
 
     /// The clients are the ones that the program connects to the current
@@ -3825,44 +4082,71 @@ mod tests {
         }
     }
 
+    /// On a menu with no pictures, each local MCP server says its state
+    /// after its name. The MCP bridge has a line of its own only when the
+    /// person can do something with it, or while a run moves it.
     #[test]
     fn the_bridge_running_stopped_not_linked_and_busy() {
-        let bridge_lines = |bridge: Bridge| bridge_lines(&State { bridge, ..state() });
+        let lines_of = |state: &State| bridge_lines(state);
+        let bridge_lines = |bridge: Bridge| lines_of(&State { bridge, ..state() });
+        let labels = |bridge: Bridge| -> Vec<String> {
+            bridge_lines(bridge)
+                .into_iter()
+                .map(|line| line.split(" -> ").next().unwrap_or_default().to_owned())
+                .collect()
+        };
         assert_eq!(
-            bridge_lines(Bridge::Running {
+            labels(Bridge::Running {
                 servers: Some(vec![
-                    ("files".to_owned(), "running".to_owned()),
-                    ("matlab".to_owned(), "failed".to_owned()),
-                    ("notes".to_owned(), "no_command".to_owned()),
+                    server("files", "running"),
+                    server("matlab", "failed"),
+                    server("notes", "no_command"),
+                    server("old", "stopped"),
                 ]),
             }),
             [
-                "Running · 3 local MCP servers",
-                "files: running",
-                "matlab: failed",
-                "notes: no command",
+                "files · Running",
+                "matlab · Failed",
+                "notes · No command",
+                "old · Turned off",
             ]
         );
-        assert_eq!(
-            bridge_lines(Bridge::Running { servers: None })[0],
-            "Running"
-        );
-        assert_eq!(
+        // Not written yet, or none: no line.
+        assert!(bridge_lines(Bridge::Running { servers: None }).is_empty());
+        assert!(
             bridge_lines(Bridge::Running {
-                servers: Some(Vec::new()),
-            })[0],
-            "Running · no local MCP servers"
+                servers: Some(Vec::new())
+            })
+            .is_empty()
         );
         assert_eq!(
             bridge_lines(Bridge::Stopped),
-            ["Stopped", "Start -> StartBridge"]
+            ["Start local MCPs -> StartBridge"]
         );
         // Not linked: the set-up links it.
         assert_eq!(
             bridge_lines(Bridge::NotLinked),
-            ["Not set up on this computer", "Set up -> StartBridge"]
+            ["Set up local MCPs -> StartBridge"]
         );
-        assert_eq!(bridge_lines(Bridge::Busy), ["Working"]);
+        assert_eq!(bridge_lines(Bridge::Busy), ["Local MCPs · Working"]);
+        // A deployment that is disconnected: its host says so.
+        let disconnected = |bridge: Bridge| {
+            let mut context = context("acme.example.com", true);
+            context.connected = false;
+            lines_of(&State {
+                bridge,
+                contexts: Contexts::Ready(vec![context]),
+                ..state()
+            })
+        };
+        assert!(disconnected(Bridge::Stopped).is_empty());
+        assert!(disconnected(Bridge::NotLinked).is_empty());
+        assert!(
+            disconnected(Bridge::Running {
+                servers: Some(vec![server("files", "running")])
+            })
+            .is_empty()
+        );
     }
 
     /// A start of the MCP bridge has Cancel. "Set up" waits for the person
@@ -3874,13 +4158,16 @@ mod tests {
         assert_eq!(
             bridge_lines(Bridge::Starting { linked: false }),
             [
-                "Waiting for your approval in the browser",
+                "Local MCPs · Waiting for your approval in the browser",
                 "Cancel -> Cancel { app: \"(bridge)\" }",
             ]
         );
         assert_eq!(
             bridge_lines(Bridge::Starting { linked: true }),
-            ["Working", "Cancel -> Cancel { app: \"(bridge)\" }"]
+            [
+                "Local MCPs · Starting",
+                "Cancel -> Cancel { app: \"(bridge)\" }"
+            ]
         );
         let starting = State {
             bridge: Bridge::Starting { linked: false },

@@ -16,7 +16,7 @@ use crate::entry::EntryKind;
 use crate::hash::sha256_hex;
 use crate::miner::Record;
 use crate::partition::InsightId;
-use crate::text::flat;
+use crate::text::{flat, variant_name};
 
 /// The virtual root the agent sees the evidence files under.
 pub const EVIDENCE_ROOT: &str = "/evidence";
@@ -27,6 +27,7 @@ const NAME_MAX: usize = 100;
 /// What an insight is about. A pure topic or work-history cluster is neither, and the Grouper
 /// does not make it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum InsightKind {
     /// A trigger, the failure it leads to, and the fix that worked.
@@ -38,6 +39,7 @@ pub enum InsightKind {
 /// A representative entry of an insight, verbatim: the entry's quote when it has one, else its
 /// text. The Grouper names the entry; code copies the text.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct InsightQuote {
     /// The entry's id.
     pub entry: String,
@@ -49,6 +51,7 @@ pub struct InsightQuote {
 
 /// One entry of an insight, as its evidence file shows it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct EvidenceEntry {
     /// The entry's id, such as `0a1b2c3d:p0`.
     pub id: String,
@@ -69,10 +72,10 @@ pub struct EvidenceEntry {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct InsightEvidence {
     pub id: InsightId,
-    /// `None` only for an insight stored before kinds existed.
-    pub kind: Option<InsightKind>,
+    pub kind: InsightKind,
     pub what: String,
     pub description: String,
     pub quotes: Vec<InsightQuote>,
@@ -81,6 +84,7 @@ pub struct InsightEvidence {
 
 /// A piece's whole record: the context around an entry of it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct PieceEvidence {
     /// Unique across owners: the key the entries cite it by.
     pub piece: PieceKey,
@@ -90,6 +94,7 @@ pub struct PieceEvidence {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct EvidenceInput {
     pub insights: Vec<InsightEvidence>,
     pub pieces: Vec<PieceEvidence>,
@@ -97,6 +102,7 @@ pub struct EvidenceInput {
 
 /// A file to write under the evidence root.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct EvidenceFile {
     /// Relative to the root, such as `I009.md` or `pieces/<piece>.md`.
     pub path: String,
@@ -106,9 +112,10 @@ pub struct EvidenceFile {
 
 /// An insight as the Curator's index lists it; the host adds its weight and budget.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct InsightIndexFacts {
     pub insight_id: InsightId,
-    pub kind: Option<InsightKind>,
+    pub kind: InsightKind,
     pub what: String,
     pub description: String,
     /// Distinct (owner, base session): the continuations of a session are one session.
@@ -122,6 +129,7 @@ pub struct InsightIndexFacts {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct EvidenceOutput {
     pub files: Vec<EvidenceFile>,
     pub index: Vec<InsightIndexFacts>,
@@ -211,15 +219,13 @@ impl EvidenceFile {
 /// Ends with `-` and 8 lowercase hex digits, as a hashed name does: such an id is hashed too,
 /// so it cannot take the name of another id.
 fn looks_hashed(id: &str) -> bool {
-    match id.len().checked_sub(9).and_then(|at| id.get(at..)) {
-        Some(tail) => {
-            tail.starts_with('-')
-                && tail[1..]
-                    .bytes()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        }
-        None => false,
-    }
+    let tail = id.len().checked_sub(9).and_then(|at| id.get(at..));
+    tail.is_some_and(|tail| {
+        tail.starts_with('-')
+            && tail[1..]
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    })
 }
 
 fn piece_path(piece: &PieceKey) -> String {
@@ -241,22 +247,9 @@ fn entry_order(e: &EvidenceEntry) -> impl Ord + '_ {
     )
 }
 
-fn kind_name(kind: EntryKind) -> &'static str {
-    match kind {
-        EntryKind::Task => "task",
-        EntryKind::Problem => "problem",
-    }
-}
-
 fn insight_text(insight: &InsightEvidence, with_file: &BTreeSet<&PieceKey>) -> String {
     let mut out = format!("# insight {}\n", flat(&insight.id.0));
-    if let Some(kind) = insight.kind {
-        let kind = match kind {
-            InsightKind::Problem => "problem",
-            InsightKind::Chore => "chore",
-        };
-        out += &format!("kind: {kind}\n");
-    }
+    out += &format!("kind: {}\n", variant_name(&insight.kind));
     field(&mut out, "what", &insight.what);
     field(&mut out, "description", &insight.description);
     for q in &insight.quotes {
@@ -274,7 +267,7 @@ fn insight_text(insight: &InsightEvidence, with_file: &BTreeSet<&PieceKey>) -> S
             flat(&e.id),
             flat(&e.piece.0),
             flat(&e.owner),
-            kind_name(e.kind),
+            variant_name(&e.kind),
             flat(&e.day),
         );
         if !e.skill.trim().is_empty() {
@@ -385,7 +378,7 @@ mod tests {
             insights: vec![
                 InsightEvidence {
                     id: InsightId("I009".into()),
-                    kind: Some(InsightKind::Problem),
+                    kind: InsightKind::Problem,
                     what: "the login expires".into(),
                     description: "trigger, failure\nfix".into(),
                     quotes: vec![InsightQuote {
@@ -402,7 +395,7 @@ mod tests {
                 },
                 InsightEvidence {
                     id: InsightId("I002".into()),
-                    kind: None,
+                    kind: InsightKind::Chore,
                     what: "old".into(),
                     description: String::new(),
                     quotes: vec![],
@@ -519,5 +512,36 @@ mod tests {
         assert_eq!(base_session("S-c"), "S-c");
         assert_eq!(base_session("S-cx1"), "S-cx1");
         assert_eq!(base_session("a-c1-c2"), "a-c1");
+    }
+
+    /// The backend replays the Curator by request hash: the rendered bytes are pinned.
+    #[test]
+    fn the_rendered_files_are_pinned() {
+        let out = evidence(input());
+        let got: Vec<(String, String)> = out
+            .files
+            .iter()
+            .filter(|f| f.path != "I002.md")
+            .map(|f| (f.path.clone(), sha256_hex(f.text.as_bytes())))
+            .collect();
+        let want = [
+            (
+                "I009.md",
+                "c1d654151fc751500021a5dce9eeeb777d20e4d7c132bc48e9f3ccd9c765596d",
+            ),
+            (
+                "pieces/S.md",
+                "acc6a1b80f8f364674cc8fdb0e85a5cf8ce8468da389abb468584b572933d35f",
+            ),
+            (
+                "pieces/S-c1.md",
+                "e055e7d1d358c9bae45755c9cb8d0a393fc329968335349f67cfd469d19ab7f7",
+            ),
+            (
+                "pieces/T.md",
+                "47f669c6f9a0594759b2c573c592bd4842fa2630bfdb9a79eb2c37f63d41a45c",
+            ),
+        ];
+        assert_eq!(got, want.map(|(p, h)| (p.to_owned(), h.to_owned())));
     }
 }

@@ -6,6 +6,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use dreamer_core::fit::{self, FitRejection};
 use serde::Deserialize;
 
 /// A proposal as `GET /api/dreamer-device/proposals` gives it, or a team one
@@ -104,6 +105,12 @@ pub(crate) enum ChangeError {
     Exists(String),
     #[error("{0} does not exist, so there is nothing to change.")]
     Missing(String),
+    #[error("edits {first} and {second} of the change to {target} change the same lines")]
+    Overlapping {
+        target: String,
+        first: usize,
+        second: usize,
+    },
     #[error("archestra could not read {path}: {reason}")]
     Read { path: String, reason: String },
 }
@@ -135,7 +142,7 @@ pub(crate) fn plan(home: &Path, proposal: &Proposal) -> Result<Vec<Write>, Chang
         }
         None => return Err(ChangeError::Missing(proposal.target.clone())),
     };
-    let text = apply_edits(&base, &proposal.edits);
+    let text = apply_edits(&proposal.target, &base, &proposal.edits)?;
     let mut writes = vec![Write {
         path: path.clone(),
         text,
@@ -181,63 +188,33 @@ pub(crate) fn home_path(home: &Path, target: &str) -> Result<PathBuf, ChangeErro
     Ok(path)
 }
 
-/// The text with each edit applied in order. An edit whose `old` text is not
+/// The text with the edits applied, each on the text as it is, as the
+/// proposal's fit counted them. An edit whose `old` text is not exactly once
 /// in the file adds what is new in it at the end, unless the file has that
-/// already.
-fn apply_edits(text: &str, edits: &[Edit]) -> String {
-    let mut text = text.to_owned();
-    for edit in edits {
-        if edit.old.is_empty() {
-            text = with_at_end(&text, &edit.new);
-        } else if text.contains(&edit.old) {
-            text = text.replacen(&edit.old, &edit.new, 1);
-        } else {
-            let added = added_lines(edit);
-            if !text.contains(added.trim()) {
-                text = with_at_end(&text, added);
-            }
-        }
+/// already. Edits on the same lines stop the apply.
+fn apply_edits(target: &str, text: &str, edits: &[Edit]) -> Result<String, ChangeError> {
+    let core: Vec<fit::Edit> = edits
+        .iter()
+        .map(|edit| match edit.old.as_str() {
+            "" => fit::Edit::Append {
+                text: edit.new.clone(),
+            },
+            old => fit::Edit::Replace {
+                anchor: old.to_owned(),
+                with: edit.new.clone(),
+            },
+        })
+        .collect();
+    match fit::apply(text, &core) {
+        Ok(applied) => Ok(applied.text),
+        Err(FitRejection::OverlappingEdits { first, second }) => Err(ChangeError::Overlapping {
+            target: target.to_owned(),
+            first: first + 1,
+            second: second + 1,
+        }),
+        // Only a replace can have an empty anchor, and an empty `old` is an append.
+        Err(rejection) => unreachable!("{rejection}"),
     }
-    text
-}
-
-/// The lines an edit adds before or after its `old` text, when it keeps that
-/// text whole: `old` only says where they go. Else all of `new`. A heading
-/// stays with the lines added under it.
-fn added_lines(edit: &Edit) -> &str {
-    let old = edit.old.trim_end_matches('\n');
-    let last = old.lines().last().unwrap_or_default();
-    if last.trim_start().starts_with('#') {
-        return &edit.new;
-    }
-    let after = edit
-        .new
-        .strip_prefix(old)
-        .filter(|rest| rest.is_empty() || rest.starts_with('\n'));
-    let before = edit
-        .new
-        .trim_end_matches('\n')
-        .strip_suffix(old)
-        .filter(|rest| rest.ends_with('\n'));
-    after
-        .or(before)
-        .map_or(edit.new.as_str(), |rest| rest.trim_matches('\n'))
-}
-
-/// `added` after the text, on a line of its own.
-fn with_at_end(text: &str, added: &str) -> String {
-    if added.trim().is_empty() {
-        return text.to_owned();
-    }
-    let mut out = text.to_owned();
-    if !out.is_empty() && !out.ends_with('\n') {
-        out.push('\n');
-    }
-    out.push_str(added);
-    if !added.ends_with('\n') {
-        out.push('\n');
-    }
-    out
 }
 
 #[cfg(test)]
@@ -295,6 +272,50 @@ mod tests {
     }
 
     #[test]
+    fn every_edit_lands_on_the_text_as_it_was_not_on_what_another_edit_wrote() {
+        let home = tempfile::tempdir().unwrap();
+        fs::create_dir_all(home.path().join(".claude")).unwrap();
+        fs::write(
+            home.path().join(".claude/CLAUDE.md"),
+            "Alpha one\nBeta two\n",
+        )
+        .unwrap();
+        let change = proposal(
+            "rule",
+            "~/.claude/CLAUDE.md",
+            &[("Alpha one", "Alpha Beta"), ("Beta", "Gamma")],
+        );
+        assert_eq!(
+            plan(home.path(), &change).unwrap()[0].text,
+            "Alpha Beta\nGamma two\n"
+        );
+    }
+
+    #[test]
+    fn edits_on_the_same_lines_stop_the_apply() {
+        let home = tempfile::tempdir().unwrap();
+        fs::create_dir_all(home.path().join(".claude")).unwrap();
+        fs::write(
+            home.path().join(".claude/CLAUDE.md"),
+            "Alpha one\nBeta two\n",
+        )
+        .unwrap();
+        let overlapping = proposal(
+            "rule",
+            "~/.claude/CLAUDE.md",
+            &[("Alpha", "A"), ("one", "1")],
+        );
+        assert_eq!(
+            plan(home.path(), &overlapping),
+            Err(ChangeError::Overlapping {
+                target: "~/.claude/CLAUDE.md".into(),
+                first: 1,
+                second: 2,
+            })
+        );
+    }
+
+    #[test]
     fn a_rule_file_that_is_not_there_starts_empty() {
         let home = tempfile::tempdir().unwrap();
         let adds = proposal("rule", "~/.claude/CLAUDE.md", &[("", "- Ask.\n")]);
@@ -309,6 +330,27 @@ mod tests {
             plan(home.path(), &replaces).unwrap()[0].text,
             "- New.\n\n## Push\n\n- Ask.\n"
         );
+    }
+
+    #[test]
+    fn an_edit_whose_text_is_gone_or_no_longer_unique_adds_its_text_at_the_end() {
+        let home = tempfile::tempdir().unwrap();
+        fs::create_dir_all(home.path().join(".claude")).unwrap();
+        let change = proposal(
+            "rule",
+            "~/.claude/CLAUDE.md",
+            &[("", "- Added.\n"), ("- Be brief.\n- More.", "- New.")],
+        );
+        for file in [
+            "- Something else.\n",
+            "- Be brief.\n- More.\n- Be brief.\n- More.\n",
+        ] {
+            fs::write(home.path().join(".claude/CLAUDE.md"), file).unwrap();
+            assert_eq!(
+                plan(home.path(), &change).unwrap()[0].text,
+                format!("{file}- Added.\n- New.\n")
+            );
+        }
     }
 
     #[test]
@@ -346,7 +388,11 @@ mod tests {
                 old: old.into(),
                 new: new.into(),
             };
-            assert_eq!(apply_edits(file, &[edit]), want, "{old:?} -> {new:?}");
+            assert_eq!(
+                apply_edits("~/.claude/CLAUDE.md", file, &[edit]).unwrap(),
+                want,
+                "{old:?} -> {new:?}"
+            );
         }
     }
 

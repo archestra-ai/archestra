@@ -78,7 +78,6 @@ export const TaskTypeSchema = z.enum([
   "jira_chatops_event",
   "jira_chatops_poll",
   "chatops_message_replay",
-  "dreamer_run",
   "dreamer_run_v2",
 ]);
 export type TaskType = z.infer<typeof TaskTypeSchema>;
@@ -156,7 +155,6 @@ export const TASK_LANES = {
     "jira_chatops_event",
     "jira_chatops_poll",
     "chatops_message_replay",
-    "dreamer_run",
     "dreamer_run_v2",
   ],
 } as const satisfies Record<string, TaskType[]>;

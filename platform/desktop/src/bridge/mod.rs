@@ -40,6 +40,7 @@ mod http_server;
 #[cfg(any(target_os = "linux", windows, test))]
 pub(crate) mod instance;
 mod jsonrpc;
+pub(crate) mod link;
 pub(crate) mod open_url;
 pub(crate) mod process_tree;
 pub mod remove;
@@ -213,8 +214,17 @@ pub async fn prepare(options: &StartOptions) -> Result<Prepared, BridgeError> {
             }
             let control_plane =
                 sign_in::sign_in(&http, &base_url, &sign_in_options(options)).await?;
-            let config = Config::new(control_plane);
-            config.save(path)?;
+            // Under the lock of the links: a link of the tray icon may
+            // have written the file meanwhile.
+            let home = std::env::home_dir();
+            let config = link::save_signed_in(
+                home.as_deref(),
+                &http,
+                path,
+                None,
+                Config::new(control_plane),
+            )
+            .await?;
             info!(path = %path.display(), "signed in; wrote the config file");
             config
         }
@@ -249,13 +259,16 @@ pub async fn prepare(options: &StartOptions) -> Result<Prepared, BridgeError> {
         // The terminal says it in plain words: the sign-in prints that the
         // device is not authorized.
         info!("Archestra rejected the device key; signing in again");
+        let rejected = config.control_plane.tunnel_id.clone();
         config.control_plane = sign_in::sign_in(
             &http,
             &config.control_plane.base_url,
             &sign_in_options(options),
         )
         .await?;
-        config.save(path)?;
+        let home = std::env::home_dir();
+        config =
+            link::save_signed_in(home.as_deref(), &http, path, Some(&rejected), config).await?;
         synced = sync_at_start(&http, &config.control_plane, path).await?;
     }
     Ok(match synced {
@@ -354,6 +367,65 @@ pub fn turn_off(config_path: &Path) -> io::Result<bool> {
     }
     std::fs::write(path, "")?;
     Ok(was_on)
+}
+
+/// What the `stopped` file holds when a logout turned the MCP bridge off:
+/// the next login turns it on again ([`link::with_login`]). The file that
+/// `archestra bridge stop` leaves is empty, and a login leaves it. Older
+/// programs only look whether the file is there.
+const SIGNED_OUT: &str = "signed-out";
+
+/// Turns the MCP bridge off for a logout: Archestra refuses its key from
+/// then on, so the next sign-in gives it a new one. A bridge that the
+/// person stopped keeps its stop. `false`: it was off already.
+pub fn turn_off_for_sign_out(config_path: &Path) -> io::Result<bool> {
+    let was_on = is_on(config_path);
+    if !was_on && stopped_reason(config_path).as_deref() == Some("") {
+        return Ok(false);
+    }
+    let path = stopped_path(config_path);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(path, SIGNED_OUT)?;
+    Ok(was_on)
+}
+
+/// What the `stopped` file holds when a sign-in wrote the config file but
+/// did not start the MCP bridge (the device of the session uploads): its
+/// key is good, and the link starts it with no new device.
+const NOT_STARTED: &str = "not-started";
+
+/// A logout turned the MCP bridge off, and nothing turned it on or off
+/// since.
+pub fn off_for_sign_out(config_path: &Path) -> bool {
+    stopped_reason(config_path).as_deref() == Some(SIGNED_OUT)
+}
+
+/// The MCP bridge was signed in but never started: [`mark_not_started`].
+pub fn never_started(config_path: &Path) -> bool {
+    stopped_reason(config_path).as_deref() == Some(NOT_STARTED)
+}
+
+/// Keeps the MCP bridge off, as signed in but never started, for a sign-in
+/// that writes its config file and does not start it. A `stopped` file of
+/// the person stays as it is; the one of a logout makes way, as the new key
+/// is good.
+pub fn mark_not_started(config_path: &Path) -> io::Result<()> {
+    let path = stopped_path(config_path);
+    if path.exists() && !off_for_sign_out(config_path) {
+        return Ok(());
+    }
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(path, NOT_STARTED)
+}
+
+fn stopped_reason(config_path: &Path) -> Option<String> {
+    std::fs::read_to_string(stopped_path(config_path))
+        .ok()
+        .map(|text| text.trim().to_owned())
 }
 
 /// How a [`Bridge`] runs.

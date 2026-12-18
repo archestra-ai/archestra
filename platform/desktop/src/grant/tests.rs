@@ -11,7 +11,7 @@ use super::*;
 /// A deployment with the routes of the grant. The refresh token rotates,
 /// and one that was used is refused, as the deployment's.
 #[derive(Default)]
-struct Fake {
+pub(crate) struct Fake {
     refresh_token: String,
     refreshes: u32,
     issued: Vec<String>,
@@ -21,7 +21,7 @@ struct Fake {
     exchanges: Vec<(String, Option<String>)>,
     revoked: Vec<String>,
     /// The body of each device registration.
-    devices: Vec<Value>,
+    pub(crate) devices: Vec<Value>,
     /// Every refresh is refused, as after a revoke.
     revoked_grant: bool,
     /// The manifest says that the device takes the grant's tokens
@@ -29,7 +29,7 @@ struct Fake {
     grant_device: bool,
 }
 
-type Shared = Arc<Mutex<Fake>>;
+pub(crate) type Shared = Arc<Mutex<Fake>>;
 
 fn serve() -> (String, Shared) {
     let shared: Shared = Arc::new(Mutex::new(Fake {
@@ -184,7 +184,7 @@ async fn revoke(State(fake): State<Shared>, body: String) -> StatusCode {
     StatusCode::OK
 }
 
-fn run<T>(future: impl std::future::Future<Output = T>) -> T {
+pub(crate) fn run<T>(future: impl std::future::Future<Output = T>) -> T {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -202,7 +202,7 @@ fn expire_tokens(home: &Path, origin: &str) {
     fs::write(path, serde_json::to_vec(&file).unwrap()).unwrap();
 }
 
-fn signed_in_home() -> (tempfile::TempDir, Remote, Shared) {
+pub(crate) fn signed_in_home() -> (tempfile::TempDir, Remote, Shared) {
     let (origin, fake) = serve();
     let home = tempfile::tempdir().unwrap();
     let remote = Remote::new(&origin).unwrap().with_home(home.path());
@@ -304,6 +304,45 @@ fn a_connect_token_about_to_end_is_renewed_and_the_refresh_token_rotates() {
         "refreshed_2"
     );
     assert_eq!(fake.lock().unwrap().refreshes, 2);
+}
+
+/// The last use of a sign-in is the last token the deployment gave: a
+/// token of the file does not move it, a new one does. A file of an
+/// earlier program, which did not note it, counts from the sign-in.
+#[test]
+fn the_last_use_is_the_last_token_the_deployment_gave() {
+    let (home, remote, _fake) = signed_in_home();
+    let origin = remote.base_url().to_owned();
+    let set_used_at = |used_at: Option<u64>, signed_in_at: u64| {
+        let mut file = GrantFile::read(home.path(), &origin).unwrap().unwrap();
+        file.used_at = used_at;
+        file.signed_in_at = signed_in_at;
+        let path = grant_path(home.path(), &origin);
+        fs::write(path, serde_json::to_vec(&file).unwrap()).unwrap();
+    };
+    let last_used = || signed_in(home.path(), &origin).unwrap().last_used_at;
+
+    set_used_at(None, 1_000);
+    assert_eq!(last_used(), 1_000, "an earlier program's file");
+    let bytes = fs::read(grant_path(home.path(), &origin)).unwrap();
+    assert!(
+        !String::from_utf8(bytes).unwrap().contains("usedAt"),
+        "an earlier program's file has no usedAt"
+    );
+
+    set_used_at(Some(2_000), 1_000);
+    run(connect_token(home.path(), &remote)).unwrap();
+    assert_eq!(last_used(), 2_000, "the token of the file is no new use");
+
+    expire_tokens(home.path(), &origin);
+    let before = now();
+    run(connect_token(home.path(), &remote)).unwrap();
+    assert!(last_used() >= before, "a refresh is a use");
+    assert_eq!(
+        every_sign_in(home.path())[0].last_used_at,
+        last_used(),
+        "every sign-in says the same"
+    );
 }
 
 #[test]
@@ -582,4 +621,256 @@ fn a_setup_token_is_kept_in_the_system_store() {
     // names no token any more.
     forget_kept(&kept);
     assert_eq!(kept_token(&kept).unwrap(), None);
+}
+
+/// What a test sees of `archestra` in the background: the config files it
+/// was asked to start.
+#[derive(Default)]
+pub(crate) struct Started(pub(crate) Mutex<Vec<std::path::PathBuf>>);
+
+impl crate::contexts::BridgeControl for Started {
+    fn status(&self, _: &Path) -> Result<crate::bridge::autostart::Status, String> {
+        Ok(crate::bridge::autostart::Status { running: false })
+    }
+
+    /// Turns it on, as the start of the OS does.
+    fn start(&self, _: &Path, config: &Path) -> Result<(), String> {
+        crate::bridge::turn_on(config).map_err(|error| error.to_string())?;
+        self.0.lock().unwrap().push(config.to_owned());
+        Ok(())
+    }
+}
+
+/// `home` with the deployment of `base_url` as its connected context.
+pub(crate) fn connected_to(home: &Path, base_url: &str) {
+    let mut contexts = crate::contexts::load(home).ready().unwrap();
+    let id = contexts.add(base_url, None);
+    contexts.current = Some(id);
+    contexts.disconnected = false;
+    crate::contexts::save(home, &contexts).unwrap();
+}
+
+/// A connect or a login that ends well links the MCP bridge of the
+/// connected deployment with the sign-in, and starts it: no approval in the
+/// browser. The sign-in after a logout gives a new key to a bridge that the
+/// logout turned off; a linked bridge, or one the person stopped, stays as
+/// it is.
+#[test]
+fn a_connect_with_the_sign_in_links_the_bridge_and_starts_it() {
+    use crate::bridge::link::{Linked, with_login};
+    let (home, remote, fake) = signed_in_home();
+    connected_to(home.path(), remote.base_url());
+    let started = Started::default();
+
+    let linked = run(with_login(home.path(), remote.base_url(), &started));
+    assert_eq!(linked, Linked::Started);
+    let contexts = crate::contexts::load(home.path()).ready().unwrap();
+    let context = contexts.connected().unwrap();
+    assert!(context.is_linked(home.path()));
+    let path = context.bridge_config_path(home.path()).unwrap();
+    let config = crate::bridge::config::Config::load(&path).unwrap().unwrap();
+    assert_eq!(config.control_plane.api_key, "archestra_dev_1");
+    assert_eq!(*started.0.lock().unwrap(), std::slice::from_ref(&path));
+    assert_eq!(fake.lock().unwrap().devices.len(), 1);
+
+    // Linked: a connect changes nothing, whether the bridge runs or not.
+    let linked = run(with_login(home.path(), remote.base_url(), &started));
+    assert_eq!(linked, Linked::Nothing);
+    assert_eq!(fake.lock().unwrap().devices.len(), 1);
+
+    // Off after a logout: a login registers the device again and starts it.
+    assert!(crate::bridge::turn_off_for_sign_out(&path).unwrap());
+    let linked = run(with_login(home.path(), remote.base_url(), &started));
+    assert_eq!(linked, Linked::Started);
+    assert_eq!(fake.lock().unwrap().devices.len(), 2);
+    assert_eq!(started.0.lock().unwrap().len(), 2);
+    let config = crate::bridge::config::Config::load(&path).unwrap().unwrap();
+    assert_eq!(config.control_plane.api_key, "archestra_dev_2");
+
+    // Stopped by the person (`archestra bridge stop`): a login leaves it
+    // off, and a logout keeps the person's stop.
+    crate::bridge::turn_off(&path).unwrap();
+    assert!(!crate::bridge::turn_off_for_sign_out(&path).unwrap());
+    let linked = run(with_login(home.path(), remote.base_url(), &started));
+    assert_eq!(linked, Linked::Nothing);
+    assert_eq!(fake.lock().unwrap().devices.len(), 2);
+    assert!(!crate::bridge::off_for_sign_out(&path));
+}
+
+/// A sign-in of the session uploads writes the config file and does not
+/// start the bridge: the link starts it with that key, and registers no
+/// other device.
+#[test]
+fn a_bridge_signed_in_for_the_uploads_starts_with_its_key() {
+    use crate::bridge::link::{Linked, with_login};
+    let (home, remote, fake) = signed_in_home();
+    connected_to(home.path(), remote.base_url());
+    let started = Started::default();
+    assert_eq!(
+        run(with_login(home.path(), remote.base_url(), &started)),
+        Linked::Started
+    );
+    let contexts = crate::contexts::load(home.path()).ready().unwrap();
+    let path = contexts
+        .connected()
+        .unwrap()
+        .bridge_config_path(home.path())
+        .unwrap();
+    crate::bridge::mark_not_started(&path).unwrap();
+    assert!(crate::bridge::never_started(&path));
+
+    assert_eq!(
+        run(with_login(home.path(), remote.base_url(), &started)),
+        Linked::Started
+    );
+    assert_eq!(fake.lock().unwrap().devices.len(), 1);
+    assert_eq!(started.0.lock().unwrap().len(), 2);
+    assert!(crate::bridge::is_on(&path));
+
+    // A logout after a sign-in of the uploads: the key goes, and the next
+    // sign-in gives the bridge a new one.
+    crate::bridge::mark_not_started(&path).unwrap();
+    assert!(!crate::bridge::turn_off_for_sign_out(&path).unwrap());
+    assert!(crate::bridge::off_for_sign_out(&path));
+
+    // The person's stop stays: a sign-in of the uploads does not change it,
+    // nor does a logout.
+    crate::bridge::turn_off(&path).unwrap();
+    crate::bridge::mark_not_started(&path).unwrap();
+    assert!(!crate::bridge::never_started(&path));
+    assert!(!crate::bridge::turn_off_for_sign_out(&path).unwrap());
+    assert!(!crate::bridge::off_for_sign_out(&path));
+}
+
+/// A first link whose start fails leaves a bridge that was never started,
+/// not one the person stopped: the next link starts it with its key.
+#[test]
+fn a_first_link_that_does_not_start_links_again() {
+    use crate::bridge::link::{Linked, with_login};
+    struct Refused;
+    impl crate::contexts::BridgeControl for Refused {
+        fn status(&self, _: &Path) -> Result<crate::bridge::autostart::Status, String> {
+            Ok(crate::bridge::autostart::Status { running: false })
+        }
+        fn start(&self, _: &Path, _: &Path) -> Result<(), String> {
+            Err("the OS refused".to_owned())
+        }
+    }
+    let (home, remote, fake) = signed_in_home();
+    connected_to(home.path(), remote.base_url());
+    assert_eq!(
+        run(with_login(home.path(), remote.base_url(), &Refused)),
+        Linked::NotStarted("the OS refused".to_owned())
+    );
+    let started = Started::default();
+    assert_eq!(
+        run(with_login(home.path(), remote.base_url(), &started)),
+        Linked::Started
+    );
+    assert_eq!(fake.lock().unwrap().devices.len(), 1);
+
+    // The same after a logout: the new key is kept for the next try.
+    let contexts = crate::contexts::load(home.path()).ready().unwrap();
+    let path = contexts
+        .connected()
+        .unwrap()
+        .bridge_config_path(home.path())
+        .unwrap();
+    assert!(crate::bridge::turn_off_for_sign_out(&path).unwrap());
+    assert_eq!(
+        run(with_login(home.path(), remote.base_url(), &Refused)),
+        Linked::NotStarted("the OS refused".to_owned())
+    );
+    assert_eq!(fake.lock().unwrap().devices.len(), 2);
+    assert_eq!(
+        run(with_login(home.path(), remote.base_url(), &started)),
+        Linked::Started
+    );
+    assert_eq!(fake.lock().unwrap().devices.len(), 2);
+}
+
+/// A sign-in saves its key under the lock of the links: a key that another
+/// program saved meanwhile stays, and the rejected key it replaced does
+/// not.
+#[test]
+fn a_sign_in_keeps_a_key_that_another_link_saved_meanwhile() {
+    use crate::bridge::config::{Config, ControlPlaneConfig};
+    let (home, remote, _fake) = signed_in_home();
+    let path = home.path().join("bridge.yaml");
+    // Each registration is a device of its own: its tunnel id and its key.
+    let device = |n: u32| {
+        Config::new(ControlPlaneConfig {
+            base_url: remote.base_url().to_owned(),
+            tunnel_id: format!("tunnel_{n:032}"),
+            api_key: format!("archestra_dev_{n}"),
+            grant: false,
+        })
+    };
+    let http = crate::bridge::http_client().unwrap();
+    let save = |before: Option<u32>, n: u32| {
+        let before = before.map(|before| format!("tunnel_{before:032}"));
+        run(crate::bridge::link::save_signed_in(
+            Some(home.path()),
+            &http,
+            &path,
+            before.as_deref(),
+            device(n),
+        ))
+        .unwrap()
+        .control_plane
+        .api_key
+    };
+    assert_eq!(save(None, 1), "archestra_dev_1");
+    // Another program saved device 1 while this sign-in ran from nothing.
+    assert_eq!(save(None, 2), "archestra_dev_1");
+    // This sign-in replaced the rejected device 1: its device is saved.
+    assert_eq!(save(Some(1), 3), "archestra_dev_3");
+    let saved = Config::load(&path).unwrap().unwrap();
+    assert_eq!(saved.control_plane.api_key, "archestra_dev_3");
+}
+
+/// The tray icon and a command can link at once: the second waits for the
+/// first, finds the bridge linked, and registers no second device.
+#[test]
+fn two_links_at_once_register_one_device() {
+    use crate::bridge::link::{Linked, with_login};
+    let (home, remote, fake) = signed_in_home();
+    connected_to(home.path(), remote.base_url());
+    let started = Started::default();
+    let ends: Vec<Linked> = std::thread::scope(|scope| {
+        let links: Vec<_> = (0..2)
+            .map(|_| scope.spawn(|| run(with_login(home.path(), remote.base_url(), &started))))
+            .collect();
+        links.into_iter().map(|link| link.join().unwrap()).collect()
+    });
+    assert_eq!(
+        ends.iter().filter(|end| **end == Linked::Started).count(),
+        1,
+        "{ends:?}"
+    );
+    assert_eq!(fake.lock().unwrap().devices.len(), 1);
+    assert_eq!(started.0.lock().unwrap().len(), 1);
+}
+
+/// With no sign-in, or with another deployment connected, the bridge is
+/// not linked: `archestra bridge start` links it, with its approval.
+#[test]
+fn with_no_sign_in_the_bridge_waits_for_its_set_up() {
+    use crate::bridge::link::{Linked, with_login};
+    let (home, remote, fake) = signed_in_home();
+    let started = Started::default();
+    // Another deployment is connected.
+    connected_to(home.path(), "https://other.example.com");
+    let linked = run(with_login(home.path(), remote.base_url(), &started));
+    assert_eq!(linked, Linked::Nothing);
+
+    // No sign-in for the connected deployment.
+    let other = tempfile::tempdir().unwrap();
+    connected_to(other.path(), remote.base_url());
+    let linked = run(with_login(other.path(), remote.base_url(), &started));
+    assert_eq!(linked, Linked::Nothing);
+    let contexts = crate::contexts::load(other.path()).ready().unwrap();
+    assert!(!contexts.connected().unwrap().is_linked(other.path()));
+    assert!(started.0.lock().unwrap().is_empty());
+    assert!(fake.lock().unwrap().devices.is_empty());
 }

@@ -2,7 +2,7 @@
 //! audience and a budget, or is turned away. One validator for every scope.
 //!
 //! D50: how many people the cited evidence comes from decides where it may go, not who may read
-//! it. A repository change needs `team_people` of them: what fewer people showed is likely their
+//! it. A repository change needs a `TeamFloor` of them: what fewer people showed is likely their
 //! own environment or habit, so it goes to their own setup (a personal destination, which only
 //! ever cites its owner) or nowhere.
 //!
@@ -19,7 +19,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::num::NonZeroU32;
 
 use serde::{Deserialize, Serialize};
 
@@ -27,13 +26,15 @@ use crate::Audience;
 use crate::commands::{self, Resolution};
 pub use crate::corpus::{Day, PieceKey};
 use crate::eligibility::{
-    Dismissal, Eligibility, EligibilityInput, IneligibleReason, RepoEvidence, Workflow, eligibility,
+    Dismissal, Eligibility, EligibilityInput, IneligibleReason, RepoEvidence, TeamFloor, Workflow,
+    eligibility,
 };
-use crate::fit::{Edit, FitOutcome, FitRejection, TargetKind, TargetLedger};
+use crate::fit::{Edit, FitOutcome, FitRejection, TargetKind, TargetLedger, saturate};
 use crate::hash::sha256_hex;
 pub use crate::partition::InsightId;
 use crate::repo::{CanonicalRepo, canonical_repo};
-use crate::weight::{LineBudget, PieceFriction, Severity, Support, Weight, WeightConfig, weight};
+use crate::text::variant_name;
+use crate::weight::{LineBudget, PieceFriction, Support, Weight, WeightConfig, weight};
 
 /// How many symlink hops an alias may take to its physical file.
 const MAX_ALIAS_HOPS: usize = 8;
@@ -43,27 +44,40 @@ const MAX_ALIAS_HOPS: usize = 8;
 
 /// The user who uploaded a piece, or owns a personal destination.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(transparent)]
 pub struct OwnerId(pub String);
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(transparent)]
 pub struct OrgId(pub String);
 
 /// A content hash (of a frozen target, a piece, or a record's entry), SHA-256 hex.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(transparent)]
 pub struct ContentHash(pub String);
 
+impl ContentHash {
+    /// A frozen target's hash: the SHA-256 of its text's UTF-8 bytes, lowercase hex.
+    pub fn of_text(text: &str) -> Self {
+        Self(sha256_hex(text.as_bytes()))
+    }
+}
+
 /// `hash(org | scope | canonical_repo | target | kind | delta)`, SHA-256 hex.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(transparent)]
 pub struct Fingerprint(pub String);
 
 /// A path relative to the repository root: no leading `/` or `~`, no `.`/`..` or empty
 /// segments, no backslashes, no drive letter. A host checkout path never parses as one.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(try_from = "String", into = "String")]
+#[cfg_attr(feature = "ts", ts(as = "String"))]
 pub struct RepoPath(String);
 
 impl RepoPath {
@@ -116,7 +130,9 @@ impl From<RepoPath> for String {
 
 /// A path in a person's home: `~/` then non-empty segments, no `.`/`..`, no backslashes.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(try_from = "String", into = "String")]
+#[cfg_attr(feature = "ts", ts(as = "String"))]
 pub struct PersonalPath(String);
 
 impl PersonalPath {
@@ -159,7 +175,9 @@ impl From<PersonalPath> for String {
 
 /// A skill's folder name: ASCII letters, digits, `-`, `_`, `.`, not starting with `.`.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(try_from = "String", into = "String")]
+#[cfg_attr(feature = "ts", ts(as = "String"))]
 pub struct SkillName(String);
 
 impl SkillName {
@@ -190,6 +208,7 @@ impl From<SkillName> for String {
 // The draft
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum ChangeKind {
     Rule,
@@ -202,6 +221,7 @@ pub enum ChangeKind {
 /// Where a change would land, as the agent names it; the host fills `repo` from the scope's
 /// checkout and `owner` from the scope's person. Paths are untrusted text until `resolve`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum TargetRef {
     RepoFile {
@@ -227,6 +247,7 @@ pub enum TargetRef {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum GroundingKind {
     Path,
@@ -241,6 +262,7 @@ pub enum GroundingKind {
 
 /// A concrete fact of the repo or tool the proposal rests on; the sink verifies each one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Grounding {
     pub kind: GroundingKind,
     pub value: String,
@@ -248,6 +270,7 @@ pub struct Grounding {
 
 /// One `references/<file>` of a new skill: detail the compact `SKILL.md` routes to.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct SkillReference {
     /// `<name>.md`, placed in the new skill's `references/` folder.
     pub file: String,
@@ -255,6 +278,7 @@ pub struct SkillReference {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ProposalDraft {
     pub change: ChangeKind,
     pub target: TargetRef,
@@ -262,6 +286,7 @@ pub struct ProposalDraft {
     pub edits: Vec<Edit>,
     /// Only for `NewSkill`.
     #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub references: Vec<SkillReference>,
     pub citations: Vec<PieceKey>,
     pub grounding: Vec<Grounding>,
@@ -274,6 +299,7 @@ pub struct ProposalDraft {
 
 /// A live, directly cited piece: what the host knows of it at batch start.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct LivePiece {
     pub owner: OwnerId,
     pub day: Day,
@@ -282,14 +308,11 @@ pub struct LivePiece {
     /// Set by the host when it knows better than the remote; wins over it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub canonical_repo: Option<CanonicalRepo>,
-    pub content_hash: ContentHash,
     pub friction: PieceFriction,
-    /// Of the piece's problems; none reads as `Minor`.
-    #[serde(default)]
-    pub severities: Vec<Severity>,
     /// The text of the piece's entries the scope's agent was shown: what a personal draft's
     /// commands, scripts and env vars are checked against, with no repository to read.
     #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub evidence: String,
 }
 
@@ -303,6 +326,7 @@ impl LivePiece {
 
 /// The scope's corpus in the active window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct CorpusStats {
     /// `M`: eligible pieces of the scope's repo (or, for a personal scope, of its owner).
     pub eligible_pieces: u64,
@@ -317,29 +341,35 @@ pub struct CorpusStats {
 /// prompts behind the entries when both sides know theirs, else as pieces: one long session is
 /// one piece, but its tasks come from different prompts. The host passes the scope's own.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct DismissedIntent {
     pub canonical_repo: Option<CanonicalRepo>,
     pub kind: ChangeKind,
     #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub destination: Option<Destination>,
     pub pieces: BTreeSet<PieceKey>,
     /// The prompts behind the dismissed entries; `None` when a piece's are unknown.
     #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub prompts: Option<BTreeSet<PromptHash>>,
 }
 
 /// A prompt of an uploaded session, as the host hashes it: the same wherever the session is cut.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct PromptHash(pub String);
 
 /// The scope's checkout at the pinned commit, as the host indexed it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Checkout {
     pub repo: CanonicalRepo,
     /// Every tracked file (physical paths).
     pub files: BTreeSet<RepoPath>,
     /// Symlinked alias -> what it points to, such as `CLAUDE.md -> AGENTS.md`.
     #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub symlinks: BTreeMap<RepoPath, RepoPath>,
     /// The always-on instruction files the repo actually uses (root and nested).
     pub rule_files: BTreeSet<RepoPath>,
@@ -351,28 +381,35 @@ pub struct Checkout {
     pub facts: BTreeSet<String>,
     /// Tracked symlinks whose target leaves the repository: nothing may be created under them.
     #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub opaque: BTreeSet<RepoPath>,
     /// Each `package.json` that parses, by its own path (`package.json` at the root,
     /// `platform/backend/package.json`): the scripts a `pnpm` command may run.
     #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub packages: BTreeMap<RepoPath, Package>,
     /// The lines of the skill and rule files as `doc_line` reads them, by physical path: what a
     /// draft's added line must not repeat.
     #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub doc_lines: BTreeMap<RepoPath, BTreeSet<String>>,
 }
 
 /// What a `package.json` says a `pnpm` command may select and run.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Package {
     #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub name: Option<String>,
     #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub scripts: BTreeSet<String>,
 }
 
 /// What a person's own setup has, as far as the host knows it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct PersonalInventory {
     /// The always-on personal instructions, such as `~/.claude/CLAUDE.md`.
     pub rule: Option<PersonalPath>,
@@ -386,18 +423,21 @@ pub struct PersonalInventory {
 
 /// A destination's text at batch start; edits anchor on it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct FrozenTarget {
     pub destination: Destination,
     pub text: String,
     pub hash: ContentHash,
     /// Known-good procedures edits may add to but not delete.
     #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub protected: Vec<String>,
 }
 
 /// Everything the sink reads, built by the host once per batch (one scope) and not changed
 /// during it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct BatchContext {
     pub org: OrgId,
     pub run_day: Day,
@@ -408,28 +448,26 @@ pub struct BatchContext {
     pub insights: BTreeMap<InsightId, BTreeSet<PieceKey>>,
     /// The prompts behind each insight's entries, by piece; a piece left out has none known.
     #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub insight_prompts: BTreeMap<InsightId, BTreeMap<PieceKey, BTreeSet<PromptHash>>>,
     pub corpus: CorpusStats,
     pub weight: WeightConfig,
-    /// The people a repository change rests on, read as at least 2.
-    pub team_people: u32,
-    /// A local replay's own floor for a repository change, in place of `max(2, team_people)`.
-    /// Never read from or written to the host's JSON, so the backend cannot lower the floor;
-    /// only `dreamer-local --min-people` sets it.
-    #[serde(skip)]
-    pub local_team_floor: Option<NonZeroU32>,
     /// `max(B)` over the batch's insights: the cumulative cap per target.
     pub batch_budget: LineBudget,
     #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub dismissals: Vec<DismissedIntent>,
     /// `None` for a personal scope, or a repo the host could not check out.
     pub checkout: Option<Checkout>,
     #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub personal: BTreeMap<OwnerId, PersonalInventory>,
     /// Facts README, docs and skills already state.
     #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub documented: BTreeSet<String>,
     #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub frozen: Vec<FrozenTarget>,
 }
 
@@ -438,6 +476,7 @@ pub struct BatchContext {
 
 /// A validated destination: a physical file of the bound repo, or of an owner's home.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Destination {
     Repo { repo: CanonicalRepo, path: RepoPath },
@@ -455,6 +494,7 @@ impl fmt::Display for Destination {
 
 /// What a destination is; decides which kinds of change it takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum TargetRole {
     /// An always-on instruction file of the repo: rules and setup.
@@ -484,6 +524,7 @@ impl TargetRole {
 
 /// The text edits anchor on.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum Base {
     /// The file does not exist yet: an empty base.
@@ -515,6 +556,7 @@ impl Base {
 /// The scope part of a proposal's identity: personal proposals of different people never
 /// share a fingerprint or an intent.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(tag = "audience", rename_all = "snake_case")]
 pub enum ScopeKey {
     Team,
@@ -536,20 +578,22 @@ impl fmt::Display for ScopeKey {
 /// D25: one intent per (scope, repo, kind, physical destination, topic), SHA-256 hashed. The topic is the draft's verified grounding facts, so two rules on different
 /// facts of the same rule file are two intents.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(transparent)]
 pub struct IntentKey(pub String);
 
 /// A citation as the proposal stores it (D23 snapshot).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct CitationSnapshot {
     pub piece_key: PieceKey,
     pub owner: OwnerId,
     pub canonical_repo: Option<CanonicalRepo>,
     pub day: Day,
-    pub content_hash: ContentHash,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Resolved {
     pub target: TargetRef,
     pub destination: Destination,
@@ -566,12 +610,12 @@ pub struct Resolved {
     pub support: Support,
     pub citations: Vec<CitationSnapshot>,
     /// The skill a skill destination belongs to: its folder's name.
-    #[serde(default)]
     pub skill: Option<SkillName>,
 }
 
 /// Everything the save adapter persists; it infers nothing again.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Routed {
     pub change: ChangeKind,
     pub destination: Destination,
@@ -596,6 +640,7 @@ pub struct Routed {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(tag = "code", rename_all = "snake_case")]
 pub enum Abstain {
     #[error("no citations")]
@@ -635,6 +680,7 @@ pub enum Abstain {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(tag = "code", rename_all = "snake_case")]
 pub enum Rejected {
     #[error("{abstain}")]
@@ -691,6 +737,7 @@ pub enum Rejected {
 
 /// One accepted draft's edits on one target, to replay.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct AcceptedFit {
     pub kind: TargetKind,
     pub weight: Weight,
@@ -698,6 +745,7 @@ pub struct AcceptedFit {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct LedgerTarget {
     pub destination: Destination,
     pub base_hash: Option<ContentHash>,
@@ -708,6 +756,7 @@ pub struct LedgerTarget {
 /// What a batch accepted per physical destination. Serializable, so it can live in the run's
 /// durable receipts; `submit` replays it against the frozen base instead of trusting counts.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct SinkLedger {
     pub targets: Vec<LedgerTarget>,
 }
@@ -729,8 +778,9 @@ pub fn resolve(
     citations: &[PieceKey],
     ledger: &SinkLedger,
     ctx: &BatchContext,
+    floor: TeamFloor,
 ) -> Result<Resolved, Abstain> {
-    resolve_for(target, citations, None, ledger, ctx)
+    resolve_for(target, citations, None, ledger, ctx, floor)
 }
 
 fn resolve_for(
@@ -739,6 +789,7 @@ fn resolve_for(
     insights: Option<&[InsightId]>,
     ledger: &SinkLedger,
     ctx: &BatchContext,
+    floor: TeamFloor,
 ) -> Result<Resolved, Abstain> {
     ctx.weight.validate().map_err(|e| Abstain::InvalidContext {
         message: e.to_string(),
@@ -791,36 +842,31 @@ fn resolve_for(
     };
     let base = frozen_base(&place, ctx)?;
 
-    let (workflow, repo_evidence, canonical) = match target {
-        TargetRef::RepoFile { repo, .. } | TargetRef::RepoSkill { repo, .. } => (
-            Workflow::RepoScoped,
-            RepoEvidence::Bound {
-                uploaders: ctx.corpus.uploaders,
-            },
-            Some(repo.clone()),
-        ),
-        TargetRef::PersonalSettings { .. }
-        | TargetRef::PersonalRule { .. }
-        | TargetRef::PersonalSkill { .. } => match &evidence_repo {
-            BoundRepo::One(repo) => (
-                Workflow::PersonalOnly,
-                RepoEvidence::Bound {
-                    uploaders: ctx.corpus.uploaders,
-                },
-                Some(repo.clone()),
-            ),
-            BoundRepo::Unknown | BoundRepo::Mixed => {
-                (Workflow::PersonalOnly, RepoEvidence::Unbound, None)
-            }
+    let (workflow, canonical) = match (target, &evidence_repo) {
+        (TargetRef::RepoFile { repo, .. } | TargetRef::RepoSkill { repo, .. }, _) => {
+            (Workflow::RepoScoped, Some(repo.clone()))
+        }
+        (
+            TargetRef::PersonalSettings { .. }
+            | TargetRef::PersonalRule { .. }
+            | TargetRef::PersonalSkill { .. },
+            bound,
+        ) => match bound {
+            BoundRepo::One(repo) => (Workflow::PersonalOnly, Some(repo.clone())),
+            BoundRepo::Unknown | BoundRepo::Mixed => (Workflow::PersonalOnly, None),
         },
     };
+    let repo_evidence = match canonical {
+        Some(_) => RepoEvidence::Bound {
+            uploaders: ctx.corpus.uploaders,
+        },
+        None => RepoEvidence::Unbound,
+    };
     let owners: BTreeSet<OwnerId> = pieces.iter().map(|(_, p)| p.owner.clone()).collect();
-    let needed = team_floor(ctx);
-    if let (Destination::Repo { .. }, true) = (&place.destination, count(owners.len()) < needed) {
-        return Err(Abstain::TooFewPeople {
-            people: count(owners.len()),
-            needed,
-        });
+    let people = saturate(owners.len());
+    let needed = floor.people();
+    if let (Destination::Repo { .. }, true) = (&place.destination, people < needed) {
+        return Err(Abstain::TooFewPeople { people, needed });
     }
     let days: BTreeSet<Day> = pieces.iter().map(|(_, p)| p.day).collect();
     let support = Support {
@@ -831,14 +877,10 @@ fn resolve_for(
     let w = weight(
         &crate::weight::WeightInputs {
             support,
-            distinct_users: count(owners.len()),
-            distinct_days: count(days.len()),
+            distinct_users: people,
+            distinct_days: saturate(days.len()),
             age_days: ctx.run_day.days_since(newest) as f64,
             frictions: pieces.iter().map(|(_, p)| p.friction).collect(),
-            severities: pieces
-                .iter()
-                .flat_map(|(_, p)| p.severities.iter().copied())
-                .collect(),
         },
         &ctx.weight,
     )
@@ -860,15 +902,14 @@ fn resolve_for(
     let input = EligibilityInput {
         repo: repo_evidence,
         workflow,
-        distinct_users: count(owners.len()),
-        distinct_days: count(days.len()),
+        distinct_users: people,
+        distinct_days: saturate(days.len()),
         weight: w,
         dismissal: match dismissed {
             true => Dismissal::Dismissed,
             false => Dismissal::Active,
         },
-        team_people: ctx.team_people,
-        local_team_floor: ctx.local_team_floor,
+        team_floor: floor,
     };
     let audience = match eligibility(&input, &ctx.weight) {
         Eligibility::Eligible(audience) => audience,
@@ -912,7 +953,6 @@ fn resolve_for(
                 owner: p.owner.clone(),
                 canonical_repo: p.repo(),
                 day: p.day,
-                content_hash: p.content_hash.clone(),
             })
             .collect(),
         skill: place.skill,
@@ -1203,15 +1243,6 @@ fn mostly_dismissed<T: Ord>(cited: &BTreeSet<T>, dismissed: &BTreeSet<T>) -> boo
     inter > 0 && 2 * inter >= cited.len()
 }
 
-fn count(n: usize) -> u32 {
-    u32::try_from(n).unwrap_or(u32::MAX)
-}
-
-/// One person is never a team, except in a local replay that asks for it.
-fn team_floor(ctx: &BatchContext) -> u32 {
-    crate::eligibility::team_floor(ctx.team_people, ctx.local_team_floor)
-}
-
 // ---------------------------------------------------------------------------------------------
 // Phase 2
 
@@ -1222,6 +1253,7 @@ pub fn submit(
     resolved: &Resolved,
     ledger: &mut SinkLedger,
     ctx: &BatchContext,
+    floor: TeamFloor,
 ) -> Result<Routed, Rejected> {
     let fresh = resolve_for(
         &draft.target,
@@ -1229,12 +1261,13 @@ pub fn submit(
         Some(&draft.insight_ids),
         ledger,
         ctx,
+        floor,
     )
     .map_err(|abstain| Rejected::Abstained { abstain })?;
     if fresh.destination != resolved.destination || fresh.base != resolved.base {
         return Err(Rejected::ResolutionMismatch);
     }
-    let insight_ids = check_insights(draft, &fresh, ctx)?;
+    let insight_ids = check_insights(draft, &fresh, ctx, floor)?;
     if !fresh.role.admits(draft.change) {
         return Err(Rejected::KindTargetMismatch {
             kind: draft.change,
@@ -1307,7 +1340,7 @@ pub fn submit(
         &fresh.scope.to_string(),
         repo_key,
         &target_key,
-        kind_name(draft.change),
+        &variant_name(&draft.change),
         &normalized_delta,
     ])));
 
@@ -1338,7 +1371,7 @@ pub fn submit(
             &fresh.scope.to_string(),
             repo_key,
             &target_key,
-            kind_name(draft.change),
+            &variant_name(&draft.change),
             &topic(draft),
         ]))),
         destination: fresh.destination,
@@ -1368,6 +1401,7 @@ fn check_insights(
     draft: &ProposalDraft,
     fresh: &Resolved,
     ctx: &BatchContext,
+    floor: TeamFloor,
 ) -> Result<Vec<InsightId>, Rejected> {
     if draft.insight_ids.is_empty() {
         return Err(Rejected::NoInsights);
@@ -1412,7 +1446,7 @@ fn check_insights(
             .iter()
             .filter_map(|p| ctx.citations.get(*p).map(|l| &l.owner))
             .collect();
-        if count(owners.len()) < team_floor(ctx) {
+        if saturate(owners.len()) < floor.people() {
             return Err(Rejected::InsightTooFewPeople {
                 insight: id.clone(),
             });
@@ -1847,15 +1881,6 @@ fn skill_known(value: &str, fresh: &Resolved, ctx: &BatchContext) -> bool {
     in_repo || personal
 }
 
-fn kind_name(kind: ChangeKind) -> &'static str {
-    match kind {
-        ChangeKind::Rule => "rule",
-        ChangeKind::SkillEdit => "skill_edit",
-        ChangeKind::NewSkill => "new_skill",
-        ChangeKind::Setup => "setup",
-    }
-}
-
 /// The edits with line endings and trailing spaces normalized, so a re-proposal that differs
 /// only in whitespace has the same fingerprint.
 fn normalized_delta(edits: &[Edit], references: &[SkillReference]) -> String {
@@ -1932,12 +1957,10 @@ mod tests {
             day: Day::try_from(day).unwrap(),
             repo: remote.into(),
             canonical_repo: None,
-            content_hash: ContentHash(format!("h-{who}-{day}")),
             friction: PieceFriction {
                 tool_errors: 1,
                 user_interruptions: 1,
             },
-            severities: vec![Severity::Major],
             evidence: String::new(),
         }
     }
@@ -1949,7 +1972,7 @@ mod tests {
                 path: rp(path),
             },
             text: text.into(),
-            hash: ContentHash(sha256_hex(text.as_bytes())),
+            hash: ContentHash::of_text(text),
             protected: vec![],
         }
     }
@@ -1994,8 +2017,6 @@ mod tests {
                 uploaders: 2,
             },
             weight: WeightConfig::default(),
-            team_people: 2,
-            local_team_floor: None,
             batch_budget: LineBudget(60),
             dismissals: vec![],
             checkout: Some(Checkout {
@@ -2065,14 +2086,28 @@ mod tests {
         vec![Edit::Append { text: text.into() }]
     }
 
+    /// The hosted floor of the default `team_people`.
+    fn hosted() -> TeamFloor {
+        TeamFloor::hosted(2)
+    }
+
     fn route(
         d: &ProposalDraft,
         ledger: &mut SinkLedger,
         ctx: &BatchContext,
     ) -> Result<Routed, Rejected> {
-        let resolved = resolve(&d.target, &d.citations, ledger, ctx)
+        route_at(d, ledger, ctx, hosted())
+    }
+
+    fn route_at(
+        d: &ProposalDraft,
+        ledger: &mut SinkLedger,
+        ctx: &BatchContext,
+        floor: TeamFloor,
+    ) -> Result<Routed, Rejected> {
+        let resolved = resolve(&d.target, &d.citations, ledger, ctx, floor)
             .map_err(|abstain| Rejected::Abstained { abstain })?;
-        submit(d, &resolved, ledger, ctx)
+        submit(d, &resolved, ledger, ctx, floor)
     }
 
     fn abstained(r: Result<Routed, Rejected>) -> Abstain {
@@ -2132,7 +2167,14 @@ mod tests {
             repo: repo(),
             skill_path: ".agents/skills/archestra-merge-queue".into(),
         };
-        let r = resolve(&by_folder, &d.citations, &SinkLedger::default(), &ctx).unwrap();
+        let r = resolve(
+            &by_folder,
+            &d.citations,
+            &SinkLedger::default(),
+            &ctx,
+            hosted(),
+        )
+        .unwrap();
         assert_eq!(r.destination, routed.destination);
 
         // The old stored path abstains instead of leaking the host checkout.
@@ -2141,7 +2183,7 @@ mod tests {
             skill_path: format!("~/code/archestra/{SKILL}"),
         };
         assert!(matches!(
-            resolve(&host, &d.citations, &SinkLedger::default(), &ctx),
+            resolve(&host, &d.citations, &SinkLedger::default(), &ctx, hosted()),
             Err(Abstain::InvalidPath { .. })
         ));
     }
@@ -2331,6 +2373,7 @@ mod tests {
             &keys(&["a1", "a2", "b1"]),
             &ledger,
             &ctx,
+            hosted(),
         )
         .unwrap();
         assert_eq!(r.remaining_budget, LineBudget(1));
@@ -2357,7 +2400,7 @@ mod tests {
     fn repo_binding_comes_from_every_citation() {
         let ctx = ctx();
         let target = repo_file(".gitignore");
-        let at = |ks: &[&str]| resolve(&target, &keys(ks), &SinkLedger::default(), &ctx);
+        let at = |ks: &[&str]| resolve(&target, &keys(ks), &SinkLedger::default(), &ctx, hosted());
         assert_eq!(at(&["a1", "o1"]).unwrap_err(), Abstain::MixedRepos);
         assert_eq!(at(&["a1", "n1"]).unwrap_err(), Abstain::UnknownRepo);
         assert_eq!(at(&["o1"]).unwrap_err(), Abstain::RepoMismatch);
@@ -2375,7 +2418,8 @@ mod tests {
                 &target,
                 &keys(&["a1"]),
                 &SinkLedger::default(),
-                &no_checkout
+                &no_checkout,
+                hosted(),
             )
             .unwrap_err(),
             Abstain::NoCheckout
@@ -2420,18 +2464,10 @@ mod tests {
             },
             ground(GroundingKind::Path, "~/.claude/settings.json"),
         );
-        // A local replay may lower the floor; the host's JSON never carries it.
-        let replay = BatchContext {
-            local_team_floor: NonZeroU32::new(1),
-            ..solo.clone()
-        };
-        let routed = route(&to_repo, &mut SinkLedger::default(), &replay).unwrap();
+        // A local replay may lower the floor.
+        let one = TeamFloor::local(std::num::NonZeroU32::MIN);
+        let routed = route_at(&to_repo, &mut SinkLedger::default(), &solo, one).unwrap();
         assert_eq!(routed.audience, Audience::Team);
-        let mut wire = serde_json::to_value(&replay).unwrap();
-        assert!(wire.get("local_team_floor").is_none());
-        wire["local_team_floor"] = serde_json::json!(1);
-        let from_host: BatchContext = serde_json::from_value(wire).unwrap();
-        assert_eq!(from_host.local_team_floor, None);
 
         let routed = route(&to_settings, &mut SinkLedger::default(), &solo).unwrap();
         assert_eq!(routed.audience, Audience::Personal);
@@ -2461,12 +2497,13 @@ mod tests {
                 path: rp(".gitignore")
             }
         );
-        let three = BatchContext {
-            team_people: 3,
-            ..ctx()
-        };
         assert_eq!(
-            abstained(route(&d, &mut SinkLedger::default(), &three)),
+            abstained(route_at(
+                &d,
+                &mut SinkLedger::default(),
+                &ctx(),
+                TeamFloor::hosted(3)
+            )),
             Abstain::TooFewPeople {
                 people: 2,
                 needed: 3
@@ -2647,10 +2684,11 @@ mod tests {
             &d.citations,
             &SinkLedger::default(),
             &ctx,
+            hosted(),
         )
         .unwrap();
         assert_eq!(
-            submit(&d, &other, &mut SinkLedger::default(), &ctx),
+            submit(&d, &other, &mut SinkLedger::default(), &ctx, hosted()),
             Err(Rejected::ResolutionMismatch)
         );
     }
@@ -2660,7 +2698,6 @@ mod tests {
     #[test]
     fn citations_bind_to_the_named_insights() {
         let mut ctx = ctx();
-        ctx.team_people = 3;
         ctx.corpus.uploaders = 3;
         ctx.citations
             .insert(key("c1"), piece("carol", "2026-12-15", REPO_REMOTE));
@@ -2674,7 +2711,14 @@ mod tests {
             citations: keys(cited),
             ..draft(ChangeKind::Setup, repo_file(".gitignore"), append("x\n"))
         };
-        let at = |draft: ProposalDraft| route(&draft, &mut SinkLedger::default(), &ctx);
+        let at = |draft: ProposalDraft| {
+            route_at(
+                &draft,
+                &mut SinkLedger::default(),
+                &ctx,
+                TeamFloor::hosted(3),
+            )
+        };
         assert_eq!(at(d(&[], &["a2", "b1", "c1"])), Err(Rejected::NoInsights));
         assert_eq!(
             at(d(&["zz"], &["a2", "b1", "c1"])),
@@ -3252,6 +3296,7 @@ mod tests {
             &cited,
             &SinkLedger::default(),
             &ctx,
+            hosted(),
         )
         .unwrap();
         assert_eq!(r.role, TargetRole::ExistingSkill);
@@ -3267,7 +3312,8 @@ mod tests {
                 &skill(".agents/skills/outside"),
                 &cited,
                 &SinkLedger::default(),
-                &ctx
+                &ctx,
+                hosted(),
             ),
             Err(Abstain::SkillNotFound { .. })
         ));
@@ -3281,6 +3327,7 @@ mod tests {
             &keys(&["a1", "a2", "b1"]),
             &SinkLedger::default(),
             &ctx,
+            hosted(),
         )
         .unwrap();
         assert!(r.remaining_budget.0 <= ctx.weight.setup_max_lines);
@@ -3574,5 +3621,86 @@ mod tests {
             with: format!("Run **pnpm install** only after the lockfile is merged.\n{fact}"),
         }];
         assert!(at(respell, &own).is_ok());
+    }
+
+    /// Fingerprints and intent keys are stored: the kind's name in their preimage is pinned.
+    #[test]
+    fn fingerprints_and_intent_keys_are_pinned() {
+        let ctx = ctx();
+        let skill_edit = ProposalDraft {
+            grounding: ground(GroundingKind::Skill, "archestra-merge-queue"),
+            ..draft(
+                ChangeKind::SkillEdit,
+                TargetRef::RepoSkill {
+                    repo: repo(),
+                    skill_path: SKILL.into(),
+                },
+                vec![Edit::Replace {
+                    anchor: "2. Wait for CI.\n".into(),
+                    with: "2. Wait for CI.\n3. Run `pnpm enqueue`.\n".into(),
+                }],
+            )
+        };
+        let rule = draft(
+            ChangeKind::Rule,
+            repo_file("AGENTS.md"),
+            append("Use `pnpm enqueue`.\n"),
+        );
+        let setup = ProposalDraft {
+            grounding: ground(GroundingKind::Path, ".gitignore"),
+            ..draft(
+                ChangeKind::Setup,
+                repo_file(".gitignore"),
+                append(".worktrees/\n"),
+            )
+        };
+        let got: Vec<(String, String)> = [skill_edit, rule, setup]
+            .iter()
+            .map(|d| {
+                let routed = route(d, &mut SinkLedger::default(), &ctx).unwrap();
+                (routed.fingerprint.0, routed.intent_key.0)
+            })
+            .collect();
+        let want = [
+            (
+                "329a17d7f6bd7f843cc73892f5d3ed31deba9a543a803092dba2ef464d5dd810",
+                "74d2def3ee7da978bc2f0c316fa5c800273f128c5e78c02d3f6d85938c1b8483",
+            ),
+            (
+                "2b828fe0056d13f9f59738e0d2035612842fa53a99af82cd8b6d473137994b1e",
+                "9b9e91cab702903efb28efac392283b694e5f353dd210be256b4ac89b329086e",
+            ),
+            (
+                "babdf30f06dc6bc32cd903c3a810b741b51b7a96276c9521b49faf4955c5df55",
+                "7bd68ef9fedf6beccfad1f051200fb6bdb6c2fbeef5c366eb924af19f62ed474",
+            ),
+        ];
+        assert_eq!(got, want.map(|(f, i)| (f.to_owned(), i.to_owned())));
+    }
+
+    /// Expected values from Node's `createHash("sha256")`, as the backend computed them.
+    #[test]
+    fn a_frozen_target_hash_is_the_sha256_of_its_text() {
+        let cases = [
+            (
+                "# Agents\n\nRun it first.\n",
+                "1ba63c7ea56555f2ea659a7062054c96ad0f03572aac8e201fb4b4714c6bf8d1",
+            ),
+            (
+                "zażółć gęślą jaźń\r\n",
+                "d4e24117580060d7f62aef89f6abd1c2af797135389eef842278d4e523c01d65",
+            ),
+            (
+                "",
+                "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            ),
+        ];
+        for (text, hash) in cases {
+            assert_eq!(
+                ContentHash::of_text(text),
+                ContentHash(hash.into()),
+                "{text:?}"
+            );
+        }
     }
 }

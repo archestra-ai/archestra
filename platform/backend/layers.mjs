@@ -151,8 +151,6 @@ const layerTable = [
       "src/agents/incoming-email/constants.ts",
       // The run link the app MCP backing resync (models-upper) reads.
       "src/services/apps/app-run-link.ts",
-      // The canonical repo identity the dreamer evidence model matches on.
-      "src/services/dreamer-canonical-repo.ts",
     ],
   },
   {
@@ -837,7 +835,6 @@ const layerTable = [
       "src/services/role-assignment.ts",
       "src/services/routing-plan-cache.ts",
       "src/services/schedule-trigger-access.ts",
-      "src/services/schedule-trigger-management.ts",
       "src/services/scheduled-run-conversation.ts",
       "src/services/skill-publication-backfill.ts",
       "src/services/skill-publication.ts",

@@ -174,8 +174,11 @@ async fn bridge_loop(home: &Path, pinned: Option<&Path>, in_flight: &Arc<AtomicU
                     error!("signed out; run `archestra bridge start` again to sign in");
                     // Off until the user signs in again: not a new sign-in
                     // at each check. A config file that is gone (its context
-                    // was removed) is off already.
+                    // was removed) is off already. A `stopped` file that is
+                    // there keeps its reason: a logout's lets the next
+                    // sign-in start the bridge again.
                     if config_path.is_file()
+                        && !bridge::stopped_path(config_path).exists()
                         && let Err(error) = bridge::turn_off(config_path)
                     {
                         error!(%error, "cannot turn the MCP bridge off");

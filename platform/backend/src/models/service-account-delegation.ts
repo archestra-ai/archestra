@@ -6,6 +6,7 @@ import type {
   DelegationScope,
   SelectServiceAccountDelegation,
 } from "@/types/service-account-delegation";
+import { ownerColumnValues } from "./principal-owner";
 
 const table = schema.serviceAccountDelegationsTable;
 
@@ -53,7 +54,8 @@ class ServiceAccountDelegationModel {
     organizationId: string;
     userId: string;
     agentIds: string[];
-    createdBy: string | null;
+    /** Principal id of who proposed it: a person or a service account. */
+    createdBy: string;
   }): Promise<SelectServiceAccountDelegation> {
     const agentIds = [...new Set(params.agentIds)].sort();
     const current =
@@ -63,6 +65,7 @@ class ServiceAccountDelegationModel {
       current.userId === params.userId &&
       sameIds(current.agentIds, agentIds);
     if (unchanged) return current;
+    const creator = ownerColumnValues(params.createdBy);
 
     const [row] = await db
       .insert(table)
@@ -71,7 +74,8 @@ class ServiceAccountDelegationModel {
         organizationId: params.organizationId,
         userId: params.userId,
         agentIds,
-        createdBy: params.createdBy,
+        createdBy: creator.userId,
+        createdByServiceAccountId: creator.serviceAccountId,
       })
       .onConflictDoUpdate({
         target: table.serviceAccountId,
@@ -80,7 +84,8 @@ class ServiceAccountDelegationModel {
           agentIds,
           approvedScope: null,
           approvedAt: null,
-          createdBy: params.createdBy,
+          createdBy: creator.userId,
+          createdByServiceAccountId: creator.serviceAccountId,
         },
       })
       .returning();
@@ -129,16 +134,16 @@ class ServiceAccountDelegationModel {
   }
 
   /**
-   * The scope as it is now: the agents' current versions and the account's
-   * federated credentials. Agents that no longer exist are left out, so a
-   * deleted agent reads as changed.
+   * The scope as it is now: the agents' current versions, the account's
+   * federated credentials, and the schedules that run as it. Agents that no
+   * longer exist are left out, so a deleted agent reads as changed.
    */
   static async getLiveScope(params: {
     serviceAccountId: string;
     organizationId: string;
     agentIds: string[];
   }): Promise<DelegationScope> {
-    const [agents, credentials] = await Promise.all([
+    const [agents, credentials, schedules] = await Promise.all([
       params.agentIds.length === 0
         ? []
         : db
@@ -172,13 +177,37 @@ class ServiceAccountDelegationModel {
           ),
         )
         .orderBy(asc(schema.serviceAccountFederatedCredentialsTable.id)),
+      ServiceAccountDelegationModel.listSchedules(params.serviceAccountId),
     ]);
     return {
       agentVersions: Object.fromEntries(
         agents.map((agent) => [agent.id, agent.version]),
       ),
       federatedCredentials: credentials,
+      schedules: schedules.map(({ id, agentId, messageTemplate }) => ({
+        id,
+        agentId,
+        messageTemplate,
+      })),
     };
+  }
+
+  /** The schedules that run as the account: each one makes it act. */
+  static async listSchedules(serviceAccountId: string) {
+    const triggers = schema.scheduleTriggersTable;
+    return db
+      .select({
+        id: triggers.id,
+        name: triggers.name,
+        projectId: triggers.projectId,
+        agentId: triggers.agentId,
+        messageTemplate: triggers.messageTemplate,
+        cronExpression: triggers.cronExpression,
+        timezone: triggers.timezone,
+      })
+      .from(triggers)
+      .where(eq(triggers.actingServiceAccountId, serviceAccountId))
+      .orderBy(asc(triggers.id));
   }
 
   /** Names of the organization's agents among `agentIds` that still exist. */

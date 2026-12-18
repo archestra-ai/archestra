@@ -1,9 +1,10 @@
+import type { DreamerChangeKind } from "@archestra/shared/dreamer";
 import {
   createFastifyInstance,
   type FastifyInstanceWithZod,
 } from "@/fastify-instance";
+import { dreamerProposalBody } from "@/test/dreamer-proposal-body";
 import type { DreamerTestApp } from "@/test/dreamer-route-app";
-import type { DreamerChangeKind } from "@/types/dreamer";
 import routes from "./dreamer-device.routes";
 
 export {
@@ -20,7 +21,8 @@ export async function dreamerDeviceApp(): Promise<FastifyInstanceWithZod> {
 
 /**
  * A proposal of a finished run, citing one session of `user` (personal) or
- * of two people (`withBob`, shared), as the Curator writes it.
+ * of two people (`withBob`, shared), as the Curator writes it. A later one
+ * of the same `intentKey` supersedes it.
  */
 export async function proposeTo(
   ctx: DreamerTestApp,
@@ -30,6 +32,7 @@ export async function proposeTo(
     changeKind?: DreamerChangeKind;
     withBob?: boolean;
     edits?: Array<{ old: string; new: string }>;
+    intentKey?: string;
   },
 ): Promise<string> {
   const runId = await ctx.makeRun();
@@ -38,7 +41,6 @@ export async function proposeTo(
     userId: user.id,
     canonicalRepo: "github.com/archestra-ai/archestra",
     day: "2026-12-01",
-    contentHash: null,
   });
   const scope = params.withBob ? "team" : "personal";
   const edits = params.edits ?? [{ old: "", new: "- Ask before you push.\n" }];
@@ -47,16 +49,14 @@ export async function proposeTo(
     scope,
     changeKind: params.changeKind ?? "rule",
     target: params.target,
-    intentKey: `${params.target}-${runId}`,
+    intentKey: params.intentKey ?? `${params.target}-${runId}`,
     citations: params.withBob
       ? [cite(params.user), cite(ctx.bob)]
       : [cite(params.user)],
-    body: {
-      lesson: "Pushes went out unasked.",
+    body: dreamerProposalBody({
+      rationale: "Pushes went out unasked.",
       edits,
-      text: edits.map((edit) => edit.new).join("\n"),
-      new_skill: null,
-    },
-    lessonIds: [await ctx.makeLesson({ runId, scope, insightIds: [] })],
+    }),
+    insightIds: [],
   });
 }

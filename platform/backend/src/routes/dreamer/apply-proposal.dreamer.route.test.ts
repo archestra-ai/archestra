@@ -1,10 +1,14 @@
 import { generateKeyPairSync } from "node:crypto";
+import type {
+  DreamerChangeKind,
+  DreamerScope,
+} from "@archestra/shared/dreamer";
 import { vi } from "vitest";
 import RuntimeCredentialConnectionModel from "@/models/runtime-credential-connection";
 import { createRuntimeCredentialDefinition } from "@/services/agent-runtime/runtime-credentials";
 import { beforeEach, describe, expect, test } from "@/test";
+import { dreamerProposalBody } from "@/test/dreamer-proposal-body";
 import { useDreamerTestApp } from "@/test/dreamer-route-app";
-import type { DreamerChangeKind, DreamerScope } from "@/types/dreamer";
 
 const REPO = "github.com/archestra-ai/archestra";
 
@@ -57,8 +61,8 @@ describe("POST /api/dreamer/proposals/:id/apply", () => {
     intentKey?: string;
   }) {
     if (!sessionsSent) {
-      await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
-      await ctx.send(ctx.bob, [{ sessionId: "b1" }]);
+      await ctx.publish(ctx.alice, [{ sessionId: "s1" }]);
+      await ctx.publish(ctx.bob, [{ sessionId: "b1" }]);
       sessionsSent = true;
     }
     const runId = params.runId ?? (await ctx.makeRun());
@@ -68,7 +72,6 @@ describe("POST /api/dreamer/proposals/:id/apply", () => {
       userId: user.id,
       canonicalRepo: REPO,
       day: "2026-12-01",
-      contentHash: null,
     });
     return ctx.makeProposal({
       runId,
@@ -80,16 +83,12 @@ describe("POST /api/dreamer/proposals/:id/apply", () => {
         scope === "team"
           ? [cite(ctx.alice, "s1"), cite(ctx.bob, "b1")]
           : [cite(ctx.alice, "s1")],
-      body: {
-        lesson: "People asked before every push.",
+      body: dreamerProposalBody({
         to: { scope, path: params.target, destination: params.target },
         edits: params.edits,
-        text: params.edits.map((edit) => edit.new).join("\n"),
-        new_skill: params.newSkill
-          ? { ...params.newSkill, text: params.edits[0].new }
-          : null,
-      },
-      lessonIds: [await ctx.makeLesson({ runId, scope, insightIds: [] })],
+        new_skill: params.newSkill ?? null,
+      }),
+      insightIds: [],
     });
   }
 
@@ -293,7 +292,11 @@ describe("POST /api/dreamer/proposals/:id/apply", () => {
     });
     expect(labeled.statusCode, labeled.body).toBe(200);
     expect(await getProposal(ctx.member, bad)).toMatchObject({ sink: null });
-    expect((await apply(ctx.member, bad)).statusCode).toBe(400);
+    const labeledBad = await apply(ctx.member, bad);
+    expect(labeledBad.statusCode).toBe(400);
+    expect(labeledBad.json()).toMatchObject({
+      error: { message: "This proposal is labeled bad." },
+    });
 
     const older = await propose({
       target: ".agents/skills/ci-debug/SKILL.md",
@@ -308,7 +311,11 @@ describe("POST /api/dreamer/proposals/:id/apply", () => {
       edits: [{ old: "Read the log.", new: "Read the whole log." }],
     });
     expect(await getProposal(ctx.member, older)).toMatchObject({ sink: null });
-    expect((await apply(ctx.member, older)).statusCode).toBe(400);
+    const superseded = await apply(ctx.member, older);
+    expect(superseded.statusCode).toBe(400);
+    expect(superseded.json()).toMatchObject({
+      error: { message: "A newer proposal supersedes this one." },
+    });
     expect(github.pulls).toHaveLength(0);
   });
 

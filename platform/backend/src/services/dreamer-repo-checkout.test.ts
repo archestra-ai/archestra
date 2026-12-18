@@ -17,10 +17,10 @@ import { join } from "node:path";
 import { HttpResponse, http } from "msw";
 import { vi } from "vitest";
 import { GithubAppConfigModel } from "@/models";
+import type { CanonicalRepo } from "@/models/dreamer-canonical-repo";
 import RuntimeCredentialConnectionModel from "@/models/runtime-credential-connection";
 import { secretManager } from "@/secrets-manager";
 import { createRuntimeCredentialDefinition } from "@/services/agent-runtime/runtime-credentials";
-import type { CanonicalRepo } from "@/services/dreamer-canonical-repo";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { useMswServer } from "@/test/msw";
 import {

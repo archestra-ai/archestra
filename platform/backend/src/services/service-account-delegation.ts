@@ -174,7 +174,7 @@ export async function approveDelegation(params: {
   if (!interactive) {
     throw new ApiError(
       403,
-      "Approve this in Archestra, signed in as yourself: it cannot be approved with an API key or while viewing as another user",
+      "Approve this signed in as yourself: it cannot be approved with an API key or while viewing as another user",
     );
   }
   if (

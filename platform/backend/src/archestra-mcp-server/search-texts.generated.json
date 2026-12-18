@@ -132,7 +132,7 @@
     "searchText": "create scheduled task, recurring agent run, cron job schedule, timezone, prompt message template, automate daily weekly report, remind agent periodically, enable schedule, project agent automation trigger, timer, auto-named schedule"
   },
   "create_service_account": {
-    "definitionHash": "24bc6c691886a114dbb43bd238fcf9b31d92c28619cfaf987dc7089e1ab88bf1",
+    "definitionHash": "d664963796c23ae6ab8710e06e344391977e5d0cf37c5fccd45e5219b108d1c4",
     "searchText": "create service account machine identity for automation and API access with a role, optionally acting on behalf of a person"
   },
   "create_skill": {
@@ -1016,7 +1016,7 @@
     "searchText": "change security settings, default tool guardrails, chat file uploads, built-in browser Playwright toggle, unauthenticated LLM proxy requests, keep media in logs, block unpriced models without price, new apps disabled locked by default"
   },
   "update_service_account": {
-    "definitionHash": "7b760739cafb14461201386e23503f565e8ebff360bd0d827071e19820c18a13",
+    "definitionHash": "1672bf2d527b866e9342ba490d98efd1c6a7a2627eb44c1266f6096725941770",
     "searchText": "edit service account, rename, change role, disable enable, act on behalf of a person, delegate to user"
   },
   "update_skill": {

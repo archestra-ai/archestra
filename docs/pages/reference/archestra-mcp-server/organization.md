@@ -1873,7 +1873,7 @@ Required RBAC permission: [`serviceAccount:create`](/docs/reference/permissions#
 | `labels` | `object[]` | No | Labels as key and value pairs. They replace the current labels. |
 | `labels[].key` | `string` | Yes |  |
 | `labels[].value` | `string` | Yes |  |
-| `on_behalf_of` | `object \| null` | No | Act on behalf of a person: the account's runs of these agents use the person's connections, once the person approves it in Archestra. Null removes it. |
+| `on_behalf_of` | `object \| null` | No | Act on behalf of a person: the account's runs of these agents use the person's connections, once the person approves it, signed in as themselves. Null removes it. |
 | `on_behalf_of.userId` | `string` | Yes | The person whose connections the account may use. |
 | `on_behalf_of.agentIds` | `string[]` | Yes | The only agents whose runs by this account may use them. Other agents the account runs use its own connections. |
 
@@ -1920,7 +1920,7 @@ Required RBAC permission: None
 | `labels` | `object[]` | No | Labels as key and value pairs. They replace the current labels. |
 | `labels[].key` | `string` | Yes |  |
 | `labels[].value` | `string` | Yes |  |
-| `on_behalf_of` | `object \| null` | No | Act on behalf of a person: the account's runs of these agents use the person's connections, once the person approves it in Archestra. Null removes it. |
+| `on_behalf_of` | `object \| null` | No | Act on behalf of a person: the account's runs of these agents use the person's connections, once the person approves it, signed in as themselves. Null removes it. |
 | `on_behalf_of.userId` | `string` | Yes | The person whose connections the account may use. |
 | `on_behalf_of.agentIds` | `string[]` | Yes | The only agents whose runs by this account may use them. Other agents the account runs use its own connections. |
 

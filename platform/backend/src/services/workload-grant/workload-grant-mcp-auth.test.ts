@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 // SPDX-FileCopyrightText: 2026 Archestra Inc.
-import { decodeJwt } from "jose";
+import { OAUTH_GRANT_TYPE, OAUTH_TOKEN_TYPE } from "@archestra/shared";
+import { decodeJwt, UnsecuredJWT } from "jose";
 import { HttpResponse, http } from "msw";
 import config from "@/config";
 import { enterpriseTier } from "@/enterprise-tier";
+import { platformSpiffeId } from "@/services/identity-providers/enterprise-managed/spiffe-issuer";
 import { beforeEach, describe, expect, test } from "@/test";
 import { useMswServer } from "@/test/msw";
 import { workloadGrantMcpAuth } from "./workload-grant-mcp-auth";
@@ -17,7 +19,18 @@ const AS_METADATA_URL =
 let metadata: Record<string, unknown>;
 /** Audiences of the grants that reached the token endpoint. */
 let audiences: unknown[];
+/** The token requests the authorization server received. */
+let tokenRequests: URLSearchParams[];
+/** The token exchange requests the external provider received. */
+let providerRequests: URLSearchParams[];
+/** What the external provider answers. */
+let providerResponse: () => Response;
 let mcpStatus: number;
+
+const WIP_TOKEN_ENDPOINT = "https://wip.example.com/oauth/token";
+const WIP_GRANT = new UnsecuredJWT({ aud: AS, sub: "from-the-provider" })
+  .setIssuer("https://wip.example.com")
+  .encode();
 
 const server = useMswServer(
   http.get(
@@ -28,12 +41,17 @@ const server = useMswServer(
   http.get(AS_METADATA_URL, () => HttpResponse.json(metadata)),
   http.post(`${AS}/token`, async ({ request }) => {
     const form = new URLSearchParams(await request.text());
+    tokenRequests.push(form);
     audiences.push(decodeJwt(form.get("assertion") ?? "").aud);
     return HttpResponse.json({
       access_token: `token-${audiences.length}`,
       token_type: "Bearer",
       expires_in: 300,
     });
+  }),
+  http.post(WIP_TOKEN_ENDPOINT, async ({ request }) => {
+    providerRequests.push(new URLSearchParams(await request.text()));
+    return providerResponse();
   }),
   http.post(SERVER_URL, ({ request }) =>
     HttpResponse.json(
@@ -50,6 +68,15 @@ describe("workloadGrantMcpAuth", () => {
   beforeEach(async ({ makeOrganization }) => {
     metadata = { issuer: AS, token_endpoint: `${AS}/token` };
     audiences = [];
+    tokenRequests = [];
+    providerRequests = [];
+    providerResponse = () =>
+      HttpResponse.json({
+        access_token: WIP_GRANT,
+        issued_token_type: "urn:ietf:params:oauth:token-type:wag",
+        token_type: "N_A",
+        expires_in: 60,
+      });
     mcpStatus = 200;
     workloadGrantMcpAuth.clearCache();
     organizationId = (await makeOrganization()).id;
@@ -106,6 +133,126 @@ describe("workloadGrantMcpAuth", () => {
     });
 
     expect(audiences).toEqual([override]);
+  });
+
+  test("sends no scope with the token request unless access token scopes are set", async () => {
+    await workloadGrantMcpAuth.signIn({
+      config: { scopes: ["tickets:read", "tickets:write"] },
+      catalog,
+      agentId: null,
+    });
+    await workloadGrantMcpAuth.signIn({
+      config: {
+        scopes: ["tickets:read", "tickets:write"],
+        accessTokenScopes: ["tickets:read"],
+      },
+      catalog,
+      agentId: null,
+    });
+
+    expect(tokenRequests.map((form) => form.get("scope"))).toEqual([
+      null,
+      "tickets:read",
+    ]);
+    expect(
+      tokenRequests.map((form) => decodeJwt(form.get("assertion") ?? "").scope),
+    ).toEqual(["tickets:read tickets:write", "tickets:read tickets:write"]);
+  });
+
+  test("addresses the grant to the audience set on the catalog item", async () => {
+    await workloadGrantMcpAuth.signIn({
+      config: { audience: `${AS}/token` },
+      catalog,
+      agentId: null,
+    });
+
+    expect(audiences).toEqual([`${AS}/token`]);
+  });
+
+  test("gets the grant from an external workload identity provider with the caller's JWT-SVID", async () => {
+    await workloadGrantMcpAuth.signIn({
+      config: {
+        scopes: ["tickets:read"],
+        workloadIdentityProvider: { tokenEndpoint: WIP_TOKEN_ENDPOINT },
+      },
+      catalog,
+      agentId: null,
+    });
+
+    expect(providerRequests).toHaveLength(1);
+    const exchange = providerRequests[0];
+    expect(exchange.get("grant_type")).toBe(OAUTH_GRANT_TYPE.TokenExchange);
+    expect(exchange.get("subject_token_type")).toBe(OAUTH_TOKEN_TYPE.Jwt);
+    expect(exchange.get("requested_token_type")).toBe(
+      "urn:ietf:params:oauth:token-type:wag",
+    );
+    expect(exchange.get("audience")).toBe(AS);
+    expect(exchange.get("scope")).toBe("tickets:read");
+    const svid = decodeJwt(exchange.get("subject_token") ?? "");
+    expect(svid.sub).toBe(platformSpiffeId());
+    expect(svid.aud).toBe("https://wip.example.com");
+    // The provider's grant is what the authorization server gets.
+    expect(tokenRequests.map((form) => form.get("assertion"))).toEqual([
+      WIP_GRANT,
+    ]);
+  });
+
+  test("addresses the JWT-SVID to the audience set for the provider", async () => {
+    await workloadGrantMcpAuth.signIn({
+      config: {
+        workloadIdentityProvider: {
+          tokenEndpoint: WIP_TOKEN_ENDPOINT,
+          subjectTokenAudience: "wip-audience",
+        },
+      },
+      catalog,
+      agentId: null,
+    });
+
+    expect(decodeJwt(providerRequests[0].get("subject_token") ?? "").aud).toBe(
+      "wip-audience",
+    );
+  });
+
+  test("refuses a provider answer that is not a grant", async () => {
+    providerResponse = () =>
+      HttpResponse.json({
+        access_token: WIP_GRANT,
+        issued_token_type: OAUTH_TOKEN_TYPE.AccessToken,
+        token_type: "Bearer",
+      });
+
+    await expect(
+      workloadGrantMcpAuth.signIn({
+        config: {
+          workloadIdentityProvider: { tokenEndpoint: WIP_TOKEN_ENDPOINT },
+        },
+        catalog,
+        agentId: null,
+      }),
+    ).rejects.toThrow("answered without a Workload Authorization Grant");
+    expect(tokenRequests).toEqual([]);
+  });
+
+  test("names the SPIFFE issuer to trust when the provider refuses", async () => {
+    providerResponse = () =>
+      HttpResponse.json(
+        { error: "invalid_grant", error_description: "unknown workload" },
+        { status: 400 },
+      );
+
+    await expect(
+      workloadGrantMcpAuth.signIn({
+        config: {
+          workloadIdentityProvider: { tokenEndpoint: WIP_TOKEN_ENDPOINT },
+        },
+        catalog,
+        agentId: null,
+      }),
+    ).rejects.toThrow(
+      /refused to issue a Workload Authorization Grant for the platform: invalid_grant: unknown workload\. Its administrator must trust Archestra's SPIFFE issuer/,
+    );
+    expect(tokenRequests).toEqual([]);
   });
 
   test("keeps a token for later requests, and exchanges a new grant after the server answers 401", async () => {

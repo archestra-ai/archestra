@@ -446,6 +446,39 @@ describe("POST /api/auth/oauth2/token with a Workload Authorization Grant", () =
     expect(result.json().error).toBe("invalid_scope");
   });
 
+  test("grants a requested scope the grant asserts", async () => {
+    const result = await exchange(
+      await grant({ scope: "mcp tickets:read" }),
+      undefined,
+      "mcp",
+    );
+
+    expect(result.statusCode).toBe(200);
+    expect(result.json().scope).toBe("mcp");
+  });
+
+  test.each([
+    {
+      name: "the grant asserts but this server never issues",
+      scope: "mcp tickets:read",
+    },
+    { name: "beyond the grant", scope: "mcp admin" },
+  ])("refuses a requested scope $name", async ({ scope }) => {
+    const result = await exchange(
+      await grant({ scope: "mcp tickets:read" }),
+      undefined,
+      scope,
+    );
+
+    expect(result.statusCode).toBe(400);
+    expect(result.json().error).toBe("invalid_scope");
+    const [row] = await auditRows();
+    expect(row).toMatchObject({
+      outcome: "denied",
+      after: { reason: "scope_not_allowed" },
+    });
+  });
+
   test("refuses every grant of a provider whose client lacks the mcp scope", async () => {
     await OauthClientWorkloadIdentityProviderModel.delete({
       id: providerId,
@@ -639,6 +672,7 @@ describe("POST /api/auth/oauth2/token with a Workload Authorization Grant", () =
     assertion: string,
     // Null leaves the parameter out of the request.
     resource: string | null = `${config.frontendBaseUrl}/v1/mcp/${gatewayId}`,
+    scope?: string,
   ) {
     return app.inject({
       method: "POST",
@@ -648,6 +682,7 @@ describe("POST /api/auth/oauth2/token with a Workload Authorization Grant", () =
         grant_type: GRANT_TYPE,
         assertion,
         ...(resource ? { resource } : {}),
+        ...(scope !== undefined ? { scope } : {}),
       }).toString(),
     });
   }

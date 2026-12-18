@@ -112,7 +112,11 @@ describe("transformFormToApiData", () => {
       additionalHeaders: [],
       workloadGrantConfig: {
         scopes: " tickets:read  tickets:write ",
+        accessTokenScopes: "tickets:read",
         authorizationServer: " ",
+        audience: " https://auth.partner.example/token ",
+        providerTokenEndpoint: "https://wip.example.com/token",
+        subjectTokenAudience: "",
       },
       enterpriseManagedConfig: null,
       labels: [],
@@ -122,6 +126,11 @@ describe("transformFormToApiData", () => {
 
     expect(data.workloadGrantConfig).toEqual({
       scopes: ["tickets:read", "tickets:write"],
+      accessTokenScopes: ["tickets:read"],
+      audience: "https://auth.partner.example/token",
+      workloadIdentityProvider: {
+        tokenEndpoint: "https://wip.example.com/token",
+      },
     });
     expect(data.oauthConfig).toBeNull();
     expect(data.awsIamConfig).toBeNull();
@@ -147,7 +156,11 @@ describe("transformFormToApiData", () => {
     expect(loaded.authMethod).toBe("workload_grant");
     expect(loaded.workloadGrantConfig).toEqual({
       scopes: "tickets:read tickets:write",
+      accessTokenScopes: "tickets:read",
       authorizationServer: "",
+      audience: "https://auth.partner.example/token",
+      providerTokenEndpoint: "https://wip.example.com/token",
+      subjectTokenAudience: "",
     });
   });
 

@@ -558,6 +558,7 @@ const authRoutes: FastifyPluginAsyncZod = async (fastify) => {
         const result = await exchangeWorkloadAuthorizationGrant({
           assertion: body.assertion as string,
           resource: optionalString(body.resource),
+          scope: optionalString(body.scope),
           request: federationRequestContext(request),
         });
         return reply.status(result.statusCode).send(result.body);

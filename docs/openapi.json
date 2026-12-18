@@ -379351,10 +379351,42 @@
                               "pattern": "^[\\x21\\x23-\\x5B\\x5D-\\x7E]{1,256}$"
                             }
                           },
+                          "accessTokenScopes": {
+                            "maxItems": 50,
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "pattern": "^[\\x21\\x23-\\x5B\\x5D-\\x7E]{1,256}$"
+                            }
+                          },
                           "authorizationServer": {
                             "type": "string",
                             "maxLength": 2048,
                             "format": "uri"
+                          },
+                          "audience": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 2048
+                          },
+                          "workloadIdentityProvider": {
+                            "type": "object",
+                            "properties": {
+                              "tokenEndpoint": {
+                                "type": "string",
+                                "maxLength": 2048,
+                                "format": "uri"
+                              },
+                              "subjectTokenAudience": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 2048
+                              }
+                            },
+                            "required": [
+                              "tokenEndpoint"
+                            ],
+                            "additionalProperties": false
                           }
                         },
                         "additionalProperties": false
@@ -380493,10 +380525,41 @@
                           "pattern": "^[\\x21\\x23-\\x5B\\x5D-\\x7E]{1,256}$"
                         }
                       },
+                      "accessTokenScopes": {
+                        "maxItems": 50,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "pattern": "^[\\x21\\x23-\\x5B\\x5D-\\x7E]{1,256}$"
+                        }
+                      },
                       "authorizationServer": {
                         "type": "string",
                         "maxLength": 2048,
                         "format": "uri"
+                      },
+                      "audience": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 2048
+                      },
+                      "workloadIdentityProvider": {
+                        "type": "object",
+                        "properties": {
+                          "tokenEndpoint": {
+                            "type": "string",
+                            "maxLength": 2048,
+                            "format": "uri"
+                          },
+                          "subjectTokenAudience": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 2048
+                          }
+                        },
+                        "required": [
+                          "tokenEndpoint"
+                        ]
                       }
                     }
                   },
@@ -381306,10 +381369,42 @@
                             "pattern": "^[\\x21\\x23-\\x5B\\x5D-\\x7E]{1,256}$"
                           }
                         },
+                        "accessTokenScopes": {
+                          "maxItems": 50,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "pattern": "^[\\x21\\x23-\\x5B\\x5D-\\x7E]{1,256}$"
+                          }
+                        },
                         "authorizationServer": {
                           "type": "string",
                           "maxLength": 2048,
                           "format": "uri"
+                        },
+                        "audience": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 2048
+                        },
+                        "workloadIdentityProvider": {
+                          "type": "object",
+                          "properties": {
+                            "tokenEndpoint": {
+                              "type": "string",
+                              "maxLength": 2048,
+                              "format": "uri"
+                            },
+                            "subjectTokenAudience": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 2048
+                            }
+                          },
+                          "required": [
+                            "tokenEndpoint"
+                          ],
+                          "additionalProperties": false
                         }
                       },
                       "additionalProperties": false
@@ -385184,10 +385279,42 @@
                             "pattern": "^[\\x21\\x23-\\x5B\\x5D-\\x7E]{1,256}$"
                           }
                         },
+                        "accessTokenScopes": {
+                          "maxItems": 50,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "pattern": "^[\\x21\\x23-\\x5B\\x5D-\\x7E]{1,256}$"
+                          }
+                        },
                         "authorizationServer": {
                           "type": "string",
                           "maxLength": 2048,
                           "format": "uri"
+                        },
+                        "audience": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 2048
+                        },
+                        "workloadIdentityProvider": {
+                          "type": "object",
+                          "properties": {
+                            "tokenEndpoint": {
+                              "type": "string",
+                              "maxLength": 2048,
+                              "format": "uri"
+                            },
+                            "subjectTokenAudience": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 2048
+                            }
+                          },
+                          "required": [
+                            "tokenEndpoint"
+                          ],
+                          "additionalProperties": false
                         }
                       },
                       "additionalProperties": false
@@ -386263,10 +386390,41 @@
                           "pattern": "^[\\x21\\x23-\\x5B\\x5D-\\x7E]{1,256}$"
                         }
                       },
+                      "accessTokenScopes": {
+                        "maxItems": 50,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "pattern": "^[\\x21\\x23-\\x5B\\x5D-\\x7E]{1,256}$"
+                        }
+                      },
                       "authorizationServer": {
                         "type": "string",
                         "maxLength": 2048,
                         "format": "uri"
+                      },
+                      "audience": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 2048
+                      },
+                      "workloadIdentityProvider": {
+                        "type": "object",
+                        "properties": {
+                          "tokenEndpoint": {
+                            "type": "string",
+                            "maxLength": 2048,
+                            "format": "uri"
+                          },
+                          "subjectTokenAudience": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 2048
+                          }
+                        },
+                        "required": [
+                          "tokenEndpoint"
+                        ]
                       }
                     }
                   },
@@ -386931,10 +387089,42 @@
                             "pattern": "^[\\x21\\x23-\\x5B\\x5D-\\x7E]{1,256}$"
                           }
                         },
+                        "accessTokenScopes": {
+                          "maxItems": 50,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "pattern": "^[\\x21\\x23-\\x5B\\x5D-\\x7E]{1,256}$"
+                          }
+                        },
                         "authorizationServer": {
                           "type": "string",
                           "maxLength": 2048,
                           "format": "uri"
+                        },
+                        "audience": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 2048
+                        },
+                        "workloadIdentityProvider": {
+                          "type": "object",
+                          "properties": {
+                            "tokenEndpoint": {
+                              "type": "string",
+                              "maxLength": 2048,
+                              "format": "uri"
+                            },
+                            "subjectTokenAudience": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 2048
+                            }
+                          },
+                          "required": [
+                            "tokenEndpoint"
+                          ],
+                          "additionalProperties": false
                         }
                       },
                       "additionalProperties": false
@@ -389806,10 +389996,42 @@
                               "pattern": "^[\\x21\\x23-\\x5B\\x5D-\\x7E]{1,256}$"
                             }
                           },
+                          "accessTokenScopes": {
+                            "maxItems": 50,
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "pattern": "^[\\x21\\x23-\\x5B\\x5D-\\x7E]{1,256}$"
+                            }
+                          },
                           "authorizationServer": {
                             "type": "string",
                             "maxLength": 2048,
                             "format": "uri"
+                          },
+                          "audience": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 2048
+                          },
+                          "workloadIdentityProvider": {
+                            "type": "object",
+                            "properties": {
+                              "tokenEndpoint": {
+                                "type": "string",
+                                "maxLength": 2048,
+                                "format": "uri"
+                              },
+                              "subjectTokenAudience": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 2048
+                              }
+                            },
+                            "required": [
+                              "tokenEndpoint"
+                            ],
+                            "additionalProperties": false
                           }
                         },
                         "additionalProperties": false
@@ -390876,10 +391098,42 @@
                             "pattern": "^[\\x21\\x23-\\x5B\\x5D-\\x7E]{1,256}$"
                           }
                         },
+                        "accessTokenScopes": {
+                          "maxItems": 50,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "pattern": "^[\\x21\\x23-\\x5B\\x5D-\\x7E]{1,256}$"
+                          }
+                        },
                         "authorizationServer": {
                           "type": "string",
                           "maxLength": 2048,
                           "format": "uri"
+                        },
+                        "audience": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 2048
+                        },
+                        "workloadIdentityProvider": {
+                          "type": "object",
+                          "properties": {
+                            "tokenEndpoint": {
+                              "type": "string",
+                              "maxLength": 2048,
+                              "format": "uri"
+                            },
+                            "subjectTokenAudience": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 2048
+                            }
+                          },
+                          "required": [
+                            "tokenEndpoint"
+                          ],
+                          "additionalProperties": false
                         }
                       },
                       "additionalProperties": false

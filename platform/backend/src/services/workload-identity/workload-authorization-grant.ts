@@ -91,6 +91,8 @@ export function isWorkloadAuthorizationGrant(assertion: unknown): boolean {
 export async function exchangeWorkloadAuthorizationGrant(params: {
   assertion: string;
   resource: string | undefined;
+  /** The token request's `scope` parameter, if it sent one. */
+  scope: string | undefined;
   request: FederationRequestContext | null;
 }): Promise<GrantResult> {
   if (!enterpriseTier.isCoreActive())
@@ -227,6 +229,25 @@ export async function exchangeWorkloadAuthorizationGrant(params: {
       assertedScopes && !assertedScopes.includes(MCP_GATEWAY_OAUTH_SCOPE)
         ? `This grant yields only the ${MCP_GATEWAY_OAUTH_SCOPE} scope. The platform must include it in the grant's scope claim, or leave the claim out.`
         : `Agents of this workload identity provider are not allowed the ${MCP_GATEWAY_OAUTH_SCOPE} scope. The administrator of this authorization server must grant it.`,
+    );
+  }
+  // A requested scope can only narrow the token (WAG section 5.1). This
+  // server issues `mcp` alone, which the grant was just checked to assert.
+  const beyondGrant = (params.scope?.split(" ") ?? []).filter(
+    (scope) => scope && scope !== MCP_GATEWAY_OAUTH_SCOPE,
+  );
+  if (beyondGrant.length > 0) {
+    await audit({
+      outcome: "denied",
+      details: {
+        reason: "scope_not_allowed",
+        requestedScopes: beyondGrant,
+        ...evidence,
+      },
+    });
+    return refuse(
+      "invalid_scope",
+      `This grant yields only the ${MCP_GATEWAY_OAUTH_SCOPE} scope, not ${beyondGrant.join(" ")}. Request ${MCP_GATEWAY_OAUTH_SCOPE}, or leave scope out.`,
     );
   }
 

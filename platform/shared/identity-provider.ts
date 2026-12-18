@@ -50,6 +50,8 @@ export const WORKLOAD_AUTHORIZATION_GRANT = {
   JwtType: "oauth-wag+jwt",
   /** Its entry in `authorization_grant_profiles_supported`. */
   GrantProfile: "urn:ietf:params:oauth:grant-profile:wag",
+  /** Its RFC 8693 token type, as a workload identity provider issues it. */
+  TokenType: "urn:ietf:params:oauth:token-type:wag",
 } as const;
 
 export const OAUTH_CLIENT_ASSERTION_TYPE = {

@@ -194,7 +194,7 @@ curl --request POST "$ARCHESTRA_URL/api/auth/oauth2/token" \
 What to know:
 
 - The grant's `aud` is your Archestra URL, the `issuer` in `/.well-known/oauth-authorization-server`. That metadata lists `urn:ietf:params:oauth:grant-profile:wag` under `authorization_grant_profiles_supported`.
-- The token works at the one gateway named in `resource`, with the `mcp` scope only. It lasts until five minutes after the grant expires, one hour at most. There is no refresh token: the agent presents a new grant.
+- The token works at the one gateway named in `resource`, with the `mcp` scope only. A `scope` parameter on the request may ask for `mcp`, and for nothing else. It lasts until five minutes after the grant expires, one hour at most. There is no refresh token: the agent presents a new grant.
 - A grant is accepted once. It must be RS256 or ES256, of type `oauth-wag+jwt`, valid for an hour at most, with `iss`, `sub`, `aud`, `exp`, `iat`, and `jti`.
 - The tab lists each agent a provider signed in, by `sub` and `nickname`. Removing an agent revokes its tokens; it is listed again the next time it signs in. **Agent limit** caps how many different agents one provider may sign in.
 - An issuer is trusted once per organization, or once per claim value when providers set a **Required claim**.
@@ -206,7 +206,7 @@ A refused grant answers `400`, and `error_description` says who must act:
 | --- | --- |
 | `invalid_grant` | No provider trusts the issuer for this gateway, the signature or lifetime is wrong, the grant was already used, or the provider reached its agent limit |
 | `invalid_target` | `resource` is missing, is not a gateway URL of this Archestra, or names a gateway the client does not list |
-| `invalid_scope` | The grant's `scope` leaves out `mcp`, or the client lacks it |
+| `invalid_scope` | The grant's `scope` leaves out `mcp`, the client lacks it, or the request's `scope` asks for anything but `mcp` |
 
 To send grants from Archestra's own agents to another authorization server, see [Workload Authorization Grant](/docs/mcp/authentication/workload-authorization-grant).
 

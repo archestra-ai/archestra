@@ -122,6 +122,17 @@ describe("POST /api/internal_mcp_catalog validation", () => {
         workloadGrantConfig: { scopes: ["tickets read"] },
       },
     ],
+    [
+      "Workload Authorization Grant access token scopes the grant does not assert",
+      {
+        serverType: "remote",
+        serverUrl: "https://gateway.example.com/mcp",
+        workloadGrantConfig: {
+          scopes: ["tickets:read"],
+          accessTokenScopes: ["tickets:write"],
+        },
+      },
+    ],
     // SPDX-SnippetEnd
   ] as const)("rejects %s", async ([, payload], { makeMember }) => {
     await makeMember(ctx.user.id, ctx.organizationId, { role: "admin" });
@@ -161,8 +172,14 @@ describe("POST /api/internal_mcp_catalog validation", () => {
   }) => {
     await makeMember(ctx.user.id, ctx.organizationId, { role: "admin" });
     const workloadGrantConfig = {
-      scopes: ["tickets:read"],
+      scopes: ["tickets:read", "tickets:write"],
+      accessTokenScopes: ["tickets:read"],
       authorizationServer: "https://auth.partner.example",
+      audience: "https://auth.partner.example/token",
+      workloadIdentityProvider: {
+        tokenEndpoint: "https://wip.example.com/token",
+        subjectTokenAudience: "https://wip.example.com",
+      },
     };
 
     const created = await ctx.app.inject({

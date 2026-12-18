@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Archestra Inc.
 import {
   OAUTH_GRANT_TYPE,
+  OAUTH_TOKEN_TYPE,
   WORKLOAD_AUTHORIZATION_GRANT,
 } from "@archestra/shared";
 import { LRUCacheManager } from "@/cache-manager";
@@ -9,6 +10,11 @@ import { enterpriseTier } from "@/enterprise-tier";
 import logger from "@/logging";
 import { AgentModel } from "@/models";
 import { discoverOAuthResourceMetadata } from "@/routes/oauth";
+import {
+  platformSpiffeId,
+  spiffeIdForAgent,
+  spiffeIssuer,
+} from "@/services/identity-providers/enterprise-managed/spiffe-issuer";
 import {
   createMcpOAuthFetch,
   type McpOAuthContext,
@@ -38,8 +44,9 @@ type SignInParams = {
 /**
  * Signs requests to MCP servers whose authorization server accepts Workload
  * Authorization Grants, as the agent making the call. Archestra signs a grant
- * naming the agent, the authorization server exchanges it for an access
- * token, and that token goes on the agent's requests. There is no user and no
+ * naming the agent, or gets one from the workload identity provider the item
+ * names, the authorization server exchanges it for an access token, and that
+ * token goes on the agent's requests. There is no user and no
  * stored secret, and no refresh token: a new grant is exchanged when the
  * token runs out. Without an agent, as when the server's tools are listed,
  * the grant names the platform.
@@ -97,16 +104,19 @@ class WorkloadGrantMcpAuth {
     const identity = await resolveIdentity(params);
     const scopes = [...(config.scopes ?? [])].sort();
     // Everything that decides whose token it is and what it is for, so an
-    // edited URL, authorization server or scope never reuses an old token.
-    const cacheKey = [
+    // edited URL, authorization server, provider or scope never reuses an old
+    // token.
+    const cacheKey = JSON.stringify([
       identity.organizationId,
-      identity.agent?.id ?? "",
+      identity.agent?.id ?? null,
       catalog.serverUrl,
-      config.authorizationServer ?? "",
-      ...scopes,
-    ]
-      .map(encodeURIComponent)
-      .join(":");
+      config.authorizationServer ?? null,
+      config.audience ?? null,
+      config.workloadIdentityProvider?.tokenEndpoint ?? null,
+      config.workloadIdentityProvider?.subjectTokenAudience ?? null,
+      scopes,
+      [...(config.accessTokenScopes ?? [])].sort(),
+    ]);
     const cached = this.tokens.get(cacheKey);
     if (cached) return { token: cached, cacheKey };
 
@@ -119,20 +129,38 @@ class WorkloadGrantMcpAuth {
       authorizationServer: config.authorizationServer,
       outboundFetch,
     });
-    const grant = await workloadGrantIssuer.mint({
-      organizationId: identity.organizationId,
-      agent: identity.agent,
-      audience: server.issuer,
-      scopes,
-    });
+    const caller = identity.agent
+      ? `agent "${identity.agent.name}"`
+      : "the platform";
+    const audience = config.audience ?? server.issuer;
+    const provider = config.workloadIdentityProvider;
+    const grant = provider
+      ? await requestGrantFromProvider({
+          provider,
+          spiffeId: identity.agent
+            ? spiffeIdForAgent(identity.agent.id)
+            : platformSpiffeId(),
+          audience,
+          scopes,
+          outboundFetch,
+          caller,
+        })
+      : await workloadGrantIssuer.mint({
+          organizationId: identity.organizationId,
+          agent: identity.agent,
+          audience,
+          scopes,
+        });
     const issued = await exchangeGrant({
       tokenEndpoint: server.tokenEndpoint,
       grant,
       resource: catalog.serverUrl,
+      accessTokenScopes: config.accessTokenScopes,
       outboundFetch,
-      describe: () =>
-        `${identity.agent ? `agent "${identity.agent.name}"` : "the platform"} at ${server.issuer}`,
-      issuer: workloadGrantIssuer.issuerFor(identity.organizationId),
+      describe: () => `${caller} at ${server.issuer}`,
+      grantIssuer: provider
+        ? `the workload identity provider at ${provider.tokenEndpoint}`
+        : `the issuer ${workloadGrantIssuer.issuerFor(identity.organizationId)}`,
     });
     const ttlMs = issued.expiresInSeconds * 1000 - EXPIRY_MARGIN_MS;
     if (ttlMs > 0)
@@ -249,6 +277,56 @@ async function discoverAuthorizationServer(params: {
 }
 
 /**
+ * Gets a grant from an external workload identity provider with RFC 8693
+ * token exchange, sending the caller's JWT-SVID as the subject token. The
+ * provider decides whether the workload gets a grant; the grant itself is
+ * passed on unread, for the authorization server to verify.
+ */
+async function requestGrantFromProvider(params: {
+  provider: NonNullable<WorkloadGrantMcpAuthConfig["workloadIdentityProvider"]>;
+  spiffeId: string;
+  audience: string;
+  scopes: string[];
+  outboundFetch: typeof fetch;
+  /** Who was refused, for the error a model reads. */
+  caller: string;
+}): Promise<string> {
+  const { tokenEndpoint } = params.provider;
+  const requestBody = new URLSearchParams({
+    grant_type: OAUTH_GRANT_TYPE.TokenExchange,
+    subject_token: await spiffeIssuer.mintJwtSvid({
+      spiffeId: params.spiffeId,
+      audience:
+        params.provider.subjectTokenAudience ?? new URL(tokenEndpoint).origin,
+    }),
+    subject_token_type: OAUTH_TOKEN_TYPE.Jwt,
+    requested_token_type: WORKLOAD_AUTHORIZATION_GRANT.TokenType,
+    audience: params.audience,
+  });
+  if (params.scopes.length > 0)
+    requestBody.set("scope", params.scopes.join(" "));
+  const { body } = await postTokenRequest({
+    tokenEndpoint,
+    requestBody,
+    outboundFetch: params.outboundFetch,
+    refusal: (reason) =>
+      `The workload identity provider at ${tokenEndpoint} refused to issue a Workload Authorization Grant for ${params.caller}: ${reason}. Its administrator must trust Archestra's SPIFFE issuer ${spiffeIssuer.issuer} for ${params.spiffeId}.`,
+  });
+  // RFC 8693 section 2.2.1: a grant is not an access token, so it comes as
+  // token type N_A, and the issued type says what it is.
+  if (
+    !isRecord(body) ||
+    typeof body.access_token !== "string" ||
+    body.issued_token_type !== WORKLOAD_AUTHORIZATION_GRANT.TokenType ||
+    body.token_type !== "N_A"
+  )
+    throw new Error(
+      `The workload identity provider at ${tokenEndpoint} answered without a Workload Authorization Grant for ${params.caller}: it must return issued_token_type ${WORKLOAD_AUTHORIZATION_GRANT.TokenType} and token_type N_A.`,
+    );
+  return body.access_token;
+}
+
+/**
  * Presents the grant as an RFC 7523 JWT bearer grant, with no client
  * authentication: the grant is the credential.
  */
@@ -256,39 +334,27 @@ async function exchangeGrant(params: {
   tokenEndpoint: string;
   grant: string;
   resource: string;
+  accessTokenScopes: string[] | undefined;
   outboundFetch: typeof fetch;
   /** Who was refused and where, for the error a model reads. */
   describe: () => string;
-  issuer: string;
+  /** Who signed the grant, for the authorization server to trust. */
+  grantIssuer: string;
 }): Promise<{ accessToken: string; expiresInSeconds: number }> {
-  const response = await params.outboundFetch(params.tokenEndpoint, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/x-www-form-urlencoded",
-      Accept: "application/json",
-    },
-    body: new URLSearchParams({
-      grant_type: OAUTH_GRANT_TYPE.JwtBearer,
-      assertion: params.grant,
-      resource: params.resource,
-    }).toString(),
+  const requestBody = new URLSearchParams({
+    grant_type: OAUTH_GRANT_TYPE.JwtBearer,
+    assertion: params.grant,
+    resource: params.resource,
   });
-  const body: unknown = await response.json().catch(() => null);
-  if (!response.ok) {
-    const error =
-      isRecord(body) && typeof body.error === "string" ? body.error : null;
-    const description =
-      isRecord(body) && typeof body.error_description === "string"
-        ? body.error_description
-        : null;
-    logger.warn(
-      { tokenEndpoint: params.tokenEndpoint, status: response.status, error },
-      "[workload-grant] The authorization server refused a workload authorization grant",
-    );
-    throw new Error(
-      `The authorization server refused the Workload Authorization Grant for ${params.describe()}: ${[error ?? `HTTP ${response.status}`, description].filter(Boolean).join(": ")}. If it does not trust this organization's agents yet, its administrator must add the issuer ${params.issuer}.`,
-    );
-  }
+  if (params.accessTokenScopes?.length)
+    requestBody.set("scope", params.accessTokenScopes.join(" "));
+  const { body } = await postTokenRequest({
+    tokenEndpoint: params.tokenEndpoint,
+    requestBody,
+    outboundFetch: params.outboundFetch,
+    refusal: (reason) =>
+      `The authorization server refused the Workload Authorization Grant for ${params.describe()}: ${reason}. If it does not trust this organization's agents yet, its administrator must trust ${params.grantIssuer}.`,
+  });
   if (
     !isRecord(body) ||
     typeof body.access_token !== "string" ||
@@ -305,6 +371,50 @@ async function exchangeGrant(params: {
         ? body.expires_in
         : DEFAULT_EXPIRES_IN_SECONDS,
   };
+}
+
+/**
+ * Posts a form-encoded token request. A refusal becomes an error naming the
+ * OAuth error and its description, worded by `refusal`.
+ */
+async function postTokenRequest(params: {
+  tokenEndpoint: string;
+  requestBody: URLSearchParams;
+  outboundFetch: typeof fetch;
+  refusal: (reason: string) => string;
+}): Promise<{ body: unknown }> {
+  const response = await params.outboundFetch(params.tokenEndpoint, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/x-www-form-urlencoded",
+      Accept: "application/json",
+    },
+    body: params.requestBody.toString(),
+  });
+  const body: unknown = await response.json().catch(() => null);
+  if (response.ok) return { body };
+  const error =
+    isRecord(body) && typeof body.error === "string" ? body.error : null;
+  const description =
+    isRecord(body) && typeof body.error_description === "string"
+      ? body.error_description
+      : null;
+  logger.warn(
+    {
+      tokenEndpoint: params.tokenEndpoint,
+      grantType: params.requestBody.get("grant_type"),
+      status: response.status,
+      error,
+    },
+    "[workload-grant] A token endpoint refused a workload authorization grant request",
+  );
+  throw new Error(
+    params.refusal(
+      [error ?? `HTTP ${response.status}`, description]
+        .filter(Boolean)
+        .join(": "),
+    ),
+  );
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

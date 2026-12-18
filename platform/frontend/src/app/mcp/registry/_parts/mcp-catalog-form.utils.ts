@@ -326,19 +326,9 @@ export function transformFormToApiData(
           }),
         }
       : null;
-  const grantScopes = (values.workloadGrantConfig?.scopes ?? "")
-    .split(/[\s,]+/)
-    .filter(Boolean);
-  const grantAuthorizationServer =
-    values.workloadGrantConfig?.authorizationServer?.trim();
   data.workloadGrantConfig =
     values.serverType === "remote" && values.authMethod === "workload_grant"
-      ? {
-          ...(grantScopes.length > 0 && { scopes: grantScopes }),
-          ...(grantAuthorizationServer && {
-            authorizationServer: grantAuthorizationServer,
-          }),
-        }
+      ? workloadGrantFormToApi(values.workloadGrantConfig)
       : null;
 
   // Handle labels
@@ -612,8 +602,18 @@ export function transformCatalogItemToFormValues(
     workloadGrantConfig: item.workloadGrantConfig
       ? {
           scopes: (item.workloadGrantConfig.scopes ?? []).join(" "),
+          accessTokenScopes: (
+            item.workloadGrantConfig.accessTokenScopes ?? []
+          ).join(" "),
           authorizationServer:
             item.workloadGrantConfig.authorizationServer ?? "",
+          audience: item.workloadGrantConfig.audience ?? "",
+          providerTokenEndpoint:
+            item.workloadGrantConfig.workloadIdentityProvider?.tokenEndpoint ??
+            "",
+          subjectTokenAudience:
+            item.workloadGrantConfig.workloadIdentityProvider
+              ?.subjectTokenAudience ?? "",
         }
       : null,
     oauthConfig,
@@ -1099,6 +1099,32 @@ function getAuthFieldHeaders(
 
 function isDefaultAuthorizationHeader(headerName: string): boolean {
   return headerName.toLowerCase() === "authorization";
+}
+
+/** The API's Workload Authorization Grant settings, with empty ones left out. */
+function workloadGrantFormToApi(
+  form: McpCatalogFormValues["workloadGrantConfig"],
+): NonNullable<McpCatalogApiData["workloadGrantConfig"]> {
+  const scopeList = (value: string | undefined) =>
+    (value ?? "").split(/[\s,]+/).filter(Boolean);
+  const scopes = scopeList(form?.scopes);
+  const accessTokenScopes = scopeList(form?.accessTokenScopes);
+  const authorizationServer = form?.authorizationServer?.trim();
+  const audience = form?.audience?.trim();
+  const tokenEndpoint = form?.providerTokenEndpoint?.trim();
+  const subjectTokenAudience = form?.subjectTokenAudience?.trim();
+  return {
+    ...(scopes.length > 0 && { scopes }),
+    ...(accessTokenScopes.length > 0 && { accessTokenScopes }),
+    ...(authorizationServer && { authorizationServer }),
+    ...(audience && { audience }),
+    ...(tokenEndpoint && {
+      workloadIdentityProvider: {
+        tokenEndpoint,
+        ...(subjectTokenAudience && { subjectTokenAudience }),
+      },
+    }),
+  };
 }
 
 function getOptionalStringProperty(

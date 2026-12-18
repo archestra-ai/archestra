@@ -96008,7 +96008,13 @@ export type GetInternalMcpCatalogResponses = {
         } | null;
         workloadGrantConfig: {
             scopes?: Array<string>;
+            accessTokenScopes?: Array<string>;
             authorizationServer?: string;
+            audience?: string;
+            workloadIdentityProvider?: {
+                tokenEndpoint: string;
+                subjectTokenAudience?: string;
+            };
         } | null;
         icon: string | null;
         organizationId: string | null;
@@ -96191,7 +96197,13 @@ export type CreateInternalMcpCatalogItemData = {
         } | null;
         workloadGrantConfig?: {
             scopes?: Array<string>;
+            accessTokenScopes?: Array<string>;
             authorizationServer?: string;
+            audience?: string;
+            workloadIdentityProvider?: {
+                tokenEndpoint: string;
+                subjectTokenAudience?: string;
+            };
         } | null;
         icon?: string | null;
         clonedFrom?: string | null;
@@ -96431,7 +96443,13 @@ export type CreateInternalMcpCatalogItemResponses = {
         } | null;
         workloadGrantConfig: {
             scopes?: Array<string>;
+            accessTokenScopes?: Array<string>;
             authorizationServer?: string;
+            audience?: string;
+            workloadIdentityProvider?: {
+                tokenEndpoint: string;
+                subjectTokenAudience?: string;
+            };
         } | null;
         icon: string | null;
         organizationId: string | null;
@@ -97534,7 +97552,13 @@ export type GetInternalMcpCatalogItemResponses = {
         } | null;
         workloadGrantConfig: {
             scopes?: Array<string>;
+            accessTokenScopes?: Array<string>;
             authorizationServer?: string;
+            audience?: string;
+            workloadIdentityProvider?: {
+                tokenEndpoint: string;
+                subjectTokenAudience?: string;
+            };
         } | null;
         icon: string | null;
         organizationId: string | null;
@@ -97705,7 +97729,13 @@ export type UpdateInternalMcpCatalogItemData = {
         } | null;
         workloadGrantConfig?: {
             scopes?: Array<string>;
+            accessTokenScopes?: Array<string>;
             authorizationServer?: string;
+            audience?: string;
+            workloadIdentityProvider?: {
+                tokenEndpoint: string;
+                subjectTokenAudience?: string;
+            };
         } | null;
         icon?: string | null;
         environmentId?: string | null;
@@ -97926,7 +97956,13 @@ export type UpdateInternalMcpCatalogItemResponses = {
         } | null;
         workloadGrantConfig: {
             scopes?: Array<string>;
+            accessTokenScopes?: Array<string>;
             authorizationServer?: string;
+            audience?: string;
+            workloadIdentityProvider?: {
+                tokenEndpoint: string;
+                subjectTokenAudience?: string;
+            };
         } | null;
         icon: string | null;
         organizationId: string | null;
@@ -98641,7 +98677,13 @@ export type ListPendingImageApprovalCatalogItemsResponses = {
         } | null;
         workloadGrantConfig: {
             scopes?: Array<string>;
+            accessTokenScopes?: Array<string>;
             authorizationServer?: string;
+            audience?: string;
+            workloadIdentityProvider?: {
+                tokenEndpoint: string;
+                subjectTokenAudience?: string;
+            };
         } | null;
         icon: string | null;
         organizationId: string | null;
@@ -98888,7 +98930,13 @@ export type ApproveCatalogItemImageResponses = {
         } | null;
         workloadGrantConfig: {
             scopes?: Array<string>;
+            accessTokenScopes?: Array<string>;
             authorizationServer?: string;
+            audience?: string;
+            workloadIdentityProvider?: {
+                tokenEndpoint: string;
+                subjectTokenAudience?: string;
+            };
         } | null;
         icon: string | null;
         organizationId: string | null;

@@ -242,16 +242,26 @@ const activeAuthFormSchema = z
       })
       .nullable()
       .optional(),
-    // Workload Authorization Grant sign-in. Scopes are typed as one line.
+    // Workload Authorization Grant sign-in. Scopes are typed as one line, and
+    // the external provider's settings are flat.
     workloadGrantConfig: z
       .object({
         scopes: z.string().optional(),
+        accessTokenScopes: z.string().optional(),
         authorizationServer: z
           .string()
           .trim()
           .url({ message: "Enter the authorization server's issuer URL." })
           .optional()
           .or(z.literal("")),
+        audience: z.string().optional(),
+        providerTokenEndpoint: z
+          .string()
+          .trim()
+          .url({ message: "Enter the provider's token endpoint URL." })
+          .optional()
+          .or(z.literal("")),
+        subjectTokenAudience: z.string().optional(),
       })
       .nullable()
       .optional(),

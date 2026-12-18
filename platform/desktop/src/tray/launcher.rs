@@ -453,11 +453,44 @@ impl LaunchServices for SystemLaunchServices {
     }
 
     fn register(&self, app: &Path) -> io::Result<()> {
-        Self::run("-f", app)
+        Self::run("-f", app)?;
+        if Self::in_the_users_home(app) {
+            Self::take_the_links();
+        }
+        Ok(())
     }
 
     fn unregister(&self, app: &Path) -> io::Result<()> {
         Self::run("-u", app)
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl SystemLaunchServices {
+    /// Makes the app of this variant the one that `archestra://` links open:
+    /// the release's app and a dev build's app both name the scheme, and
+    /// the one set up last takes the links ([`crate::variant`]). A failure is
+    /// a line in the log.
+    fn take_the_links() {
+        use core_foundation::base::TCFType;
+        use core_foundation::string::{CFString, CFStringRef};
+
+        #[link(name = "CoreServices", kind = "framework")]
+        unsafe extern "C" {
+            fn LSSetDefaultHandlerForURLScheme(scheme: CFStringRef, handler: CFStringRef) -> i32;
+        }
+        let scheme = CFString::new(crate::links::SCHEME);
+        let handler = CFString::new(crate::variant::names().bundle_id);
+        // SAFETY: two valid CFStrings, which the call only reads.
+        let status = unsafe {
+            LSSetDefaultHandlerForURLScheme(
+                scheme.as_concrete_TypeRef(),
+                handler.as_concrete_TypeRef(),
+            )
+        };
+        if status != 0 {
+            tracing::warn!(status, "the app does not take the archestra:// links");
+        }
     }
 }
 

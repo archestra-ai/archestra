@@ -248,8 +248,8 @@ pub(crate) fn runs_in_the_background(home: &Path) -> bool {
 pub(crate) fn replace_program(from: &Path, to: &Path) -> io::Result<()> {
     // Every copy of the program comes here: an install, a setup and the
     // start of the MCP bridge in the background.
-    if crate::grant::secrets::would_replace_the_release(to, from) {
-        return Err(io::Error::other(update::NOT_THE_RELEASE));
+    if let Some(refusal) = crate::grant::secrets::refusal_to_install(to, from) {
+        return Err(io::Error::other(refusal));
     }
     #[cfg(windows)]
     {

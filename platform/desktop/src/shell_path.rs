@@ -83,14 +83,55 @@ mod unix {
 
     use super::{Added, Path, PathBuf, io};
 
-    /// The first line: it says who added the lines, and how they go away.
-    const MARKER: &str = "# Added by archestra: the `archestra` command. `archestra uninstall` removes these two lines.";
-    /// The first line when [`add`] made the file: [`remove`] then removes
-    /// the file too, when nothing else is in it. A file that was there keeps
-    /// [`MARKER`], and stays, also when it is empty.
-    const MADE_MARKER: &str = "# Added by archestra, which made this file: the `archestra` command. `archestra uninstall` removes these two lines, and the file when nothing else is in it.";
-    const SH_LINE: &str = "export PATH=\"$HOME/.archestra/bin:$PATH\"";
-    const FISH_LINE: &str = "set -gx PATH \"$HOME/.archestra/bin\" $PATH";
+    /// The lines of one variant ([`crate::variant`]): a macOS dev build puts
+    /// its own folder on the `PATH`, under its own marker, so that each
+    /// variant adds and removes only its own lines.
+    struct Lines {
+        /// The first line: it says who added the lines, and how they go away.
+        marker: &'static str,
+        /// The first line when [`add`] made the file: [`remove`] then
+        /// removes the file too, when nothing else is in it. A file that was
+        /// there keeps `marker`, and stays, also when it is empty.
+        made_marker: &'static str,
+        sh: &'static str,
+        fish: &'static str,
+        /// The file of fish in `~/.config/fish/conf.d`.
+        fish_file: &'static str,
+    }
+
+    const RELEASE: Lines = Lines {
+        marker: "# Added by archestra: the `archestra` command. `archestra uninstall` removes these two lines.",
+        made_marker: "# Added by archestra, which made this file: the `archestra` command. `archestra uninstall` removes these two lines, and the file when nothing else is in it.",
+        sh: "export PATH=\"$HOME/.archestra/bin:$PATH\"",
+        fish: "set -gx PATH \"$HOME/.archestra/bin\" $PATH",
+        fish_file: "archestra.fish",
+    };
+
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    const DEV: Lines = Lines {
+        marker: "# Added by the archestra dev build: the `archestra` command. Its `archestra uninstall` removes these two lines.",
+        made_marker: "# Added by the archestra dev build, which made this file: the `archestra` command. Its `archestra uninstall` removes these two lines, and the file when nothing else is in it.",
+        sh: "export PATH=\"$HOME/.archestra-dev/bin:$PATH\"",
+        fish: "set -gx PATH \"$HOME/.archestra-dev/bin\" $PATH",
+        fish_file: "archestra-dev.fish",
+    };
+
+    fn lines() -> &'static Lines {
+        if crate::variant::is_dev() {
+            &DEV
+        } else {
+            &RELEASE
+        }
+    }
+
+    #[cfg(test)]
+    const MARKER: &str = RELEASE.marker;
+    #[cfg(test)]
+    const MADE_MARKER: &str = RELEASE.made_marker;
+    #[cfg(test)]
+    const SH_LINE: &str = RELEASE.sh;
+    #[cfg(test)]
+    const FISH_LINE: &str = RELEASE.fish;
 
     /// What decides the startup file. [`Environment::of_this_process`] is the
     /// real one; a test gives its own.
@@ -123,8 +164,10 @@ mod unix {
     pub(super) fn add(home: &Path, environment: &Environment) -> io::Result<Added> {
         let (path, line) = startup_file(home, environment);
         let (text, marker) = match fs::read_to_string(&path) {
-            Ok(text) => (text, MARKER),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => (String::new(), MADE_MARKER),
+            Ok(text) => (text, lines().marker),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                (String::new(), lines().made_marker)
+            }
             Err(error) => return Err(error),
         };
         if !text.lines().any(|existing| existing == line) {
@@ -155,7 +198,7 @@ mod unix {
                 // No such file, or one that is not text: not ours.
                 Err(_) => continue,
             };
-            if let Some(Without { text, made }) = without_lines(&text, SH_LINE) {
+            if let Some(Without { text, made }) = without_lines(&text, lines().sh) {
                 // A file that archestra made, with nothing of the user in
                 // it, goes; a file of the user stays, also when empty.
                 if made && text.trim().is_empty() {
@@ -189,18 +232,18 @@ mod unix {
                     .zdotdir
                     .as_ref()
                     .map_or_else(|| home.to_owned(), PathBuf::from);
-                (folder.join(".zshrc"), SH_LINE)
+                (folder.join(".zshrc"), lines().sh)
             }
-            Some("bash") if environment.macos => (home.join(".bash_profile"), SH_LINE),
-            Some("bash") => (home.join(".bashrc"), SH_LINE),
-            Some("fish") => (fish_file(home), FISH_LINE),
-            _ => (home.join(".profile"), SH_LINE),
+            Some("bash") if environment.macos => (home.join(".bash_profile"), lines().sh),
+            Some("bash") => (home.join(".bashrc"), lines().sh),
+            Some("fish") => (fish_file(home), lines().fish),
+            _ => (home.join(".profile"), lines().sh),
         }
     }
 
     /// fish reads each file of this folder at its start.
     fn fish_file(home: &Path) -> PathBuf {
-        home.join(".config/fish/conf.d/archestra.fish")
+        home.join(".config/fish/conf.d").join(lines().fish_file)
     }
 
     /// `text` with the two lines at its end, after an empty line when the
@@ -236,9 +279,9 @@ mod unix {
         let (mut removed, mut made) = (false, false);
         for part in text.split_inclusive('\n') {
             let content = part.trim_end_matches(['\n', '\r']);
-            if content == MARKER || content == MADE_MARKER {
+            if content == lines().marker || content == lines().made_marker {
                 removed = true;
-                made |= content == MADE_MARKER;
+                made |= content == lines().made_marker;
                 if kept.last().is_some_and(|last| last.trim().is_empty()) {
                     kept.pop();
                 }

@@ -76,6 +76,28 @@ pub fn logout(args: &LogoutArgs, host: &mut Host<'_>) -> Exit {
     };
     let shown = contexts::host_of(&origin);
     if grant::signed_in(&home, &origin).is_none() {
+        // The release's sign-in in the Keychain, seen from a build that no
+        // team signed: only `--local` forgets it, and its apps stay the
+        // release's.
+        if grant::kept_by_the_release(&home, &origin) {
+            if !args.local {
+                host.terminal
+                    .warn(&GrantError::KeptByTheRelease(origin.clone()).to_string());
+                return Exit::Failed;
+            }
+            return match grant::forget(&home, &origin) {
+                Ok(()) => {
+                    host.terminal.say(&format!(
+                        "archestra forgot the sign-in to {shown} on this computer. The installed Archestra's Keychain item stays."
+                    ));
+                    Exit::Done
+                }
+                Err(error) => {
+                    host.terminal.warn(&error.to_string());
+                    Exit::Failed
+                }
+            };
+        }
         host.terminal
             .say(&format!("archestra is not signed in to {shown}."));
         return Exit::Done;

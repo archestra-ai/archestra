@@ -89,12 +89,36 @@ pub fn settle() {
     let _ = crate::variant::is_dev();
 }
 
-/// Installing `new` in the place of `installed` would put a build that is
-/// not the release in the place of the release: on macOS a program signed
-/// with a Developer ID, replaced by one that is not. Install and update
-/// refuse it, so that a Mac linked to a local Archestra keeps its release.
-pub fn would_replace_the_release(installed: &std::path::Path, new: &std::path::Path) -> bool {
-    os::is_release(installed) && !os::is_release(new)
+/// Why `new` may not take the place of `installed`, the program of this
+/// program's variant ([`crate::variant`]), on macOS: a dev build signed with
+/// an Apple Development certificate has its own folder, and a program that
+/// is not the release never replaces the release, so that a Mac linked to a
+/// local Archestra keeps its release. Install and update refuse with it.
+pub fn refusal_to_install(
+    installed: &std::path::Path,
+    new: &std::path::Path,
+) -> Option<&'static str> {
+    let new_signer = os::signer_of(new);
+    let new_is_dev = new_signer == Signer::Developer;
+    if new_is_dev && !crate::variant::is_dev() {
+        return Some(
+            "this program is a dev build signed with an Apple Development certificate: it installs in ~/.archestra-dev with its own install command, not in place of this one",
+        );
+    }
+    if !new_is_dev && crate::variant::is_dev() {
+        return Some(
+            "this program is not a dev build signed with an Apple Development certificate, so it does not take the place of the one in ~/.archestra-dev",
+        );
+    }
+    if installed.is_file()
+        && os::signer_of(installed) == Signer::Release
+        && new_signer != Signer::Release
+    {
+        return Some(
+            "the release of Archestra is installed and this program is not a release, so the release stays: sign dev builds with an Apple Development certificate to install them next to it (platform/desktop/README.md)",
+        );
+    }
+    None
 }
 
 /// Whether this program calls the system store: every one but a macOS build
@@ -196,14 +220,15 @@ mod os {
             let own = SecCode::for_self(Flags::NONE)
                 .map(|code| judge(|requirement| code.check_validity(Flags::NONE, requirement)))
                 .unwrap_or(Signer::Nobody);
-            match (own, program_of_the_app()) {
-                (Signer::Nobody, Some(program)) => CFURL::from_path(&program, false)
-                    .and_then(|url| SecStaticCode::from_path(&url, Flags::NONE).ok())
-                    .map_or(Signer::Nobody, |code| {
-                        judge(|requirement| code.check_validity(Flags::NONE, requirement))
-                    }),
-                (own, _) => own,
+            if own != Signer::Nobody {
+                return own;
             }
+            program_of_the_app()
+                .and_then(|program| CFURL::from_path(&program, false))
+                .and_then(|url| SecStaticCode::from_path(&url, Flags::NONE).ok())
+                .map_or(Signer::Nobody, |code| {
+                    judge(|requirement| code.check_validity(Flags::NONE, requirement))
+                })
         })
     }
 
@@ -224,15 +249,13 @@ mod os {
         }
     }
 
-    /// The program file at `path` is signed with a Developer ID.
-    pub fn is_release(path: &std::path::Path) -> bool {
+    /// Who signed the program file at `path`.
+    pub fn signer_of(path: &std::path::Path) -> Signer {
         CFURL::from_path(path, false)
             .and_then(|url| SecStaticCode::from_path(&url, Flags::NONE).ok())
-            .and_then(|code| {
-                let requirement = RELEASE.parse::<SecRequirement>().ok()?;
-                Some(code.check_validity(Flags::NONE, &requirement).is_ok())
+            .map_or(Signer::Nobody, |code| {
+                judge(|requirement| code.check_validity(Flags::NONE, requirement))
             })
-            .unwrap_or(false)
     }
 
     /// The tray icon runs as the app in `~/Applications`, which the program
@@ -241,10 +264,19 @@ mod os {
     /// is not signed by a team, the installed program's signature counts.
     /// The app of the release on its disk image is signed itself.
     fn program_of_the_app() -> Option<PathBuf> {
-        if !crate::tray::opened_as_app() {
-            return None;
-        }
-        let program = crate::layout::program_path(&std::env::home_dir()?);
+        // Not through `layout` or `variant`, which ask who signed this
+        // program: the name of the app says the variant.
+        let running = std::env::current_exe().ok()?;
+        let app = crate::tray::launcher::app_of_program(&running)?;
+        let names = if app.file_name()? == crate::variant::DEV.app {
+            crate::variant::DEV
+        } else {
+            crate::variant::RELEASE
+        };
+        let program = std::env::home_dir()?
+            .join(names.folder)
+            .join("bin")
+            .join("archestra");
         program.is_file().then_some(program)
     }
 
@@ -298,8 +330,8 @@ mod os {
     }
 
     /// No code signature decides a variant here.
-    pub fn is_release(_: &std::path::Path) -> bool {
-        false
+    pub fn signer_of(_: &std::path::Path) -> super::Signer {
+        super::Signer::Release
     }
 
     /// `ai.archestra.cli:<origin>`, as UTF-16 with its end.
@@ -417,8 +449,8 @@ mod os {
     }
 
     /// No code signature decides a variant here.
-    pub fn is_release(_: &std::path::Path) -> bool {
-        false
+    pub fn signer_of(_: &std::path::Path) -> super::Signer {
+        super::Signer::Release
     }
 
     pub fn available() -> bool {
@@ -656,8 +688,8 @@ mod os {
         super::Signer::Release
     }
 
-    pub fn is_release(_: &std::path::Path) -> bool {
-        false
+    pub fn signer_of(_: &std::path::Path) -> super::Signer {
+        super::Signer::Release
     }
 
     pub fn read(_: &str) -> Result<Option<String>, SecretError> {
@@ -694,12 +726,12 @@ mod tests {
         assert!(!super::used_by_this_program());
     }
 
-    /// The test binary is no release: installing it never counts as putting
-    /// a dev build in the place of the release.
+    /// The test binary is no release and no dev build: it may replace
+    /// another such program of the release's variant.
     #[test]
-    fn a_build_that_is_no_release_does_not_count_as_one() {
+    fn a_build_no_team_signed_installs_over_another() {
         let own = std::env::current_exe().unwrap();
-        assert!(!super::os::is_release(&own));
-        assert!(!super::would_replace_the_release(&own, &own));
+        assert_eq!(super::os::signer_of(&own), Signer::Nobody);
+        assert_eq!(super::refusal_to_install(&own, &own), None);
     }
 }

@@ -130,6 +130,12 @@ pub enum GrantError {
     },
     #[error("archestra could not keep the sign-in in the {0}")]
     Store(#[from] secrets::SecretError),
+    /// An unsigned build met the release's sign-in in the Keychain, which it
+    /// does not use: it does not replace that sign-in unasked.
+    #[error(
+        "The installed Archestra keeps the sign-in to {0} in the macOS Keychain, and this build does not use the Keychain. Sign in with the installed Archestra, or run `archestra logout --local` with this build to forget that sign-in on this computer first."
+    )]
+    KeptByTheRelease(String),
     #[error("archestra could not read or write {}: {source}", path.display())]
     File { path: PathBuf, source: io::Error },
     #[error(transparent)]
@@ -146,6 +152,16 @@ pub fn signed_in(home: &Path, origin: &str) -> Option<SignedIn> {
         store: file.store,
         signed_in_at: file.signed_in_at,
     })
+}
+
+/// This program does not use the sign-in to `origin` that the computer has:
+/// one that the release kept in the Keychain, seen from a build that no team
+/// signed ([`GrantFile::usable_here`]).
+pub fn kept_by_the_release(home: &Path, origin: &str) -> bool {
+    GrantFile::read_any(home, origin)
+        .ok()
+        .flatten()
+        .is_some_and(|file| !file.usable_here())
 }
 
 /// Every deployment this computer is signed in to.
@@ -179,6 +195,9 @@ pub async fn redeem(
 ) -> Result<Account, GrantError> {
     let origin = remote.base_url().to_owned();
     let _lock = lock(home, &origin)?;
+    if kept_by_the_release(home, &origin) {
+        return Err(GrantError::KeptByTheRelease(origin));
+    }
     let mut held = GrantFile::read(home, &origin)?;
     let current = match held.as_mut() {
         Some(file) => match connect_locked(home, remote, file).await {
@@ -396,8 +415,10 @@ pub async fn sign_out(home: &Path, remote: &Remote) -> Result<(), GrantError> {
 }
 
 /// Forgets the grant on this computer only.
+/// A sign-in that this program does not use goes too: its file, not its
+/// Keychain item, which this program does not touch.
 pub fn forget(home: &Path, origin: &str) -> Result<(), GrantError> {
-    match GrantFile::read(home, origin)? {
+    match GrantFile::read_any(home, origin)? {
         Some(file) => forget_file(home, &file),
         None => Ok(()),
     }
@@ -432,13 +453,18 @@ struct GrantFile {
 }
 
 impl GrantFile {
+    /// The sign-in to `origin` that this program uses ([`Self::usable_here`]).
     fn read(home: &Path, origin: &str) -> Result<Option<Self>, GrantError> {
+        Ok(Self::read_any(home, origin)?.filter(Self::usable_here))
+    }
+
+    /// The sign-in file of `origin`, also one that this program does not use.
+    fn read_any(home: &Path, origin: &str) -> Result<Option<Self>, GrantError> {
         let path = grant_path(home, origin);
         match fs::read(&path) {
             Ok(bytes) => Ok(serde_json::from_slice::<Self>(&bytes)
                 .ok()
-                .filter(|file| file.format == FORMAT && file.origin == origin)
-                .filter(Self::usable_here)),
+                .filter(|file| file.format == FORMAT && file.origin == origin)),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(source) => Err(GrantError::File { path, source }),
         }

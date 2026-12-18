@@ -422,10 +422,6 @@ pub fn background_runs(home: &Path) -> bool {
             || crate::bridge::autostart::status_at(home).map_or(true, |status| status.running))
 }
 
-/// Why a dev build does not take the place of the release on macOS
-/// ([`crate::grant::secrets::would_replace_the_release`]).
-pub const NOT_THE_RELEASE: &str = "this is a dev build and the release of Archestra is installed, so it stays: sign dev builds with an Apple Development certificate to install them next to it (platform/desktop/README.md)";
-
 /// The downloaded program goes only forward: it says its own version, and
 /// that version is not older than the installed program's. Archestra names
 /// the version of its program apart from the file it serves, so the file
@@ -437,8 +433,8 @@ pub fn goes_forward(home: &Path, downloaded: &Path) -> Result<(u64, u64, u64), S
     // that does not start is replaced, and one that did not answer in time
     // may be newer than the download, so the update waits.
     let target = layout::program_path(home);
-    if crate::grant::secrets::would_replace_the_release(&target, downloaded) {
-        return Err(NOT_THE_RELEASE.to_owned());
+    if let Some(refusal) = crate::grant::secrets::refusal_to_install(&target, downloaded) {
+        return Err(refusal.to_owned());
     }
     let own = program::own_sha256();
     let installed = if !target.is_file() {

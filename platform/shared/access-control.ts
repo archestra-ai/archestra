@@ -1027,6 +1027,9 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.HandleOAuthCallback]: {
     mcpServerInstallation: ["create"],
   },
+  // Public: remote MCP servers' authorization servers fetch this instance's
+  // Client ID Metadata Document to identify it as an OAuth client.
+  [RouteId.GetMcpOAuthClientMetadataDocument]: {},
   [RouteId.GetTeams]: {
     team: ["read"],
   },

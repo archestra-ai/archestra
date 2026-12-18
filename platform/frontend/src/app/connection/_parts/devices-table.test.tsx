@@ -103,9 +103,9 @@ describe("DevicesTable", () => {
     await userEvent.click(
       screen.getByRole("button", { name: "Revoke work-laptop" }),
     );
-    const dialog = screen.getByRole("dialog", { name: "Revoke device" });
+    const dialog = screen.getByRole("dialog", { name: "Revoke work-laptop?" });
     expect(dialog).toHaveTextContent(
-      'The app on "work-laptop" is signed out of Example Platform. Its agents, MCP servers and session uploads stop working with Example Platform until you log in from the app on that computer again.',
+      "Signs this device out of Example Platform and disconnects its agents and MCP servers. You can sign in again anytime.",
     );
     expect(revoke).not.toHaveBeenCalled();
 

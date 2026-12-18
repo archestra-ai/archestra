@@ -82,6 +82,7 @@ export function DevicesTable({
   const [deviceToRevoke, setDeviceToRevoke] = useState<ConnectedDevice | null>(
     null,
   );
+  const [revokeDialogOpen, setRevokeDialogOpen] = useState(false);
 
   const title = (
     <SectionTitle id="connect-devices-title">Your devices</SectionTitle>
@@ -147,7 +148,10 @@ export function DevicesTable({
                   <DeviceRow
                     key={device.id}
                     device={device}
-                    onRevoke={() => setDeviceToRevoke(device)}
+                    onRevoke={() => {
+                      setDeviceToRevoke(device);
+                      setRevokeDialogOpen(true);
+                    }}
                   />
                 ))}
                 {newDevice}
@@ -157,19 +161,20 @@ export function DevicesTable({
         </>
       )}
       <DeleteConfirmDialog
-        open={deviceToRevoke !== null}
+        open={revokeDialogOpen}
         onOpenChange={(next) => {
-          if (!next) setDeviceToRevoke(null);
+          if (!next) setRevokeDialogOpen(false);
         }}
-        title="Revoke device"
-        description={`The app on "${deviceToRevoke?.name ?? ""}" is signed out of ${appName}. Its agents, MCP servers and session uploads stop working with ${appName} until you log in from the app on that computer again.`}
+        title={`Revoke ${deviceToRevoke?.name ?? "device"}?`}
+        description={`Signs this device out of ${appName} and disconnects its agents and MCP servers. You can sign in again anytime.`}
+        headerClassName="border-b-0 pb-2 text-left [&_[data-slot=dialog-title]]:pr-8 [&_[data-slot=dialog-title]]:leading-snug"
         isPending={revoke.isPending}
         confirmLabel="Revoke"
-        pendingLabel="Revoking..."
+        pendingLabel="Revoking…"
         onConfirm={() => {
           if (!deviceToRevoke) return;
           revoke.mutate(deviceToRevoke.id, {
-            onSuccess: () => setDeviceToRevoke(null),
+            onSuccess: () => setRevokeDialogOpen(false),
           });
         }}
       />

@@ -35,6 +35,7 @@ type DeleteConfirmDialogProps = {
    * so a notice about what else goes with the removal gets read first.
    */
   confirmDelayMs?: number;
+  headerClassName?: string;
 };
 
 export function DeleteConfirmDialog({
@@ -50,6 +51,7 @@ export function DeleteConfirmDialog({
   confirmVariant = "destructive",
   confirmationPhrase,
   confirmDelayMs,
+  headerClassName,
 }: DeleteConfirmDialogProps) {
   const inputId = useId();
   const [typed, setTyped] = useState("");
@@ -82,6 +84,7 @@ export function DeleteConfirmDialog({
       onOpenChange={onOpenChange}
       title={title}
       description={description}
+      headerClassName={headerClassName}
       size="small"
     >
       <DialogForm

@@ -72,11 +72,7 @@ export function InsightPage({ id }: { id: string }) {
         <DreamerSection label="Insight">
           <DreamerCard className="flex flex-col gap-2 p-4">
             <p className="flex flex-wrap items-center gap-2">
-              {data.kind ? (
-                <Badge variant="outline">
-                  {INSIGHT_KIND_LABELS[data.kind]}
-                </Badge>
-              ) : null}
+              <Badge variant="outline">{INSIGHT_KIND_LABELS[data.kind]}</Badge>
               <span>{data.what}</span>
             </p>
             {data.description ? (

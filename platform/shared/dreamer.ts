@@ -547,3 +547,15 @@ export const DreamerPeopleSchema = z.object({
   people: z.array(z.object({ userId: z.string(), name: z.string() })),
 });
 export type DreamerPeople = z.infer<typeof DreamerPeopleSchema>;
+
+/**
+ * A type as its JSON carries it: the schemas above give dates as `Date`
+ * (what the backend writes), and the response body has their ISO strings.
+ */
+export type DreamerJson<T> = T extends Date
+  ? string
+  : T extends readonly (infer U)[]
+    ? DreamerJson<U>[]
+    : T extends object
+      ? { [K in keyof T]: DreamerJson<T[K]> }
+      : T;

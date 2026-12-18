@@ -1,220 +1,29 @@
 import { archestraApiClient } from "@archestra/shared";
+import type * as shared from "@archestra/shared/dreamer";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { toast } from "sonner";
+import type { z } from "zod";
 import { throwOnApiError } from "@/lib/utils/api";
 
 // The dreamer endpoints are not in the API reference, so the generated client
-// has no functions or types for them. These types follow
-// `backend/src/types/dreamer.ts`, with dates as the strings JSON carries.
+// has no functions or types for them: the types are those of their schemas,
+// as the response JSON carries them.
 
-export type DreamerRunStatus = "queued" | "running" | "done" | "failed";
-
-export type DreamerRun = {
-  id: string;
-  /** The run's number in its organization: 1, 2, 3, ... */
-  seq: number;
-  status: DreamerRunStatus;
-  /** The commit of the pipeline that made the run. */
-  pipelineVersion: string;
-  error: string | null;
-  startedByUserId: string | null;
-  startedByName: string | null;
-  startedAt: string;
-  finishedAt: string | null;
-  /** The run reads only each person's this many newest sessions; null for all. */
-  sessionsLimit: number | null;
-  /** How many uploaded sessions the run took; null until it chose them. */
-  sessions: number | null;
-  /** How many of those sessions the Miner went through so far. */
-  sessionsMined: number;
-  /** The step the run is at; null before the Miner starts. */
-  stage: "miner" | "grouper" | "curator" | null;
-  /** How many model calls the run made so far. */
-  callsDone: number;
-};
-
-export type DreamerChangeKind = "rule" | "skill_edit" | "new_skill" | "setup";
-export type DreamerScope = "personal" | "team";
-/** A problem people keep hitting, or a chore they keep doing by hand. */
-export type DreamerInsightKind = "problem" | "chore";
-export type DreamerSkipReason =
-  | "already_covered"
-  | "no_matching_sink"
-  | "not_actionable"
-  | "insufficient_audience"
-  | "dismissed";
-export type DreamerLabelTarget = "insight" | "proposal";
-export type DreamerLabelValue = "good" | "bad";
-
-/** The one label an item has: shared by everyone, the last writer's. */
-export type DreamerLabel = {
-  label: DreamerLabelValue;
-  feedback: string;
-  userId: string | null;
-  userName: string | null;
-  updatedAt: string;
-};
-
-/** A task or problem of a record, as an insight or a proposal cites it. */
-export type DreamerEntry = {
-  recordId: string;
-  entryId: string;
-  kind: "task" | "problem";
-  /** What the task did, or what the problem was. */
-  text: string;
-  quote: string | null;
-  skill: string | null;
-  needed: string | null;
-  /** A task's steps; null for a problem. */
-  steps: string | null;
-  sessionId: string;
-  title: string;
-  day: string;
-  repo: string;
-  userId: string;
-  userName: string;
-};
-
-export type DreamerInsight = {
-  id: string;
-  what: string;
-  /** Null for an insight from before insights had kinds. */
-  kind: DreamerInsightKind | null;
-  /** The Grouper's account of it; empty for one from before descriptions. */
-  description: string;
-  scope: DreamerScope;
-  repo: string | null;
-  createdRunId: string | null;
-  updatedRunId: string | null;
-  createdAt: string;
-  updatedAt: string;
-  label: DreamerLabel | null;
-};
-
-/** An insight as the insights list shows it, counted as the viewer may see it. */
-export type DreamerInsightSummary = DreamerInsight & {
-  taskCount: number;
-  problemCount: number;
-  /** The sessions its entries come from: a session cut at its compactions is one. */
-  sessions: number;
-  /** The pieces (session records) its entries come from. */
-  pieces: number;
-  /** The pieces the run that last changed it went through; null when that run made no proposal. */
-  corpusPieces: number | null;
-  /** The proposals made from it. */
-  proposalCount: number;
-  /** The people its entries come from: all of them, not only those the viewer may see. */
-  peopleCount: number;
-};
-
-type DreamerInsightDetail = DreamerInsightSummary & {
-  entries: DreamerEntry[];
-  /** Words of its entries the Grouper picked, of the entries the viewer may see. */
-  quotes: { recordId: string; entryId: string; text: string }[];
-  proposals: DreamerProposal[];
-  /** Why the last run that curated it proposed no change; null when it proposed one, or none curated it yet. */
-  noChange: { reason: string; category: DreamerSkipReason | null } | null;
-};
-
-/**
- * A Sink applies a proposal; `pull_request` opens one with a shared change,
- * and `archestra_cli` is the `archestra` program, which writes a personal
- * change to the person's own files.
- */
-export type DreamerSinkId = "pull_request" | "archestra_cli";
-
-/** A proposal's apply: which Sink took it, where it is, and its link. */
-export type DreamerApply = {
-  sink: DreamerSinkId;
-  /** `undoing`: its Undo button was clicked, and it waits for the computer. */
-  state: "running" | "done" | "failed" | "undoing";
-  /** What the Sink made, such as the pull request; null until there is one. */
-  url: string | null;
-  /** Where its pull request was when last checked; null when it has none. */
-  pullRequestState: "open" | "merged" | "closed" | null;
-  /** Why it failed, or why the last undo of a done apply failed. */
-  error: string | null;
-  createdAt: string;
-  updatedAt: string;
-};
-
-export type DreamerProposal = {
-  id: string;
-  runId: string;
-  changeKind: DreamerChangeKind;
-  scope: DreamerScope;
-  repo: string | null;
-  /** The file or skill the proposal changes. */
-  target: string;
-  /** The change itself, as the curator wrote it; its fields depend on `changeKind`. */
-  body: Record<string, unknown>;
-  /** The pieces (session records) its citations come from. */
-  supportPieces: number;
-  /** The pieces the run that made it went through. */
-  corpusPieces: number;
-  /** The people its live citations come from: all of them. */
-  peopleCount: number;
-  label: DreamerLabel | null;
-  /**
-   * The Sink that can apply it; null when none can, it is labeled bad, or a
-   * newer proposal supersedes it.
-   */
-  sink: DreamerSinkId | null;
-  /** Its last apply; null when nobody applied it. */
-  apply: DreamerApply | null;
-};
-
-export type DreamerProposalDetail = DreamerProposal & {
-  /** The insights it was made from, each with the entries of it the proposal cites. */
-  insights: { id: string; title: string; entries: DreamerEntry[] }[];
-  /** The people those entries come from. */
-  people: { userId: string; name: string }[];
-  /** The repos of those entries. */
-  repos: string[];
-};
-
-export type DreamerRecordSummary = {
-  id: string;
-  sessionId: string;
-  repo: string;
-  project: string;
-  day: string;
-  title: string;
-  promptsReviewed: number;
-  minerVersion: string;
-  userId: string;
-  userName: string;
-  createdAt: string;
-  updatedAt: string;
-  taskCount: number;
-  problemCount: number;
-};
-
-/** The insight a task or problem of a record is in, when the viewer may see it. */
-type DreamerEntryInsight = { id: string; what: string } | null;
-
-export type DreamerTask = {
-  id: string;
-  did: string;
-  skill: string | null;
-  steps: string;
-  insight: DreamerEntryInsight;
-};
-
-export type DreamerProblem = {
-  id: string;
-  what: string;
-  quote: string | null;
-  skill: string | null;
-  needed: string | null;
-  insight: DreamerEntryInsight;
-};
-
-type DreamerRecord = DreamerRecordSummary & {
-  tasks: DreamerTask[];
-  problems: DreamerProblem[];
-};
+export type DreamerRun = shared.DreamerJson<shared.DreamerRun>;
+export type DreamerLabel = shared.DreamerJson<shared.DreamerLabel>;
+type DreamerApply = shared.DreamerJson<shared.DreamerApply>;
+export type DreamerProposal = shared.DreamerJson<shared.DreamerProposal>;
+export type DreamerProposalDetail =
+  shared.DreamerJson<shared.DreamerProposalDetail>;
+export type DreamerInsightSummary =
+  shared.DreamerJson<shared.DreamerInsightSummary>;
+type DreamerInsightDetail = shared.DreamerJson<shared.DreamerInsightDetail>;
+export type DreamerRecordSummary = shared.DreamerJson<
+  z.infer<typeof shared.DreamerRecordSummarySchema>
+>;
+export type DreamerRecord = shared.DreamerJson<shared.DreamerRecord>;
+export type DreamerSettings = shared.DreamerJson<shared.DreamerSettings>;
 
 type Paginated<T> = {
   data: T[];
@@ -444,12 +253,9 @@ export function useUndoDreamerProposal() {
 export function useSetDreamerLabel() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (body: {
-      targetType: DreamerLabelTarget;
-      targetId: string;
-      label: DreamerLabelValue;
-      feedback: string;
-    }) => {
+    mutationFn: async (
+      body: z.input<typeof shared.PutDreamerLabelBodySchema>,
+    ) => {
       const { data, error } = await archestraApiClient.put<{
         200: DreamerLabel;
       }>({
@@ -490,42 +296,6 @@ export function isRunActive(run: DreamerRun): boolean {
   return run.status === "queued" || run.status === "running";
 }
 
-/** The thresholds of the steps; see `backend/src/types/dreamer.ts`. */
-export type DreamerThresholds = {
-  minPrompts: number;
-  minMinutes: number;
-  insightSessions: number;
-  teamPeople: number;
-};
-
-/**
- * An LLM key and one of its models for each step. A null key is the
- * organization's default key and model; then the model is null too.
- */
-export type DreamerPeople = {
-  /** The caller's user id. */
-  userId: string;
-  admin: boolean;
-  people: { userId: string; name: string }[];
-};
-
-export type DreamerSettingsInput = {
-  minerLlmApiKeyId: string | null;
-  minerModelId: string | null;
-  runLlmApiKeyId: string | null;
-  runModelId: string | null;
-  /** One of the run's key's models; null for the run's model. */
-  grouperModelId: string | null;
-  /** Mine through OpenRouter's Batch API where the Miner's model allows it. */
-  minerBatch: boolean;
-  thresholds: DreamerThresholds;
-};
-
-export type DreamerSettings = DreamerSettingsInput & {
-  defaultThresholds: DreamerThresholds;
-  updatedAt: string | null;
-};
-
 /**
  * Whether the caller is a dreamer admin, and the people the owner filter
  * offers them (names anonymized but their own).
@@ -535,7 +305,7 @@ export function useDreamerPeople() {
     queryKey: dreamerKeys.people,
     queryFn: async () => {
       const { data, error } = await archestraApiClient.get<{
-        200: DreamerPeople;
+        200: shared.DreamerPeople;
       }>({ url: "/api/dreamer/people" });
       throwOnApiError(error, { toastOnError: false });
       return data ?? { userId: "", admin: false, people: [] };
@@ -694,7 +464,7 @@ export function useDreamerSettings() {
 export function useSaveDreamerSettings() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (body: DreamerSettingsInput) => {
+    mutationFn: async (body: shared.PutDreamerSettingsBody) => {
       const { data, error } = await archestraApiClient.put<{
         200: DreamerSettings;
       }>({
@@ -712,22 +482,12 @@ export function useSaveDreamerSettings() {
   });
 }
 
-/**
- * The GitHub App the Curator reads private repositories with, and the only
- * repositories it reads (canonical `host/owner/repo`; null for any).
- * Organization admins only.
- */
-export type DreamerRepoAccess = {
-  githubAppConfigId: string | null;
-  repoAllowlist: string[] | null;
-};
-
 export function useDreamerRepoAccess() {
   return useQuery({
     queryKey: dreamerKeys.repoAccess,
     queryFn: async () => {
       const { data, error } = await archestraApiClient.get<{
-        200: DreamerRepoAccess;
+        200: shared.DreamerRepoAccess;
       }>({ url: "/api/dreamer/settings/repo-access" });
       throwOnApiError(error, { toastOnError: false });
       return data ?? null;
@@ -738,9 +498,9 @@ export function useDreamerRepoAccess() {
 export function useSaveDreamerRepoAccess() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (body: DreamerRepoAccess) => {
+    mutationFn: async (body: shared.DreamerRepoAccess) => {
       const { data, error } = await archestraApiClient.put<{
-        200: DreamerRepoAccess;
+        200: shared.DreamerRepoAccess;
       }>({
         url: "/api/dreamer/settings/repo-access",
         body,

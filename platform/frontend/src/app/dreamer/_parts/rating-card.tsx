@@ -1,5 +1,9 @@
 "use client";
 
+import type {
+  DreamerLabelTarget,
+  DreamerLabelValue,
+} from "@archestra/shared/dreamer";
 import { ThumbsDown, ThumbsUp } from "lucide-react";
 import { useEffect, useId } from "react";
 import { Button } from "@/components/ui/button";
@@ -7,11 +11,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils/tailwind";
 import { DreamerCard } from "./dreamer-ui";
-import type {
-  DreamerLabel,
-  DreamerLabelTarget,
-  DreamerLabelValue,
-} from "./dreamer.query";
+import type { DreamerLabel } from "./dreamer.query";
 import { type LabelFormValues, useLabelForm } from "./use-label-form";
 
 /**

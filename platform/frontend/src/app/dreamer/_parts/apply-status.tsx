@@ -1,5 +1,6 @@
 "use client";
 
+import type { DreamerSinkId } from "@archestra/shared/dreamer";
 import {
   CircleAlert,
   CircleCheck,
@@ -16,7 +17,6 @@ import { useAppName } from "@/lib/hooks/use-app-name";
 import { cn } from "@/lib/utils/tailwind";
 import {
   type DreamerProposal,
-  type DreamerSinkId,
   useApplyDreamerProposal,
   useUndoDreamerProposal,
 } from "./dreamer.query";

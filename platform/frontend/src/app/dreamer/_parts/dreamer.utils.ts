@@ -1,14 +1,13 @@
-import { format } from "date-fns/format";
-import { parseISO } from "date-fns/parseISO";
 import type {
   DreamerChangeKind,
   DreamerEntry,
   DreamerInsightKind,
-  DreamerProposal,
-  DreamerRun,
   DreamerScope,
   DreamerSkipReason,
-} from "./dreamer.query";
+} from "@archestra/shared/dreamer";
+import { format } from "date-fns/format";
+import { parseISO } from "date-fns/parseISO";
+import type { DreamerProposal, DreamerRun } from "./dreamer.query";
 
 export const CHANGE_KIND_LABELS: Record<DreamerChangeKind, string> = {
   rule: "Rule",
@@ -128,7 +127,7 @@ export function proposalTitle(proposal: DreamerProposal): string {
   return lesson || proposal.target;
 }
 
-export type DiffLine = { kind: "add" | "remove"; text: string };
+type DiffLine = { kind: "add" | "remove"; text: string };
 
 /**
  * The change as a diff: the file it goes to, and the lines it removes and

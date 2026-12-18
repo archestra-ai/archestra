@@ -1,6 +1,11 @@
 "use client";
 
 import { providerSupportsChat } from "@archestra/shared";
+import type {
+  DreamerRepoAccess,
+  DreamerThresholds,
+  PutDreamerSettingsBody,
+} from "@archestra/shared/dreamer";
 import { Info } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Controller, type UseFormReturn, useForm } from "react-hook-form";
@@ -23,10 +28,7 @@ import { useLlmModels } from "@/lib/llm-models.query";
 import { useAvailableLlmProviderApiKeys } from "@/lib/llm-provider-api-keys.query";
 import { useOrganization } from "@/lib/organization.query";
 import {
-  type DreamerRepoAccess,
   type DreamerSettings,
-  type DreamerSettingsInput,
-  type DreamerThresholds,
   useDreamerRepoAccess,
   useDreamerSettings,
   useSaveDreamerRepoAccess,
@@ -98,11 +100,11 @@ const THRESHOLDS: {
   { key: "teamPeople", label: "People a team change needs", min: 2 },
 ];
 
-type DreamerSettingsForm = UseFormReturn<DreamerSettingsInput>;
+type DreamerSettingsForm = UseFormReturn<PutDreamerSettingsBody>;
 
 function SettingsForm({ settings }: { settings: DreamerSettings }) {
   const save = useSaveDreamerSettings();
-  const form = useForm<DreamerSettingsInput>({
+  const form = useForm<PutDreamerSettingsBody>({
     defaultValues: inputOf(settings),
   });
   const { reset } = form;
@@ -180,7 +182,7 @@ function SettingsForm({ settings }: { settings: DreamerSettings }) {
 }
 
 /** Whole thresholds at their minimums, and each step's key with a model or neither. */
-function isValidInput(input: DreamerSettingsInput): boolean {
+function isValidInput(input: PutDreamerSettingsBody): boolean {
   return (
     THRESHOLDS.every(
       ({ key, min }) =>
@@ -445,7 +447,7 @@ function repoAccessValuesOf(access: DreamerRepoAccess): RepoAccessValues {
   };
 }
 
-function inputOf(settings: DreamerSettings): DreamerSettingsInput {
+function inputOf(settings: DreamerSettings): PutDreamerSettingsBody {
   return {
     minerLlmApiKeyId: settings.minerLlmApiKeyId,
     minerModelId: settings.minerModelId,

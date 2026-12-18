@@ -85,11 +85,9 @@ const columnsFor = (query: string): ColumnDef<DreamerInsightSummary>[] => [
       <TitleCell
         title={
           <span className="flex min-w-0 items-center gap-2">
-            {row.original.kind ? (
-              <Badge variant="outline" className="shrink-0">
-                {INSIGHT_KIND_LABELS[row.original.kind]}
-              </Badge>
-            ) : null}
+            <Badge variant="outline" className="shrink-0">
+              {INSIGHT_KIND_LABELS[row.original.kind]}
+            </Badge>
             <span className="truncate">{row.original.what}</span>
           </span>
         }

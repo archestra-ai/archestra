@@ -1,5 +1,6 @@
 "use client";
 
+import type { DreamerScope } from "@archestra/shared/dreamer";
 import type { ReactNode } from "react";
 import { PageBackLink } from "@/components/page-back-link";
 import { PageLayout } from "@/components/page-layout";
@@ -10,7 +11,7 @@ import {
   HeaderFact,
   SourceChips,
 } from "./dreamer-ui";
-import type { DreamerRun, DreamerScope } from "./dreamer.query";
+import type { DreamerRun } from "./dreamer.query";
 import { ofLabel, runLabel, SCOPE_LABELS } from "./dreamer.utils";
 import { ItemStepper } from "./item-stepper";
 

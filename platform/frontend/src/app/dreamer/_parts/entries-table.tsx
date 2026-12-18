@@ -1,12 +1,12 @@
 "use client";
 
+import type { DreamerEntry } from "@archestra/shared/dreamer";
 import type { ColumnDef } from "@tanstack/react-table";
 import { useMemo } from "react";
 import Link from "@/components/link";
 import { DataTable } from "@/components/ui/data-table";
 import { useSession } from "@/lib/auth/auth.query";
 import { MonoChip } from "./dreamer-ui";
-import type { DreamerEntry } from "./dreamer.query";
 import { formatDay } from "./dreamer.utils";
 
 /**

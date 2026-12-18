@@ -4,7 +4,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { ApplyStatus } from "./apply-status";
-import type { DreamerApply, DreamerProposal } from "./dreamer.query";
+import type { DreamerProposal } from "./dreamer.query";
 
 vi.mock("sonner");
 vi.mock("@/lib/hooks/use-app-name");
@@ -150,6 +150,8 @@ describe("ApplyStatus", () => {
 });
 
 // === internal ===
+
+type DreamerApply = NonNullable<DreamerProposal["apply"]>;
 
 function apply(
   sink: DreamerApply["sink"],

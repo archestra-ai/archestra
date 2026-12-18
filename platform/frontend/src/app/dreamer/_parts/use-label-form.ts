@@ -1,9 +1,9 @@
+import type {
+  DreamerLabelTarget,
+  DreamerLabelValue,
+} from "@archestra/shared/dreamer";
 import { useForm } from "react-hook-form";
-import {
-  type DreamerLabelTarget,
-  type DreamerLabelValue,
-  useSetDreamerLabel,
-} from "./dreamer.query";
+import { useSetDreamerLabel } from "./dreamer.query";
 
 export type LabelFormValues = {
   label: DreamerLabelValue | null;

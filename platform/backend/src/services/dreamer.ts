@@ -25,9 +25,9 @@ import type {
   DreamerOwnerFilter,
   DreamerViewer,
 } from "@/models/dreamer-visibility";
+import { canonicalRepoOf } from "@/services/dreamer-canonical-repo";
 import { acceptsOnDevice } from "@/services/dreamer-device-change";
 import { dreamerPullRequestSink } from "@/services/dreamer-pull-request-sink";
-import { canonicalRepoOf } from "@/services/dreamer-canonical-repo";
 import {
   type DreamerSink,
   DreamerSinkError,

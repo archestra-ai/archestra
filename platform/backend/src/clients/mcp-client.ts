@@ -92,6 +92,7 @@ import {
   UserModel,
 } from "@/models";
 import McpCatalogTeamModel from "@/models/mcp-catalog-team";
+import { driveReadGuard } from "@/openappa/google-workspace";
 import {
   discoverOAuthEndpoints,
   refreshOAuthToken,
@@ -1202,6 +1203,53 @@ class McpClient {
       const { secrets, secretId, serverState, oauthRefreshErrorRecorded } =
         secretsResult;
 
+      // SPDX-SnippetBegin
+      // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+      // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+      const driveRefusal = () =>
+        this.createErrorResult({
+          toolCall,
+          owner,
+          authInfo,
+          mcpServerName,
+          encryptedChatContent,
+          startedAt,
+          error:
+            "Google Drive needs a private read with your verified personal connection. Check your connection and try again.",
+        });
+      let checkDrive: Awaited<ReturnType<typeof driveReadGuard>>;
+      try {
+        checkDrive = await driveReadGuard(
+          catalogItem,
+          secrets.openappaDrive,
+          owner.type === "agent" &&
+            tokenAuth?.userId &&
+            tokenAuth.llmSessionId &&
+            tokenAuth.llmToolCallId &&
+            tokenAuth.organizationId === catalogItem.organizationId &&
+            !tokenAuth.serviceAccountId &&
+            !tokenAuth.teamId &&
+            !tokenAuth.isOrganizationToken &&
+            !tokenAuth.oauthClientId &&
+            !enterpriseTransportCredential &&
+            !upstreamHttp &&
+            !getSyntheticResourceToolUri(tool.meta)
+            ? {
+                userId: tokenAuth.userId,
+                serverId: targetMcpServerId,
+                sessionId: tokenAuth.llmSessionId,
+                callId: tokenAuth.llmToolCallId,
+                external: tokenAuth.source === "api",
+                toolName: toolCall.name,
+                arguments: toolCall.arguments,
+              }
+            : undefined,
+        );
+      } catch {
+        return driveRefusal();
+      }
+      // SPDX-SnippetEnd
+
       // A call that succeeds with the current credential disproves a recorded
       // refresh failure (e.g. a proactive refresh failed but the existing
       // token still works): the connection demonstrably operates, so the
@@ -1528,6 +1576,21 @@ class McpClient {
             ),
           );
 
+          // SPDX-SnippetBegin
+          // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+          // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+          // Verify the transport that won the pool lookup, not the candidate
+          // built from cached secrets. A retry can have a different bearer.
+          if (checkDrive) {
+            const target =
+              client.transport instanceof UpstreamHttpTransport
+                ? client.transport.httpTarget
+                : undefined;
+            if (!(await checkDrive(target, targetToolName).catch(() => false)))
+              return await driveRefusal();
+          }
+          // SPDX-SnippetEnd
+
           // A detached task answers its client immediately, so the
           // synchronous patience window no longer applies — the task TTL
           // does. Without this, a task outliving the sync timeout dies at
@@ -1561,6 +1624,7 @@ class McpClient {
                       ? client.transport.httpTarget
                       : undefined;
                   if (
+                    checkDrive ||
                     !elicitationHandler ||
                     !httpTarget ||
                     !isMissingElicitationCapability(error)
@@ -5396,6 +5460,8 @@ class McpClient {
     } = params;
 
     const runInspection = async (): Promise<unknown> => {
+      if (method === "tools/call")
+        await driveReadGuard(catalogItem, secrets.openappaDrive);
       const transport = await this.getTransport(
         params.caller,
         catalogItem,
@@ -5569,6 +5635,7 @@ class McpClient {
         id: mcpServerId,
         secretId: server.secretId,
       });
+      await driveReadGuard(catalogItem, secrets.openappaDrive);
       const enterpriseTransportCredential =
         options?.enterpriseTransportCredential ??
         (options?.owner
@@ -6364,6 +6431,7 @@ class McpClient {
         throw new Error(`Secret resolution failed: ${secretResult.error}`);
       }
       const { secrets, secretId } = secretResult;
+      await driveReadGuard(catalogItem, secrets.openappaDrive);
 
       // Resource reads hit the same upstream as tool calls, so they must carry
       // the same enterprise-managed credential. Without it the transport falls

@@ -2731,7 +2731,7 @@ const config = {
   },
   archestraCli: {
     /**
-     * Folder with the `archestra` programs the Device tab offers for
+     * Folder with the `archestra` programs the Connect page offers for
      * download, one file per target named `archestra-<target>` (for example
      * `archestra-darwin-arm64`, or `archestra-windows-x86_64.exe` on Windows),
      * and `manifest.json` with their version. The default is where the
@@ -2739,13 +2739,6 @@ const config = {
      * dev stack) has no such folder and offers no download.
      */
     downloadDir: process.env.ARCHESTRA_CLI_DIR?.trim() || "/app/archestra-cli",
-    /**
-     * BETA gate for the Connect page's `archestra` app experience (desktop
-     * app, tray icon, `archestra connect`). On, it shows the organization's
-     * switch for it in Settings > Connection. Off, the Connect page offers
-     * only the per-agent bash and PowerShell installers. Off unless "true".
-     */
-    connectAppEnabled: process.env.ARCHESTRA_CONNECT_APP_ENABLED === "true",
   },
   mcpServer: {
     /**

@@ -2,6 +2,7 @@ import { defaultThresholds } from "@archestra/dreamer-rs";
 import { LlmProviderApiKeyModelLinkModel, OrganizationModel } from "@/models";
 import DreamerSettingsModel from "@/models/dreamer-settings";
 import GithubAppConfigModel from "@/models/github-app-config";
+import GithubPatModel from "@/models/github-pat";
 import { CredentialAccess } from "@/services/credential-access";
 import { canonicalRepoOf } from "@/services/dreamer-canonical-repo";
 import { getAvailableLlmProviderApiKeys } from "@/services/llm-provider-api-key";
@@ -126,10 +127,10 @@ export async function getDreamerRepoAccess(
 }
 
 /**
- * The App must be a GitHub App config of the organization the caller may
- * read: a personal access token cannot be narrowed to one repository. The
- * allowlist is stored canonical, and empty as null: no repository is cloned
- * with the App, public ones still anonymously.
+ * The credential must be a GitHub App or a GitHub token of the organization
+ * that the caller may use: it reads the listed repositories and opens pull
+ * requests in them. The allowlist is stored canonical, and empty as null: no
+ * repository is cloned with the credential, public ones still anonymously.
  */
 export async function putDreamerRepoAccess(params: {
   organizationId: string;
@@ -138,18 +139,26 @@ export async function putDreamerRepoAccess(params: {
 }): Promise<DreamerRepoAccess> {
   const { organizationId, userId, body } = params;
   if (body.githubAppConfigId) {
-    const app = await GithubAppConfigModel.findByIdForOrganization({
-      id: body.githubAppConfigId,
-      organizationId,
-    });
-    if (!app) {
-      throw new ApiError(400, "Choose a GitHub App of this organization.");
+    const credential =
+      (await GithubAppConfigModel.findByIdForOrganization({
+        id: body.githubAppConfigId,
+        organizationId,
+      })) ??
+      (await GithubPatModel.findByIdForOrganization({
+        id: body.githubAppConfigId,
+        organizationId,
+      }));
+    if (!credential) {
+      throw new ApiError(
+        400,
+        "Choose a GitHub App or a GitHub token of this organization.",
+      );
     }
     await CredentialAccess.require({
       organizationId,
       userId,
-      id: app.id,
-      action: "read",
+      id: credential.id,
+      action: "use",
     });
   }
   const repos = (body.repoAllowlist ?? []).map((entry) => {

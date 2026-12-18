@@ -22,9 +22,9 @@ export { default as chatopsRoutes } from "./chatops";
 export { default as chatopsJiraRoutes } from "./chatops-jira/chatops-jira.routes";
 export { default as chatopsJiraWebhookRoutes } from "./chatops-jira-webhook";
 export { default as clientConnectionRoutes } from "./client-connection/client-connection.routes";
-export { default as clientConnectionRunRoutes } from "./client-connection-run/client-connection-run.routes";
 export { default as configRoutes } from "./config";
 export { default as connectedClientRoutes } from "./connected-client/connected-client.routes";
+export { default as connectedDeviceRoutes } from "./connected-device/connected-device.routes";
 export { default as connectionSetupRoutes } from "./connection-setup/connection-setup.routes";
 export { default as costExportRoutes } from "./cost-export/cost-export.routes";
 export { default as defaultUserLimitRoutes } from "./default-user-limit";
@@ -32,6 +32,7 @@ export { default as desktopDeviceRoutes } from "./desktop-device/desktop-device.
 export { default as desktopTunnelRoutes } from "./desktop-tunnel/desktop-tunnel.routes";
 export { default as devFeedbackRoutes } from "./dev-feedback/dev-feedback.routes";
 export { default as dreamerRoutes } from "./dreamer/dreamer.routes";
+export { default as dreamerDeviceRoutes } from "./dreamer-device/dreamer-device.routes";
 export { default as environmentRoutes } from "./environment";
 export { default as gitCredentialRoutes } from "./git-credential/git-credential.routes";
 export { default as githubActionsRoutes } from "./github-actions/github-actions.routes";

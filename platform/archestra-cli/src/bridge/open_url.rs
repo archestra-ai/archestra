@@ -26,6 +26,31 @@ pub(crate) fn open_url(url: &str) -> bool {
     }
 }
 
+/// Opens a text file in a text editor: the default editor of macOS
+/// (`open -t`), the app of the desktop for the file on Linux, Notepad on
+/// Windows. Returns false when that did not work.
+pub(crate) fn open_text_file(path: &std::path::Path) -> bool {
+    let mut command = if cfg!(target_os = "macos") {
+        let mut command = std::process::Command::new("open");
+        command.arg("-t");
+        command
+    } else if cfg!(windows) {
+        std::process::Command::new("notepad.exe")
+    } else {
+        std::process::Command::new("xdg-open")
+    };
+    command
+        .arg(path)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    // Notepad stays until it is closed: it is not waited for.
+    if cfg!(windows) {
+        return command.spawn().is_ok();
+    }
+    command.status().is_ok_and(|status| status.success())
+}
+
 #[cfg(windows)]
 mod windows {
     use windows_sys::Win32::UI::Shell::ShellExecuteW;

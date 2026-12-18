@@ -129,6 +129,26 @@ export type DreamerLesson = {
   entries: DreamerEntry[];
 };
 
+/**
+ * A Sink applies a proposal; `pull_request` opens one with a shared change,
+ * and `archestra_cli` is the `archestra` program, which writes a personal
+ * change to the person's own files.
+ */
+export type DreamerSinkId = "pull_request" | "archestra_cli";
+
+/** A proposal's apply: which Sink took it, where it is, and its link. */
+export type DreamerApply = {
+  sink: DreamerSinkId;
+  /** `undoing`: its Undo button was clicked, and it waits for the computer. */
+  state: "running" | "done" | "failed" | "undoing";
+  /** What the Sink made, such as the pull request; null until there is one. */
+  url: string | null;
+  /** Why it failed, or why the last undo of a done apply failed. */
+  error: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
 export type DreamerProposal = {
   id: string;
   runId: string;
@@ -147,6 +167,13 @@ export type DreamerProposal = {
   peopleCount: number;
   lessonIds: string[];
   label: DreamerLabel | null;
+  /**
+   * The Sink that can apply it; null when none can, it is labeled bad, or a
+   * newer proposal supersedes it.
+   */
+  sink: DreamerSinkId | null;
+  /** Its last apply; null when nobody applied it. */
+  apply: DreamerApply | null;
 };
 
 export type DreamerProposalDetail = DreamerProposal & {
@@ -271,7 +298,23 @@ export function useDreamerProposals(params: {
       return data ?? [];
     },
     enabled: params.enabled,
+    // A row's apply or undo that waits for the computer ends as soon as its
+    // tray icon is done: look again until it is.
+    refetchInterval: (query) =>
+      query.state.data?.some((proposal) => waitsForComputer(proposal.apply))
+        ? WAIT_CHECK_MS
+        : false,
   });
+}
+
+/** How often a page looks again while an apply waits for the computer. */
+const WAIT_CHECK_MS = 2_000;
+
+function waitsForComputer(apply: DreamerApply | null | undefined): boolean {
+  return (
+    apply?.sink === "archestra_cli" &&
+    (apply.state === "running" || apply.state === "undoing")
+  );
 }
 
 export function useDreamerProposal(id: string) {
@@ -284,6 +327,10 @@ export function useDreamerProposal(id: string) {
       throwOnApiError(error, { toastOnError: false, allowNotFound: true });
       return data ?? null;
     },
+    // An apply that waits for the person's computer ends as soon as its
+    // tray icon applies it: look again until it does.
+    refetchInterval: (query) =>
+      waitsForComputer(query.state.data?.apply) ? WAIT_CHECK_MS : false,
   });
 }
 
@@ -357,6 +404,54 @@ export function useDreamerRecord(id: string) {
       }>({ url: `/api/dreamer/records/${id}` });
       throwOnApiError(error, { toastOnError: false, allowNotFound: true });
       return data ?? null;
+    },
+  });
+}
+
+/**
+ * Apply a proposal with its Sink, such as opening its pull request. A
+ * running or done apply comes back as it is; a failed one is tried again.
+ */
+export function useApplyDreamerProposal() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const { data, error } = await archestraApiClient.post<{
+        200: DreamerApply;
+      }>({ url: `/api/dreamer/proposals/${id}/apply` });
+      if (error) {
+        handleApiError(error);
+        throw toApiError(error);
+      }
+      return data;
+    },
+    onSuccess: (apply) => {
+      if (apply?.state === "done") toast.success("Pull request opened");
+      queryClient.invalidateQueries({ queryKey: dreamerKeys.proposals });
+      queryClient.invalidateQueries({ queryKey: dreamerKeys.insights });
+    },
+  });
+}
+
+/**
+ * Undo a personal change applied on the person's computer: the tray icon
+ * there undoes it, and then the proposal can be applied again.
+ */
+export function useUndoDreamerProposal() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const { data, error } = await archestraApiClient.post<{
+        200: DreamerApply;
+      }>({ url: `/api/dreamer/proposals/${id}/undo` });
+      if (error) {
+        handleApiError(error);
+        throw toApiError(error);
+      }
+      return data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: dreamerKeys.proposals });
     },
   });
 }
@@ -555,7 +650,20 @@ export function useSaveDreamerRepoAccess() {
   });
 }
 
-/** The organization's GitHub Apps, for the Curator's repository access. */
+/** The organization's GitHub tokens, for the repository access. */
+export function useGithubPats(enabled: boolean) {
+  return useQuery({
+    enabled,
+    queryKey: ["github-pats"] as const,
+    queryFn: async () => {
+      const { data, error } = await archestraApiSdk.listGithubPats();
+      throwOnApiError(error, { toastOnError: false });
+      return data ?? [];
+    },
+  });
+}
+
+/** The organization's GitHub Apps, for the repository access. */
 export function useGithubAppConfigs(enabled: boolean) {
   return useQuery({
     enabled,

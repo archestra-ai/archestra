@@ -648,8 +648,7 @@ export const requiredEndpointPermissionsMap: Partial<
 
   // Connection setup: resource-level checks (mcpGateway/llmProxy read access,
   // skill admin) are conditional on what the setup includes and enforced in
-  // the route handler. The script GET is public (token-authenticated).
-  [RouteId.GetClientConnectionInstaller]: {},
+  // the route handler.
   [RouteId.StartClientConnection]: {},
   [RouteId.PollClientConnection]: {},
   // Any signed-in user may review a request and approve their own setup.
@@ -672,12 +671,12 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.PutCodingSession]: {},
   [RouteId.PutCodingSessionFile]: {},
   [RouteId.PutAgentSetup]: {},
-  // Connect runs: any signed-in user makes and reads their own (the service
-  // answers another user's as unknown); the program's take is public, as a
-  // run id lets it name the page's click and nothing more.
-  [RouteId.StartClientConnectionRun]: {},
-  [RouteId.GetClientConnectionRun]: {},
-  [RouteId.TakeClientConnectionRun]: {},
+  // The personal Dreamer proposals the `archestra` program applies,
+  // authenticated by its device key in the route.
+  [RouteId.GetDreamerDeviceProposals]: {},
+  [RouteId.GetDreamerDeviceWaitingProposals]: {},
+  [RouteId.PutDreamerDeviceApply]: {},
+  [RouteId.PutDreamerDeviceUndo]: {},
   // Desktop devices. The tunnel client's own calls are public: sign-in start and
   // poll carry a polling proof, the program download and its install scripts
   // are not secret, and the tunnel endpoints authenticate with the device key.
@@ -705,7 +704,6 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.CreateDesktopDeviceSetupCode]: {},
   [RouteId.GetDesktopDeviceSetupSignIn]: {},
   [RouteId.GetDesktopDevices]: {},
-  [RouteId.DeleteDesktopDevice]: {},
   [RouteId.UpdateDesktopDeviceServer]: {},
   [RouteId.RestartDesktopDeviceServer]: {},
   [RouteId.TestDesktopDeviceServer]: {},
@@ -717,20 +715,10 @@ export const requiredEndpointPermissionsMap: Partial<
   // never a known 404. Reads nothing protected — the answer is the same for
   // every caller — so any authenticated member may ask.
   [RouteId.GetMfilesVafAddOnDistribution]: {},
-  // Provisions a personal virtual key for the manual /connection flow. The
-  // llmVirtualKey:create check is enforced in the handler (mirrors the
-  // virtual-key branch of CreateConnectionSetup).
-  [RouteId.CreateConnectionVirtualKey]: {},
-  // Provisions a personal passthrough key for the manual /connection flow
-  // (X-Archestra-Virtual-Key attribution). llmVirtualKey:create + llmProxy read
-  // access are enforced in the handler.
-  [RouteId.CreateConnectionPassthroughKey]: {},
-  // A signed-in member lists and disconnects only their own connected clients.
+  // A signed-in member lists only their own connected clients.
   [RouteId.GetConnectedClients]: {},
-  [RouteId.DisconnectConnectedClient]: {},
-  // A reference for the member's own cleanup prompt; the handler takes a
-  // browser session only.
-  [RouteId.GetDisconnectReference]: {},
+  [RouteId.GetConnectedDevices]: {},
+  [RouteId.RevokeConnectedDevice]: {},
   /**
    * Existence check for a connected remote, used by the Claude Code startup
    * guard on machines with no session. Returns only ok/missing.
@@ -2247,6 +2235,8 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.GetDreamerInsight]: {},
   [RouteId.GetDreamerProposals]: {},
   [RouteId.GetDreamerProposal]: {},
+  [RouteId.ApplyDreamerProposal]: {},
+  [RouteId.UndoDreamerProposal]: {},
   [RouteId.PutDreamerLabel]: {},
   [RouteId.DeleteDreamerLabel]: {},
   // Only the record's person may delete it; the service checks.

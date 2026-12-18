@@ -25,6 +25,7 @@ import {
   useDreamerRepoAccess,
   useDreamerSettings,
   useGithubAppConfigs,
+  useGithubPats,
   useSaveDreamerRepoAccess,
   useSaveDreamerSettings,
 } from "./dreamer.query";
@@ -322,8 +323,9 @@ function useKeyModelOptions(keyId: string | null) {
 }
 
 /**
- * Admins only: the GitHub App the Curator reads private repositories with,
- * and the only repositories it reads. Saved apart from the settings above.
+ * Admins only: the GitHub App or GitHub token that the Curator reads the
+ * listed repositories with and that opens pull requests in them, and those
+ * repositories. Saved apart from the settings above.
  */
 function RepoAccessSection() {
   const access = useDreamerRepoAccess(true);
@@ -342,6 +344,7 @@ function RepoAccessSection() {
 function RepoAccessForm({ access }: { access: DreamerRepoAccess }) {
   const save = useSaveDreamerRepoAccess();
   const apps = useGithubAppConfigs(true);
+  const tokens = useGithubPats(true);
   const [appId, setAppId] = useState(access.githubAppConfigId);
   const [allowlist, setAllowlist] = useState(
     (access.repoAllowlist ?? []).join("\n"),
@@ -368,24 +371,38 @@ function RepoAccessForm({ access }: { access: DreamerRepoAccess }) {
     >
       <h2 className="text-base font-semibold">Repository access</h2>
       <p className="text-sm text-muted-foreground">
-        The Curator reads a repository to check its proposals. Only the
-        repositories listed below are read with the GitHub App. Anyone in the
-        organization whose sessions mention a listed repository can see
-        proposals derived from it. With no list, the Curator reads public
-        github.com repositories only, anonymously.
+        The Curator reads a repository to check its proposals, and Open pull
+        request opens the pull request of a shared change in it. Both use the
+        GitHub App or GitHub token below, and only in the repositories listed
+        below. Anyone in the organization whose sessions mention a listed
+        repository can see proposals derived from it. With no list, the Curator
+        reads public github.com repositories only, anonymously, and no pull
+        request opens.
       </p>
       <div className="flex flex-col gap-1.5">
-        <Label htmlFor="dreamer-github-app">GitHub App</Label>
+        <Label htmlFor="dreamer-github-app">GitHub App or token</Label>
         <SearchableSelect
           id="dreamer-github-app"
           value={appId ?? NO_APP}
           onValueChange={(value) => setAppId(value === NO_APP ? null : value)}
-          items={(apps.data ?? []).map((app) => ({
-            value: app.id,
-            label: app.name,
-          }))}
+          items={[
+            ...(apps.data ?? []).map((app) => ({
+              value: app.id,
+              label: app.name,
+              description: "GitHub App",
+            })),
+            ...(tokens.data ?? []).map((token) => ({
+              value: token.id,
+              label: token.name,
+              description: "GitHub token",
+            })),
+          ]}
           pinnedItems={[{ value: NO_APP, label: "None" }]}
-          placeholder={apps.isPending ? "Loading..." : "Select a GitHub App"}
+          placeholder={
+            apps.isPending || tokens.isPending
+              ? "Loading..."
+              : "Select a GitHub App or token"
+          }
           className="w-full sm:w-80"
         />
       </div>
@@ -400,7 +417,8 @@ function RepoAccessForm({ access }: { access: DreamerRepoAccess }) {
         />
         <p className="text-xs text-muted-foreground">
           One per line, as host/owner/repo. Empty: no repository is read with
-          the App.
+          the App or token. To open pull requests, it needs write access to
+          their contents and pull requests.
         </p>
       </div>
       <div className="flex gap-2">

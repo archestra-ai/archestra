@@ -19,8 +19,8 @@ use archestra_cli::connect::terminal::{StdProgress, StdTerminal, Terminal};
 use archestra_cli::connect::{self, Environment, Line, Options, Progress, SystemRunner};
 use archestra_cli::windowless::{End, WindowlessTerminal};
 use archestra_cli::{
-    background, bridge, contexts, install, links, rooms, sessions, startup_check, tray, uninstall,
-    update,
+    background, bridge, contexts, dreamer, install, links, rooms, sessions, startup_check, tray,
+    uninstall, update,
 };
 use cli::{Command, Enabled, Invocation};
 use tracing::error;
@@ -190,14 +190,7 @@ fn main() -> ExitCode {
             } else if (args.all || args.again) && shown == Shown::Terminal {
                 cancel.listen_for_interrupt();
             }
-            // A run that asks the person: after it connected an app, it
-            // asks once whether to choose the sessions to upload.
-            let asks = shown == Shown::Terminal && !args.list && !args.yes && !args.cancel_on_stdin;
-            let code = for_the_apps(shown, cancel, |host| commands::connect(&args, host));
-            if asks && code == ExitCode::SUCCESS {
-                sessions::offer_after_connect();
-            }
-            code
+            for_the_apps(shown, cancel, |host| commands::connect(&args, host))
         }
         Command::Logout(args) => {
             for_the_apps_with(Shown::Terminal, |host| commands::logout(&args, host))
@@ -272,6 +265,13 @@ fn main() -> ExitCode {
         }
         Command::Rooms(args) => match rooms::run(args) {
             Err(rooms::RoomsError::Context(error)) => {
+                eprintln!("{error}");
+                ExitCode::from(error.exit().code())
+            }
+            result => or_report(result),
+        },
+        Command::Dreamer(command) => match dreamer::run(&command) {
+            Err(dreamer::DreamerError::Context(error)) => {
                 eprintln!("{error}");
                 ExitCode::from(error.exit().code())
             }

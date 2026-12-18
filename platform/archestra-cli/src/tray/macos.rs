@@ -26,7 +26,6 @@
 
 mod hosts_window;
 mod switch_line;
-mod upload_window;
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -53,7 +52,6 @@ use objc2_foundation::{
 };
 use tracing::{debug, info, warn};
 
-use super::actions::sessions::{Confirmed, UploadDialog};
 use super::actions::{self, After, Desktop, FileQuestion, Notice, Runs, Seams, TextQuestion};
 use super::child::ChildProgram;
 use super::handover::{self, Listener, Message};
@@ -116,8 +114,8 @@ pub(super) struct Shared {
     asked: Mutex<Vec<Asked>>,
     /// Wakes the check of the current Archestra.
     wake: Mutex<Sender<()>>,
-    /// Opens the upload of the Claude Code sessions, once for each
-    /// context.
+    /// Counts the Claude Code sessions to upload, and starts the periodic
+    /// upload.
     sessions: Arc<Watch>,
     /// What the tray icon connected on its own lately.
     auto: actions::AutoConnect,
@@ -431,7 +429,7 @@ fn show(mtm: MainThreadMarker, _app: &NSApplication, home: &Path) -> std::io::Re
         check: Mutex::new(None),
         asked: Mutex::default(),
         wake: Mutex::new(wake),
-        sessions: Watch::start(home, || DispatchQueue::main().exec_async(offer_sessions)),
+        sessions: Watch::start(home, || DispatchQueue::main().exec_async(periodic_upload)),
         auto: actions::AutoConnect::default(),
     });
     TRAY.with_borrow_mut(|tray| {
@@ -448,6 +446,9 @@ fn show(mtm: MainThreadMarker, _app: &NSApplication, home: &Path) -> std::io::Re
     refresh(mtm);
     listen(listener);
     check_now_and_then(Arc::clone(&shared), woken);
+    // A click on Apply on a proposal's page: applied at once, then shown.
+    let proposals = Arc::clone(&shared);
+    super::dreamer_watch::start(home, move || proposals.ask_again());
     // SAFETY: the controller has the method `refresh:` with one `NSTimer`
     // argument, and the timer keeps a strong reference to its target. The
     // run loop keeps the timer. In the common modes: it fires while the
@@ -751,8 +752,6 @@ fn build(mtm: MainThreadMarker, menu: &NSMenu, always: bool) {
         runs: &shared.runs,
         check: check.as_ref(),
         asked: &asked,
-        // "Upload sessions" opens the dialog of the upload.
-        upload: true,
         // A line of a menu of macOS has an image before its title.
         signs: true,
     });
@@ -885,10 +884,32 @@ fn stays_open(entry: &Entry) -> bool {
     )
 }
 
+/// The second line of an item, under its label: the subtitle of the item
+/// (macOS 14.4 and later), else a second line of its title, smaller and in
+/// the secondary colour.
+fn set_subtitle(item: &NSMenuItem, label: &str, subtitle: &str) {
+    if item.respondsToSelector(sel!(setSubtitle:)) {
+        item.setSubtitle(Some(&NSString::from_str(subtitle)));
+        return;
+    }
+    let string = objc2_foundation::NSMutableAttributedString::new();
+    append(&string, label, &NSColor::labelColor(), None);
+    append(
+        &string,
+        &format!("\n{subtitle}"),
+        &NSColor::secondaryLabelColor(),
+        None,
+    );
+    item.setAttributedTitle(Some(&string));
+}
+
 /// Gives `to` what `from` shows and does. Its submenu stays.
 fn copy_line(from: &NSMenuItem, to: &NSMenuItem) {
     to.setTitle(&from.title());
     to.setAttributedTitle(from.attributedTitle().as_deref());
+    if to.respondsToSelector(sel!(setSubtitle:)) {
+        to.setSubtitle(from.subtitle().as_deref());
+    }
     to.setImage(from.image().as_deref());
     to.setToolTip(from.toolTip().as_deref());
     to.setTag(from.tag());
@@ -920,12 +941,16 @@ fn line_of(
         }
         Entry::Item {
             label,
+            subtitle,
             action,
             mark,
             icon,
             help,
         } => {
             let item = titled(mtm, label);
+            if let Some(subtitle) = subtitle {
+                set_subtitle(&item, label, subtitle);
+            }
             if let Some(help) = help {
                 item.setToolTip(Some(&NSString::from_str(help)));
             }
@@ -1170,8 +1195,7 @@ fn work(shared: &Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'st
         refresh_now();
         menu_changed_soon();
         // A run may have changed a setup or the context: the menu shows
-        // them as they are now, and a new context may open the upload of
-        // the sessions.
+        // them as they are now, and the sessions as an upload left them.
         shared.ask_apps();
         menu_changed_soon();
         shared.sessions.wake();
@@ -1184,12 +1208,12 @@ fn work(shared: &Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'st
     });
 }
 
-/// Asks once for each context whether to upload the Claude Code sessions
-/// ([`actions::sessions::offer`]), on a worker.
-fn offer_sessions() {
+/// The periodic upload of the Claude Code sessions
+/// ([`actions::sessions::periodic`]), on a worker.
+fn periodic_upload() {
     if let Some(shared) = with_shared(Arc::clone) {
         work(&shared, |seams| {
-            actions::sessions::offer(seams);
+            actions::sessions::periodic(seams);
             After::Nothing
         });
     }
@@ -1349,14 +1373,6 @@ impl Desktop for MacDesktop {
     fn run_started(&self, tracked: &Arc<Tracked>) {
         self.status_changed(tracked);
         refresh_now();
-    }
-
-    /// The dialog of the upload, on the main thread; this worker waits for
-    /// the person to press Upload.
-    fn upload_sessions(&self, dialog: UploadDialog) -> Option<Confirmed> {
-        let (send, receive) = mpsc::channel();
-        run_on_main(move |mtm| upload_window::open(mtm, dialog, send));
-        receive.recv().ok().flatten()
     }
 }
 

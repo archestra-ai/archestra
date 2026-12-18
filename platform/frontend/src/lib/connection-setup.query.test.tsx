@@ -4,23 +4,14 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { organizationKeys } from "./organization.query";
 
-const {
-  createConnectionPassthroughKeyMock,
-  createConnectionSetupMock,
-  createConnectionVirtualKeyMock,
-  handleApiErrorMock,
-} = vi.hoisted(() => ({
-  createConnectionPassthroughKeyMock: vi.fn(),
+const { createConnectionSetupMock, handleApiErrorMock } = vi.hoisted(() => ({
   createConnectionSetupMock: vi.fn(),
-  createConnectionVirtualKeyMock: vi.fn(),
   handleApiErrorMock: vi.fn(),
 }));
 
 vi.mock("@archestra/shared/api-sdk", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@archestra/shared/api-sdk")>()),
-  createConnectionPassthroughKey: createConnectionPassthroughKeyMock,
   createConnectionSetup: createConnectionSetupMock,
-  createConnectionVirtualKey: createConnectionVirtualKeyMock,
 }));
 
 vi.mock("@/lib/utils/api", async (importOriginal) => {
@@ -28,11 +19,7 @@ vi.mock("@/lib/utils/api", async (importOriginal) => {
   return { ...actual, handleApiError: handleApiErrorMock };
 });
 
-import {
-  useCreateConnectionPassthroughKey,
-  useCreateConnectionSetup,
-  useCreateConnectionVirtualKey,
-} from "./connection-setup.query";
+import { useCreateConnectionSetup } from "./connection-setup.query";
 
 function createWrapper(queryClient: QueryClient) {
   return ({ children }: { children: ReactNode }) => (
@@ -54,18 +41,6 @@ const mutationCases = [
       baseUrl: "http://localhost:9000/v1",
       provider: "anthropic",
     },
-  },
-  {
-    name: "virtual key",
-    sdkMock: createConnectionVirtualKeyMock,
-    useMutation: useCreateConnectionVirtualKey,
-    body: { provider: "anthropic" },
-  },
-  {
-    name: "passthrough key",
-    sdkMock: createConnectionPassthroughKeyMock,
-    useMutation: useCreateConnectionPassthroughKey,
-    body: { llmProxyId: "proxy-1" },
   },
 ] as const;
 

@@ -38,8 +38,8 @@ export const DESKTOP_MCP_COPY = {
   section: "Devices",
 } as const;
 
-/** The Device tab of Personal Settings: the user's device. */
-export const DEVICES_HREF = "/account/devices";
+/** The Connect page: it lists the user's devices. */
+export const DEVICES_HREF = "/connection";
 
 /**
  * A desktop MCP server's page in the MCP Registry, open at its Devices

@@ -118,48 +118,19 @@ describe("setup documents and the archestra program", () => {
     },
   );
 
-  test("connect.md points to the program's steps on the Connect page, and has the agent run nothing", async () => {
-    await serve("0.1.9");
-    const today = await read("/connect.md?client=claude-code");
-    await serve("0.2.0");
-    const program = await read("/connect.md?client=claude-code");
-    const otherApp = await read("/connect.md?client=cursor");
+  test("connect.md points to the Connect page for the app, and has the agent run nothing", async () => {
+    await serve("0.4.0");
+    const anyApp = await read("/connect.md");
+    // An app in the link changes nothing: the app connects what it finds.
+    expect(await read("/connect.md?client=cursor")).toBe(anyApp);
 
-    expect(today).toContain("a terminal command for apps with an installer");
-    expect(today).not.toContain("archestra");
-    expect(program).toContain(
-      "Ask the user to open http://127.0.0.1:3611/connection?clientId=claude-code and follow the steps\nshown there for Claude Code:",
+    expect(anyApp).toContain(
+      "Ask the user to open http://127.0.0.1:3611/connection and get the app from there.",
     );
-    // The program and the file that names this deployment, from this
-    // deployment, into one folder; then the program in that folder.
-    expect(program).toContain(
-      "1. Save the archestra program and archestra-context.json into the same folder.",
-    );
-    expect(program).toContain(
-      "http://127.0.0.1:3611/api/archestra-cli/<system>-<cpu>",
-    );
-    expect(program).toContain(
-      "http://127.0.0.1:3611/api/archestra-cli/context",
-    );
-    expect(program).toContain(
-      "2. In a terminal, run the program in that folder with connect claude-code",
-    );
-    expect(program).toContain(
-      "chmod +x ~/Downloads/archestra && ~/Downloads/archestra connect claude-code\n",
-    );
-    expect(program).toContain(
-      '& "$HOME\\Downloads\\archestra.exe" connect claude-code\n',
-    );
-    // No command carries the address: the context file does.
-    expect(program).not.toContain("--url");
-    expect(program).toContain(
-      "The command opens a browser tab where the user approves its request.",
-    );
-    expect(program).toContain(
-      "Do not run the archestra program or an installer",
-    );
-    expect(otherApp).toContain("a terminal command for apps with an installer");
-    expect(otherApp).not.toContain("archestra");
+    expect(anyApp).toContain("Do not run the app or an installer");
+    // No command to run, and none that carries the address.
+    expect(anyApp).not.toContain("--url");
+    expect(anyApp).not.toContain("curl");
   });
 });
 

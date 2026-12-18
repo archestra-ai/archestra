@@ -35,6 +35,8 @@ mod badge;
 pub mod brand;
 #[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
 mod child;
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+mod dreamer_watch;
 #[cfg(any(target_os = "linux", test))]
 mod freedesktop;
 mod handover;
@@ -58,7 +60,6 @@ mod sessions_watch;
 pub mod snapshot;
 pub mod status;
 mod terminal;
-mod upload_dialog;
 #[cfg(windows)]
 mod windows;
 

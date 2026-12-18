@@ -454,10 +454,9 @@ const organizationsTable = pgTable("organization", {
     .notNull()
     .default(true),
   /**
-   * BETA, read only where ARCHESTRA_CONNECT_APP_ENABLED is "true": the
-   * Connect page offers the `archestra` app (desktop app, tray icon,
-   * `archestra connect`). False keeps the per-agent bash and PowerShell
-   * installers only.
+   * Unused: the Connect page always offers the `archestra` app now. The
+   * column stays until a later migration drops it; the API neither reads nor
+   * writes it.
    */
   connectionAppEnabled: boolean("connection_app_enabled")
     .notNull()

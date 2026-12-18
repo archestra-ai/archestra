@@ -84,6 +84,8 @@ export interface DreamerTestApp {
     target?: string;
     intentKey?: string;
     fingerprint?: string;
+    /** The change, as the Curator writes it; a rule by default. */
+    body?: Record<string, unknown>;
   }): Promise<string>;
 }
 
@@ -237,7 +239,9 @@ export function useDreamerTestApp(): DreamerTestApp {
           scope: params.scope,
           repo: params.scope === "team" ? DREAMER_TEST_REPO : null,
           target: params.target ?? "CLAUDE.md",
-          body: { rule: "Check the runner image before rerunning CI." },
+          body: params.body ?? {
+            rule: "Check the runner image before rerunning CI.",
+          },
           sessionsN: 2,
           sessionsM: 5,
           citations: params.citations,

@@ -318,7 +318,6 @@ impl World {
             runs: &Runs::default(),
             check: None,
             asked: &[],
-            upload: false,
             signs: false,
         });
         assert_eq!(
@@ -343,7 +342,6 @@ impl World {
             runs: &Runs::default(),
             check: None,
             asked: &[],
-            upload: false,
             signs: false,
         });
         // The apps are lines of the menu itself, each with its logo.
@@ -466,9 +464,9 @@ fn the_status_of_a_connect_follows_the_command_to_the_sign_in() {
     );
     assert_eq!(waiting.rows[0].note, None, "the code is under the body");
     assert!(drawn.iter().any(|view| {
-        view.title == "Sign in to the MCP gateway"
+        view.title == "Connect to the MCP gateway"
             && view.body.as_deref()
-                == Some("Finish the sign-in of Claude Code in the browser tab that opened.")
+                == Some("Finish connecting Claude Code in the browser tab that opened.")
             && view
                 .rows
                 .last()
@@ -484,7 +482,7 @@ fn the_status_of_a_connect_follows_the_command_to_the_sign_in() {
     assert_eq!(rows[0], "Approval in the browser | Approved");
     assert_eq!(
         rows.last().map(String::as_str),
-        Some("Sign-in to the MCP gateway | Signed in")
+        Some("Connection to the MCP gateway | Connected")
     );
     assert!(
         rows[1..rows.len() - 1]
@@ -516,12 +514,12 @@ fn a_sign_in_that_did_not_finish_is_needed_and_the_menu_runs_it() {
     world.click(&Action::Connect { app: "claude-code" }, &machine, &screen);
     assert_eq!(
         screen.texts(),
-        ["Claude Code is set up. Sign-in needed: use Sign in to the MCP gateway in the menu."]
+        ["Claude Code is set up, and finishes connecting when first used."]
     );
     assert!(screen.notices.borrow()[0].failed);
     assert_eq!(
         world.app_line(&machine, "Claude Code"),
-        "Claude Code · Sign-in needed"
+        "Claude Code · Finish connecting"
     );
 
     let screen = Screen::default();
@@ -682,7 +680,6 @@ fn the_menu_adds_a_deployment_from_its_profile_and_removes_one_with_its_apps() {
         runs: &Runs::default(),
         check: None,
         asked: &[],
-        upload: false,
         signs: false,
     });
     assert!(matches!(
@@ -766,7 +763,6 @@ fn the_disconnect_of_a_deployment_takes_its_clients_off_and_its_connect_brings_t
             runs: &Runs::default(),
             check: None,
             asked: &[],
-            upload: false,
             signs: false,
         });
         let menu = model::menu(&state);
@@ -825,7 +821,7 @@ fn the_disconnect_of_a_deployment_takes_its_clients_off_and_its_connect_brings_t
         .collect();
     assert_eq!(rows[0], "Claude Code | Connected");
     assert!(
-        rows.contains(&"Sign-in to the MCP gateway | Signed in".to_owned()),
+        rows.contains(&"Connection to the MCP gateway | Connected".to_owned()),
         "the app kept its sign-in: {rows:?}"
     );
     assert!(
@@ -922,7 +918,6 @@ fn the_disconnect_of_a_deployment_takes_its_clients_off_and_its_connect_brings_t
         runs: &Runs::default(),
         check: None,
         asked: &[],
-        upload: false,
         signs: false,
     });
     let menu = model::menu(&state);
@@ -930,6 +925,7 @@ fn the_disconnect_of_a_deployment_takes_its_clients_off_and_its_connect_brings_t
         menu[0],
         Entry::Item {
             label: "staging · Disconnected".to_owned(),
+            subtitle: None,
             action: Some(Action::UseContext {
                 name: "staging".to_owned()
             }),

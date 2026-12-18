@@ -17,7 +17,9 @@ import { join } from "node:path";
 import { HttpResponse, http } from "msw";
 import { vi } from "vitest";
 import { GithubAppConfigModel } from "@/models";
+import RuntimeCredentialConnectionModel from "@/models/runtime-credential-connection";
 import { secretManager } from "@/secrets-manager";
+import { createRuntimeCredentialDefinition } from "@/services/agent-runtime/runtime-credentials";
 import type { CanonicalRepo } from "@/services/dreamer-canonical-repo";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { useMswServer } from "@/test/msw";
@@ -646,6 +648,51 @@ describe("materializeRepoCheckout", () => {
     expect(gitConfig).not.toContain(
       Buffer.from("x-access-token:ghs_narrowed-secret").toString("base64"),
     );
+  });
+
+  test("reads an allowlisted repository with a GitHub token, kept out of the checkout", async ({
+    makeOrganization,
+    makeUser,
+  }) => {
+    const organizationId = (await makeOrganization()).id;
+    const token = await createRuntimeCredentialDefinition({
+      organizationId,
+      userId: (await makeUser()).id,
+      definition: {
+        description: "",
+        icon: null,
+        key: "dreamer-token",
+        name: "Dreamer token",
+        kind: "secret",
+        allowPersonal: false,
+        allowOrganization: true,
+      },
+    });
+    await RuntimeCredentialConnectionModel.upsert({
+      organizationId,
+      userId: null,
+      credentialId: "dreamer-token",
+      scope: "organization",
+      value: "ghp_token-secret",
+    });
+    const source = await sourceRepo(2);
+
+    // MSW fails the test on any request to the GitHub API: a token needs no App call.
+    const result = await materializeRepoCheckout(
+      {
+        organizationId,
+        repo: WIDGETS,
+        settings: { githubAppConfigId: token.id, repoAllowlist: [WIDGETS] },
+      },
+      { cacheDir, remoteUrlOf: localRemote(source) },
+    );
+
+    if (result.kind !== "checkout") throw new Error(result.reason);
+    const gitConfig = await readFile(
+      join(result.repoRoot, ".git", "config"),
+      "utf8",
+    );
+    expect(gitConfig).not.toContain("ghp_token-secret");
   });
 
   test("abstains from an Enterprise repository the App does not cover", async ({

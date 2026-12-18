@@ -170,6 +170,10 @@ pub trait Desktop {
     fn notify(&self, notice: Notice);
     /// Opens an address in the default browser. `false`: it did not open.
     fn open(&self, url: &str) -> bool;
+    /// Opens a text file in a text editor. `false`: it did not open.
+    fn open_text(&self, path: &Path) -> bool {
+        crate::bridge::open_url::open_text_file(path)
+    }
     /// Opens a terminal window that runs `command` (a name the shell finds,
     /// or the path of a program) in `folder`: a client that runs in a
     /// terminal. An error: no terminal started.
@@ -186,14 +190,6 @@ pub trait Desktop {
     /// update or a run over the deployment.
     fn run_started(&self, tracked: &Arc<Tracked>) {
         self.status_changed(tracked);
-    }
-    /// The dialog that uploads the Claude Code sessions
-    /// ([`sessions::UploadDialog`]). It returns when the person presses
-    /// Upload, with the dialog, which stays open for the upload. `None`:
-    /// they closed the dialog, or this desktop has none.
-    fn upload_sessions(&self, dialog: sessions::UploadDialog) -> Option<sessions::Confirmed> {
-        let _ = dialog;
-        None
     }
 }
 
@@ -257,6 +253,12 @@ pub trait Program {
     /// tray icon finds it ([`super::snapshot::answers`]). `None`: not
     /// known.
     fn answers(&self, _base_url: &str) -> Option<bool> {
+        None
+    }
+
+    /// Whether the Archestra at `base_url` gives this computer a credential
+    /// ([`super::snapshot::offers_credential`]). `None`: not known.
+    fn offers_credential(&self, _base_url: &str) -> Option<bool> {
         None
     }
 
@@ -427,11 +429,6 @@ impl Job {
     }
 }
 
-/// The window of the session upload is open (Windows, macOS). It outlives
-/// the run of an upload, and an upload that runs elsewhere shows in it with
-/// no run here: it holds the start again until it closes.
-pub static UPLOAD_WINDOW_OPEN: AtomicBool = AtomicBool::new(false);
-
 /// The runs in work, for the menu and for Cancel, and the status of the
 /// last run of each app, for its menu. The workers share it.
 #[derive(Debug, Default)]
@@ -567,6 +564,11 @@ impl Runs {
         self.has(Job::Update)
     }
 
+    /// An upload of the sessions is in work.
+    pub fn uploading(&self) -> bool {
+        self.has(Job::Sessions)
+    }
+
     /// "Log in" is in work.
     pub fn logging_in(&self) -> bool {
         self.has(Job::Login)
@@ -653,8 +655,6 @@ impl Runs {
             Some("a window or a question of the tray icon is open")
         } else if self.window_open.load(Ordering::SeqCst) {
             Some("the hosts window is open")
-        } else if UPLOAD_WINDOW_OPEN.load(Ordering::SeqCst) {
-            Some("the window of the session upload is open")
         } else if self
             .menu_opened_at
             .lock()
@@ -940,7 +940,7 @@ pub fn perform(action: &Action, seams: &Seams<'_>) -> After {
         }
         Action::UseContext { name } | Action::ConnectContext { name } => {
             if let Some(context) = known(home, name) {
-                operate(&Operation::Connect(&context), None, seams);
+                connect_host(&context, None, seams);
             }
         }
         Action::DisconnectContext { name } => {
@@ -980,51 +980,28 @@ pub fn perform(action: &Action, seams: &Seams<'_>) -> After {
             }
         }
         Action::UploadSessions => sessions::upload(seams),
-        Action::SignInAccount => match current(home) {
-            // Its window shows the approval and then each client.
-            Some(context) => {
-                operate(&Operation::SignIn(&context), None, seams);
+        Action::StopUpload => sessions::stop(seams),
+        Action::UploadChecked => sessions::upload_checked(seams),
+        Action::FilterSessions => sessions::filter(seams),
+        Action::EditPrivacyPrompt => sessions::edit_prompt(seams),
+        Action::OpenPeriodicLog => sessions::open_log(seams),
+        Action::PeriodicUpload { on, ask } => sessions::set_periodic(seams, *on, *ask),
+        Action::OpenProposal { url } => open_page(url, seams),
+        // The person closed the approval page of a connect, or lost it: the
+        // run still waits for it.
+        Action::OpenApprovalPage => {
+            let page = seams
+                .runs
+                .statuses()
+                .running(NO_APP)
+                .and_then(|tracked| tracked.status().waiting_page());
+            if let Some(page) = page {
+                open_page(&page, seams);
             }
-            None => seams.desktop.notify(no_current(home)),
-        },
-        Action::SignOutAccount => match current(home) {
-            Some(context) => sign_out(&context, seams),
-            None => seams.desktop.notify(no_current(home)),
-        },
+        }
         Action::Quit => return After::Quit,
     }
     After::Nothing
-}
-
-/// "Log out": `archestra logout`. The clients of the sign-in come off, and
-/// the sign-in ends in the deployment too.
-fn sign_out(context: &Context, seams: &Seams<'_>) {
-    let product = product_of(context);
-    let cancel = Cancel::default();
-    let Some(_running) = seams.runs.begin(Job::Clients, cancel.clone()) else {
-        return busy(seams);
-    };
-    // The run takes off the clients of the login: each one's line says so
-    // until the run ends.
-    let _leaving: Vec<Marked<'_>> = crate::connect::commands::apps_of_grant(
-        seams.env.home(),
-        &crate::connect::remote::origin_of(&context.base_url),
-    )
-    .iter()
-    .filter_map(|id| apps::find(id))
-    .map(|app| seams.runs.mark_app(app.id, AppStatus::Disconnecting))
-    .collect();
-    let ran = run(seams, &["logout", "--context", &context.name], &cancel);
-    if ran.succeeded() {
-        seams
-            .desktop
-            .notify(Notice::plain(format!("Logged out of {product}.")));
-    } else {
-        seams.desktop.notify(Notice::failed(
-            &ran,
-            &format!("The logout of {product} did not finish."),
-        ));
-    }
 }
 
 /// "Choose what to connect": the part on or off for every app, now and at
@@ -1303,7 +1280,7 @@ pub fn follow_link(text: &str, seams: &Seams<'_>) {
                     title: format!("{} now uses {}", product_of(&context), known.shown),
                     body: None,
                 };
-                operate(&Operation::Connect(&context), Some(said), seams);
+                connect_host(&context, Some(said), seams);
             }
         }
     }
@@ -1446,15 +1423,15 @@ fn sign_in(app: &'static App, seams: &Seams<'_>) {
         Some(receipt) if ran.succeeded() && setup::recorded(&receipt).signed_in() => {
             End::signed_in(app.label, &product)
         }
-        Some(_) if ran.cancelled => End::sign_in_not_finished(app.label, &product, None),
+        Some(_) if ran.cancelled => End::sign_in_not_finished(app.label, None),
         Some(_) => {
             let reason = tracked
                 .status()
                 .sign_in_failure(app.id)
                 .map(|reason| plain(&reason))
                 .or_else(|| failure(&tracked))
-                .unwrap_or_else(|| "The sign-in did not finish.".to_owned());
-            End::sign_in_not_finished(app.label, &product, Some(&reason))
+                .unwrap_or_else(|| "The connection to the MCP gateway did not finish.".to_owned());
+            End::sign_in_not_finished(app.label, Some(&reason))
         }
         None => End::not_connected(&[app.label], false, failure(&tracked)),
     };
@@ -1652,8 +1629,9 @@ enum Operation<'a> {
     Disconnect(&'a Context),
     /// `archestra connect --all`.
     ConnectAll(&'a Context),
-    /// `archestra login`: one approval that signs this computer in and
-    /// connects every client.
+    /// `archestra login`: the connect of a host with no credential. One
+    /// approval in the browser gives this computer its credential, makes
+    /// the host the connected one and connects every client.
     SignIn(&'a Context),
 }
 
@@ -1695,7 +1673,7 @@ impl Operation<'_> {
             Self::Connect(_) => format!("Connecting to {name}"),
             Self::Disconnect(_) => format!("Disconnecting from {name}"),
             Self::ConnectAll(_) => format!("Connecting your clients to {product}"),
-            Self::SignIn(_) => format!("Logging in to {product}"),
+            Self::SignIn(_) => format!("Connecting to {name}"),
         }
     }
 
@@ -1712,7 +1690,7 @@ impl Operation<'_> {
             Self::Connect(_) => Some(format!("Connected to {name}")),
             Self::Disconnect(_) => Some(format!("Disconnected from {name}")),
             Self::ConnectAll(_) => of(status.connected(), "connected to"),
-            Self::SignIn(_) => Some(format!("Logged in to {product}")),
+            Self::SignIn(_) => Some(format!("Connected to {name}")),
         }
     }
 
@@ -1738,7 +1716,7 @@ impl Operation<'_> {
             Self::Disconnect(_) => format!("{name} is still connected"),
             Self::ConnectAll(_) if some => "Not every client is connected".to_owned(),
             Self::ConnectAll(_) => "Your clients are not connected".to_owned(),
-            Self::SignIn(_) => format!("You are not logged in to {name}"),
+            Self::SignIn(_) => format!("{name} is not connected"),
         }
     }
 }
@@ -1766,8 +1744,8 @@ fn operate(operation: &Operation<'_>, said: Option<Said>, seams: &Seams<'_>) -> 
     // The line of the host says what the run does to it meanwhile.
     let _host = match operation {
         Operation::Disconnect(_) => Some(seams.runs.leave(&context.base_url)),
-        Operation::Connect(_) => Some(seams.runs.join(&context.base_url)),
-        Operation::ConnectAll(_) | Operation::SignIn(_) => None,
+        Operation::Connect(_) | Operation::SignIn(_) => Some(seams.runs.join(&context.base_url)),
+        Operation::ConnectAll(_) => None,
     };
     let tracked = seams.runs.statuses().put(
         NO_APP,
@@ -2273,7 +2251,24 @@ fn add_and_use(target: &str, seams: &Seams<'_>) {
         },
         body: Some(format!("{product} now uses it.")),
     };
-    operate(&Operation::Connect(&context), Some(said), seams);
+    connect_host(&context, Some(said), seams);
+}
+
+/// Connects the host of `context`, the one click for it: a host whose
+/// deployment gives this computer a credential, and for which it has none,
+/// gets it first, with one approval in the browser, and then connects with
+/// every client (`archestra login`). Any other connects as it is (`archestra
+/// context use`). A deployment that does not answer connects as it is: the
+/// end of the run says that it cannot be reached.
+fn connect_host(context: &Context, said: Option<Said>, seams: &Seams<'_>) -> bool {
+    let home = seams.env.home();
+    let origin = crate::connect::remote::origin_of(&context.base_url);
+    let has_credential = crate::grant::signed_in(home, &origin).is_some();
+    if !has_credential && seams.program.offers_credential(&context.base_url) == Some(true) {
+        operate(&Operation::SignIn(context), said, seams)
+    } else {
+        operate(&Operation::Connect(context), said, seams)
+    }
 }
 
 /// What `archestra context add <file>` does: the deployment of a profile is
@@ -2732,6 +2727,8 @@ mod tests {
         effects: Mutex<VecDeque<Effect>>,
         /// What [`Program::answers`] says of every deployment.
         answers: Option<bool>,
+        /// What [`Program::offers_credential`] says of every deployment.
+        credential: Option<bool>,
         /// The program that the tray icon runs: the installed one, which
         /// no test writes into `~/.archestra/bin` unless it says so.
         running: RunningProgram,
@@ -2753,6 +2750,16 @@ mod tests {
                     installed: true,
                 },
                 answers: None,
+                credential: None,
+            }
+        }
+
+        /// Every deployment gives this computer a credential (`true`), or
+        /// gives none.
+        fn offering_credential(self, offers: bool) -> Self {
+            Self {
+                credential: Some(offers),
+                ..self
             }
         }
 
@@ -2785,6 +2792,10 @@ mod tests {
             self.answers
         }
 
+        fn offers_credential(&self, _base_url: &str) -> Option<bool> {
+            self.credential
+        }
+
         fn running(&self) -> RunningProgram {
             self.running.clone()
         }
@@ -2814,42 +2825,6 @@ mod tests {
         windows: Mutex<Vec<String>>,
         /// Each status as it changed.
         drawn: Mutex<Vec<View>>,
-        /// The person presses Upload in the dialog of the sessions; else
-        /// they close it.
-        presses_upload: bool,
-        /// The sessions the dialog read, when it opened.
-        dialog_read: Mutex<Option<usize>>,
-        /// What the dialog showed of the upload.
-        upload_seen: Arc<Mutex<Vec<String>>>,
-        /// The person closes the dialog as the upload starts.
-        closes_dialog: bool,
-    }
-
-    /// The dialog as it shows the upload, which keeps what it shows.
-    struct SeenUpload {
-        seen: Arc<Mutex<Vec<String>>>,
-        open: bool,
-    }
-
-    impl sessions::UploadView for SeenUpload {
-        fn watch(&self, _: &Cancel) {
-            self.seen.lock().unwrap().push("watch".to_owned());
-        }
-
-        fn line(&self, text: &str) {
-            self.seen.lock().unwrap().push(format!("line: {text}"));
-        }
-
-        fn ended(&self, end: &crate::tray::status::End) {
-            self.seen
-                .lock()
-                .unwrap()
-                .push(format!("end: {}", end.title));
-        }
-
-        fn is_open(&self) -> bool {
-            self.open
-        }
     }
 
     impl Person {
@@ -2937,6 +2912,14 @@ mod tests {
             !self.no_browser
         }
 
+        fn open_text(&self, path: &Path) -> bool {
+            self.opened
+                .lock()
+                .unwrap()
+                .push(format!("text:{}", path.display()));
+            true
+        }
+
         fn run_in_terminal(&self, command: &OsStr, folder: &Path) -> std::io::Result<()> {
             if self.no_terminal {
                 return Err(std::io::Error::other("no terminal"));
@@ -2954,20 +2937,6 @@ mod tests {
 
         fn status_changed(&self, tracked: &Arc<Tracked>) {
             self.drawn.lock().unwrap().push(tracked.status().view());
-        }
-
-        fn upload_sessions(&self, dialog: sessions::UploadDialog) -> Option<sessions::Confirmed> {
-            let pending = (dialog.load)().expect("the sessions");
-            *self.dialog_read.lock().unwrap() = Some(pending.sessions.len());
-            if !self.presses_upload {
-                return None;
-            }
-            Some(sessions::Confirmed {
-                view: Box::new(SeenUpload {
-                    seen: Arc::clone(&self.upload_seen),
-                    open: !self.closes_dialog,
-                }),
-            })
         }
     }
 
@@ -3090,6 +3059,7 @@ mod tests {
             page_only: Vec::new(),
             sign_in: true,
             outdated: Vec::new(),
+            proposals: Vec::new(),
         }
     }
 
@@ -3270,6 +3240,7 @@ mod tests {
         assert!(waiting_apps(&test.env, &NoCommands, &signing_in_check()).is_empty());
         let outdated = Check {
             outdated: vec!["claude-code".to_owned()],
+            proposals: Vec::new(),
             ..signing_in_check()
         };
         assert_eq!(
@@ -3405,7 +3376,7 @@ mod tests {
     }
 
     #[test]
-    fn upload_in_the_dialog_runs_the_upload_and_shows_it_there() {
+    fn upload_all_runs_the_upload_and_a_notification_tells_the_end() {
         let home = home();
         write_session(home.path(), "s1", "Fix the login");
         let test = Test::new(home.path());
@@ -3413,57 +3384,107 @@ mod tests {
             said(
                 0,
                 &[
-                    "Sign this computer in to https://acme.example.com to upload the sessions.",
+                    "Connect this computer to https://acme.example.com to upload the sessions.",
                     "Uploading 1 of 1: Fix the login",
                 ],
             )
         });
-        let person = Person {
-            presses_upload: true,
-            ..Person::default()
-        };
+        let person = Person::default();
         perform(&Action::UploadSessions, &test.seams(&program, &person));
-        assert_eq!(*person.dialog_read.lock().unwrap(), Some(1));
         assert_eq!(program.runs(), ["sessions upload --now"]);
-        assert_eq!(
-            *person.upload_seen.lock().unwrap(),
-            [
-                "watch",
-                "line: Sign this computer in to https://acme.example.com to upload the sessions.",
-                "line: Uploading 1 of 1: Fix the login",
-                // The scripted upload wrote no progress.
-                "end: Nothing waited for the upload",
-            ]
+        assert_eq!(*person.windows.lock().unwrap(), [sessions::SESSIONS_KEY]);
+        assert!(
+            person
+                .drawn
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|view| { view.body.as_deref() == Some("Uploading 1 of 1: Fix the login") })
         );
-        // The dialog shows the upload: no other window, and no notification
-        // while it is open.
-        assert!(person.windows.lock().unwrap().is_empty());
-        assert!(person.notices().is_empty());
+        // The scripted upload wrote no progress.
+        assert_eq!(person.texts(), ["Nothing waited for the upload."]);
         assert!(test.runs.idle());
 
-        // Closed during the upload: a notification tells the end.
         let program = Scripted::new(home.path()).then(|_, _| said(1, &["archestra: no network"]));
-        let person = Person {
-            presses_upload: true,
-            closes_dialog: true,
-            ..Person::default()
-        };
+        let person = Person::default();
         perform(&Action::UploadSessions, &test.seams(&program, &person));
         assert_eq!(person.texts(), ["no network"]);
     }
 
     #[test]
-    fn a_dialog_closed_before_upload_runs_nothing() {
+    fn filter_out_opens_claude_in_a_terminal_and_the_switches_keep_the_periodic_upload() {
         let home = home();
-        write_session(home.path(), "s1", "Fix the login");
         let test = Test::new(home.path());
         let program = Scripted::new(home.path());
-        let person = Person::default();
-        perform(&Action::UploadSessions, &test.seams(&program, &person));
-        assert_eq!(*person.dialog_read.lock().unwrap(), Some(1));
+        let filter = Person::default();
+        perform(&Action::FilterSessions, &test.seams(&program, &filter));
+        if cfg!(windows) {
+            // The terminal of Windows takes a program with no words: the
+            // notice says what to type instead.
+            assert!(filter.terminals.lock().unwrap().is_empty());
+            assert_eq!(
+                filter.texts(),
+                [
+                    "Run `archestra sessions filter` in a terminal: Claude Code leaves the private sessions out and asks before it uploads the rest."
+                ]
+            );
+        } else {
+            assert_eq!(
+                *filter.terminals.lock().unwrap(),
+                [(
+                    PathBuf::from("archestra sessions filter"),
+                    home.path().to_path_buf()
+                )]
+            );
+            assert!(filter.notices().is_empty());
+        }
         assert!(program.runs().is_empty());
-        assert!(person.upload_seen.lock().unwrap().is_empty());
+
+        let person = Person::default();
+
+        assert_eq!(
+            crate::sessions::tray_line(home.path()).unwrap().periodic,
+            None
+        );
+        perform(
+            &Action::PeriodicUpload {
+                on: true,
+                ask: true,
+            },
+            &test.seams(&program, &person),
+        );
+        assert_eq!(
+            crate::sessions::tray_line(home.path()).unwrap().periodic,
+            Some(true)
+        );
+        perform(
+            &Action::PeriodicUpload {
+                on: false,
+                ask: false,
+            },
+            &test.seams(&program, &person),
+        );
+        assert_eq!(
+            crate::sessions::tray_line(home.path()).unwrap().periodic,
+            None
+        );
         assert!(person.notices().is_empty());
+
+        // Edit privacy prompt… writes the default list once, then opens it.
+        perform(&Action::EditPrivacyPrompt, &test.seams(&program, &person));
+        // Joined part by part: on Windows a backslash goes between the parts.
+        let file = home.path().join(".archestra").join("privacy.md");
+        assert_eq!(
+            *person.opened.lock().unwrap(),
+            [format!("text:{}", file.display())]
+        );
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            crate::sessions::privacy::DEFAULT_LIST
+        );
+        // A checked upload sends only what Claude checked.
+        perform(&Action::UploadChecked, &test.seams(&program, &person));
+        assert_eq!(program.runs(), ["sessions upload --now --reviewed"]);
     }
 
     #[test]
@@ -3820,43 +3841,6 @@ mod tests {
     /// "Log out" takes off the clients of the login: the line of each says
     /// "disconnecting" while the run works. A client with a setup of its
     /// own stays as it is, and so does its line.
-    #[test]
-    fn log_out_says_that_the_clients_of_the_login_disconnect() {
-        let home = home();
-        write_receipt(home.path(), "codex", "https://acme.example.com", "setup-1");
-        let mut of_login = receipt::load(home.path(), "codex")
-            .expect("a receipt")
-            .expect("a receipt");
-        of_login.revoke_token = crate::grant::marker("setup-1");
-        of_login.save(home.path()).expect("a receipt");
-        write_receipt(
-            home.path(),
-            "claude-code",
-            "https://acme.example.com",
-            "setup-2",
-        );
-        let test = Test::new(home.path());
-        let (started, wait) = std::sync::mpsc::channel();
-        let (go_on, held) = std::sync::mpsc::channel::<()>();
-        let program = Scripted::new(home.path()).then(move |_, _| {
-            started.send(()).expect("started");
-            held.recv().expect("the test goes on");
-            said(0, &[])
-        });
-        let person = Person::default();
-        std::thread::scope(|scope| {
-            let worker =
-                scope.spawn(|| perform(&Action::SignOutAccount, &test.seams(&program, &person)));
-            wait.recv().expect("the run started");
-            assert_eq!(test.runs.app("codex"), Some(AppStatus::Disconnecting));
-            assert_eq!(test.runs.app("claude-code"), None);
-            go_on.send(()).expect("the run ends");
-            worker.join().expect("the worker");
-        });
-        assert_eq!(program.runs(), ["logout --context acme"]);
-        assert_eq!(test.runs.app("codex"), None);
-    }
-
     /// The tray icon connects the clients that wait one after the other:
     /// the line of the one in work says "connecting".
     #[test]
@@ -4359,7 +4343,7 @@ mod tests {
                 "  Tools | Disconnected",
                 "Codex | ",
                 "  Tools | Connected",
-                "  Sign-in to the MCP gateway | Waiting",
+                "  Connection to the MCP gateway | Waiting",
             ]
         );
         let last = drawn.last().expect("the end");
@@ -4368,7 +4352,7 @@ mod tests {
         assert_eq!(
             last.body.as_deref(),
             Some(
-                "Cursor needs your approval again: connect it on the Connect page. Codex needs a sign-in: use Sign in to the MCP gateway in the menu of the Archestra icon, or sign in when you first use it."
+                "Cursor needs your approval again: connect it on the Connect page. Codex finishes connecting when you first use it."
             )
         );
         // No approval was asked for: the window has no row for one.
@@ -4379,7 +4363,7 @@ mod tests {
                 "  Tools | Disconnected",
                 "Codex | Connected",
                 "  Tools | Connected",
-                "  Sign-in to the MCP gateway | Needed (Use Sign in to the MCP gateway in the menu.)",
+                "  Connection to the MCP gateway | Needed (Use Sign in to the MCP gateway in the menu.)",
                 "Cursor | Not changed",
             ]
         );
@@ -4512,67 +4496,133 @@ mod tests {
 
     /// "Log in" is one run of `archestra login` in its window; "Log out"
     /// runs `archestra logout`. Neither asks first.
-    /// "Log in" waits for the approval in the browser until the deployment
-    /// drops the request, minutes later. A person who closed the page, or
-    /// whose sign-in there failed, is not stuck: the account lines show the
-    /// code and cancel the run, and "Log in" is there again at once.
+    /// A click on a host with no credential, whose deployment gives one,
+    /// connects it with one approval in the browser (`archestra login`). The
+    /// approval waits until the deployment drops the request, minutes later,
+    /// and a closed page does not end it: the line of the host says
+    /// "Connecting", opens the page again with the code, and cancels.
     #[test]
-    fn a_log_in_that_waits_for_a_closed_page_cancels() {
+    fn a_connect_that_waits_for_a_closed_page_opens_it_again_and_cancels() {
         let home = home();
         let test = Test::new(home.path());
         let (started, wait) = std::sync::mpsc::channel();
-        let program = Scripted::new(home.path()).then(move |_, cancel: &Cancel| {
-            assert!(cancel.asks_first(), "the run takes itself back");
-            started.send(()).expect("started");
-            while !cancel.is_cancelled() {
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            let say = |text: &str| Line {
-                text: format!(r#"{{"event":"line","level":"say","text":"{text}"}}"#),
-                error: false,
-            };
-            Ran {
-                code: Some(1),
-                lines: vec![
-                    say("Cancelled."),
-                    say("archestra put back what this run changed: every client is as it was before."),
-                ],
-                cancelled: true,
-            }
-        });
+        let program = Scripted::new(home.path())
+            .offering_credential(true)
+            .then(move |_, cancel: &Cancel| {
+                assert!(cancel.asks_first(), "the run takes itself back");
+                started.send(()).expect("started");
+                while !cancel.is_cancelled() {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                let say = |text: &str| Line {
+                    text: format!(r#"{{"event":"line","level":"say","text":"{text}"}}"#),
+                    error: false,
+                };
+                Ran {
+                    code: Some(1),
+                    lines: vec![
+                        say("Cancelled."),
+                        say("archestra put back what this run changed: every client is as it was before."),
+                    ],
+                    cancelled: true,
+                }
+            });
         let person = Person::default();
-        let account = || {
-            super::super::snapshot::read(&super::super::snapshot::Sources {
+        // The line of staging in the menu, with what is behind it.
+        let staging = || {
+            let state = super::super::snapshot::read(&super::super::snapshot::Sources {
                 env: &test.env,
                 runner: &NoCommands,
                 bridge: &StoppedBridge,
                 runs: &test.runs,
                 check: None,
                 asked: &[],
-                upload: false,
                 signs: false,
-            })
-            .account
+            });
+            model::menu(&state)
+                .into_iter()
+                .find_map(|entry| match entry {
+                    model::Entry::Submenu { label, entries, .. }
+                        if label.starts_with("staging") =>
+                    {
+                        let behind = entries
+                            .iter()
+                            .map(|entry| match entry {
+                                model::Entry::Item {
+                                    label,
+                                    subtitle,
+                                    action,
+                                    ..
+                                } => match subtitle {
+                                    Some(subtitle) => format!("{label} ({subtitle}) -> {action:?}"),
+                                    None => format!("{label} -> {action:?}"),
+                                },
+                                other => format!("{other:?}"),
+                            })
+                            .collect();
+                        Some((label, behind))
+                    }
+                    model::Entry::Item { label, .. } if label.starts_with("staging") => {
+                        Some((label, Vec::new()))
+                    }
+                    _ => None,
+                })
+                .expect("the line of staging")
         };
+        // A failed check ends the run as well, so the test fails and does
+        // not wait for ever.
+        struct CancelOnDrop<'r>(&'r Runs);
+        impl Drop for CancelOnDrop<'_> {
+            fn drop(&mut self) {
+                self.0.cancel(super::super::status::NO_APP);
+            }
+        }
         std::thread::scope(|scope| {
-            let worker =
-                scope.spawn(|| perform(&Action::SignInAccount, &test.seams(&program, &person)));
+            let _ends = CancelOnDrop(&test.runs);
+            let worker = scope.spawn(|| {
+                perform(
+                    &Action::UseContext {
+                        name: "staging".to_owned(),
+                    },
+                    &test.seams(&program, &person),
+                )
+            });
             wait.recv().expect("the run waits");
-            assert_eq!(account(), model::Account::LoggingIn { code: None });
+            let cancel = || {
+                format!(
+                    "Cancel -> {:?}",
+                    Some(Action::Cancel {
+                        app: super::super::status::NO_APP
+                    })
+                )
+            };
+            assert_eq!(
+                staging(),
+                ("staging · Connecting".to_owned(), vec![cancel()])
+            );
             // The run asks for the approval, as its events say.
             let tracked = test.runs.statuses().running(NO_APP).expect("the run");
             tracked.update(|status| {
                 status.apply(
-                    r#"{"event":"approval","state":"waiting","url":"https://acme.example.com/approve?code=ABCD-1234","code":"ABCD-1234"}"#,
+                    r#"{"event":"approval","state":"waiting","url":"https://staging.example.com/approve?code=ABCD-1234","code":"ABCD-1234"}"#,
                 );
             });
             assert_eq!(
-                account(),
-                model::Account::LoggingIn {
-                    code: Some("ABCD-1234".to_owned()),
-                }
+                staging(),
+                (
+                    "staging · Connecting".to_owned(),
+                    vec![
+                        "Approve connection in the browser (Your connection code ABCD-1234) -> Some(OpenApprovalPage)".to_owned(),
+                        cancel(),
+                    ]
+                )
             );
-            // The person closed the page, and cancels.
+            // The person closed the page: it opens again.
+            perform(&Action::OpenApprovalPage, &test.seams(&program, &person));
+            assert_eq!(
+                *person.opened.lock().unwrap(),
+                ["https://staging.example.com/approve?code=ABCD-1234"]
+            );
             perform(
                 &Action::Cancel {
                     app: super::super::status::NO_APP,
@@ -4581,54 +4631,59 @@ mod tests {
             );
             assert_eq!(worker.join().expect("the worker"), After::Nothing);
         });
-        assert!(test.runs.idle(), "Log in is there again");
-        assert!(!matches!(account(), model::Account::LoggingIn { .. }));
+        assert!(test.runs.idle(), "the host can be connected again");
+        assert_eq!(staging().1, Vec::<String>::new());
         assert_eq!(
             program.runs(),
-            [format!("login --context acme --events {CANCEL_OPTION}")]
+            [format!("login --context staging --events {CANCEL_OPTION}")]
         );
     }
 
+    /// The approval runs only where it gives something: a host with a
+    /// credential already, one whose deployment gives none, and one that
+    /// does not answer connect as they are.
     #[test]
-    fn log_in_and_log_out_run_the_program() {
-        let home = home();
-        let test = Test::new(home.path());
-        let program = Scripted::new(home.path())
-            .then(|_, _| {
-                said(
-                    0,
-                    &[
-                        r#"{"event":"approval","state":"waiting","url":"https://acme.example.com/a","code":"ABCD-1234"}"#,
-                        r#"{"event":"approval","state":"approved"}"#,
-                        r#"{"event":"line","level":"say","text":"Signed in as ada@example.com."}"#,
-                        r#"{"event":"end","code":0}"#,
-                    ],
-                )
-            })
-            .then(|_, _| said(0, &["archestra is signed out of acme.example.com."]));
-        let person = Person::default();
-        let seams = test.seams(&program, &person);
-        perform(&Action::SignInAccount, &seams);
-        perform(&Action::SignOutAccount, &seams);
-        assert_eq!(
-            program.runs(),
-            [
-                format!("login --context acme --events {CANCEL_OPTION}"),
-                "logout --context acme".to_owned(),
-            ]
-        );
-        let view = test
-            .runs
-            .statuses()
-            .get(NO_APP)
-            .expect("kept")
-            .status()
-            .view();
-        assert_eq!(view.title, "Logged in to Acme AI");
-        assert_eq!(
-            person.notices().last().map(|notice| notice.text.as_str()),
-            Some("Logged out of Acme AI.")
-        );
+    fn a_host_click_gets_a_credential_only_when_one_is_missing_and_offered() {
+        let use_staging = Action::UseContext {
+            name: "staging".to_owned(),
+        };
+        let login = format!("login --context staging --events {CANCEL_OPTION}");
+        let switch = format!("context use staging --events {CANCEL_OPTION}");
+        for (offers, has_credential, ran) in [
+            (Some(true), false, &login),
+            (Some(true), true, &switch),
+            (Some(false), false, &switch),
+            (None, false, &switch),
+        ] {
+            let home = home();
+            if has_credential {
+                crate::grant::sign_in_for_tests(
+                    home.path(),
+                    "https://staging.example.com",
+                    "ada@example.com",
+                );
+            }
+            let test = Test::new(home.path());
+            let mut program = Scripted::new(home.path()).then(|_, _| said(0, &[]));
+            program.credential = offers;
+            let person = Person::default();
+            perform(&use_staging, &test.seams(&program, &person));
+            assert_eq!(
+                program.runs(),
+                std::slice::from_ref(ran),
+                "{offers:?} {has_credential}"
+            );
+            if ran == &login {
+                let view = test
+                    .runs
+                    .statuses()
+                    .get(NO_APP)
+                    .expect("kept")
+                    .status()
+                    .view();
+                assert_eq!(view.title, "Connected to staging");
+            }
+        }
     }
 
     /// "Connect all" is one run for the current deployment, with no
@@ -4686,7 +4741,7 @@ mod tests {
         let last = drawn.last().expect("the end");
         assert_eq!(last.title, "Claude Code and Codex are connected to Acme AI");
         // Cursor, left out, gets one sentence: where to connect it.
-        let body = "Connect Cursor on the Connect page. Claude Code and Codex need a sign-in: use Sign in to the MCP gateway in the menu of the Acme AI icon, or sign in when you first use them.";
+        let body = "Connect Cursor on the Connect page. Claude Code and Codex finish connecting when you first use them.";
         assert_eq!(last.body.as_deref(), Some(body));
         assert!(person.notices().is_empty());
         assert_eq!(
@@ -4695,10 +4750,10 @@ mod tests {
                 "Approval in the browser | Approved",
                 "Claude Code | Connected",
                 "  Tools | Connected",
-                "  Sign-in to the MCP gateway | Needed (Sign in when you first use it.)",
+                "  Connection to the MCP gateway | Needed (Sign in when you first use it.)",
                 "Codex | Connected",
                 "  Tools | Connected",
-                "  Sign-in to the MCP gateway | Needed (Sign in when you first use it.)",
+                "  Connection to the MCP gateway | Needed (Sign in when you first use it.)",
             ]
         );
         assert_eq!(
@@ -4750,7 +4805,6 @@ mod tests {
                 runs: &test.runs,
                 check: None,
                 asked: &[],
-                upload: false,
                 signs: false,
             })
             .bridge
@@ -5947,6 +6001,7 @@ mod tests {
             page_only: Vec::new(),
             sign_in: false,
             outdated: Vec::new(),
+            proposals: Vec::new(),
         }
     }
 
@@ -6351,15 +6406,13 @@ mod tests {
             ("Approve in your browser", Some("ABCD-1234"))
         );
         assert_eq!(drawn[0].rows[0].note, None, "the code is under the body");
-        assert_eq!(drawn[6].title, "Sign in to the MCP gateway");
+        assert_eq!(drawn[6].title, "Connect to the MCP gateway");
         let last = drawn.last().expect("the end");
         assert!(!last.running);
-        assert_eq!(last.title, "Claude Code needs a sign-in");
+        assert_eq!(last.title, "Claude Code needs to finish connecting");
         assert_eq!(
             last.body.as_deref(),
-            Some(
-                "It is set up. To sign it in, use Sign in to the MCP gateway in the menu of the Acme AI icon."
-            )
+            Some("It is set up, and finishes connecting when you first use it.")
         );
         assert_eq!(
             last.rows
@@ -6369,7 +6422,7 @@ mod tests {
             [
                 "Approval in the browser | Approved",
                 "Tools | Connected",
-                "Sign-in to the MCP gateway | Failed",
+                "Connection to the MCP gateway | Failed",
             ]
         );
         assert_eq!(
@@ -6394,8 +6447,7 @@ mod tests {
         assert_eq!(
             person.notices(),
             [Notice {
-                text: "Claude Code is set up. Sign-in needed: use Sign in to the MCP gateway in the menu."
-                    .to_owned(),
+                text: "Claude Code is set up, and finishes connecting when first used.".to_owned(),
                 failed: true,
             }]
         );
@@ -6438,7 +6490,7 @@ mod tests {
         );
         let drawn = person.drawn.lock().unwrap().clone();
         assert_eq!(
-            drawn[1].title, "Sign in to the MCP gateway",
+            drawn[1].title, "Connect to the MCP gateway",
             "the parts of the setup stay, the sign-in waits in the browser"
         );
         assert_eq!(drawn[1].rows[1].state, "Waiting for you");
@@ -6455,7 +6507,7 @@ mod tests {
         assert_eq!(
             person.texts(),
             [
-                "The browser was closed. Claude Code stays set up: try again with Sign in to the MCP gateway in the menu."
+                "The browser was closed. Claude Code stays set up, and finishes connecting when you first use it."
             ]
         );
         assert!(person.notices()[0].failed);

@@ -18,7 +18,6 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use tracing::{info, warn};
 
-use super::super::actions::sessions::{Confirmed, UploadDialog};
 use super::super::actions::{
     self, Desktop, FileQuestion, ListQuestion, Notice, Runs, Seams, TextQuestion,
 };
@@ -27,7 +26,7 @@ use super::super::child::ChildProgram;
 use super::super::freedesktop::{self, Helper, Pixmap};
 use super::super::product;
 use super::super::status::Tracked;
-use super::{PIXMAPS, in_a_desktop, upload_dialogs};
+use super::{PIXMAPS, in_a_desktop};
 use crate::connect::SystemRunner;
 use crate::connect::paths::Environment;
 
@@ -70,11 +69,6 @@ impl Screen {
             shown: Mutex::default(),
             prompts: Mutex::default(),
         }
-    }
-
-    /// The desktop has a helper for dialogs: "Upload sessions" needs it.
-    pub(super) fn has_helper(&self) -> bool {
-        self.helper.is_some()
     }
 
     /// Something can show the run: the helper.
@@ -267,13 +261,6 @@ impl Desktop for Screen {
     /// that waits for the person.
     fn run_started(&self, tracked: &Arc<Tracked>) {
         self.status_changed(tracked);
-    }
-
-    /// "Upload sessions" in the dialogs of the helper; this worker waits
-    /// until the person presses Upload or closes them. With no helper there
-    /// are none: the menu has no "Upload sessions" then.
-    fn upload_sessions(&self, dialog: UploadDialog) -> Option<Confirmed> {
-        upload_dialogs::open(self.helper?, dialog)
     }
 }
 
@@ -471,21 +458,24 @@ mod tests {
     /// A desktop with no tray has no menu: its dialogs name the command.
     #[test]
     fn a_dialog_with_no_tray_names_the_command_not_the_menu() {
+        use super::super::super::model::SIGN_IN_ITEM;
         assert_eq!(
             without_tray(
-                "It is set up. To sign it in, use Sign in to the MCP gateway in the menu of the Acme AI icon.",
+                &format!(
+                    "It is set up. To finish connecting it, use {SIGN_IN_ITEM} in the menu of the Acme AI icon."
+                ),
                 "Acme AI",
                 Some("claude-code"),
             ),
-            "It is set up. To sign it in, run archestra connect claude-code --sign-in in a terminal."
+            "It is set up. To finish connecting it, run archestra connect claude-code --sign-in in a terminal."
         );
         assert_eq!(
             without_tray(
-                "Cancelled. Claude Code stays set up: try again with Sign in to the MCP gateway in the menu.",
+                &format!("Claude Code stays set up: try again with {SIGN_IN_ITEM} in the menu."),
                 "Acme AI",
                 None,
             ),
-            "Cancelled. Claude Code stays set up: try again by running archestra connect <app> --sign-in in a terminal."
+            "Claude Code stays set up: try again by running archestra connect <app> --sign-in in a terminal."
         );
     }
 }

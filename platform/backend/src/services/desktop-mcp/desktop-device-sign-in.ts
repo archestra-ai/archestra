@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { type AllowedCacheKey, CacheKey, cacheManager } from "@/cache-manager";
 import DesktopDeviceModel from "@/models/desktop-device";
+import { grantDeviceKeyHash } from "@/services/desktop-mcp/desktop-device-grant-auth";
 import { ApiError, type ConnectionSetupPlatform } from "@/types";
 import {
   DESKTOP_DEVICE_KEY_PREFIX,
@@ -48,12 +49,14 @@ class DesktopDeviceSignInService {
    */
   /**
    * `withoutKey`: the program authenticates its device with the `connect`
-   * tokens of its grant, and gets no device key: the device has one that
-   * nobody knows, so that no key of it exists outside Archestra.
+   * tokens of its grant (`grantId`), and gets no device key: the device is
+   * bound to that grant ({@link grantDeviceKeyHash}), and no key of it
+   * exists.
    */
   async registerForGrant(params: {
     userId: string;
     organizationId: string;
+    grantId: string;
     deviceName: string;
     platform: ConnectionSetupPlatform;
     withoutKey?: boolean;
@@ -64,7 +67,9 @@ class DesktopDeviceSignInService {
       userId: params.userId,
       name: params.deviceName,
       platform: params.platform,
-      keyHash: desktopTunnelService.hashDeviceKey(deviceKey),
+      keyHash: params.withoutKey
+        ? grantDeviceKeyHash(params.grantId)
+        : desktopTunnelService.hashDeviceKey(deviceKey),
     });
     const tunnelId = desktopTunnelService.tunnelIdForDevice(device.id);
     return params.withoutKey ? { tunnelId } : { deviceKey, tunnelId };

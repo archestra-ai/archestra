@@ -189,6 +189,7 @@ const desktopDeviceRoutes: FastifyPluginAsyncZod = async (fastify) => {
       return desktopDeviceSignInService.registerForGrant({
         userId: subject.userId,
         organizationId,
+        grantId: subject.grantId,
         deviceName,
         platform,
         withoutKey,

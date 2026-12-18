@@ -7,7 +7,9 @@ run-name: Start the CI Fixer agent for ${{ inputs.kind }} (run ${{ inputs.source
 # returns the message's channel and ts). The agent (archestra-ai/infra,
 # archestra/automation/ci-fixer.tf) reads the failed jobs' logs, fixes the root
 # cause on automation/ci-fixer/<kind>, opens or updates one pull request, and
-# replies in the same thread. It never merges: a person reviews every change.
+# replies in the same thread. It never merges. A person reviews every change,
+# except a flaky-test fix that changes only tests, which queue-flaky-test-fixes.yml
+# puts in the merge queue.
 #
 # Reusable on purpose. For a job in a called workflow GitHub's
 # job_workflow_ref names this file, so one federated credential (and one
@@ -40,12 +42,26 @@ on:
         description: The alert's Slack message timestamp, whose thread the replies go to.
         type: string
         default: ""
+      subject:
+        description: What the run fixes, for a kind that takes one (flaky-test, the test). Its branch is named after it.
+        type: string
+        default: ""
+      passing_run_id:
+        description: A later run of the same workflow that passed (flaky-test, the retry).
+        type: string
+        default: ""
+      alert_summary:
+        description: >-
+          With no slack_thread_ts, a line to post to #alerts first, as the alert whose thread the agent
+          replies in. Empty posts nothing.
+        type: string
+        default: ""
   workflow_dispatch:
     inputs:
       kind:
         description: The alert kind.
         type: choice
-        options: [nightly-e2e, release-image-cves, agent-runtime-update, gemini-catalog-drift]
+        options: [nightly-e2e, release-image-cves, agent-runtime-update, gemini-catalog-drift, flaky-test]
       source_run_id:
         description: The failed workflow run ID, from its URL.
         type: string
@@ -58,22 +74,84 @@ on:
         description: The alert message's timestamp (from its link, p1795755341294619 is 1795755341.294619).
         type: string
         default: ""
+      subject:
+        description: "flaky-test: the test, as `<file> > <name>`."
+        type: string
+        default: ""
+      passing_run_id:
+        description: "flaky-test: the later run of the same workflow that passed."
+        type: string
+        default: ""
 
 permissions: {}
 
-# One start per kind at a time; a second waits instead of cancelling the first,
-# so no alert loses its agent run or its thread reply.
+# One start per kind (and subject: each flaky test) at a time; a second waits
+# instead of cancelling the first, so no alert loses its agent run or its
+# thread reply. GitHub keeps one waiting run per group, so the flaky tests of
+# one retry, started together, get a group each.
 concurrency:
-  group: start-alert-fix-agent-${{ inputs.kind }}
+  group: start-alert-fix-agent-${{ inputs.kind }}-${{ inputs.subject }}
   cancel-in-progress: false
 
 jobs:
+  # A caller without an alert of its own (merge-queue-flaky-tests.yml) has
+  # its alert_summary posted here, as the bot the other alerts post as, so
+  # the agent has a thread to reply in.
+  notify:
+    name: Post the alert
+    if: >-
+      github.repository == 'archestra-ai/archestra' && github.ref == 'refs/heads/main' &&
+      vars.CI_FIXER_AGENT_ID != '' && inputs.alert_summary != '' && inputs.slack_thread_ts == ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      id-token: write # Read the #alerts bot token from Secret Manager.
+    outputs:
+      channel: ${{ steps.post.outputs.channel }}
+      ts: ${{ steps.post.outputs.ts }}
+    steps:
+      - name: Authenticate to read the bot token
+        uses: archestra-ai/.github/actions/google-auth@v1.50.0
+        with:
+          service_account: ${{ vars.CI_ALERTS_SECRETS_SERVICE_ACCOUNT }}
+          workload_identity_provider: ${{ vars.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER }}
+
+      - name: Read the bot token
+        id: slack
+        uses: google-github-actions/get-secretmanager-secrets@v3.0.0
+        with:
+          secrets: |-
+            bot_token:friendly-path-465518-r6/release-image-scan-slack-bot-token
+
+      - name: Post to #alerts
+        id: post
+        env:
+          SLACK_BOT_TOKEN: ${{ steps.slack.outputs.bot_token }}
+          SLACK_CHANNEL: ${{ vars.CI_ALERTS_SLACK_CHANNEL_ID }}
+          SUMMARY: ${{ inputs.alert_summary }}
+          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_RUN_ID" =~ ^[0-9]+$ ]] || { echo "::error::$SOURCE_RUN_ID is not a workflow run ID."; exit 1; }
+          text=":warning: ${SUMMARY} <$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN_ID|Failed run>"
+          response="$(jq -n --arg channel "$SLACK_CHANNEL" --arg text "$text" \
+              '{channel: $channel, text: $text, unfurl_links: false}' |
+            curl --fail-with-body -sS --max-time 15 -X POST https://slack.com/api/chat.postMessage \
+              -H "Authorization: Bearer $SLACK_BOT_TOKEN" -H 'Content-type: application/json; charset=utf-8' --data @-)"
+          jq -e '.ok' <<<"$response" > /dev/null || { echo "::error::Slack refused the alert: $(jq -r '.error // "no error given"' <<<"$response")"; exit 1; }
+          echo "channel=$(jq -r '.channel' <<<"$response")" >> "$GITHUB_OUTPUT"
+          echo "ts=$(jq -r '.ts' <<<"$response")" >> "$GITHUB_OUTPUT"
+
   start:
     name: Start the CI Fixer agent
     # The Archestra service account and the Google account trust this file on
     # main only; any other ref would be refused at sign-in. Until the agent's
     # repository variable is set, callers skip quietly.
-    if: github.repository == 'archestra-ai/archestra' && github.ref == 'refs/heads/main' && vars.CI_FIXER_AGENT_ID != ''
+    needs: notify
+    # A failed alert post does not hold the fix back: the agent then reports in its run only.
+    if: >-
+      !cancelled() && github.repository == 'archestra-ai/archestra' && github.ref == 'refs/heads/main' &&
+      vars.CI_FIXER_AGENT_ID != ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -117,8 +195,10 @@ jobs:
         env:
           KIND: ${{ inputs.kind }}
           SOURCE_RUN_ID: ${{ inputs.source_run_id }}
-          SLACK_CHANNEL: ${{ inputs.slack_channel }}
-          SLACK_THREAD_TS: ${{ inputs.slack_thread_ts }}
+          PASSING_RUN_ID: ${{ inputs.passing_run_id }}
+          SUBJECT: ${{ inputs.subject }}
+          SLACK_CHANNEL: ${{ inputs.slack_channel || needs.notify.outputs.channel }}
+          SLACK_THREAD_TS: ${{ inputs.slack_thread_ts || needs.notify.outputs.ts }}
           FAILED_JOBS_FILE: ${{ runner.temp }}/failed-jobs.json
 
   # Says in the alert's thread that the agent took it, or that it did not
@@ -126,8 +206,10 @@ jobs:
   # own reply (its pull request or blocker) follows in the same thread.
   announce:
     name: Reply in the alert's thread
-    needs: start
-    if: ${{ always() && inputs.slack_thread_ts != '' && needs.start.result != 'skipped' }}
+    needs: [notify, start]
+    if: >-
+      ${{ !cancelled() && (inputs.slack_thread_ts != '' || needs.notify.outputs.ts != '') &&
+      needs.start.result != 'skipped' }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:
@@ -149,15 +231,21 @@ jobs:
       - name: Reply in the thread
         env:
           SLACK_BOT_TOKEN: ${{ steps.slack.outputs.bot_token }}
-          SLACK_CHANNEL: ${{ inputs.slack_channel }}
-          SLACK_THREAD_TS: ${{ inputs.slack_thread_ts }}
+          SLACK_CHANNEL: ${{ inputs.slack_channel || needs.notify.outputs.channel }}
+          SLACK_THREAD_TS: ${{ inputs.slack_thread_ts || needs.notify.outputs.ts }}
           START_RESULT: ${{ needs.start.result }}
+          KIND: ${{ inputs.kind }}
           AGENT_RUN_URL: ${{ needs.start.outputs.run_url }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
           if [[ "$START_RESULT" == "success" && -n "$AGENT_RUN_URL" ]]; then
-            text=":robot_face: The CI Fixer agent is on it: <$AGENT_RUN_URL|agent run>. It replies here with its pull request or blocker; nothing merges without review."
+            if [[ "$KIND" == "flaky-test" ]]; then
+              merge="a pull request that changes only tests joins the merge queue by itself; any other waits for review."
+            else
+              merge="nothing merges without review."
+            fi
+            text=":robot_face: The CI Fixer agent is on it: <$AGENT_RUN_URL|agent run>. It replies here with its pull request or blocker; $merge"
           else
             text=":warning: The CI Fixer agent did not start for this alert. <$RUN_URL|View workflow run>"
           fi

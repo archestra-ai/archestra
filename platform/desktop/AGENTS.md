@@ -18,7 +18,7 @@ Installed programs, operators and infra depend on these: `/api/archestra-cli/*`,
 
 ## Keychain on macOS
 
-Only a program signed by an Apple-issued team certificate uses the Keychain (`src/grant/secrets.rs`). An unsigned build keeps sign-ins in the 0600 file and never calls the Keychain. To it, a Keychain sign-in that a signed build made does not exist: it shows as signed out, and the build never deletes or revokes it. To test Keychain behaviour with a dev build, the Mac needs the setup in README.md, "Keychain access for macOS dev builds". Without it, `scripts/sign-macos-dev.sh` says so and the build uses the file. macOS finds the login keychain under `$HOME`, so a run with a temporary `HOME` has no Keychain.
+Only a program signed by an Apple-issued team certificate uses the Keychain (`src/grant/secrets.rs`). An unsigned build keeps sign-ins in the 0600 file and never calls the Keychain. The release, Apple Development builds and unsigned builds each keep their own sign-ins (`secrets::Signer`: `grants/`, `grants/dev`, `grants/unsigned`), so a dev build signs in on its own and never sees the release's sign-in. To test Keychain behaviour with a dev build, the Mac needs the setup in README.md, "Keychain access for macOS dev builds". Without it, `scripts/sign-macos-dev.sh` says so and the build uses the file. macOS finds the login keychain under `$HOME`, so a run with a temporary `HOME` has no Keychain.
 
 ## Checks
 

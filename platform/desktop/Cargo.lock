@@ -41,6 +41,7 @@ dependencies = [
  "aws-lc-rs",
  "axum",
  "bytes",
+ "core-foundation",
  "dispatch2",
  "dreamer_core",
  "fastrand",

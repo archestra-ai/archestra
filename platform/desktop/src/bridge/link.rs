@@ -34,35 +34,54 @@ pub(crate) enum Linked {
 const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 const LOCK_STALE: std::time::Duration = std::time::Duration::from_secs(120);
 
+/// The lock of the links of the MCP bridge on this computer: the link of
+/// [`with_login`] and the sign-in of the session uploads hold it while they
+/// register a device and save its key, so that two of them do not register
+/// two devices. `None`: another one held it too long, or it cannot be made.
+pub(crate) fn lock(home: &Path) -> Option<OwnedLock> {
+    let path = crate::layout::bridge_dir(home).join("link.lock");
+    std::fs::create_dir_all(path.parent()?).ok()?;
+    OwnedLock::acquire(&path, LOCK_WAIT, LOCK_STALE)
+        .inspect_err(|error| tracing::debug!(%error, "another link of the MCP bridge runs"))
+        .ok()
+}
+
 /// Links the MCP bridge of the connected deployment at `base_url` with the
-/// sign-in of this computer, and starts it, when it was never set up or a
-/// logout turned it off. A logout turns the bridge off and Archestra
-/// refuses its key from then on, so the next sign-in gives it a new key.
-/// A bridge that the person stopped keeps its state.
-///
-/// One link at a time on this computer (the tray icon and a command can
-/// both try): the check, the registration of the device and the save hold
-/// a lock, so that two links do not register two devices.
+/// sign-in of this computer, and starts it ([`needs_link`]): a bridge that
+/// was never set up, one that a logout turned off (Archestra refuses its
+/// key, so it gets a new one), or one that a sign-in of the session uploads
+/// wrote and never started (its key is good). A bridge that the person
+/// stopped keeps its state.
 pub(crate) async fn with_login(home: &Path, base_url: &str, bridge: &dyn BridgeControl) -> Linked {
     // Before any file or network: is there anything to link? Most calls
     // end here, and leave nothing behind.
     if !may_link(home, base_url) {
         return Linked::Nothing;
     }
-    let lock_path = crate::layout::bridge_dir(home).join("link.lock");
-    if let Some(folder) = lock_path.parent()
-        && std::fs::create_dir_all(folder).is_err()
-    {
-        return Linked::Nothing;
-    }
-    let Ok(_lock) = OwnedLock::acquire(&lock_path, LOCK_WAIT, LOCK_STALE) else {
-        tracing::debug!("another link of the MCP bridge runs");
+    let Some(_lock) = lock(home) else {
         return Linked::Nothing;
     };
     // Again under the lock: another link may have ended meanwhile.
     if !may_link(home, base_url) {
         return Linked::Nothing;
     }
+    let Some(mut contexts) = contexts::load(home).ready().ok() else {
+        return Linked::Nothing;
+    };
+    let Some(id) = connected_at(&contexts, base_url).map(|connected| connected.id.clone()) else {
+        return Linked::Nothing;
+    };
+    let path = contexts::commands::give_bridge_config(home, &mut contexts, &id);
+    // Signed in, never started: its key is good, no new device.
+    if path.is_file() && super::never_started(&path) {
+        return match bridge.start(home, &path) {
+            Ok(()) => Linked::Started,
+            Err(error) => Linked::NotStarted(error),
+        };
+    }
+    let Ok(existing) = Config::load(&path) else {
+        return Linked::Nothing;
+    };
     let Ok(http) = super::http_client() else {
         return Linked::Nothing;
     };
@@ -70,40 +89,41 @@ pub(crate) async fn with_login(home: &Path, base_url: &str, bridge: &dyn BridgeC
         return Linked::Nothing;
     };
     // The sign-in took a while: the contexts are read again, so that a
-    // change another command made meanwhile stays.
-    let Some(mut contexts) = contexts::load(home).ready().ok() else {
+    // change another command made meanwhile stays. A device whose key
+    // cannot be kept is removed again.
+    let fresh = contexts::load(home)
+        .ready()
+        .ok()
+        .filter(|fresh| connected_at(fresh, base_url).is_some_and(|connected| connected.id == id));
+    let Some(mut contexts) = fresh else {
+        forget(&http, &control_plane).await;
         return Linked::Nothing;
     };
-    if connected_at(&contexts, base_url).is_none() {
-        return Linked::Nothing;
-    }
-    let id = connected_at(&contexts, base_url)
-        .map(|connected| connected.id.clone())
-        .unwrap_or_default();
     let path = contexts::commands::give_bridge_config(home, &mut contexts, &id);
-    let Ok(existing) = Config::load(&path) else {
-        return Linked::Nothing;
-    };
     let config = match existing {
         Some(mut config) => {
-            config.control_plane = control_plane;
+            config.control_plane = control_plane.clone();
             config
         }
         None => {
             // Off before the config file is there: `archestra` in the
             // background must not start the bridge before it is complete.
             if let Err(error) = super::turn_off(&path) {
+                forget(&http, &control_plane).await;
                 return Linked::NotStarted(error.to_string());
             }
-            Config::new(control_plane)
+            Config::new(control_plane.clone())
         }
     };
     // The contexts first: a context whose config file is missing is not
     // linked, and the next link writes the same file.
-    if let Err(error) = contexts::save(home, &contexts) {
-        return Linked::NotStarted(error.to_string());
-    }
-    if let Err(error) = config.save(&path) {
+    let saved = contexts::save(home, &contexts).and_then(|()| {
+        config
+            .save(&path)
+            .map_err(|error| std::io::Error::other(error.to_string()))
+    });
+    if let Err(error) = saved {
+        forget(&http, &control_plane).await;
         return Linked::NotStarted(error.to_string());
     }
     // `archestra` in the background syncs the MCP servers from Archestra
@@ -111,6 +131,17 @@ pub(crate) async fn with_login(home: &Path, base_url: &str, bridge: &dyn BridgeC
     match bridge.start(home, &path) {
         Ok(()) => Linked::Started,
         Err(error) => Linked::NotStarted(error),
+    }
+}
+
+/// Asks Archestra to remove a device that this link registered and could
+/// not keep, so that the Device tab shows no device with a lost key.
+async fn forget(http: &reqwest::Client, control_plane: &super::config::ControlPlaneConfig) {
+    let removed = super::control_plane::ControlPlane::new(http.clone(), control_plane)
+        .remove_device()
+        .await;
+    if let Err(error) = removed {
+        tracing::warn!(%error, "the device of a link that did not end stays in Archestra");
     }
 }
 
@@ -135,12 +166,14 @@ fn connected_at<'a>(
         .filter(|connected| same_address(&connected.base_url, base_url))
 }
 
-/// The MCP bridge of `context` was never set up, or a logout turned it off
-/// ([`super::off_for_sign_out`]). The sign-in that the link needs is then a
-/// later one.
+/// The MCP bridge of `context` was never set up, a logout turned it off
+/// ([`super::off_for_sign_out`]), or a sign-in wrote it and never started
+/// it ([`super::never_started`]).
 pub(crate) fn needs_link(home: &Path, context: &contexts::Context) -> bool {
     match context.bridge_config_path(home) {
-        Some(path) if path.is_file() => super::off_for_sign_out(&path),
+        Some(path) if path.is_file() => {
+            super::off_for_sign_out(&path) || super::never_started(&path)
+        }
         _ => true,
     }
 }

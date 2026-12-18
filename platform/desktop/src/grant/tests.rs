@@ -486,6 +486,42 @@ fn a_connect_with_the_sign_in_links_the_bridge_and_starts_it() {
     assert!(!crate::bridge::off_for_sign_out(&path));
 }
 
+/// A sign-in of the session uploads writes the config file and does not
+/// start the bridge: the link starts it with that key, and registers no
+/// other device.
+#[test]
+fn a_bridge_signed_in_for_the_uploads_starts_with_its_key() {
+    use crate::bridge::link::{Linked, with_login};
+    let (home, remote, fake) = signed_in_home();
+    connected_to(home.path(), remote.base_url());
+    let started = Started::default();
+    assert_eq!(
+        run(with_login(home.path(), remote.base_url(), &started)),
+        Linked::Started
+    );
+    let contexts = crate::contexts::load(home.path()).ready().unwrap();
+    let path = contexts
+        .connected()
+        .unwrap()
+        .bridge_config_path(home.path())
+        .unwrap();
+    crate::bridge::mark_not_started(&path).unwrap();
+    assert!(crate::bridge::never_started(&path));
+
+    assert_eq!(
+        run(with_login(home.path(), remote.base_url(), &started)),
+        Linked::Started
+    );
+    assert_eq!(fake.lock().unwrap().devices.len(), 1);
+    assert_eq!(started.0.lock().unwrap().len(), 2);
+    assert!(crate::bridge::is_on(&path));
+
+    // The person's stop stays: a sign-in of the uploads does not change it.
+    crate::bridge::turn_off(&path).unwrap();
+    crate::bridge::mark_not_started(&path).unwrap();
+    assert!(!crate::bridge::never_started(&path));
+}
+
 /// The tray icon and a command can link at once: the second waits for the
 /// first, finds the bridge linked, and registers no second device.
 #[test]

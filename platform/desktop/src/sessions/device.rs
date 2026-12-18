@@ -46,6 +46,10 @@ pub(crate) async fn sign_in_here(
         base_url: base_url.to_owned(),
         reason,
     };
+    // One registration at a time with the link of the MCP bridge
+    // ([`crate::bridge::link::lock`]): two would register two devices.
+    let _lock = crate::bridge::link::lock(home)
+        .ok_or_else(|| failed("another sign-in of this device runs".to_owned()))?;
     let mut contexts = contexts::load(home).ready()?;
     let id = contexts
         .by_address(base_url)
@@ -69,12 +73,18 @@ pub(crate) async fn sign_in_here(
     let config = match existing {
         Some(mut config) => {
             config.control_plane = control_plane;
+            // A logout turned the bridge off: its new key is good, and the
+            // link starts it with no other device.
+            if crate::bridge::off_for_sign_out(&path) {
+                crate::bridge::mark_not_started(&path).map_err(|error| files(error.to_string()))?;
+            }
             config
         }
         None => {
             // Off before the config file is there: the program in the
-            // background must not start the bridge in between.
-            crate::bridge::turn_off(&path).map_err(|error| files(error.to_string()))?;
+            // background must not start the bridge in between. Signed in,
+            // never started: the link of the bridge starts it.
+            crate::bridge::mark_not_started(&path).map_err(|error| files(error.to_string()))?;
             Config::new(control_plane)
         }
     };

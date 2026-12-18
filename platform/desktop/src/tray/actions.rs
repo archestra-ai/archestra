@@ -701,7 +701,19 @@ impl Runs {
     /// A piece of work of the menu, on a worker, until the guard is
     /// dropped. Its dialogs (a question, a message) are open in it.
     pub fn work(&self) -> Working<'_> {
+        self.reserve();
+        self.adopt()
+    }
+
+    /// Counts a work in before its thread starts, so that a check right
+    /// after the dispatch sees it ([`Runs::quiet`]): the thread takes it
+    /// over with [`Runs::adopt`].
+    pub fn reserve(&self) {
         self.working.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// The work that [`Runs::reserve`] counted in, until it is dropped.
+    pub fn adopt(&self) -> Working<'_> {
         Working { runs: self }
     }
 

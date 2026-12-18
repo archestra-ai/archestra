@@ -343,10 +343,41 @@ pub fn turn_off_for_sign_out(config_path: &Path) -> io::Result<bool> {
     Ok(true)
 }
 
+/// What the `stopped` file holds when a sign-in wrote the config file but
+/// did not start the MCP bridge (the device of the session uploads): its
+/// key is good, and the link starts it with no new device.
+const NOT_STARTED: &str = "not-started";
+
 /// A logout turned the MCP bridge off, and nothing turned it on or off
 /// since.
 pub fn off_for_sign_out(config_path: &Path) -> bool {
-    std::fs::read_to_string(stopped_path(config_path)).is_ok_and(|text| text.trim() == SIGNED_OUT)
+    stopped_reason(config_path).as_deref() == Some(SIGNED_OUT)
+}
+
+/// The MCP bridge was signed in but never started: [`mark_not_started`].
+pub fn never_started(config_path: &Path) -> bool {
+    stopped_reason(config_path).as_deref() == Some(NOT_STARTED)
+}
+
+/// Keeps the MCP bridge off, as signed in but never started, for a sign-in
+/// that writes its config file and does not start it. A `stopped` file of
+/// the person stays as it is; the one of a logout makes way, as the new key
+/// is good.
+pub fn mark_not_started(config_path: &Path) -> io::Result<()> {
+    let path = stopped_path(config_path);
+    if path.exists() && !off_for_sign_out(config_path) {
+        return Ok(());
+    }
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(path, NOT_STARTED)
+}
+
+fn stopped_reason(config_path: &Path) -> Option<String> {
+    std::fs::read_to_string(stopped_path(config_path))
+        .ok()
+        .map(|text| text.trim().to_owned())
 }
 
 /// How a [`Bridge`] runs.

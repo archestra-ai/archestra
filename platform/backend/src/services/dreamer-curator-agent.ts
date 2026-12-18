@@ -319,7 +319,6 @@ export async function startCuratorRelay(params: {
       if (!compaction) lastTurn = ordinal;
       return sortedReply(replyOf(turn));
     };
-    const asked = askedOf(request);
     const kept = params.turns?.replay(ordinal, hash);
     switch (kept?.kind) {
       case "answered":
@@ -329,6 +328,7 @@ export async function startCuratorRelay(params: {
       case undefined:
         break;
     }
+    const asked = askedOf(request);
     try {
       await params.turns?.admit();
     } catch (error) {
@@ -506,29 +506,21 @@ class ProtocolError extends Error {}
 /** Whether any string in `value`, a key or a value, is no text `jsonb` keeps. */
 /**
  * The turn's purpose, and the messages it added after the agent's last
- * answer. A summary's input is the history the trajectory already holds.
+ * answer: a summary's too, since the tool results of the turn before it may
+ * reach no later turn once the summary replaces the history.
  */
 function askedOf(request: ChatTurnRequest): AskedTurn {
-  if (request.purpose === "compaction") {
-    return { purpose: "compaction", input: null };
-  }
   const lastAnswer = request.messages.findLastIndex(
     (message) => message.role === "assistant",
   );
-  const input: DreamerCuratorTurnInput = [];
-  for (const message of request.messages.slice(lastAnswer + 1)) {
-    switch (message.role) {
-      case "user":
-      case "tool":
-        input.push(message);
-        break;
-      case "system":
-      case "assistant":
-        break;
-    }
-  }
+  const input = request.messages
+    .slice(lastAnswer + 1)
+    .filter(
+      (message): message is DreamerCuratorTurnInput[number] =>
+        message.role === "user" || message.role === "tool",
+    );
   return {
-    purpose: "agent",
+    purpose: request.purpose,
     input: holdsUnstorable(input) ? null : input,
   };
 }
@@ -608,7 +600,8 @@ function answerKey(answer: Pick<ChatTurnReply, "content" | "toolCalls">) {
 
 const COMPACTION_FAILED = "the summary failed; go on without it";
 
-function replyOf(turn: CuratorTurnRecord): ChatTurnReply {
+/** A kept turn as the agent reads it: the provider's own messages stay here. */
+export function replyOf(turn: CuratorTurnRecord): ChatTurnReply {
   return {
     content: turn.content,
     toolCalls: turn.toolCalls,

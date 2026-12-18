@@ -5,6 +5,7 @@
  */
 import { z } from "zod";
 import {
+  type DreamerCuratorCompactionFailure,
   type DreamerCuratorTurnInput,
   type DreamerCuratorTurnPurpose,
   DreamerSkipReasonSchema,
@@ -248,7 +249,7 @@ export type StoredTurn =
       usage: ChatTurnReply["usage"] | null;
     };
 
-export type CompactionFailure = "model_failed" | "truncated" | "unstorable";
+export type CompactionFailure = DreamerCuratorCompactionFailure;
 
 /**
  * Where the relay keeps the scope's model turns, so an agent started again
@@ -277,7 +278,7 @@ export interface CuratorTurnStore {
 /** What a turn the store keeps was asked with, for its trajectory. */
 export type AskedTurn = {
   purpose: DreamerCuratorTurnPurpose;
-  /** Null for a compaction turn and for input no store takes. */
+  /** Null for input no store takes. */
   input: DreamerCuratorTurnInput | null;
 };
 

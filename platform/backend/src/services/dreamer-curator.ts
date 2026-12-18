@@ -60,6 +60,7 @@ import type {
 import type { CanonicalRepo } from "./dreamer-canonical-repo";
 import {
   type CuratorChatParams,
+  replyOf,
   resolveCuratorAgentBinary,
   runCuratorAgent,
   sortedKeys,
@@ -1393,7 +1394,7 @@ async function curateScope(params: {
 }
 
 /**
- * The scope's trajectory, with every record the run's state quotes as its
+ * The scope's trajectory, with every piece the run's state quotes as its
  * sources: its turns may quote any of them. Null when none can be kept.
  */
 async function openTrajectory(
@@ -1409,6 +1410,12 @@ async function openTrajectory(
         ...Object.keys(state.evidence),
         ...curatorDependencies(state.curator),
       ]),
+      labels: (state.curator?.scopes ?? []).flatMap((each) =>
+        each.rejected.map(({ from }) => ({
+          targetType: from.targetType,
+          targetId: from.targetId,
+        })),
+      ),
     });
   } catch (error) {
     logger.warn(
@@ -1700,12 +1707,7 @@ class ScopeHost implements CuratorHostTools, CuratorTurnStore {
         input: asked.input,
         output:
           stored.kind === "answered"
-            ? {
-                kind: "answered",
-                content: stored.turn.content,
-                toolCalls: stored.turn.toolCalls,
-                usage: stored.turn.usage,
-              }
+            ? { kind: "answered", ...replyOf(stored.turn) }
             : { kind: "failed", reason: stored.reason },
       });
     } catch (error) {

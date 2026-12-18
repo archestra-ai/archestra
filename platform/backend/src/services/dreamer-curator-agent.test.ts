@@ -556,23 +556,22 @@ describe("startCuratorRelay, turn by turn", () => {
       toolCalls: [{ id: "call-2", name: "finish_curation" }],
     });
     expect([...stored.keys()]).toEqual([0, 1, 2]);
-    // Each turn is kept with what it added after the last answer; a summary
-    // with none, since its input is the history itself.
+    // Each turn is kept with what it added after the last answer, a summary
+    // too: a summary that is taken replaces the history it read.
+    const readResult = {
+      role: "tool",
+      toolCallId: "call-1",
+      name: "read_file",
+      content: "# app",
+      isError: false,
+    };
     expect([...stored.values()].map(({ asked }) => asked)).toEqual([
       { purpose: "agent", input: [{ role: "user", content: "the brief" }] },
-      { purpose: "compaction", input: null },
       {
-        purpose: "agent",
-        input: [
-          {
-            role: "tool",
-            toolCallId: "call-1",
-            name: "read_file",
-            content: "# app",
-            isError: false,
-          },
-        ],
+        purpose: "compaction",
+        input: [readResult, { role: "user", content: "summarize" }],
       },
+      { purpose: "agent", input: [readResult] },
     ]);
     expect(stored.get(1)?.turn).toEqual({
       kind: "failed",

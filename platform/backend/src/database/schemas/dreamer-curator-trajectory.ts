@@ -67,7 +67,7 @@ export const dreamerCuratorTurnsTable = pgTable(
       }),
     ordinal: integer("ordinal").notNull(),
     purpose: text("purpose").$type<DreamerCuratorTurnPurpose>().notNull(),
-    /** Null for a compaction turn (its input is the history above) and for input no store takes. */
+    /** What the turn added after the last answer; null for input no store takes. */
     input: jsonb("input").$type<DreamerCuratorTurnInput>(),
     output: jsonb("output").$type<DreamerCuratorTurnOutput>().notNull(),
     createdAt: timestamp("created_at", { mode: "date" }).notNull().defaultNow(),

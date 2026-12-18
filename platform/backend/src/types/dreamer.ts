@@ -725,4 +725,10 @@ export type DreamerCuratorTurnOutput =
       }>;
       usage: { inputTokens: number; outputTokens: number };
     }
-  | { kind: "failed"; reason: string };
+  | { kind: "failed"; reason: DreamerCuratorCompactionFailure };
+
+/** Why a summary turn was not taken; the scope goes on uncompacted. */
+export type DreamerCuratorCompactionFailure =
+  | "model_failed"
+  | "truncated"
+  | "unstorable";

@@ -1254,19 +1254,11 @@ async function stripPieces(
     cites: (element: SQL) => SQL;
   },
 ): Promise<number> {
-  const { userId } = params;
   const { table, column } =
     params.from === "proposals"
       ? { table: sql`dreamer_proposals`, column: sql`citations` }
       : { table: sql`dreamer_labels`, column: sql`pieces` };
-  const matches = (element: SQL) =>
-    userId === undefined
-      ? params.cites(element)
-      : sql`(${element} ->> 'userId' = ${userId} and ${params.cites(element)})`;
-  const ofThePerson =
-    userId === undefined
-      ? sql`true`
-      : sql`x.${column} @> jsonb_build_array(jsonb_build_object('userId', ${userId}::text))`;
+  const { matches, ofThePerson } = pieceMatcher(params, sql`x.${column}`);
   const changed = await executor.execute<{ id: string; empty: boolean }>(sql`
     update ${table} x
     set ${column} = coalesce((
@@ -1298,6 +1290,27 @@ async function stripPieces(
 }
 
 /**
+ * Which snapshot elements a removal takes: those `cites` keeps, with
+ * `userId` only that person's; and a prefilter on the array `column` that
+ * leaves out rows holding none of the person's pieces before any element is
+ * read.
+ */
+function pieceMatcher(
+  params: { userId?: string; cites: (element: SQL) => SQL },
+  column: SQL,
+): { matches: (element: SQL) => SQL; ofThePerson: SQL } {
+  const { userId } = params;
+  if (userId === undefined) {
+    return { matches: params.cites, ofThePerson: sql`true` };
+  }
+  return {
+    matches: (element) =>
+      sql`(${element} ->> 'userId' = ${userId} and ${params.cites(element)})`,
+    ofThePerson: sql`${column} @> jsonb_build_array(jsonb_build_object('userId', ${userId}::text))`,
+  };
+}
+
+/**
  * Delete the curator trajectories (as `x`) that `where` keeps and whose
  * sources hold a piece `cites` keeps (with `userId`, only that person's): a
  * trajectory quotes its pieces anywhere in its turns, so it goes whole.
@@ -1305,18 +1318,40 @@ async function stripPieces(
 async function purgeTrajectories(
   executor: Executor,
   params: { where: SQL; userId?: string; cites: (element: SQL) => SQL },
-): Promise<void> {
-  const { userId } = params;
-  const matches = (element: SQL) =>
-    userId === undefined
-      ? params.cites(element)
-      : sql`(${element} ->> 'userId' = ${userId} and ${params.cites(element)})`;
-  await executor.execute(sql`
+): Promise<number> {
+  const { matches, ofThePerson } = pieceMatcher(params, sql`x.sources`);
+  const deleted = await executor.execute(sql`
     delete from dreamer_curator_trajectories x
     where ${params.where}
+      and ${ofThePerson}
       and exists (
         select 1 from jsonb_array_elements(x.sources) as m(e)
-        where ${matches(sql`m.e`)})`);
+        where ${matches(sql`m.e`)})
+    returning x.id`);
+  return deleted.rows.length;
+}
+
+/**
+ * Delete every curator trajectory whose sources a tombstone withdraws or
+ * whose person is gone, by the rule withdrawals purge with: the sweep's
+ * backstop for a withdrawal that did not purge. Returns how many it deleted.
+ */
+export async function purgeWithdrawnTrajectories(
+  executor: Executor,
+): Promise<number> {
+  return purgeTrajectories(executor, {
+    where: sql`true`,
+    cites: (element) => sql`(
+      not exists (select 1 from "user" pu where pu.id = ${element} ->> 'userId')
+      or ${dreamerWithdrawnSql({
+        organizationId: sql`x.organization_id`,
+        userId: sql`${element} ->> 'userId'`,
+        pieceKey: sql`${element} ->> 'pieceKey'`,
+        promptHashes: dreamerSnapshotHashesSql(
+          sql`${element} -> 'promptHashes'`,
+        ),
+      })})`,
+  });
 }
 
 /**

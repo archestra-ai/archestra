@@ -1,15 +1,22 @@
-import { lt, sql } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 import db, { schema } from "@/database";
 import type {
   DreamerCuratorTurnInput,
   DreamerCuratorTurnOutput,
   DreamerCuratorTurnPurpose,
+  DreamerLabelTarget,
 } from "@/types/dreamer";
 import { uuidv7 } from "@/utils/uuid";
-import { pieceRefsOf } from "./dreamer-evidence";
-import { type DreamerRunLease, dreamerTransaction } from "./dreamer-write";
+import { pieceRefsOf, purgeWithdrawnTrajectories } from "./dreamer-evidence";
+import {
+  type DreamerRunLease,
+  DreamerLostClaim,
+  dreamerTransaction,
+  holdRun,
+  holdRunTask,
+} from "./dreamer-write";
 
-/** A finished run's curator trajectories are kept this long, then swept. */
+/** A curator trajectory is kept this long, then swept. */
 export const DREAMER_TRAJECTORY_RETENTION_DAYS = 14;
 
 /**
@@ -20,40 +27,61 @@ export const DREAMER_TRAJECTORY_RETENTION_DAYS = 14;
 const DreamerTrajectoryModel = {
   /**
    * Open the scope's trajectory, or the one an earlier attempt opened, with
-   * the pieces of `recordIds` as its sources. Null when the run is no longer
-   * the lease's: a retraction took its claim, so nothing may quote its
-   * records again.
+   * every piece its turns may quote as sources: those of `recordIds`, and
+   * those the `labels` (the rejected feedback its brief quotes) were given
+   * on, which may outlive their records. Sources only grow: an earlier
+   * attempt's turns stay. Null when the run is no longer the lease's: a
+   * retraction took its claim, so nothing may quote its records again.
    */
   async open(params: {
     lease: DreamerRunLease;
     scopeKey: string;
     recordIds: string[];
+    labels: Array<{ targetType: DreamerLabelTarget; targetId: string }>;
   }): Promise<string | null> {
-    const { lease } = params;
-    const sources = pieceRefsOf({
-      userId: sql`rec.user_id`,
-      pieceKey: sql`rec.session_id`,
-      promptHashes: sql`to_jsonb(rec.prompt_hashes)`,
-      from: sql`from dreamer_records rec
-        where rec.id = any(${sql.param(params.recordIds)}::uuid[])`,
-    });
-    return dreamerTransaction(async (tx) => {
-      // Shares the run's row: a retraction locks it before it scrubs the
-      // run's claim and purges trajectories, so this either sees the claim
-      // gone or opens a trajectory the purge then finds.
-      const held = await tx.execute(sql`
-        select 1 from dreamer_runs r
-        where r.id = ${lease.id} and r.status = 'running' and r.claim_token = ${lease.claim}
-        for share`);
-      if (held.rows.length === 0) return null;
-      const opened = await tx.execute<{ id: string }>(sql`
-        insert into dreamer_curator_trajectories (run_id, organization_id, scope_key, sources)
-        select r.id, r.organization_id, ${params.scopeKey}, ${sources}
-        from dreamer_runs r where r.id = ${lease.id}
-        on conflict (run_id, scope_key) do update set sources = excluded.sources
-        returning id`);
-      return opened.rows[0]?.id ?? null;
-    });
+    const { lease, labels } = params;
+    try {
+      return await dreamerTransaction(async (tx) => {
+        // The run's lock orders this after any retraction that scrubbed it,
+        // and before one that would then find this trajectory to purge.
+        await holdRunTask(tx, lease.task);
+        const { organizationId } = await holdRun(tx, lease);
+        const sources = pieceRefsOf({
+          userId: sql`src.user_id`,
+          pieceKey: sql`src.piece_key`,
+          promptHashes: sql`src.prompt_hashes`,
+          from: sql`from (
+            select rec.user_id, rec.session_id as piece_key,
+              to_jsonb(rec.prompt_hashes) as prompt_hashes
+            from dreamer_records rec
+            where rec.id = any(${sql.param(params.recordIds)}::uuid[])
+            union all
+            select lp.e ->> 'userId', lp.e ->> 'pieceKey', lp.e -> 'promptHashes'
+            from dreamer_labels l
+            join unnest(
+              ${sql.param(labels.map((label) => label.targetType))}::text[],
+              ${sql.param(labels.map((label) => label.targetId))}::uuid[]
+            ) q(target_type, target_id)
+              on l.target_type = q.target_type and l.target_id = q.target_id
+            cross join jsonb_array_elements(case when jsonb_typeof(l.pieces) = 'array'
+              then l.pieces else '[]'::jsonb end) lp(e)
+            where l.organization_id = ${organizationId}
+          ) src`,
+        });
+        const opened = await tx.execute<{ id: string }>(sql`
+          insert into dreamer_curator_trajectories (run_id, organization_id, scope_key, sources)
+          values (${lease.id}, ${organizationId}, ${params.scopeKey}, ${sources})
+          on conflict (run_id, scope_key) do update set sources = (
+            select coalesce(jsonb_agg(distinct s.e), '[]'::jsonb)
+            from jsonb_array_elements(
+              dreamer_curator_trajectories.sources || excluded.sources) s(e))
+          returning id`);
+        return opened.rows[0].id;
+      });
+    } catch (error) {
+      if (error instanceof DreamerLostClaim) return null;
+      throw error;
+    }
   },
 
   /**
@@ -73,13 +101,18 @@ const DreamerTrajectoryModel = {
     });
   },
 
-  /** Delete the trajectories opened before `before`; returns how many. */
-  async deleteOlderThan(before: Date): Promise<number> {
-    const deleted = await db
-      .delete(schema.dreamerCuratorTrajectoriesTable)
-      .where(lt(schema.dreamerCuratorTrajectoriesTable.createdAt, before))
-      .returning({ id: schema.dreamerCuratorTrajectoriesTable.id });
-    return deleted.length;
+  /**
+   * Delete the trajectories past retention, and, as a backstop for a
+   * withdrawal that did not purge (one an older version handled), those
+   * whose sources a tombstone or a deleted person withdraws. Returns how
+   * many it deleted.
+   */
+  async sweep(): Promise<number> {
+    const expired = await db.execute(sql`
+      delete from dreamer_curator_trajectories
+      where created_at < now() - make_interval(days => ${DREAMER_TRAJECTORY_RETENTION_DAYS})
+      returning id`);
+    return expired.rows.length + (await purgeWithdrawnTrajectories(db));
   },
 };
 

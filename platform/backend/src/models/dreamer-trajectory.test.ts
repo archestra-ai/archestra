@@ -1,9 +1,11 @@
+import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import db, { schema } from "@/database";
 import { describe, expect, test } from "@/test";
 import { dreamerEvidence } from "./dreamer-evidence";
 import DreamerRunModel from "./dreamer-run";
 import DreamerTrajectoryModel from "./dreamer-trajectory";
+import { dreamerTransaction } from "./dreamer-write";
 
 describe("DreamerTrajectoryModel", () => {
   const publish = (piece: {
@@ -82,11 +84,13 @@ describe("DreamerTrajectoryModel", () => {
       lease,
       scopeKey: "repo:github.com/acme/app",
       recordIds: [await recordOf(alice, "s1"), await recordOf(bob, "b1")],
+      labels: [],
     });
     const other = await DreamerTrajectoryModel.open({
       lease,
       scopeKey: `personal:${bob}`,
       recordIds: [await recordOf(bob, "b1")],
+      labels: [],
     });
     if (!quoting || !other) throw new Error("a trajectory was not opened");
     await turn(quoting, 0);
@@ -134,6 +138,7 @@ describe("DreamerTrajectoryModel", () => {
           lease: await claimedRun(organizationId),
           scopeKey: "repo:github.com/acme/app",
           recordIds: [await recordOf(userId, pieceKey)],
+          labels: [],
         }),
       );
     }
@@ -169,37 +174,122 @@ describe("DreamerTrajectoryModel", () => {
         lease,
         scopeKey: "repo:github.com/acme/app",
         recordIds: [recordId],
+        labels: [],
       }),
     ).toBeNull();
     expect(await trajectoryIds()).toEqual([]);
   });
 
-  test("the sweep deletes the trajectories opened before its cutoff, with their turns", async ({
+  test("a scope opened again keeps the sources of its earlier attempt: its turns stay, and so may their quotes", async ({
     makeOrganization,
+    makeUser,
   }) => {
     const organizationId = (await makeOrganization()).id;
+    const alice = (await makeUser()).id;
+    const bob = (await makeUser()).id;
+    await publish({ organizationId, userId: alice, pieceKey: "s1" });
+    await publish({ organizationId, userId: bob, pieceKey: "b1" });
     const lease = await claimedRun(organizationId);
-    const old = await DreamerTrajectoryModel.open({
+    const scope = {
       lease,
-      scopeKey: "old",
-      recordIds: [],
+      scopeKey: "repo:github.com/acme/app",
+      labels: [],
+    };
+    const first = await DreamerTrajectoryModel.open({
+      ...scope,
+      recordIds: [await recordOf(alice, "s1")],
     });
-    const fresh = await DreamerTrajectoryModel.open({
-      lease,
-      scopeKey: "fresh",
-      recordIds: [],
+    const again = await DreamerTrajectoryModel.open({
+      ...scope,
+      recordIds: [await recordOf(bob, "b1")],
     });
-    if (!old || !fresh) throw new Error("a trajectory was not opened");
+    expect(again).toBe(first);
+
+    await dreamerEvidence.retract({
+      organizationId,
+      userId: alice,
+      pieceKey: "s1",
+      reason: "deleted",
+    });
+
+    expect(await trajectoryIds()).toEqual([]);
+  });
+
+  test("the rejected feedback a brief quotes brings its label's pieces, which outlive their records", async ({
+    makeOrganization,
+    makeUser,
+  }) => {
+    const organizationId = (await makeOrganization()).id;
+    const alice = (await makeUser()).id;
+    const targetId = randomUUID();
+    await db.insert(schema.dreamerLabelsTable).values({
+      organizationId,
+      targetType: "proposal",
+      targetId,
+      label: "bad",
+      feedback: "quotes s1",
+      pieces: [{ userId: alice, pieceKey: "s1", promptHashes: null }],
+    });
+    await DreamerTrajectoryModel.open({
+      lease: await claimedRun(organizationId),
+      scopeKey: "repo:github.com/acme/app",
+      recordIds: [],
+      labels: [{ targetType: "proposal", targetId }],
+    });
+    expect(await trajectoryIds()).toHaveLength(1);
+
+    // No record of the piece is left; its tombstone still withdraws it.
+    await dreamerEvidence.retract({
+      organizationId,
+      userId: alice,
+      pieceKey: "s1",
+      reason: "deleted",
+    });
+
+    expect(await trajectoryIds()).toEqual([]);
+  });
+
+  test("the sweep deletes trajectories past retention, and those a withdrawal that did not purge left behind", async ({
+    makeOrganization,
+    makeUser,
+  }) => {
+    const organizationId = (await makeOrganization()).id;
+    const alice = (await makeUser()).id;
+    const bob = (await makeUser()).id;
+    await publish({ organizationId, userId: alice, pieceKey: "s1" });
+    await publish({ organizationId, userId: bob, pieceKey: "b1" });
+    const lease = await claimedRun(organizationId);
+    const open = async (scopeKey: string, recordIds: string[]) => {
+      const id = await DreamerTrajectoryModel.open({
+        lease,
+        scopeKey,
+        recordIds,
+        labels: [],
+      });
+      if (!id) throw new Error("a trajectory was not opened");
+      return id;
+    };
+    const old = await open("old", []);
+    const withdrawn = await open("withdrawn", [await recordOf(alice, "s1")]);
+    const kept = await open("kept", [await recordOf(bob, "b1")]);
     await turn(old, 0);
-    const cutoff = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000);
     await db
       .update(schema.dreamerCuratorTrajectoriesTable)
-      .set({ createdAt: new Date(cutoff.getTime() - 60_000) })
+      .set({ createdAt: sql`now() - interval '15 days'` })
       .where(eq(schema.dreamerCuratorTrajectoriesTable.id, old));
+    // A delete outside the evidence boundary tombstones the piece, as an
+    // older version's withdrawal would, without purging.
+    await dreamerTransaction((tx) =>
+      tx
+        .delete(schema.dreamerRecordsTable)
+        .where(eq(schema.dreamerRecordsTable.userId, alice)),
+    );
+    expect(await trajectoryIds()).toHaveLength(3);
 
-    expect(await DreamerTrajectoryModel.deleteOlderThan(cutoff)).toBe(1);
+    expect(await DreamerTrajectoryModel.sweep()).toBe(2);
 
-    expect(await trajectoryIds()).toEqual([fresh]);
+    expect(await trajectoryIds()).toEqual([kept]);
+    expect(withdrawn).not.toBe(kept);
     expect(await db.select().from(schema.dreamerCuratorTurnsTable)).toEqual([]);
   });
 });

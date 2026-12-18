@@ -88,24 +88,16 @@ pub struct WeightConfig {
     /// An insight below this weight gets no proposal.
     #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub w_min: f64,
-    /// A new skill needs at least this weight.
-    #[cfg_attr(feature = "ts", ts(optional = nullable))]
-    pub new_skill_w_min: f64,
-    #[cfg_attr(feature = "ts", ts(optional = nullable))]
-    pub min_lines: u32,
+    /// The budget at `w = 1`.
     #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub max_lines: u32,
+    /// Convexity of `B(w)`: low weights buy disproportionately few lines.
     #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub gamma: f64,
-    /// Files longer than this many lines may grow only proportionally less.
+    /// `E`: the hard ceiling in lines of a file an agent loads into its context (a rule file, a
+    /// skill). No edit may grow such a file past it.
     #[cfg_attr(feature = "ts", ts(optional = nullable))]
-    pub target_soft_cap: u32,
-    /// A rule changes at most this many lines, whatever its budget.
-    #[cfg_attr(feature = "ts", ts(optional = nullable))]
-    pub rule_max_lines: u32,
-    /// A setup fix changes at most this many lines, whatever its budget.
-    #[cfg_attr(feature = "ts", ts(optional = nullable))]
-    pub setup_max_lines: u32,
+    pub context_cap: u32,
 }
 
 impl Default for WeightConfig {
@@ -113,13 +105,9 @@ impl Default for WeightConfig {
         Self {
             coefficients: Coefficients::default(),
             w_min: 0.20,
-            new_skill_w_min: 0.45,
-            min_lines: 2,
             max_lines: 120,
             gamma: 1.5,
-            target_soft_cap: 150,
-            rule_max_lines: 10,
-            setup_max_lines: 15,
+            context_cap: 150,
         }
     }
 }
@@ -144,32 +132,26 @@ impl WeightConfig {
                 "coefficients must be finite and >= 0",
             ));
         }
-        if ![self.w_min, self.new_skill_w_min]
-            .iter()
-            .all(|x| (0.0..=1.0).contains(x))
-        {
-            return Err(WeightError::InvalidConfig(
-                "w_min and new_skill_w_min must be in [0, 1]",
-            ));
+        if !(0.0..=1.0).contains(&self.w_min) {
+            return Err(WeightError::InvalidConfig("w_min must be in [0, 1]"));
         }
-        if self.min_lines > self.max_lines {
-            return Err(WeightError::InvalidConfig("min_lines > max_lines"));
+        if self.max_lines == 0 {
+            return Err(WeightError::InvalidConfig("max_lines must be >= 1"));
         }
-        if !self.gamma.is_finite() || self.gamma <= 0.0 {
-            return Err(WeightError::InvalidConfig("gamma must be finite and > 0"));
+        if !self.gamma.is_finite() || self.gamma < 1.0 {
+            return Err(WeightError::InvalidConfig("gamma must be finite and >= 1"));
         }
-        if self.target_soft_cap == 0 {
-            return Err(WeightError::InvalidConfig("target_soft_cap must be >= 1"));
+        if self.context_cap == 0 {
+            return Err(WeightError::InvalidConfig("context_cap must be >= 1"));
         }
         Ok(())
     }
 
-    /// `B = round(MIN + (MAX - MIN) * w^gamma)`.
+    /// `B = max(1, round(max_lines * w^gamma))`.
     pub fn budget(&self, w: Weight) -> LineBudget {
-        let span = f64::from(self.max_lines.saturating_sub(self.min_lines));
-        let b = f64::from(self.min_lines) + span * w.0.powf(self.gamma);
-        // `as` saturates; b is within [min_lines, max_lines] for a valid config.
-        LineBudget(b.round() as u32)
+        let b = f64::from(self.max_lines) * w.0.powf(self.gamma);
+        // `as` saturates; b is within [0, max_lines] for a valid config.
+        LineBudget((b.round() as u32).max(1))
     }
 }
 
@@ -303,7 +285,7 @@ mod tests {
         );
         let w = weight(&i, &config).unwrap();
         assert_weight(w, 0.52809);
-        assert_eq!(config.budget(w), LineBudget(47));
+        assert_eq!(config.budget(w), LineBudget(46));
     }
 
     #[test]
@@ -343,18 +325,39 @@ mod tests {
         ));
         assert!(Weight::new(1.5).is_err());
         assert!(serde_json::from_str::<Weight>("-0.1").is_err());
-        let bad = WeightConfig {
-            target_soft_cap: 0,
-            ..WeightConfig::default()
-        };
-        assert!(bad.validate().is_err());
+        let invalid = [
+            WeightConfig {
+                max_lines: 0,
+                ..WeightConfig::default()
+            },
+            WeightConfig {
+                gamma: 0.99,
+                ..WeightConfig::default()
+            },
+            WeightConfig {
+                gamma: f64::INFINITY,
+                ..WeightConfig::default()
+            },
+            WeightConfig {
+                context_cap: 0,
+                ..WeightConfig::default()
+            },
+            WeightConfig {
+                w_min: 1.1,
+                ..WeightConfig::default()
+            },
+        ];
+        for bad in invalid {
+            assert!(bad.validate().is_err(), "{bad:?}");
+        }
         assert!(WeightConfig::default().validate().is_ok());
     }
 
     #[test]
-    fn budget_spans_min_to_max() {
+    fn budget_spans_one_to_max() {
         let config = WeightConfig::default();
-        assert_eq!(config.budget(Weight::new(0.0).unwrap()), LineBudget(2));
+        assert_eq!(config.budget(Weight::new(0.0).unwrap()), LineBudget(1));
+        assert_eq!(config.budget(Weight::new(0.5).unwrap()), LineBudget(42));
         assert_eq!(config.budget(Weight::new(1.0).unwrap()), LineBudget(120));
     }
 }

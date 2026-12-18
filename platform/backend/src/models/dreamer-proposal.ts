@@ -1,5 +1,6 @@
 import {
   type DreamerChangeKind,
+  type DreamerHandoffOwner,
   type DreamerProposalBody,
   DreamerProposalBodySchema,
   type DreamerScope,
@@ -78,6 +79,7 @@ class DreamerProposalModel {
         runId: table.runId,
         runSeq: runs.seq,
         changeKind: table.changeKind,
+        recipient: sql<DreamerHandoffOwner | null>`${table.body} -> 'handoff' ->> 'owner'`,
         scope: table.scope,
         canonicalRepo: proposalCanonicalRepo(),
         citedPeople: proposalPeople(),
@@ -172,6 +174,8 @@ export default DreamerProposalModel;
 export type DreamerProposalIdentity = {
   runSeq: number;
   changeKind: DreamerChangeKind;
+  /** Whom a handoff is for: a handoff for someone else is another intent. */
+  recipient: DreamerHandoffOwner | null;
   scope: DreamerScope;
   /** The one canonical repo its live citations bind to, or null. */
   canonicalRepo: string | null;

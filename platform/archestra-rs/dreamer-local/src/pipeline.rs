@@ -966,8 +966,8 @@ async fn curate<L: Llm>(
     });
     let budgets = json!({
         "batch_lines": ctx.batch_budget.0,
-        "rule_max_lines": ctx.weight.rule_max_lines,
-        "setup_max_lines": ctx.weight.setup_max_lines,
+        "max_lines": ctx.weight.max_lines,
+        "context_cap": ctx.weight.context_cap,
     });
     let host = Arc::new(Mutex::new(ScopeHost::new(
         ctx,

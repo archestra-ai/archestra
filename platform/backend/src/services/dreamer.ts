@@ -1116,6 +1116,7 @@ function supersededAmong(
   const groupOf = (identity: DreamerProposalIdentity) =>
     JSON.stringify([
       identity.changeKind,
+      identity.recipient,
       identity.scope,
       identity.canonicalRepo,
       identity.scope === "team" ? null : identity.citedPeople,

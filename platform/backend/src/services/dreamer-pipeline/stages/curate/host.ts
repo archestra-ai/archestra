@@ -25,6 +25,7 @@ import {
   type CuratorProgress,
   destinationName,
   type KeptResolved,
+  type KeptResolveResult,
   type Receipt,
   type ScopeProgress,
   unique,
@@ -190,6 +191,7 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
     }
     let result: Wire.ResolveTargetResult;
     let resolved: KeptResolved | null = null;
+    let resolvedScope: Wire.ResolvedScope | null = null;
     if (typeof target === "string") {
       result = { status: "abstain", reason: target };
     } else if (unreadable) {
@@ -202,7 +204,14 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
         context: this.context(),
         team_people: this.params.scope.teamPeople,
       });
-      if ("resolved" in outcome) {
+      if ("resolved_scope" in outcome) {
+        resolvedScope = outcome.resolved_scope;
+        result = {
+          status: "resolved_scope",
+          destination: destinationName(resolvedScope.destination),
+          budget_lines: resolvedScope.budget,
+        };
+      } else if ("resolved" in outcome) {
         const base = outcome.resolved.base;
         resolved = {
           ...outcome.resolved,
@@ -216,7 +225,10 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
           destination: destinationName(outcome.resolved.destination),
           base_text: base.state === "existing" ? base.text : "",
           base_hash: base.state === "existing" ? base.hash : "",
+          base_lines: outcome.resolved.base_lines,
+          context_cap: outcome.resolved.context_cap,
           remaining_budget_lines: outcome.resolved.remaining_budget,
+          allowed_growth_lines: outcome.resolved.allowed_growth,
         };
       } else {
         result = { status: "abstain", reason: describe(outcome.abstain) };
@@ -227,16 +239,9 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
       turn: call.turn,
       callId: call.toolCallId,
       target: JSON.stringify(target),
-      result:
-        result.status === "resolved"
-          ? {
-              status: result.status,
-              destination: result.destination,
-              base_hash: result.base_hash,
-              remaining_budget_lines: result.remaining_budget_lines,
-            }
-          : result,
+      result: keptResult(result),
       resolved,
+      resolvedScope,
     });
     await this.save();
     await this.logHostResult(call, "resolve_target", result);
@@ -275,15 +280,25 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
 
     const target = sinkTargetOf(this.params, args);
     if (typeof target === "string") return reject(target);
-    // A resumed run may reach a submission before it names the target again.
-    await this.bases.freeze(target);
-    const resolved = this.resolved(JSON.stringify(target));
-    if (!resolved) return reject("call resolve_target for this target first");
-    if (resolved === BASE_CHANGED) return reject(BASE_CHANGED);
+    const others: Wire.TargetRef[] = [];
+    for (const file of args.additional_files ?? []) {
+      const other = sinkTargetOf(this.params, { ...args, target: file.target });
+      if (typeof other === "string") return reject(other);
+      others.push(other);
+    }
+    // A resumed run may reach a submission before it names the targets again.
+    for (const t of [target, ...others]) await this.bases.freeze(t);
+    const receipt = this.resolved(target, others);
+    if (typeof receipt === "string") return reject(receipt);
     const draft: Wire.ProposalDraft = {
       ...args,
       target,
       edits: args.edits.map(wireEdit),
+      additional_files: (args.additional_files ?? []).map((file, i) => ({
+        target: others[i],
+        edits: file.edits.map(wireEdit),
+      })),
+      handoff: args.handoff ?? null,
     };
     const unsearched = await this.grounding.lookUp(draft.grounding);
     if (unsearched) return reject(unsearched);
@@ -296,7 +311,7 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
         const before = this.ledger();
         const outcome = dreamerCore.sinkSubmit({
           draft,
-          resolved,
+          receipt,
           ledger: before,
           context: this.context(),
           team_people: this.params.scope.teamPeople,
@@ -304,6 +319,13 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
         if ("rejected" in outcome) return reject(describe(outcome.rejected));
 
         const { routed } = outcome;
+        // A handoff takes no ledger room, so only its intent keeps a run
+        // from handing the same thing to the same recipient twice.
+        if (routed.change === "handoff" && this.handedOffInRun(routed)) {
+          return reject(
+            "this run already handed this off to the same recipient: extend that handoff's insights or propose something else",
+          );
+        }
         if (await this.proposedBefore(routed)) {
           return reject(
             "exactly this change was proposed before: propose something else or nothing",
@@ -316,7 +338,10 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
             scopeLedger(this.params.scope),
             before,
             outcome.ledger,
-            routed.destination,
+            [
+              routed.destination,
+              ...routed.additional_files.map((file) => file.destination),
+            ],
           ),
         );
       });
@@ -341,7 +366,9 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
     kept: Extract<Receipt, { tool: "resolve_target" }>,
   ): Wire.ResolveTargetResult {
     const { result, resolved } = kept;
-    if (result.status === "abstain") return result;
+    if (result.status === "abstain" || result.status === "resolved_scope") {
+      return result;
+    }
     if (resolved?.base.state !== "existing")
       return { ...result, base_text: "" };
     const text = this.bases.text(resolved.destination, resolved.base.hash);
@@ -387,18 +414,67 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
     return mergedLedger(this.params.progress.scopes.map(scopeLedger));
   }
 
-  /** The sink's last resolve of `target`, its base text read again. */
-  private resolved(target: string): Wire.Resolved | typeof BASE_CHANGED | null {
+  /**
+   * The sink's last resolves of a draft's targets, as `sinkSubmit` takes
+   * them, their base texts read again; or why the draft cannot be submitted.
+   */
+  private resolved(
+    target: Wire.TargetRef,
+    others: Wire.TargetRef[],
+  ): Wire.SinkReceipt | string {
+    const primary = this.lastResolve(target);
+    if (!primary) return "call resolve_target for this target first";
+    if (primary === BASE_CHANGED || "scope" in primary) return primary;
+    const additional: Wire.Resolved[] = [];
+    for (const other of others) {
+      const found = this.lastResolve(other);
+      if (found === BASE_CHANGED) return found;
+      if (!found || !("file" in found)) {
+        return "call resolve_target for every additional file first, then submit";
+      }
+      additional.push(found.file.resolved);
+    }
+    return { file: { resolved: primary.file.resolved, additional } };
+  }
+
+  /** The last resolve of one target; a file's with its base text read again. */
+  private lastResolve(
+    target: Wire.TargetRef,
+  ): Wire.SinkReceipt | typeof BASE_CHANGED | null {
+    const key = JSON.stringify(target);
     const kept = this.params.scope.receipts.findLast(
-      (r) => r.tool === "resolve_target" && r.target === target && r.resolved,
+      (r) =>
+        r.tool === "resolve_target" &&
+        r.target === key &&
+        (r.resolved || r.resolvedScope),
     );
-    if (kept?.tool !== "resolve_target" || !kept.resolved) return null;
+    if (kept?.tool !== "resolve_target") return null;
+    if (kept.resolvedScope) return { scope: kept.resolvedScope };
+    if (!kept.resolved) return null;
     const { resolved } = kept;
     const { base } = resolved;
-    if (base.state !== "existing") return { ...resolved, base };
+    if (base.state !== "existing") {
+      return { file: { resolved: { ...resolved, base }, additional: [] } };
+    }
     const text = this.bases.text(resolved.destination, base.hash);
     if (text === undefined) return BASE_CHANGED;
-    return { ...resolved, base: { ...base, text } };
+    return {
+      file: {
+        resolved: { ...resolved, base: { ...base, text } },
+        additional: [],
+      },
+    };
+  }
+
+  private handedOffInRun(routed: Wire.Routed): boolean {
+    return this.params.progress.scopes.some((scope) =>
+      scope.receipts.some(
+        (r) =>
+          r.tool === "submit_proposal" &&
+          r.routed?.change === "handoff" &&
+          r.routed.intent_key === routed.intent_key,
+      ),
+    );
   }
 
   /** The same edit, by its fingerprint: in this run, or any proposal the organization has. */
@@ -463,6 +539,25 @@ function sinkTargetOf(
         : noOwner;
     case "personal_rule":
       return owner ? { kind: "personal_rule", owner } : noOwner;
+    case "repo_handoff":
+      return inRepo
+        ? { kind: "repo_handoff", repo: inRepo }
+        : "no_checkout: this scope has no repository";
+    case "personal_handoff":
+      return owner ? { kind: "personal_handoff", owner } : noOwner;
+  }
+}
+
+/** A resolve answer as its receipt keeps it: without the base's text. */
+function keptResult(result: Wire.ResolveTargetResult): KeptResolveResult {
+  switch (result.status) {
+    case "resolved": {
+      const { base_text: _, ...kept } = result;
+      return kept;
+    }
+    case "resolved_scope":
+    case "abstain":
+      return result;
   }
 }
 
@@ -489,6 +584,7 @@ function mergedLedger(ledgers: Wire.SinkLedger[]): Wire.SinkLedger {
               ...seen,
               accepted: [...seen.accepted, ...target.accepted],
               changed: seen.changed + target.changed,
+              grown: (seen.grown ?? 0) + (target.grown ?? 0),
             }
           : target,
       );
@@ -498,32 +594,33 @@ function mergedLedger(ledgers: Wire.SinkLedger[]): Wire.SinkLedger {
 }
 
 /**
- * The scope's own ledger after the sink accepted one edit of `destination`
- * on the shared ledger `before`, which it returned as `after`.
+ * The scope's own ledger after the sink accepted one proposal's edits of
+ * `destinations` on the shared ledger `before`, which it returned as `after`.
  */
 function ownLedgerAfter(
   own: Wire.SinkLedger,
   before: Wire.SinkLedger,
   after: Wire.SinkLedger,
-  destination: Wire.Destination,
+  destinations: Wire.Destination[],
 ): Wire.SinkLedger {
-  const name = destinationName(destination);
-  const of = (ledger: Wire.SinkLedger) =>
-    ledger.targets.find((t) => destinationName(t.destination) === name);
-  const added = of(after);
-  if (!added) return own;
-  return mergedLedger([
-    own,
-    {
-      targets: [
-        {
-          ...added,
-          accepted: added.accepted.slice(of(before)?.accepted.length ?? 0),
-          changed: added.changed - (of(before)?.changed ?? 0),
-        },
-      ],
-    },
-  ]);
+  const added = destinations.flatMap((destination) => {
+    const name = destinationName(destination);
+    const of = (ledger: Wire.SinkLedger) =>
+      ledger.targets.find((t) => destinationName(t.destination) === name);
+    const now = of(after);
+    const was = of(before);
+    return now
+      ? [
+          {
+            ...now,
+            accepted: now.accepted.slice(was?.accepted.length ?? 0),
+            changed: now.changed - (was?.changed ?? 0),
+            grown: (now.grown ?? 0) - (was?.grown ?? 0),
+          },
+        ]
+      : [];
+  });
+  return mergedLedger([own, { targets: added }]);
 }
 
 /** A sink error as the agent reads it: its code, then its details. */

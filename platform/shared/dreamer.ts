@@ -22,6 +22,7 @@ export const DreamerChangeKindSchema = z.enum([
   "skill_edit",
   "new_skill",
   "setup",
+  "handoff",
 ]);
 export type DreamerChangeKind = z.infer<typeof DreamerChangeKindSchema>;
 
@@ -400,9 +401,43 @@ export const DreamerGroundingSchema = z.object({
     "skill",
     "table",
     "route",
+    /** A phrase of the cited sessions: a handoff to a person may rest on it alone. */
+    "evidence",
   ]),
   value: z.string(),
 });
+
+/** Whom a handoff is for. */
+export const DreamerHandoffOwnerSchema = z.enum(["coding_agent", "human"]);
+export type DreamerHandoffOwner = z.infer<typeof DreamerHandoffOwnerSchema>;
+
+/**
+ * A problem no edit of the repo or of a person's setup fixes, written up for
+ * a coding agent or a person to act on.
+ */
+export const DreamerHandoffSchema = z.object({
+  title: z.string(),
+  owner: DreamerHandoffOwnerSchema,
+  problem: z.string(),
+  recommended_action: z.string(),
+});
+export type DreamerHandoff = z.infer<typeof DreamerHandoffSchema>;
+
+/** How a file's edits fit its line budget, as the sink counted them. */
+export const DreamerProposalFitSchema = z.object({
+  /** Lines added or rewritten: what the budget pays for. */
+  changed_lines: z.number().int(),
+  positive_net: z.number().int(),
+  /** Lines the file grows by; negative when it shrinks. */
+  net_lines: z.number().int(),
+  /** How much the file could grow. */
+  allowed_growth: z.number().int(),
+  /** The file's lines before the edits. */
+  base_lines: z.number().int(),
+  /** The ceiling of a file an agent loads into its context; null for any other file. */
+  context_cap: z.number().int().nullable(),
+});
+export type DreamerProposalFit = z.infer<typeof DreamerProposalFitSchema>;
 
 /** The change itself, as the Curator routed it. */
 export const DreamerProposalBodySchema = z.object({
@@ -410,21 +445,33 @@ export const DreamerProposalBodySchema = z.object({
   rationale: z.string(),
   to: z.object({
     scope: DreamerScopeSchema,
-    /** The file, relative to the repo's root or the person's home folder. */
-    path: z.string(),
+    /**
+     * The file, relative to the repo's root or the person's home folder;
+     * null for a handoff, which goes to a scope, not a file.
+     */
+    path: z.string().nullable(),
     /** The destination's key: its kind, repo or owner, and path. */
     destination: z.string(),
   }),
   /** Applied in order. */
   edits: z.array(DreamerProposalEditSchema),
+  /** The other files of the same repo a setup change edits at once. */
+  additional_files: z.array(
+    z.object({
+      path: z.string(),
+      destination: z.string(),
+      edits: z.array(DreamerProposalEditSchema),
+      fit: DreamerProposalFitSchema,
+    }),
+  ),
   grounding: z.array(DreamerGroundingSchema),
   weight: z.number(),
-  /** How many lines the proposal may change. */
+  /** How many lines the proposal may change, over all its files. */
   budget: z.number().int(),
-  fit: z.object({
-    changed_lines: z.number().int(),
-    positive_net: z.number().int(),
-  }),
+  /** Null for a handoff, which changes no file. */
+  fit: DreamerProposalFitSchema.nullable(),
+  /** Only for a handoff. */
+  handoff: DreamerHandoffSchema.nullable(),
   /** Only for a new skill. */
   new_skill: z
     .object({

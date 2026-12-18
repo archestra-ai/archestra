@@ -137,7 +137,10 @@ export declare function sinkLedgerNew(): string
  */
 export declare function sinkPath(raw: string, personal: boolean): string | null
 
-/** `resolve_target`: `SinkResolveRequest` JSON to `SinkResolveOutcome` JSON. */
+/**
+ * `resolve_target`: `SinkResolveRequest` JSON to `SinkResolveOutcome` JSON: a file target's
+ * `resolved`, a handoff target's `resolved_scope`, or the abstention.
+ */
 export declare function sinkResolve(inputJson: string): string
 
 /**

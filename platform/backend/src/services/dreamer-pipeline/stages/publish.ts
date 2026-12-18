@@ -114,7 +114,7 @@ function curatorDecisions(state: CuratorStage): DreamerRunDecision[] {
         changeKind: routed.change,
         scope: routed.audience,
         repo: routed.canonical_repo,
-        target: routed.destination.path,
+        target: targetOf(routed.destination),
         body: bodyOf(routed),
         sessionsN: routed.support.supporting,
         sessionsM: routed.support.eligible,
@@ -197,23 +197,57 @@ function bodyOf(routed: Wire.Routed): DreamerProposalBody {
     rationale: routed.rationale,
     to: {
       scope: routed.audience,
-      path: routed.destination.path,
+      path: pathOf(routed.destination),
       destination: destinationName(routed.destination),
     },
-    edits: routed.edits.map((edit) =>
-      "append" in edit
-        ? { old: "", new: edit.append.text }
-        : { old: edit.replace.anchor, new: edit.replace.with },
-    ),
+    edits: routed.edits.map(bodyEdit),
+    additional_files: routed.additional_files.map((file) => ({
+      path: targetOf(file.destination),
+      destination: destinationName(file.destination),
+      edits: file.edits.map(bodyEdit),
+      fit: file.fit,
+    })),
     grounding: routed.grounding,
     weight: routed.weight,
     budget: routed.budget,
     fit: routed.fit,
+    handoff: routed.handoff,
     new_skill:
       routed.change === "new_skill"
         ? { name: routed.skill, references: routed.references }
         : null,
   };
+}
+
+function bodyEdit(edit: Wire.Edit): DreamerProposalBody["edits"][number] {
+  return "append" in edit
+    ? { old: "", new: edit.append.text }
+    : { old: edit.replace.anchor, new: edit.replace.with };
+}
+
+/** The file a destination is; null for a handoff's scope. */
+function pathOf(destination: Wire.Destination): string | null {
+  switch (destination.kind) {
+    case "repo":
+    case "personal":
+      return destination.path;
+    case "repo_scope":
+    case "personal_scope":
+      return null;
+  }
+}
+
+/** What a proposal names as its target: its file, or a handoff's repo or `personal`. */
+function targetOf(destination: Wire.Destination): string {
+  switch (destination.kind) {
+    case "repo":
+    case "personal":
+      return destination.path;
+    case "repo_scope":
+      return destination.repo;
+    case "personal_scope":
+      return "personal";
+  }
 }
 
 /** The record of each cited piece, from the run's entries. */

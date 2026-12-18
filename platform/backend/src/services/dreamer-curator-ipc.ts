@@ -7,6 +7,7 @@ import {
   type DreamerCuratorTurnInput,
   type DreamerCuratorTurnPurpose,
   DreamerGroundingSchema,
+  DreamerHandoffSchema,
   DreamerProposalEditSchema,
   DreamerSkillReferenceSchema,
 } from "@archestra/shared/dreamer";
@@ -89,6 +90,8 @@ const TargetRefSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("personal_settings"), path: z.string() }),
   z.strictObject({ kind: z.literal("personal_skill"), name: z.string() }),
   z.strictObject({ kind: z.literal("personal_rule") }),
+  z.strictObject({ kind: z.literal("repo_handoff") }),
+  z.strictObject({ kind: z.literal("personal_handoff") }),
 ]);
 export const ResolveTargetArgsSchema: z.ZodType<Wire.ResolveTargetArgs> =
   z.strictObject({
@@ -106,6 +109,17 @@ export const SubmitProposalArgsSchema: z.ZodType<Wire.SubmitProposalArgs> =
     references: z
       .array(z.strictObject(DreamerSkillReferenceSchema.shape))
       .optional(),
+    /** Only for a setup: the other files of the same repo it edits at once. */
+    additional_files: z
+      .array(
+        z.strictObject({
+          target: TargetRefSchema,
+          edits: z.array(z.strictObject(DreamerProposalEditSchema.shape)),
+        }),
+      )
+      .optional(),
+    /** Only for a handoff: its brief. */
+    handoff: z.strictObject(DreamerHandoffSchema.shape).nullable().optional(),
     citations: z.array(z.string()),
     grounding: z.array(z.strictObject(DreamerGroundingSchema.shape)),
     rationale: z.string(),

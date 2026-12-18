@@ -11,7 +11,7 @@ use dreamer_core::evidence::EvidenceInput;
 use dreamer_core::grouper::GrouperLaneOutput;
 use dreamer_core::lanes::{LaneError, LanePlan};
 use dreamer_core::person::PersonAlias;
-use dreamer_core::sink::{ContentHash, Grounding, PersonalPath, RepoPath, SinkLedger};
+use dreamer_core::sink::{ContentHash, Grounding, PersonalPath, RepoPath, SinkLedger, TargetRef};
 use dreamer_core::weight::{WeightConfig, WeightError, WeightInputs};
 use dreamer_core::{
     AgentScope, CanonicalRepo, DreamerError, EntryOrigin, GrouperLaneInput, GrouperState,
@@ -27,8 +27,8 @@ mod wire;
 use wire::{
     ApplyEditsOutcome, ApplyEditsRequest, CanonicalRepoRequest, CheckoutBasePathRequest,
     CheckoutIndexRequest, CorpusAnswer, CorpusRequest, EligibilityRequest, ErrorCode,
-    LanesPlanOutcome, LanesPlanRequest, SinkResolveOutcome, SinkResolveRequest, SinkSubmitAnswer,
-    SinkSubmitOutcome, SinkSubmitRequest, WeighAnswer, WireError,
+    LanesPlanOutcome, LanesPlanRequest, SinkReceipt, SinkResolveOutcome, SinkResolveRequest,
+    SinkSubmitAnswer, SinkSubmitOutcome, SinkSubmitRequest, WeighAnswer, WireError,
 };
 
 impl WireError {
@@ -352,20 +352,39 @@ pub fn sink_ledger_new() -> napi::Result<String> {
     guarded(|| to_json(&SinkLedger::default()))
 }
 
-/// `resolve_target`: `SinkResolveRequest` JSON to `SinkResolveOutcome` JSON.
+/// `resolve_target`: `SinkResolveRequest` JSON to `SinkResolveOutcome` JSON: a file target's
+/// `resolved`, a handoff target's `resolved_scope`, or the abstention.
 #[napi]
 pub fn sink_resolve(input_json: String) -> napi::Result<String> {
     guarded(|| {
         let input: SinkResolveRequest = parse(&input_json, "sink resolve input")?;
-        let outcome = match dreamer_core::sink::resolve(
-            &input.target,
-            &input.citations,
-            &input.ledger,
-            &input.context,
-            TeamFloor::hosted(input.team_people),
-        ) {
-            Ok(resolved) => SinkResolveOutcome::Resolved(Box::new(resolved)),
-            Err(abstain) => SinkResolveOutcome::Abstain(abstain),
+        let floor = TeamFloor::hosted(input.team_people);
+        let outcome = match &input.target {
+            TargetRef::RepoHandoff { .. } | TargetRef::PersonalHandoff { .. } => {
+                match dreamer_core::sink::resolve_scope(
+                    &input.target,
+                    &input.citations,
+                    &input.context,
+                    floor,
+                ) {
+                    Ok(resolved) => SinkResolveOutcome::ResolvedScope(Box::new(resolved)),
+                    Err(abstain) => SinkResolveOutcome::Abstain(abstain),
+                }
+            }
+            TargetRef::RepoFile { .. }
+            | TargetRef::RepoSkill { .. }
+            | TargetRef::PersonalSettings { .. }
+            | TargetRef::PersonalSkill { .. }
+            | TargetRef::PersonalRule { .. } => match dreamer_core::sink::resolve(
+                &input.target,
+                &input.citations,
+                &input.ledger,
+                &input.context,
+                floor,
+            ) {
+                Ok(resolved) => SinkResolveOutcome::Resolved(Box::new(resolved)),
+                Err(abstain) => SinkResolveOutcome::Abstain(abstain),
+            },
         };
         to_json(&outcome)
     })
@@ -378,13 +397,24 @@ pub fn sink_resolve(input_json: String) -> napi::Result<String> {
 pub fn sink_submit(input_json: String) -> napi::Result<String> {
     guarded(|| {
         let mut input: SinkSubmitRequest = parse(&input_json, "sink submit input")?;
-        let outcome = match dreamer_core::sink::submit(
-            &input.draft,
-            &input.resolved,
-            &mut input.ledger,
-            &input.context,
-            TeamFloor::hosted(input.team_people),
-        ) {
+        let floor = TeamFloor::hosted(input.team_people);
+        let routed = match &input.receipt {
+            SinkReceipt::File {
+                resolved,
+                additional,
+            } => dreamer_core::sink::submit(
+                &input.draft,
+                resolved,
+                additional,
+                &mut input.ledger,
+                &input.context,
+                floor,
+            ),
+            SinkReceipt::Scope(resolved) => {
+                dreamer_core::sink::submit_handoff(&input.draft, resolved, &input.context, floor)
+            }
+        };
+        let outcome = match routed {
             Ok(routed) => SinkSubmitOutcome::Routed(Box::new(routed)),
             Err(rejected) => SinkSubmitOutcome::Rejected(rejected),
         };

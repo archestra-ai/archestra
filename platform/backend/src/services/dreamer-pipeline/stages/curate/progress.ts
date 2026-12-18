@@ -66,6 +66,8 @@ export type Receipt =
       target: string;
       result: KeptResolveResult;
       resolved: KeptResolved | null;
+      /** A handoff target's resolve: a scope, no file. */
+      resolvedScope?: Wire.ResolvedScope | null;
     }
   | {
       tool: "submit_proposal";
@@ -122,9 +124,12 @@ export type PersonalSetup = {
  * whole state is written on every receipt, so a base's text stays out of it
  * and comes again from the pinned checkout.
  */
-type KeptResolveResult =
+export type KeptResolveResult =
   | Omit<Extract<Wire.ResolveTargetResult, { status: "resolved" }>, "base_text">
-  | Extract<Wire.ResolveTargetResult, { status: "abstain" }>;
+  | Extract<
+      Wire.ResolveTargetResult,
+      { status: "resolved_scope" } | { status: "abstain" }
+    >;
 
 export type KeptResolved = Omit<Wire.Resolved, "base"> & {
   base:
@@ -154,9 +159,16 @@ export function pieceOf(entry: RunEntry): DreamerPieceId {
 }
 
 export function destinationName(destination: Wire.Destination): string {
-  return destination.kind === "repo"
-    ? `repo:${destination.repo}:${destination.path}`
-    : `personal:${destination.owner}:${destination.path}`;
+  switch (destination.kind) {
+    case "repo":
+      return `repo:${destination.repo}:${destination.path}`;
+    case "personal":
+      return `personal:${destination.owner}:${destination.path}`;
+    case "repo_scope":
+      return `repo:${destination.repo}`;
+    case "personal_scope":
+      return `personal:${destination.owner}`;
+  }
 }
 
 export function unique<T>(items: T[]): T[] {

@@ -12,7 +12,13 @@ import { Textarea } from "@/components/ui/textarea";
 import { useRouter } from "@/lib/navigation";
 import { ApplyStatus } from "./apply-status";
 import { type DreamerProposal, useDreamerProposals } from "./dreamer.query";
-import { listQuery, ofLabel } from "./dreamer.utils";
+import {
+  budgetLabel,
+  listQuery,
+  ofLabel,
+  sortProposals,
+  weightLabel,
+} from "./dreamer.utils";
 import { goesToColumn, proposalColumn, ratingColumn } from "./proposal-columns";
 import { useLabelForm } from "./use-label-form";
 
@@ -42,6 +48,11 @@ export function ProposalsTab({
     owner,
     enabled: ready,
   });
+  // A proposal's page steps through the list in this same order.
+  const sorted = useMemo(
+    () => sortProposals(proposals.data ?? []),
+    [proposals.data],
+  );
 
   if (proposals.isLoadingError) {
     return (
@@ -55,7 +66,7 @@ export function ProposalsTab({
   return (
     <DataTable
       columns={columns}
-      data={proposals.data ?? []}
+      data={sorted}
       flexibleColumnIds={["proposal"]}
       hideSelectedCount
       urlPagination
@@ -78,6 +89,18 @@ export function ProposalsTab({
 const columnsFor = (query: string): ColumnDef<DreamerProposal>[] => [
   proposalColumn(query),
   goesToColumn,
+  {
+    id: "weight",
+    header: "Weight",
+    size: 90,
+    cell: ({ row }) => <span>{weightLabel(row.original.body.weight)}</span>,
+  },
+  {
+    id: "budget",
+    header: "Budget",
+    size: 100,
+    cell: ({ row }) => <span>{budgetLabel(row.original.body.budget)}</span>,
+  },
   {
     id: "pieces",
     header: "Pieces",

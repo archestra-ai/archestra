@@ -166,8 +166,6 @@ class DreamerRecordModel {
         and(
           eq(table.organizationId, organizationId),
           sql`(${ofTheSessions} or ${named})`,
-          // A tombstoned piece's record, recreated by an older worker, is
-          // not evidence.
           sql`not ${withdrawn(table)}`,
         ),
       )
@@ -279,7 +277,7 @@ export type DreamerCorpusPiece = {
   skipped: boolean;
   /** Tasks but no problems: still part of the work done. */
   taskOnly: boolean;
-  /** `tool_errors + 2 * interruptions`; 0 for a record mined before it was kept. */
+  /** `tool_errors + 2 * interruptions`; 0 when the record has none. */
   friction: number;
 };
 

@@ -1,8 +1,7 @@
 import { z } from "zod";
 import { PaginationQuerySchema } from "./pagination";
 
-// Limits on what a record may carry. Defined first: the schemas below read
-// them as the module loads.
+// Limits on what a record may carry.
 const TEXT_MAX = 20_000;
 const NAME_MAX = 1_000;
 const ITEMS_MAX = 500;
@@ -37,20 +36,17 @@ export const DreamerLabelValueSchema = z.enum(["good", "bad"]);
 export type DreamerLabelValue = z.infer<typeof DreamerLabelValueSchema>;
 
 /**
- * A Sink applies a proposal somewhere. `pull_request` opens a pull request
- * with a shared change in the repo it is for. `archestra_cli` is the
- * `archestra` program on the person's computer: it writes a personal change
- * to their own files (`archestra dreamer apply`) and says how it went.
+ * Where a proposal is applied: `pull_request` opens a pull request with a
+ * shared change; `archestra_cli` writes a personal change to the person's
+ * own files (`archestra dreamer apply`).
  */
 export const DreamerSinkIdSchema = z.enum(["pull_request", "archestra_cli"]);
 export type DreamerSinkId = z.infer<typeof DreamerSinkIdSchema>;
 
 /**
- * Where an apply is: `running` until its Sink finishes (a Sink that works in
- * the background stays here and is checked later), then `done` or `failed`.
- * `undoing`: the Undo button of a change applied on the person's computer was
- * clicked, and the undo waits for that computer. A failed undo goes back to
- * `done`, with why in `error`.
+ * `running` until its Sink finishes, then `done` or `failed`. `undoing`: an
+ * undo of a change applied on the person's computer waits for that computer;
+ * a failed undo goes back to `done`, with why in `error`.
  */
 export const DreamerApplyStateSchema = z.enum([
   "running",
@@ -211,65 +207,45 @@ export type DreamerThresholds = z.infer<typeof DreamerThresholdsSchema>;
  * An LLM key and one of its models. A null key is the organization's default
  * key and model; then the model is null too.
  */
-export const PutDreamerSettingsBodySchema = z
-  .object({
-    minerLlmApiKeyId: z.string().uuid().nullable(),
-    minerModelId: z.string().uuid().nullable(),
-    runLlmApiKeyId: z.string().uuid().nullable(),
-    runModelId: z.string().uuid().nullable(),
-    /**
-     * The Grouper's model, one of the run's key (the organization's default
-     * key when the run has none); null for the run's model.
-     */
-    grouperModelId: z.string().uuid().nullable(),
-    /**
-     * Mine through OpenRouter's Batch API, where the Miner's model is served
-     * by OpenRouter.
-     */
-    minerBatch: z.boolean(),
-    thresholds: DreamerThresholdsSchema,
-  })
-  .refine(
-    (body) =>
-      !!body.minerLlmApiKeyId === !!body.minerModelId &&
-      !!body.runLlmApiKeyId === !!body.runModelId,
-    "Choose a model with each LLM API key",
-  );
-export type PutDreamerSettingsBody = z.infer<
-  typeof PutDreamerSettingsBodySchema
->;
-
-export const DreamerSettingsSchema = z.object({
+const DreamerSettingsFieldsSchema = z.object({
   minerLlmApiKeyId: z.string().uuid().nullable(),
   minerModelId: z.string().uuid().nullable(),
   runLlmApiKeyId: z.string().uuid().nullable(),
   runModelId: z.string().uuid().nullable(),
+  /** One of the run's key's models; null for the run's model. */
   grouperModelId: z.string().uuid().nullable(),
+  /** Mine through OpenRouter's Batch API, where OpenRouter serves the Miner's model. */
   minerBatch: z.boolean(),
   thresholds: DreamerThresholdsSchema,
+});
+
+export const PutDreamerSettingsBodySchema = DreamerSettingsFieldsSchema.refine(
+  (body) =>
+    !!body.minerLlmApiKeyId === !!body.minerModelId &&
+    !!body.runLlmApiKeyId === !!body.runModelId,
+  "Choose a model with each LLM API key",
+);
+export type PutDreamerSettingsBody = z.infer<
+  typeof PutDreamerSettingsBodySchema
+>;
+
+export const DreamerSettingsSchema = DreamerSettingsFieldsSchema.extend({
   /** The pipeline's own thresholds. */
   defaultThresholds: DreamerThresholdsSchema,
   updatedAt: z.date().nullable(),
 });
 export type DreamerSettings = z.infer<typeof DreamerSettingsSchema>;
 
-/**
- * What the Curator may read beyond public github.com repositories: the
- * organization's GitHub App, and the repositories it may read with it. Only
- * organization admins read or change it.
- */
+/** What the Curator may read beyond public github.com repositories (admins only). */
 export const DreamerRepoAccessSchema = z.object({
   /**
-   * A GitHub App or a GitHub token of the organization: it reads the listed
-   * repositories and opens the pull requests of shared changes in them. Null
-   * reads public repos only, and opens no pull request.
+   * The organization's GitHub App or token: it reads the listed repositories
+   * and opens pull requests in them. Null: public repos only, no pull request.
    */
   githubAppConfigId: z.string().uuid().nullable(),
   /**
-   * The only repositories the App reads, as canonical `host/owner/repo`; a
-   * session can name any repo, so the App never reads one not listed. Null
-   * or empty (stored as null): public github.com repositories only,
-   * anonymously.
+   * The only repositories the App reads, as canonical `host/owner/repo`: a
+   * session can name any repo. Null: public github.com repositories only.
    */
   repoAllowlist: z
     .array(z.string().min(1).max(NAME_MAX))
@@ -348,31 +324,19 @@ export const DreamerInsightSchema = z.object({
 });
 export type DreamerInsight = z.infer<typeof DreamerInsightSchema>;
 
-/**
- * An insight as the insights list shows it. Counted over the entries and
- * proposals the viewer may see.
- */
+/** An insight as the list shows it, counted over what the viewer may see. */
 export const DreamerInsightSummarySchema = DreamerInsightSchema.extend({
   taskCount: z.number().int(),
   problemCount: z.number().int(),
-  /**
-   * The sessions its entries come from: the pieces a session was cut into
-   * at its compactions count once.
-   */
+  /** The sessions its entries come from; a session's pieces count once. */
   sessions: z.number().int(),
   /** The pieces its entries come from: one record each. */
   pieces: z.number().int(),
-  /**
-   * The pieces the run that last changed it looked at: that run's
-   * proposals' `corpusPieces`. Null when that run made no proposal.
-   */
+  /** `corpusPieces` of the run that last changed it; null when that run made no proposal. */
   corpusPieces: z.number().int().nullable(),
   /** The proposals made from it. */
   proposalCount: z.number().int(),
-  /**
-   * The people its entries come from: all of them, not only those the viewer
-   * may see.
-   */
+  /** All the people its entries come from, not only those the viewer may see. */
   peopleCount: z.number().int(),
 });
 export type DreamerInsightSummary = z.infer<typeof DreamerInsightSummarySchema>;
@@ -483,9 +447,7 @@ export const DreamerDeviceProposalSchema = z.object({
   id: z.string().uuid(),
   changeKind: DreamerChangeKindSchema,
   target: z.string(),
-  /** Why: the Curator's rationale. */
   why: z.string(),
-  /** Applied in order. */
   edits: z.array(DreamerProposalEditSchema),
   /** A new skill's reference files. */
   references: z.array(DreamerSkillReferenceSchema),
@@ -522,10 +484,7 @@ export const DreamerProposalSchema = z.object({
   supportPieces: z.number().int(),
   /** The pieces the run looked at. */
   corpusPieces: z.number().int(),
-  /**
-   * The people its live citations come from: all of them, not only those
-   * the viewer may see.
-   */
+  /** All the people its live citations come from, not only those the viewer may see. */
   peopleCount: z.number().int(),
   label: DreamerLabelSchema.nullable(),
   /** The Sink that can apply it; null when none can, it is labeled bad, or a newer proposal supersedes it. */
@@ -562,10 +521,7 @@ export const DreamerProposalInsightSchema = z.object({
 /** A proposal with the insights it was made from and the entries it cites. */
 export const DreamerProposalDetailSchema = DreamerProposalSchema.extend({
   insights: z.array(DreamerProposalInsightSchema),
-  /**
-   * The people those entries come from, with names as the viewer reads
-   * them.
-   */
+  /** The people those entries come from, named as the viewer reads them. */
   people: z.array(z.object({ userId: z.string(), name: z.string() })),
   /** The repos of those entries, each once. */
   repos: z.array(z.string()),

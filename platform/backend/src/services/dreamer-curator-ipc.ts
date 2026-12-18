@@ -1,5 +1,11 @@
 import type * as Wire from "@archestra/dreamer-rs/wire";
-import { DreamerSkipReasonSchema } from "@archestra/shared/dreamer";
+import {
+  DreamerChangeKindSchema,
+  DreamerGroundingSchema,
+  DreamerProposalEditSchema,
+  DreamerSkillReferenceSchema,
+  DreamerSkipReasonSchema,
+} from "@archestra/shared/dreamer";
 import { z } from "zod";
 import type {
   DreamerCuratorCompactionFailure,
@@ -102,29 +108,15 @@ export const ResolveTargetArgsSchema: z.ZodType<Wire.ResolveTargetArgs> =
 export const SubmitProposalArgsSchema: z.ZodType<Wire.SubmitProposalArgs> =
   z.strictObject({
     insight_ids: z.array(z.string()),
-    change: z.enum(["rule", "skill_edit", "new_skill", "setup"]),
+    change: DreamerChangeKindSchema,
     target: TargetRefSchema,
-    edits: z.array(z.strictObject({ old: z.string(), new: z.string() })),
+    edits: z.array(z.strictObject(DreamerProposalEditSchema.shape)),
     /** Only for a new skill: its `references/<file>`; absent when it has none. */
     references: z
-      .array(z.strictObject({ file: z.string(), text: z.string() }))
+      .array(z.strictObject(DreamerSkillReferenceSchema.shape))
       .optional(),
     citations: z.array(z.string()),
-    grounding: z.array(
-      z.strictObject({
-        kind: z.enum([
-          "path",
-          "command",
-          "script",
-          "env",
-          "flag",
-          "skill",
-          "table",
-          "route",
-        ]),
-        value: z.string(),
-      }),
-    ),
+    grounding: z.array(z.strictObject(DreamerGroundingSchema.shape)),
     rationale: z.string(),
   });
 

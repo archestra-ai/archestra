@@ -18,6 +18,7 @@ import type { CuratorStage } from "../../run/state";
 import { FrozenBases, GroundingFacts, type ScopeCheckout } from "./checkout";
 import { withEvidence } from "./evidence";
 import {
+  type CuratorProgress,
   destinationName,
   type KeptResolved,
   type Receipt,
@@ -29,9 +30,8 @@ import {
 export type LedgerWrites = { last: Promise<unknown> };
 
 /**
- * The host tools and the turn store of one scope. Every answer the agent
- * gets is in the run's state first: a turn the store has is not asked
- * again, and a tool call the scope has a receipt for gets that receipt.
+ * The host tools and turn store of one scope. Every answer is in the run's
+ * state first, so a replayed turn or tool call gets its kept answer.
  */
 export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
   /** The write that failed for a lost claim; it ends the attempt. */
@@ -48,6 +48,7 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
     private readonly params: {
       run: RunContext;
       state: CuratorStage;
+      progress: CuratorProgress;
       scope: ScopeProgress;
       /** The scope's trajectory, null when none is kept. */
       trajectoryId: string | null;
@@ -56,17 +57,14 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
       ledgerWrites: LedgerWrites;
     },
   ) {
-    const { run, state, scope, repo } = params;
-    const setups = scope.owners.flatMap((owner) => {
-      const setup = state.curator?.setups[owner];
-      return setup ? [[owner, setup] as const] : [];
-    });
+    const { run, progress, scope, repo } = params;
+    // Planning pinned a setup for every owner of the scope.
     this.personal = Object.fromEntries(
-      setups.map(([owner, setup]) => [owner, setup.inventory]),
+      scope.owners.map((owner) => [owner, progress.setups[owner].inventory]),
     );
     this.bases = new FrozenBases(
       repo,
-      setups.flatMap(([, setup]) => setup.frozen),
+      scope.owners.flatMap((owner) => progress.setups[owner].frozen),
     );
     this.grounding = new GroundingFacts(repo, run.runId);
     this.trajectoryId = params.trajectoryId;
@@ -227,7 +225,7 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
     call: HostToolCall,
   ): Promise<Wire.SubmitProposalResult> {
     const kept = this.receipt("submit_proposal", call);
-    if (kept) return kept.result as Wire.SubmitProposalResult;
+    if (kept?.tool === "submit_proposal") return kept.result;
     const finish = async (
       result: Wire.SubmitProposalResult,
       routed: Wire.Routed | null,
@@ -262,7 +260,7 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
           ? { append: { text: edit.new } }
           : { replace: { anchor: edit.old, with: edit.new } },
       ),
-      references: args.references ?? [],
+      references: args.references,
       citations: args.citations,
       grounding: args.grounding,
       insight_ids: args.insight_ids,
@@ -362,15 +360,12 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
   }
 
   /**
-   * The fit ledger of the run's scopes together: a person's own files can
-   * take edits from their scope and from a repository's. Each scope keeps
-   * only its own accepted edits, so a resumed or replayed scope adds exactly
-   * what its kept receipts accepted. The other scopes' edits only count
-   * against the budget and the anchors; their text never reaches this agent.
+   * The run's scopes' ledgers together: a person's files take edits from
+   * several scopes. Each scope keeps only its own, so a replay adds exactly
+   * what its receipts accepted.
    */
   private ledger(): Wire.SinkLedger {
-    const { state, scope } = this.params;
-    return mergedLedger((state.curator?.scopes ?? [scope]).map(scopeLedger));
+    return mergedLedger(this.params.progress.scopes.map(scopeLedger));
   }
 
   /** `work`, after every earlier submission to the shared ledger. */
@@ -383,23 +378,22 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
 
   /** The sink's last resolve of `target`, its base text read again. */
   private resolved(target: string): Wire.Resolved | typeof BASE_CHANGED | null {
-    let kept: KeptResolved | null = null;
-    for (const r of this.params.scope.receipts) {
-      if (r.tool === "resolve_target" && r.target === target && r.resolved) {
-        kept = r.resolved;
-      }
-    }
-    if (kept?.base.state !== "existing") return kept as Wire.Resolved | null;
-    const text =
-      kept.base.text ?? this.bases.text(kept.destination, kept.base.hash);
+    const kept = this.params.scope.receipts.findLast(
+      (r) => r.tool === "resolve_target" && r.target === target && r.resolved,
+    );
+    if (kept?.tool !== "resolve_target" || !kept.resolved) return null;
+    const { resolved } = kept;
+    const { base } = resolved;
+    if (base.state !== "existing") return { ...resolved, base };
+    const text = this.bases.text(resolved.destination, base.hash);
     if (text === undefined) return BASE_CHANGED;
-    return { ...kept, base: { ...kept.base, text } };
+    return { ...resolved, base: { ...base, text } };
   }
 
   /** The same edit, by its fingerprint: in this run, or any proposal the organization has. */
   private async proposedBefore(routed: Wire.Routed): Promise<boolean> {
-    const { run, state } = this.params;
-    const inRun = (state.curator?.scopes ?? []).some((scope) =>
+    const { run, progress } = this.params;
+    const inRun = progress.scopes.some((scope) =>
       scope.receipts.some(
         (r) =>
           r.tool === "submit_proposal" &&
@@ -424,9 +418,8 @@ const BASE_CHANGED =
   "base_changed: the target's file no longer has the text it was resolved with; call resolve_target again";
 
 /**
- * The agent names a target; the scope says whose repository it is in, and
- * a person's scope whose home. In a repository scope a personal target is
- * the home of the one person the citations come from.
+ * The agent's target, placed by the scope: its repository, or its person's
+ * home (in a repository scope, the one person the citations come from).
  */
 function sinkTargetOf(
   { scope, repo }: { scope: ScopeProgress; repo: ScopeCheckout | null },

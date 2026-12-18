@@ -14,8 +14,8 @@ import type { DreamerPieceId } from "./dreamer-evidence";
 
 /**
  * What people said `bad` to on one canonical repo (or on none), for the
- * Curator: the organization's, never one person's. A label from before
- * labels kept what their item was is left out: where it belongs is unknown.
+ * Curator: the organization's, never one person's. A label whose item was
+ * gone when it was set is left out: where it belongs is unknown.
  */
 export const dreamerFeedback = {
   async forCuratorScope(params: {
@@ -160,7 +160,7 @@ export type DreamerRejectedEdit = {
   /** The proposal's target, or the insight's text; null once the item is gone. */
   target: string | null;
   feedback: string;
-  /** The pieces the item cited when it was labeled; none for a legacy label. */
+  /** The pieces the item cited when it was labeled. */
   pieces: DreamerPieceRef[];
   /**
    * The records the item rests on now (an insight's entries', a proposal's

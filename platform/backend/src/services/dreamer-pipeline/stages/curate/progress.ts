@@ -29,9 +29,7 @@ export type InsightPlan = {
 };
 
 export type ScopeProgress = {
-  /**
-   * `repo:<host/owner/repo>` or `personal:<user id>`.
-   */
+  /** `repo:<host/owner/repo>` or `personal:<user id>`. */
   key: string;
   repo: string | null;
   owner: string | null;
@@ -63,7 +61,7 @@ export type ScopeProgress = {
   outcome: ScopeOutcome | null;
 };
 
-export type ScopeOutcome =
+type ScopeOutcome =
   | { kind: "done"; skipped: Wire.CuratorOutput["skipped"] }
   | { kind: "abstained"; reason: string }
   | { kind: "failed"; reason: string };
@@ -87,7 +85,7 @@ export type Receipt =
       ledger: Wire.SinkLedger | null;
     };
 
-export type PinnedInput = {
+type PinnedInput = {
   corpus_stats: Wire.CorpusStats;
   insights: InsightBrief[];
   budgets: { batch_lines: number };
@@ -120,9 +118,7 @@ export type InsightBrief = Wire.InsightIndexFacts & {
 };
 
 /** A scope's pinned sink context: the owners' setups come from the progress. */
-export type PinnedContext = Required<
-  Omit<Wire.BatchContext, "personal" | "frozen">
->;
+type PinnedContext = Required<Omit<Wire.BatchContext, "personal" | "frozen">>;
 
 /** A person's own files, as the sink sees them, with their texts as frozen bases. */
 export type PersonalSetup = {
@@ -135,13 +131,13 @@ export type PersonalSetup = {
  * whole state is written on every receipt, so a base's text stays out of it
  * and comes again from the pinned checkout.
  */
-export type KeptResolveResult =
+type KeptResolveResult =
   | Omit<Extract<Wire.ResolveTargetResult, { status: "resolved" }>, "base_text">
   | Extract<Wire.ResolveTargetResult, { status: "abstain" }>;
 
 export type KeptResolved = Omit<Wire.Resolved, "base"> & {
   base:
-    | { state: "existing"; text?: string; hash: string }
+    | { state: "existing"; hash: string }
     | { state: "new" }
     | { state: "unread" };
 };

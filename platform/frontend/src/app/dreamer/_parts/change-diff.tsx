@@ -9,11 +9,6 @@ import { proposalDiff } from "./dreamer.utils";
 /** A change longer than this many lines shows only its start until opened. */
 const COLLAPSED_LINES = 10;
 
-/**
- * The proposal's change: the file it goes to, then its lines as a diff. Long
- * lines wrap; a change of more than ten lines shows its first ten and a
- * button for the rest.
- */
 export function ChangeDiff({ proposal }: { proposal: DreamerProposal }) {
   const { path, lines } = proposalDiff(proposal);
   const [expanded, setExpanded] = useState(false);

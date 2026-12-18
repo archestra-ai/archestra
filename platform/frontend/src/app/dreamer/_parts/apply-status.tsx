@@ -22,13 +22,7 @@ import {
 } from "./dreamer.query";
 import { pullRequestLabel } from "./dreamer.utils";
 
-/**
- * Where a proposal's apply is, with what can be done next: apply it (a
- * personal change on the person's computer, a shared one as a pull request),
- * wait, undo a change on the computer, open the pull request, or try a
- * failed apply again. `row` is the compact form of a list's cell; `detail`
- * is the proposal page's, which says more.
- */
+/** Where a proposal's apply is, and its next action; `row` is a list cell's compact form. */
 export function ApplyStatus({
   proposal,
   variant,
@@ -38,7 +32,6 @@ export function ApplyStatus({
 }) {
   const applyProposal = useApplyDreamerProposal();
   const undoProposal = useUndoDreamerProposal();
-  const appName = useAppName();
   const view = applyViewOf(proposal);
   const actions: Actions = {
     busy: applyProposal.isPending || undoProposal.isPending,
@@ -50,17 +43,13 @@ export function ApplyStatus({
   return variant === "row" ? (
     <RowStatus view={view} actions={actions} />
   ) : (
-    <DetailStatus view={view} actions={actions} appName={appName} />
+    <DetailStatus view={view} actions={actions} />
   );
 }
 
 // === internal ===
 
-/**
- * A proposal's apply as the UI shows it. `canApply`/`canUndo`: a Sink still
- * takes it (none does once it is labeled bad or a newer proposal supersedes
- * it), so only an apply made before is shown.
- */
+/** `canApply`/`canUndo`: a Sink still takes it, i.e. it is not labeled bad or superseded. */
 type ApplyView =
   | { kind: "none" }
   | { kind: "ready"; sink: DreamerSinkId }
@@ -110,7 +99,6 @@ type Actions = {
   undo: () => void;
 };
 
-/** A list's cell: a word for where the apply is, and its one button. */
 function RowStatus({ view, actions }: { view: ApplyView; actions: Actions }) {
   const button = (label: string, onClick: () => void, outline: boolean) => (
     <Button
@@ -161,22 +149,14 @@ function RowStatus({ view, actions }: { view: ApplyView; actions: Actions }) {
   }
 }
 
-/**
- * The proposal page's: a shared change opens its pull request, then links
- * it. A personal change asks the `archestra` tray icon on the person's
- * computer to write it there; while it waits, the page checks again every
- * few seconds. An applied change can be undone there, and then applied
- * again. A failure says why, with a button to try again.
- */
 function DetailStatus({
   view,
   actions,
-  appName,
 }: {
   view: ApplyView;
   actions: Actions;
-  appName: string;
 }) {
+  const appName = useAppName();
   const applyButton = (
     sink: DreamerSinkId,
     label: string,

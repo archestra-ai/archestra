@@ -10,10 +10,7 @@ export type LabelFormValues = {
   feedback: string;
 };
 
-/**
- * The one label of an insight or proposal, Good or Bad, with feedback. Bad is
- * not saved without feedback that says what is wrong.
- */
+/** Good, or Bad with feedback that says what is wrong. */
 export function useLabelForm({
   targetType,
   targetId,

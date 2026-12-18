@@ -15,6 +15,7 @@ import { revalidateScopes } from "./feedback";
 import { type LedgerWrites, ScopeHost } from "./host";
 import { planScopes } from "./plan";
 import {
+  type CuratorProgress,
   curatorDependencies,
   type ScopeProgress,
   unique,
@@ -34,12 +35,10 @@ import { type ScopeCheckout, trackedFiles } from "./checkout";
 import { scopeEvidence, windowInsights, writeEvidence } from "./evidence";
 
 /**
- * The curator stage: an agent per scope (each canonical repository, read at
- * a pinned commit, and each person's own setup), whose proposals go through
- * the core's sink. The host only builds each scope's context, relays the
- * agent's turns and tool calls, and keeps every answered turn and tool
- * result in the run's state, so a run that stops resumes each scope where it
- * was and never asks the provider a turn it has.
+ * The curator stage: an agent per scope (a canonical repository at a pinned
+ * commit, or a person's own setup), its proposals going through the core's
+ * sink. Every answered turn and tool result is kept in the run's state, so a
+ * resumed scope never asks the provider a turn it has.
  */
 export async function curate(params: {
   run: RunContext;
@@ -64,7 +63,7 @@ export async function curate(params: {
     limit: SCOPE_CONCURRENCY,
     signal: params.signal,
     fn: (scope, signal) =>
-      curateScope({ ...params, scope, save, signal, ledgerWrites }),
+      curateScope({ ...params, progress, scope, save, signal, ledgerWrites }),
   });
   return { notice: failureNotice(progress.scopes) };
 }
@@ -155,6 +154,7 @@ const AGENT_TIMEOUT_SECS = 2400;
 type ScopeParams = {
   run: RunContext;
   state: CuratorStage;
+  progress: CuratorProgress;
   scope: ScopeProgress;
   chat: CuratorChatParams;
   save: () => Promise<void>;
@@ -203,19 +203,21 @@ async function runScopeAgent(
   params: ScopeParams,
   repo: ScopeCheckout | null,
 ): Promise<void> {
-  const { run, state, scope, save, ledgerWrites } = params;
+  const { run, state, scope, chat, save } = params;
   // `null` (unknown) is pinned too: only `undefined` is "not looked up yet".
   if (scope.contextWindow === undefined) {
-    scope.contextWindow = await contextWindowOf(params.chat);
+    const model = await ModelModel.findByProviderAndModelId(
+      chat.provider,
+      chat.modelName,
+    );
+    scope.contextWindow = model
+      ? ModelModel.resolveEffectiveContextLength(model)
+      : null;
   }
   const host = new ScopeHost({
-    run,
-    state,
-    scope,
-    trajectoryId: await openTrajectory(run, state, scope),
+    ...params,
     repo,
-    save,
-    ledgerWrites,
+    trajectoryId: await openTrajectory(run, state, scope),
   });
   // Rebuilt on every attempt from the run's state: the brief names only
   // `/evidence`, never this directory, so a resumed scope replays its turns.
@@ -238,12 +240,12 @@ async function runScopeAgent(
         repo_root: repo?.root ?? null,
         evidence_dir: evidenceDir,
         system_prompt: curatorAgentSystemPrompt(repo ? "repo" : "personal"),
-        model: params.chat.modelName,
+        model: chat.modelName,
         max_turns: AGENT_MAX_TURNS,
         timeout_secs: AGENT_TIMEOUT_SECS,
         context_window_tokens: scope.contextWindow,
       },
-      chat: params.chat,
+      chat,
       hostTools: host,
       turns: host,
       abortSignal: params.signal,
@@ -279,15 +281,4 @@ async function runScopeAgent(
     "[dreamer] The curator finished a scope",
   );
   await save();
-}
-
-/** The scope model's context window, as the model catalog knows it. */
-async function contextWindowOf(
-  chat: CuratorChatParams,
-): Promise<number | null> {
-  const model = await ModelModel.findByProviderAndModelId(
-    chat.provider,
-    chat.modelName,
-  );
-  return model ? ModelModel.resolveEffectiveContextLength(model) : null;
 }

@@ -38,18 +38,16 @@ export async function publish(params: {
     organizationId: run.organizationId,
     evidence: state.evidence,
     // An earlier insight gets only the entries this run added to it.
-    insights: state.insights.map((insight) => {
-      return {
-        id: insight.id,
-        existing: insight.existing,
-        what: insight.what,
-        kind: insight.kind,
-        description: insight.description,
-        quotes: quotesOf(state, insight.quotes),
-        revised: insight.revised,
-        entries: refsOf(insight.existing ? insight.added : insight.entries),
-      };
-    }),
+    insights: state.insights.map((insight) => ({
+      id: insight.id,
+      existing: insight.existing,
+      what: insight.what,
+      kind: insight.kind,
+      description: insight.description,
+      quotes: quotesOf(state, insight.quotes),
+      revised: insight.revised,
+      entries: refsOf(insight.existing ? insight.added : insight.entries),
+    })),
     decisions: curatorDecisions(state),
     notice,
     // An entry whose record changed or went before it was published was

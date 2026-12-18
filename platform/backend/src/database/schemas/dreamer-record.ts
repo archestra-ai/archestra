@@ -20,8 +20,8 @@ import organizationsTable from "./organization";
 import usersTable from "./user";
 
 /**
- * Dreamer: what a person's CLI found in one of their Claude Code sessions.
- * One row per session of a person; sending the session again replaces it.
+ * Dreamer: what the Miner found in one piece of a person's uploaded session.
+ * One row per piece; mining it again replaces it.
  */
 const dreamerRecordsTable = pgTable(
   "dreamer_records",
@@ -48,18 +48,13 @@ const dreamerRecordsTable = pgTable(
       .$type<DreamerStoredProblem[]>()
       .notNull()
       .default([]),
-    /**
-     * The piece's friction (`dreamer_core::PieceFriction`'s value); null for
-     * records mined before it was kept.
-     * Each entry's content hash lives in its `tasks`/`problems` element.
-     */
+    /** The piece's friction (`dreamer_core::PieceFriction`'s value). */
     friction: integer("friction"),
-    /** Null for records written before it was kept. */
+    /** The next free entry numbers, past every id the record ever gave. */
     entryIdFloor: jsonb("entry_id_floor").$type<DreamerEntryIdFloor>(),
     /**
      * Each prompt of the piece the Miner reviewed, so its tombstone covers
-     * those prompts however the session is cut later; null for a CLI's
-     * record or one written before they were kept.
+     * those prompts however the session is cut later; null when unknown.
      */
     promptHashes: text("prompt_hashes").array().$type<DreamerPromptHash[]>(),
     createdAt: timestamp("created_at", { mode: "date" }).notNull().defaultNow(),

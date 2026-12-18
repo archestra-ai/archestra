@@ -67,7 +67,7 @@ export function runStatusLabel(run: DreamerRun): string {
         : run.stage === "grouper"
           ? "Grouper"
           : "Reading sessions";
-  const calls = `${run.callsDone} ${run.callsDone === 1 ? "call" : "calls"}`;
+  const calls = countLabel(run.callsDone, "call", "calls");
   const pieces =
     run.sessions === null ? null : countLabel(run.sessions, "piece", "pieces");
   // A done run keeps a note of what it could not finish.
@@ -145,9 +145,7 @@ export function proposalDiff(proposal: DreamerProposal): {
   };
 }
 
-/**
- * A pull request's link as `owner/repo#12`; another link as it is.
- */
+/** A pull request's link as `owner/repo#12`; another link as it is. */
 export function pullRequestLabel(url: string): string {
   const match = /^https?:\/\/[^/]+\/([^/]+\/[^/]+)\/pull\/(\d+)/.exec(url);
   return match ? `${match[1]}#${match[2]}` : url;

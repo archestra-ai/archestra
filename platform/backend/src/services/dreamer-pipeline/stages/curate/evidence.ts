@@ -78,10 +78,9 @@ export function windowInsights(
 }
 
 /**
- * The scope's evidence files and their index, rendered by the core from the
- * run's state alone, so a resumed scope gets the same bytes its turns were
- * asked with. Each cited piece's file holds its whole record: every task
- * and problem the run read of it. People go by a pseudonym.
+ * The scope's evidence files and index, from the run's state alone so a
+ * resumed scope gets the bytes its turns were asked with. People go by a
+ * pseudonym.
  */
 export function scopeEvidence(
   state: CuratorStage,

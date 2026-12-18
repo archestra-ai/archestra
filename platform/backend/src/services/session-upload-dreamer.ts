@@ -441,7 +441,7 @@ async function answer(params: {
 
 /**
  * Past every id the piece's last record gave: its own next ids, and the
- * stored record's floor (which also counts ids links still name).
+ * stored record's floor.
  */
 function idFloorOf(
   record: Wire.Record | null,

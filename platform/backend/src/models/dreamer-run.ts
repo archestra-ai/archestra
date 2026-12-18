@@ -70,14 +70,7 @@ class DreamerRunModel {
       );
       await tx
         .update(table)
-        .set({
-          status: "failed",
-          error: "The run stopped without finishing",
-          finishedAt: new Date(),
-          // A failed run never resumes: the state, which quotes sessions, goes.
-          state: null,
-          claimToken: null,
-        })
+        .set(failedRun("The run stopped without finishing"))
         .where(
           and(active, lt(table.updatedAt, new Date(Date.now() - staleAfterMs))),
         );
@@ -93,25 +86,13 @@ class DreamerRunModel {
 
   /** The organization's runs, the newest first. */
   static async findAll(params: { organizationId: string }) {
-    return db
-      .select(runColumns)
-      .from(schema.dreamerRunsTable)
-      .leftJoin(
-        schema.usersTable,
-        eq(schema.usersTable.id, schema.dreamerRunsTable.startedByUserId),
-      )
+    return selectRuns()
       .where(eq(schema.dreamerRunsTable.organizationId, params.organizationId))
       .orderBy(desc(schema.dreamerRunsTable.seq));
   }
 
   static async findById(params: { organizationId: string; id: string }) {
-    const [run] = await db
-      .select(runColumns)
-      .from(schema.dreamerRunsTable)
-      .leftJoin(
-        schema.usersTable,
-        eq(schema.usersTable.id, schema.dreamerRunsTable.startedByUserId),
-      )
+    const [run] = await selectRuns()
       .where(
         and(
           eq(schema.dreamerRunsTable.id, params.id),
@@ -311,8 +292,6 @@ class DreamerRunModel {
         organizationId: run.organizationId,
         recordIds: records,
         evidence: null,
-        lock: false,
-        promptHashes: false,
       });
       if (standing.size < records.length) {
         await tx
@@ -349,11 +328,10 @@ class DreamerRunModel {
   }
 
   /**
-   * The run failed: it never resumes, so its state, which quotes sessions,
-   * goes. With a `claim`, only while that worker still holds the run (one
-   * that lost it fails nothing); with null, only while no worker does.
-   * Whether it failed the run. With `task`, `DreamerLostClaim` once that
-   * claim no longer holds the run's task.
+   * The run failed (`failedRun`). With a `claim`, only while that worker
+   * still holds the run (one that lost it fails nothing); with null, only
+   * while no worker does. Whether it failed the run. With `task`,
+   * `DreamerLostClaim` once that claim no longer holds the run's task.
    */
   static async markFailed(params: {
     id: string;
@@ -366,13 +344,7 @@ class DreamerRunModel {
       await holdRunTask(tx, params.task);
       const failed = await tx
         .update(table)
-        .set({
-          status: "failed",
-          error: params.error,
-          finishedAt: new Date(),
-          state: null,
-          claimToken: null,
-        })
+        .set(failedRun(params.error))
         .where(
           and(
             eq(table.id, params.id),
@@ -401,13 +373,7 @@ class DreamerRunModel {
     return withDbTransaction(async (tx) => {
       const stopped = await tx
         .update(table)
-        .set({
-          status: "failed",
-          error: "Stopped",
-          finishedAt: new Date(),
-          state: null,
-          claimToken: null,
-        })
+        .set(failedRun("Stopped"))
         .where(
           and(eq(table.id, id), inArray(table.status, ["queued", "running"])),
         )
@@ -502,8 +468,6 @@ class DreamerRunModel {
           ]),
         ],
         evidence: params.evidence,
-        lock: true,
-        promptHashes: true,
       });
       const stored = await storeInsights(tx, {
         organizationId,
@@ -808,6 +772,16 @@ async function fenced<T>(
 }
 
 /** Everything but the job's own state, which is the job's alone. */
+function selectRuns() {
+  return db
+    .select(runColumns)
+    .from(schema.dreamerRunsTable)
+    .leftJoin(
+      schema.usersTable,
+      eq(schema.usersTable.id, schema.dreamerRunsTable.startedByUserId),
+    );
+}
+
 const runColumns = {
   id: schema.dreamerRunsTable.id,
   seq: schema.dreamerRunsTable.seq,
@@ -828,23 +802,24 @@ const runColumns = {
 async function insertRun(tx: Transaction, params: NewRun) {
   const table = schema.dreamerRunsTable;
   const [last] = await tx
-    .select({ seq: sql<number>`coalesce(max(${table.seq}), 0)` })
+    .select({
+      seq: sql<number>`coalesce(max(${table.seq}), 0)`.mapWith(Number),
+    })
     .from(table)
     .where(eq(table.organizationId, params.organizationId));
   const [run] = await tx
     .insert(table)
-    .values({ ...params, seq: Number(last?.seq ?? 0) + 1 })
+    .values({ ...params, seq: last.seq + 1 })
     .returning({ id: table.id, seq: table.seq });
   return run;
 }
 
 /**
  * The records among `recordIds` whose evidence still stands: there, not
- * tombstoned, and (with `evidence`) as the run read them; each with the
- * hashes of its prompts when `promptHashes` asks for them (else null). With
- * `lock`, they are locked `FOR SHARE` in id order until the transaction
- * ends. Without `evidence`, the entries are not read: a checkpoint checks
- * that its records are there, not what they say.
+ * tombstoned, and (with `evidence`) as the run read them, each with the
+ * hashes of its prompts and locked `FOR SHARE` in id order until the
+ * transaction ends. Without `evidence` (a checkpoint, which checks that its
+ * records are there, not what they say), the entries are not read.
  */
 async function standingRecords(
   tx: Transaction,
@@ -852,8 +827,6 @@ async function standingRecords(
     organizationId: string;
     recordIds: string[];
     evidence: Record<string, DreamerEvidenceVersion> | null;
-    lock: boolean;
-    promptHashes: boolean;
   },
 ): Promise<Map<string, DreamerPromptHash[] | null>> {
   if (params.recordIds.length === 0) return new Map();
@@ -869,31 +842,23 @@ async function standingRecords(
     })}`,
   );
   const { evidence } = params;
-  const promptHashes = params.promptHashes
-    ? records.promptHashes
-    : sql<DreamerPromptHash[] | null>`null`;
   if (evidence === null) {
-    const query = tx
-      .select({ id: records.id, promptHashes })
-      .from(records)
-      .where(where)
-      .orderBy(asc(records.id));
-    const rows = await (params.lock ? query.for("share") : query);
-    return new Map(rows.map((row) => [row.id, row.promptHashes]));
+    const rows = await tx.select({ id: records.id }).from(records).where(where);
+    return new Map(rows.map((row) => [row.id, null]));
   }
-  const query = tx
+  const rows = await tx
     .select({
       id: records.id,
       repo: records.repo,
       day: records.day,
       tasks: records.tasks,
       problems: records.problems,
-      promptHashes,
+      promptHashes: records.promptHashes,
     })
     .from(records)
     .where(where)
-    .orderBy(asc(records.id));
-  const rows = await (params.lock ? query.for("share") : query);
+    .orderBy(asc(records.id))
+    .for("share");
   return new Map(
     rows
       .filter((row) => evidence[row.id] === evidenceVersionOf(row))
@@ -912,4 +877,15 @@ async function existingInsights(
     .from(schema.dreamerInsightsTable)
     .where(inArray(schema.dreamerInsightsTable.id, ids));
   return new Set(rows.map((row) => row.id));
+}
+
+/** A failed run never resumes: its state, which quotes sessions, goes. */
+function failedRun(error: string) {
+  return {
+    status: "failed" as const,
+    error,
+    finishedAt: new Date(),
+    state: null,
+    claimToken: null,
+  };
 }

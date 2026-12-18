@@ -60,7 +60,7 @@ export function ItemPageLayout(params: {
               label="People"
               hint="The people whose sessions it comes from. A dreamer admin sees other people as Person and a code."
             >
-              <SourceChips people={params.people} repos={[]} />
+              <SourceChips people={params.people} />
             </Fact>
             <Fact label="Repos" hint="The repos those sessions were in.">
               <SourceChips repos={params.repos} />

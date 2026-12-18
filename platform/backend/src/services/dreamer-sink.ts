@@ -1,9 +1,4 @@
-import type {
-  DreamerChangeKind,
-  DreamerProposalBody,
-  DreamerScope,
-  DreamerSinkId,
-} from "@archestra/shared/dreamer";
+import type { DreamerProposal, DreamerSinkId } from "@archestra/shared/dreamer";
 
 /**
  * A Sink applies a Dreamer proposal somewhere: a pull request in a repo, or
@@ -39,20 +34,18 @@ export type DreamerApplyStanding = {
 };
 
 /** A proposal as a Sink reads it. */
-export interface DreamerSinkProposal {
-  id: string;
-  changeKind: DreamerChangeKind;
-  scope: DreamerScope;
-  /** The canonical repo (`host/owner/repo`) all its citations bind to, or null. */
-  repo: string | null;
-  /** The file it changes, relative to the repo's root, as the Curator resolved it. */
-  target: string;
-  body: DreamerProposalBody;
-  /** It rests on `supportPieces` of the `corpusPieces` pieces the run looked at. */
-  supportPieces: number;
-  corpusPieces: number;
-  peopleCount: number;
-}
+export type DreamerSinkProposal = Pick<
+  DreamerProposal,
+  | "id"
+  | "changeKind"
+  | "scope"
+  | "repo"
+  | "target"
+  | "body"
+  | "supportPieces"
+  | "corpusPieces"
+  | "peopleCount"
+>;
 
 /** How an apply ended, with its link. */
 export type DreamerFinishedApply =
@@ -67,8 +60,5 @@ export type DreamerSinkResult = DreamerFinishedApply | { state: "running" };
 
 /** A failure a Sink explains to people: its message is shown as it is. */
 export class DreamerSinkError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "DreamerSinkError";
-  }
+  override name = "DreamerSinkError";
 }

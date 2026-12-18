@@ -36,15 +36,14 @@ const dreamerLabelsTable = pgTable(
     userId: text("user_id").references(() => usersTable.id, {
       onDelete: "set null",
     }),
-    /** The item's scope when labeled; null for labels from before it was kept. */
+    /** The item's scope when labeled; null when the item was gone. */
     scope: text("scope").$type<DreamerScope>(),
     /** The item's canonical repo when labeled; null for none or unknown. */
     canonicalRepo: text("canonical_repo"),
     /**
      * The item's cited pieces when labeled: an insight's entries' records, a
      * proposal's live citations. The dismissal carries over to a regrouped
-     * insight or a re-proposed change by them; null for labels from before
-     * they were kept.
+     * insight or a re-proposed change by them; null when the item was gone.
      */
     pieces: jsonb("pieces").$type<DreamerPieceSnapshot[]>(),
     createdAt: timestamp("created_at", { mode: "date" }).notNull().defaultNow(),

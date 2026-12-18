@@ -45,7 +45,7 @@ import { idArrayCondition } from "./id-array-condition";
  *   that quotes the record, and every curator trajectory that may quote it. The tombstone keeps the hashes of the prompts
  *   withdrawn (`DreamerPromptHash`). What a tombstone withdraws is one rule
  *   (`dreamerWithdrawnSql`) that publication, every read of evidence,
- *   retraction, the run-start reconcile and the migration apply alike: a
+ *   retraction and the run-start reconcile apply alike: a
  *   cut of the session that holds one of its prompts, or whose own prompts
  *   are unknown, is never published, and a record or snapshot piece that
  *   is one goes with it (`enforceWithdrawals`). Prompts unknown on the
@@ -83,13 +83,18 @@ import { idArrayCondition } from "./id-array-condition";
  *   locks, and a retraction whose prompts are unknown takes both.
  */
 export const dreamerEvidence = {
-  /** `reconcileDreamerEvidence` for one organization, in one transaction. */
+  /**
+   * Enforce the organization's tombstones (`enforceWithdrawals`) before a run
+   * reads its evidence. Idempotent: a second call changes nothing.
+   */
   async reconcile(
     organizationId: string,
   ): Promise<{ records: number; snapshots: number }> {
-    return dreamerTransaction((tx) =>
-      reconcileDreamerEvidence(tx, organizationId),
-    );
+    return dreamerTransaction(async (tx) => {
+      await lockDreamerOrganization(tx, organizationId);
+      await lockUnfinishedRuns(tx, sql`organization_id = ${organizationId}`);
+      return enforceWithdrawals(tx, { organizationId });
+    });
   },
 
   /**
@@ -125,13 +130,14 @@ export const dreamerEvidence = {
     const { piece, record, lease } = params;
     return dreamerTransaction(async (tx) => {
       await holdRunTask(tx, lease?.task);
-      await lockSession(tx, piece);
+      await lockKey(tx, sessionLockKey(piece));
       if (lease) await holdRun(tx, lease);
       const promptHashes = record.promptHashes ?? null;
       if (await isTombstoned(tx, { piece, promptHashes })) return "tombstoned";
       const before = await findRecord(tx, piece);
       if (params.version !== evidenceVersionOf(before)) return "stale";
-      const floor = await floorOf(tx, before);
+      // Past every id the record ever gave, which links may still name.
+      const floor = { ...(before?.entryIdFloor ?? { t: 0, p: 0 }) };
       const tasks = assignIds({
         kind: "t",
         before: before?.tasks ?? [],
@@ -279,7 +285,7 @@ export const dreamerEvidence = {
     };
     return dreamerTransaction(async (tx) => {
       await holdRunTask(tx, lease?.task);
-      await lockSession(tx, piece);
+      await lockKey(tx, sessionLockKey(piece));
       await lockDreamerOrganization(tx, piece.organizationId);
       await lockUnfinishedRuns(
         tx,
@@ -522,7 +528,7 @@ export type DreamerEvidenceVersion = string & {
 export type DreamerPieceRead = {
   tombstoned: boolean;
   version: DreamerEvidenceVersion;
-  /** The record's next free entry numbers; null without a record, or one from before they were kept. */
+  /** The record's next free entry numbers; null without a record. */
   idFloor: DreamerEntryIdFloor | null;
 };
 
@@ -574,37 +580,6 @@ export function evidenceVersionOf(
   return `${record.id}:${sha256(JSON.stringify([record.repo, record.day, entries]))}` as DreamerEvidenceVersion;
 }
 
-/** Proposals left with no citation after a run dropped pieces: deleted with their labels. */
-async function deleteUncitedProposals(
-  executor: Transaction | typeof db,
-  where: SQL,
-): Promise<void> {
-  const gone = await executor.execute<{ id: string }>(sql`
-    delete from dreamer_proposals p
-    where p.citations = '[]'::jsonb and ${where}
-    returning p.id`);
-  await deleteLabels(
-    executor,
-    "proposal",
-    gone.rows.map(({ id }) => id),
-  );
-}
-
-/**
- * Enforces the organization's tombstones (`enforceWithdrawals`) before a run
- * reads its evidence: every record one withdraws is tombstoned with what it
- * takes and deleted, and every snapshot piece one withdraws leaves its
- * proposal or label. Idempotent: a second call changes nothing.
- */
-async function reconcileDreamerEvidence(
-  executor: Transaction,
-  organizationId: string,
-): Promise<{ records: number; snapshots: number }> {
-  await lockDreamerOrganization(executor, organizationId);
-  await lockUnfinishedRuns(executor, sql`organization_id = ${organizationId}`);
-  return enforceWithdrawals(executor, { organizationId });
-}
-
 // === internal ===
 
 type Executor = Transaction | typeof db;
@@ -619,23 +594,16 @@ type StoredRecord = {
   promptHashes: DreamerPromptHash[] | null;
 };
 
-/**
- * Writers of every cut of one session take turns, so a check and its write
- * see the same session, however each cuts it.
- */
-async function lockSession(
-  tx: Transaction,
-  piece: DreamerPiece,
-): Promise<void> {
-  await lockKey(tx, sessionLockKey(piece));
-}
-
 async function lockKey(tx: Transaction, key: string): Promise<void> {
   await tx.execute(
     sql`select pg_advisory_xact_lock(hashtextextended(${key}, 0))`,
   );
 }
 
+/**
+ * Writers of every cut of one session take turns, so a check and its write
+ * see the same session, however each cuts it.
+ */
 function sessionLockKey(piece: DreamerPiece): string {
   return `dreamer_session:${JSON.stringify([piece.organizationId, piece.userId, sessionClassOf(piece.pieceKey)])}`;
 }
@@ -828,33 +796,6 @@ async function findRecord(
     )
     .limit(1);
   return row ?? null;
-}
-
-/**
- * The next free number of each kind: past the kept floor, the entries now,
- * and every id a link still names (a record from before the floor was kept
- * has only these).
- */
-async function floorOf(
-  tx: Transaction,
-  record: StoredRecord | null,
-): Promise<DreamerEntryIdFloor> {
-  const floor: DreamerEntryIdFloor = {
-    t: record?.entryIdFloor?.t ?? 0,
-    p: record?.entryIdFloor?.p ?? 0,
-  };
-  if (!record) return floor;
-  const linked = await tx.execute<{ entry_id: string }>(sql`
-    select entry_id from dreamer_insight_entries where record_id = ${record.id}`);
-  for (const id of [
-    ...record.tasks.map((task) => task.id),
-    ...record.problems.map((problem) => problem.id),
-    ...linked.rows.map((row) => row.entry_id),
-  ]) {
-    const parsed = parseEntryId(id);
-    if (parsed) floor[parsed.kind] = Math.max(floor[parsed.kind], parsed.n + 1);
-  }
-  return floor;
 }
 
 /**
@@ -1102,10 +1043,10 @@ async function stripPieces(
   const emptied = changed.rows.filter((row) => row.empty).map((row) => row.id);
   if (emptied.length > 0) {
     if (params.from === "proposals") {
-      await deleteUncitedProposals(
-        executor,
-        sql`p.id = any(${sql.param(emptied)}::uuid[])`,
-      );
+      await executor
+        .delete(schema.dreamerProposalsTable)
+        .where(idArrayCondition(schema.dreamerProposalsTable.id, emptied));
+      await deleteLabels(executor, "proposal", emptied);
     } else {
       await executor
         .delete(schema.dreamerLabelsTable)
@@ -1216,12 +1157,10 @@ function inWithdrawalScope(
 
 /**
  * Bring the evidence in `scope` in line with the tombstones, by the one rule
- * (`dreamerWithdrawnSql`) direct retraction, the run-start reconcile and the
- * migration that added the tombstones share:
+ * (`dreamerWithdrawnSql`):
  * 1. each record a tombstone withdraws gets a tombstone of its own with what
  *    they take of it (`dreamer_withheld`; unknown when one withdraws all its
- *    unknown prompts), merged into any it had: the same statement as the
- *    migration's;
+ *    unknown prompts), merged into any it had;
  * 2. those records are deleted, with the state of every unfinished run of
  *    the organization that quotes one;
  * 3. every snapshot piece a tombstone withdraws leaves the proposals and

@@ -143,11 +143,7 @@ function proposalCites(userId: string): SQL<boolean> {
 
 /** Whether the proposals row's live citations all bind to one known canonical repo. */
 export function proposalOneRepo(): SQL<boolean> {
-  return sql<boolean>`coalesce((
-    select count(distinct pc.canonical_repo) = 1
-      and bool_and(pc.canonical_repo is not null)
-    from (${proposalCitations()}) pc
-  ), false)`;
+  return sql<boolean>`(${proposalCanonicalRepo()} is not null)`;
 }
 
 /**

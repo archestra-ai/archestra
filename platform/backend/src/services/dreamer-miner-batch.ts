@@ -23,6 +23,7 @@ import {
 import { uuidv7 } from "@/utils/uuid";
 import { resolveModel } from "./dreamer-pipeline/run/calls";
 import { pool } from "./dreamer-pipeline/run/pool";
+import { errorName } from "./dreamer-run-support";
 
 /**
  * The Miner through OpenRouter's Batch API: about half the price, answers
@@ -294,7 +295,7 @@ export async function deleteOrphanMinerBatches(
       client = await clientOfKey(row.llmApiKeyId);
     } catch (error) {
       logger.warn(
-        { errorName: nameOf(error) },
+        { errorName: errorName(error) },
         "[dreamer] The key of a Miner batch could not be read to delete it",
       );
     }
@@ -953,7 +954,7 @@ class Step {
         // As the Miner's own calls skip a session that fails: they review
         // it after the stage, and count it.
         logger.warn(
-          { codingSessionId, errorName: nameOf(error) },
+          { codingSessionId, errorName: errorName(error) },
           "[dreamer] The Miner's batch answers of a session could not be applied",
         );
         continue;
@@ -1209,7 +1210,7 @@ async function requestsOf(
     if (error instanceof DreamerLostClaim) throw error;
     // The Miner's own calls go through it after the stage, and count it.
     logger.warn(
-      { codingSessionId, errorName: nameOf(error) },
+      { codingSessionId, errorName: errorName(error) },
       "[dreamer] A session could not be planned for the Miner's batch",
     );
     return null;
@@ -1425,14 +1426,10 @@ function nextStepAt(waiting: Slot[]): Date {
   return new Date(Date.now() + delay);
 }
 
-function nameOf(error: unknown): string {
-  return error instanceof Error ? error.name : typeof error;
-}
-
 /** What a log may say of an error: never its message, which may quote a body. */
 function errorFields(error: unknown): {
-  errorName: string;
+  errorName: string | undefined;
   status: number | null;
 } {
-  return { errorName: nameOf(error), status: batchErrorStatus(error) };
+  return { errorName: errorName(error), status: batchErrorStatus(error) };
 }

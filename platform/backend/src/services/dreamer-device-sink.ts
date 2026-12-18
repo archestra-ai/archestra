@@ -1,6 +1,6 @@
 import type { KeyedNotifier } from "@/services/pg-notify-hub";
 import { sharedNotifyHub } from "@/services/shared-notify-hub";
-import type { DreamerSink, DreamerSinkProposal } from "./dreamer-sink";
+import type { DreamerSink } from "./dreamer-sink";
 
 /**
  * The person's computer: the `archestra` program there applies a personal
@@ -14,7 +14,15 @@ export const dreamerDeviceSink: DreamerSink = {
   // Asking again while an apply waits for the computer asks once more.
   staleAfterMs: 0,
 
-  accepts: acceptsOnDevice,
+  // A personal rule, skill edit or new skill, with edits, for a file in the
+  // person's home folder.
+  accepts: (proposal) =>
+    proposal.scope === "personal" &&
+    (proposal.changeKind === "rule" ||
+      proposal.changeKind === "skill_edit" ||
+      proposal.changeKind === "new_skill") &&
+    isPersonalPath(proposal.target) &&
+    proposal.body.edits.length > 0,
 
   refusal: ({ superseded, callersOwn }) =>
     callersOwn && !superseded
@@ -62,32 +70,17 @@ function keyOf(person: DevicePerson): string {
 }
 
 /**
- * Whether the `archestra` program on the person's computer applies the
- * proposal: a personal rule, skill edit or new skill, with edits, for a file
- * in their home folder. A setup change or a shared one is not.
- */
-function acceptsOnDevice(proposal: DreamerSinkProposal): boolean {
-  return (
-    proposal.scope === "personal" &&
-    (proposal.changeKind === "rule" ||
-      proposal.changeKind === "skill_edit" ||
-      proposal.changeKind === "new_skill") &&
-    personalPathOf(proposal.target) !== null &&
-    proposal.body.edits.length > 0
-  );
-}
-
-/**
  * A path in the person's home folder, as dreamer-core's `PersonalPath` takes
- * it: `~/` then parts with no `.`, `..` or empty one, no backslash. Null for
- * anything else.
+ * it: `~/` then parts with no `.`, `..` or empty one, no backslash.
  */
-function personalPathOf(raw: string): string | null {
+function isPersonalPath(raw: string): boolean {
   const path = raw.trim();
-  if (!path.startsWith("~/")) return null;
-  const parts = path.slice(2).split("/");
-  const bad =
-    parts.some((part) => part === "" || part === "." || part === "..") ||
-    /[\\\0]/.test(path);
-  return bad ? null : path;
+  return (
+    path.startsWith("~/") &&
+    !path
+      .slice(2)
+      .split("/")
+      .some((part) => part === "" || part === "." || part === "..") &&
+    !/[\\\0]/.test(path)
+  );
 }

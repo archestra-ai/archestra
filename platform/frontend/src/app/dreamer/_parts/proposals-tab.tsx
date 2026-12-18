@@ -139,10 +139,6 @@ function StatusCell({
   );
 }
 
-/**
- * Dismiss: the proposal is labeled Bad for everyone, which needs why. Then
- * it can no longer be applied.
- */
 function DismissDialog({
   proposalId,
   open,

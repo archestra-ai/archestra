@@ -29,23 +29,13 @@ import {
 } from "./dreamer-run-support";
 
 /**
- * The dreamer job: one run over each person's newest uploaded sessions (all,
- * when the run names no number), through the stages of `dreamer-pipeline`:
- * mine, prepare, group, curate, publish. The Rust core builds the prompts
- * and applies the answers; the job loads records, calls models and stores
- * results.
- *
- * The run is the worker's while it holds its claim and its task's: every
- * write checks both in its own transaction, and so does every paid model
- * call; a worker that lost them (`DreamerLostClaim`) stops without a word.
- * The state is saved after every answer, so a stopped run resumes where it
- * was once the evidence its state quotes still stands. Prompts and answers
- * are never logged: they hold what people did in their sessions.
- */
-/**
- * Run, or resume, the run. A run that fails is marked failed with a plain
- * error. When `signal` aborts (the worker shuts down), the run stays as it
- * is and the error is thrown, so the task is queued again.
+ * Run, or resume, one run through the stages of `dreamer-pipeline`: mine,
+ * prepare, group, curate, publish. Every write and paid model call checks the
+ * worker's claim and its task's; a worker that lost them (`DreamerLostClaim`)
+ * stops without a word. A failed run is marked failed with a plain error;
+ * when `signal` aborts, the run stays as it is and the error is thrown, so
+ * the task is queued again. Prompts and answers are never logged: they hold
+ * what people did in their sessions.
  */
 async function runJob(params: {
   runId: string;

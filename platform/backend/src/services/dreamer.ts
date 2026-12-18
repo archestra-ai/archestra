@@ -59,9 +59,6 @@ import {
 import { taskQueueService } from "@/task-queue";
 import { ApiError } from "@/types";
 
-/** Who is calling: every dreamer operation is scoped to both. */
-type DreamerCaller = DreamerViewer;
-
 type RecordRow = Awaited<
   ReturnType<typeof DreamerRecordModel.findEntrySources>
 >[number];
@@ -87,7 +84,7 @@ class DreamerService {
   }
 
   async listRecords(params: {
-    caller: DreamerCaller;
+    caller: DreamerViewer;
     limit: number;
     offset: number;
     owner?: DreamerOwnerFilter;
@@ -109,7 +106,7 @@ class DreamerService {
   }
 
   async getRecord(params: {
-    caller: DreamerCaller;
+    caller: DreamerViewer;
     id: string;
   }): Promise<DreamerRecord> {
     const viewer = params.caller;
@@ -138,7 +135,7 @@ class DreamerService {
    * of them. One run at a time: refused while another is queued or running.
    */
   async startRun(params: {
-    caller: DreamerCaller;
+    caller: DreamerViewer;
     sessions?: number;
   }): Promise<DreamerRun> {
     const { caller } = params;
@@ -176,7 +173,7 @@ class DreamerService {
    * so the next run reuses them.
    */
   async stopRun(params: {
-    caller: DreamerCaller;
+    caller: DreamerViewer;
     id: string;
   }): Promise<DreamerRun> {
     const run = await this.getRun(params);
@@ -192,7 +189,7 @@ class DreamerService {
    * with none is deleted). Only its person may; anyone else gets 404.
    */
   async deleteRecord(params: {
-    caller: DreamerCaller;
+    caller: DreamerViewer;
     id: string;
   }): Promise<void> {
     const { organizationId, userId } = params.caller;
@@ -214,7 +211,7 @@ class DreamerService {
    * The people the owner filter offers: for a dreamer admin, everyone with a
    * record, names anonymized but their own; for anyone else, none.
    */
-  async listPeople(params: { caller: DreamerCaller }): Promise<DreamerPeople> {
+  async listPeople(params: { caller: DreamerViewer }): Promise<DreamerPeople> {
     const viewer = params.caller;
     if (!viewer.admin) {
       return { userId: viewer.userId, admin: false, people: [] };
@@ -232,7 +229,7 @@ class DreamerService {
     };
   }
 
-  async listRuns(params: { caller: DreamerCaller }): Promise<DreamerRun[]> {
+  async listRuns(params: { caller: DreamerViewer }): Promise<DreamerRun[]> {
     const runs = await DreamerRunModel.findAll({
       organizationId: params.caller.organizationId,
     });
@@ -240,7 +237,7 @@ class DreamerService {
   }
 
   async getRun(params: {
-    caller: DreamerCaller;
+    caller: DreamerViewer;
     id: string;
   }): Promise<DreamerRun> {
     const run = await DreamerRunModel.findById({
@@ -277,7 +274,7 @@ class DreamerService {
   }
 
   async listInsights(params: {
-    caller: DreamerCaller;
+    caller: DreamerViewer;
     runId?: string;
     owner?: DreamerOwnerFilter;
   }): Promise<DreamerInsightSummary[]> {
@@ -294,7 +291,7 @@ class DreamerService {
   }
 
   async getInsight(params: {
-    caller: DreamerCaller;
+    caller: DreamerViewer;
     id: string;
   }): Promise<DreamerInsightDetail> {
     const viewer = params.caller;
@@ -322,7 +319,7 @@ class DreamerService {
    * labeled yet that no newer proposal supersedes.
    */
   async listProposals(params: {
-    caller: DreamerCaller;
+    caller: DreamerViewer;
     runId?: string;
     owner?: DreamerOwnerFilter;
   }): Promise<DreamerProposal[]> {
@@ -358,7 +355,7 @@ class DreamerService {
    * they come from.
    */
   async getProposal(params: {
-    caller: DreamerCaller;
+    caller: DreamerViewer;
     id: string;
   }): Promise<DreamerProposalDetail> {
     const viewer = params.caller;
@@ -402,7 +399,7 @@ class DreamerService {
    * supersedes, is not applied.
    */
   async applyProposal(params: {
-    caller: DreamerCaller;
+    caller: DreamerViewer;
     id: string;
   }): Promise<DreamerApply> {
     const viewer = params.caller;
@@ -451,7 +448,7 @@ class DreamerService {
    * returns it and asks for nothing.
    */
   async undoProposal(params: {
-    caller: DreamerCaller;
+    caller: DreamerViewer;
     id: string;
   }): Promise<DreamerApply> {
     const viewer = params.caller;
@@ -488,7 +485,7 @@ class DreamerService {
    * An undo that is not asked for anymore is left as it is.
    */
   async saveDeviceUndo(params: {
-    caller: DreamerCaller;
+    caller: DreamerViewer;
     id: string;
     result: PutDreamerDeviceApplyBody;
   }): Promise<DreamerApply | null> {
@@ -524,7 +521,7 @@ class DreamerService {
    * and not applied yet. One whose apply is running waits for the tray icon.
    */
   async listDeviceProposals(params: {
-    caller: DreamerCaller;
+    caller: DreamerViewer;
   }): Promise<DreamerDeviceProposal[]> {
     const review = await ProposalReview.load(params.caller, "mine");
     return (await review.deviceProposals()).filter(
@@ -541,7 +538,7 @@ class DreamerService {
    * lost wake-up is caught by the read after the wait.
    */
   async waitForDeviceApplies(params: {
-    caller: DreamerCaller;
+    caller: DreamerViewer;
     timeoutMs: number;
     signal: AbortSignal;
   }): Promise<DreamerDeviceProposal[]> {
@@ -570,7 +567,7 @@ class DreamerService {
    * applied stays so, and its apply is returned.
    */
   async saveDeviceApply(params: {
-    caller: DreamerCaller;
+    caller: DreamerViewer;
     id: string;
     result: PutDreamerDeviceApplyBody;
   }): Promise<DreamerApply> {
@@ -607,7 +604,7 @@ class DreamerService {
    * the item. The caller must be able to see the item.
    */
   async setLabel(params: {
-    caller: DreamerCaller;
+    caller: DreamerViewer;
     targetType: DreamerLabelTarget;
     targetId: string;
     label: DreamerLabelValue;
@@ -628,7 +625,7 @@ class DreamerService {
   }
 
   async deleteLabel(params: {
-    caller: DreamerCaller;
+    caller: DreamerViewer;
     targetType: DreamerLabelTarget;
     targetId: string;
   }): Promise<void> {
@@ -642,7 +639,7 @@ class DreamerService {
 
   /** The item a label is set on, when the caller may see it. */
   private async requireLabelTarget(params: {
-    caller: DreamerCaller;
+    caller: DreamerViewer;
     targetType: DreamerLabelTarget;
     targetId: string;
   }): Promise<void> {
@@ -747,7 +744,9 @@ export const dreamerService = new DreamerService();
 
 /**
  * Queue the run's task: `dreamer_run_v2`, which only workers of this version
- * take (an older worker would run it with the job it has).
+ * take.
+ *
+ * @public — tests queue the runs they set up.
  */
 export async function enqueueDreamerRun(runId: string): Promise<void> {
   await taskQueueService.enqueue({
@@ -873,7 +872,7 @@ class ProposalReview<Owner extends DreamerOwnerFilter | undefined> {
 
 /** The caller's personal proposal the `archestra` program applies, when `id` is one. */
 async function deviceProposalOf(
-  caller: DreamerCaller,
+  caller: DreamerViewer,
   id: string,
 ): Promise<DreamerDeviceProposal | null> {
   const review = await ProposalReview.load(caller, "mine");
@@ -1114,7 +1113,7 @@ function toEntry(
       kind: "task",
       text: task.did,
       quote: null,
-      skill: task.skill ?? null,
+      skill: task.skill,
       needed: null,
       steps: task.steps,
     };
@@ -1125,9 +1124,9 @@ function toEntry(
       ...source,
       kind: "problem",
       text: problem.what,
-      quote: problem.quote ?? null,
-      skill: problem.skill ?? null,
-      needed: problem.needed ?? null,
+      quote: problem.quote,
+      skill: problem.skill,
+      needed: problem.needed,
       steps: null,
     };
   }

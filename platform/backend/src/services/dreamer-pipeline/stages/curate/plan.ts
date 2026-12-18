@@ -125,7 +125,7 @@ async function corpusOf(
       skipped: piece.skipped,
       task_only: piece.taskOnly,
       // The friction is kept as its value: all of it as tool errors.
-      friction: { tool_errors: piece.friction ?? 0, user_interruptions: 0 },
+      friction: { tool_errors: piece.friction, user_interruptions: 0 },
       failures: [],
       recovered: 0,
     })),
@@ -146,7 +146,7 @@ async function corpusOf(
       if (!answer) throw new Error("The corpus was not asked for this scope");
       return answer;
     },
-    frictionOf: new Map(pieces.map((piece) => [piece.id, piece.friction ?? 0])),
+    frictionOf: new Map(pieces.map((piece) => [piece.id, piece.friction])),
   };
 }
 
@@ -179,11 +179,7 @@ function candidatesOf(insight: InsightEvidence) {
   ];
 }
 
-/**
- * The insight's weight and audience, and the scope it goes to: the first
- * candidate (its repository, then its one person's setup) where it is
- * eligible.
- */
+/** The insight's weight and audience, and the first candidate scope it is eligible in. */
 async function route(params: {
   run: RunContext;
   insight: InsightEvidence;
@@ -259,11 +255,7 @@ async function route(params: {
   };
 }
 
-/**
- * The scope's sink context and agent input, pinned: its insights' cited
- * pieces, the setups of the people it may edit for, its feedback, and its
- * insights' index with their weights and budgets.
- */
+/** The scope's sink context and agent input, pinned at planning. */
 async function pin(params: {
   run: RunContext;
   state: CuratorStage;
@@ -276,13 +268,12 @@ async function pin(params: {
   setups: Record<string, PersonalSetup>;
 }): Promise<ScopeProgress> {
   const { run, state, scope, plans, setups } = params;
-  const { stats } = scope;
+  const { stats, insights: kept } = scope;
   const fed = await scopeFeedback({
     feedback: params.feedback,
     repo: scope.repo,
-    insights: scope.insights,
+    insights: kept,
   });
-  const kept = scope.insights;
   const citations: Record<DreamerPieceId, Wire.LivePiece> = {};
   for (const insight of kept) {
     for (const entry of insight.entries) {
@@ -326,6 +317,10 @@ async function pin(params: {
     ...kept.map((insight) => plans[insight.id].budget),
   );
   const { index } = scopeEvidence(state, kept);
+  const corpus: Wire.CorpusStats = {
+    eligible_pieces: stats.eligible_pieces,
+    uploaders: stats.users,
+  };
   return {
     key: scope.key,
     repo: scope.repo,
@@ -350,10 +345,7 @@ async function pin(params: {
           ),
         ]),
       ),
-      corpus: {
-        eligible_pieces: stats.eligible_pieces,
-        uploaders: stats.users,
-      },
+      corpus,
       weight: {},
       batch_budget: budget,
       dismissals: fed.dismissals,
@@ -363,10 +355,7 @@ async function pin(params: {
     teamPeople: params.teamPeople,
     owners,
     input: {
-      corpus_stats: {
-        eligible_pieces: stats.eligible_pieces,
-        uploaders: stats.users,
-      },
+      corpus_stats: corpus,
       insights: index.map((item): InsightBrief => ({
         ...item,
         weight: plans[item.insight_id].weight,

@@ -51,9 +51,7 @@ export async function scopeFeedback(params: {
   const { feedback, repo, insights } = params;
   const sources = repo
     ? [repo]
-    : unique(insights.map((insight) => insight.repo ?? "")).map(
-        (r) => r || null,
-      );
+    : unique(insights.map((insight) => insight.repo));
 
   const dismissals: Wire.DismissedIntent[] = [];
   const rejected: RejectedFeedback[] = [];
@@ -149,14 +147,10 @@ function validSegments(path: string): boolean {
 }
 
 /**
- * Check a restored plan's scopes before any of them asks the model again:
- * each rejected feedback item an unfinished scope's agent is told is looked
- * up again, by the same rules that chose it (still rejected, resting on the
- * same records), and so is each dismissal its sink holds. A scope with one
- * that no longer qualifies loses it and its turns and receipts: its agent
- * starts over from the input it may read now. Feedback given since is not
- * added: the scope keeps the input it was planned with. Whether a scope
- * changed.
+ * Recheck a restored plan's feedback before any scope asks the model again:
+ * an unfinished scope whose rejected item or dismissal no longer stands
+ * loses it with its turns and receipts and starts over. Feedback given since is
+ * not added. Whether a scope changed.
  */
 export async function revalidateScopes(
   run: RunContext,

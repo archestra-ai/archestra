@@ -14,10 +14,7 @@ import { DreamerCard } from "./dreamer-ui";
 import type { DreamerLabel } from "./dreamer.query";
 import { type LabelFormValues, useLabelForm } from "./use-label-form";
 
-/**
- * The one rating of an insight or proposal, the last one set: Good or Bad,
- * with feedback. Bad is not saved without feedback that says what is wrong.
- */
+/** The one rating of an insight or proposal, the last one set. */
 export function RatingCard({
   targetType,
   targetId,

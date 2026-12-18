@@ -54,7 +54,6 @@ export function useStartDreamerRun() {
       const { data, error } = await archestraApiClient.post<{
         200: DreamerRun;
       }>({ url: "/api/dreamer/runs", body: { sessions } });
-      // A run already in progress (409) is told in the same toast.
       throwOnApiError(error);
       return data;
     },
@@ -97,8 +96,6 @@ export function useDreamerProposals(params: {
       return data ?? [];
     },
     enabled: params.enabled,
-    // A row's apply or undo that waits for the computer ends as soon as its
-    // tray icon is done: look again until it is.
     refetchInterval: (query) =>
       query.state.data?.some((proposal) => waitsForComputer(proposal.apply))
         ? WAIT_CHECK_MS
@@ -106,7 +103,7 @@ export function useDreamerProposals(params: {
   });
 }
 
-/** How often a page looks again while an apply waits for the computer. */
+/** An apply or undo on the computer ends whenever its tray icon is done: poll until then. */
 const WAIT_CHECK_MS = 2_000;
 
 function waitsForComputer(apply: DreamerApply | null | undefined): boolean {
@@ -126,8 +123,6 @@ export function useDreamerProposal(id: string) {
       throwOnApiError(error, { toastOnError: false, allowNotFound: true });
       return data ?? null;
     },
-    // An apply that waits for the person's computer ends as soon as its
-    // tray icon applies it: look again until it does.
     refetchInterval: (query) =>
       waitsForComputer(query.state.data?.apply) ? WAIT_CHECK_MS : false,
   });

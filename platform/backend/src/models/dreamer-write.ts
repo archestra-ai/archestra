@@ -5,11 +5,8 @@ import TaskModel from "./task";
 
 /**
  * Let the transaction write dreamer evidence (records and the entry links of
- * insights). The migration that added the tombstones refuses
- * every other write but a cascade's (`dreamer_v2_writes_only`), so a pod of
- * an older version still running during a rolling deploy cannot write past
- * the tombstones and run fences. Every v2 writer calls this, once, inside its
- * transaction.
+ * insights). A trigger (`dreamer_v2_writes_only`) refuses every other write
+ * but a cascade's, so nothing writes past the tombstones and run fences.
  */
 export async function enableDreamerWrites(tx: Transaction): Promise<void> {
   await tx.execute(sql`select set_config('dreamer.v2', 'on', true)`);

@@ -19,7 +19,6 @@ export type ScopeCheckout = {
  * The checkout's tracked files: symlinks with their targets, and the text
  * of the files the core reads (`checkout::wants_text`: package scripts,
  * skills, rule files) when it is UTF-8 and no larger than a base may be.
- * @public — exported for testability
  */
 export async function trackedFiles(root: string): Promise<Wire.TrackedFile[]> {
   const listing = await git(root, ["ls-files", "-s", "-z"]);
@@ -37,11 +36,13 @@ export async function trackedFiles(root: string): Promise<Wire.TrackedFile[]> {
       if (target !== null) files.push({ path: filePath, link: target });
       continue;
     }
-    const text = wantsText(filePath)
-      ? await smallText(path.join(root, filePath))
+    const base = TEXT_FILE_NAMES.has(path.basename(filePath))
+      ? await readBase(path.join(root, filePath))
       : undefined;
     files.push(
-      text === undefined ? { path: filePath } : { path: filePath, text },
+      base && "text" in base
+        ? { path: filePath, text: base.text }
+        : { path: filePath },
     );
   }
   return files;
@@ -91,25 +92,13 @@ export class FrozenBases {
     );
     if (known) return;
     if (this.unreadable.has(found)) return this.unreadable.get(found);
-    const file = path.join(repo.root, found);
-    let bytes: Buffer;
-    try {
-      const { size } = await stat(file);
-      if (size > MAX_BASE_BYTES) {
-        const reason = `base_too_large: the file has ${size} bytes, at most ${MAX_BASE_BYTES} can be edited`;
-        this.unreadable.set(found, reason);
-        return reason;
-      }
-      bytes = await readFile(file);
-    } catch {
-      return;
+    const base = await readBase(path.join(repo.root, found));
+    if (!base) return;
+    if ("unfit" in base) {
+      this.unreadable.set(found, base.unfit);
+      return base.unfit;
     }
-    const text = utf8Text(bytes);
-    if (text === undefined) {
-      const reason = "base_not_text: the file is not UTF-8 text";
-      this.unreadable.set(found, reason);
-      return reason;
-    }
+    const { text } = base;
     this.read.push({
       destination: {
         kind: "repo",
@@ -164,18 +153,6 @@ export class GroundingFacts {
   }
 }
 
-/** UTF-8 text without NUL, or undefined. */
-function utf8Text(bytes: Buffer): string | undefined {
-  if (bytes.includes(0)) return undefined;
-  try {
-    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
-      bytes,
-    );
-  } catch {
-    return undefined;
-  }
-}
-
 /**
  * Where a grounding value's `pattern` occurs: in a tracked file that states
  * facts, and in a doc. Doc paths go literally: a `[id].mdx` is no glob.
@@ -210,28 +187,46 @@ const GIT_MAX_BUFFER = 64 * 1024 * 1024;
 const PATHSPEC_CHUNK = 500;
 
 /**
- * Whether the core reads a tracked file's text: mirrors
+ * The files whose text the core reads: mirrors
  * `dreamer_core::checkout::wants_text` (archestra-rs/dreamer-core/src/checkout.rs).
  */
-function wantsText(filePath: string): boolean {
-  const name = filePath.slice(filePath.lastIndexOf("/") + 1);
-  return (
-    name === "package.json" ||
-    name === "SKILL.md" ||
-    name === "AGENTS.md" ||
-    name === "CLAUDE.md" ||
-    name === "GEMINI.md"
-  );
-}
+const TEXT_FILE_NAMES = new Set([
+  "package.json",
+  "SKILL.md",
+  "AGENTS.md",
+  "CLAUDE.md",
+  "GEMINI.md",
+]);
 
-/** The file's UTF-8 text, or undefined when it is larger than a base, not text, or unreadable. */
-async function smallText(file: string): Promise<string | undefined> {
+/**
+ * A file's UTF-8 text (without NUL) as a base, or why it cannot be one;
+ * undefined when it cannot be read.
+ */
+async function readBase(
+  file: string,
+): Promise<{ text: string } | { unfit: string } | undefined> {
+  let bytes: Buffer;
   try {
     const { size } = await stat(file);
-    if (size > MAX_BASE_BYTES) return undefined;
-    return utf8Text(await readFile(file));
+    if (size > MAX_BASE_BYTES) {
+      return {
+        unfit: `base_too_large: the file has ${size} bytes, at most ${MAX_BASE_BYTES} can be edited`,
+      };
+    }
+    bytes = await readFile(file);
   } catch {
     return undefined;
+  }
+  const notText = { unfit: "base_not_text: the file is not UTF-8 text" };
+  if (bytes.includes(0)) return notText;
+  try {
+    return {
+      text: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
+        bytes,
+      ),
+    };
+  } catch {
+    return notText;
   }
 }
 

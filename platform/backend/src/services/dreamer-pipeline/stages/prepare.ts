@@ -252,7 +252,6 @@ function laneStates(params: {
   const byId = new Map(table.entries.map((entry) => [entry.id, entry]));
   const lanes: Record<string, LaneProgress> = {};
   for (const lane of params.plan.lanes) {
-    const repoOf = (entry: RunEntry) => entry.canonical_repo ?? null;
     const laneRepo = typeof lane.repo === "object" ? lane.repo.repo : null;
     const queued = new Set(lane.calls.flat());
     const own = new Set(lane.insights.flatMap((id) => insights[id].entries));
@@ -262,7 +261,7 @@ function laneStates(params: {
         (own.has(entry.id) ||
           (!grouped.has(linkKey(table.refs[entry.id])) &&
             table.fromSample.has(entry.id) &&
-            repoOf(entry) === laneRepo)),
+            (entry.canonical_repo ?? null) === laneRepo)),
     );
     lanes[lane.id] = {
       state: dreamerCore.grouperStart({

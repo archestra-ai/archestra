@@ -19,7 +19,7 @@ import pg from "pg";
  * `*_test` databases there and drops them. Run from `platform/backend`.
  */
 
-const RESET_TAG = "0704_curvy_invisible_woman";
+const RESET_TAG = "0705_curvy_invisible_woman";
 const BACKEND = process.cwd();
 const MIGRATIONS = path.join(BACKEND, "src/database/migrations");
 const OPENROUTER = "https://openrouter.reset.test/api/v1";

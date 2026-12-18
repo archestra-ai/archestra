@@ -1367,7 +1367,7 @@ jobs:
 
       - name: Set up retry
         if: runner.os == 'Linux'
-        uses: archestra-ai/.github/actions/retry@v1.53.0
+        uses: archestra-ai/.github/actions/retry@v1.53.1
 
       # apt mirror outages must not fail the job when the runner image already
       # carries Chromium's system libraries: retry install-deps, then prove the
@@ -1379,7 +1379,7 @@ jobs:
         run: |
           pnpm --filter @frontend exec playwright install chromium
           "$GITHUB_WORKSPACE/.github/scripts/apt-mirror-fallback.sh"
-          retry --delay 20 pnpm --filter @frontend exec playwright install-deps chromium && exit 0
+          retry --attempts 3 --delay 20 pnpm --filter @frontend exec playwright install-deps chromium && exit 0
           echo "install-deps failed; verifying Chromium launches with existing system libraries"
           pnpm --filter @frontend exec playwright screenshot --browser chromium about:blank /tmp/chromium-deps-check.png
 
@@ -1397,7 +1397,7 @@ jobs:
         if: runner.os == 'Linux' && steps.playwright-cache.outputs.cache-hit == 'true'
         run: |
           "$GITHUB_WORKSPACE/.github/scripts/apt-mirror-fallback.sh"
-          retry --delay 20 pnpm --filter @frontend exec playwright install-deps chromium && exit 0
+          retry --attempts 3 --delay 20 pnpm --filter @frontend exec playwright install-deps chromium && exit 0
           echo "install-deps failed; verifying Chromium launches with existing system libraries"
           pnpm --filter @frontend exec playwright screenshot --browser chromium about:blank /tmp/chromium-deps-check.png
 

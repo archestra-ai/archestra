@@ -76,7 +76,7 @@ runs:
         echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
     - name: Set up retry
-      uses: archestra-ai/.github/actions/retry@4f3a3f2c56ca7eac5315cfcc65c536971476ff0c # v1.53.0
+      uses: archestra-ai/.github/actions/retry@8a50e04a391b58b54f5e3c896efb56e9b0d69d3d # v1.53.1
 
     - name: Run E2E tests
       id: e2e
@@ -141,8 +141,8 @@ runs:
         # any test starts. This also keeps the download out of the run's
         # timeout below. An image a job pre-pulled is a no-op here.
         PLAYWRIGHT_IMAGE="mcr.microsoft.com/playwright:v${PLAYWRIGHT_VERSION}-noble"
-        retry --delay 10 docker pull --quiet "${PLAYWRIGHT_IMAGE}" \
-          || { echo "::error::Could not pull ${PLAYWRIGHT_IMAGE} after 3 attempts"; exit 1; }
+        retry docker pull --quiet "${PLAYWRIGHT_IMAGE}" \
+          || { echo "::error::Could not pull ${PLAYWRIGHT_IMAGE} after 4 attempts"; exit 1; }
 
         # Bound the Playwright run itself so a hung test can't hold the runner
         # until the job-level timeout. `timeout` exits 124 on expiry, which

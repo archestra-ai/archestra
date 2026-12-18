@@ -403,7 +403,7 @@ fn positive(delta: i64) -> u32 {
     u32::try_from(delta.max(0)).unwrap_or(u32::MAX)
 }
 
-fn saturate(n: usize) -> u32 {
+pub(crate) fn saturate(n: usize) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
 }
 

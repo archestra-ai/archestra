@@ -452,7 +452,6 @@ async function chatgptTurn(
       failure = error;
     },
   });
-  let answer: ProviderResult;
   try {
     const [text, toolCalls, finishReason, usage, providerMetadata, response] =
       await Promise.all([
@@ -463,7 +462,8 @@ async function chatgptTurn(
         result.providerMetadata,
         result.response,
       ]);
-    answer = {
+    if (failure !== undefined) throw failure;
+    return {
       text,
       toolCalls,
       finishReason,
@@ -474,8 +474,6 @@ async function chatgptTurn(
   } catch (error) {
     throw failure ?? error;
   }
-  if (failure !== undefined) throw failure;
-  return answer;
 }
 
 /**
@@ -639,22 +637,18 @@ function uncachedInputTokens(
 function attemptOf(outcome: AttemptOutcome): DreamerAttempt {
   if (!outcome.ok) return { ok: false, failure: failureOf(outcome.error) };
   const finishReason = finishReasonOf(outcome.result);
+  const billed = {
+    usage: { ...usageOf(outcome.result), cache: outcome.cache },
+    cost: outcome.cost,
+  };
   if (finishReason === null) {
     return {
       ok: false,
       failure: failureOf(new DreamerModelStopped(outcome.result.finishReason)),
-      billed: {
-        usage: { ...usageOf(outcome.result), cache: outcome.cache },
-        cost: outcome.cost,
-      },
+      billed,
     };
   }
-  return {
-    ok: true,
-    usage: { ...usageOf(outcome.result), cache: outcome.cache },
-    cost: outcome.cost,
-    finishReason,
-  };
+  return { ok: true, ...billed, finishReason };
 }
 
 /** `null` when the answer did not end normally: `error`, or `other` (unknown to the SDK). */

@@ -1,4 +1,5 @@
 import { and, asc, count, desc, eq, inArray, sql } from "drizzle-orm";
+import type { SelectedFields } from "drizzle-orm/pg-core";
 import db, { schema } from "@/database";
 import { type CanonicalRepo, canonicalRepoSql } from "./dreamer-canonical-repo";
 import {
@@ -25,13 +26,7 @@ class DreamerRecordModel {
       dreamerVisibility.recordOwner(params.viewer, params.owner),
     );
     const [rows, [{ total }]] = await Promise.all([
-      db
-        .select(summaryColumns)
-        .from(schema.dreamerRecordsTable)
-        .innerJoin(
-          schema.usersTable,
-          eq(schema.usersTable.id, schema.dreamerRecordsTable.userId),
-        )
+      selectWithPerson(summaryColumns)
         .where(where)
         .orderBy(
           desc(schema.dreamerRecordsTable.day),
@@ -66,13 +61,7 @@ class DreamerRecordModel {
 
   /** The record, with its tasks and problems, when the viewer may read it. */
   static async findById(params: { viewer: DreamerViewer; id: string }) {
-    const [record] = await db
-      .select(fullColumns)
-      .from(schema.dreamerRecordsTable)
-      .innerJoin(
-        schema.usersTable,
-        eq(schema.usersTable.id, schema.dreamerRecordsTable.userId),
-      )
+    const [record] = await selectWithPerson(fullColumns)
       .where(
         and(
           eq(schema.dreamerRecordsTable.id, params.id),
@@ -109,22 +98,15 @@ class DreamerRecordModel {
     ids: string[];
   }) {
     if (params.ids.length === 0) return [];
-    return db
-      .select(fullColumns)
-      .from(schema.dreamerRecordsTable)
-      .innerJoin(
-        schema.usersTable,
-        eq(schema.usersTable.id, schema.dreamerRecordsTable.userId),
-      )
-      .where(
-        and(
-          inArray(schema.dreamerRecordsTable.id, params.ids),
-          eq(
-            schema.dreamerRecordsTable.organizationId,
-            params.viewer.organizationId,
-          ),
+    return selectWithPerson(fullColumns).where(
+      and(
+        inArray(schema.dreamerRecordsTable.id, params.ids),
+        eq(
+          schema.dreamerRecordsTable.organizationId,
+          params.viewer.organizationId,
         ),
-      );
+      ),
+    );
   }
 
   /**
@@ -212,19 +194,11 @@ class DreamerRecordModel {
     since: string;
   }): Promise<DreamerCorpusPiece[]> {
     const { organizationId, since } = params;
-    const rows = await db.execute<{
-      piece_key: string;
-      user_id: string;
-      day: string;
-      canonical_repo: CanonicalRepo | null;
-      skipped: boolean;
-      task_only: boolean;
-      friction: number;
-    }>(sql`
-      select r.session_id as piece_key, r.user_id, r.day::text as day,
-        ${canonicalRepoSql(sql`r.repo`)} as canonical_repo,
+    const rows = await db.execute<DreamerCorpusPiece>(sql`
+      select r.session_id as "pieceKey", r.user_id as "userId", r.day::text as day,
+        ${canonicalRepoSql(sql`r.repo`)} as "canonicalRepo",
         false as skipped,
-        jsonb_array_length(r.problems) = 0 as task_only,
+        jsonb_array_length(r.problems) = 0 as "taskOnly",
         r.friction
       from dreamer_records r
       where r.organization_id = ${organizationId}
@@ -253,15 +227,7 @@ class DreamerRecordModel {
             and r2.user_id = cs.user_id and r2.session_id = p.key
         )
       order by 1, 2`);
-    return rows.rows.map((row) => ({
-      pieceKey: row.piece_key,
-      userId: row.user_id,
-      day: row.day,
-      canonicalRepo: row.canonical_repo,
-      skipped: row.skipped,
-      taskOnly: row.task_only,
-      friction: row.friction,
-    }));
+    return rows.rows;
   }
 }
 
@@ -291,6 +257,17 @@ function withdrawn(table: typeof schema.dreamerRecordsTable) {
     pieceKey: table.sessionId,
     promptHashes: table.promptHashes,
   });
+}
+
+/** The records with their person, whose name the columns may read. */
+function selectWithPerson<T extends SelectedFields>(columns: T) {
+  return db
+    .select(columns)
+    .from(schema.dreamerRecordsTable)
+    .innerJoin(
+      schema.usersTable,
+      eq(schema.usersTable.id, schema.dreamerRecordsTable.userId),
+    );
 }
 
 const summaryColumns = {

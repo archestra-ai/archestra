@@ -67,6 +67,7 @@ export default function DreamerPage() {
       run !== null &&
       serializeRunFilter(run, runTab, runIds) !== null);
   const clearFilters = () => setFilters({ owner: null, run: null });
+  const RunList = runTab && RUN_LISTS[runTab];
   // With Up for review picked there is no run: the latest one is offered.
   const trajectoryRunId = admin
     ? run?.kind === "run"
@@ -233,17 +234,8 @@ export default function DreamerPage() {
           onRetry={() => runs.refetch()}
         />
       )}
-      {tab === "proposals" && run && !runs.isLoadingError && (
-        <ProposalsTab
-          runId={runQuery(run)}
-          owner={ownerQuery(owner, "items")}
-          ready={runs.isSuccess}
-          hasActiveFilters={hasActiveFilters}
-          onClearFilters={clearFilters}
-        />
-      )}
-      {tab === "insights" && run && !runs.isLoadingError && (
-        <InsightsTab
+      {RunList && run && !runs.isLoadingError && (
+        <RunList
           runId={runQuery(run)}
           owner={ownerQuery(owner, "items")}
           ready={runs.isSuccess}
@@ -271,6 +263,8 @@ function runValue(run: RunFilter): string {
 function ownerValue(owner: OwnerFilter): string {
   return serializeOwnerFilter(owner) ?? OWNER_ALL;
 }
+
+const RUN_LISTS = { proposals: ProposalsTab, insights: InsightsTab };
 
 /** How many of each person's newest sessions a run can read. */
 const RUN_SESSIONS = [100, 300, 500];

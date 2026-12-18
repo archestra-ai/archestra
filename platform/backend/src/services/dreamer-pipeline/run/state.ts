@@ -2,10 +2,7 @@ import type * as Wire from "@archestra/dreamer-rs/wire";
 import { z } from "zod";
 import type { DreamerEvidenceVersion } from "@/models/dreamer-evidence";
 import type { DreamerPromptHash } from "@/types/dreamer";
-import {
-  type MinerBatchState,
-  MinerBatchStateSchema,
-} from "../../dreamer-miner-batch";
+import { MinerBatchStateSchema } from "../../dreamer-miner-batch";
 import type { CuratorProgress } from "../stages/curate/progress";
 
 /** A run saved by any other version of the job fails rather than resumes. */
@@ -43,11 +40,7 @@ export type CuratorStage = z.infer<typeof CuratorStageSchema>;
 export type DoneState = z.infer<typeof DoneStateSchema>;
 
 /** What a run keeps in `dreamer_runs.state`, at each of its stages. */
-export type RunState =
-  | MinerBatchState
-  | GrouperStage
-  | CuratorStage
-  | DoneState;
+export type RunState = z.infer<typeof RunStateSchema>;
 
 /** A run state saved by another version of the job: the run fails. */
 export class DreamerUnknownStateError extends Error {

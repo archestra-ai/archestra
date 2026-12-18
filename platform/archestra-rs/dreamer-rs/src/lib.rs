@@ -11,7 +11,7 @@ use dreamer_core::evidence::EvidenceInput;
 use dreamer_core::grouper::GrouperLaneOutput;
 use dreamer_core::lanes::{LaneError, LanePlan};
 use dreamer_core::person::PersonAlias;
-use dreamer_core::sink::{ContentHash, Grounding, SinkLedger};
+use dreamer_core::sink::{ContentHash, Grounding, PersonalPath, RepoPath, SinkLedger};
 use dreamer_core::weight::{WeightConfig, WeightError, WeightInputs};
 use dreamer_core::{
     AgentScope, CanonicalRepo, DreamerError, EntryOrigin, GrouperLaneInput, GrouperState,
@@ -334,6 +334,16 @@ fn weight_config(json: Option<&str>) -> Result<WeightConfig, WireError> {
     let config: WeightConfig = parse_optional(json, "weight config")?.unwrap_or_default();
     config.validate()?;
     Ok(config)
+}
+
+/// `raw` trimmed as the sink takes a path: a `~/` path in a person's home when `personal`, else a
+/// repo-relative path; `null` when it is not one.
+#[napi]
+pub fn sink_path(raw: String, personal: bool) -> Option<String> {
+    match personal {
+        true => PersonalPath::parse(&raw).map(String::from),
+        false => RepoPath::parse(&raw).map(String::from),
+    }
 }
 
 /// An empty `SinkLedger` JSON, for the first draft of a batch.

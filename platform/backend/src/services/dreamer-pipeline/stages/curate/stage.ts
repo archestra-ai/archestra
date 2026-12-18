@@ -1,16 +1,30 @@
+import { rm } from "node:fs/promises";
+import { curatorAgentSystemPrompt } from "@archestra/dreamer-rs";
+import type { DreamerCuratorScopeOutcome } from "@archestra/shared/dreamer";
+import config from "@/config";
+import logger from "@/logging";
+import type { CanonicalRepo } from "@/models/dreamer-canonical-repo";
+import DreamerTrajectoryModel from "@/models/dreamer-trajectory";
+import ModelModel from "@/models/model";
 import {
   type CuratorChatParams,
   resolveCuratorAgentBinary,
   runCuratorAgent,
 } from "../../../dreamer-curator-agent";
+import { materializeRepoCheckout } from "../../../dreamer-repo-checkout";
 import {
   DreamerRunError,
   serialized,
   errorCode,
+  errorName,
 } from "../../../dreamer-run-support";
+import { getDreamerRepoAccess } from "../../../dreamer-settings";
+import { dreamerCore } from "../../core";
 import type { RunContext } from "../../run/context";
 import { pool } from "../../run/pool";
 import type { CuratorStage } from "../../run/state";
+import { type ScopeCheckout, trackedFiles } from "./checkout";
+import { scopeEvidence, windowInsights, writeEvidence } from "./evidence";
 import { revalidateScopes } from "./feedback";
 import { type LedgerWrites, ScopeHost } from "./host";
 import { planScopes } from "./plan";
@@ -20,20 +34,6 @@ import {
   type ScopeProgress,
   unique,
 } from "./progress";
-
-import { rm } from "node:fs/promises";
-import { curatorAgentSystemPrompt } from "@archestra/dreamer-rs";
-import type { DreamerCuratorScopeOutcome } from "@archestra/shared/dreamer";
-import config from "@/config";
-import logger from "@/logging";
-import type { CanonicalRepo } from "@/models/dreamer-canonical-repo";
-import DreamerTrajectoryModel from "@/models/dreamer-trajectory";
-import ModelModel from "@/models/model";
-import { materializeRepoCheckout } from "../../../dreamer-repo-checkout";
-import { getDreamerRepoAccess } from "../../../dreamer-settings";
-import { dreamerCore } from "../../core";
-import { type ScopeCheckout, trackedFiles } from "./checkout";
-import { scopeEvidence, windowInsights, writeEvidence } from "./evidence";
 
 /**
  * The curator stage: an agent per scope (a canonical repository at a pinned
@@ -189,11 +189,7 @@ async function openTrajectory(
     });
   } catch (error) {
     logger.warn(
-      {
-        runId: run.runId,
-        scope: scope.key,
-        errorName: error instanceof Error ? error.name : typeof error,
-      },
+      { runId: run.runId, scope: scope.key, errorName: errorName(error) },
       "[dreamer] The curator keeps no trajectory of the scope",
     );
     return null;
@@ -229,38 +225,30 @@ async function runScopeAgent(
       windowInsights(run, state).filter((insight) => scoped.has(insight.id)),
     ),
   );
-  let result: Awaited<ReturnType<typeof runCuratorAgent>>;
-  try {
-    result = await runCuratorAgent({
-      binaryPath: resolveCuratorAgentBinary(),
-      isolation: config.dreamer.curatorIsolation,
-      input: {
-        ...scope.input,
-        rejected_feedback: scope.rejected.map((item) => item.wire),
-        canonical_repo: scope.repo,
-        commit_sha: repo?.commitSha ?? null,
-        repo_root: repo?.root ?? null,
-        evidence_dir: evidenceDir,
-        system_prompt: curatorAgentSystemPrompt(repo ? "repo" : "personal"),
-        model: chat.modelName,
-        max_turns: AGENT_MAX_TURNS,
-        timeout_secs: AGENT_TIMEOUT_SECS,
-        context_window_tokens: scope.contextWindow,
-      },
-      chat,
-      hostTools: host,
-      turns: host,
-      abortSignal: params.signal,
-    });
-  } finally {
-    await rm(evidenceDir, { recursive: true, force: true });
-  }
+  const result = await runCuratorAgent({
+    binaryPath: resolveCuratorAgentBinary(),
+    isolation: config.dreamer.curatorIsolation,
+    input: {
+      ...scope.input,
+      rejected_feedback: scope.rejected.map((item) => item.wire),
+      canonical_repo: scope.repo,
+      commit_sha: repo?.commitSha ?? null,
+      repo_root: repo?.root ?? null,
+      evidence_dir: evidenceDir,
+      system_prompt: curatorAgentSystemPrompt(repo ? "repo" : "personal"),
+      model: chat.modelName,
+      max_turns: AGENT_MAX_TURNS,
+      timeout_secs: AGENT_TIMEOUT_SECS,
+      context_window_tokens: scope.contextWindow,
+    },
+    chat,
+    hostTools: host,
+    turns: host,
+    abortSignal: params.signal,
+  }).finally(() => rm(evidenceDir, { recursive: true, force: true }));
   // A write the run lost its claim for ends the attempt, not the scope.
   if (host.lost) throw host.lost;
-  let outcome: DreamerCuratorScopeOutcome;
-  if (result.ok) {
-    outcome = { kind: "done", skipped: result.output.skipped };
-  } else {
+  if (!result.ok) {
     if (params.signal.aborted) throw params.signal.reason;
     // The deployment's binary or sandbox is broken: no scope would run.
     if (result.failure.kind === "spawn_failed") {
@@ -270,8 +258,10 @@ async function runScopeAgent(
     }
     // A turn the run could not account for is the run's failure, not the scope's.
     if (result.failure.kind === "store_failed") throw result.failure.cause;
-    outcome = { kind: "failed", reason: result.failure.kind };
   }
+  const outcome: DreamerCuratorScopeOutcome = result.ok
+    ? { kind: "done", skipped: result.output.skipped }
+    : { kind: "failed", reason: result.failure.kind };
   scope.outcome = outcome;
   await host.logOutcome(outcome);
   logger.info(

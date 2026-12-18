@@ -33,13 +33,8 @@ type Paginated<T> = {
 export function useDreamerRuns() {
   return useQuery({
     queryKey: dreamerKeys.runs,
-    queryFn: async () => {
-      const { data, error } = await archestraApiClient.get<{
-        200: DreamerRun[];
-      }>({ url: "/api/dreamer/runs" });
-      throwOnApiError(error, { toastOnError: false });
-      return data ?? [];
-    },
+    queryFn: async () =>
+      (await read<DreamerRun[]>({ url: "/api/dreamer/runs" })) ?? [],
     // A run takes minutes: read the list again until it ends.
     refetchInterval: (query) =>
       query.state.data?.some(isRunActive) ? RUN_REFRESH_MS : false,
@@ -50,13 +45,8 @@ export function useStartDreamerRun() {
   const queryClient = useQueryClient();
   return useMutation({
     /** A run over each person's newest `sessions` sessions. */
-    mutationFn: async (sessions: number) => {
-      const { data, error } = await archestraApiClient.post<{
-        200: DreamerRun;
-      }>({ url: "/api/dreamer/runs", body: { sessions } });
-      throwOnApiError(error);
-      return data;
-    },
+    mutationFn: (sessions: number) =>
+      post<DreamerRun>({ url: "/api/dreamer/runs", body: { sessions } }),
     onSuccess: () => toast.success("Run started"),
     // A 409 means another member started or stopped a run meanwhile.
     onSettled: () =>
@@ -67,13 +57,8 @@ export function useStartDreamerRun() {
 export function useStopDreamerRun() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (id: string) => {
-      const { data, error } = await archestraApiClient.post<{
-        200: DreamerRun;
-      }>({ url: `/api/dreamer/runs/${id}/stop` });
-      throwOnApiError(error);
-      return data;
-    },
+    mutationFn: (id: string) =>
+      post<DreamerRun>({ url: `/api/dreamer/runs/${id}/stop` }),
     onSuccess: () => toast.success("Run stopped"),
     // A 409 means another member started or stopped a run meanwhile.
     onSettled: () =>
@@ -88,13 +73,11 @@ export function useDreamerProposals(params: {
 }) {
   return useQuery({
     queryKey: [...dreamerKeys.proposals, params.runId, params.owner],
-    queryFn: async () => {
-      const { data, error } = await archestraApiClient.get<{
-        200: DreamerProposal[];
-      }>({ url: "/api/dreamer/proposals", query: runItemsQuery(params) });
-      throwOnApiError(error, { toastOnError: false });
-      return data ?? [];
-    },
+    queryFn: async () =>
+      (await read<DreamerProposal[]>({
+        url: "/api/dreamer/proposals",
+        query: runItemsQuery(params),
+      })) ?? [],
     enabled: params.enabled,
     refetchInterval: (query) =>
       query.state.data?.some(waitsForComputer) ? WAIT_CHECK_MS : false,
@@ -123,13 +106,11 @@ export function waitsForComputer({
 export function useDreamerProposal(id: string) {
   return useQuery({
     queryKey: [...dreamerKeys.proposals, "detail", id],
-    queryFn: async () => {
-      const { data, error } = await archestraApiClient.get<{
-        200: DreamerProposalDetail;
-      }>({ url: `/api/dreamer/proposals/${id}` });
-      throwOnApiError(error, { toastOnError: false, allowNotFound: true });
-      return data ?? null;
-    },
+    queryFn: async () =>
+      (await read<DreamerProposalDetail>({
+        url: `/api/dreamer/proposals/${id}`,
+        allowNotFound: true,
+      })) ?? null,
     refetchInterval: (query) =>
       query.state.data && waitsForComputer(query.state.data)
         ? WAIT_CHECK_MS
@@ -144,13 +125,11 @@ export function useDreamerInsights(params: {
 }) {
   return useQuery({
     queryKey: [...dreamerKeys.insights, params.runId, params.owner],
-    queryFn: async () => {
-      const { data, error } = await archestraApiClient.get<{
-        200: DreamerInsightSummary[];
-      }>({ url: "/api/dreamer/insights", query: runItemsQuery(params) });
-      throwOnApiError(error, { toastOnError: false });
-      return data ?? [];
-    },
+    queryFn: async () =>
+      (await read<DreamerInsightSummary[]>({
+        url: "/api/dreamer/insights",
+        query: runItemsQuery(params),
+      })) ?? [],
     enabled: params.enabled,
   });
 }
@@ -158,13 +137,11 @@ export function useDreamerInsights(params: {
 export function useDreamerInsight(id: string) {
   return useQuery({
     queryKey: [...dreamerKeys.insights, "detail", id],
-    queryFn: async () => {
-      const { data, error } = await archestraApiClient.get<{
-        200: DreamerInsightDetail;
-      }>({ url: `/api/dreamer/insights/${id}` });
-      throwOnApiError(error, { toastOnError: false, allowNotFound: true });
-      return data ?? null;
-    },
+    queryFn: async () =>
+      (await read<DreamerInsightDetail>({
+        url: `/api/dreamer/insights/${id}`,
+        allowNotFound: true,
+      })) ?? null,
   });
 }
 
@@ -181,33 +158,26 @@ export function useDreamerRecords(params: {
       params.offset,
       params.owner,
     ],
-    queryFn: async () => {
-      const { data, error } = await archestraApiClient.get<{
-        200: Paginated<DreamerRecordSummary>;
-      }>({
+    queryFn: async () =>
+      (await read<Paginated<DreamerRecordSummary>>({
         url: "/api/dreamer/records",
         query: {
           limit: params.limit,
           offset: params.offset,
           ...(params.owner && { owner: params.owner }),
         },
-      });
-      throwOnApiError(error, { toastOnError: false });
-      return data ?? { data: [], pagination: { total: 0 } };
-    },
+      })) ?? { data: [], pagination: { total: 0 } },
   });
 }
 
 export function useDreamerRecord(id: string) {
   return useQuery({
     queryKey: [...dreamerKeys.records, "detail", id],
-    queryFn: async () => {
-      const { data, error } = await archestraApiClient.get<{
-        200: DreamerRecord;
-      }>({ url: `/api/dreamer/records/${id}` });
-      throwOnApiError(error, { toastOnError: false, allowNotFound: true });
-      return data ?? null;
-    },
+    queryFn: async () =>
+      (await read<DreamerRecord>({
+        url: `/api/dreamer/records/${id}`,
+        allowNotFound: true,
+      })) ?? null,
   });
 }
 
@@ -218,13 +188,8 @@ export function useDreamerRecord(id: string) {
 export function useApplyDreamerProposal() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (id: string) => {
-      const { data, error } = await archestraApiClient.post<{
-        200: DreamerApply;
-      }>({ url: `/api/dreamer/proposals/${id}/apply` });
-      throwOnApiError(error);
-      return data;
-    },
+    mutationFn: (id: string) =>
+      post<DreamerApply>({ url: `/api/dreamer/proposals/${id}/apply` }),
     onSuccess: (apply) => {
       if (apply?.state === "done") toast.success("Pull request opened");
       queryClient.invalidateQueries({ queryKey: dreamerKeys.proposals });
@@ -240,13 +205,8 @@ export function useApplyDreamerProposal() {
 export function useUndoDreamerProposal() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (id: string) => {
-      const { data, error } = await archestraApiClient.post<{
-        200: DreamerApply;
-      }>({ url: `/api/dreamer/proposals/${id}/undo` });
-      throwOnApiError(error);
-      return data;
-    },
+    mutationFn: (id: string) =>
+      post<DreamerApply>({ url: `/api/dreamer/proposals/${id}/undo` }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: dreamerKeys.proposals });
     },
@@ -257,19 +217,8 @@ export function useUndoDreamerProposal() {
 export function useSetDreamerLabel() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (
-      body: z.input<typeof shared.PutDreamerLabelBodySchema>,
-    ) => {
-      const { data, error } = await archestraApiClient.put<{
-        200: DreamerLabel;
-      }>({
-        url: "/api/dreamer/labels",
-        body,
-        headers: { "Content-Type": "application/json" },
-      });
-      throwOnApiError(error);
-      return data;
-    },
+    mutationFn: (body: z.input<typeof shared.PutDreamerLabelBodySchema>) =>
+      put<DreamerLabel>("/api/dreamer/labels", body),
     onSuccess: () => {
       toast.success("Rating saved");
       queryClient.invalidateQueries({ queryKey: dreamerKeys.insights });
@@ -307,13 +256,12 @@ export function isRunActive(run: DreamerRun): boolean {
 export function useDreamerPeople() {
   return useQuery({
     queryKey: dreamerKeys.people,
-    queryFn: async () => {
-      const { data, error } = await archestraApiClient.get<{
-        200: shared.DreamerPeople;
-      }>({ url: "/api/dreamer/people" });
-      throwOnApiError(error, { toastOnError: false });
-      return data ?? { userId: "", admin: false, people: [] };
-    },
+    queryFn: async () =>
+      (await read<shared.DreamerPeople>({ url: "/api/dreamer/people" })) ?? {
+        userId: "",
+        admin: false,
+        people: [],
+      },
   });
 }
 
@@ -345,13 +293,10 @@ export function useDreamerRunTrajectories(params: {
 }) {
   const query = useQuery({
     queryKey: [...dreamerKeys.trajectories, "run", params.runId],
-    queryFn: async () => {
-      const { data, error } = await archestraApiClient.get<{
-        200: DreamerTrajectorySummary[];
-      }>({ url: `/api/dreamer/runs/${params.runId}/trajectories` });
-      throwOnApiError(error, { toastOnError: false });
-      return data ?? [];
-    },
+    queryFn: async () =>
+      (await read<DreamerTrajectorySummary[]>({
+        url: `/api/dreamer/runs/${params.runId}/trajectories`,
+      })) ?? [],
     enabled: params.enabled,
     refetchInterval: params.runActive ? RUN_REFRESH_MS : false,
   });
@@ -365,13 +310,11 @@ export function useDreamerTrajectory(params: {
 }) {
   const query = useQuery({
     queryKey: [...dreamerKeys.trajectories, "detail", params.id],
-    queryFn: async () => {
-      const { data, error } = await archestraApiClient.get<{
-        200: DreamerTrajectory;
-      }>({ url: `/api/dreamer/trajectories/${params.id}` });
-      throwOnApiError(error, { toastOnError: false, allowNotFound: true });
-      return data ?? null;
-    },
+    queryFn: async () =>
+      (await read<DreamerTrajectory>({
+        url: `/api/dreamer/trajectories/${params.id}`,
+        allowNotFound: true,
+      })) ?? null,
     refetchInterval: params.runActive ? RUN_REFRESH_MS : false,
   });
   useRefetchWhenRunEnds(params.runActive, query.refetch);
@@ -393,30 +336,16 @@ function useRefetchWhenRunEnds(runActive: boolean, refetch: () => unknown) {
 export function useDreamerSettings() {
   return useQuery({
     queryKey: dreamerKeys.settings,
-    queryFn: async () => {
-      const { data, error } = await archestraApiClient.get<{
-        200: DreamerSettings;
-      }>({ url: "/api/dreamer/settings" });
-      throwOnApiError(error, { toastOnError: false });
-      return data ?? null;
-    },
+    queryFn: async () =>
+      (await read<DreamerSettings>({ url: "/api/dreamer/settings" })) ?? null,
   });
 }
 
 export function useSaveDreamerSettings() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (body: shared.PutDreamerSettingsBody) => {
-      const { data, error } = await archestraApiClient.put<{
-        200: DreamerSettings;
-      }>({
-        url: "/api/dreamer/settings",
-        body,
-        headers: { "Content-Type": "application/json" },
-      });
-      throwOnApiError(error);
-      return data;
-    },
+    mutationFn: (body: shared.PutDreamerSettingsBody) =>
+      put<DreamerSettings>("/api/dreamer/settings", body),
     onSuccess: (data) => {
       toast.success("Settings saved");
       queryClient.setQueryData(dreamerKeys.settings, data);
@@ -427,30 +356,18 @@ export function useSaveDreamerSettings() {
 export function useDreamerRepoAccess() {
   return useQuery({
     queryKey: dreamerKeys.repoAccess,
-    queryFn: async () => {
-      const { data, error } = await archestraApiClient.get<{
-        200: shared.DreamerRepoAccess;
-      }>({ url: "/api/dreamer/settings/repo-access" });
-      throwOnApiError(error, { toastOnError: false });
-      return data ?? null;
-    },
+    queryFn: async () =>
+      (await read<shared.DreamerRepoAccess>({
+        url: "/api/dreamer/settings/repo-access",
+      })) ?? null,
   });
 }
 
 export function useSaveDreamerRepoAccess() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (body: shared.DreamerRepoAccess) => {
-      const { data, error } = await archestraApiClient.put<{
-        200: shared.DreamerRepoAccess;
-      }>({
-        url: "/api/dreamer/settings/repo-access",
-        body,
-        headers: { "Content-Type": "application/json" },
-      });
-      throwOnApiError(error);
-      return data;
-    },
+    mutationFn: (body: shared.DreamerRepoAccess) =>
+      put<shared.DreamerRepoAccess>("/api/dreamer/settings/repo-access", body),
     onSuccess: (data) => {
       toast.success("Repository access saved");
       queryClient.setQueryData(dreamerKeys.repoAccess, data);
@@ -459,6 +376,39 @@ export function useSaveDreamerRepoAccess() {
 }
 
 // === internal ===
+
+// Each screen renders its own load error, so a read does not toast.
+async function read<T>({
+  allowNotFound,
+  ...options
+}: {
+  url: string;
+  query?: Record<string, unknown>;
+  allowNotFound?: boolean;
+}): Promise<T | undefined> {
+  const { data, error } = await archestraApiClient.get<{ 200: T }>(options);
+  throwOnApiError(error, { toastOnError: false, allowNotFound });
+  return data;
+}
+
+async function post<T>(options: {
+  url: string;
+  body?: Record<string, unknown>;
+}): Promise<T | undefined> {
+  const { data, error } = await archestraApiClient.post<{ 200: T }>(options);
+  throwOnApiError(error);
+  return data;
+}
+
+async function put<T>(url: string, body: object): Promise<T | undefined> {
+  const { data, error } = await archestraApiClient.put<{ 200: T }>({
+    url,
+    body,
+    headers: { "Content-Type": "application/json" },
+  });
+  throwOnApiError(error);
+  return data;
+}
 
 /** How often the runs are read again while one is queued or running. */
 const RUN_REFRESH_MS = 5_000;

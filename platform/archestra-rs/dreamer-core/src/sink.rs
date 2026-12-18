@@ -29,7 +29,7 @@ use crate::eligibility::{
     Dismissal, Eligibility, EligibilityInput, IneligibleReason, RepoEvidence, TeamFloor, Workflow,
     eligibility,
 };
-use crate::fit::{Edit, FitOutcome, FitRejection, TargetKind, TargetLedger};
+use crate::fit::{Edit, FitOutcome, FitRejection, TargetKind, TargetLedger, saturate};
 use crate::hash::sha256_hex;
 pub use crate::partition::InsightId;
 use crate::repo::{CanonicalRepo, canonical_repo};
@@ -842,36 +842,31 @@ fn resolve_for(
     };
     let base = frozen_base(&place, ctx)?;
 
-    let (workflow, repo_evidence, canonical) = match target {
-        TargetRef::RepoFile { repo, .. } | TargetRef::RepoSkill { repo, .. } => (
-            Workflow::RepoScoped,
-            RepoEvidence::Bound {
-                uploaders: ctx.corpus.uploaders,
-            },
-            Some(repo.clone()),
-        ),
-        TargetRef::PersonalSettings { .. }
-        | TargetRef::PersonalRule { .. }
-        | TargetRef::PersonalSkill { .. } => match &evidence_repo {
-            BoundRepo::One(repo) => (
-                Workflow::PersonalOnly,
-                RepoEvidence::Bound {
-                    uploaders: ctx.corpus.uploaders,
-                },
-                Some(repo.clone()),
-            ),
-            BoundRepo::Unknown | BoundRepo::Mixed => {
-                (Workflow::PersonalOnly, RepoEvidence::Unbound, None)
-            }
+    let (workflow, canonical) = match (target, &evidence_repo) {
+        (TargetRef::RepoFile { repo, .. } | TargetRef::RepoSkill { repo, .. }, _) => {
+            (Workflow::RepoScoped, Some(repo.clone()))
+        }
+        (
+            TargetRef::PersonalSettings { .. }
+            | TargetRef::PersonalRule { .. }
+            | TargetRef::PersonalSkill { .. },
+            bound,
+        ) => match bound {
+            BoundRepo::One(repo) => (Workflow::PersonalOnly, Some(repo.clone())),
+            BoundRepo::Unknown | BoundRepo::Mixed => (Workflow::PersonalOnly, None),
         },
     };
+    let repo_evidence = match canonical {
+        Some(_) => RepoEvidence::Bound {
+            uploaders: ctx.corpus.uploaders,
+        },
+        None => RepoEvidence::Unbound,
+    };
     let owners: BTreeSet<OwnerId> = pieces.iter().map(|(_, p)| p.owner.clone()).collect();
+    let people = saturate(owners.len());
     let needed = floor.people();
-    if let (Destination::Repo { .. }, true) = (&place.destination, count(owners.len()) < needed) {
-        return Err(Abstain::TooFewPeople {
-            people: count(owners.len()),
-            needed,
-        });
+    if let (Destination::Repo { .. }, true) = (&place.destination, people < needed) {
+        return Err(Abstain::TooFewPeople { people, needed });
     }
     let days: BTreeSet<Day> = pieces.iter().map(|(_, p)| p.day).collect();
     let support = Support {
@@ -882,8 +877,8 @@ fn resolve_for(
     let w = weight(
         &crate::weight::WeightInputs {
             support,
-            distinct_users: count(owners.len()),
-            distinct_days: count(days.len()),
+            distinct_users: people,
+            distinct_days: saturate(days.len()),
             age_days: ctx.run_day.days_since(newest) as f64,
             frictions: pieces.iter().map(|(_, p)| p.friction).collect(),
         },
@@ -907,8 +902,8 @@ fn resolve_for(
     let input = EligibilityInput {
         repo: repo_evidence,
         workflow,
-        distinct_users: count(owners.len()),
-        distinct_days: count(days.len()),
+        distinct_users: people,
+        distinct_days: saturate(days.len()),
         weight: w,
         dismissal: match dismissed {
             true => Dismissal::Dismissed,
@@ -1248,10 +1243,6 @@ fn mostly_dismissed<T: Ord>(cited: &BTreeSet<T>, dismissed: &BTreeSet<T>) -> boo
     inter > 0 && 2 * inter >= cited.len()
 }
 
-fn count(n: usize) -> u32 {
-    u32::try_from(n).unwrap_or(u32::MAX)
-}
-
 // ---------------------------------------------------------------------------------------------
 // Phase 2
 
@@ -1455,7 +1446,7 @@ fn check_insights(
             .iter()
             .filter_map(|p| ctx.citations.get(*p).map(|l| &l.owner))
             .collect();
-        if count(owners.len()) < floor.people() {
+        if saturate(owners.len()) < floor.people() {
             return Err(Rejected::InsightTooFewPeople {
                 insight: id.clone(),
             });

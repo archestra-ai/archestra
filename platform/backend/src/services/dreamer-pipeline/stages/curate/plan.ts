@@ -55,21 +55,11 @@ export async function planScopes(params: {
 
   const progress: ScopeProgress[] = [];
   const setups: Record<string, PersonalSetup> = {};
+  const pinning = { run, state, plans, feedback, corpus, teamPeople, setups };
   for (const scope of [...scopes.values()].sort((a, b) =>
     a.key.localeCompare(b.key),
   )) {
-    progress.push(
-      await pin({
-        run,
-        state,
-        scope,
-        plans,
-        feedback,
-        corpus,
-        teamPeople,
-        setups,
-      }),
-    );
+    progress.push(await pin({ ...pinning, scope }));
   }
   return { scopes: progress, setups };
 }
@@ -196,10 +186,7 @@ async function route(params: {
   corpus: Corpus;
   feedback: FeedbackCache;
   teamPeople: number;
-}): Promise<{
-  plan: InsightPlan;
-  scope: Omit<PlannedScope, "insights">;
-} | null> {
+}) {
   const { run, insight, corpus, feedback, teamPeople } = params;
   for (const candidate of candidatesOf(insight)) {
     const answer = corpus.ask(insight, candidate.scope);

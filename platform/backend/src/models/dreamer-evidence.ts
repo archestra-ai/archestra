@@ -108,10 +108,9 @@ export const dreamerEvidence = {
     piece: DreamerPiece;
     promptHashes: DreamerPromptHash[] | null;
   }): Promise<DreamerPieceRead> {
-    const { piece, promptHashes } = params;
     const [tombstoned, record] = await Promise.all([
-      isTombstoned(db, { piece, promptHashes }),
-      findRecord(db, piece),
+      isTombstoned(db, params),
+      findRecord(db, params.piece),
     ]);
     return {
       tombstoned,
@@ -279,12 +278,8 @@ export const dreamerEvidence = {
     /** Saved with the retraction; not when it is `stale`. */
     minerState?: DreamerMinerStateWrite;
   }): Promise<"retracted" | "stale"> {
-    const { lease } = params;
-    const piece = {
-      organizationId: params.organizationId,
-      userId: params.userId,
-      pieceKey: params.pieceKey,
-    };
+    const { reason, promptHashes, version, lease, minerState, ...piece } =
+      params;
     return dreamerTransaction(async (tx) => {
       await holdRunTask(tx, lease?.task);
       await lockKey(tx, sessionLockKey(piece));
@@ -295,24 +290,21 @@ export const dreamerEvidence = {
       );
       if (lease) await holdRun(tx, lease);
       const record = await findRecord(tx, piece);
-      if (
-        params.version !== undefined &&
-        params.version !== evidenceVersionOf(record)
-      ) {
+      if (version !== undefined && version !== evidenceVersionOf(record)) {
         return "stale";
       }
       const withdrawn = withdrawnOf({
         record,
-        given: params.promptHashes,
+        given: promptHashes,
         tombstone: await findTombstone(tx, piece),
       });
-      await tombstone(tx, { piece, reason: params.reason, withdrawn });
+      await tombstone(tx, { piece, reason, withdrawn });
       await enforceWithdrawals(tx, {
         organizationId: piece.organizationId,
         userId: piece.userId,
         sessionClass: sessionClassOf(piece.pieceKey),
       });
-      await saveMinerState(tx, params.minerState);
+      await saveMinerState(tx, minerState);
       return "retracted";
     });
   },
@@ -418,9 +410,22 @@ export function dreamerWithdrawnSql(piece: {
  * The prompt hashes a snapshot piece keeps (a jsonb expression), as the
  * `text[]` `dreamerWithdrawnSql` reads; null when it keeps none (unknown).
  */
-export function dreamerSnapshotHashesSql(hashes: SQL): SQL {
+function dreamerSnapshotHashesSql(hashes: SQL): SQL {
   return sql`(case when jsonb_typeof(${hashes}) = 'array'
     then array(select jsonb_array_elements_text(${hashes})) end)`;
+}
+
+/** Whether a tombstone withdraws the snapshot piece `element` (a jsonb expression). */
+export function dreamerSnapshotWithdrawnSql(
+  organizationId: SQL,
+  element: SQL,
+): SQL<boolean> {
+  return dreamerWithdrawnSql({
+    organizationId,
+    userId: sql`${element} ->> 'userId'`,
+    pieceKey: sql`${element} ->> 'pieceKey'`,
+    promptHashes: dreamerSnapshotHashesSql(sql`${element} -> 'promptHashes'`),
+  });
 }
 
 /**
@@ -1115,12 +1120,7 @@ export function trajectoryWithdrawnSql(columns: {
 function withdrawnSourceSql(organizationId: SQL, element: SQL): SQL {
   return sql`(
     not exists (select 1 from "user" pu where pu.id = ${element} ->> 'userId')
-    or ${dreamerWithdrawnSql({
-      organizationId,
-      userId: sql`${element} ->> 'userId'`,
-      pieceKey: sql`${element} ->> 'pieceKey'`,
-      promptHashes: dreamerSnapshotHashesSql(sql`${element} -> 'promptHashes'`),
-    })})`;
+    or ${dreamerSnapshotWithdrawnSql(organizationId, element)})`;
 }
 
 /**
@@ -1161,20 +1161,15 @@ async function enforceWithdrawals(
   scope: WithdrawalScope,
 ): Promise<{ records: number; snapshots: number }> {
   const { organizationId } = scope;
-  const recordsInScope = inWithdrawalScope(scope, {
+  const record = {
     organizationId: sql`r.organization_id`,
     userId: sql`r.user_id`,
     pieceKey: sql`r.session_id`,
-  });
+  };
   const withdrawn = await tx.execute<{ id: string }>(sql`
     select r.id from dreamer_records r
-    where ${recordsInScope}
-      and ${dreamerWithdrawnSql({
-        organizationId: sql`r.organization_id`,
-        userId: sql`r.user_id`,
-        pieceKey: sql`r.session_id`,
-        promptHashes: sql`r.prompt_hashes`,
-      })}
+    where ${inWithdrawalScope(scope, record)}
+      and ${dreamerWithdrawnSql({ ...record, promptHashes: sql`r.prompt_hashes` })}
     order by r.id`);
   const ids = withdrawn.rows.map(({ id }) => id);
   if (ids.length > 0) {
@@ -1205,12 +1200,7 @@ async function enforceWithdrawals(
       organizationId: sql`x.organization_id`,
       userId: sql`${element} ->> 'userId'`,
       pieceKey: sql`${element} ->> 'pieceKey'`,
-    })} and ${dreamerWithdrawnSql({
-      organizationId: sql`x.organization_id`,
-      userId: sql`${element} ->> 'userId'`,
-      pieceKey: sql`${element} ->> 'pieceKey'`,
-      promptHashes: dreamerSnapshotHashesSql(sql`${element} -> 'promptHashes'`),
-    })})`;
+    })} and ${dreamerSnapshotWithdrawnSql(sql`x.organization_id`, element)})`;
   let snapshots = 0;
   for (const from of ["proposals", "labels"] as const) {
     snapshots += await stripPieces(tx, {

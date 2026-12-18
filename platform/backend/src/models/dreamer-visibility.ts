@@ -4,11 +4,7 @@ import { and, eq, getTableName, type SQL, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { schema } from "@/database";
 import { type DreamerPieceSnapshot } from "@/types/dreamer";
-import {
-  dreamerSnapshotHashesSql,
-  dreamerWithdrawnSql,
-  pieceRefsOf,
-} from "./dreamer-evidence";
+import { dreamerSnapshotWithdrawnSql, pieceRefsOf } from "./dreamer-evidence";
 
 /**
  * Which items a list keeps: the team's ("shared"), or the viewer's ("mine")
@@ -89,7 +85,10 @@ export const dreamerVisibility = {
     if (owner === undefined) return undefined;
     if (owner === "shared")
       return eq(schema.dreamerProposalsTable.scope, "team");
-    return proposalCites(owner === "mine" ? viewer.userId : owner);
+    return sql`exists (
+      select 1 from (${proposalCitations()}) pc
+      where pc.user_id = ${owner === "mine" ? viewer.userId : owner}
+    )`;
   },
 
   /** A row of the insights table the viewer may see. */
@@ -187,9 +186,10 @@ export function insightRepo(): SQL<string | null> {
 
 /** How many people the entries of the insights row come from. */
 export function insightPeopleCount(): SQL<number> {
-  return peopleCount(
-    insightRecordIds(qualified(schema.dreamerInsightsTable.id)),
-  );
+  return sql<number>`(
+    select count(distinct pr.user_id)::int from ${schema.dreamerRecordsTable} pr
+    where pr.id in (${insightRecordIds(qualified(schema.dreamerInsightsTable.id))})
+  )`.mapWith(Number);
 }
 
 /**
@@ -202,13 +202,6 @@ export function qualified(column: AnyPgColumn): SQL {
 }
 
 // === internal ===
-
-/** Whether one of the proposals row's live citations is the person's. */
-function proposalCites(userId: string): SQL<boolean> {
-  return sql<boolean>`exists (
-    select 1 from (${proposalCitations()}) pc where pc.user_id = ${userId}
-  )`;
-}
 
 const DEFAULT_TEAM_PEOPLE: number = JSON.parse(defaultThresholds()).team_people;
 
@@ -239,20 +232,7 @@ function proposalCitations(): SQL {
       pce.e ->> 'pieceKey' as piece_key, pce.e -> 'promptHashes' as prompt_hashes,
       pce.e -> 'intentPrompts' as intent_prompts
     from jsonb_array_elements(${citations}) as pce(e)
-    where not ${dreamerWithdrawnSql({
-      organizationId,
-      userId: sql`pce.e ->> 'userId'`,
-      pieceKey: sql`pce.e ->> 'pieceKey'`,
-      promptHashes: dreamerSnapshotHashesSql(sql`pce.e -> 'promptHashes'`),
-    })}`;
-}
-
-/** How many people the records among `recordIds` belong to. */
-function peopleCount(recordIds: SQL): SQL<number> {
-  return sql<number>`(
-    select count(distinct pr.user_id)::int from ${schema.dreamerRecordsTable} pr
-    where pr.id in (${recordIds})
-  )`.mapWith(Number);
+    where not ${dreamerSnapshotWithdrawnSql(organizationId, sql`pce.e`)}`;
 }
 
 /** The records an insight's entries come from. */

@@ -390,6 +390,14 @@ assert.equal(
   dreamer.frozenTargetHash("zażółć gęślą jaźń\r\n"),
   "d4e24117580060d7f62aef89f6abd1c2af797135389eef842278d4e523c01d65",
 );
+for (const [raw, personal, path] of [
+  [" ~/a/b ", true, "~/a/b"],
+  ["~/a/../b", true, null],
+  ["./a/b", false, "a/b"],
+  ["~/a", false, null],
+]) {
+  assert.equal(dreamer.sinkPath(raw, personal), path, raw);
+}
 assert.deepEqual(JSON.parse(dreamer.personAlias("Łukasz Ćwik 日本")), {
   pseudonym: "person-e1f639",
   display_name: "Person e1f639",

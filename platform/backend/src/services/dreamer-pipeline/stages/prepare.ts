@@ -59,13 +59,7 @@ export async function prepare(params: {
   const active = located
     .map(({ insight }) => insight)
     .filter((insight) => !archived.has(insight.id));
-  const members = [
-    ...new Set(
-      active.flatMap((insight) =>
-        insight.entries.map(({ recordId }) => recordId),
-      ),
-    ),
-  ].filter((id) => !table.sampledIds.has(id));
+  const members = recordIdsOf(active).filter((id) => !table.sampledIds.has(id));
   const hydrated =
     members.length === 0
       ? []
@@ -109,12 +103,10 @@ type StoredRunInsight = Awaited<
 
 /** The core's entries of the records the run read, each with the record entry it is. */
 class EntryTable {
-  /** The core's entry ids, each with the record entry it is. */
   readonly refs: Record<string, EntryRef> = {};
   readonly entries: RunEntry[] = [];
   /** The entries of the records of the run's sessions. */
   readonly fromSample = new Set<string>();
-  /** A record entry's id in the run, by its link key. */
   private readonly byRef = new Map<string, string>();
 
   constructor(readonly sampledIds: ReadonlySet<string>) {}
@@ -171,7 +163,6 @@ class EntryTable {
     }
   }
 
-  /** The run's id of a record entry, when the run read it. */
   idOf(ref: { recordId: string; entryId: string }): string | undefined {
     return this.byRef.get(linkKey(ref));
   }
@@ -184,13 +175,7 @@ class EntryTable {
 async function locate(organizationId: string, stored: StoredRunInsight[]) {
   const places = new Map(
     (
-      await DreamerRecordModel.findPlaces(organizationId, [
-        ...new Set(
-          stored.flatMap((insight) =>
-            insight.entries.map(({ recordId }) => recordId),
-          ),
-        ),
-      ])
+      await DreamerRecordModel.findPlaces(organizationId, recordIdsOf(stored))
     ).map((place) => [place.id, place]),
   );
   return stored.flatMap((insight) => {
@@ -209,6 +194,16 @@ async function locate(organizationId: string, stored: StoredRunInsight[]) {
       },
     ];
   });
+}
+
+function recordIdsOf(insights: StoredRunInsight[]): string[] {
+  return [
+    ...new Set(
+      insights.flatMap((insight) =>
+        insight.entries.map(({ recordId }) => recordId),
+      ),
+    ),
+  ];
 }
 
 /** The active insights by the run's entry ids. */
@@ -304,7 +299,6 @@ async function planLanes(params: {
   located: Awaited<ReturnType<typeof locate>>;
 }): Promise<Wire.LanePlan> {
   const { run, unseen, located } = params;
-  const insights = located.map(({ insight }) => insight);
   const plan = (vectors: Map<string, number[] | null>) =>
     dreamerCore.lanesPlan({
       entries: unseen.map((entry) => ({
@@ -329,21 +323,19 @@ async function planLanes(params: {
   if ("plan" in first) return first.plan;
   // Only the insights of a repository over the budget are embedded.
   const needed = new Set(first.embeddings_required);
-  const embedded = insights.filter((insight) => needed.has(insight.id));
-  let vectors: Array<number[] | null>;
+  const embedded = located.flatMap(({ insight }) =>
+    needed.has(insight.id) ? [insight] : [],
+  );
   await DreamerRunModel.admit(run.lease);
-  try {
-    vectors = await embedBatchRaw(
-      run.organizationId,
-      embedded.map((insight) => insight.what),
-      { source: "dreamer:embed" },
-    );
-  } catch (error) {
-    if (error instanceof EmbeddingModelNotConfigured) {
-      throw new DreamerEmbeddingsRequiredError(NO_EMBEDDINGS);
-    }
-    throw error;
-  }
+  const vectors = await embedBatchRaw(
+    run.organizationId,
+    embedded.map((insight) => insight.what),
+    { source: "dreamer:embed" },
+  ).catch((error) => {
+    throw error instanceof EmbeddingModelNotConfigured
+      ? new DreamerEmbeddingsRequiredError(NO_EMBEDDINGS)
+      : error;
+  });
   const second = plan(
     new Map(embedded.map((insight, k) => [insight.id, vectors[k] ?? null])),
   );

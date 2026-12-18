@@ -13,9 +13,9 @@ import {
   GitPullRequestClosed,
   Laptop,
   Loader2,
+  type LucideIcon,
   Undo2,
 } from "lucide-react";
-import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { useAppName } from "@/lib/hooks/use-app-name";
@@ -44,17 +44,13 @@ export function ApplyStatus({
   const undoProposal = useUndoDreamerProposal();
   const view = applyViewOf(proposal);
   const actions: Actions = {
-    busy: applyProposal.isPending || undoProposal.isPending,
     applying: applyProposal.isPending,
     apply: () => applyProposal.mutate(proposal.id),
     undo: () => undoProposal.mutate(proposal.id),
     undoing: undoProposal.isPending,
   };
-  return variant === "row" ? (
-    <RowStatus view={view} actions={actions} />
-  ) : (
-    <DetailStatus view={view} actions={actions} />
-  );
+  const Status = variant === "row" ? RowStatus : DetailStatus;
+  return <Status view={view} actions={actions} />;
 }
 
 // === internal ===
@@ -99,25 +95,15 @@ function applyViewOf({
   }
   switch (apply.state) {
     case "running":
-    case "undoing":
-      if (
-        apply.sink === "archestra_cli" &&
+    case "undoing": {
+      const undoing = apply.state === "undoing";
+      // Its Sink went while it waited (superseded or labeled bad): the
+      // computer's report is refused, yet it may have changed the file.
+      return apply.sink === "archestra_cli" &&
         !waitsForComputer({ sink, apply })
-      ) {
-        // Its Sink went while it waited (superseded or labeled bad): the
-        // computer's report is refused, yet it may have changed the file.
-        return {
-          kind: "unconfirmed",
-          undoing: apply.state === "undoing",
-          whose,
-        };
-      }
-      return {
-        kind: "waiting",
-        sink: apply.sink,
-        undoing: apply.state === "undoing",
-        whose,
-      };
+        ? { kind: "unconfirmed", undoing, whose }
+        : { kind: "waiting", sink: apply.sink, undoing, whose };
+    }
     case "failed":
       return {
         kind: "failed",
@@ -143,19 +129,20 @@ function applyViewOf({
 }
 
 type Actions = {
-  busy: boolean;
   applying: boolean;
   undoing: boolean;
   apply: () => void;
   undo: () => void;
 };
 
-function RowStatus({ view, actions }: { view: ApplyView; actions: Actions }) {
+type StatusProps = { view: ApplyView; actions: Actions };
+
+function RowStatus({ view, actions }: StatusProps) {
   const button = (label: string, onClick: () => void, outline: boolean) => (
     <Button
       size="sm"
       variant={outline ? "outline" : "default"}
-      disabled={actions.busy}
+      disabled={actions.applying || actions.undoing}
       onClick={onClick}
     >
       {!outline && actions.applying ? (
@@ -211,42 +198,46 @@ function RowStatus({ view, actions }: { view: ApplyView; actions: Actions }) {
   }
 }
 
-function DetailStatus({
-  view,
-  actions,
-}: {
-  view: ApplyView;
-  actions: Actions;
-}) {
+function DetailStatus({ view, actions }: StatusProps) {
   const appName = useAppName();
+  const button = (
+    Icon: LucideIcon,
+    pending: boolean,
+    onClick: () => void,
+    variant: "default" | "outline",
+    label: string,
+  ) => (
+    <Button
+      type="button"
+      size="sm"
+      variant={variant}
+      disabled={actions.applying || actions.undoing}
+      onClick={onClick}
+    >
+      {pending ? (
+        <Loader2 className="size-4 animate-spin" />
+      ) : (
+        <Icon className="size-4" />
+      )}
+      <span>{label}</span>
+    </Button>
+  );
   const applyButton = (
     sink: DreamerSinkId,
     label: string,
     variant: "default" | "outline",
-  ) => (
-    <ActionButton
-      variant={variant}
-      disabled={actions.busy}
-      pending={actions.applying}
-      icon={sink === "archestra_cli" ? Laptop : GitPullRequest}
-      onClick={actions.apply}
-    >
-      {sink === "pull_request" && actions.applying
+  ) =>
+    button(
+      sink === "archestra_cli" ? Laptop : GitPullRequest,
+      actions.applying,
+      actions.apply,
+      variant,
+      sink === "pull_request" && actions.applying
         ? "Opening pull request…"
-        : label}
-    </ActionButton>
-  );
-  const undoButton = (label: string) => (
-    <ActionButton
-      variant="outline"
-      disabled={actions.busy}
-      pending={actions.undoing}
-      icon={Undo2}
-      onClick={actions.undo}
-    >
-      {label}
-    </ActionButton>
-  );
+        : label,
+    );
+  const undoButton = (label: string) =>
+    button(Undo2, actions.undoing, actions.undo, "outline", label);
 
   switch (view.kind) {
     case "none":
@@ -308,13 +299,16 @@ function DetailStatus({
           {view.canUndo ? undoButton("Undo") : null}
         </div>
       );
-    case "pull_request":
+    case "pull_request": {
+      const { Icon, color, label } = PULL_REQUEST_STATES[view.state];
       return (
         <p className="flex flex-wrap items-center gap-2 text-sm">
-          <PullRequestState state={view.state} />
+          <Icon className={cn("size-4", color)} />
+          <span>Pull request {label}:</span>
           <PullRequestLink url={view.url} className="font-medium" />
         </p>
       );
+    }
     case "failed":
       return (
         <InlineNotice
@@ -337,39 +331,6 @@ function DetailStatus({
   }
 }
 
-function ActionButton({
-  variant,
-  disabled,
-  pending,
-  icon: Icon,
-  onClick,
-  children,
-}: {
-  variant: "default" | "outline";
-  disabled: boolean;
-  pending: boolean;
-  icon: typeof Laptop;
-  onClick: () => void;
-  children: ReactNode;
-}) {
-  return (
-    <Button
-      type="button"
-      size="sm"
-      variant={variant}
-      disabled={disabled}
-      onClick={onClick}
-    >
-      {pending ? (
-        <Loader2 className="size-4 animate-spin" />
-      ) : (
-        <Icon className="size-4" />
-      )}
-      <span>{children}</span>
-    </Button>
-  );
-}
-
 const PULL_REQUEST_STATES = {
   open: { Icon: GitPullRequest, color: "text-green-600", label: "opened" },
   merged: { Icon: GitMerge, color: "text-purple-600", label: "merged" },
@@ -379,16 +340,6 @@ const PULL_REQUEST_STATES = {
     label: "closed",
   },
 } satisfies Record<DreamerPullRequestState, unknown>;
-
-function PullRequestState({ state }: { state: DreamerPullRequestState }) {
-  const { Icon, color, label } = PULL_REQUEST_STATES[state];
-  return (
-    <>
-      <Icon className={cn("size-4", color)} />
-      <span>Pull request {label}:</span>
-    </>
-  );
-}
 
 function PullRequestLink({
   url,

@@ -119,9 +119,7 @@ impl Session {
         }
         out
     }
-}
 
-impl Session {
     /// The session in the bytes of a Claude Code session file
     /// (`~/.claude/projects/*/<session id>.jsonl`), which the host reads; `id` is the session's
     /// id, such as the file name without extension. Lines that cannot be read are left out.

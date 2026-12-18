@@ -11,6 +11,7 @@ import { QueryLoadError } from "@/components/query-load-error";
 import { Button } from "@/components/ui/button";
 import { DataTable } from "@/components/ui/data-table";
 import { notFound, useRouter } from "@/lib/navigation";
+import { cn } from "@/lib/utils/tailwind";
 import { DeleteRecordDialog } from "../../_parts/delete-record-dialog";
 import { DreamerSection, MonoChip } from "../../_parts/dreamer-ui";
 import {
@@ -161,11 +162,7 @@ function Wrapped({ text, muted }: { text: string | null; muted?: boolean }) {
   if (!text) return null;
   return (
     <span
-      className={
-        muted
-          ? "whitespace-pre-line text-muted-foreground"
-          : "whitespace-pre-line"
-      }
+      className={cn("whitespace-pre-line", muted && "text-muted-foreground")}
     >
       {text}
     </span>

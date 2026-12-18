@@ -31,21 +31,18 @@ export async function group(params: {
         const lane = state.lanes[laneId];
         if ("output" in lane) return;
         const call = dreamerCore.grouperNextCall(lane.state);
-        if (!call) {
-          state.lanes[laneId] = {
-            output: dreamerCore.grouperFinish(lane.state),
-          };
-        } else {
-          const answered = await answer({
-            run,
-            ask,
-            call,
-            signal,
-            apply: (text) =>
-              dreamerCore.grouperApply(lane.state, call.id, text),
-          });
-          state.lanes[laneId] = { state: answered };
-        }
+        state.lanes[laneId] = call
+          ? {
+              state: await answer({
+                run,
+                ask,
+                call,
+                signal,
+                apply: (text) =>
+                  dreamerCore.grouperApply(lane.state, call.id, text),
+              }),
+            }
+          : { output: dreamerCore.grouperFinish(lane.state) };
         await save();
       }
     },
@@ -88,5 +85,4 @@ export async function group(params: {
 
 // === internal ===
 
-/** Lanes of the Grouper that call the model at once. */
 const GROUPER_CONCURRENCY = 4;

@@ -19,6 +19,7 @@ import {
   listQuery,
   ofLabel,
 } from "./dreamer.utils";
+import type { RunListProps } from "./proposals-tab";
 
 export function InsightsTab({
   runId,
@@ -26,15 +27,7 @@ export function InsightsTab({
   ready,
   hasActiveFilters,
   onClearFilters,
-}: {
-  runId: string | undefined;
-  /** The owner filter as the server takes it; undefined for all. */
-  owner: string | undefined;
-  /** False until the run to show is known. */
-  ready: boolean;
-  hasActiveFilters: boolean;
-  onClearFilters: () => void;
-}) {
+}: RunListProps) {
   const router = useRouter();
   const query = listQuery({ runId, owner });
   const columns = useMemo(() => columnsFor(query), [query]);

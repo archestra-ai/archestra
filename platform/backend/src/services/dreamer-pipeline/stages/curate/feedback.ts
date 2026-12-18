@@ -7,6 +7,7 @@ import {
   dreamerFeedback,
 } from "@/models/dreamer-feedback";
 import { sortedKeys } from "../../../dreamer-curator-agent";
+import { dreamerCore } from "../../core";
 import type { RunContext } from "../../run/context";
 import type { InsightEvidence } from "./evidence";
 import {
@@ -150,23 +151,13 @@ function dismissedDestination(
   if (item.targetType !== "proposal" || path === null) return null;
   const owners = unique(item.pieces.map((piece) => piece.userId));
   if (path.startsWith("~/")) {
-    return owners.length === 1 && validSegments(path.slice(2))
+    return owners.length === 1 && dreamerCore.sinkPath(path, true) === path
       ? { kind: "personal", owner: owners[0], path }
       : null;
   }
-  const drive = path.split("/")[0].includes(":");
-  return repo !== null && !drive && !path.startsWith("~") && validSegments(path)
+  return repo !== null && dreamerCore.sinkPath(path, false) === path
     ? { kind: "repo", repo, path }
     : null;
-}
-
-/** Non-empty `/`-separated segments, none `.` or `..`, no `\` or NUL. */
-function validSegments(path: string): boolean {
-  return (
-    path === path.trim() &&
-    !/[\\\0]/.test(path) &&
-    path.split("/").every((s) => s !== "" && s !== "." && s !== "..")
-  );
 }
 
 /**

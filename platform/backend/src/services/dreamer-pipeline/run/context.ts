@@ -3,14 +3,12 @@ import DreamerRunModel, { type DreamerCalls } from "@/models/dreamer-run";
 import type { DreamerRunLease } from "@/models/dreamer-write";
 import { coreThresholds } from "@/services/dreamer-settings";
 import type { TaskClaim } from "@/types";
-import type { MinerBatchState } from "../../dreamer-miner-batch";
 import { curatorDependencies } from "../stages/curate/progress";
 import {
   type DoneState,
-  type GrouperStage,
-  type CuratorStage,
   parseRunState,
   DreamerUnknownStateError,
+  type RunState,
 } from "./state";
 
 /**
@@ -34,10 +32,9 @@ export type RunContext = {
    * then starts again from its records).
    */
   checkpoint: (
-    state: MinerBatchState | GrouperStage | CuratorStage,
+    state: Exclude<RunState, DoneState>,
     counted?: DreamerCalls,
   ) => Promise<void>;
-  /** The organization's thresholds, as the core reads them. */
   thresholds: () => Promise<Wire.Thresholds>;
   /** The state of the organization's last finished run, or null before the first. */
   lastDone: () => Promise<DoneState | null>;
@@ -51,11 +48,7 @@ export function runContext(params: {
   startedAt: Date;
 }): RunContext {
   const { runId, organizationId } = params;
-  const lease: DreamerRunLease = {
-    id: runId,
-    claim: params.claim,
-    task: params.task,
-  };
+  const lease = { id: runId, claim: params.claim, task: params.task };
   return {
     runId,
     organizationId,

@@ -15,6 +15,7 @@ import type {
   ReplayedTurn,
   StoredTurn,
 } from "../../../dreamer-curator-ipc";
+import { errorName } from "../../../dreamer-run-support";
 import { dreamerCore, wireEdit } from "../../core";
 import type { RunContext } from "../../run/context";
 import type { CuratorStage } from "../../run/state";
@@ -39,7 +40,6 @@ export type LedgerWrites = { last: Promise<unknown> };
 export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
   /** The write that failed for a lost claim; it ends the attempt. */
   lost: unknown = undefined;
-  /** The inventories of the owners' setups the scope was planned with. */
   private readonly personal: Record<string, Wire.PersonalInventory>;
   private readonly bases: FrozenBases;
   private readonly grounding: GroundingFacts;
@@ -107,7 +107,7 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
         scope.turns.push({ hash: request, turn: stored.turn });
         break;
     }
-    await this.fenced(this.params.save);
+    await this.save();
     await this.logFailed(ordinal, stored, asked);
   }
 
@@ -164,12 +164,9 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
       await write(this.trajectoryId);
     } catch (error) {
       this.trajectoryId = null;
+      const { run, scope } = this.params;
       logger.warn(
-        {
-          runId: this.params.run.runId,
-          scope: this.params.scope.key,
-          errorName: error instanceof Error ? error.name : typeof error,
-        },
+        { runId: run.runId, scope: scope.key, errorName: errorName(error) },
         "[dreamer] The curator stops logging the scope's trajectory",
       );
     }
@@ -241,7 +238,7 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
           : result,
       resolved,
     });
-    await this.fenced(this.params.save);
+    await this.save();
     await this.logHostResult(call, "resolve_target", result);
     return result;
   }
@@ -269,7 +266,7 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
         routed,
         ledger,
       });
-      await this.fenced(this.params.save);
+      await this.save();
       await this.logHostResult(call, "submit_proposal", result);
       return result;
     };
@@ -330,9 +327,9 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
   // === private ===
 
   /** A run write: one that fails for a lost claim ends the attempt. */
-  private async fenced(write: () => Promise<void>): Promise<void> {
+  private async save(): Promise<void> {
     try {
-      await write();
+      await this.params.save();
     } catch (error) {
       this.lost ??= error;
       throw error;

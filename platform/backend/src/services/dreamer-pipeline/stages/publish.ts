@@ -1,6 +1,5 @@
 import type * as Wire from "@archestra/dreamer-rs/wire";
 import type {
-  DreamerInsightQuote,
   DreamerProposalBody,
   DreamerSkipReason,
 } from "@archestra/shared/dreamer";
@@ -44,7 +43,12 @@ export async function publish(params: {
       what: insight.what,
       kind: insight.kind,
       description: insight.description,
-      quotes: quotesOf(state, insight.quotes),
+      quotes: insight.quotes.flatMap((quote) => {
+        const ref = state.refs[quote.entry];
+        return ref
+          ? [{ recordId: ref.recordId, entryId: ref.entryId, text: quote.text }]
+          : [];
+      }),
       revised: insight.revised,
       entries: refsOf(insight.existing ? insight.added : insight.entries),
     })),
@@ -70,19 +74,6 @@ export async function publish(params: {
 }
 
 // === internal ===
-
-/** The quotes as the run stores them: by their record entries. */
-function quotesOf(
-  state: CuratorStage,
-  quotes: Wire.InsightQuote[],
-): DreamerInsightQuote[] {
-  return quotes.flatMap((quote) => {
-    const ref = state.refs[quote.entry];
-    return ref
-      ? [{ recordId: ref.recordId, entryId: ref.entryId, text: quote.text }]
-      : [];
-  });
-}
 
 /**
  * What the run decided from the curator's state: a change for each routed
@@ -226,9 +217,7 @@ function bodyOf(routed: Wire.Routed): DreamerProposalBody {
 }
 
 /** The record of each cited piece, from the run's entries. */
-function recordsByPiece(
-  state: CuratorStage,
-): Map<DreamerPieceId, { recordId: string; pieceKey: string }> {
+function recordsByPiece(state: CuratorStage) {
   const found = new Map<
     DreamerPieceId,
     { recordId: string; pieceKey: string }

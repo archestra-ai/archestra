@@ -131,6 +131,12 @@ export declare function sessionPieces(sessionJson: string): string
 /** An empty `SinkLedger` JSON, for the first draft of a batch. */
 export declare function sinkLedgerNew(): string
 
+/**
+ * `raw` trimmed as the sink takes a path: a `~/` path in a person's home when `personal`, else a
+ * repo-relative path; `null` when it is not one.
+ */
+export declare function sinkPath(raw: string, personal: boolean): string | null
+
 /** `resolve_target`: `SinkResolveRequest` JSON to `SinkResolveOutcome` JSON. */
 export declare function sinkResolve(inputJson: string): string
 

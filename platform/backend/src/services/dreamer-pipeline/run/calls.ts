@@ -26,15 +26,12 @@ export async function answer<T>(params: {
   const { run, ask, call, signal, apply } = params;
   for (let attempt = 1; ; attempt++) {
     const started = Date.now();
-    let turn: Awaited<ReturnType<Ask>>;
-    try {
-      turn = await ask({ prompt: call.prompt, signal });
-    } catch (error) {
+    const turn = await ask({ prompt: call.prompt, signal }).catch((error) => {
       if (signal.aborted || !(error instanceof DreamerModelFailed)) throw error;
       throw new DreamerRunError(
         `The model call ${call.id} failed: ${error.message}`,
       );
-    }
+    });
     logger.debug(
       {
         runId: run.runId,
@@ -81,17 +78,14 @@ export async function resolveModel(
 ): Promise<DreamerModel & { keyId: string }> {
   const chosen = await resolveDreamerModel(organizationId, step);
   if (!chosen) throw new DreamerRunError(NO_MODEL);
-  let model: DreamerModel | null;
-  try {
-    model = await dreamerModel({
-      keyId: chosen.keyId,
-      modelName: chosen.model.modelId,
-    });
-  } catch (error) {
+  const model = await dreamerModel({
+    keyId: chosen.keyId,
+    modelName: chosen.model.modelId,
+  }).catch((error) => {
     throw new DreamerRunError(
       error instanceof Error ? error.message : NO_MODEL,
     );
-  }
+  });
   if (!model) throw new DreamerRunError(NO_MODEL);
   return { ...model, keyId: chosen.keyId };
 }

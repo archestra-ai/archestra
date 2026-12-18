@@ -3,7 +3,7 @@ import type {
   DreamerLabelTarget,
   DreamerScope,
 } from "@archestra/shared/dreamer";
-import { and, desc, eq, type SQL, sql } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import db, { schema } from "@/database";
 import type {
   DreamerPieceRef,
@@ -27,11 +27,6 @@ export const dreamerFeedback = {
     const labels = schema.dreamerLabelsTable;
     const proposals = schema.dreamerProposalsTable;
     const insights = schema.dreamerInsightsTable;
-    const inScope = and(
-      eq(labels.organizationId, params.organizationId),
-      eq(labels.label, "bad"),
-      sameRepo(labels.canonicalRepo, params.canonicalRepo),
-    );
     const rows = await db
       .select({
         targetType: labels.targetType,
@@ -79,7 +74,15 @@ export const dreamerFeedback = {
           eq(insights.organizationId, labels.organizationId),
         ),
       )
-      .where(inScope)
+      .where(
+        and(
+          eq(labels.organizationId, params.organizationId),
+          eq(labels.label, "bad"),
+          params.canonicalRepo === null
+            ? sql`${labels.canonicalRepo} is null`
+            : eq(labels.canonicalRepo, params.canonicalRepo),
+        ),
+      )
       .orderBy(desc(labels.updatedAt), desc(labels.id));
 
     return {
@@ -252,11 +255,4 @@ const REJECTED_EDITS_LIMIT = 20;
  */
 function refsOf(pieces: DreamerPieceRef[]): DreamerPieceRef[] {
   return pieces.map(({ userId, pieceKey }) => ({ userId, pieceKey }));
-}
-
-function sameRepo(
-  column: typeof schema.dreamerLabelsTable.canonicalRepo,
-  repo: string | null,
-): SQL {
-  return repo === null ? sql`${column} is null` : eq(column, repo);
 }

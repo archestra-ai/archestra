@@ -53,7 +53,6 @@ export function windowInsights(
     if (entries.length === 0) return [];
     const kept = new Set(entries.map((entry) => entry.id));
     const repos = new Set(entries.map((e) => e.canonical_repo ?? null));
-    const [repo] = [...repos];
     return [
       {
         id: insight.id,
@@ -66,7 +65,7 @@ export function windowInsights(
         prompts: intentPromptsByPiece(entries),
         owners: unique(entries.map((e) => e.person)),
         days: unique(entries.map((e) => e.day)).sort(),
-        repo: repos.size === 1 && repo ? repo : null,
+        repo: repos.size === 1 ? [...repos][0] : null,
       },
     ];
   });
@@ -82,32 +81,29 @@ export function scopeEvidence(
   insights: InsightEvidence[],
 ): Wire.EvidenceOutput {
   const cited = new Set(insights.flatMap((insight) => insight.pieces));
-  const records = new Map<
-    DreamerPieceId,
-    { day: string; owner: string; tasks: Wire.Task[]; problems: Wire.Problem[] }
-  >();
+  const records = new Map<DreamerPieceId, Wire.PieceEvidence>();
   // The run's entries keep their records' order: tasks, then problems.
   for (const entry of state.entries) {
     const piece = pieceOf(entry);
     if (!cited.has(piece)) continue;
-    const record = records.get(piece) ?? {
+    const evidence = records.get(piece) ?? {
+      piece,
       day: entry.day,
       owner: dreamerCore.personAlias(entry.person).pseudonym,
-      tasks: [],
-      problems: [],
+      record: { tasks: [], problems: [] },
     };
-    records.set(piece, record);
+    records.set(piece, evidence);
     const id = state.refs[entry.id]?.entryId ?? entry.id;
     if (entry.kind === "task") {
       // The core's entry of a task: `did` as its text, `steps` as needed.
-      record.tasks.push({
+      evidence.record.tasks.push({
         id,
         did: entry.text,
         skill: entry.skill,
         steps: entry.needed,
       });
     } else {
-      record.problems.push({
+      evidence.record.problems.push({
         id,
         what: entry.text,
         quote: entry.quote,
@@ -136,12 +132,7 @@ export function scopeEvidence(
         day: entry.day,
       })),
     })),
-    pieces: [...records].map(([piece, { day, owner, tasks, problems }]) => ({
-      piece,
-      day,
-      owner,
-      record: { tasks, problems },
-    })),
+    pieces: [...records.values()],
   });
 }
 

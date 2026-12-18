@@ -1,13 +1,13 @@
 import type { DreamerProposalBody } from "@archestra/shared/dreamer";
 import { describe, expect, test } from "vitest";
 import { dreamerProposalBody } from "@/test/dreamer-proposal-body";
+import { dreamerCore } from "./dreamer-pipeline/core";
 import {
   acceptsPullRequest,
   applyEdits,
   hostRepoOf,
   pullRequestText,
   referencePath,
-  repoPathOf,
 } from "./dreamer-pull-request-change";
 import { DreamerSinkError, type DreamerSinkProposal } from "./dreamer-sink";
 
@@ -55,7 +55,8 @@ test("hostRepoOf gives owner/repo on the credential's host, or explains", () => 
   ).toThrow(DreamerSinkError);
 });
 
-test("repoPathOf takes a path relative to the repo's root and nothing else", () => {
+test("a repo path is relative to the repo's root and nothing else", () => {
+  const repoPathOf = (raw: string) => dreamerCore.sinkPath(raw, false);
   expect(repoPathOf("./AGENTS.md")).toBe("AGENTS.md");
   expect(repoPathOf(" .agents/skills/x/SKILL.md ")).toBe(
     ".agents/skills/x/SKILL.md",

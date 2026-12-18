@@ -73,5 +73,4 @@ export async function mine(params: {
 
 type MinedOutcome = "succeeded" | "skipped" | "failed";
 
-/** Sessions the Miner goes through at once. */
 const MINER_CONCURRENCY = 4;

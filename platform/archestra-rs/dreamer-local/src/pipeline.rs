@@ -38,7 +38,7 @@ use crate::local::{
     read_sessions, today,
 };
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Models {
     pub miner: String,
     pub grouper: String,
@@ -699,16 +699,13 @@ impl<L: Llm> Curation<'_, L> {
             frozen: self.frozen.to_vec(),
         };
         let name = scope_name(repo);
-        match carried.is_empty() {
-            true => self
-                .llm
-                .note(&format!("curating {} insights for {name}", briefs.len())),
-            false => self.llm.note(&format!(
-                "curating {} insights for {name}, {} left over by repository scopes",
-                briefs.len(),
-                carried.len()
-            )),
-        }
+        let leftover = match carried.is_empty() {
+            true => String::new(),
+            false => format!(", {} left over by repository scopes", carried.len()),
+        };
+        let count = briefs.len();
+        self.llm
+            .note(&format!("curating {count} insights for {name}{leftover}"));
         let outcome = curate(
             self.llm,
             self.config,
@@ -872,7 +869,6 @@ async fn group<L: Llm>(
                 output: None,
             };
             while let Some(call) = state.next_call() {
-                let mut applied = false;
                 let mut entry = GrouperCallArtifact {
                     call: call.id.clone(),
                     answers: Vec::new(),
@@ -892,20 +888,19 @@ async fn group<L: Llm>(
                     entry.answers.push(reply.content);
                     match result {
                         Ok(()) => {
-                            applied = true;
+                            entry.applied = true;
                             break;
                         }
                         Err(e) => entry.errors.push(e.to_string()),
                     }
                 }
-                if !applied {
+                if !entry.applied {
                     // An empty answer groups nothing: the lane goes on without this call.
                     *dropped.lock().unwrap_or_else(|p| p.into_inner()) += 1;
                     state
                         .apply(&call.id, "{}")
                         .expect("an empty answer applies to the waiting call");
                 }
-                entry.applied = applied;
                 log.calls.push(entry);
                 artifacts.write(&file, &log);
                 llm.advance();
@@ -1045,10 +1040,7 @@ async fn curate<L: Llm>(
     });
     let server = tokio::spawn(relay.serve(listener));
 
-    let scope = match repo {
-        Some(_) => AgentScope::Repo,
-        None => AgentScope::Personal,
-    };
+    let scope = repo.map_or(AgentScope::Personal, |_| AgentScope::Repo);
     let into_object = |v: serde_json::Value| match v {
         serde_json::Value::Object(o) => o,
         _ => JsonObject::new(),

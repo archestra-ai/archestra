@@ -26,17 +26,10 @@ pub struct Written {
 }
 
 #[derive(Serialize)]
-struct ModelNames<'a> {
-    miner: &'a str,
-    grouper: &'a str,
-    curator: &'a str,
-}
-
-#[derive(Serialize)]
 struct Report<'a> {
     /// The run's folder name, `run-<UTC time>-<id>`.
     run_folder: &'a str,
-    models: ModelNames<'a>,
+    models: &'a Models,
     stages: &'a BTreeMap<Stage, StageStats>,
     /// The calls' cost at the models' list prices.
     total_cost_usd: f64,
@@ -53,11 +46,7 @@ pub fn write(
 ) -> std::io::Result<Written> {
     let report = Report {
         run_folder: out.file_name().and_then(|n| n.to_str()).unwrap_or_default(),
-        models: ModelNames {
-            miner: &models.miner,
-            grouper: &models.grouper,
-            curator: &models.curator,
-        },
+        models,
         stages,
         total_cost_usd: crate::llm::total_cost(stages),
         run,

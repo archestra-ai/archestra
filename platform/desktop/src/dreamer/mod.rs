@@ -83,17 +83,14 @@ async fn run_in(
 /// The proposals, signing this computer in first when it has no device
 /// key, or when Archestra refuses the one it has.
 async fn proposals(home: &Path, api: &Api) -> Result<Vec<Proposal>, DreamerError> {
-    if !api.is_signed_in() {
-        sign_in(home, api).await?;
-        return Ok(api.dreamer_proposals().await?);
-    }
-    match api.dreamer_proposals().await {
-        Err(ApiError::Refused(_)) => {
-            sign_in(home, api).await?;
-            Ok(api.dreamer_proposals().await?)
+    if api.is_signed_in() {
+        match api.dreamer_proposals().await {
+            Err(ApiError::Refused(_)) => {}
+            other => return Ok(other?),
         }
-        other => Ok(other?),
     }
+    sign_in(home, api).await?;
+    Ok(api.dreamer_proposals().await?)
 }
 
 async fn sign_in(home: &Path, api: &Api) -> Result<(), DreamerError> {
@@ -284,7 +281,6 @@ fn find<'a>(proposals: &'a [Proposal], id: &str) -> Result<&'a Proposal, Dreamer
 /// The words for the kind of change, as the Dreamer page says them.
 fn kind(proposal: &Proposal) -> &str {
     match proposal.change_kind.as_str() {
-        "rule" => "rule",
         "skill_edit" => "skill edit",
         "new_skill" => "new skill",
         other => other,

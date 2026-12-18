@@ -25,7 +25,7 @@ export function acceptsPullRequest(proposal: DreamerSinkProposal): boolean {
       proposal.changeKind === "new_skill" ||
       proposal.changeKind === "setup") &&
     canonicalOf(proposal.repo) !== null &&
-    repoPathOf(proposal.target) !== null &&
+    dreamerCore.sinkPath(proposal.target, false) !== null &&
     proposal.body.edits.length > 0
   );
 }
@@ -43,25 +43,6 @@ export function hostRepoOf(params: {
     );
   }
   return path.join("/");
-}
-
-/**
- * A path relative to the repo's root, as dreamer-core's `RepoPath` takes it:
- * no leading `/` or `~`, no `.`, `..` or empty parts, no backslash or drive
- * letter. Null for anything else.
- */
-export function repoPathOf(raw: string): string | null {
-  const trimmed = raw.trim();
-  const path = trimmed.startsWith("./") ? trimmed.slice(2) : trimmed;
-  const parts = path.split("/");
-  const bad =
-    !path ||
-    path.startsWith("/") ||
-    path.startsWith("~") ||
-    parts[0].includes(":") ||
-    parts.some((part) => part === "" || part === "." || part === "..") ||
-    /[\\\0]/.test(path);
-  return bad ? null : path;
 }
 
 /**
@@ -99,7 +80,11 @@ export function applyEdits(
  */
 export function referencePath(skillFile: string, file: string): string {
   const name = file.trim();
-  if (!name || name.includes("/") || repoPathOf(name) === null) {
+  if (
+    !name ||
+    name.includes("/") ||
+    dreamerCore.sinkPath(name, false) === null
+  ) {
     throw new DreamerSinkError(`${file} is not a reference file name.`);
   }
   return `${parentOf(skillFile)}/references/${name}`;

@@ -19,7 +19,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::ipc::{CuratorInput, CuratorOutput, EVIDENCE_ROOT, InsightBrief, InsightId, JsonObject};
-use crate::relay::{HostLink, RelayClient};
+use crate::relay::{HostLink, RelayClient, lock};
 use crate::tools::{Checkout, CommitSha, FINISH_TOOL, build_tools};
 
 /// A turn whose prompt reaches this many tokens summarizes the conversation first: the brief is not
@@ -144,10 +144,7 @@ pub async fn run(input: CuratorInput) -> Result<CuratorOutput, CuratorError> {
         evidence_dir,
         insight_ids,
     } = validate(&input)?;
-    let link = Arc::new(HostLink::new(
-        input.socket_path.clone(),
-        input.token.clone(),
-    ));
+    let link = Arc::new(HostLink::new(input.socket_path, input.token));
     let result = Arc::new(Mutex::new(None));
     let tools = build_tools(
         checkout.as_ref(),
@@ -179,8 +176,8 @@ pub async fn run(input: CuratorInput) -> Result<CuratorOutput, CuratorError> {
         .map_or_else(|| PathBuf::from("/"), |checkout| checkout.root.clone());
     let mut config = AgentBuilder::new(
         "dreamer-curator",
-        input.model.clone(),
-        input.system_prompt.clone(),
+        input.model,
+        input.system_prompt,
         RelayClient::new(Arc::clone(&link)).into_arc(),
     )
     .max_turns(input.max_turns.get())
@@ -202,11 +199,7 @@ pub async fn run(input: CuratorInput) -> Result<CuratorOutput, CuratorError> {
     match outcome {
         Err(_) => Err(CuratorError::TimedOut(input.timeout_secs.get())),
         Ok(Err(report)) => Err(CuratorError::Agent(report)),
-        Ok(Ok(_)) => result
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .take()
-            .ok_or(CuratorError::NoResult),
+        Ok(Ok(_)) => lock(&result).take().ok_or(CuratorError::NoResult),
     }
 }
 

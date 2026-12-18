@@ -1,3 +1,4 @@
+import { dreamerCore } from "@/services/dreamer-pipeline/core";
 import type { KeyedNotifier } from "@/services/pg-notify-hub";
 import { sharedNotifyHub } from "@/services/shared-notify-hub";
 import type { DreamerSink } from "./dreamer-sink";
@@ -21,7 +22,7 @@ export const dreamerDeviceSink: DreamerSink = {
     (proposal.changeKind === "rule" ||
       proposal.changeKind === "skill_edit" ||
       proposal.changeKind === "new_skill") &&
-    isPersonalPath(proposal.target) &&
+    dreamerCore.sinkPath(proposal.target, true) !== null &&
     proposal.body.edits.length > 0,
 
   refusal: ({ superseded, callersOwn }) =>
@@ -67,20 +68,4 @@ const notifier: KeyedNotifier = sharedNotifyHub.channel(
 
 function keyOf(person: DevicePerson): string {
   return `${person.organizationId}:${person.userId}`;
-}
-
-/**
- * A path in the person's home folder, as dreamer-core's `PersonalPath` takes
- * it: `~/` then parts with no `.`, `..` or empty one, no backslash.
- */
-function isPersonalPath(raw: string): boolean {
-  const path = raw.trim();
-  return (
-    path.startsWith("~/") &&
-    !path
-      .slice(2)
-      .split("/")
-      .some((part) => part === "" || part === "." || part === "..") &&
-    !/[\\\0]/.test(path)
-  );
 }

@@ -219,15 +219,13 @@ impl EvidenceFile {
 /// Ends with `-` and 8 lowercase hex digits, as a hashed name does: such an id is hashed too,
 /// so it cannot take the name of another id.
 fn looks_hashed(id: &str) -> bool {
-    match id.len().checked_sub(9).and_then(|at| id.get(at..)) {
-        Some(tail) => {
-            tail.starts_with('-')
-                && tail[1..]
-                    .bytes()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        }
-        None => false,
-    }
+    let tail = id.len().checked_sub(9).and_then(|at| id.get(at..));
+    tail.is_some_and(|tail| {
+        tail.starts_with('-')
+            && tail[1..]
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    })
 }
 
 fn piece_path(piece: &PieceKey) -> String {

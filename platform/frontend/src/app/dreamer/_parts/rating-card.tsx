@@ -31,9 +31,7 @@ export function RatingCard({
     initial: valuesOf(label),
   });
   const { reset } = form;
-  useEffect(() => {
-    reset(valuesOf(label));
-  }, [label, reset]);
+  useEffect(() => reset(valuesOf(label)), [label, reset]);
 
   const choiceButton = (value: DreamerLabelValue) => {
     const selected = choice === value;

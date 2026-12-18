@@ -7,6 +7,7 @@ import config from "@/config";
 import { gitClient, resolveGitCredentialAccess } from "@/git-hosts/git-access";
 import { GitHostError, type GitHostClient } from "@/git-hosts/git-host-client";
 import DreamerSettingsModel from "@/models/dreamer-settings";
+import { dreamerCore } from "./dreamer-pipeline/core";
 import {
   acceptsPullRequest,
   applyEdits,
@@ -14,7 +15,6 @@ import {
   hostRepoOf,
   pullRequestText,
   referencePath,
-  repoPathOf,
 } from "./dreamer-pull-request-change";
 import {
   type DreamerDoneApply,
@@ -249,7 +249,7 @@ async function changedFiles(params: {
   atEnd: number[];
 }> {
   const { proposal } = params;
-  const path = repoPathOf(proposal.target);
+  const path = dreamerCore.sinkPath(proposal.target, false);
   if (!path) {
     throw new DreamerSinkError("The proposal names no file in the repo.");
   }

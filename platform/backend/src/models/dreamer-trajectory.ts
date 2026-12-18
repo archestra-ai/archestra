@@ -152,13 +152,17 @@ const DreamerTrajectoryModel = {
   }): Promise<DreamerTrajectorySummary[]> {
     const trajectories = schema.dreamerCuratorTrajectoriesTable;
     const turns = schema.dreamerCuratorTurnsTable;
+    const tokens = (field: "inputTokens" | "outputTokens") =>
+      sql<number>`coalesce(sum((${turns.output} -> 'usage' ->> ${field})::bigint), 0)::int`;
     return db
       .select({
         id: trajectories.id,
         scopeKey: trajectories.scopeKey,
         outcome: trajectories.outcome,
         createdAt: trajectories.createdAt,
-        ...turnTotals(),
+        turnCount: sql<number>`count(${turns.id})::int`,
+        inputTokens: tokens("inputTokens"),
+        outputTokens: tokens("outputTokens"),
       })
       .from(trajectories)
       .leftJoin(turns, eq(turns.trajectoryId, trajectories.id))
@@ -258,18 +262,6 @@ function readable() {
     organizationId: sql`${trajectories.organizationId}`,
     sources: sql`${trajectories.sources}`,
   })}`;
-}
-
-/** A trajectory's turn count and tokens, over its turns joined as `dreamer_curator_turns`. */
-function turnTotals() {
-  const turns = schema.dreamerCuratorTurnsTable;
-  const tokens = (field: "inputTokens" | "outputTokens") =>
-    sql<number>`coalesce(sum((${turns.output} -> 'usage' ->> ${field})::bigint), 0)::int`;
-  return {
-    turnCount: sql<number>`count(${turns.id})::int`,
-    inputTokens: tokens("inputTokens"),
-    outputTokens: tokens("outputTokens"),
-  };
 }
 
 export default DreamerTrajectoryModel;

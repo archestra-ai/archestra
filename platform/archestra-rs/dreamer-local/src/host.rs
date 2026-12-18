@@ -158,11 +158,10 @@ impl ScopeHost {
 
     pub fn resolve_target(&mut self, args: ResolveTargetArgs) -> ResolveTargetResult {
         let shown = json!(args.target);
-        let abstain = |host: &mut Self, abstain: sink::Abstain| {
-            let reason = abstain.to_string();
+        let abstain = |host: &mut Self, code: String, reason: String| {
             host.log.abstained.push(Turned {
                 target: shown.clone(),
-                code: code_of(&abstain),
+                code,
                 reason: reason.clone(),
                 insight_ids: Vec::new(),
                 edits: Vec::new(),
@@ -171,18 +170,12 @@ impl ScopeHost {
         };
         let target = match self.sink_target(&args.target) {
             Ok(target) => target,
-            Err(a) => return abstain(self, a),
+            Err(a) => return abstain(self, code_of(&a), a.to_string()),
         };
         if let Err(unreadable) = self.freeze(&target) {
             let reason = unreadable.to_string();
-            self.log.abstained.push(Turned {
-                target: shown,
-                code: reason.split(':').next().unwrap_or_default().to_owned(),
-                reason: reason.clone(),
-                insight_ids: Vec::new(),
-                edits: Vec::new(),
-            });
-            return ResolveTargetResult::Abstain { reason };
+            let code = reason.split(':').next().unwrap_or_default().to_owned();
+            return abstain(self, code, reason);
         }
         let citations = piece_keys(&args.citations);
         match sink::resolve(&target, &citations, &self.ledger, &self.ctx, self.floor) {
@@ -199,7 +192,7 @@ impl ScopeHost {
                 self.resolved.insert(target_key(&target), resolved);
                 result
             }
-            Err(a) => abstain(self, a),
+            Err(a) => abstain(self, code_of(&a), a.to_string()),
         }
     }
 

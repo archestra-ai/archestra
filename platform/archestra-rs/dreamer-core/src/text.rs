@@ -129,6 +129,14 @@ fn without_nul(value: Value) -> Value {
     }
 }
 
+/// `listing`, or `none` in its place when it is empty.
+pub(crate) fn or_none(listing: String, none: &str) -> String {
+    match listing.is_empty() {
+        true => none.to_owned(),
+        false => listing,
+    }
+}
+
 /// The bare name serde gives a unit variant, such as `skill_edit`: hashes and rendered text spell
 /// a kind as the wire does. A unit variant always serializes to a string, so this is never "".
 pub(crate) fn variant_name(value: &impl Serialize) -> String {

@@ -18,7 +18,7 @@ use crate::lanes::{LaneError, LanePlan};
 use crate::partition::{InsightId, LaneId, LaneOutput, ProblemId};
 use crate::prompts::{GROUPER, Prompt};
 use crate::search::Search;
-use crate::text::{flat, json_object, objects, raw_str, str_list, variant_name};
+use crate::text::{flat, json_object, objects, or_none, raw_str, str_list, variant_name};
 use crate::{Call, DreamerError, Thresholds};
 
 // Threshold of the Grouper: a new insight needs entries from 2 sessions, and at least one of the entries is new.
@@ -568,13 +568,6 @@ fn label(value: Option<&Value>) -> Option<usize> {
         return None;
     }
     digits.parse::<usize>().ok()?.checked_sub(1)
-}
-
-fn or_none(listing: String, none: &str) -> String {
-    match listing.is_empty() {
-        true => none.to_owned(),
-        false => listing,
-    }
 }
 
 #[cfg(test)]

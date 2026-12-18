@@ -16,13 +16,8 @@ import { listQuery, ofLabel } from "./dreamer.utils";
 import { goesToColumn, proposalColumn, ratingColumn } from "./proposal-columns";
 import { useLabelForm } from "./use-label-form";
 
-export function ProposalsTab({
-  runId,
-  owner,
-  ready,
-  hasActiveFilters,
-  onClearFilters,
-}: {
+/** A run's list of items: proposals or insights. */
+export type RunListProps = {
   runId: string | undefined;
   /** The owner filter as the server takes it; undefined for all. */
   owner: string | undefined;
@@ -30,7 +25,15 @@ export function ProposalsTab({
   ready: boolean;
   hasActiveFilters: boolean;
   onClearFilters: () => void;
-}) {
+};
+
+export function ProposalsTab({
+  runId,
+  owner,
+  ready,
+  hasActiveFilters,
+  onClearFilters,
+}: RunListProps) {
   const router = useRouter();
   const query = listQuery({ runId, owner });
   const columns = useMemo(() => columnsFor(query), [query]);

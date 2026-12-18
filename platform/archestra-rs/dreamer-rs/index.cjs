@@ -37,6 +37,7 @@ module.exports.curatorAgentSystemPrompt = wrapSync(nativeBinding, "curatorAgentS
 module.exports.canonicalRepo = wrapSync(nativeBinding, "canonicalRepo");
 module.exports.applyEdits = wrapSync(nativeBinding, "applyEdits");
 module.exports.frozenTargetHash = wrapSync(nativeBinding, "frozenTargetHash");
+module.exports.sinkPath = wrapSync(nativeBinding, "sinkPath");
 module.exports.personAlias = wrapSync(nativeBinding, "personAlias");
 module.exports.pipelineVersion = wrapSync(nativeBinding, "pipelineVersion");
 module.exports.minerVersion = wrapSync(nativeBinding, "minerVersion");

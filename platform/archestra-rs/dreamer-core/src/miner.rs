@@ -14,7 +14,7 @@ use crate::repo::canonical_repo;
 use crate::session::{Event, Role, Session};
 use crate::sink::ContentHash;
 use crate::text::{
-    clip, head, is_space, json_object, objects, python_json, strip, text_of, truthy,
+    clip, head, is_space, json_object, objects, or_none, python_json, strip, text_of, truthy,
 };
 use crate::{DreamerError, MINER_VERSION, Thresholds};
 
@@ -333,14 +333,8 @@ pub fn parse_miner_answer(
     let d = json_object(answer).ok_or_else(|| DreamerError::no_json(answer))?;
     if truthy(d.get("skip")) {
         let why = text_of(d.get("skip")).to_lowercase();
-        let reason = match why.as_str() {
-            "medical" => SkipReason::Medical,
-            "personal data" => SkipReason::PersonalData,
-            "private life" => SkipReason::PrivateLife,
-            "finances" => SkipReason::Finances,
-            "internal company matters" => SkipReason::InternalCompanyMatters,
-            _ => SkipReason::Private,
-        };
+        // The reasons the prompt lists are the variants' serde names; any other is `Private`.
+        let reason = serde_json::from_value(Value::String(why)).unwrap_or(SkipReason::Private);
         return Ok(MinerOutcome::Skip(reason));
     }
     let empty = Record::default();
@@ -570,13 +564,7 @@ fn metrics(events: &[&Event]) -> String {
     let mut repeated: Vec<_> = calls.into_iter().filter(|c| c.1 > 1).collect();
     repeated.sort_by_key(|c| std::cmp::Reverse(c.1));
     repeated.truncate(5);
-    let list = |items: Vec<String>| {
-        if items.is_empty() {
-            "none".to_owned()
-        } else {
-            items.join(", ")
-        }
-    };
+    let list = |items: Vec<String>| or_none(items.join(", "), "none");
     format!(
         "SESSION METRICS:\n- tool calls: {}\n- repeated calls: {}\n- tool errors: {errors}\n- calls that failed, then succeeded: {recovered}\n- interruptions by the user: {stops}\n\n",
         list(tools.iter().map(|(k, n)| format!("{k} {n}")).collect()),
@@ -605,11 +593,7 @@ fn render(t: &Session, events: &[&Event], ran: &[String], done: usize) -> String
     s += &format!(
         "Date: {}\n\nSKILLS THAT RAN: {}\n\n",
         head(t.start.as_deref().unwrap_or_default(), 10),
-        if ran.is_empty() {
-            "none".to_owned()
-        } else {
-            ran.join(", ")
-        }
+        or_none(ran.join(", "), "none")
     );
     s += &metrics(events);
     if done > 0 {

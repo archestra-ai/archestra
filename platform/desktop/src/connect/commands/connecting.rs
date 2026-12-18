@@ -151,7 +151,7 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
                     ));
                     // A computer signed in before the bridge linked itself
                     // gets its local MCP servers now.
-                    link_bridge(&home, &remote, &runtime, system.bridge(), false, terminal);
+                    link_bridge(&home, &remote, &runtime, system.bridge(), terminal);
                     return Ok(Exit::Done);
                 }
                 // It ended: this login signs in again.
@@ -226,14 +226,14 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
         None if args.all => match every_unconnected(&rows, &deployment, terminal) {
             Some(ids) => ids,
             None => {
-                link_bridge(&home, &remote, &runtime, bridge, args.login, terminal);
+                link_bridge(&home, &remote, &runtime, bridge, terminal);
                 return Ok(Exit::Done);
             }
         },
         None if args.again => match every_kept(&rows, &manifest, &deployment, terminal)? {
             Some(ids) => ids,
             None => {
-                link_bridge(&home, &remote, &runtime, bridge, args.login, terminal);
+                link_bridge(&home, &remote, &runtime, bridge, terminal);
                 return Ok(Exit::Done);
             }
         },
@@ -789,25 +789,23 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
     // Only a run that ended well: after a failure, the tray icon links the
     // bridge at its next check.
     if !cancelled && !any_failed {
-        link_bridge(&home, &remote, &runtime, bridge, args.login, terminal);
+        link_bridge(&home, &remote, &runtime, bridge, terminal);
     }
     Ok(if any_failed { Exit::Failed } else { Exit::Done })
 }
 
 /// The MCP bridge of the deployment of a run that ended well links itself
 /// with the sign-in of this computer, and starts ([`crate::bridge::link`]):
-/// the local MCP servers run with no second approval. `login`: the run
-/// signed this computer in.
+/// the local MCP servers run with no second approval.
 fn link_bridge(
     home: &Path,
     remote: &Remote,
     runtime: &tokio::runtime::Runtime,
     bridge: &dyn crate::contexts::BridgeControl,
-    login: bool,
     terminal: &mut dyn Terminal,
 ) {
     use crate::bridge::link::{Linked, with_login};
-    match runtime.block_on(with_login(home, remote.base_url(), bridge, login)) {
+    match runtime.block_on(with_login(home, remote.base_url(), bridge)) {
         Linked::Nothing => {}
         Linked::Started => {
             terminal.say("");

@@ -12,6 +12,7 @@
 use std::path::Path;
 
 use super::config::Config;
+use crate::connect::lock::OwnedLock;
 use crate::contexts::{self, BridgeControl, same_address};
 
 /// What [`with_login`] did.
@@ -28,27 +29,38 @@ pub(crate) enum Linked {
     NotStarted(String),
 }
 
+/// How long a link waits for another one to end, and when the lock of one
+/// that stopped answering is taken over: a link waits on the network.
+const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+const LOCK_STALE: std::time::Duration = std::time::Duration::from_secs(120);
+
 /// Links the MCP bridge of the connected deployment at `base_url` with the
-/// sign-in of this computer, and starts it, when it is not linked.
+/// sign-in of this computer, and starts it, when it was never set up or a
+/// logout turned it off. A logout turns the bridge off and Archestra
+/// refuses its key from then on, so the next sign-in gives it a new key.
+/// A bridge that the person stopped keeps its state.
 ///
-/// `login`: the run signed this computer in. A logout turns the bridge off
-/// and Archestra refuses its key from then on, so a login also gives a
-/// bridge that the logout turned off a new key, and starts it again. Else a
-/// bridge that is linked keeps its state: the person may have stopped it.
-pub(crate) async fn with_login(
-    home: &Path,
-    base_url: &str,
-    bridge: &dyn BridgeControl,
-    login: bool,
-) -> Linked {
-    // Before the network: is there anything to link?
-    let Some(contexts) = contexts::load(home).ready().ok() else {
+/// One link at a time on this computer (the tray icon and a command can
+/// both try): the check, the registration of the device and the save hold
+/// a lock, so that two links do not register two devices.
+pub(crate) async fn with_login(home: &Path, base_url: &str, bridge: &dyn BridgeControl) -> Linked {
+    // Before any file or network: is there anything to link? Most calls
+    // end here, and leave nothing behind.
+    if !may_link(home, base_url) {
+        return Linked::Nothing;
+    }
+    let lock_path = crate::layout::bridge_dir(home).join("link.lock");
+    if let Some(folder) = lock_path.parent()
+        && std::fs::create_dir_all(folder).is_err()
+    {
+        return Linked::Nothing;
+    }
+    let Ok(_lock) = OwnedLock::acquire(&lock_path, LOCK_WAIT, LOCK_STALE) else {
+        tracing::debug!("another link of the MCP bridge runs");
         return Linked::Nothing;
     };
-    let Some(connected) = connected_at(&contexts, base_url) else {
-        return Linked::Nothing;
-    };
-    if !needs_link(home, connected, login) {
+    // Again under the lock: another link may have ended meanwhile.
+    if !may_link(home, base_url) {
         return Linked::Nothing;
     }
     let Ok(http) = super::http_client() else {
@@ -62,13 +74,12 @@ pub(crate) async fn with_login(
     let Some(mut contexts) = contexts::load(home).ready().ok() else {
         return Linked::Nothing;
     };
-    let Some(connected) = connected_at(&contexts, base_url) else {
-        return Linked::Nothing;
-    };
-    if !needs_link(home, connected, login) {
+    if connected_at(&contexts, base_url).is_none() {
         return Linked::Nothing;
     }
-    let id = connected.id.clone();
+    let id = connected_at(&contexts, base_url)
+        .map(|connected| connected.id.clone())
+        .unwrap_or_default();
     let path = contexts::commands::give_bridge_config(home, &mut contexts, &id);
     let Ok(existing) = Config::load(&path) else {
         return Linked::Nothing;
@@ -103,6 +114,16 @@ pub(crate) async fn with_login(
     }
 }
 
+/// The deployment at `base_url` is the connected one, its MCP bridge
+/// [`needs_link`], and this computer holds a sign-in for it.
+fn may_link(home: &Path, base_url: &str) -> bool {
+    let Some(contexts) = contexts::load(home).ready().ok() else {
+        return false;
+    };
+    connected_at(&contexts, base_url).is_some_and(|connected| needs_link(home, connected))
+        && crate::grant::signed_in(home, &crate::connect::remote::origin_of(base_url)).is_some()
+}
+
 /// The connected context, when it is the deployment at `base_url`: only the
 /// connected deployment runs its MCP bridge.
 fn connected_at<'a>(
@@ -114,11 +135,12 @@ fn connected_at<'a>(
         .filter(|connected| same_address(&connected.base_url, base_url))
 }
 
-/// The MCP bridge of `context` was never set up, or (`login`) a logout
-/// turned it off.
-fn needs_link(home: &Path, context: &contexts::Context, login: bool) -> bool {
+/// The MCP bridge of `context` was never set up, or a logout turned it off
+/// ([`super::off_for_sign_out`]). The sign-in that the link needs is then a
+/// later one.
+pub(crate) fn needs_link(home: &Path, context: &contexts::Context) -> bool {
     match context.bridge_config_path(home) {
-        Some(path) if path.is_file() => login && super::off_for_sign_out(&path),
+        Some(path) if path.is_file() => super::off_for_sign_out(&path),
         _ => true,
     }
 }

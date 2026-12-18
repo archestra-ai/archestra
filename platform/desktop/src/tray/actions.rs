@@ -1208,9 +1208,10 @@ const AUTO_LINK_RETRY: Duration = Duration::from_secs(15 * 60);
 /// The address of the connected deployment whose MCP bridge links itself
 /// now, with the sign-in of this computer: it answered the check and offers
 /// the sign-in, this computer is signed in to it, and its MCP bridge was
-/// never set up here. A bridge that is set up keeps its state: the person
-/// may have stopped it. Only a removal of the context deletes the config
-/// file of a bridge, so a connected deployment with none never had one.
+/// never set up here, or a logout turned it off. A bridge that the person
+/// stopped keeps its state. Only a removal of the context deletes the
+/// config file of a bridge, so a connected deployment with none never had
+/// one.
 pub fn bridge_to_link(home: &Path, check: &Check) -> Option<String> {
     if !check.reachable || !check.sign_in {
         return None;
@@ -1218,9 +1219,7 @@ pub fn bridge_to_link(home: &Path, check: &Check) -> Option<String> {
     let contexts = contexts::load(home).ready().ok()?;
     let connected = contexts.connected()?;
     if !same_address(&connected.base_url, &check.base_url)
-        || connected
-            .bridge_config_path(home)
-            .is_some_and(|config| config.is_file())
+        || !crate::bridge::link::needs_link(home, connected)
     {
         return None;
     }
@@ -1267,9 +1266,7 @@ pub fn auto_link_bridge(
         return false;
     };
     tracing::info!("the tray icon links the MCP bridge with the sign-in");
-    match runtime.block_on(crate::bridge::link::with_login(
-        home, &base_url, bridge, false,
-    )) {
+    match runtime.block_on(crate::bridge::link::with_login(home, &base_url, bridge)) {
         crate::bridge::link::Linked::Started => {
             tracing::info!("the MCP bridge is linked with the sign-in and runs");
         }
@@ -3304,7 +3301,8 @@ mod tests {
         assert!(program.runs().is_empty());
         assert!(person.notices().is_empty());
 
-        // Set up: the next checks leave it as it is.
+        // Set up: the next checks leave it as it is, also once the person
+        // stopped it.
         assert_eq!(bridge_to_link(home.path(), &check), None);
         assert!(!auto_link_bridge(
             &check,
@@ -3313,6 +3311,17 @@ mod tests {
             &started
         ));
         assert_eq!(fake.lock().unwrap().devices.len(), 1);
+        let config = context.bridge_config_path(home.path()).expect("config");
+        crate::bridge::turn_off(&config).expect("off");
+        assert_eq!(bridge_to_link(home.path(), &check), None);
+
+        // Turned off by a logout, and signed in again: it links again.
+        crate::bridge::turn_on(&config).expect("on");
+        assert!(crate::bridge::turn_off_for_sign_out(&config).expect("off"));
+        assert_eq!(
+            bridge_to_link(home.path(), &check).as_deref(),
+            Some(remote.base_url())
+        );
     }
 
     /// With no sign-in, nothing links; a link that did not happen is not

@@ -441,8 +441,9 @@ pub(crate) fn connected_to(home: &Path, base_url: &str) {
 
 /// A connect or a login that ends well links the MCP bridge of the
 /// connected deployment with the sign-in, and starts it: no approval in the
-/// browser. A login also gives a new key to a bridge that a logout turned
-/// off; a connect leaves a linked bridge as it is.
+/// browser. The sign-in after a logout gives a new key to a bridge that the
+/// logout turned off; a linked bridge, or one the person stopped, stays as
+/// it is.
 #[test]
 fn a_connect_with_the_sign_in_links_the_bridge_and_starts_it() {
     use crate::bridge::link::{Linked, with_login};
@@ -450,7 +451,7 @@ fn a_connect_with_the_sign_in_links_the_bridge_and_starts_it() {
     connected_to(home.path(), remote.base_url());
     let started = Started::default();
 
-    let linked = run(with_login(home.path(), remote.base_url(), &started, false));
+    let linked = run(with_login(home.path(), remote.base_url(), &started));
     assert_eq!(linked, Linked::Started);
     let contexts = crate::contexts::load(home.path()).ready().unwrap();
     let context = contexts.connected().unwrap();
@@ -462,13 +463,13 @@ fn a_connect_with_the_sign_in_links_the_bridge_and_starts_it() {
     assert_eq!(fake.lock().unwrap().devices.len(), 1);
 
     // Linked: a connect changes nothing, whether the bridge runs or not.
-    let linked = run(with_login(home.path(), remote.base_url(), &started, false));
+    let linked = run(with_login(home.path(), remote.base_url(), &started));
     assert_eq!(linked, Linked::Nothing);
     assert_eq!(fake.lock().unwrap().devices.len(), 1);
 
     // Off after a logout: a login registers the device again and starts it.
     assert!(crate::bridge::turn_off_for_sign_out(&path).unwrap());
-    let linked = run(with_login(home.path(), remote.base_url(), &started, true));
+    let linked = run(with_login(home.path(), remote.base_url(), &started));
     assert_eq!(linked, Linked::Started);
     assert_eq!(fake.lock().unwrap().devices.len(), 2);
     assert_eq!(started.0.lock().unwrap().len(), 2);
@@ -479,10 +480,33 @@ fn a_connect_with_the_sign_in_links_the_bridge_and_starts_it() {
     // off, and a logout keeps the person's stop.
     crate::bridge::turn_off(&path).unwrap();
     assert!(!crate::bridge::turn_off_for_sign_out(&path).unwrap());
-    let linked = run(with_login(home.path(), remote.base_url(), &started, true));
+    let linked = run(with_login(home.path(), remote.base_url(), &started));
     assert_eq!(linked, Linked::Nothing);
     assert_eq!(fake.lock().unwrap().devices.len(), 2);
     assert!(!crate::bridge::off_for_sign_out(&path));
+}
+
+/// The tray icon and a command can link at once: the second waits for the
+/// first, finds the bridge linked, and registers no second device.
+#[test]
+fn two_links_at_once_register_one_device() {
+    use crate::bridge::link::{Linked, with_login};
+    let (home, remote, fake) = signed_in_home();
+    connected_to(home.path(), remote.base_url());
+    let started = Started::default();
+    let ends: Vec<Linked> = std::thread::scope(|scope| {
+        let links: Vec<_> = (0..2)
+            .map(|_| scope.spawn(|| run(with_login(home.path(), remote.base_url(), &started))))
+            .collect();
+        links.into_iter().map(|link| link.join().unwrap()).collect()
+    });
+    assert_eq!(
+        ends.iter().filter(|end| **end == Linked::Started).count(),
+        1,
+        "{ends:?}"
+    );
+    assert_eq!(fake.lock().unwrap().devices.len(), 1);
+    assert_eq!(started.0.lock().unwrap().len(), 1);
 }
 
 /// With no sign-in, or with another deployment connected, the bridge is
@@ -494,13 +518,13 @@ fn with_no_sign_in_the_bridge_waits_for_its_set_up() {
     let started = Started::default();
     // Another deployment is connected.
     connected_to(home.path(), "https://other.example.com");
-    let linked = run(with_login(home.path(), remote.base_url(), &started, true));
+    let linked = run(with_login(home.path(), remote.base_url(), &started));
     assert_eq!(linked, Linked::Nothing);
 
     // No sign-in for the connected deployment.
     let other = tempfile::tempdir().unwrap();
     connected_to(other.path(), remote.base_url());
-    let linked = run(with_login(other.path(), remote.base_url(), &started, true));
+    let linked = run(with_login(other.path(), remote.base_url(), &started));
     assert_eq!(linked, Linked::Nothing);
     let contexts = crate::contexts::load(other.path()).ready().unwrap();
     assert!(!contexts.connected().unwrap().is_linked(other.path()));

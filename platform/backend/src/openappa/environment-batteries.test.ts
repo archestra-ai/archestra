@@ -22,6 +22,7 @@ import { guardrailsPolicyService } from "@/services/guardrails-policy";
 import { previewServerGuardrailsMove } from "@/services/openappa-server-carry-over";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { openappaBatteriesService } from "./batteries";
+import { declareExistingInstalls } from "./declare-installs";
 import { openappaHelperBridge } from "./helper-bridge";
 import { parsePolicyToml } from "./policy-text";
 
@@ -228,6 +229,34 @@ describe("an environment's own connection of a battery", () => {
     });
     expect(outcome).toMatchObject({ kind: "failed", cause: "credential" });
     expect(run).not.toHaveBeenCalled();
+  });
+
+  test("the startup step that declares legacy install rows leaves an environment's own connection and its credential where they are", async () => {
+    await connect(inLaunch);
+    await credential("launch-token");
+    await openappaBatteriesService.setCredentialBinding({
+      userId,
+      organizationId,
+      variable: GITHUB_TOKEN,
+      key: "launch-token",
+      environment: launchId,
+    });
+    await composed();
+    const before = await guardrailsPolicyService.get(organizationId);
+
+    await declareExistingInstalls();
+
+    // The organization's policy and bindings stay as they were.
+    const after = await guardrailsPolicyService.get(organizationId);
+    expect(after.revision).toBe(before.revision);
+    expect(after.content).toBe(ROOT);
+    const { credentialBindings, batteries } =
+      await openappaBatteriesService.policyDeclarations(organizationId);
+    expect(credentialBindings).toEqual([]);
+    expect(batteries[0]).toMatchObject({
+      organization: false,
+      connections: [{ environment: launchId, ready: true }],
+    });
   });
 
   test("leaves with the last server it was bound to there, and its saved credential stays", async () => {

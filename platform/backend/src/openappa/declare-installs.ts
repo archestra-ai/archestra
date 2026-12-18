@@ -4,7 +4,9 @@ import type {
   PolicyEditInput,
 } from "@archestra/openappa-rs";
 import logger from "@/logging";
+import GuardrailsEnvironmentPolicyModel from "@/models/guardrails-environment-policy";
 import GuardrailsPolicyModel from "@/models/guardrails-policy";
+import InternalMcpCatalogModel from "@/models/internal-mcp-catalog";
 import OpenAppaBatteryInstallModel from "@/models/openappa-battery-install";
 import OpenAppaCredentialBindingModel from "@/models/openappa-credential-binding";
 import OrganizationModel from "@/models/organization";
@@ -21,6 +23,8 @@ import {
   type PolicyResolution,
   uploadedEntry,
 } from "./declarations";
+import { environmentKey } from "./environment-key";
+import { levelBatteries } from "./environment-levels";
 
 /** What one run of the step left behind, by organization, for its caller to log. */
 type DeclareInstallsSummary = {
@@ -103,7 +107,10 @@ type Plan = {
 };
 
 async function declareOrganization(organizationId: string): Promise<Outcome> {
-  const rows = await OpenAppaBatteryInstallModel.list(organizationId);
+  const rows = await legacyRows(
+    organizationId,
+    await OpenAppaBatteryInstallModel.list(organizationId),
+  );
   if (rows.length === 0) return "unchanged";
   const native = await import("@archestra/openappa-rs");
   let planned: Plan = { edits: [], bindings: [], batteries: [], dropped: 0 };
@@ -261,6 +268,44 @@ async function planFor(params: {
     batteries,
     dropped,
   };
+}
+
+/**
+ * The rows the organization's policy has to declare: every row but those an
+ * environment's own connection derives. A server of a named environment that
+ * includes the battery in its own policy reads that environment's
+ * connection, so its row is declared there already, and its credentials are
+ * that environment's: carrying them into the organization's policy and
+ * bindings would hand them to every other environment.
+ */
+async function legacyRows(
+  organizationId: string,
+  rows: readonly BatteryInstall[],
+): Promise<BatteryInstall[]> {
+  if (rows.length === 0) return [];
+  const levels =
+    await GuardrailsEnvironmentPolicyModel.findLatestForOrganization(
+      organizationId,
+    );
+  const connected = new Map(
+    levels.flatMap((level) => {
+      const batteries = levelBatteries(level.content);
+      return batteries.length > 0
+        ? [[level.environmentRef, new Set(batteries)] as const]
+        : [];
+    }),
+  );
+  if (connected.size === 0) return [...rows];
+  const environmentOf = new Map(
+    (await InternalMcpCatalogModel.findWithEnvironment(organizationId)).map(
+      (catalog) => [catalog.id, environmentKey(catalog.environmentId)],
+    ),
+  );
+  return rows.filter((row) => {
+    if (row.catalogId === null) return true;
+    const key = environmentOf.get(row.catalogId);
+    return !(key && connected.get(key)?.has(row.batteryName));
+  });
 }
 
 /** A text that already says what its rows say has migrated only if it carries every row. */

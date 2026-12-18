@@ -528,6 +528,24 @@ pub(super) fn auto_connect_due(
     (!waiting.is_empty()).then(|| check.clone())
 }
 
+/// After a check of the current deployment: the check, when the MCP bridge
+/// of the connected deployment links itself with the sign-in and the tray
+/// icon is quiet, and no try of it was made lately
+/// ([`actions::auto_link_bridge`] links it on a worker). The first check is
+/// at the start of the tray icon.
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+pub(super) fn auto_link_due(
+    home: &Path,
+    check: Option<&snapshot::Check>,
+    quiet: bool,
+    memory: &actions::AutoConnect,
+) -> Option<snapshot::Check> {
+    let check = check.filter(|_| quiet)?;
+    actions::bridge_to_link(home, check)
+        .filter(|base_url| memory.link_due(base_url))
+        .map(|_| check.clone())
+}
+
 /// At each check, while the tray icon is quiet: what an earlier version of
 /// this program left of a setup from before receipts, and that keeps an app
 /// from starting, is taken out ([`crate::connect::leftover`]). So an update

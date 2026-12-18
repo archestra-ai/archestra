@@ -701,7 +701,19 @@ impl Runs {
     /// A piece of work of the menu, on a worker, until the guard is
     /// dropped. Its dialogs (a question, a message) are open in it.
     pub fn work(&self) -> Working<'_> {
+        self.reserve();
+        self.adopt()
+    }
+
+    /// Counts a work in before its thread starts, so that a check right
+    /// after the dispatch sees it ([`Runs::quiet`]): the thread takes it
+    /// over with [`Runs::adopt`].
+    pub fn reserve(&self) {
         self.working.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// The work that [`Runs::reserve`] counted in, until it is dropped.
+    pub fn adopt(&self) -> Working<'_> {
         Working { runs: self }
     }
 
@@ -973,6 +985,14 @@ pub fn perform(action: &Action, seams: &Seams<'_>) -> After {
             }
         }
         Action::Open { app } => open_client(app, seams),
+        Action::OpenMcpServer { channel, .. } => {
+            if let Some(context) = current(home) {
+                open_page(
+                    &mcp_server_page(&context.base_url, channel.as_deref()),
+                    seams,
+                );
+            }
+        }
         Action::OpenConnectPage => {
             if let Some(context) = current(home) {
                 let base_url = context.base_url.trim_end_matches('/');
@@ -1039,6 +1059,9 @@ fn choose_part(part: crate::connect::plan::Part, on: bool, seams: &Seams<'_>) {
 #[derive(Debug, Default)]
 pub struct AutoConnect {
     tried: Mutex<Option<(Vec<&'static str>, Instant)>>,
+    /// The deployment whose MCP bridge the tray icon last tried to link
+    /// ([`auto_link_bridge`]), and when.
+    bridge_tried: Mutex<Option<(String, Instant)>>,
 }
 
 /// How long a set of apps whose connect did not finish waits before the
@@ -1173,6 +1196,100 @@ pub fn auto_connect(check: &Check, memory: &AutoConnect, seams: &Seams<'_>) -> b
             &ran,
             &format!("A new client did not connect to {product}."),
         ));
+    }
+    true
+}
+
+impl AutoConnect {
+    /// The link of the MCP bridge of `base_url` may be tried now: no try
+    /// of it in the last [`AUTO_LINK_RETRY`].
+    pub fn link_due(&self, base_url: &str) -> bool {
+        self.bridge_tried
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .is_none_or(|(url, at)| url != base_url || at.elapsed() >= AUTO_LINK_RETRY)
+    }
+}
+
+/// How long a link of the MCP bridge that did not happen (no answer, a
+/// deployment that registers no device with the sign-in) waits before the
+/// tray icon tries it again.
+const AUTO_LINK_RETRY: Duration = Duration::from_secs(15 * 60);
+
+/// The address of the connected deployment whose MCP bridge links itself
+/// now, with the sign-in of this computer: it answered the check and offers
+/// the sign-in, this computer is signed in to it, and its MCP bridge was
+/// never set up here, or a logout turned it off. A bridge that the person
+/// stopped keeps its state. Only a removal of the context deletes the
+/// config file of a bridge, so a connected deployment with none never had
+/// one.
+pub fn bridge_to_link(home: &Path, check: &Check) -> Option<String> {
+    if !check.reachable || !check.sign_in {
+        return None;
+    }
+    let contexts = contexts::load(home).ready().ok()?;
+    let connected = contexts.connected()?;
+    if !same_address(&connected.base_url, &check.base_url)
+        || !crate::bridge::link::needs_link(home, connected)
+    {
+        return None;
+    }
+    crate::grant::signed_in(
+        home,
+        &crate::connect::remote::origin_of(&connected.base_url),
+    )?;
+    Some(connected.base_url.clone())
+}
+
+/// Links the MCP bridge of the connected deployment with the sign-in of
+/// this computer, and starts it ([`crate::bridge::link::with_login`]), when
+/// it is [`bridge_to_link`] and no run is in work: a computer that was
+/// connected and signed in before the program linked the bridge on a
+/// connect gets its local MCP servers with no click. Never the approval in
+/// the browser: with no link, the line stays "Set up local MCPs".
+/// `true`: it tried.
+pub fn auto_link_bridge(
+    check: &Check,
+    memory: &AutoConnect,
+    seams: &Seams<'_>,
+    bridge: &dyn contexts::BridgeControl,
+) -> bool {
+    let home = seams.env.home();
+    let Some(base_url) = bridge_to_link(home, check) else {
+        return false;
+    };
+    if !seams.runs.idle() || !memory.link_due(&base_url) {
+        return false;
+    }
+    *memory
+        .bridge_tried
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = Some((base_url.clone(), Instant::now()));
+    // The line of the MCP bridge says that it works meanwhile, and its
+    // start waits.
+    let Some(_running) = seams.runs.begin(Job::Bridge, Cancel::default()) else {
+        return false;
+    };
+    let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    else {
+        return false;
+    };
+    tracing::info!("the tray icon links the MCP bridge with the sign-in");
+    match runtime.block_on(crate::bridge::link::with_login(home, &base_url, bridge)) {
+        crate::bridge::link::Linked::Started => {
+            tracing::info!("the MCP bridge is linked with the sign-in and runs");
+        }
+        crate::bridge::link::Linked::NotStarted(why) => {
+            tracing::warn!(%why, "the MCP bridge is linked with the sign-in, but did not start");
+        }
+        crate::bridge::link::Linked::Nothing => {
+            tracing::info!(
+                "the MCP bridge was not linked with the sign-in: it waits for its setup"
+            );
+        }
     }
     true
 }
@@ -2607,6 +2724,24 @@ fn open_client(id: &str, seams: &Seams<'_>) {
 
 /// Opens `address` in the browser, and says the address when it did not
 /// open.
+/// The page of a local MCP server in Archestra: the page of its catalog
+/// item, or the MCP registry when the config file does not name the item.
+/// An id is a UUID: one with other characters than those of a path segment
+/// opens the registry too.
+fn mcp_server_page(base_url: &str, channel: Option<&str>) -> String {
+    let base_url = base_url.trim_end_matches('/');
+    let segment = |channel: &&str| {
+        !channel.is_empty()
+            && channel
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    };
+    match channel.filter(segment) {
+        Some(channel) => format!("{base_url}/mcp/registry/{channel}"),
+        None => format!("{base_url}/mcp/registry"),
+    }
+}
+
 fn open_page(address: &str, seams: &Seams<'_>) {
     if !seams.desktop.open(address) {
         seams.desktop.notify(Notice::warning(format!(
@@ -2697,6 +2832,23 @@ mod tests {
     use crate::contexts::Contexts;
     use crate::tray::status::View;
 
+    /// A local MCP server opens the page of its catalog item, else the
+    /// registry: an id that is not one segment of a path opens no other
+    /// page.
+    #[test]
+    fn a_local_mcp_server_opens_the_page_of_its_catalog_item() {
+        let id = "0b6f6b1e-6c1d-4f3a-9b1a-2f5e8c7d9a10";
+        assert_eq!(
+            mcp_server_page("https://acme.example.com/", Some(id)),
+            format!("https://acme.example.com/mcp/registry/{id}")
+        );
+        for channel in [None, Some(""), Some("../settings"), Some("a?b")] {
+            assert_eq!(
+                mcp_server_page("https://acme.example.com", channel),
+                "https://acme.example.com/mcp/registry"
+            );
+        }
+    }
     #[test]
     fn an_upload_of_the_sessions_goes_on_beside_the_clients_and_the_mcp_bridge() {
         let sessions = Job::Sessions;
@@ -3095,6 +3247,124 @@ mod tests {
             outdated: Vec::new(),
             proposals: Vec::new(),
         }
+    }
+
+    /// A computer connected and signed in before a connect linked the MCP
+    /// bridge: a check links it with the sign-in and starts it, with no
+    /// click and no approval in the browser. Then it is set up, and later
+    /// checks leave it as it is.
+    #[test]
+    fn a_check_links_the_bridge_of_a_signed_in_computer_with_no_click() {
+        use crate::grant::tests::{Started, connected_to, signed_in_home};
+        let (home, remote, fake) = signed_in_home();
+        connected_to(home.path(), remote.base_url());
+        let check = Check {
+            base_url: remote.base_url().to_owned(),
+            ..signing_in_check()
+        };
+        // No answer, or no sign-in offered: nothing to link with.
+        for unusable in [
+            Check {
+                reachable: false,
+                ..check.clone()
+            },
+            Check {
+                sign_in: false,
+                ..check.clone()
+            },
+        ] {
+            assert_eq!(bridge_to_link(home.path(), &unusable), None);
+        }
+        assert_eq!(
+            bridge_to_link(home.path(), &check).as_deref(),
+            Some(remote.base_url())
+        );
+
+        let test = Test::new(home.path());
+        let program = Scripted::new(home.path());
+        let person = Person::default();
+        let memory = AutoConnect::default();
+        let started = Started::default();
+        // A run in work: the link waits for the next check.
+        {
+            let _running = test.runs.begin(Job::Clients, Cancel::default());
+            assert!(!auto_link_bridge(
+                &check,
+                &memory,
+                &test.seams(&program, &person),
+                &started
+            ));
+        }
+        assert!(auto_link_bridge(
+            &check,
+            &memory,
+            &test.seams(&program, &person),
+            &started
+        ));
+        let contexts = contexts::load(home.path()).ready().expect("contexts");
+        let context = contexts.connected().expect("connected");
+        assert!(context.is_linked(home.path()));
+        assert_eq!(
+            *started.0.lock().unwrap(),
+            [context.bridge_config_path(home.path()).expect("config")]
+        );
+        assert_eq!(fake.lock().unwrap().devices.len(), 1);
+        assert!(test.runs.idle());
+        assert!(program.runs().is_empty());
+        assert!(person.notices().is_empty());
+
+        // Set up: the next checks leave it as it is, also once the person
+        // stopped it.
+        assert_eq!(bridge_to_link(home.path(), &check), None);
+        assert!(!auto_link_bridge(
+            &check,
+            &memory,
+            &test.seams(&program, &person),
+            &started
+        ));
+        assert_eq!(fake.lock().unwrap().devices.len(), 1);
+        let config = context.bridge_config_path(home.path()).expect("config");
+        crate::bridge::turn_off(&config).expect("off");
+        assert_eq!(bridge_to_link(home.path(), &check), None);
+
+        // Turned off by a logout, and signed in again: it links again.
+        crate::bridge::turn_on(&config).expect("on");
+        assert!(crate::bridge::turn_off_for_sign_out(&config).expect("off"));
+        assert_eq!(
+            bridge_to_link(home.path(), &check).as_deref(),
+            Some(remote.base_url())
+        );
+    }
+
+    /// With no sign-in, nothing links; a link that did not happen is not
+    /// tried again at every check.
+    #[test]
+    fn with_no_sign_in_or_a_recent_try_the_bridge_is_not_linked() {
+        use crate::grant::tests::{Started, connected_to, signed_in_home};
+        let (signed_in, remote, fake) = signed_in_home();
+        let check = Check {
+            base_url: remote.base_url().to_owned(),
+            ..signing_in_check()
+        };
+        let home = tempfile::tempdir().expect("home");
+        connected_to(home.path(), remote.base_url());
+        assert_eq!(bridge_to_link(home.path(), &check), None);
+
+        connected_to(signed_in.path(), remote.base_url());
+        let test = Test::new(signed_in.path());
+        let program = Scripted::new(signed_in.path());
+        let person = Person::default();
+        let memory = AutoConnect::default();
+        *memory.bridge_tried.lock().unwrap() = Some((remote.base_url().to_owned(), Instant::now()));
+        let started = Started::default();
+        assert!(!auto_link_bridge(
+            &check,
+            &memory,
+            &test.seams(&program, &person),
+            &started
+        ));
+        assert!(started.0.lock().unwrap().is_empty());
+        assert!(fake.lock().unwrap().devices.is_empty());
     }
 
     /// Claude Code is on the computer of `home`.

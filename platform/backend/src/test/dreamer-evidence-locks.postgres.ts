@@ -132,7 +132,7 @@ test(
             entries: [{ recordId: record.id, entryId: "t0" }],
           },
         ],
-        lessons: [],
+        noChanges: [],
         proposals: [
           {
             changeKind: "rule",
@@ -154,7 +154,7 @@ test(
                 recordId: record.id,
               },
             ],
-            lessonKeys: [],
+            insightKeys: [insightId],
           },
         ],
         state: () => ({ stage: "done" }),
@@ -293,7 +293,7 @@ test(
             entries: [{ recordId: record.id, entryId: "t0" }],
           },
         ],
-        lessons: [],
+        noChanges: [],
         proposals: [],
         state: () => ({ stage: "done" }),
       });

@@ -104,7 +104,6 @@ function proposal(
     supportPieces: 1,
     corpusPieces: 10,
     peopleCount: 1,
-    lessonIds: [],
     label: null,
     sink: null,
     apply: null,

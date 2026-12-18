@@ -203,7 +203,7 @@ const dreamerRoutes: FastifyPluginAsyncZod = async (fastify) => {
         operationId: RouteId.DeleteDreamerRecord,
         hide: true,
         description:
-          "Delete one of the caller's own records. Its tasks and problems leave every insight and lesson, and items left empty are deleted.",
+          "Delete one of the caller's own records. Its tasks and problems leave every insight, and insights left empty are deleted.",
         tags: ["Dreamer"],
         params: IdParamsSchema,
         response: constructResponseSchema(DeleteObjectResponseSchema),
@@ -413,7 +413,7 @@ const dreamerRoutes: FastifyPluginAsyncZod = async (fastify) => {
         operationId: RouteId.GetDreamerProposal,
         hide: true,
         description:
-          "Get a proposal with the chain behind it: each insight, the proposal's lessons that came from it, and each lesson's tasks and problems",
+          "Get a proposal with each insight it was made from and the tasks and problems of it that the proposal cites",
         tags: ["Dreamer"],
         params: IdParamsSchema,
         response: constructResponseSchema(DreamerProposalDetailSchema),

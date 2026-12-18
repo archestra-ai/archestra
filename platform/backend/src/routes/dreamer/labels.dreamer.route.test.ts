@@ -41,23 +41,6 @@ describe("PUT and DELETE /api/dreamer/labels", () => {
     }
   });
 
-  test("only insights and proposals take a label, not lessons", async () => {
-    const insightId = await seedInsight();
-    const lessonId = await ctx.makeLesson({
-      runId: await ctx.makeRun(),
-      scope: "team",
-      insightIds: [insightId],
-    });
-
-    const response = await put(ctx.alice, {
-      targetType: "lesson",
-      targetId: lessonId,
-      label: "good",
-    });
-
-    expect(response.statusCode).toBe(400);
-  });
-
   test("an item has one label, shared by everyone: the last one set", async () => {
     const insightId = await seedInsight();
 

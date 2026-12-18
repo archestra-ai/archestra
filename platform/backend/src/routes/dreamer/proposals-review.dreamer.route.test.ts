@@ -93,13 +93,7 @@ describe("proposals up for review, and what their labels feed back", () => {
     return ctx.makeProposal({
       ...params,
       scope,
-      lessonIds: [
-        await ctx.makeLesson({
-          runId: params.runId,
-          scope,
-          insightIds: [],
-        }),
-      ],
+      insightIds: [],
     });
   }
 

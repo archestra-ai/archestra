@@ -56,7 +56,7 @@ export type DreamerLabel = {
   updatedAt: string;
 };
 
-/** A task or problem of a record, as an insight, lesson or proposal cites it. */
+/** A task or problem of a record, as an insight or a proposal cites it. */
 export type DreamerEntry = {
   recordId: string;
   entryId: string;
@@ -117,19 +117,6 @@ type DreamerInsightDetail = DreamerInsightSummary & {
   noChange: { reason: string; category: DreamerSkipReason | null } | null;
 };
 
-export type DreamerLesson = {
-  id: string;
-  runId: string;
-  text: string;
-  changeKind: DreamerChangeKind | "none";
-  skill: string | null;
-  scope: DreamerScope;
-  whyNone: string | null;
-  /** The curator's category of `whyNone`; null when it gave none. */
-  whyNoneCategory: DreamerSkipReason | null;
-  entries: DreamerEntry[];
-};
-
 /**
  * A Sink applies a proposal; `pull_request` opens one with a shared change,
  * and `archestra_cli` is the `archestra` program, which writes a personal
@@ -166,9 +153,8 @@ export type DreamerProposal = {
   supportPieces: number;
   /** The pieces the run that made it went through. */
   corpusPieces: number;
-  /** The people its entries come from, through its lessons and their insights: all of them. */
+  /** The people its live citations come from: all of them. */
   peopleCount: number;
-  lessonIds: string[];
   label: DreamerLabel | null;
   /**
    * The Sink that can apply it; null when none can, it is labeled bad, or a
@@ -180,8 +166,9 @@ export type DreamerProposal = {
 };
 
 export type DreamerProposalDetail = DreamerProposal & {
-  insights: (DreamerInsight & { lessons: DreamerLesson[] })[];
-  /** The people the entries the reader may see come from. */
+  /** The insights it was made from, each with the entries of it the proposal cites. */
+  insights: { id: string; title: string; entries: DreamerEntry[] }[];
+  /** The people those entries come from. */
   people: { userId: string; name: string }[];
   /** The repos of those entries. */
   repos: string[];

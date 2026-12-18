@@ -41,9 +41,9 @@ const dreamerRecordsTable = pgTable(
     title: text("title").notNull(),
     promptsReviewed: integer("prompts_reviewed").notNull(),
     minerVersion: text("miner_version").notNull(),
-    /** Each with an id (`t0`, `t1`, ...) that insights and lessons cite. */
+    /** Each with an id (`t0`, `t1`, ...) that insights cite. */
     tasks: jsonb("tasks").$type<DreamerStoredTask[]>().notNull().default([]),
-    /** Each with an id (`p0`, `p1`, ...) that insights and lessons cite. */
+    /** Each with an id (`p0`, `p1`, ...) that insights cite. */
     problems: jsonb("problems")
       .$type<DreamerStoredProblem[]>()
       .notNull()

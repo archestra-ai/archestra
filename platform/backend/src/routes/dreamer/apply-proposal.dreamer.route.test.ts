@@ -89,7 +89,7 @@ describe("POST /api/dreamer/proposals/:id/apply", () => {
           ? { ...params.newSkill, text: params.edits[0].new }
           : null,
       },
-      lessonIds: [await ctx.makeLesson({ runId, scope, insightIds: [] })],
+      insightIds: [],
     });
   }
 

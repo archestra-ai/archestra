@@ -1,8 +1,7 @@
 import { createHash } from "node:crypto";
-import { and, eq, type SQL, sql } from "drizzle-orm";
+import { and, eq, isNotNull, type SQL, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import db, { schema, type Transaction } from "@/database";
-import { canonicalRepoSql } from "@/services/dreamer-canonical-repo";
 import type {
   DreamerEntryIdFloor,
   DreamerPieceRef,
@@ -366,14 +365,6 @@ export async function retractDreamerUser(
   const recordIds = records.map(({ id }) => id);
   if (recordIds.length > 0) {
     await lockRecords(executor, recordIds);
-    await snapshotCitations(
-      executor,
-      sql`exists (
-        select 1 from dreamer_records ur
-        where ur.user_id = ${userId}
-          and ur.id in (${proposalRecordIds(sql`p.id`)})
-      )`,
-    );
     await deleteRecords(executor, recordIds, { superseded: false });
     await scrubRuns(executor, { recordIds, organizationIds });
   }
@@ -588,51 +579,6 @@ export function evidenceVersionOf(
   return `${record.id}:${sha256(JSON.stringify([record.repo, record.day, entries]))}` as DreamerEvidenceVersion;
 }
 
-/**
- * The records a proposal's entries come from: its lessons' own cases and
- * their insights' entries. Citation snapshots and the live citations of a
- * proposal not snapshotted yet both read it.
- */
-export function proposalRecordIds(proposalId: SQL): SQL {
-  return sql`
-    select ple.record_id from ${schema.dreamerProposalLessonsTable} pl
-    join ${schema.dreamerLessonEntriesTable} ple on ple.lesson_id = pl.lesson_id
-    where pl.proposal_id = ${proposalId}
-    union
-    select pie.record_id from ${schema.dreamerProposalLessonsTable} pl2
-    join ${schema.dreamerLessonInsightsTable} pli on pli.lesson_id = pl2.lesson_id
-    join ${schema.dreamerInsightEntriesTable} pie on pie.insight_id = pli.insight_id
-    where pl2.proposal_id = ${proposalId}`;
-}
-
-/**
- * Snapshot the citations of the proposals (`p`) that have none yet and that
- * `where` keeps, from the records their links reach now; `[]` when none is
- * left. Returns how many it wrote.
- */
-async function snapshotCitations(
-  executor: Transaction | typeof db,
-  where: SQL,
-): Promise<number> {
-  const written = await executor.execute(sql`
-    update dreamer_proposals p
-    set citations = coalesce((
-      select jsonb_agg(jsonb_build_object(
-        'pieceKey', r.session_id,
-        'userId', r.user_id,
-        'canonicalRepo', ${canonicalRepoSql(sql`r.repo`)},
-        'day', r.day::text,
-        'contentHash', null::text,
-        'promptHashes', to_jsonb(r.prompt_hashes)
-      ) order by r.user_id, r.session_id)
-      from dreamer_records r
-      where r.id in (${proposalRecordIds(sql`p.id`)})
-    ), '[]'::jsonb)
-    where p.citations is null and ${where}
-    returning 1`);
-  return written.rows.length;
-}
-
 /** Proposals left with no citation after a run dropped pieces: deleted with their labels. */
 async function deleteUncitedProposals(
   executor: Transaction | typeof db,
@@ -655,7 +601,6 @@ type DreamerEvidenceReconcile = {
   tombstonedSkipped: number;
   recordsRetracted: number;
   snapshotsStripped: number;
-  proposalsSnapshotted: number;
   labelsBackfilled: number;
 };
 
@@ -673,11 +618,7 @@ type DreamerEvidenceReconcile = {
  *    cut that may hold a withdrawn prompt) is tombstoned with what it takes
  *    and deleted, and every snapshot piece one withdraws leaves its proposal
  *    or label (a delete that bypassed `retract` left it there).
- * 4. Snapshot the citations of every proposal that has none yet, from its
- *    lessons' entries and insights; `[]` when no record is left. A legacy
- *    citation has no content hash; its prompt hashes are its record's
- *    (null, unknown, for a record from before they were kept).
- * 5. Give every insight label the pieces its insight cites, with their
+ * 4. Give every insight label the pieces its insight cites, with their
  *    records' prompt hashes.
  */
 async function reconcileDreamerEvidence(
@@ -718,10 +659,6 @@ async function reconcileDreamerEvidence(
 
   const enforced = await enforceWithdrawals(executor, { organizationId });
 
-  const snapshotted =
-    enforced.snapshotted +
-    (await snapshotCitations(executor, inOrg(sql`p.organization_id`)));
-
   const labeled = await executor.execute(sql`
     update dreamer_labels l
     set pieces = ${pieceRefsOf({
@@ -742,7 +679,6 @@ async function reconcileDreamerEvidence(
     tombstonedSkipped: skipped.rows.length,
     recordsRetracted: enforced.records,
     snapshotsStripped: enforced.snapshots,
-    proposalsSnapshotted: snapshotted,
     labelsBackfilled: labeled.rows.length,
   };
 }
@@ -987,9 +923,7 @@ async function floorOf(
   };
   if (!record) return floor;
   const linked = await tx.execute<{ entry_id: string }>(sql`
-    select entry_id from dreamer_insight_entries where record_id = ${record.id}
-    union
-    select entry_id from dreamer_lesson_entries where record_id = ${record.id}`);
+    select entry_id from dreamer_insight_entries where record_id = ${record.id}`);
   for (const id of [
     ...record.tasks.map((task) => task.id),
     ...record.problems.map((problem) => problem.id),
@@ -1115,8 +1049,7 @@ async function leaveInsights(
 
 /**
  * Delete the records; their links cascade. An insight left with no entry is
- * deleted; so is a lesson left with no case of its own, and, unless the
- * records were superseded, an emptied insight's label.
+ * deleted, and, unless the records were superseded, so is its label.
  */
 async function deleteRecords(
   executor: Transaction,
@@ -1124,18 +1057,11 @@ async function deleteRecords(
   params: { superseded: boolean },
 ): Promise<void> {
   const insightEntries = schema.dreamerInsightEntriesTable;
-  const lessonEntries = schema.dreamerLessonEntriesTable;
   const insightIds = (
     await executor
       .selectDistinct({ id: insightEntries.insightId })
       .from(insightEntries)
       .where(idArrayCondition(insightEntries.recordId, recordIds))
-  ).map((row) => row.id);
-  const lessonIds = (
-    await executor
-      .selectDistinct({ id: lessonEntries.lessonId })
-      .from(lessonEntries)
-      .where(idArrayCondition(lessonEntries.recordId, recordIds))
   ).map((row) => row.id);
   // Accounted for: a withdrawal tombstoned them already, with what it takes
   // of each; a re-mine or the person's deletion leaves no tombstone.
@@ -1150,22 +1076,13 @@ async function deleteRecords(
   );
   const gone = await deleteEmptyInsights(executor, insightIds);
   if (!params.superseded) await deleteLabels(executor, "insight", gone);
-  if (params.superseded || lessonIds.length === 0) return;
-  const lessons = schema.dreamerLessonsTable;
-  await executor
-    .delete(lessons)
-    .where(
-      and(
-        idArrayCondition(lessons.id, lessonIds),
-        sql`not exists (select 1 from ${lessonEntries} e where e.lesson_id = ${lessons.id})`,
-      ),
-    );
 }
 
 /**
  * After entries left the insights: one left with none is deleted, and the
  * others keep only the quotes of entries they still have (a quote is its
- * entry's text, which goes with it).
+ * entry's text, which goes with it) and lose their no-change, which was
+ * decided on the entries they had.
  */
 async function deleteEmptyInsights(
   executor: Executor,
@@ -1186,6 +1103,15 @@ async function deleteEmptyInsights(
     ), '[]'::jsonb)
     where i.id = any(${sql.param(insightIds)}::uuid[])
       and i.quotes <> '[]'::jsonb`);
+  await executor
+    .update(insights)
+    .set({ noChange: null })
+    .where(
+      and(
+        idArrayCondition(insights.id, insightIds),
+        isNotNull(insights.noChange),
+      ),
+    );
   const gone = await executor
     .delete(insights)
     .where(
@@ -1374,9 +1300,8 @@ function inWithdrawalScope(
  *    they take of it (`dreamer_withheld`; unknown when one withdraws all its
  *    unknown prompts), merged into any it had: the same statement as the
  *    migration's;
- * 2. those records are deleted (the citations of a proposal not snapshotted
- *    yet are snapshotted first, so it loses only them), with the state of
- *    every unfinished run of the organization that quotes one;
+ * 2. those records are deleted, with the state of every unfinished run of
+ *    the organization that quotes one;
  * 3. every snapshot piece a tombstone withdraws leaves the proposals and
  *    labels of the organization, a cut superseded since (no record left to
  *    be found by) too, and every curator trajectory whose sources hold one
@@ -1387,9 +1312,8 @@ function inWithdrawalScope(
 async function enforceWithdrawals(
   tx: Transaction,
   scope: WithdrawalScope,
-): Promise<{ records: number; snapshotted: number; snapshots: number }> {
+): Promise<{ records: number; snapshots: number }> {
   const { organizationId } = scope;
-  let snapshotted = 0;
   const recordsInScope = inWithdrawalScope(scope, {
     organizationId: sql`r.organization_id`,
     userId: sql`r.user_id`,
@@ -1426,14 +1350,6 @@ async function enforceWithdrawals(
         else array(select distinct h from unnest(dreamer_tombstones.prompt_hashes || excluded.prompt_hashes) h order by h)
       end`);
     await lockRecords(tx, ids);
-    snapshotted = await snapshotCitations(
-      tx,
-      sql`p.organization_id = ${organizationId}
-        and exists (
-          select 1 from (${proposalRecordIds(sql`p.id`)}) pr
-          where pr.record_id = any(${sql.param(ids)}::uuid[])
-        )`,
-    );
     await deleteRecords(tx, ids, { superseded: false });
     await scrubRuns(tx, { recordIds: ids, organizationIds: [organizationId] });
   }
@@ -1462,7 +1378,7 @@ async function enforceWithdrawals(
     userId: scope.userId,
     cites,
   });
-  return { records: ids.length, snapshotted, snapshots };
+  return { records: ids.length, snapshots };
 }
 
 /**

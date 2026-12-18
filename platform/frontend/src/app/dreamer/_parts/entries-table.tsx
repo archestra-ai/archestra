@@ -10,7 +10,7 @@ import type { DreamerEntry } from "./dreamer.query";
 import { formatDay } from "./dreamer.utils";
 
 /**
- * The tasks and problems an insight or lesson cites. A session links to its
+ * The tasks and problems an insight or a proposal cites. A session links to its
  * record when the record is the reader's. `showAll` lists every row on one
  * page, with no pagination.
  */

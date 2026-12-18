@@ -11,6 +11,7 @@ import {
   type DreamerViewer,
   dreamerVisibility,
   proposalCanonicalRepo,
+  proposalCitesPiece,
   proposalOneRepo,
   proposalPeople,
   proposalPeopleCount,
@@ -21,7 +22,7 @@ import {
 class DreamerProposalModel {
   /**
    * The proposals of the run (or of every run). With an insight, those made
-   * from it: a lesson of theirs came from it.
+   * from it.
    */
   static async findAll(params: {
     viewer: DreamerViewer;
@@ -42,10 +43,9 @@ class DreamerProposalModel {
           params.insightId === undefined
             ? undefined
             : sql`exists (
-                select 1 from ${schema.dreamerProposalLessonsTable} fpl
-                join ${schema.dreamerLessonInsightsTable} fli on fli.lesson_id = fpl.lesson_id
-                where fpl.proposal_id = ${qualified(schema.dreamerProposalsTable.id)}
-                  and fli.insight_id = ${params.insightId}
+                select 1 from ${schema.dreamerProposalInsightsTable} fpi
+                where fpi.proposal_id = ${qualified(schema.dreamerProposalsTable.id)}
+                  and fpi.insight_id = ${params.insightId}
               )`,
         ),
       )
@@ -130,6 +130,53 @@ class DreamerProposalModel {
       .limit(1);
     return proposal ? asRead(proposal) : null;
   }
+
+  /**
+   * The entries of the insights the proposal was made from whose pieces its
+   * live citations name, each with its insight; the proposal is one the
+   * viewer may see.
+   */
+  static async findCitedInsightEntries(proposalId: string) {
+    const proposals = schema.dreamerProposalsTable;
+    const links = schema.dreamerProposalInsightsTable;
+    const entries = schema.dreamerInsightEntriesTable;
+    const records = schema.dreamerRecordsTable;
+    return db
+      .select({
+        insightId: entries.insightId,
+        recordId: entries.recordId,
+        entryId: entries.entryId,
+      })
+      .from(proposals)
+      .innerJoin(links, eq(links.proposalId, proposals.id))
+      .innerJoin(entries, eq(entries.insightId, links.insightId))
+      .innerJoin(records, eq(records.id, entries.recordId))
+      .where(
+        and(
+          eq(proposals.id, proposalId),
+          eq(records.organizationId, proposals.organizationId),
+          proposalCitesPiece({
+            userId: records.userId,
+            pieceKey: records.sessionId,
+          }),
+        ),
+      )
+      .orderBy(
+        asc(entries.createdAt),
+        asc(entries.recordId),
+        asc(entries.entryId),
+      );
+  }
+
+  /** The insights the proposal was made from. */
+  static async findInsightIds(proposalId: string): Promise<string[]> {
+    const links = schema.dreamerProposalInsightsTable;
+    const rows = await db
+      .select({ insightId: links.insightId })
+      .from(links)
+      .where(eq(links.proposalId, proposalId));
+    return rows.map((row) => row.insightId);
+  }
 }
 
 export default DreamerProposalModel;
@@ -190,10 +237,5 @@ function proposalColumns() {
     supportPieces: table.sessionsN,
     corpusPieces: table.sessionsM,
     peopleCount: proposalPeopleCount(),
-    lessonIds: sql<string[]>`coalesce((
-      select json_agg(pl.lesson_id order by pl.lesson_id)
-      from ${schema.dreamerProposalLessonsTable} pl
-      where pl.proposal_id = ${qualified(table.id)}
-    ), '[]'::json)`,
   };
 }

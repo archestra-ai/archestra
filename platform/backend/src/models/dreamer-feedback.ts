@@ -8,7 +8,7 @@ import type {
   DreamerPromptHash,
   DreamerScope,
 } from "@/types/dreamer";
-import { type DreamerPieceId, proposalRecordIds } from "./dreamer-evidence";
+import type { DreamerPieceId } from "./dreamer-evidence";
 
 /**
  * What people said `bad` to on one canonical repo (or on none), for the
@@ -49,11 +49,12 @@ export const dreamerFeedback = {
           when 'proposal' then (
             select array_agg(distinct fpr.record_id::text order by fpr.record_id::text)
             from (
-              ${proposalRecordIds(sql`${proposals.id}`)}
+              select fpie.record_id from ${schema.dreamerProposalInsightsTable} fpi
+              join ${schema.dreamerInsightEntriesTable} fpie on fpie.insight_id = fpi.insight_id
+              where fpi.proposal_id = ${proposals.id}
               union
               select fcr.id from ${schema.dreamerRecordsTable} fcr
-              join jsonb_array_elements(case when jsonb_typeof(${proposals.citations}) = 'array'
-                then ${proposals.citations} else '[]'::jsonb end) fce(e)
+              join jsonb_array_elements(${proposals.citations}) fce(e)
                 on fcr.organization_id = ${proposals.organizationId}
                 and fcr.user_id = fce.e ->> 'userId'
                 and fcr.session_id = fce.e ->> 'pieceKey'

@@ -3,7 +3,7 @@ import {
   EDITOR_ROLE_NAME,
   MEMBER_ROLE_NAME,
 } from "@archestra/shared";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { afterEach } from "vitest";
 import db, { schema } from "@/database";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
@@ -11,13 +11,13 @@ import { dreamerEvidence } from "@/models/dreamer-evidence";
 import DreamerRunModel from "@/models/dreamer-run";
 import { dreamerTransaction } from "@/models/dreamer-write";
 import dreamerRoutes from "@/routes/dreamer/dreamer.routes";
+import { canonicalRepoOf } from "@/services/dreamer-canonical-repo";
 import type { User } from "@/types";
 import {
   type DreamerChangeKind,
   type DreamerCitation,
   type DreamerInsightKind,
   type DreamerInsightQuote,
-  type DreamerLessonChangeKind,
   DreamerProblemSchema,
   type DreamerRecordFields,
   type DreamerRunStatus,
@@ -59,28 +59,21 @@ export interface DreamerTestApp {
   makeInsight(params: {
     runId: string;
     what?: string;
-    kind?: DreamerInsightKind | null;
+    kind?: DreamerInsightKind;
     description?: string;
     quotes?: DreamerInsightQuote[];
     entries: EntryRef[];
-  }): Promise<string>;
-  makeLesson(params: {
-    runId: string;
-    scope: DreamerScope;
-    insightIds: string[];
-    changeKind?: DreamerLessonChangeKind;
-    entries?: EntryRef[];
-    /** Why a `none` lesson got no change, and its category. */
-    whyNone?: { reason: string; category: DreamerSkipReason | null };
+    /** Why the run that curated it made no change for it. */
+    noChange?: { reason: string; category: DreamerSkipReason | null };
   }): Promise<string>;
   /**
-   * A proposal as the job writes it. Without `citations` it is one from
-   * before snapshots (null), whose citations are read from its links.
+   * A proposal as the job writes it, made from `insightIds`. Without
+   * `citations` it cites the pieces of its insights' entries, as they are now.
    */
   makeProposal(params: {
     runId: string;
     scope: DreamerScope;
-    lessonIds: string[];
+    insightIds: string[];
     changeKind?: DreamerChangeKind;
     citations?: DreamerCitation[];
     target?: string;
@@ -93,6 +86,31 @@ export interface DreamerTestApp {
 
 /** The repo of the records below: a remote, which has a canonical repo. */
 export const DREAMER_TEST_REPO = "git@github.com:archestra-ai/archestra.git";
+
+/** The pieces of the insights' entries, cited as a run would cite them. */
+async function citationsOf(insightIds: string[]): Promise<DreamerCitation[]> {
+  if (insightIds.length === 0) return [];
+  const records = schema.dreamerRecordsTable;
+  const entries = schema.dreamerInsightEntriesTable;
+  const rows = await db
+    .selectDistinct({
+      pieceKey: records.sessionId,
+      userId: records.userId,
+      repo: records.repo,
+      day: records.day,
+      promptHashes: records.promptHashes,
+    })
+    .from(entries)
+    .innerJoin(records, eq(records.id, entries.recordId))
+    .where(inArray(entries.insightId, insightIds))
+    .orderBy(records.userId, records.sessionId);
+  return rows.map(({ repo, promptHashes, ...row }) => ({
+    ...row,
+    canonicalRepo: canonicalRepoOf(repo),
+    contentHash: null,
+    promptHashes,
+  }));
+}
 
 /** A record's fields; its entries' optional fields may be left out. */
 type DreamerRecordOverrides = Partial<
@@ -199,9 +217,13 @@ export function useDreamerTestApp(): DreamerTestApp {
         .values({
           organizationId: ctx.organizationId,
           what: params.what ?? "The build is flaky",
-          kind: params.kind ?? null,
+          kind: params.kind ?? "problem",
           description: params.description ?? "",
           quotes: params.quotes ?? [],
+          noChange: params.noChange && {
+            ...params.noChange,
+            runId: params.runId,
+          },
           createdRunId: params.runId,
           updatedRunId: params.runId,
         })
@@ -216,39 +238,6 @@ export function useDreamerTestApp(): DreamerTestApp {
         ),
       );
       return insight.id;
-    },
-    async makeLesson(params) {
-      const [lesson] = await db
-        .insert(schema.dreamerLessonsTable)
-        .values({
-          organizationId: ctx.organizationId,
-          runId: params.runId,
-          text: "Check the runner image first",
-          changeKind: params.changeKind ?? "rule",
-          scope: params.scope,
-          whyNone: params.whyNone?.reason ?? null,
-          whyNoneCategory: params.whyNone?.category ?? null,
-        })
-        .returning({ id: schema.dreamerLessonsTable.id });
-      if (params.insightIds.length > 0) {
-        await db.insert(schema.dreamerLessonInsightsTable).values(
-          params.insightIds.map((insightId) => ({
-            lessonId: lesson.id,
-            insightId,
-          })),
-        );
-      }
-      if (params.entries?.length) {
-        const entries = params.entries;
-        await dreamerTransaction((tx) =>
-          tx
-            .insert(schema.dreamerLessonEntriesTable)
-            .values(
-              entries.map((entry) => ({ ...entry, lessonId: lesson.id })),
-            ),
-        );
-      }
-      return lesson.id;
     },
     async makeProposal(params) {
       const [proposal] = await db
@@ -265,17 +254,19 @@ export function useDreamerTestApp(): DreamerTestApp {
           },
           sessionsN: 2,
           sessionsM: 5,
-          citations: params.citations,
+          citations: params.citations ?? (await citationsOf(params.insightIds)),
           intentKey: params.intentKey,
           fingerprint: params.fingerprint,
         })
         .returning({ id: schema.dreamerProposalsTable.id });
-      await db.insert(schema.dreamerProposalLessonsTable).values(
-        params.lessonIds.map((lessonId) => ({
-          proposalId: proposal.id,
-          lessonId,
-        })),
-      );
+      if (params.insightIds.length > 0) {
+        await db.insert(schema.dreamerProposalInsightsTable).values(
+          params.insightIds.map((insightId) => ({
+            proposalId: proposal.id,
+            insightId,
+          })),
+        );
+      }
       return proposal.id;
     },
   };

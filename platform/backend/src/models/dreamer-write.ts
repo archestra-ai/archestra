@@ -5,7 +5,7 @@ import TaskModel from "./task";
 
 /**
  * Let the transaction write dreamer evidence (records and the entry links of
- * insights and lessons). The migration that added the tombstones refuses
+ * insights). The migration that added the tombstones refuses
  * every other write but a cascade's (`dreamer_v2_writes_only`), so a pod of
  * an older version still running during a rolling deploy cannot write past
  * the tombstones and run fences. Every v2 writer calls this, once, inside its

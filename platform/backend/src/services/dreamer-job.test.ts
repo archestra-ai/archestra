@@ -715,7 +715,7 @@ async function threeSessions(world: Awaited<ReturnType<typeof setup>>) {
 }
 
 describe("handleDreamerRun", () => {
-  test("stores insights, lessons and proposals, and a second run adds to the same insight", async ({
+  test("stores insights and proposals, and a second run adds to the same insight", async ({
     makeOrganization,
     makeUser,
     makeSecret,
@@ -817,32 +817,13 @@ describe("handleDreamerRun", () => {
         new RegExp(`^${recordIds.get(citation.pieceKey)}:`),
       );
     }
-    const [link] = await db
-      .select()
-      .from(schema.dreamerProposalLessonsTable)
-      .where(eq(schema.dreamerProposalLessonsTable.proposalId, proposal.id));
-    const lessons = await db.select().from(schema.dreamerLessonsTable);
-    expect(lessons).toEqual([
-      expect.objectContaining({
-        id: link.lessonId,
-        text: "Renew the deploy login before a release",
-        changeKind: "rule",
-        scope: "team",
-        whyNone: null,
-      }),
-    ]);
     expect(
       await db
-        .select({ insightId: schema.dreamerLessonInsightsTable.insightId })
-        .from(schema.dreamerLessonInsightsTable)
-        .where(eq(schema.dreamerLessonInsightsTable.lessonId, link.lessonId)),
+        .select({ insightId: schema.dreamerProposalInsightsTable.insightId })
+        .from(schema.dreamerProposalInsightsTable)
+        .where(eq(schema.dreamerProposalInsightsTable.proposalId, proposal.id)),
     ).toEqual([{ insightId: insight.id }]);
-    expect(
-      await db
-        .select()
-        .from(schema.dreamerLessonEntriesTable)
-        .where(eq(schema.dreamerLessonEntriesTable.lessonId, link.lessonId)),
-    ).toHaveLength(3);
+    expect(insight.noChange).toBeNull();
 
     // A fourth session. The second run replays only it; its first answer
     // holds no JSON and is asked again. The Grouper revises the insight
@@ -918,12 +899,17 @@ describe("handleDreamerRun", () => {
     ).toEqual([]);
     const repeat = model.turns.at(-1)?.results.at(-1);
     expect(repeat).toMatchObject({ status: "rejected" });
+    // The curator says why it made no change, on the insight.
     expect(
-      await db
-        .select({ whyNone: schema.dreamerLessonsTable.whyNone })
-        .from(schema.dreamerLessonsTable)
-        .where(eq(schema.dreamerLessonsTable.runId, second)),
-    ).toEqual([{ whyNone: expect.any(String) }]);
+      (
+        await db
+          .select({ noChange: schema.dreamerInsightsTable.noChange })
+          .from(schema.dreamerInsightsTable)
+          .where(eq(schema.dreamerInsightsTable.id, insight.id))
+      )[0].noChange,
+    ).toEqual(
+      expect.objectContaining({ reason: expect.any(String), runId: second }),
+    );
   });
 
   test("a run takes each person's newest sessions, mines them first, reads only their records, and measures support against the whole window", async ({
@@ -1635,7 +1621,11 @@ describe("handleDreamerRun", () => {
     const [record] = await db.select().from(schema.dreamerRecordsTable);
     const [insight] = await db
       .insert(schema.dreamerInsightsTable)
-      .values({ organizationId: world.organization.id, what: "Logins expire" })
+      .values({
+        organizationId: world.organization.id,
+        what: "Logins expire",
+        kind: "problem",
+      })
       .returning();
     await dreamerTransaction((tx) =>
       tx.insert(schema.dreamerInsightEntriesTable).values({
@@ -1891,6 +1881,7 @@ describe("handleDreamerRun", () => {
       .values({
         organizationId: world.organization.id,
         what: "Logins expire. ".repeat(30_000),
+        kind: "problem",
       })
       .returning();
     await dreamerTransaction((tx) =>
@@ -2040,9 +2031,6 @@ describe("the Curator stage", () => {
       sessionsM: 3,
     });
     expect(proposal.citations).toHaveLength(3);
-    expect(await db.select().from(schema.dreamerLessonsTable)).toEqual([
-      expect.objectContaining({ changeKind: "skill_edit", skill: "deploy" }),
-    ]);
   });
 
   test("the prompts an entry comes from reach the citations of its proposal, piece by piece", async ({
@@ -2838,11 +2826,17 @@ describe("the Curator stage", () => {
     expect(await runRow(id)).toMatchObject({ status: "done" });
     expect(model.turns).toEqual([]);
     expect(await db.select().from(schema.dreamerProposalsTable)).toEqual([]);
-    expect(await db.select().from(schema.dreamerLessonsTable)).toEqual([
-      expect.objectContaining({
-        changeKind: "none",
-        whyNone: expect.any(String),
-      }),
+    expect(
+      await db
+        .select({ noChange: schema.dreamerInsightsTable.noChange })
+        .from(schema.dreamerInsightsTable),
+    ).toEqual([
+      {
+        noChange: expect.objectContaining({
+          reason: expect.any(String),
+          runId: id,
+        }),
+      },
     ]);
   });
 

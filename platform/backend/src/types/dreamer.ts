@@ -26,19 +26,10 @@ export const DreamerChangeKindSchema = z.enum([
 ]);
 export type DreamerChangeKind = z.infer<typeof DreamerChangeKindSchema>;
 
-/** A lesson may also call for no change: then it says why in `whyNone`. */
-export const DreamerLessonChangeKindSchema = z.enum([
-  ...DreamerChangeKindSchema.options,
-  "none",
-]);
-export type DreamerLessonChangeKind = z.infer<
-  typeof DreamerLessonChangeKindSchema
->;
-
 export const DreamerScopeSchema = z.enum(["personal", "team"]);
 export type DreamerScope = z.infer<typeof DreamerScopeSchema>;
 
-/** People rate insights and proposals; lessons are read inside a proposal. */
+/** People rate insights and proposals. */
 export const DreamerLabelTargetSchema = z.enum(["insight", "proposal"]);
 export type DreamerLabelTarget = z.infer<typeof DreamerLabelTargetSchema>;
 
@@ -324,9 +315,9 @@ export const DreamerLabelWithTargetSchema = DreamerLabelSchema.extend(
   DreamerLabelTargetParamsSchema.shape,
 );
 
-// === The chain: insights, lessons, proposals ===
+// === The chain: insights, proposals ===
 
-/** A task or problem of a record, as an insight, lesson or proposal cites it. */
+/** A task or problem of a record, as an insight or a proposal cites it. */
 export const DreamerEntrySchema = z.object({
   recordId: z.string().uuid(),
   /** `t0`, `p0`, ...: the entry's id in its record. */
@@ -352,9 +343,8 @@ export type DreamerEntry = z.infer<typeof DreamerEntrySchema>;
 export const DreamerInsightSchema = z.object({
   id: z.string().uuid(),
   what: z.string(),
-  /** Null for an insight grouped before kinds existed. */
-  kind: DreamerInsightKindSchema.nullable(),
-  /** What it is, self-standing; empty for an insight grouped before descriptions existed. */
+  kind: DreamerInsightKindSchema,
+  /** What it is, self-standing. */
   description: z.string(),
   /** `team` when every entry comes from records of one repo. */
   scope: DreamerScopeSchema,
@@ -410,21 +400,17 @@ export const DreamerSkipReasonSchema = z.enum([
 ]);
 export type DreamerSkipReason = z.infer<typeof DreamerSkipReasonSchema>;
 
-/** A lesson, as a proposal shows it under each insight it came from. */
-export const DreamerLessonSchema = z.object({
-  id: z.string().uuid(),
-  runId: z.string().uuid(),
-  text: z.string(),
-  changeKind: DreamerLessonChangeKindSchema,
-  skill: z.string().nullable(),
-  scope: DreamerScopeSchema,
-  whyNone: z.string().nullable(),
-  /** The curator's category of `whyNone`; null when the curator gave none. */
-  whyNoneCategory: DreamerSkipReasonSchema.nullable(),
-  /** The lesson's own cases: the tasks and problems it cites. */
-  entries: z.array(DreamerEntrySchema),
+/** Why the last run that curated an insight proposed no change for it. */
+export const DreamerNoChangeSchema = z.object({
+  reason: z.string(),
+  /** The curator's category of `reason`; null when it gave none. */
+  category: DreamerSkipReasonSchema.nullable(),
 });
-export type DreamerLesson = z.infer<typeof DreamerLessonSchema>;
+
+/** An insight's no-change, as stored: with the run that decided it. */
+export type DreamerInsightNoChange = z.infer<typeof DreamerNoChangeSchema> & {
+  runId: string;
+};
 
 /** The change itself; its fields depend on `changeKind`. */
 export const DreamerProposalBodySchema = z.record(z.string(), z.unknown());
@@ -497,11 +483,10 @@ export const DreamerProposalSchema = z.object({
   /** The pieces the run looked at. */
   corpusPieces: z.number().int(),
   /**
-   * The people its entries come from, through its lessons and their
-   * insights: all of them, not only those the viewer may see.
+   * The people its live citations come from: all of them, not only those
+   * the viewer may see.
    */
   peopleCount: z.number().int(),
-  lessonIds: z.array(z.string().uuid()),
   label: DreamerLabelSchema.nullable(),
   /** The Sink that can apply it; null when none can, it is labeled bad, or a newer proposal supersedes it. */
   sink: DreamerSinkIdSchema.nullable(),
@@ -518,33 +503,28 @@ export const DreamerInsightDetailSchema = DreamerInsightSummarySchema.extend({
   proposals: z.array(DreamerProposalSchema),
   /**
    * Why the last run that curated it proposed no change; null when it
-   * proposed one, or no run curated it yet.
+   * proposed one, no run curated it yet, or its entries changed since.
    */
-  noChange: z
-    .object({
-      reason: z.string(),
-      /** The curator's category of `reason`; null when it gave none. */
-      category: DreamerSkipReasonSchema.nullable(),
-    })
-    .nullable(),
+  noChange: DreamerNoChangeSchema.nullable(),
 });
 export type DreamerInsightDetail = z.infer<typeof DreamerInsightDetailSchema>;
 
-/** An insight behind a proposal, with the proposal's lessons that came from it. */
-export const DreamerProposalInsightSchema = DreamerInsightSchema.extend({
-  lessons: z.array(DreamerLessonSchema),
+/**
+ * An insight a proposal was made from, with those of its entries whose
+ * pieces the proposal's live citations name.
+ */
+export const DreamerProposalInsightSchema = z.object({
+  id: z.string().uuid(),
+  title: z.string(),
+  entries: z.array(DreamerEntrySchema),
 });
 
-/**
- * A proposal with the chain behind it, nested as it is read: insight, then
- * each lesson of the proposal that came from it, then that lesson's cases. A
- * lesson that came from several insights is under each of them.
- */
+/** A proposal with the insights it was made from and the entries it cites. */
 export const DreamerProposalDetailSchema = DreamerProposalSchema.extend({
   insights: z.array(DreamerProposalInsightSchema),
   /**
-   * The people the entries the viewer may see come from, through its lessons
-   * and their insights, with names as the viewer reads them.
+   * The people those entries come from, with names as the viewer reads
+   * them.
    */
   people: z.array(z.object({ userId: z.string(), name: z.string() })),
   /** The repos of those entries, each once. */
@@ -616,8 +596,7 @@ export type DreamerPieceSnapshot = DreamerPieceRef & {
 
 /**
  * One piece a proposal rests on, as it stood when the proposal was written.
- * A proposal's citations are null until snapshotted and `[]` once every
- * piece is retracted.
+ * A proposal's citations are `[]` once every piece is retracted.
  */
 export type DreamerCitation = DreamerPieceSnapshot & {
   /** The record's repo in canonical form; null when it has none or is unknown. */

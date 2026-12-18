@@ -17,7 +17,6 @@ import type {
   DreamerCitation,
   DreamerInsightKind,
   DreamerInsightQuote,
-  DreamerLessonChangeKind,
   DreamerPromptHash,
   DreamerProposalBody,
   DreamerRunStage,
@@ -463,15 +462,16 @@ class DreamerRunModel {
   /**
    * Store what the run found and mark it done, in one transaction: a run
    * that stops halfway stores nothing and stores it all on its next attempt.
-   * An insight with an `id` is one of an earlier run and keeps it; one
-   * without is new. `key`s are the run's own names for its insights and
-   * lessons, which lessons and proposals refer to.
+   * `key`s are the run's own names for its insights, which proposals and
+   * no-changes refer to.
    *
    * Only evidence that still stands is published: a record that is gone,
    * tombstoned, or whose entries changed since the run read it (its version
-   * in `evidence`) is dropped from every insight and lesson, and a
-   * proposal that cites one is not kept: its support, routing and body were
-   * measured with it. Each proposal's citations are snapshotted. The records that stand are locked
+   * in `evidence`) is dropped from every insight, and a proposal that cites
+   * one is not kept: its support, routing and body were measured with it.
+   * Each proposal's citations are snapshotted. An insight's no-change is
+   * cleared when its entries change and when a proposal is made from it
+   * (kept or not), then set by the run's no-changes. The records that stand are locked
    * (`FOR SHARE`) until the output is stored: a record published over
    * meanwhile waits, and then takes its changed entries out of what was
    * linked. `state` is the done run's state, of the records that stood.
@@ -493,21 +493,10 @@ class DreamerRunModel {
       id: string;
       existing: boolean;
       what: string;
-      kind: DreamerInsightKind | null;
+      kind: DreamerInsightKind;
       description: string;
       quotes: DreamerInsightQuote[];
       revised: boolean;
-      entries: EntryRef[];
-    }>;
-    lessons: Array<{
-      key: string;
-      text: string;
-      changeKind: DreamerLessonChangeKind;
-      skill: string | null;
-      scope: DreamerScope;
-      whyNone: string | null;
-      whyNoneCategory: DreamerSkipReason | null;
-      insightKeys: string[];
       entries: EntryRef[];
     }>;
     proposals: Array<{
@@ -522,7 +511,13 @@ class DreamerRunModel {
       intentKey: string;
       /** Each with the record it reads: one no longer standing is dropped. */
       citations: Array<DreamerCitation & { recordId: string }>;
-      lessonKeys: string[];
+      insightKeys: string[];
+    }>;
+    /** Insights the run curated and made no change for, and why. */
+    noChanges: Array<{
+      insightKey: string;
+      reason: string;
+      category: DreamerSkipReason | null;
     }>;
     state: (standing: ReadonlySet<string>) => Record<string, unknown>;
     /** What the run could not do, kept on the done run for people to read. */
@@ -542,8 +537,8 @@ class DreamerRunModel {
         recordIds: [
           ...new Set([
             ...Object.keys(params.evidence),
-            ...[...params.insights, ...params.lessons].flatMap((item) =>
-              item.entries.map((entry) => entry.recordId),
+            ...params.insights.flatMap((insight) =>
+              insight.entries.map((entry) => entry.recordId),
             ),
             ...params.insights.flatMap((insight) =>
               insight.quotes.map((quote) => quote.recordId),
@@ -612,54 +607,46 @@ class DreamerRunModel {
           .onConflictDoNothing()
           .returning({ entryId: schema.dreamerInsightEntriesTable.entryId });
         if (kept && added.length > 0) {
+          // Its no-change was decided on entries it no longer has alone.
           await tx
             .update(schema.dreamerInsightsTable)
-            .set({ updatedRunId: runId })
+            .set({ updatedRunId: runId, noChange: null })
             .where(eq(schema.dreamerInsightsTable.id, id));
         }
       }
-
-      const lessonIds = new Map<string, string>();
-      for (const [k, lesson] of params.lessons.entries()) {
-        const [row] = await tx
-          .insert(schema.dreamerLessonsTable)
-          .values({
-            organizationId,
-            runId,
-            text: lesson.text,
-            changeKind: lesson.changeKind,
-            skill: lesson.skill,
-            scope: lesson.scope,
-            whyNone: lesson.whyNone,
-            whyNoneCategory: lesson.whyNoneCategory,
-            createdAt: new Date(base + k),
-          })
-          .returning({ id: schema.dreamerLessonsTable.id });
-        lessonIds.set(lesson.key, row.id);
-        const insights = lesson.insightKeys.flatMap((key) => {
-          const insightId = insightIds.get(key);
-          if (insightId) return [{ lessonId: row.id, insightId }];
-          if (params.insights.some((insight) => insight.key === key)) return [];
-          throw new Error(`The run's output names an unknown insight ${key}`);
-        });
-        if (insights.length > 0) {
+      // Then the run's decisions, which stand over those clears: a proposal
+      // is a change for each of its insights, kept or not.
+      const storedInsight = (key: string) => {
+        const insightId = insightIds.get(key);
+        if (insightId) return [insightId];
+        if (params.insights.some((insight) => insight.key === key)) return [];
+        throw new Error(`The run's output names an unknown insight ${key}`);
+      };
+      const changed = [
+        ...new Set(
+          params.proposals.flatMap((proposal) =>
+            proposal.insightKeys.flatMap(storedInsight),
+          ),
+        ),
+      ];
+      if (changed.length > 0) {
+        await tx
+          .update(schema.dreamerInsightsTable)
+          .set({ noChange: null })
+          .where(inArray(schema.dreamerInsightsTable.id, changed));
+      }
+      for (const { insightKey, reason, category } of params.noChanges) {
+        for (const id of storedInsight(insightKey)) {
           await tx
-            .insert(schema.dreamerLessonInsightsTable)
-            .values(insights)
-            .onConflictDoNothing();
-        }
-        const entries = stands(lesson.entries);
-        if (entries.length > 0) {
-          await tx
-            .insert(schema.dreamerLessonEntriesTable)
-            .values(entries.map((entry) => ({ ...entry, lessonId: row.id })))
-            .onConflictDoNothing();
+            .update(schema.dreamerInsightsTable)
+            .set({ noChange: { reason, category, runId } })
+            .where(eq(schema.dreamerInsightsTable.id, id));
         }
       }
 
       for (const [
         k,
-        { lessonKeys, citations, ...proposal },
+        { insightKeys, citations, ...proposal },
       ] of params.proposals.entries()) {
         // Each with the prompts its record holds: a retraction of them
         // finds it after the record is gone (`dreamerEvidence.retract`).
@@ -683,15 +670,11 @@ class DreamerRunModel {
             createdAt: new Date(base + k),
           })
           .returning({ id: schema.dreamerProposalsTable.id });
-        const links = lessonKeys.map((key) => ({
-          proposalId: row.id,
-          lessonId: required(lessonIds, key, "lesson"),
-        }));
+        const links = [...new Set(insightKeys.flatMap(storedInsight))].map(
+          (insightId) => ({ proposalId: row.id, insightId }),
+        );
         if (links.length > 0) {
-          await tx
-            .insert(schema.dreamerProposalLessonsTable)
-            .values(links)
-            .onConflictDoNothing();
+          await tx.insert(schema.dreamerProposalInsightsTable).values(links);
         }
       }
       await tx
@@ -859,10 +842,4 @@ async function existingInsights(
     .from(schema.dreamerInsightsTable)
     .where(inArray(schema.dreamerInsightsTable.id, ids));
   return new Set(rows.map((row) => row.id));
-}
-
-function required(ids: Map<string, string>, key: string, what: string) {
-  const id = ids.get(key);
-  if (!id) throw new Error(`The run's output names an unknown ${what} ${key}`);
-  return id;
 }

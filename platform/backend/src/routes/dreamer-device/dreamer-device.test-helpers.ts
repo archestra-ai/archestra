@@ -59,6 +59,6 @@ export async function proposeTo(
       text: edits.map((edit) => edit.new).join("\n"),
       new_skill: null,
     },
-    lessonIds: [await ctx.makeLesson({ runId, scope, insightIds: [] })],
+    insightIds: [],
   });
 }

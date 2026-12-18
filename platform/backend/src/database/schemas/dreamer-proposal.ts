@@ -16,7 +16,7 @@ import type {
 import dreamerRunsTable from "./dreamer-run";
 import organizationsTable from "./organization";
 
-/** Dreamer: a change to a person's or a team's setup that lessons call for. */
+/** Dreamer: a change to a person's or a team's setup that insights call for. */
 const dreamerProposalsTable = pgTable(
   "dreamer_proposals",
   {
@@ -39,9 +39,9 @@ const dreamerProposalsTable = pgTable(
     sessionsM: integer("sessions_m").notNull(),
     /**
      * The pieces the proposal rests on, as written; its live citations and
-     * people count come from them. Null until snapshotted, `[]` once all are retracted.
+     * people count come from them. `[]` once all are retracted.
      */
-    citations: jsonb("citations").$type<DreamerCitation[]>(),
+    citations: jsonb("citations").$type<DreamerCitation[]>().notNull(),
     /** The proposal's identity across runs, for superseding it. */
     fingerprint: text("fingerprint"),
     /** (scope, canonical repo, kind, resolved target): what it means to change. */

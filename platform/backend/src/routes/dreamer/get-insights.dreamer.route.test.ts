@@ -94,17 +94,15 @@ describe("GET /api/dreamer/insights", () => {
         { recordId: bobs, entryId: "t0" },
       ],
     });
-    const lesson = (scope: "team" | "personal") =>
-      ctx.makeLesson({ runId, scope, insightIds: [insightId] });
     const team = await ctx.makeProposal({
       runId,
       scope: "team",
-      lessonIds: [await lesson("team")],
+      insightIds: [insightId],
     });
     const personal = await ctx.makeProposal({
       runId,
       scope: "personal",
-      lessonIds: [await lesson("personal")],
+      insightIds: [insightId],
     });
     return { insightId, team, personal };
   }
@@ -230,21 +228,19 @@ describe("GET /api/dreamer/insights", () => {
     expect(proposalIds(await read(ctx.carol))).toEqual([team, personal].sort());
   });
 
-  test("an insight's page says why the last run that curated it proposed no change, until one proposes a change", async () => {
+  test("an insight's page says why the last run that curated it proposed no change", async () => {
     await ctx.publish(ctx.alice, [{ sessionId: "s1" }]);
     const entries = [
       { recordId: await ctx.recordId(ctx.alice, "s1"), entryId: "t0" },
     ];
-    const first = await ctx.makeRun();
-    const insightId = await ctx.makeInsight({ runId: first, entries });
-    await ctx.makeLesson({
-      runId: first,
-      scope: "personal",
-      insightIds: [insightId],
-      changeKind: "none",
-      whyNone: { reason: "A recurring task", category: "no_matching_sink" },
+    const runId = await ctx.makeRun();
+    const unchanged = await ctx.makeInsight({
+      runId,
+      entries,
+      noChange: { reason: "A recurring task", category: "no_matching_sink" },
     });
-    const read = async () => {
+    const undecided = await ctx.makeInsight({ runId, entries });
+    const read = async (insightId: string) => {
       const response = await get(
         ctx.carol,
         `/api/dreamer/insights/${insightId}`,
@@ -253,18 +249,11 @@ describe("GET /api/dreamer/insights", () => {
       return response.json();
     };
 
-    expect((await read()).noChange).toEqual({
+    expect((await read(unchanged)).noChange).toEqual({
       reason: "A recurring task",
       category: "no_matching_sink",
     });
-
-    await ctx.makeLesson({
-      runId: await ctx.makeRun(),
-      scope: "personal",
-      insightIds: [insightId],
-      changeKind: "rule",
-    });
-    expect((await read()).noChange).toBeNull();
+    expect((await read(undecided)).noChange).toBeNull();
   });
 
   test("a run lists the insights it touched", async () => {

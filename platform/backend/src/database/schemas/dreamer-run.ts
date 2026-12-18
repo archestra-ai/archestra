@@ -18,7 +18,7 @@ import usersTable from "./user";
 
 /**
  * Dreamer: one pass of the server job over the organization's records, which
- * groups their entries into insights and writes lessons and proposals.
+ * groups their entries into insights and writes proposals.
  */
 const dreamerRunsTable = pgTable(
   "dreamer_runs",

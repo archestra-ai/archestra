@@ -1,0 +1,72 @@
+-- drizzle-migration-linter: allow-breaking
+-- drizzle-migration-linter: reason=Resets the dreamer's derived data, which no stable release carries: every run, insight, proposal, label, apply, record and dreamer task goes, and the next run mines every uploaded session again. Tombstones, dreamer settings and the Miner's privacy skips stay; tombstones are reconciled first, so no withdrawal is lost with the records. The lesson tables and dreamer_setups are dropped with all their rows; dreamer_proposal_insights is created empty. kind and citations are set NOT NULL on tables this migration has just emptied, so no row is checked.
+-- Reconcile the tombstones first, as reconcileDreamerEvidence
+-- (models/dreamer-evidence.ts) does: the records go below, and with them what
+-- tells a piece its owner deleted. 1: a piece the miner state has a record
+-- for but dreamer_records has not was deleted by its owner.
+INSERT INTO "dreamer_tombstones" ("organization_id", "user_id", "piece_key", "reason", "direct")
+SELECT DISTINCT cs."organization_id", cs."user_id", piece.key, 'deleted', true
+FROM "coding_sessions" cs
+CROSS JOIN LATERAL jsonb_each(
+  CASE WHEN jsonb_typeof(cs."miner_state" -> 'pieces') = 'object'
+    THEN cs."miner_state" -> 'pieces' ELSE '{}'::jsonb END
+) AS piece
+WHERE jsonb_typeof(piece.value -> 'record') = 'object'
+  AND NOT EXISTS (
+    SELECT 1 FROM "dreamer_records" r
+    WHERE r."organization_id" = cs."organization_id"
+      AND r."user_id" = cs."user_id"
+      AND r."session_id" = piece.key
+  )
+ON CONFLICT DO NOTHING;--> statement-breakpoint
+-- 2: a piece the Miner skipped as private.
+INSERT INTO "dreamer_tombstones" ("organization_id", "user_id", "piece_key", "reason", "direct")
+SELECT DISTINCT cs."organization_id", cs."user_id", piece.key, 'skipped', true
+FROM "coding_sessions" cs
+CROSS JOIN LATERAL jsonb_each(
+  CASE WHEN jsonb_typeof(cs."miner_state" -> 'pieces') = 'object'
+    THEN cs."miner_state" -> 'pieces' ELSE '{}'::jsonb END
+) AS piece
+WHERE jsonb_typeof(piece.value -> 'skipped') = 'string'
+ON CONFLICT DO NOTHING;--> statement-breakpoint
+DELETE FROM "tasks" WHERE "task_type" IN ('dreamer_run', 'dreamer_run_v2');--> statement-breakpoint
+-- TRUNCATE fires no row trigger: the records leave no tombstone.
+TRUNCATE TABLE "dreamer_insight_entries", "dreamer_insights", "dreamer_lesson_entries", "dreamer_lesson_insights", "dreamer_proposal_lessons", "dreamer_lessons", "dreamer_applies", "dreamer_proposals", "dreamer_labels", "dreamer_records" RESTRICT;--> statement-breakpoint
+-- Deleted rather than truncated: the Miner batches of the runs stay, with
+-- no run, so the first run's sweep (deleteOrphanMinerBatches) deletes them
+-- at OpenRouter.
+DELETE FROM "dreamer_runs";--> statement-breakpoint
+-- Every piece is mined again from scratch; a piece the Miner skipped as
+-- private stays skipped.
+UPDATE "coding_sessions" SET "miner_state" = jsonb_set("miner_state", '{pieces}', (
+  SELECT coalesce(jsonb_object_agg(piece.key, CASE
+    WHEN jsonb_typeof(piece.value) = 'object'
+      THEN piece.value || '{"record": null, "checkpoint": null}'::jsonb
+    ELSE piece.value
+  END), '{}'::jsonb)
+  FROM jsonb_each("miner_state" -> 'pieces') AS piece
+))
+WHERE jsonb_typeof("miner_state" -> 'pieces') = 'object';--> statement-breakpoint
+CREATE TABLE "dreamer_proposal_insights" (
+	"proposal_id" uuid NOT NULL,
+	"insight_id" uuid NOT NULL,
+	"created_at" timestamp DEFAULT now() NOT NULL,
+	CONSTRAINT "dreamer_proposal_insights_proposal_id_insight_id_pk" PRIMARY KEY("proposal_id","insight_id")
+);
+--> statement-breakpoint
+ALTER TABLE "dreamer_lesson_entries" DISABLE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "dreamer_lesson_insights" DISABLE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "dreamer_lessons" DISABLE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "dreamer_proposal_lessons" DISABLE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "dreamer_setups" DISABLE ROW LEVEL SECURITY;--> statement-breakpoint
+DROP TABLE "dreamer_lesson_entries" CASCADE;--> statement-breakpoint
+DROP TABLE "dreamer_lesson_insights" CASCADE;--> statement-breakpoint
+DROP TABLE "dreamer_lessons" CASCADE;--> statement-breakpoint
+DROP TABLE "dreamer_proposal_lessons" CASCADE;--> statement-breakpoint
+DROP TABLE "dreamer_setups" CASCADE;--> statement-breakpoint
+ALTER TABLE "dreamer_insights" ALTER COLUMN "kind" SET NOT NULL;--> statement-breakpoint
+ALTER TABLE "dreamer_proposals" ALTER COLUMN "citations" SET NOT NULL;--> statement-breakpoint
+ALTER TABLE "dreamer_insights" ADD COLUMN "no_change" jsonb;--> statement-breakpoint
+ALTER TABLE "dreamer_proposal_insights" ADD CONSTRAINT "dreamer_proposal_insights_proposal_id_dreamer_proposals_id_fk" FOREIGN KEY ("proposal_id") REFERENCES "public"."dreamer_proposals"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "dreamer_proposal_insights" ADD CONSTRAINT "dreamer_proposal_insights_insight_id_dreamer_insights_id_fk" FOREIGN KEY ("insight_id") REFERENCES "public"."dreamer_insights"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+CREATE INDEX "dreamer_proposal_insights_insight_id_idx" ON "dreamer_proposal_insights" USING btree ("insight_id");

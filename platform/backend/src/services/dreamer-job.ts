@@ -87,7 +87,7 @@ import type {
  * 2. The Curator: an agent per scope (a repository at a pinned commit, or a
  *    person's own setup) proposes changes through the core's sink, which
  *    grounds, budgets and routes each one (`dreamer-curator.ts`).
- * 3. Insights, lessons and proposals are stored in one transaction, each
+ * 3. Insights and proposals are stored in one transaction, each
  *    proposal with its support measured against every eligible piece of the
  *    window and the citations it was made from.
  *
@@ -769,7 +769,7 @@ class DreamerJob {
         const ref = state.refs[id];
         return ref ? [{ recordId: ref.recordId, entryId: ref.entryId }] : [];
       });
-    const { lessons, proposals } = curatorPublication(state);
+    const { proposals, noChanges } = curatorPublication(state);
 
     const lastDone = await DreamerRunModel.findLastDoneState(
       scope.organizationId,
@@ -779,19 +779,25 @@ class DreamerJob {
       organizationId: scope.organizationId,
       evidence: state.evidence,
       // An earlier insight gets only the entries this run added to it.
-      insights: state.insights.map((insight) => ({
-        key: insight.id,
-        id: insight.id,
-        existing: insight.existing,
-        what: insight.what,
-        kind: insight.kind,
-        description: insight.description,
-        quotes: quotesOf(state, insight.quotes),
-        revised: insight.revised,
-        entries: refsOf(insight.existing ? insight.added : insight.entries),
-      })),
-      lessons,
+      insights: state.insights.map((insight) => {
+        // Every new insight is grouped with a kind, and every stored one has one.
+        if (insight.kind === null) {
+          throw new Error(`Insight ${insight.id} has no kind`);
+        }
+        return {
+          key: insight.id,
+          id: insight.id,
+          existing: insight.existing,
+          what: insight.what,
+          kind: insight.kind,
+          description: insight.description,
+          quotes: quotesOf(state, insight.quotes),
+          revised: insight.revised,
+          entries: refsOf(insight.existing ? insight.added : insight.entries),
+        };
+      }),
       proposals,
+      noChanges,
       notice,
       // An entry whose record changed or went before it was published was
       // not gone through: a later run reads it again.
@@ -1275,7 +1281,7 @@ function quotesOf(
   });
 }
 
-/** A link's key: a record entry as insights and lessons name it. */
+/** A link's key: a record entry as insights name it. */
 function linkKey(ref: { recordId: string; entryId: string }): string {
   return `${ref.recordId}:${ref.entryId}`;
 }

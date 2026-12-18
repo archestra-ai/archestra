@@ -8,7 +8,11 @@ import {
   timestamp,
   uuid,
 } from "drizzle-orm/pg-core";
-import type { DreamerInsightKind, DreamerInsightQuote } from "@/types/dreamer";
+import type {
+  DreamerInsightKind,
+  DreamerInsightNoChange,
+  DreamerInsightQuote,
+} from "@/types/dreamer";
 import dreamerRunsTable from "./dreamer-run";
 import organizationsTable from "./organization";
 
@@ -24,15 +28,19 @@ const dreamerInsightsTable = pgTable(
       .notNull()
       .references(() => organizationsTable.id, { onDelete: "cascade" }),
     what: text("what").notNull(),
-    /** Null only for an insight grouped before kinds existed. */
-    kind: text("kind").$type<DreamerInsightKind>(),
-    /** The Grouper's self-standing account of it; empty before descriptions existed. */
+    kind: text("kind").$type<DreamerInsightKind>().notNull(),
+    /** The Grouper's self-standing account of it. */
     description: text("description").notNull().default(""),
     /** A few of its entries, verbatim; a quote leaves with its entry. */
     quotes: jsonb("quotes")
       .$type<DreamerInsightQuote[]>()
       .notNull()
       .default([]),
+    /**
+     * Why the last run that curated it proposed no change; null when it
+     * proposed one, no run curated it yet, or its entries changed since.
+     */
+    noChange: jsonb("no_change").$type<DreamerInsightNoChange>(),
     createdRunId: uuid("created_run_id").references(() => dreamerRunsTable.id, {
       onDelete: "set null",
     }),

@@ -53,7 +53,6 @@ import type {
   DreamerCuratorHostResult,
   DreamerCuratorScopeOutcome,
   DreamerInsightKind,
-  DreamerLessonChangeKind,
   DreamerPromptHash,
   DreamerProposalBody,
   DreamerScope,
@@ -137,32 +136,29 @@ export async function runCuratorStage(params: {
 }
 
 /**
- * What the run publishes from the curator's state: one lesson per routed
- * proposal (the proposal's own reasoning, linked to its insights and cited
- * entries), one lesson with no change per insight that got none, and the
- * proposals with their citations.
+ * What the run publishes from the curator's state: the routed proposals,
+ * each with its citations and its insights, and why each insight a scope
+ * curated got no change.
  */
 export function curatorPublication(state: CuratorStageState): {
-  lessons: PublishedLesson[];
   proposals: PublishedProposal[];
+  noChanges: PublishedNoChange[];
 } {
   const progress = state.curator;
-  if (!progress) return { lessons: [], proposals: [] };
+  if (!progress) return { proposals: [], noChanges: [] };
   const byId = new Map(state.entries.map((entry) => [entry.id, entry]));
   const insightEntries = new Map(
     state.insights.map((insight) => [insight.id, insight.entries]),
   );
   const recordOf = recordsByPiece(state);
-  const lessons: PublishedLesson[] = [];
   const proposals: PublishedProposal[] = [];
+  const noChanges: PublishedNoChange[] = [];
   const proposed = new Set<string>();
 
   for (const scope of progress.scopes) {
-    let n = 0;
     for (const receipt of scope.receipts) {
       if (receipt.tool !== "submit_proposal" || !receipt.routed) continue;
       const routed = receipt.routed;
-      const key = `${scope.key}#${n++}`;
       // The sink accepted only insights of the scope, each with its own cited pieces.
       const insights = routed.insight_ids.filter((id) =>
         insightEntries.has(id),
@@ -171,25 +167,12 @@ export function curatorPublication(state: CuratorStageState): {
       const candidates = insights.flatMap((id) => insightEntries.get(id) ?? []);
       const citedEntries = [...new Set(candidates)].flatMap((id) => {
         const entry = byId.get(id);
-        const ref = state.refs[id];
-        return entry && ref && cited.has(pieceOf(entry))
-          ? [{ entry, ref: { recordId: ref.recordId, entryId: ref.entryId } }]
+        return entry && state.refs[id] && cited.has(pieceOf(entry))
+          ? [entry]
           : [];
       });
-      const entries = citedEntries.map(({ ref }) => ref);
-      const promptsOf = promptsByPiece(citedEntries.map(({ entry }) => entry));
+      const promptsOf = promptsByPiece(citedEntries);
       for (const id of insights) proposed.add(id);
-      lessons.push({
-        key,
-        text: routed.rationale,
-        changeKind: routed.change,
-        skill: routed.skill,
-        scope: routed.audience,
-        whyNone: null,
-        whyNoneCategory: null,
-        insightKeys: insights,
-        entries,
-      });
       proposals.push({
         changeKind: routed.change,
         scope: routed.audience,
@@ -216,7 +199,7 @@ export function curatorPublication(state: CuratorStageState): {
               ]
             : [];
         }),
-        lessonKeys: [key],
+        insightKeys: insights,
       });
     }
   }
@@ -228,22 +211,13 @@ export function curatorPublication(state: CuratorStageState): {
     const scope = progress.scopes.find((s) => s.key === plan.scope);
     const why = scope && whyNoChange(scope, insight.id);
     if (!why) continue;
-    lessons.push({
-      key: `${insight.id}#none`,
-      text: insight.what,
-      changeKind: "none",
-      skill: null,
-      scope: plan.audience,
-      whyNone: why.detail,
-      whyNoneCategory: why.category,
-      insightKeys: [insight.id],
-      entries: insight.entries.flatMap((id) => {
-        const ref = state.refs[id];
-        return ref ? [{ recordId: ref.recordId, entryId: ref.entryId }] : [];
-      }),
+    noChanges.push({
+      insightKey: insight.id,
+      reason: why.detail,
+      category: why.category,
     });
   }
-  return { lessons, proposals };
+  return { proposals, noChanges };
 }
 
 /** The run, as the stage needs it. */
@@ -412,7 +386,7 @@ type Audience = "team" | "personal";
 type InsightPlan = {
   weight: number;
   budget: number;
-  /** Who a no-change lesson of it is for. */
+  /** Whose setup it may go to: the team's, or only its person's. */
   audience: Audience;
   /** The scope it went to; null when it is not eligible anywhere. */
   scope: string | null;
@@ -657,16 +631,10 @@ type Routed = {
 
 type CorpusScope = { repo: string } | { personal: string } | "cross_repo";
 
-type PublishedLesson = {
-  key: string;
-  text: string;
-  changeKind: DreamerLessonChangeKind;
-  skill: string | null;
-  scope: DreamerScope;
-  whyNone: string | null;
-  whyNoneCategory: DreamerSkipReason | null;
-  insightKeys: string[];
-  entries: Array<{ recordId: string; entryId: string }>;
+type PublishedNoChange = {
+  insightKey: string;
+  reason: string;
+  category: DreamerSkipReason | null;
 };
 
 type PublishedProposal = {
@@ -680,7 +648,7 @@ type PublishedProposal = {
   fingerprint: string;
   intentKey: string;
   citations: Array<DreamerCitation & { recordId: string }>;
-  lessonKeys: string[];
+  insightKeys: string[];
 };
 
 /** An insight's evidence, piece by piece. */

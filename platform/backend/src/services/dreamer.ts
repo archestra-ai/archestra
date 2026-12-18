@@ -15,7 +15,6 @@ import {
 } from "@/models/dreamer-feedback";
 import DreamerInsightModel from "@/models/dreamer-insight";
 import DreamerLabelModel from "@/models/dreamer-label";
-import DreamerLessonModel from "@/models/dreamer-lesson";
 import DreamerProposalModel, {
   type DreamerProposalIdentity,
 } from "@/models/dreamer-proposal";
@@ -54,7 +53,6 @@ import type {
   DreamerLabel,
   DreamerLabelTarget,
   DreamerLabelValue,
-  DreamerLesson,
   DreamerPeople,
   DreamerProposal,
   DreamerProposalDetail,
@@ -84,7 +82,7 @@ type EntryRef = { recordId: string; entryId: string };
 /**
  * Dreamer: a run (`services/dreamer-job.ts`) mines one record per piece of
  * an uploaded coding session, groups their tasks and problems into insights,
- * finds lessons in them and writes proposals. This service
+ * and writes proposals from them. This service
  * serves the chain to the organization; the visibility rule itself lives in
  * `models/dreamer-visibility.ts`.
  */
@@ -308,22 +306,18 @@ class DreamerService {
     const viewer = params.caller;
     const row = await DreamerInsightModel.findById({ viewer, id: params.id });
     if (!row) throw new ApiError(404, "Insight not found");
-    const [[insight], proposalRows, newest] = await Promise.all([
+    const [[insight], proposalRows] = await Promise.all([
       this.insightDetails({ viewer, rows: [row] }),
       DreamerProposalModel.findAll({ viewer, insightId: row.id }),
-      DreamerLessonModel.findNewestOfInsight({
-        organizationId: viewer.organizationId,
-        insightId: row.id,
-      }),
     ]);
     const [counted] = await this.insightsWithCounts(viewer, [insight]);
     return {
       ...counted,
       proposals: await this.proposalsOf(viewer, proposalRows),
-      noChange:
-        newest?.changeKind === "none" && newest.whyNone !== null
-          ? { reason: newest.whyNone, category: newest.whyNoneCategory }
-          : null,
+      noChange: row.noChange && {
+        reason: row.noChange.reason,
+        category: row.noChange.category,
+      },
     };
   }
 
@@ -373,9 +367,9 @@ class DreamerService {
   }
 
   /**
-   * A proposal with its chain, nested as it is read: each insight behind it,
-   * under it the proposal's lessons that came from it, and under each lesson
-   * its own cases. A lesson of several insights is under each of them.
+   * A proposal with each insight it was made from, under it those of its
+   * entries the proposal's live citations name, and the people and repos
+   * they come from.
    */
   async getProposal(params: {
     caller: DreamerCaller;
@@ -385,49 +379,28 @@ class DreamerService {
     const row = await DreamerProposalModel.findById({ viewer, id: params.id });
     if (!row) throw new ApiError(404, "Proposal not found");
     const [proposal] = await this.proposalsOf(viewer, [row]);
-    const lessonRows = await DreamerLessonModel.findByIds({
-      organizationId: viewer.organizationId,
-      ids: row.lessonIds,
-    });
-    const refs = await DreamerLessonModel.findEntryRefs(
-      lessonRows.map((lesson) => lesson.id),
-    );
-    const entries = await this.resolveEntries({ viewer, refs });
-    const lessons = lessonRows.map(({ insightIds, ...lesson }) => ({
-      insightIds,
-      lesson: {
-        ...lesson,
-        entries: pickEntries(
-          entries,
-          refs.filter((ref) => ref.lessonId === lesson.id),
-        ),
-      } satisfies DreamerLesson,
-    }));
-    const insightIds = [
-      ...new Set(lessonRows.flatMap((lesson) => lesson.insightIds)),
-    ];
-    const insights = await this.insightsWithLabels(
-      viewer,
-      await DreamerInsightModel.findByIds({
+    const [insightIds, refs] = await Promise.all([
+      DreamerProposalModel.findInsightIds(row.id),
+      DreamerProposalModel.findCitedInsightEntries(row.id),
+    ]);
+    const [insights, entries] = await Promise.all([
+      DreamerInsightModel.findByIds({
         organizationId: viewer.organizationId,
         ids: insightIds,
       }),
-    );
-    const insightEntries = await this.resolveEntries({
-      viewer,
-      refs: await DreamerInsightModel.findEntryRefs(
-        insights.map((insight) => insight.id),
-      ),
-    });
+      this.resolveEntries({ viewer, refs }),
+    ]);
     return {
       ...proposal,
       insights: insights.map((insight) => ({
-        ...insight,
-        lessons: lessons
-          .filter((item) => item.insightIds.includes(insight.id))
-          .map((item) => item.lesson),
+        id: insight.id,
+        title: insight.what,
+        entries: pickEntries(
+          entries,
+          refs.filter((ref) => ref.insightId === insight.id),
+        ),
       })),
-      ...sourcesOf([...entries.values(), ...insightEntries.values()]),
+      ...sourcesOf([...entries.values()]),
     };
   }
 
@@ -898,7 +871,7 @@ class DreamerService {
     return this.withLabels(
       viewer,
       "insight",
-      rows.map(({ team, quotes: _quotes, ...row }) => ({
+      rows.map(({ team, quotes: _quotes, noChange: _noChange, ...row }) => ({
         ...row,
         scope: team ? ("team" as const) : ("personal" as const),
       })),

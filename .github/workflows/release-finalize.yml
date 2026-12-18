@@ -46,7 +46,7 @@ jobs:
       contents: write # List draft releases (push access only).
       actions: write # Read the release run; the sweep dispatches this workflow on each request's branch.
       attestations: read # Verify the published digests' attestations.
-    uses: archestra-ai/.github/.github/workflows/release-finalize.yml@274cdd49a9ed5e58ac2c7e6e1ba984e999a12e31 # v1.48.0
+    uses: archestra-ai/.github/.github/workflows/release-finalize.yml@4bdcab608c379908ba10ad970a9b4c4ad73be342 # v1.50.0
     with:
       # Holds the archestra-releaser App's key; main and release/* only.
       environment: releaser
@@ -140,7 +140,7 @@ jobs:
       # release-publisher; an older line's patch keeps the newer line latest.
       - name: Publish GitHub release
         id: publish
-        uses: archestra-ai/.github/actions/release-finalize@v1.48.0
+        uses: archestra-ai/.github/actions/release-finalize@v1.50.0
         with:
           operation: publish
           token: ${{ github.token }}
@@ -219,7 +219,7 @@ jobs:
       # The App token makes the new pull request run ordinary CI.
       - name: Generate releaser token
         id: token
-        uses: archestra-ai/.github/actions/github-app-token@v1.48.0
+        uses: archestra-ai/.github/actions/github-app-token@v1.50.0
         with:
           app-id: ${{ secrets.ARCHESTRA_RELEASER_GITHUB_APP_ID }}
           private-key: ${{ secrets.ARCHESTRA_RELEASER_GITHUB_APP_PRIVATE_KEY }}

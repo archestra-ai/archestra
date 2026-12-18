@@ -36,7 +36,7 @@ jobs:
     name: Update the desktop release pull request
     if: github.repository == 'archestra-ai/archestra'
     permissions: {} # The shared workflow writes with the release App token only.
-    uses: archestra-ai/.github/.github/workflows/release-please.yml@274cdd49a9ed5e58ac2c7e6e1ba984e999a12e31 # v1.48.0
+    uses: archestra-ai/.github/.github/workflows/release-please.yml@4bdcab608c379908ba10ad970a9b4c4ad73be342 # v1.50.0
     with:
       config-file: .github/release-please/desktop/release-please-config.json
       manifest-file: .github/release-please/desktop/.release-please-manifest.json

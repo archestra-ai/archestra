@@ -3,7 +3,6 @@
 //!
 //! - Whether the MCP bridge runs in the background: `archestra` runs there
 //!   ([`super::autostart::status`]) and the bridge is on ([`super::is_on`]).
-//!   Whether `archestra` starts at each login: from the OS.
 //! - Which Archestra this device is linked to: from the config file.
 //! - The version of this program, and where the log file is.
 //! - While the MCP bridge runs: the update that waits and the state of each
@@ -26,7 +25,6 @@ pub fn run() -> Result<ExitCode, AutostartError> {
     let status = Status {
         running: os.running
             && crate::contexts::bridge_config_to_run(&home).is_some_and(|path| super::is_on(&path)),
-        ..os
     };
     // The current context's config file. One that is missing or not valid:
     // this device is not linked.
@@ -128,11 +126,6 @@ fn report(
     } else {
         "not running. Start it with: archestra bridge start"
     };
-    let auto_start = if status.auto_start {
-        "on: it starts at each login"
-    } else {
-        "off: it does not start at login"
-    };
     let archestra = match archestra {
         Some(base_url) => format!("linked to {base_url}"),
         None => "not linked. `archestra bridge start` links this device".to_owned(),
@@ -143,7 +136,6 @@ fn report(
     };
     format!(
         "MCP bridge:  {running}\n\
-         Auto-start:  {auto_start}\n\
          Archestra:   {archestra}\n\
          Version:     {}\n\
          {update}\
@@ -160,10 +152,7 @@ mod tests {
     #[test]
     fn report_says_what_runs_and_what_to_do_when_nothing_does() {
         let text = report(
-            Status {
-                running: true,
-                auto_start: true,
-            },
+            Status { running: true },
             Some("https://archestra.example.com"),
             None,
             Path::new("/h/.archestra/mcp-bridge/mcp-bridge.log"),
@@ -172,7 +161,6 @@ mod tests {
             text,
             format!(
                 "MCP bridge:  running in the background\n\
-                 Auto-start:  on: it starts at each login\n\
                  Archestra:   linked to https://archestra.example.com\n\
                  Version:     {}\n\
                  Log file:    /h/.archestra/mcp-bridge/mcp-bridge.log",
@@ -180,17 +168,8 @@ mod tests {
             )
         );
 
-        let text = report(
-            Status {
-                running: false,
-                auto_start: false,
-            },
-            None,
-            None,
-            Path::new("/l.log"),
-        );
+        let text = report(Status { running: false }, None, None, Path::new("/l.log"));
         assert!(text.contains("not running. Start it with: archestra bridge start"));
-        assert!(text.contains("off: it does not start at login"));
         assert!(text.contains("not linked. `archestra bridge start` links this device"));
     }
 
@@ -198,10 +177,7 @@ mod tests {
     fn report_has_a_line_for_an_update_that_waits() {
         let report_with = |update: &str| {
             report(
-                Status {
-                    running: true,
-                    auto_start: true,
-                },
+                Status { running: true },
                 Some("https://archestra.example.com"),
                 Some(update),
                 Path::new("/l.log"),

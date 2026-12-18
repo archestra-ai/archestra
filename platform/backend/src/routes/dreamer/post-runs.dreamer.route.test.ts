@@ -28,7 +28,7 @@ describe("POST /api/dreamer/runs", () => {
     const tasks = await db
       .select()
       .from(schema.tasksTable)
-      .where(eq(schema.tasksTable.taskType, "dreamer_run"));
+      .where(eq(schema.tasksTable.taskType, "dreamer_run_v2"));
     expect(tasks.map((task) => task.payload)).toEqual([{ runId: run.id }]);
 
     const second = await start(ctx.admin);

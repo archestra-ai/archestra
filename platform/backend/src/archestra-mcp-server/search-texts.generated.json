@@ -936,8 +936,8 @@
     "searchText": "update edit existing usage limit quota, change limit value, rate limit requests tokens token cost budget, MCP server calls, tool calls, per model, reset cleanup interval hourly daily weekly monthly, hard block or soft enforcement, reason note, per-user spending cap"
   },
   "update_llm_model": {
-    "definitionHash": "adf043bd861ff833cc7fb5d6510a5ff9dae4c81a1cbea40d8f428d6b18aa1230",
-    "searchText": "edit LLM model settings, custom prices per million tokens, cache read write pricing, long context pricing, context length, output length, input output modalities, embedding dimensions, Ollama generation parameters temperature top_p top_k seed stop reasoning effort, hide model, labels"
+    "definitionHash": "71397b2646e3a2415eab46bcf4d1e62b12cc7a70d427449e4dc49b2290ab8b2e",
+    "searchText": "edit LLM model settings, custom prices per million tokens, cache read write pricing, long context pricing, context length, output length, input output modalities, embedding dimensions, default reasoning effort thinking level for requests that set none, Ollama generation parameters temperature top_p top_k seed stop, hide model, labels"
   },
   "update_llm_provider_key": {
     "definitionHash": "c4dfa63b253bbf0fcaa3af88b2a937c1058b99ada24785870fbdc8323116d50d",

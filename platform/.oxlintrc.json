@@ -354,7 +354,8 @@
         "**/*.test.tsx"
       ],
       "rules": {
-        "archestra/no-raw-button": "error"
+        "archestra/no-raw-button": "error",
+        "archestra/inline-notice-action-prop": "error"
       }
     },
     {

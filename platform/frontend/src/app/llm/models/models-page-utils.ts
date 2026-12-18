@@ -3,6 +3,7 @@ import {
   compareModelsForDisplay,
   MAX_CONFIGURABLE_NUM_CTX,
   MAX_CUSTOM_MODEL_TOKEN_LIMIT,
+  type ReasoningEffortLevel,
   SUPPORTED_EMBEDDING_DIMENSIONS,
 } from "@archestra/shared";
 
@@ -13,10 +14,11 @@ export type ModelsPageModelTypeFilter =
   | "decisions";
 
 /**
- * Narrows the page to models with no price of their own: all of them, or
- * only those that served requests recently (`used`).
+ * Narrows the page by price: to free models, or to models with no price of
+ * their own — all of them, or only those that served requests recently
+ * (`used`).
  */
-export type ModelsPagePricingFilter = "all" | "unpriced" | "used";
+export type ModelsPagePricingFilter = "all" | "free" | "unpriced" | "used";
 
 /** The generated update-route payload shape — never re-declared by hand. */
 type ConfiguredParametersBody =
@@ -63,7 +65,8 @@ export interface ConfiguredParametersFormValues {
   repeat_penalty: string;
   temperature: string;
   stop: string;
-  reasoning_effort: "" | "none" | "low" | "medium" | "high";
+  /** The model's default reasoning effort; "" sends none. */
+  reasoning_effort: "" | ReasoningEffortLevel;
 }
 
 /** The subset of a model row these helpers read. */
@@ -237,6 +240,17 @@ export function buildConfiguredParameters(
   return Object.keys(result).length > 0 ? result : null;
 }
 
+/** How a reasoning effort level reads in the model dialog. */
+export const REASONING_EFFORT_LABELS: Record<ReasoningEffortLevel, string> = {
+  none: "None",
+  minimal: "Minimal",
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+  xhigh: "Extra high",
+  max: "Max",
+};
+
 /** The subset of a model row {@link resolveDisplayContextLength} reads. */
 type DisplayContextLengthModel = {
   contextLength?: number | null;
@@ -338,10 +352,6 @@ export type ModelsPageAvailableApiKey = {
   readonly provider: string;
 };
 
-export const OBSERVED_MODEL_SOURCE_LABEL = "Observed in requests";
-export const OBSERVED_MODEL_SOURCE_DESCRIPTION =
-  "This model was first seen in traffic through a model gateway. It may not appear in a provider catalog.";
-
 export type ModelsPageFilterableModel = {
   modelId: string;
   description?: string | null;
@@ -426,7 +436,6 @@ export function filterModelsForPage<
   search: string;
   apiKeyFilter: string;
   modelTypeFilter: ModelsPageModelTypeFilter;
-  freeOnly: boolean;
   canFilterFreeModels: boolean;
   pricingFilter?: ModelsPagePricingFilter;
   /** Requests per model id in the recent window, for the `used` filter. */
@@ -437,7 +446,6 @@ export function filterModelsForPage<
     search,
     apiKeyFilter,
     modelTypeFilter,
-    freeOnly,
     canFilterFreeModels,
     pricingFilter = "all",
     recentRequests,
@@ -475,10 +483,10 @@ export function filterModelsForPage<
   } else if (modelTypeFilter === "decisions") {
     result = result.filter(decides);
   }
-  if (freeOnly && canFilterFreeModels) {
+  if (pricingFilter === "free" && canFilterFreeModels) {
     result = result.filter((model) => model.isFree);
   }
-  if (pricingFilter !== "all") {
+  if (pricingFilter === "unpriced" || pricingFilter === "used") {
     result = result.filter(isUnpricedModel);
   }
   if (pricingFilter === "used") {
@@ -491,4 +499,27 @@ export function filterModelsForPage<
     (a, b) =>
       a.provider.localeCompare(b.provider) || compareModelsForDisplay(a, b),
   );
+}
+
+/**
+ * Whether a model's display name says something its ID does not, so it is
+ * worth showing beside it. "Claude Sonnet 5.5" adds nothing to
+ * `claude-sonnet-5-5`, nor "Claude Haiku 3" to `claude-3-haiku-20240307`;
+ * "Auto Router" does to `openrouter/auto`.
+ */
+export function displayNameAddsToModelId(
+  modelId: string,
+  displayName: string,
+): boolean {
+  const words = (value: string) =>
+    value
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter(Boolean);
+  const idWords = words(modelId);
+  const nameWords = words(displayName);
+  if (nameWords.length === 0) return false;
+  if (idWords.join("").includes(nameWords.join(""))) return false;
+  const idWordSet = new Set(idWords);
+  return !nameWords.every((word) => idWordSet.has(word));
 }

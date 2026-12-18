@@ -138,6 +138,10 @@ pub trait Connection: Send {
     fn proxy_is_bedrock(&self) -> bool {
         false
     }
+    /// Takes out what an earlier version of this program left of a setup
+    /// from before receipts, and that keeps the app from starting. Skips
+    /// when another run holds the app's lock.
+    fn sweep_leftovers(&mut self) {}
 }
 
 /// The interactive check, drawn on the terminal device.
@@ -233,7 +237,13 @@ pub fn main(
     match invocation.action {
         Action::Run => {
             let answer = match open(&invocation.app) {
-                Some(mut connection) => check(&invocation, context, connection.as_mut(), screen),
+                Some(mut connection) => {
+                    // Before anything starts the app, the check's own
+                    // calls of it too: with such a leftover it does not
+                    // start.
+                    connection.sweep_leftovers();
+                    check(&invocation, context, connection.as_mut(), screen)
+                }
                 None => Answer::start_plainly(),
             };
             let mut stdout = std::io::stdout().lock();

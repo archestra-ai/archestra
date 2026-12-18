@@ -1,7 +1,8 @@
 //! `archestra background`: the process that the OS runs in the background,
-//! from `~/.archestra/bin/`, at each login and after each install. The user
-//! does not run it: `archestra install` and `archestra bridge start` make the
-//! OS start it ([`crate::bridge::autostart`]).
+//! from `~/.archestra/bin/`, from a start until the user logs out. The user
+//! does not run it: `archestra install`, `archestra bridge start` and the
+//! tray icon make the OS start it ([`crate::bridge::autostart`]). Nothing
+//! starts it at login.
 //!
 //! It runs two parts side by side, until the OS stops it:
 //!
@@ -89,8 +90,9 @@ pub fn run(args: BackgroundArgs) -> Result<ExitCode, BackgroundError> {
         .config
         .map(|path| std::path::absolute(&path).unwrap_or(path))
         .filter(|path| *path != followed);
-    // A program that an update downloaded installed itself by now.
-    update::remove_downloaded_program(&home);
+    // The programs that updates downloaded and that installed themselves by
+    // now. One that an install still runs from is new: it stays.
+    update::remove_stale_downloads(&home);
     // What rooms wrote into the coding agents is as this program has it.
     crate::rooms::refresh(&home);
 
@@ -124,6 +126,7 @@ fn auto_update_of(home: &Path) -> Option<update::AutoUpdate> {
         home: home.to_owned(),
         install: start_downloaded_program,
         interval: update::CHECK_INTERVAL,
+        retry_waits: &update::RETRY_WAITS,
     })
 }
 
@@ -132,6 +135,9 @@ fn auto_update_of(home: &Path) -> Option<update::AutoUpdate> {
 /// in the background again. Each OS starts it so that it outlives this
 /// process: see [`bridge::autostart::start_downloaded_program`].
 fn start_downloaded_program(program: &Path) -> std::io::Result<()> {
+    // Only forward: the file itself says its version before it starts.
+    let home = std::env::home_dir().ok_or_else(|| std::io::Error::other("no home folder"))?;
+    update::goes_forward(&home, program).map_err(std::io::Error::other)?;
     bridge::autostart::start_downloaded_program(program, &update::install_arguments())
 }
 

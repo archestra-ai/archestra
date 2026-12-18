@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { isIP } from "node:net";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -277,6 +277,9 @@ export const getDatabaseUrl = (): string => {
   return databaseUrl;
 };
 
+/** The port the server listens on when ARCHESTRA_PORT is not set. */
+const DEFAULT_LISTEN_PORT = 3000;
+
 /**
  * The ports the server listens on.
  *
@@ -295,7 +298,7 @@ export function parseListenPorts(env: {
   deprecatedApiPort: string | undefined;
   internalApiBaseUrl: string | undefined;
 }): { port: number; deprecatedPorts: number[] } {
-  const port = parsePort("ARCHESTRA_PORT", env.port) ?? 3000;
+  const port = parsePort("ARCHESTRA_PORT", env.port) ?? DEFAULT_LISTEN_PORT;
   const candidates = [
     parsePort("ARCHESTRA_DEPRECATED_API_PORT", env.deprecatedApiPort),
     portOfUrl(env.internalApiBaseUrl),
@@ -309,6 +312,33 @@ export function parseListenPorts(env: {
     ),
   ];
   return { port, deprecatedPorts };
+}
+
+/**
+ * The prefix of the auth cookie names (`<prefix>.session_token` etc.).
+ *
+ * Browsers scope a cookie to its host and ignore the port. Two servers on one
+ * host that use the same cookie names therefore end each other's sessions:
+ * a sign-in to one replaces the cookie of the other.
+ *
+ * ARCHESTRA_AUTH_COOKIE_PREFIX always wins. Without it, a development run
+ * that listens on a port other than the default one gets a prefix with its
+ * port, so that local stacks side by side never share a cookie name. A
+ * production run keeps the default prefix on every port: a new name would
+ * sign every person out once at the upgrade.
+ * @public — exported for testability
+ */
+export function resolveAuthCookiePrefix(params: {
+  configured: string | undefined;
+  port: number;
+  production: boolean;
+}): string {
+  const configured = params.configured?.trim();
+  if (configured) return configured;
+  if (params.production || params.port === DEFAULT_LISTEN_PORT) {
+    return DEFAULT_AUTH_COOKIE_PREFIX;
+  }
+  return `${DEFAULT_AUTH_COOKIE_PREFIX}_${params.port}`;
 }
 
 function parsePort(name: string, rawValue: string | undefined) {
@@ -1598,6 +1628,23 @@ export function parseConnectorSyncMaxDuration(
   return seconds;
 }
 
+/**
+ * How the Dreamer's curator agent is confined. `process`: an env-scrubbed
+ * child whose only way out is the relay socket. `sandbox`: the same inside
+ * bubblewrap (Linux), which must work or the run fails. A typo must not
+ * quietly weaken the confinement, so other values stop startup.
+ * @public — exported for testability
+ */
+export function parseDreamerCuratorIsolation(
+  value: string | undefined,
+): "process" | "sandbox" {
+  const normalized = value?.trim().toLowerCase() || "process";
+  if (normalized === "process" || normalized === "sandbox") return normalized;
+  throw new Error(
+    `ARCHESTRA_DREAMER_CURATOR_ISOLATION must be "process" or "sandbox", got "${value}"`,
+  );
+}
+
 /** @public — exported for testability */
 export function parseProcessType(value: string | undefined): ProcessType {
   const normalized = value?.toLowerCase();
@@ -2684,7 +2731,7 @@ const config = {
   },
   archestraCli: {
     /**
-     * Folder with the `archestra` programs the Device tab offers for
+     * Folder with the `archestra` programs the Connect page offers for
      * download, one file per target named `archestra-<target>` (for example
      * `archestra-darwin-arm64`, or `archestra-windows-x86_64.exe` on Windows),
      * and `manifest.json` with their version. The default is where the
@@ -2692,13 +2739,6 @@ const config = {
      * dev stack) has no such folder and offers no download.
      */
     downloadDir: process.env.ARCHESTRA_CLI_DIR?.trim() || "/app/archestra-cli",
-    /**
-     * BETA gate for the Connect page's `archestra` app experience (desktop
-     * app, tray icon, `archestra connect`). On, it shows the organization's
-     * switch for it in Settings > Connection. Off, the Connect page offers
-     * only the per-agent bash and PowerShell installers. Off unless "true".
-     */
-    connectAppEnabled: process.env.ARCHESTRA_CONNECT_APP_ENABLED === "true",
   },
   mcpServer: {
     /**
@@ -2961,14 +3001,14 @@ const config = {
       process.env.ARCHESTRA_AUTH_SERVICE_ACCOUNT_BOOTSTRAP,
     ),
     /**
-     * Prefix for auth cookie names (`<prefix>.session_token` etc.). Browsers
-     * scope cookies to the host without the port, so parallel local instances
-     * on different localhost ports clobber each other's sessions unless each
-     * uses a distinct prefix.
+     * Prefix for auth cookie names (`<prefix>.session_token` etc.): see
+     * `resolveAuthCookiePrefix`.
      */
-    cookiePrefix:
-      process.env.ARCHESTRA_AUTH_COOKIE_PREFIX?.trim() ||
-      DEFAULT_AUTH_COOKIE_PREFIX,
+    cookiePrefix: resolveAuthCookiePrefix({
+      configured: process.env.ARCHESTRA_AUTH_COOKIE_PREFIX,
+      port: listenPorts.port,
+      production: isProduction,
+    }),
     disableBasicAuth: process.env.ARCHESTRA_AUTH_DISABLE_BASIC_AUTH === "true",
     disableInvitations:
       process.env.ARCHESTRA_AUTH_DISABLE_INVITATIONS === "true",
@@ -4434,6 +4474,19 @@ const config = {
       .split(",")
       .map((email) => email.trim().toLowerCase())
       .filter(Boolean),
+    curatorIsolation: parseDreamerCuratorIsolation(
+      process.env.ARCHESTRA_DREAMER_CURATOR_ISOLATION,
+    ),
+    /**
+     * Where the curator's read-only repository checkouts are cached, one per
+     * (repo, commit). Must be writable: the chart's /tmp emptyDir by default.
+     */
+    repoCacheDir: path.join(tmpdir(), "archestra-dreamer-repos"),
+    /**
+     * The most bytes the cached checkouts may hold. Past it, the least
+     * recently used checkouts no scope is reading are removed.
+     */
+    repoCacheMaxBytes: 5 * 1024 ** 3,
   },
   ngrok: {
     // When set, the backend brings up an ngrok tunnel in-process (via the ngrok

@@ -128,20 +128,23 @@ function BlockerNotice({ blocker }: { blocker: McpCredentialBlocker }) {
       );
     case "not_connected":
       return (
-        <InlineNotice>
+        <InlineNotice
+          action={
+            <Button
+              asChild
+              size="xs"
+              variant="outline"
+              className="bg-background"
+            >
+              <Link href={credentialsHref}>Open Credentials</Link>
+            </Button>
+          }
+        >
           <KeyRound />
           <span className="font-medium">Add your {name} first</span>
           <InlineNoticeText>
             This server runs with your own value.
           </InlineNoticeText>
-          <Button
-            asChild
-            size="xs"
-            variant="outline"
-            className="ml-auto shrink-0 bg-background"
-          >
-            <Link href={credentialsHref}>Open Credentials</Link>
-          </Button>
         </InlineNotice>
       );
     case "not_set_up":

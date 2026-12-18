@@ -51,36 +51,40 @@ function MissingConnectionNotice({
   const servers = listServerNames(gate.serverNames);
 
   return (
-    <InlineNotice>
-      <KeyRound />
-      <InlineNoticeText className="flex-1 truncate">
-        {gate.kind === "block" ? (
-          <span>
-            This agent needs your connection to {servers} before it can run.
-          </span>
-        ) : (
-          <span>
-            You have not connected {servers}, so this agent&rsquo;s tools that
-            use {missing.length === 1 ? "it" : "them"} will not run.
-          </span>
-        )}
-      </InlineNoticeText>
-      {/* Connecting is per server; with several outstanding this opens the
-          first and the notice re-offers whatever is still missing. */}
-      <Button
-        size="xs"
-        variant="outline"
-        className="ml-auto shrink-0"
-        onClick={() => {
-          const next = missing[0];
-          if (next) orchestrator.triggerInstallByCatalogId(next.catalogId);
-        }}
+    <>
+      <InlineNotice
+        action={
+          // Connecting is per server; with several outstanding this opens
+          // the first and the notice re-offers whatever is still missing.
+          <Button
+            size="xs"
+            variant="outline"
+            onClick={() => {
+              const next = missing[0];
+              if (next) orchestrator.triggerInstallByCatalogId(next.catalogId);
+            }}
+          >
+            <span>
+              {missing.length === 1 ? "Connect" : `Connect ${missing.length}`}
+            </span>
+          </Button>
+        }
       >
-        <span>
-          {missing.length === 1 ? "Connect" : `Connect ${missing.length}`}
-        </span>
-      </Button>
+        <KeyRound />
+        <InlineNoticeText className="truncate">
+          {gate.kind === "block" ? (
+            <span>
+              This agent needs your connection to {servers} before it can run.
+            </span>
+          ) : (
+            <span>
+              You have not connected {servers}, so this agent&rsquo;s tools that
+              use {missing.length === 1 ? "it" : "them"} will not run.
+            </span>
+          )}
+        </InlineNoticeText>
+      </InlineNotice>
       <McpInstallDialogs orchestrator={orchestrator} />
-    </InlineNotice>
+    </>
   );
 }

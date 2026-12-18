@@ -96,8 +96,7 @@ describe("PUT and DELETE /api/dreamer/labels", () => {
     ]);
   });
 
-  test("only someone who sees the item may label it or clear its label", async () => {
-    // Personal: only from Alice's sessions, so only Alice sees it.
+  test("anyone in the organization may label one person's insight or clear its label; an unknown item is not found", async () => {
     await ctx.send(ctx.alice, [
       { sessionId: "s1", repo: "archestra" },
       { sessionId: "s2", repo: "docs" },
@@ -109,29 +108,24 @@ describe("PUT and DELETE /api/dreamer/labels", () => {
         { recordId: await ctx.recordId(ctx.alice, "s2"), entryId: "p0" },
       ],
     });
-    await put(ctx.alice, {
-      targetType: "insight",
-      targetId: insightId,
-      label: "good",
-    });
 
     const labelled = await put(ctx.bob, {
       targetType: "insight",
       targetId: insightId,
       label: "good",
     });
-    expect(labelled.statusCode).toBe(404);
-    const clearedByBob = await ctx.app.inject({
-      method: "DELETE",
-      url: `/api/dreamer/labels/insight/${insightId}`,
-      headers: ctx.as(ctx.bob),
+    expect(labelled.statusCode, labelled.body).toBe(200);
+    const unknown = await put(ctx.bob, {
+      targetType: "insight",
+      targetId: crypto.randomUUID(),
+      label: "good",
     });
-    expect(clearedByBob.statusCode).toBe(404);
+    expect(unknown.statusCode).toBe(404);
 
     const cleared = await ctx.app.inject({
       method: "DELETE",
       url: `/api/dreamer/labels/insight/${insightId}`,
-      headers: ctx.as(ctx.alice),
+      headers: ctx.as(ctx.carol),
     });
     expect(cleared.statusCode, cleared.body).toBe(200);
     expect(await db.select().from(schema.dreamerLabelsTable)).toEqual([]);

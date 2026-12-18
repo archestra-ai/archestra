@@ -284,19 +284,18 @@ function ConversationView({
         // A reply with no text, tool calls or transcript would otherwise
         // leave the thread ending on the prompt, as if nothing came back.
         <div className="px-4 pb-4">
-          <InlineNotice variant="neutral">
+          <InlineNotice
+            variant="neutral"
+            action={
+              <Button size="sm" variant="outline" onClick={onShowResponse}>
+                <Braces />
+                <span>Show response</span>
+              </Button>
+            }
+          >
             <MessageSquareText />
             <span className="font-medium">The reply has nothing to show</span>
             <InlineNoticeText>{thread.silentReply}</InlineNoticeText>
-            <Button
-              size="sm"
-              variant="outline"
-              className="ml-auto"
-              onClick={onShowResponse}
-            >
-              <Braces />
-              <span>Show response</span>
-            </Button>
           </InlineNotice>
         </div>
       ) : null}

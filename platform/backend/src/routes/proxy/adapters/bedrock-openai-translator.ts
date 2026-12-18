@@ -344,6 +344,12 @@ export function mapStopReason(
  * Stateful: holds back the finish_reason chunk until formatEnd / formatCompleteText
  * so it's never emitted before late-stage refusal content. See plan, "finish-reason
  * hold-back".
+ *
+ * Usage is held back too. Converse reports it in the `metadata` event after
+ * `messageStop`, while the turn's tool calls and finish reason are still held
+ * for the proxy's policy check; OpenAI streams it as the last chunk before
+ * `[DONE]`, after the finish reason, and only when the client asked for it
+ * with `stream_options.include_usage`.
  */
 export interface ConverseToOpenaiSseEncoder {
   encodeBedrockEvent(event: BedrockStreamEvent): Uint8Array | null;
@@ -374,6 +380,7 @@ export function createConverseToOpenaiSseEncoder(
   const toolBlocksWithInput = new Set<number>();
   let nextToolIndex = 0;
   let pendingFinishReason: OpenAi.Types.FinishReason | null = null;
+  let pendingUsage: OpenAiStreamUsage | null = null;
   let rolePrepended = false;
 
   function envelope(delta: Loose, finishReason: Loose = null): Loose {
@@ -483,22 +490,16 @@ export function createConverseToOpenaiSseEncoder(
     }
 
     if (e.metadata?.usage && ctx.includeUsageInStream) {
+      // Held for formatEnd: see the hold-back note on the interface.
       const u = e.metadata.usage;
-      return sse({
-        id: ctx.chatcmplId,
-        object: "chat.completion.chunk",
-        created: ctx.createdUnix,
-        model: ctx.requestedModel,
-        choices: [],
-        usage: converseUsageToOpenai({
-          uncachedInputTokens: Number(u.inputTokens ?? 0),
-          outputTokens: Number(u.outputTokens ?? 0),
-          cacheReadTokens: Number(u.cacheReadInputTokens ?? 0),
-          cacheWriteTokens: Number(u.cacheWriteInputTokens ?? 0),
-          cacheWrite1hTokens: (u.cacheDetails ?? [])
-            .filter((d: Loose) => d.ttl === "1h")
-            .reduce((sum: number, d: Loose) => sum + (d.inputTokens ?? 0), 0),
-        }),
+      pendingUsage = converseUsageToOpenai({
+        uncachedInputTokens: Number(u.inputTokens ?? 0),
+        outputTokens: Number(u.outputTokens ?? 0),
+        cacheReadTokens: Number(u.cacheReadInputTokens ?? 0),
+        cacheWriteTokens: Number(u.cacheWriteInputTokens ?? 0),
+        cacheWrite1hTokens: (u.cacheDetails ?? [])
+          .filter((d: Loose) => d.ttl === "1h")
+          .reduce((sum: number, d: Loose) => sum + (d.inputTokens ?? 0), 0),
       });
     }
 
@@ -510,6 +511,19 @@ export function createConverseToOpenaiSseEncoder(
     if (pendingFinishReason !== null) {
       parts.push(sse(envelope({}, pendingFinishReason)));
       pendingFinishReason = null;
+    }
+    if (pendingUsage !== null) {
+      parts.push(
+        sse({
+          id: ctx.chatcmplId,
+          object: "chat.completion.chunk",
+          created: ctx.createdUnix,
+          model: ctx.requestedModel,
+          choices: [],
+          usage: pendingUsage,
+        }),
+      );
+      pendingUsage = null;
     }
     parts.push(ENCODER.encode("data: [DONE]\n\n"));
     return concat(parts);
@@ -940,32 +954,77 @@ function buildOutputConfig(req: OpenAiRequest): BedrockRequest["outputConfig"] {
 
 /**
  * The Converse reasoning fields for a caller's `reasoning_effort`, in the
- * model family's own dialect (see `bedrockOpenAiReasoningDialect`), and the
- * output cap the dialect needs when it needs one. An effort the model has no
- * documented Converse field for, or a level it does not take, is refused
- * rather than dropped.
+ * model family's own dialect (see {@link bedrockConverseReasoning}). An effort
+ * the model has no documented Converse field for, a level it does not take, or
+ * one the rest of the request rules out is refused rather than dropped.
  */
 function buildReasoning(
   req: OpenAiRequest,
 ): { fields: Record<string, unknown>; maxTokens?: number } | undefined {
   const effort = req.reasoning_effort;
-  if (effort == null || effort === "none") return undefined;
-  const dialect = bedrockOpenAiReasoningDialect(req.model);
+  if (effort == null) return undefined;
+  const reasoning = bedrockConverseReasoning({
+    modelId: req.model,
+    effort,
+    temperatureSet: req.temperature != null,
+    topPSet: (req as Loose).top_p != null,
+    outputCap: req.max_completion_tokens ?? req.max_tokens ?? undefined,
+    forcesToolUse: forcesToolUse((req as Loose).tool_choice),
+    continuesToolUseTurn: continuesToolUseTurn(req.messages),
+  });
+  if (reasoning && "refusal" in reasoning) {
+    throw new ApiError(400, reasoning.refusal);
+  }
+  return reasoning;
+}
+
+/**
+ * What a Bedrock reasoning effort depends on, read from whichever wire the
+ * request arrived on (OpenAI here, Converse for a model's default effort).
+ */
+export interface BedrockReasoningRequest {
+  modelId: string;
+  effort: NonNullable<OpenAiRequest["reasoning_effort"]>;
+  temperatureSet: boolean;
+  topPSet: boolean;
+  /** The output cap, which counts reasoning tokens. */
+  outputCap: number | undefined;
+  forcesToolUse: boolean;
+  /** True when the request returns tool results to the turn that called them. */
+  continuesToolUseTurn: boolean;
+}
+
+/**
+ * The Converse `additionalModelRequestFields` for a reasoning effort, in the
+ * model family's own dialect (see `bedrockOpenAiReasoningDialect`), and the
+ * output cap the dialect needs when it needs one. Undefined when the effort
+ * sends nothing (`none`, or a Claude budget-thinking continuation); a
+ * `refusal` when the model or the rest of the request cannot take it. The
+ * OpenAI translation answers a refusal with a 400; a model's default effort
+ * is skipped instead.
+ */
+export function bedrockConverseReasoning(
+  req: BedrockReasoningRequest,
+):
+  | { fields: Record<string, unknown>; maxTokens?: number }
+  | { refusal: string }
+  | undefined {
+  const { effort } = req;
+  if (effort === "none") return undefined;
+  const dialect = bedrockOpenAiReasoningDialect(req.modelId);
   if (!dialect) {
-    throw new ApiError(
-      400,
-      `reasoning_effort is not supported for Bedrock model "${req.model}": AWS documents no Converse reasoning setting for it. Remove reasoning_effort, or use the native Converse endpoint for model-specific reasoning parameters.`,
-    );
+    return {
+      refusal: `reasoning_effort is not supported for Bedrock model "${req.modelId}": AWS documents no Converse reasoning setting for it. Remove reasoning_effort, or use the native Converse endpoint for model-specific reasoning parameters.`,
+    };
   }
   if (!dialect.efforts.includes(effort)) {
-    throw new ApiError(
-      400,
-      `reasoning_effort for Bedrock model "${req.model}" must be ${formatAlternatives(dialect.efforts)}.`,
-    );
+    return {
+      refusal: `reasoning_effort for Bedrock model "${req.modelId}" must be ${formatAlternatives(dialect.efforts)}.`,
+    };
   }
   switch (dialect.kind) {
     case "nova":
-      return novaReasoning(req, effort);
+      return novaReasoning(req);
     case "claude-adaptive":
       // `display: "summarized"` returns readable reasoning; Claude 5 and later
       // otherwise default to an empty thinking text.
@@ -982,28 +1041,22 @@ function buildReasoning(
   }
 }
 
-function novaReasoning(
-  req: OpenAiRequest,
-  effort: NonNullable<OpenAiRequest["reasoning_effort"]>,
-) {
-  if (effort === "high") {
+function novaReasoning(req: BedrockReasoningRequest) {
+  if (req.effort === "high") {
     const incompatible = [
-      req.max_completion_tokens != null || req.max_tokens != null
-        ? "max_completion_tokens/max_tokens"
-        : null,
-      req.temperature != null ? "temperature" : null,
-      (req as Loose).top_p != null ? "top_p" : null,
+      req.outputCap !== undefined ? "max_completion_tokens/max_tokens" : null,
+      req.temperatureSet ? "temperature" : null,
+      req.topPSet ? "top_p" : null,
     ].filter(Boolean);
     if (incompatible.length > 0) {
-      throw new ApiError(
-        400,
-        `Nova high reasoning requires ${incompatible.join(", ")} to be unset. Remove these parameters or choose low/medium reasoning_effort.`,
-      );
+      return {
+        refusal: `Nova high reasoning requires ${incompatible.join(", ")} to be unset. Remove these parameters or choose low/medium reasoning_effort.`,
+      };
     }
   }
   return {
     fields: {
-      reasoningConfig: { type: "enabled", maxReasoningEffort: effort },
+      reasoningConfig: { type: "enabled", maxReasoningEffort: req.effort },
     },
   };
 }
@@ -1032,34 +1085,35 @@ const CLAUDE_THINKING_ANSWER_TOKENS = 8192;
  * that opens each turn.
  * https://platform.claude.com/docs/en/build-with-claude/thinking#thinking-with-tool-use
  */
-function claudeBudgetReasoning(req: OpenAiRequest, effort: BudgetEffort) {
-  if (continuesToolUseTurn(req.messages)) return undefined;
+function claudeBudgetReasoning(
+  req: BedrockReasoningRequest,
+  effort: BudgetEffort,
+) {
+  if (req.continuesToolUseTurn) return undefined;
   const incompatible = [
-    req.temperature != null ? "temperature" : null,
-    (req as Loose).top_p != null ? "top_p" : null,
-    forcesToolUse((req as Loose).tool_choice) ? "a forced tool_choice" : null,
+    req.temperatureSet ? "temperature" : null,
+    req.topPSet ? "top_p" : null,
+    req.forcesToolUse ? "a forced tool_choice" : null,
   ].filter(Boolean);
   if (incompatible.length > 0) {
-    throw new ApiError(
-      400,
-      `Claude extended thinking cannot be combined with ${incompatible.join(", ")}. Remove these parameters or omit reasoning_effort.`,
-    );
+    return {
+      refusal: `Claude extended thinking cannot be combined with ${incompatible.join(", ")}. Remove these parameters or omit reasoning_effort.`,
+    };
   }
   const budget = REASONING_EFFORT_THINKING_BUDGET_TOKENS[effort];
-  const cap = req.max_completion_tokens ?? req.max_tokens;
-  if (cap == null) {
+  const cap = req.outputCap;
+  if (cap === undefined) {
     return {
       fields: { thinking: { type: "enabled", budget_tokens: budget } },
       maxTokens: budget + CLAUDE_THINKING_ANSWER_TOKENS,
     };
   }
-  // OpenAI's cap counts reasoning tokens too, so the budget fits under it.
+  // The cap counts reasoning tokens too, so the budget fits under it.
   const fitted = Math.min(budget, cap - 1);
   if (fitted < CLAUDE_MIN_THINKING_BUDGET) {
-    throw new ApiError(
-      400,
-      `Claude extended thinking needs max_completion_tokens above ${CLAUDE_MIN_THINKING_BUDGET}. Raise it or omit reasoning_effort.`,
-    );
+    return {
+      refusal: `Claude extended thinking needs max_completion_tokens above ${CLAUDE_MIN_THINKING_BUDGET}. Raise it or omit reasoning_effort.`,
+    };
   }
   return { fields: { thinking: { type: "enabled", budget_tokens: fitted } } };
 }

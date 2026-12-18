@@ -5,6 +5,7 @@ import { LoadingState } from "@/components/loading";
 import { PageLayout } from "@/components/page-layout";
 import { QueryLoadError } from "@/components/query-load-error";
 import { notFound, useSearchParams } from "@/lib/navigation";
+import { ApplyProposal } from "../../_parts/apply-proposal";
 import { ChangeDiff } from "../../_parts/change-diff";
 import { DreamerCard, DreamerSection } from "../../_parts/dreamer-ui";
 import {
@@ -22,13 +23,13 @@ import { RatingCard } from "../../_parts/rating-card";
 export function ProposalPage({ id }: { id: string }) {
   const proposal = useDreamerProposal(id);
   const runs = useDreamerRuns();
-  // The list it was opened from; opened from elsewhere, its run's proposals.
+  // The list it was opened from: a run's, or (without one) what is up for
+  // review.
   const searchParams = useSearchParams();
-  const listRunId = searchParams.get("run") ?? proposal.data?.runId;
   const list = useDreamerProposals({
-    runId: listRunId,
+    runId: searchParams.get("run") ?? undefined,
     owner: searchParams.get("owner") ?? undefined,
-    enabled: listRunId !== undefined,
+    enabled: true,
   });
 
   if (proposal.isPending) return <LoadingState />;
@@ -56,8 +57,9 @@ export function ProposalPage({ id }: { id: string }) {
         run,
         runHint:
           "The Dreamer run that made this proposal: its number, its day and the version of Dreamer it ran.",
-        sessionsN: data.sessionsN,
-        sessionsM: data.sessionsM,
+        sessions: null,
+        pieces: data.supportPieces,
+        corpusPieces: data.corpusPieces,
         ids: list.data?.map((item) => item.id) ?? [],
         currentId: data.id,
         basePath: "/dreamer/proposals",
@@ -68,6 +70,7 @@ export function ProposalPage({ id }: { id: string }) {
       <div className="flex flex-col gap-6">
         <DreamerSection label="Change">
           <ChangeDiff proposal={data} />
+          <ApplyProposal proposal={data} />
         </DreamerSection>
         <DreamerSection label="Rating">
           <RatingCard

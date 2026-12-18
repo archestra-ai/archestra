@@ -30,11 +30,7 @@ import {
 } from "@/components/settings/settings-block";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import {
-  InlineNotice,
-  InlineNoticeBody,
-  InlineNoticeText,
-} from "@/components/ui/inline-notice";
+import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { Switch } from "@/components/ui/switch";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { useOrganizationDefaultModel } from "@/lib/hooks/use-organization-default-model";
@@ -502,15 +498,13 @@ export default function AgentSettingsPage() {
         </h2>
         <InlineNotice variant="warning">
           <AlertTriangle />
-          <InlineNoticeBody>
-            <span className="font-medium">
-              Uploads may contain sensitive information.
-            </span>
-            <InlineNoticeText>
-              Files and extracted content may be sent to the chat's AI provider.
-              Enable uploads only if your organization's data policies allow it.
-            </InlineNoticeText>
-          </InlineNoticeBody>
+          <span className="font-medium">
+            Uploads may contain sensitive information.
+          </span>
+          <InlineNoticeText>
+            Files and extracted content may be sent to the chat's AI provider.
+            Enable uploads only if your organization's data policies allow it.
+          </InlineNoticeText>
         </InlineNotice>
         <div className="flex items-center justify-between gap-4">
           <p

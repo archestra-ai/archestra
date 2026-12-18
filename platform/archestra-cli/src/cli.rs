@@ -1,9 +1,8 @@
 //! The command line: `archestra <component> <action> [options]`,
 //! `archestra connect` and `archestra disconnect` for the apps of this
 //! computer, `archestra context` for the Archestras it knows, `archestra
-//! tray` for the tray icon, and `archestra install`, `enable-auto-start`,
-//! `disable-auto-start`, `setup`, `update` and `uninstall` for the program
-//! as a whole.
+//! tray` for the tray icon, and `archestra install`, `setup`, `update` and
+//! `uninstall` for the program as a whole.
 //!
 //! A new component is one more word next to `bridge`, with its own actions,
 //! and a module in the library. A component has no uninstall of its own:
@@ -25,6 +24,7 @@ use archestra_cli::connect::commands::{
 };
 use archestra_cli::connect::plan::Part;
 use archestra_cli::contexts::commands::ContextCommand;
+use archestra_cli::dreamer::DreamerCommand;
 use archestra_cli::install::InstallArgs;
 use archestra_cli::rooms::{Harness, RoomsArgs, RoomsCommand};
 use archestra_cli::sessions::SessionsCommand;
@@ -55,10 +55,6 @@ Commands:
                     add, rename, remove.
   bridge <action>   The MCP bridge. It connects MCP servers on this device
                     to Archestra. Actions: start, stop, status.
-  enable-auto-start
-                    Start archestra at each login.
-  disable-auto-start
-                    Do not start archestra at each login.
   setup             Install this program, so that the Connect page of your
                     Archestra can open it. No app is connected yet.
   update            Get the program that your Archestra serves now.
@@ -322,17 +318,16 @@ terminal ends.
             user session.
 
 Each start puts the `archestra` command on your PATH (for each new
-terminal). The first start on a device also turns auto-start on: archestra
-then starts at each login. A later start does not change auto-start:
-`archestra enable-auto-start` and `archestra disable-auto-start`
-do.";
+terminal). Nothing starts at login: the MCP bridge runs until you log out
+or stop it. After the next login, open Archestra or run `archestra bridge
+start` again.";
 
 const STOP_HELP: &str = "\
 Usage: archestra bridge stop
 
 Stops the MCP bridge that runs in the background. Nothing else changes:
-- It stays stopped, also after the next login, until `archestra bridge
-  start`.
+- It stays stopped until `archestra bridge start`, or until the tray icon
+  starts again.
 - archestra keeps running in the background and keeps itself up to date.
 - The config file and the device key stay: `archestra bridge start` starts
   it again with no sign-in.
@@ -348,37 +343,9 @@ Usage: archestra bridge status
 
 Shows what the MCP bridge on this device does now. It changes nothing.
 - If it runs in the background.
-- If auto-start is on.
 - Which Archestra this device is linked to.
 - The version of this program, and where its log file is.
 - While it runs: if an update of the program waits.
-
-Options:
-  -h, --help        Show this text.";
-
-const ENABLE_AUTO_START_HELP: &str = "\
-Usage: archestra enable-auto-start
-
-Turns auto-start on: archestra starts at each login from now on, with the MCP
-bridge when it is on. It does not start the MCP bridge now: `archestra
-bridge start` does.
-
-It needs no sign-in. The MCP bridge uses the default config file.
-  macOS     a LaunchAgent in ~/Library/LaunchAgents.
-  Windows   a value in the Run key of the user.
-  Linux     the systemd user unit is enabled, or an XDG autostart entry with
-            no systemd user session.
-
-Options:
-  -h, --help        Show this text.";
-
-const DISABLE_AUTO_START_HELP: &str = "\
-Usage: archestra disable-auto-start
-
-Turns auto-start off: archestra and the MCP bridge do not start at the next
-login, and the program does not update itself then. It does not stop the
-MCP bridge now: `archestra bridge stop` does.
-`archestra enable-auto-start` turns auto-start on again.
 
 Options:
   -h, --help        Show this text.";
@@ -454,6 +421,8 @@ Options:
   --context <name>  The Archestra of this context, for this run.
   --url <url>       The address of Archestra, for this run.
   --events          Print the steps as JSON lines, for another program.
+  --auto            Update only when Archestra allows automatic updates, as
+                    the tray icon does.
   -h, --help        Show this text.";
 
 const TRAY_HELP: &str = "\
@@ -461,12 +430,12 @@ Usage: archestra tray [options]
 
 Shows Archestra in the notification area of Windows, or in the system
 tray of a Linux desktop: an icon with a menu that connects the apps,
-switches the context, and starts and stops the MCP bridge. It starts in
-the background, and the command ends.
+switches the context, and shows the MCP bridge. It starts in the
+background, and the command ends.
 
-One tray icon runs for each user. Its menu turns its start at login on and
-off; its first start turns it on. Quit leaves the MCP bridge and the
-connected apps as they are.
+One tray icon runs for each user. It does not start at login. Its start
+also starts the MCP bridge of the connected Archestra. Quit leaves the
+MCP bridge and the connected apps as they are.
 
 Options:
   --foreground      Run in this process, not in the background.
@@ -501,8 +470,7 @@ Installs archestra on this device. It needs no sign-in:
   on your PATH (for each new terminal).
 - Runs archestra in the background. It asks your Archestra for a new
   program about every three minutes and installs it by itself, when
-  Archestra allows it. The first install also turns auto-start on:
-  archestra then starts at each login.
+  Archestra allows it. Nothing starts at login: it runs until you log out.
 - With --url, adds that Archestra as a context, so commands can use it.
   It does not switch from another current context.
 
@@ -534,8 +502,8 @@ Usage: archestra uninstall
 Removes Archestra from this device:
 - Disconnects the apps that `archestra connect` set up, for good: their
   setups and the ones kept for a later connect are revoked.
-- Closes the tray icon and takes it out of the start at login.
-- Stops the MCP bridge and turns its auto-start off.
+- Closes the tray icon.
+- Stops the MCP bridge.
 - Asks each Archestra that this device is linked to to unlink it.
 - Deletes ~/.archestra/mcp-bridge (the config file with the device key, and
   the log files), ~/.archestra/tray, the contexts (~/.archestra/contexts.json
@@ -651,6 +619,45 @@ const MAIN_HELP_SESSIONS: &str =
     "  sessions <action> Upload your new Claude Code sessions to Archestra.
                     Run `archestra sessions --help`.";
 
+/// The line of the main help for `archestra dreamer`.
+const MAIN_HELP_DREAMER: &str =
+    "  dreamer <action>  Your personal Dreamer proposals: list them, show one,
+                    or apply one to your files here.
+                    Run `archestra dreamer --help`.";
+
+const DREAMER_HELP: &str = "\
+Usage: archestra dreamer <action>
+
+Dreamer in Archestra reads your Claude Code sessions and proposes changes
+to your setup. A personal proposal changes your own files in the home
+folder: ~/.claude/CLAUDE.md, or a skill in ~/.claude/skills. These actions
+read your personal proposals that are not applied yet. A shared proposal
+goes to its repo as a pull request, from its page in Archestra.
+
+Actions:
+  list              Show each proposal: its id, the file it changes, why,
+                    and its page.
+  show <id>         Show one change in full: the lines it takes out and
+                    puts in.
+  apply <id>        Write the change to your files here, and mark the
+                    proposal applied in Archestra. It stops, and changes
+                    nothing, when your file no longer has the text the
+                    change replaces.
+
+An id may be its first characters, as `list` shows them: 3f2a9c1e.
+
+The Apply button on a proposal's page has the tray icon apply it at once,
+while the tray icon runs. Its Undo button has the tray icon undo it, on the
+computer that applied it, unless you changed the same lines since.
+
+Each applied proposal is a commit in the git repository
+~/.archestra/dreamer/history, with a copy of the files it changed. Your
+own edits to those files are a commit before it. See what each proposal
+changed with `git -C ~/.archestra/dreamer/history log -p`.
+
+Options:
+  -h, --help        Show this text.";
+
 const SESSIONS_HELP: &str = "\
 Usage: archestra sessions <action>
 
@@ -665,15 +672,35 @@ sessions out, for this upload and the later ones:
     - folder: ~/personal/**   # a folder; /** adds its subfolders
     - session: 7c1e9a52-4b0d-4f8e-9a61-2d3b5c8e0f17
 
+A session left out with `leave-out` stays out too, even when it changes.
+
 Actions:
-  upload            Show how many sessions go and a prompt for your agent
-                    that writes the skip list, then upload when you press
+  upload            Show how many sessions go, then upload when you press
                     Enter. An upload that stops goes on at the next one.
-  upload --now      Upload at once, with the skip list as it is.
+  upload --now      Upload at once. --reviewed sends only the sessions
+                    that the periodic upload had Claude read.
+  filter            Start Claude Code with the privacy prompt: it reads the
+                    sessions, leaves the private ones out, and uploads the
+                    rest when you say yes.
+  prompt            Show the privacy prompt as Claude gets it. What counts
+                    as private is the list in ~/.archestra/privacy.md.
   status            Show how many sessions are uploaded, new and left out,
                     and how the last upload went.
   list              Show each session: its id, state, last activity,
-                    project, folder, size and title.
+                    project, folder, size and title, and when it was
+                    uploaded or why it was left out.
+  list --new        Show what the next upload sends, with the path of each
+                    transcript.
+  leave-out <id>... --why \"<reason>\"
+                    Leave sessions out of every upload. --undo takes them
+                    back.
+  checked <id>...   Mark sessions as checked by Claude as they are now: the
+                    periodic upload sends only checked sessions.
+  periodic on [--no-ask]
+                    Every 12 hours Claude leaves the private sessions out
+                    and marks the rest checked. The tray icon then asks you
+                    before they go; with --no-ask they go at once.
+  periodic off      Stop the periodic upload. It is off at first.
 
 Options:
   -h, --help        Show this text.";
@@ -710,8 +737,6 @@ pub enum Command {
     BridgeStart(StartArgs),
     BridgeStop,
     BridgeStatus,
-    EnableAutoStart,
-    DisableAutoStart,
     Context {
         command: ContextCommand,
         /// One JSON object per line on stdout, for the tray icon.
@@ -740,6 +765,7 @@ pub enum Command {
     },
     Rooms(RoomsArgs),
     Sessions(SessionsCommand),
+    Dreamer(DreamerCommand),
     /// `archestra dev apply-plan <plan.json>`.
     #[cfg(feature = "dev-commands")]
     DevApplyPlan(PathBuf),
@@ -768,8 +794,6 @@ pub enum Help {
     BridgeStart,
     BridgeStop,
     BridgeStatus,
-    EnableAutoStart,
-    DisableAutoStart,
     Context,
     Tray,
     Status,
@@ -778,6 +802,7 @@ pub enum Help {
     Setup,
     Rooms,
     Sessions,
+    Dreamer,
     #[cfg(feature = "dev-commands")]
     Dev,
 }
@@ -797,8 +822,6 @@ impl Help {
             Self::BridgeStart => START_HELP,
             Self::BridgeStop => STOP_HELP,
             Self::BridgeStatus => STATUS_HELP,
-            Self::EnableAutoStart => ENABLE_AUTO_START_HELP,
-            Self::DisableAutoStart => DISABLE_AUTO_START_HELP,
             Self::Context => CONTEXT_HELP,
             Self::Tray => TRAY_HELP,
             Self::Status => STATUS_OVERVIEW_HELP,
@@ -807,6 +830,7 @@ impl Help {
             Self::Setup => SETUP_HELP,
             Self::Rooms => ROOMS_HELP,
             Self::Sessions => SESSIONS_HELP,
+            Self::Dreamer => DREAMER_HELP,
             #[cfg(feature = "dev-commands")]
             Self::Dev => DEV_HELP,
         }
@@ -831,6 +855,7 @@ impl Help {
             lines += &format!("{MAIN_HELP_ROOMS}\n");
         }
         lines += &format!("{MAIN_HELP_SESSIONS}\n");
+        lines += &format!("{MAIN_HELP_DREAMER}\n");
         let mut text = MAIN_HELP.to_owned();
         if archestra_cli::tray::offered() {
             text = text.replacen("  setup ", &format!("{}\n  setup ", main_help_tray()), 1);
@@ -860,6 +885,8 @@ pub enum CliError {
     Apps { command: Help, text: String },
     #[error("{0}")]
     Sessions(String),
+    #[error("{0}")]
+    Dreamer(String),
     #[error("unknown argument of `archestra {command}`: {argument}")]
     UnknownArgument { command: Help, argument: String },
 }
@@ -875,6 +902,7 @@ impl CliError {
             Self::MissingValueOf { command, .. } => *command,
             Self::Rooms(_) => Help::Rooms,
             Self::Sessions(_) => Help::Sessions,
+            Self::Dreamer(_) => Help::Dreamer,
             Self::Apps { command, .. } | Self::UnknownArgument { command, .. } => *command,
         }
     }
@@ -896,8 +924,6 @@ impl std::fmt::Display for Help {
             Self::BridgeStart => "bridge start",
             Self::BridgeStop => "bridge stop",
             Self::BridgeStatus => "bridge status",
-            Self::EnableAutoStart => ENABLE_AUTO_START,
-            Self::DisableAutoStart => DISABLE_AUTO_START,
             Self::Context => CONTEXT,
             Self::Tray => TRAY,
             Self::Status => STATUS,
@@ -906,6 +932,7 @@ impl std::fmt::Display for Help {
             Self::Setup => SETUP,
             Self::Rooms => ROOMS,
             Self::Sessions => SESSIONS,
+            Self::Dreamer => DREAMER,
             #[cfg(feature = "dev-commands")]
             Self::Dev => DEV,
         })
@@ -922,8 +949,6 @@ const BACKGROUND: &str = "background";
 const CONNECT: &str = "connect";
 const DISCONNECT: &str = "disconnect";
 const BRIDGE: &str = "bridge";
-const ENABLE_AUTO_START: &str = "enable-auto-start";
-const DISABLE_AUTO_START: &str = "disable-auto-start";
 const CONTEXT: &str = "context";
 const TRAY: &str = "tray";
 const STATUS: &str = "status";
@@ -933,6 +958,7 @@ const SETUP: &str = "setup";
 const LINK: &str = "link";
 const ROOMS: &str = "rooms";
 const SESSIONS: &str = "sessions";
+const DREAMER: &str = "dreamer";
 #[cfg(feature = "dev-commands")]
 const DEV: &str = "dev";
 
@@ -957,12 +983,6 @@ pub fn parse(
         CONNECT => parse_connect(arguments),
         DISCONNECT => parse_disconnect(arguments),
         BRIDGE => parse_bridge(arguments),
-        ENABLE_AUTO_START => {
-            no_more_arguments(Help::EnableAutoStart, Command::EnableAutoStart, arguments)
-        }
-        DISABLE_AUTO_START => {
-            no_more_arguments(Help::DisableAutoStart, Command::DisableAutoStart, arguments)
-        }
         CONTEXT => parse_context(arguments),
         TRAY => parse_tray(arguments),
         STATUS => parse_status(arguments),
@@ -978,10 +998,46 @@ pub fn parse(
         LINK => parse_link(arguments),
         ROOMS if enabled.rooms => parse_rooms(arguments),
         SESSIONS => parse_sessions(arguments),
+        DREAMER => parse_dreamer(arguments),
         #[cfg(feature = "dev-commands")]
         DEV => parse_dev(arguments),
         _ => Err(CliError::UnknownCommand(command)),
     }
+}
+
+/// `archestra sessions leave-out <id>... (--why <reason> | --undo)`.
+fn parse_leave_out(rest: &[String]) -> Result<Invocation, CliError> {
+    let error = |text: &str| Err(CliError::Sessions(text.to_owned()));
+    let mut ids = Vec::new();
+    let mut why = None;
+    let mut undo = false;
+    let mut words = rest.iter();
+    while let Some(word) = words.next() {
+        match word.as_str() {
+            "--why" => match words.next() {
+                Some(reason) => why = Some(reason.clone()),
+                None => return error("`--why` needs the reason"),
+            },
+            "--undo" => undo = true,
+            flag if flag.starts_with('-') => {
+                return Err(CliError::Sessions(format!(
+                    "`archestra sessions leave-out` does not take {flag}"
+                )));
+            }
+            id => ids.push(id.to_owned()),
+        }
+    }
+    if ids.is_empty() {
+        return error("`archestra sessions leave-out` needs the id of a session");
+    }
+    if undo == why.is_some() {
+        return error(
+            "`archestra sessions leave-out` takes either `--why \"<reason>\"` or `--undo`",
+        );
+    }
+    Ok(Invocation::Run(Command::Sessions(
+        SessionsCommand::LeaveOut { ids, why, undo },
+    )))
 }
 
 /// `archestra sessions <action> [--now]`.
@@ -1001,12 +1057,60 @@ fn parse_sessions(mut arguments: impl Iterator<Item = String>) -> Result<Invocat
     {
         return Ok(Invocation::Help(Help::Sessions));
     }
-    let command = match (action.as_str(), rest.as_slice()) {
-        ("upload", []) => SessionsCommand::Upload { now: false },
-        ("upload", [now]) if now == "--now" => SessionsCommand::Upload { now: true },
+    let words: Vec<&str> = rest.iter().map(String::as_str).collect();
+    let command = match (action.as_str(), words.as_slice()) {
+        ("upload", []) => SessionsCommand::Upload {
+            now: false,
+            reviewed: false,
+        },
+        ("upload", ["--now"]) => SessionsCommand::Upload {
+            now: true,
+            reviewed: false,
+        },
+        ("upload", ["--now", "--reviewed"]) => SessionsCommand::Upload {
+            now: true,
+            reviewed: true,
+        },
         ("status", []) => SessionsCommand::Status,
-        ("list", []) => SessionsCommand::List,
-        ("upload" | "status" | "list", [argument, ..]) => {
+        ("filter", []) => SessionsCommand::Filter,
+        ("prompt", []) => SessionsCommand::Prompt,
+        ("checked", []) => {
+            return error("Say which sessions: `archestra sessions checked <id>...`".to_owned());
+        }
+        ("checked", ids) if ids.iter().all(|id| !id.starts_with('-')) => {
+            SessionsCommand::Checked { ids: rest.clone() }
+        }
+        ("list", []) => SessionsCommand::List {
+            new: false,
+            unreviewed: false,
+        },
+        ("list", ["--new"]) => SessionsCommand::List {
+            new: true,
+            unreviewed: false,
+        },
+        ("list", ["--new", "--unreviewed"] | ["--unreviewed", "--new"]) => SessionsCommand::List {
+            new: true,
+            unreviewed: true,
+        },
+        ("periodic", ["on"] | ["on", "--ask"]) => SessionsCommand::Periodic {
+            on: true,
+            ask: true,
+        },
+        ("periodic", ["on", "--no-ask"]) => SessionsCommand::Periodic {
+            on: true,
+            ask: false,
+        },
+        ("periodic", ["off"]) => SessionsCommand::Periodic {
+            on: false,
+            ask: false,
+        },
+        ("periodic", _) => {
+            return error(
+                "`archestra sessions periodic` takes `on`, `on --no-ask` or `off`".to_owned(),
+            );
+        }
+        ("leave-out", _) => return parse_leave_out(&rest),
+        ("upload" | "status" | "list" | "filter" | "prompt" | "checked", [argument, ..]) => {
             return error(format!(
                 "`archestra sessions {action}` does not take {argument}"
             ));
@@ -1014,6 +1118,41 @@ fn parse_sessions(mut arguments: impl Iterator<Item = String>) -> Result<Invocat
         _ => return error(format!("unknown action of `archestra sessions`: {action}")),
     };
     Ok(Invocation::Run(Command::Sessions(command)))
+}
+
+/// `archestra dreamer list|show <id>|apply <id>`.
+fn parse_dreamer(mut arguments: impl Iterator<Item = String>) -> Result<Invocation, CliError> {
+    let error = |text: String| Err(CliError::Dreamer(text));
+    let Some(action) = arguments.next() else {
+        return error(
+            "`archestra dreamer` needs an action, for example `archestra dreamer list`".to_owned(),
+        );
+    };
+    let rest: Vec<String> = arguments.collect();
+    if matches!(action.as_str(), "-h" | "--help")
+        || rest
+            .iter()
+            .any(|argument| argument == "-h" || argument == "--help")
+    {
+        return Ok(Invocation::Help(Help::Dreamer));
+    }
+    let command = match (action.as_str(), rest.as_slice()) {
+        ("list", []) => DreamerCommand::List,
+        ("show", [id]) => DreamerCommand::Show { id: id.clone() },
+        ("apply", [id]) => DreamerCommand::Apply { id: id.clone() },
+        ("show" | "apply", []) => {
+            return error(format!(
+                "`archestra dreamer {action}` needs the id of a proposal, as `archestra dreamer list` shows it"
+            ));
+        }
+        ("list" | "show" | "apply", [.., argument]) => {
+            return error(format!(
+                "`archestra dreamer {action}` does not take {argument}"
+            ));
+        }
+        _ => return error(format!("unknown action of `archestra dreamer`: {action}")),
+    };
+    Ok(Invocation::Run(Command::Dreamer(command)))
 }
 
 fn parse_bridge(mut arguments: impl Iterator<Item = String>) -> Result<Invocation, CliError> {
@@ -1499,6 +1638,7 @@ fn parse_update(mut arguments: impl Iterator<Item = String>) -> Result<Invocatio
             "--host" => args.host = Some(arguments.next().ok_or(refuse("--host needs a host"))?),
             "--check" => args.check = true,
             "--events" => args.events = true,
+            "--auto" => args.auto = true,
             "-h" | "--help" => return Ok(Invocation::Help(Help::Update)),
             _ => {
                 return Err(CliError::UnknownArgument {
@@ -2192,27 +2332,15 @@ mod tests {
     }
 
     #[test]
-    fn auto_start_is_a_command_of_the_program_not_of_the_bridge() {
-        assert_eq!(
-            parse_strs(&["enable-auto-start"]),
-            Ok(Invocation::Run(Command::EnableAutoStart))
-        );
-        assert_eq!(
-            parse_strs(&["disable-auto-start"]),
-            Ok(Invocation::Run(Command::DisableAutoStart))
-        );
-        for (command, help) in [
-            ("enable-auto-start", Help::EnableAutoStart),
-            ("disable-auto-start", Help::DisableAutoStart),
+    fn there_is_no_auto_start_command() {
+        for command in [
+            &["enable-auto-start"][..],
+            &["disable-auto-start"],
+            &["bridge", "enable-auto-start"],
         ] {
-            assert_eq!(parse_strs(&[command, "--help"]), Ok(Invocation::Help(help)));
+            assert!(parse_strs(command).is_err(), "{command:?}");
         }
-        assert_eq!(
-            parse_strs(&["bridge", "enable-auto-start"]),
-            Err(CliError::UnknownBridgeAction(
-                "enable-auto-start".to_owned()
-            ))
-        );
+        assert!(!MAIN_HELP.contains("auto-start"));
         assert!(!BRIDGE_HELP.contains("auto-start"));
     }
 
@@ -2268,6 +2396,14 @@ mod tests {
             Ok(Invocation::Run(Command::Update(UpdateArgs {
                 check: true,
                 events: true,
+                ..UpdateArgs::default()
+            })))
+        );
+        assert_eq!(
+            parse_strs(&["update", "--events", "--auto"]),
+            Ok(Invocation::Run(Command::Update(UpdateArgs {
+                events: true,
+                auto: true,
                 ..UpdateArgs::default()
             })))
         );
@@ -2606,15 +2742,7 @@ mod tests {
 
     #[test]
     fn help_texts_name_the_commands() {
-        for word in [
-            "bridge <action>",
-            "start",
-            "stop",
-            "enable-auto-start",
-            "disable-auto-start",
-            "update",
-            "uninstall",
-        ] {
+        for word in ["bridge <action>", "start", "stop", "update", "uninstall"] {
             assert!(MAIN_HELP.contains(word), "{word}");
         }
         assert!(UPDATE_HELP.starts_with("Usage: archestra update [options]\n"));
@@ -2623,8 +2751,6 @@ mod tests {
         assert!(BRIDGE_HELP.starts_with("Usage: archestra bridge <action>"));
         assert!(START_HELP.starts_with("Usage: archestra bridge start"));
         assert!(STOP_HELP.starts_with("Usage: archestra bridge stop"));
-        assert!(ENABLE_AUTO_START_HELP.starts_with("Usage: archestra enable-auto-start"));
-        assert!(DISABLE_AUTO_START_HELP.starts_with("Usage: archestra disable-auto-start"));
         assert!(UNINSTALL_HELP.starts_with("Usage: archestra uninstall\n"));
     }
 
@@ -2642,8 +2768,6 @@ mod tests {
             Help::BridgeStart,
             Help::BridgeStop,
             Help::BridgeStatus,
-            Help::EnableAutoStart,
-            Help::DisableAutoStart,
             Help::Context,
             Help::Tray,
             Help::Status,
@@ -3563,14 +3687,85 @@ mod tests {
         for (words, command) in [
             (
                 &["sessions", "upload"][..],
-                SessionsCommand::Upload { now: false },
+                SessionsCommand::Upload {
+                    now: false,
+                    reviewed: false,
+                },
             ),
             (
                 &["sessions", "upload", "--now"],
-                SessionsCommand::Upload { now: true },
+                SessionsCommand::Upload {
+                    now: true,
+                    reviewed: false,
+                },
             ),
             (&["sessions", "status"], SessionsCommand::Status),
-            (&["sessions", "list"], SessionsCommand::List),
+            (&["sessions", "filter"], SessionsCommand::Filter),
+            (
+                &["sessions", "list"],
+                SessionsCommand::List {
+                    new: false,
+                    unreviewed: false,
+                },
+            ),
+            (
+                &["sessions", "list", "--new"],
+                SessionsCommand::List {
+                    new: true,
+                    unreviewed: false,
+                },
+            ),
+            (
+                &[
+                    "sessions",
+                    "leave-out",
+                    "s1",
+                    "s2",
+                    "--why",
+                    "customer data",
+                ],
+                SessionsCommand::LeaveOut {
+                    ids: vec!["s1".to_owned(), "s2".to_owned()],
+                    why: Some("customer data".to_owned()),
+                    undo: false,
+                },
+            ),
+            (
+                &["sessions", "leave-out", "--undo", "s1"],
+                SessionsCommand::LeaveOut {
+                    ids: vec!["s1".to_owned()],
+                    why: None,
+                    undo: true,
+                },
+            ),
+            (
+                &["sessions", "periodic", "on"],
+                SessionsCommand::Periodic {
+                    on: true,
+                    ask: true,
+                },
+            ),
+            (
+                &["sessions", "periodic", "on", "--no-ask"],
+                SessionsCommand::Periodic {
+                    on: true,
+                    ask: false,
+                },
+            ),
+            (
+                &["sessions", "checked", "s1", "s2"],
+                SessionsCommand::Checked {
+                    ids: vec!["s1".to_owned(), "s2".to_owned()],
+                },
+            ),
+            (&["sessions", "prompt"], SessionsCommand::Prompt),
+            (
+                &["sessions", "periodic", "off"],
+                SessionsCommand::Periodic {
+                    on: false,
+                    ask: false,
+                },
+            ),
         ] {
             assert_eq!(parse_strs(words), sessions(command), "{words:?}");
         }
@@ -3599,10 +3794,59 @@ mod tests {
             &["sessions", "upload", "--all"],
             &["sessions", "status", "--json"],
             &["sessions", "list", "s1"],
+            &["sessions", "filter", "--all"],
+            &["sessions", "periodic"],
+            &["sessions", "periodic", "on", "--every"],
+            &["sessions", "checked"],
+            &["sessions", "checked", "--all"],
+            &["sessions", "prompt", "--edit"],
+            &["sessions", "leave-out", "s1"],
+            &["sessions", "leave-out", "--why", "x"],
+            &["sessions", "leave-out", "s1", "--why", "x", "--undo"],
         ] {
             let error = parse_strs(wrong).expect_err("not a command");
             assert!(matches!(error, CliError::Sessions(_)), "{wrong:?}");
             assert_eq!(error.help(), Help::Sessions);
+        }
+    }
+
+    #[test]
+    fn dreamer_actions_parse_and_take_only_their_own_arguments() {
+        let dreamer = |command| Ok(Invocation::Run(Command::Dreamer(command)));
+        assert_eq!(
+            parse_strs(&["dreamer", "list"]),
+            dreamer(DreamerCommand::List)
+        );
+        assert_eq!(
+            parse_strs(&["dreamer", "show", "3f2a9c1e"]),
+            dreamer(DreamerCommand::Show {
+                id: "3f2a9c1e".into()
+            })
+        );
+        assert_eq!(
+            parse_strs(&["dreamer", "apply", "3f2a9c1e"]),
+            dreamer(DreamerCommand::Apply {
+                id: "3f2a9c1e".into()
+            })
+        );
+        for help in [&["dreamer", "--help"][..], &["dreamer", "apply", "-h"]] {
+            assert_eq!(parse_strs(help), Ok(Invocation::Help(Help::Dreamer)));
+        }
+        assert!(
+            Help::Main
+                .shown(Enabled::default())
+                .contains("dreamer <action>")
+        );
+        for wrong in [
+            &["dreamer"][..],
+            &["dreamer", "run"],
+            &["dreamer", "apply"],
+            &["dreamer", "list", "--all"],
+            &["dreamer", "show", "a", "b"],
+        ] {
+            let error = parse_strs(wrong).expect_err("not a command");
+            assert!(matches!(error, CliError::Dreamer(_)), "{wrong:?}");
+            assert_eq!(error.help(), Help::Dreamer);
         }
     }
 }

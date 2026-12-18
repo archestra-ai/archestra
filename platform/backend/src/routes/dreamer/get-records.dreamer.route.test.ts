@@ -1,5 +1,5 @@
 import { describe, expect, test } from "@/test";
-import { useDreamerTestApp } from "@/test/dreamer-route-app";
+import { DREAMER_TEST_REPO, useDreamerTestApp } from "@/test/dreamer-route-app";
 
 describe("GET /api/dreamer/records", () => {
   const ctx = useDreamerTestApp();
@@ -27,7 +27,7 @@ describe("GET /api/dreamer/records", () => {
     expect(data[0]).toMatchObject({
       userId: ctx.alice.id,
       userName: "Alice",
-      repo: "archestra",
+      repo: DREAMER_TEST_REPO,
       day: "2026-12-02",
     });
     expect(data[0]).toMatchObject({ taskCount: 1, problemCount: 1 });

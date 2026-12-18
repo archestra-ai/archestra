@@ -108,6 +108,7 @@ const model = {
   isFree: false,
   effectiveContextLength: 200_000,
   embeddingClientImageCapable: null,
+  defaultReasoningEffortLevels: [],
   labels: [],
 } satisfies archestraApiTypes.GetModelsWithApiKeysResponses["200"][number];
 
@@ -575,9 +576,12 @@ describe("ModelsPage", () => {
     );
     const user = userEvent.setup();
     renderPage();
-    expect(await screen.findByText(/Synced tier above/)).toHaveTextContent(
-      "272,000",
-    );
+    // The tier is an icon beside the price; its name carries the threshold.
+    expect(
+      await screen.findByRole("button", {
+        name: /^Synced tier above 272,000 tokens/,
+      }),
+    ).toBeVisible();
     await user.click(
       await screen.findByRole(
         "button",
@@ -968,7 +972,7 @@ describe("ModelsPage", () => {
     ["gemini-2.5-flash-image", "Nano Banana", "nano banana"],
     ["gemini-2.5-flash-image", "Nano Banana", "nanobanana"],
     ["gemini-2.5-flash-image", "Nano Banana", "nano-banana"],
-    ["gemini-nano-banana-2.1", "Nano Banana 2.1", "banana 2.1"],
+    ["gemini-3-pro-image-preview", "Nano Banana Pro", "banana pro"],
     ["gemini-2.5-flash-image", "Nano Banana", "2.5-flash-image"],
   ])(
     "finds %s by its visible name or API id",
@@ -1019,7 +1023,7 @@ describe("ModelsPage", () => {
     );
   });
 
-  it("keeps a free-only deep link while the provider keys load", async () => {
+  it("keeps a free-models link, old or new, while the provider keys load", async () => {
     keyCreated = true;
     // An OpenRouter key makes the free-only filter valid — but it resolves
     // after first render, when apiKeys is still empty.
@@ -1038,9 +1042,10 @@ describe("ModelsPage", () => {
 
     renderPage();
 
-    // The toggle hydrates from the URL and stays on once keys resolve...
-    const toggle = await screen.findByRole("switch", { name: /free only/i });
-    await waitFor(() => expect(toggle).toBeChecked());
+    // The price filter hydrates `freeOnly=true`, the old switch's link, as
+    // Free and keeps it once keys resolve...
+    const pricing = await screen.findByRole("combobox", { name: "Pricing" });
+    await waitFor(() => expect(pricing).toHaveTextContent("Free"));
     // ...and the deep link is never stripped while keys were loading.
     expect(routerPush).not.toHaveBeenCalled();
   });

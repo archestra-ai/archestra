@@ -11,6 +11,7 @@
   "files": [
     "src/routes/proxy/utils/grok-deferred-tools.ts",
     "src/routes/proxy/utils/reasoning-effort.ts",
+    "src/routes/proxy/utils/default-reasoning-effort.ts",
     "src/observability/previous-termination-report.ts",
     "src/auth/better-auth.ts",
     "src/auth/sso-email-reconciliation.ee.ts",
@@ -304,7 +305,6 @@
     "src/services/chat-model-pools.ts",
     "src/services/claude-code-tool-token-count.ts",
     "src/services/client-connection-previous.ts",
-    "src/services/client-connection-run.ts",
     "src/services/client-connection.ts",
     "src/services/compaction-llm.ts",
     "src/services/connect-tickets.ts",
@@ -424,6 +424,7 @@
     "src/task-queue/task-queue.ts",
     "src/task-queue/periodic-tasks.ts",
     "src/task-queue/task-interrupted-error.ts",
+    "src/task-queue/task-reschedule.ts",
 
     "src/knowledge-base/**",
     // Provider clients and billing helpers are checked in tsconfig.llm-clients.json.
@@ -604,6 +605,7 @@
     "src/services/apps/app-ui-policy.ts",
     "src/services/bedrock-aws-pricing.ts",
     "src/services/config-cache.ts",
+    "src/services/dreamer-canonical-repo.ts",
     "src/services/connected-client-oauth.ts",
     "src/services/cross-provider-pricing.ts",
     "src/services/credential-resource-permissions.ts",

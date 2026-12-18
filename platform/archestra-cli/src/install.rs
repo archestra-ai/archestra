@@ -4,8 +4,7 @@
 //! 1. Saves the address of Archestra (`--url`), which the updates ask.
 //! 2. Copies the program to `~/.archestra/bin/` and makes the OS run
 //!    `archestra` in the background ([`crate::background`]), which keeps the
-//!    program up to date. The first install also adds it to the start at
-//!    login.
+//!    program up to date until the user logs out. Nothing starts at login.
 //! 3. Puts `~/.archestra/bin` on the `PATH` of the user
 //!    ([`crate::shell_path`]), at each install.
 //! 4. With `--url`: adds that Archestra as a context ([`add_context`]), so
@@ -21,7 +20,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use crate::bridge::autostart::{self, AutostartError, Started};
+use crate::bridge::autostart::{self, AutostartError};
 use crate::bridge::config;
 use crate::contexts::{self, Added, ContextError};
 use crate::{layout, shell_path, update};
@@ -45,11 +44,32 @@ pub enum InstallError {
     SaveUrl { path: PathBuf, source: io::Error },
     #[error(transparent)]
     Autostart(#[from] AutostartError),
+    /// Another update installs a program now: this install does not go on.
+    #[error("{0}: try again when it ends")]
+    Busy(String),
 }
+
+/// How long an install waits for the lock of the update: `archestra` in
+/// the background that started it lets go of it right after.
+const INSTALL_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Runs `archestra install`.
 pub fn run(args: InstallArgs) -> Result<ExitCode, InstallError> {
     let home = std::env::home_dir().ok_or(InstallError::NoHome)?;
+    // One update at a time: this install holds the lock of the update until
+    // it ends, also when `archestra` in the background started it and is
+    // stopped by it. `archestra update` and a connect that started it hold
+    // the lock for it already. An install that hangs ends after the time an
+    // install may take, so it never holds the lock for good.
+    // Also when another process holds the lock for it: that one may end
+    // first, and the install then holds the lock itself.
+    let _lock =
+        update::UpdateLock::for_install(&home, INSTALL_LOCK_WAIT).map_err(InstallError::Busy)?;
+    std::thread::spawn(|| {
+        std::thread::sleep(update::INSTALL_TIMEOUT);
+        tracing::warn!("the install did not end in time: it stops");
+        std::process::exit(1);
+    });
     let named = args.url.is_some();
     let url = match args.url {
         Some(url) => {
@@ -61,14 +81,19 @@ pub fn run(args: InstallArgs) -> Result<ExitCode, InstallError> {
         }
         None => update::archestra_url(&home).ok_or(InstallError::UrlRequired)?,
     };
-    update::save_archestra_url(&home, &url).map_err(|source| InstallError::SaveUrl {
-        path: layout::archestra_url_path(&home),
-        source,
-    })?;
-    let first_install = !layout::program_path(&home).is_file();
-    let started = autostart::start(&layout::bridge_config_path(&home), first_install)?;
+    // Only an address that the person gave is saved: it is the one this
+    // program came from, and automatic updates trust it
+    // ([`update::trusted_source`]). Without --url (an install that an update
+    // started) the current context could be one that a link made current.
+    if named {
+        update::save_archestra_url(&home, &url).map_err(|source| InstallError::SaveUrl {
+            path: layout::archestra_url_path(&home),
+            source,
+        })?;
+    }
+    autostart::start_at(&home, &layout::bridge_config_path(&home))?;
     shell_path::put_the_program_on_the_path(&home);
-    println!("{}", installed_message(started));
+    println!("{}", installed_message());
     if named {
         match add_context(&home, &url) {
             Ok(added) => {
@@ -124,18 +149,10 @@ pub fn not_added_line(url: &str, error: &ContextError) -> String {
 
 /// What the terminal shows after the install. The command is for a new
 /// terminal: this one has the old `PATH`.
-fn installed_message(started: Started) -> String {
-    let at_login = if started.at_login {
-        ""
-    } else {
-        "Auto-start is off. To start it at each login, \
-         run in a new terminal: archestra enable-auto-start\n"
-    };
-    format!(
-        "Installed archestra. It runs in the background and keeps itself up to date.\n\
-         {at_login}\
-         Open a new terminal to use the archestra command."
-    )
+fn installed_message() -> String {
+    "Installed archestra. It runs in the background until you log out and keeps itself up to date.\n\
+     Open a new terminal to use the archestra command."
+        .to_owned()
 }
 
 #[cfg(test)]
@@ -144,16 +161,12 @@ mod tests {
 
     #[test]
     fn the_message_says_that_it_updates_itself_and_names_no_path() {
-        let message = installed_message(Started { at_login: true });
+        let message = installed_message();
         assert_eq!(
             message,
-            "Installed archestra. It runs in the background and keeps itself up to date.\n\
+            "Installed archestra. It runs in the background until you log out and keeps itself up to date.\n\
              Open a new terminal to use the archestra command."
         );
         assert!(!message.contains(".archestra"));
-        assert!(
-            installed_message(Started { at_login: false })
-                .contains("\nAuto-start is off. To start it at each login, ")
-        );
     }
 }

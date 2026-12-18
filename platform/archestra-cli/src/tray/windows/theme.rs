@@ -354,26 +354,6 @@ pub(super) fn control(control: HWND, dark: bool) {
     themed(control, dark, "DarkMode_Explorer");
 }
 
-/// A control in the dark look with no theme, so that it takes the colours
-/// its owner gives it: a bar of progress, a check box. Else the theme of
-/// the system.
-pub(super) fn plain_in_dark(control: HWND, dark: bool) {
-    let Some(set) = system().set_window_theme else {
-        return;
-    };
-    if control.is_null() {
-        return;
-    }
-    let none = wide(" ");
-    let name = if dark {
-        none.as_ptr()
-    } else {
-        std::ptr::null()
-    };
-    // SAFETY: a control of ours; the names are NUL-terminated or null.
-    unsafe { set(control, name, name) };
-}
-
 fn themed(control: HWND, dark: bool, dark_name: &str) {
     let Some(set) = system().set_window_theme else {
         return;

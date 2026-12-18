@@ -38,7 +38,7 @@ export function ConsultPayloads({ view }: { view: ConsultView }) {
     <div className="space-y-6">
       {withheld ? (
         <InlineNotice variant="neutral">
-          <EyeOff className="size-4" />
+          <EyeOff />
           <span className="font-medium">Withheld</span>
           <InlineNoticeText>
             This consult names people; viewing it requires member access.
@@ -47,7 +47,7 @@ export function ConsultPayloads({ view }: { view: ConsultView }) {
       ) : notStored ? (
         <Section title={toolCall ? `Tool: ${toolCall.name}` : "Request"}>
           <InlineNotice variant="neutral" className="mt-2">
-            <EyeOff className="size-4" />
+            <EyeOff />
             <span className="font-medium">Content not stored</span>
             <InlineNoticeText>
               This was logged while Log Content was set to Metadata only, so the

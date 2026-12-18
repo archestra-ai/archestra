@@ -407,7 +407,7 @@ fn apps_of(home: &Path, origin: &str) -> Vec<String> {
 }
 
 /// The apps whose receipt is a setup of the grant of `origin`.
-fn apps_of_grant(home: &Path, origin: &str) -> Vec<String> {
+pub(crate) fn apps_of_grant(home: &Path, origin: &str) -> Vec<String> {
     crate::connect::apps::APPS
         .iter()
         .filter_map(|app| receipt::load(home, app.id).ok().flatten())

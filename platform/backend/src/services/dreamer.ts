@@ -2,10 +2,23 @@ import { createHash } from "node:crypto";
 import { pipelineVersion } from "@archestra/dreamer-rs";
 import { calculatePaginationMeta } from "@archestra/shared";
 import config from "@/config";
+import { GitHostError } from "@/git-hosts/git-host-client";
+import logger from "@/logging";
+import DreamerApplyModel, {
+  type DreamerApplyRow,
+} from "@/models/dreamer-apply";
+import { dreamerEvidence, dreamerPieceId } from "@/models/dreamer-evidence";
+import {
+  type DreamerIntentEvidence,
+  intentPromptsOf,
+  sameIntent,
+} from "@/models/dreamer-feedback";
 import DreamerInsightModel from "@/models/dreamer-insight";
 import DreamerLabelModel from "@/models/dreamer-label";
 import DreamerLessonModel from "@/models/dreamer-lesson";
-import DreamerProposalModel from "@/models/dreamer-proposal";
+import DreamerProposalModel, {
+  type DreamerProposalIdentity,
+} from "@/models/dreamer-proposal";
 import DreamerRecordModel from "@/models/dreamer-record";
 import DreamerRunModel from "@/models/dreamer-run";
 import DreamerSetupModel from "@/models/dreamer-setup";
@@ -13,13 +26,27 @@ import type {
   DreamerOwnerFilter,
   DreamerViewer,
 } from "@/models/dreamer-visibility";
+import { acceptsOnDevice } from "@/services/dreamer-device-change";
+import { dreamerPullRequestSink } from "@/services/dreamer-pull-request-sink";
+import {
+  type DreamerSink,
+  DreamerSinkError,
+  type DreamerSinkProposal,
+  type DreamerSinkResult,
+  DreamerProposalChangeSchema,
+} from "@/services/dreamer-sink";
+import type { KeyedNotifier } from "@/services/pg-notify-hub";
+import { sharedNotifyHub } from "@/services/shared-notify-hub";
 import { taskQueueService } from "@/task-queue";
 import { ApiError } from "@/types";
 import type {
   DreamerAgentSetup,
+  DreamerApply,
+  DreamerDeviceProposal,
   DreamerEntry,
   DreamerInsight,
   DreamerInsightDetail,
+  DreamerInsightQuote,
   DreamerInsightSummary,
   DreamerLabel,
   DreamerLabelTarget,
@@ -31,6 +58,8 @@ import type {
   DreamerRecord,
   DreamerRecordInput,
   DreamerRun,
+  DreamerSinkId,
+  PutDreamerDeviceApplyBody,
 } from "@/types/dreamer";
 
 /** Who is calling: every dreamer operation is scoped to both. */
@@ -42,14 +71,17 @@ type RecordRow = Awaited<
 type InsightRow = Awaited<
   ReturnType<typeof DreamerInsightModel.findByIds>
 >[number];
+type ProposalRow = Awaited<
+  ReturnType<typeof DreamerProposalModel.findAll>
+>[number];
 type EntryRef = { recordId: string; entryId: string };
 
 /**
  * Dreamer: each person's CLI sends one record per coding session; a server
  * job (not part of this service yet) groups their tasks and problems into
  * insights, finds lessons in them and writes proposals. This service stores
- * the records and serves the chain to the people allowed to see it; the
- * visibility rule itself lives in `models/dreamer-visibility.ts`.
+ * the records and serves the chain to the organization; the visibility rule
+ * itself lives in `models/dreamer-visibility.ts`.
  */
 class DreamerService {
   /** Turned on per deployment. */
@@ -57,12 +89,17 @@ class DreamerService {
     return config.dreamer.enabled;
   }
 
+  /**
+   * Store the caller's records: a session sent before replaces its record.
+   * A session its person deleted (or the Miner found private) stays out.
+   */
   async saveRecords(params: {
     caller: DreamerCaller;
     records: DreamerRecordInput[];
   }) {
-    return DreamerRecordModel.upsertMany({
-      ...params.caller,
+    return dreamerEvidence.publishRecords({
+      organizationId: params.caller.organizationId,
+      userId: params.caller.userId,
       records: params.records,
     });
   }
@@ -143,15 +180,13 @@ class DreamerService {
       );
     }
     try {
-      await taskQueueService.enqueue({
-        taskType: "dreamer_run",
-        payload: { runId: run.id },
-        maxAttempts: 3,
-      });
+      await enqueueDreamerRun(run.id);
     } catch (error) {
+      // Only while no worker took it.
       await DreamerRunModel.markFailed({
         id: run.id,
         error: "The run could not be queued",
+        claim: null,
       });
       throw error;
     }
@@ -159,18 +194,27 @@ class DreamerService {
   }
 
   /**
-   * Delete the caller's own record. Only its person may; anyone else gets
-   * 404.
+   * Delete the caller's own record, for good: its session never comes back
+   * as evidence, and leaves every proposal it is cited in (a proposal left
+   * with none is deleted). Only its person may; anyone else gets 404.
    */
   async deleteRecord(params: {
     caller: DreamerCaller;
     id: string;
   }): Promise<void> {
-    const deleted = await DreamerRecordModel.deleteForOwner({
-      ...params.caller,
+    const { organizationId, userId } = params.caller;
+    const pieceKey = await DreamerRecordModel.findOwnPieceKey({
+      organizationId,
+      userId,
       id: params.id,
     });
-    if (!deleted) throw new ApiError(404, "Record not found");
+    if (pieceKey === null) throw new ApiError(404, "Record not found");
+    await dreamerEvidence.retract({
+      organizationId,
+      userId,
+      pieceKey,
+      reason: "deleted",
+    });
   }
 
   /**
@@ -238,28 +282,68 @@ class DreamerService {
     const viewer = params.caller;
     const row = await DreamerInsightModel.findById({ viewer, id: params.id });
     if (!row) throw new ApiError(404, "Insight not found");
-    const [[insight], proposalRows] = await Promise.all([
-      this.insightDetails({ viewer, rows: [row], team: row.team }),
+    const [[insight], proposalRows, newest] = await Promise.all([
+      this.insightDetails({ viewer, rows: [row] }),
       DreamerProposalModel.findAll({ viewer, insightId: row.id }),
+      DreamerLessonModel.findNewestOfInsight({
+        organizationId: viewer.organizationId,
+        insightId: row.id,
+      }),
     ]);
     const [counted] = await this.insightsWithCounts(viewer, [insight]);
     return {
       ...counted,
-      proposals: await this.withLabels(viewer, "proposal", proposalRows),
+      proposals: await this.proposalsOf(viewer, proposalRows),
+      noChange:
+        newest?.changeKind === "none" && newest.whyNone !== null
+          ? { reason: newest.whyNone, category: newest.whyNoneCategory }
+          : null,
     };
   }
 
+  /**
+   * With a run, its proposals. Without, what is up for review: the last
+   * finished run's proposals, and the proposals of earlier runs nobody has
+   * labeled yet that no newer proposal supersedes.
+   */
   async listProposals(params: {
     caller: DreamerCaller;
     runId?: string;
     owner?: DreamerOwnerFilter;
   }): Promise<DreamerProposal[]> {
-    const rows = await DreamerProposalModel.findAll({
-      viewer: params.caller,
-      runId: params.runId,
+    const viewer = params.caller;
+    if (params.runId !== undefined) {
+      const rows = await DreamerProposalModel.findAll({
+        viewer,
+        runId: params.runId,
+        owner: params.owner,
+      });
+      return this.proposalsOf(viewer, rows);
+    }
+    const lastRun = await DreamerRunModel.findLastDone(viewer.organizationId);
+    if (!lastRun) return [];
+    const candidates = await DreamerProposalModel.findOfFinishedRuns({
+      viewer,
       owner: params.owner,
     });
-    return this.withLabels(params.caller, "proposal", rows);
+    const superseded = supersededAmong(
+      candidates.map((candidate) => candidate.identity),
+    );
+    const proposals = await this.proposalsOf(
+      viewer,
+      candidates.map((candidate) => candidate.proposal),
+      new Set(
+        candidates.flatMap((candidate, index) =>
+          superseded(index) ? [candidate.proposal.id] : [],
+        ),
+      ),
+    );
+    return proposals.filter(
+      (proposal, index) =>
+        candidates[index].ownerKept &&
+        (proposal.runId === lastRun.id ||
+          (proposal.label === null && !superseded(index))),
+    );
   }
 
   /**
@@ -274,7 +358,7 @@ class DreamerService {
     const viewer = params.caller;
     const row = await DreamerProposalModel.findById({ viewer, id: params.id });
     if (!row) throw new ApiError(404, "Proposal not found");
-    const [proposal] = await this.withLabels(viewer, "proposal", [row]);
+    const [proposal] = await this.proposalsOf(viewer, [row]);
     const lessonRows = await DreamerLessonModel.findByIds({
       organizationId: viewer.organizationId,
       ids: row.lessonIds,
@@ -282,11 +366,7 @@ class DreamerService {
     const refs = await DreamerLessonModel.findEntryRefs(
       lessonRows.map((lesson) => lesson.id),
     );
-    const entries = await this.resolveEntries({
-      viewer,
-      refs,
-      team: row.scope === "team",
-    });
+    const entries = await this.resolveEntries({ viewer, refs });
     const lessons = lessonRows.map(({ insightIds, ...lesson }) => ({
       insightIds,
       lesson: {
@@ -309,8 +389,9 @@ class DreamerService {
     );
     const insightEntries = await this.resolveEntries({
       viewer,
-      refs: await DreamerInsightModel.findEntryRefs(insightIds),
-      team: row.scope === "team",
+      refs: await DreamerInsightModel.findEntryRefs(
+        insights.map((insight) => insight.id),
+      ),
     });
     return {
       ...proposal,
@@ -322,6 +403,277 @@ class DreamerService {
       })),
       ...sourcesOf([...entries.values(), ...insightEntries.values()]),
     };
+  }
+
+  /**
+   * Apply the proposal with the first Sink that accepts it. Anyone who sees
+   * the proposal may apply it and sees its apply. While an apply is running
+   * or done, applying again returns it and applies nothing; a failed one is
+   * tried again. A proposal labeled bad, or one a newer proposal supersedes,
+   * is not applied.
+   */
+  async applyProposal(params: {
+    caller: DreamerCaller;
+    id: string;
+  }): Promise<DreamerApply> {
+    const viewer = params.caller;
+    const row = await DreamerProposalModel.findById({ viewer, id: params.id });
+    if (!row) throw new ApiError(404, "Proposal not found");
+    const [labelled] = await this.withLabels(viewer, "proposal", [row]);
+    if (labelled.label?.label === "bad") {
+      throw new ApiError(400, "This proposal is labeled bad.");
+    }
+    const proposal = toSinkProposal(row);
+    if (acceptsOnDevice(proposal)) {
+      return this.requestDeviceApply({ caller: viewer, id: row.id });
+    }
+    const sink = sinkFor(proposal);
+    if (!sink) {
+      throw new ApiError(400, "This proposal can't be applied yet.");
+    }
+    if ((await this.supersededIds(viewer)).has(row.id)) {
+      throw new ApiError(400, "A newer proposal supersedes this one.");
+    }
+    const claimed = await DreamerApplyModel.claim({
+      organizationId: viewer.organizationId,
+      proposalId: row.id,
+      sink: sink.id,
+      userId: viewer.userId,
+      staleBefore: new Date(Date.now() - APPLY_STALE_AFTER_MS),
+    });
+    if (!claimed) {
+      const current = await DreamerApplyModel.findForProposal({
+        organizationId: viewer.organizationId,
+        proposalId: row.id,
+      });
+      if (!current) throw new Error(`No apply of proposal ${row.id}`);
+      return toDreamerApply(current);
+    }
+    const result = await runSink(() =>
+      sink.apply({
+        organizationId: viewer.organizationId,
+        userId: viewer.userId,
+        proposal,
+      }),
+    );
+    return toDreamerApply(await saveResult(claimed.id, result));
+  }
+
+  /**
+   * Ask the `archestra` program on the caller's computer to apply one of
+   * their personal proposals: its apply waits there (running, with no link)
+   * until the tray icon applies it at its next check and says how it went.
+   * Asking again while it waits, or after it failed, asks once more; an
+   * applied one stays so. Only the person the proposal comes from asks.
+   */
+  private async requestDeviceApply(params: {
+    caller: DreamerCaller;
+    id: string;
+  }): Promise<DreamerApply> {
+    const viewer = params.caller;
+    const proposal = (await this.deviceProposals(viewer)).find(
+      (item) => item.id === params.id,
+    );
+    if (!proposal) {
+      throw new ApiError(
+        400,
+        "Only the person this proposal comes from can apply it.",
+      );
+    }
+    const claimed = await DreamerApplyModel.claim({
+      organizationId: viewer.organizationId,
+      proposalId: proposal.id,
+      sink: DEVICE_SINK,
+      userId: viewer.userId,
+      staleBefore: new Date(),
+    });
+    if (claimed) {
+      await deviceApplyNotifier.notify(deviceKeyOf(viewer));
+      return toDreamerApply(claimed);
+    }
+    const current = await DreamerApplyModel.findForProposal({
+      organizationId: viewer.organizationId,
+      proposalId: proposal.id,
+    });
+    if (!current) throw new Error(`No apply of proposal ${proposal.id}`);
+    return toDreamerApply(current);
+  }
+
+  /**
+   * Undo a personal change that the `archestra` program applied on the
+   * caller's computer: the undo waits for that computer, as an apply does,
+   * and the proposal can be applied again once it is undone. Only the person
+   * the proposal comes from can undo it. While it is being undone, this
+   * returns it and asks for nothing.
+   */
+  async undoProposal(params: {
+    caller: DreamerCaller;
+    id: string;
+  }): Promise<DreamerApply> {
+    const viewer = params.caller;
+    const proposal = (await this.deviceProposals(viewer)).find(
+      (item) => item.id === params.id,
+    );
+    if (!proposal) {
+      throw new ApiError(
+        400,
+        "Only the person this proposal comes from can undo it.",
+      );
+    }
+    const asked = await DreamerApplyModel.requestUndo({
+      organizationId: viewer.organizationId,
+      proposalId: proposal.id,
+      sink: DEVICE_SINK,
+    });
+    if (asked) {
+      await deviceApplyNotifier.notify(deviceKeyOf(viewer));
+      return toDreamerApply(asked);
+    }
+    const current = await DreamerApplyModel.findForProposal({
+      organizationId: viewer.organizationId,
+      proposalId: proposal.id,
+    });
+    if (current?.state === "undoing") return toDreamerApply(current);
+    throw new ApiError(
+      400,
+      "Only a change applied on your computer can be undone.",
+    );
+  }
+
+  /**
+   * Keep what the `archestra` program says of its undo of one of the
+   * caller's personal proposals: undone, and then the proposal is not
+   * applied anymore (null), or failed and why, and then it stays applied.
+   * An undo that is not asked for anymore is left as it is.
+   */
+  async saveDeviceUndo(params: {
+    caller: DreamerCaller;
+    id: string;
+    result: PutDreamerDeviceApplyBody;
+  }): Promise<DreamerApply | null> {
+    const viewer = params.caller;
+    const proposal = (await this.deviceProposals(viewer)).find(
+      (item) => item.id === params.id,
+    );
+    if (!proposal) {
+      throw new ApiError(404, "No personal proposal of yours has this id.");
+    }
+    const current = await DreamerApplyModel.findForProposal({
+      organizationId: viewer.organizationId,
+      proposalId: proposal.id,
+    });
+    if (current?.state !== "undoing") {
+      return current ? toDreamerApply(current) : null;
+    }
+    if (params.result.state === "done") {
+      await DreamerApplyModel.removeUndone(current.id);
+      return null;
+    }
+    return toDreamerApply(
+      await DreamerApplyModel.update({
+        id: current.id,
+        state: "done",
+        url: current.url,
+        error: params.result.error ?? "It could not be undone.",
+        ref: current.ref,
+      }),
+    );
+  }
+
+  /**
+   * The caller's personal proposals that the `archestra` program on their
+   * computer applies (`archestra dreamer list`): those of finished runs whose
+   * entries are all theirs, not labeled bad, not superseded by a newer one,
+   * and not applied yet. One whose apply is running waits for the tray icon.
+   */
+  async listDeviceProposals(params: {
+    caller: DreamerCaller;
+  }): Promise<DreamerDeviceProposal[]> {
+    const proposals = await this.deviceProposals(params.caller);
+    return proposals.filter(
+      (proposal) =>
+        proposal.apply?.state !== "done" && proposal.apply?.state !== "undoing",
+    );
+  }
+
+  /**
+   * The caller's personal proposals whose Apply or Undo button was clicked
+   * and that wait for their computer, as soon as there is one, or none once
+   * `timeoutMs` (held at most the MCP bridge's poll wait, below the load
+   * balancer's timeout) has passed. A click wakes the wait on any pod; a
+   * lost wake-up is caught by the read after the wait.
+   */
+  async waitForDeviceApplies(params: {
+    caller: DreamerCaller;
+    timeoutMs: number;
+    signal: AbortSignal;
+  }): Promise<DreamerDeviceProposal[]> {
+    const { caller, signal } = params;
+    const deadline =
+      Date.now() + Math.min(params.timeoutMs, config.mcpBridge.pollMaxWaitMs);
+    for (;;) {
+      if (signal.aborted) return [];
+      const waiting = (await this.deviceProposals(caller)).filter(
+        (proposal) =>
+          proposal.apply?.state === "running" ||
+          proposal.apply?.state === "undoing",
+      );
+      if (waiting.length > 0) return waiting;
+      const left = deadline - Date.now();
+      if (left <= 0) return [];
+      await deviceApplyNotifier.wait({
+        key: deviceKeyOf(caller),
+        timeoutMs: left,
+        abortSignal: signal,
+      });
+    }
+  }
+
+  /**
+   * Keep what the `archestra` program says of its apply of one of the
+   * caller's personal proposals: done, or failed and why. A proposal already
+   * applied stays so, and its apply is returned.
+   */
+  async saveDeviceApply(params: {
+    caller: DreamerCaller;
+    id: string;
+    result: PutDreamerDeviceApplyBody;
+  }): Promise<DreamerApply> {
+    const viewer = params.caller;
+    const proposal = (await this.deviceProposals(viewer)).find(
+      (item) => item.id === params.id,
+    );
+    if (!proposal) {
+      throw new ApiError(
+        404,
+        "No personal proposal of yours to apply has this id.",
+      );
+    }
+    const claimed = await DreamerApplyModel.claim({
+      organizationId: viewer.organizationId,
+      proposalId: proposal.id,
+      sink: DEVICE_SINK,
+      userId: viewer.userId,
+      staleBefore: new Date(),
+    });
+    if (!claimed) {
+      const current = await DreamerApplyModel.findForProposal({
+        organizationId: viewer.organizationId,
+        proposalId: proposal.id,
+      });
+      if (!current) throw new Error(`No apply of proposal ${proposal.id}`);
+      return toDreamerApply(current);
+    }
+    return toDreamerApply(
+      await saveResult(claimed.id, {
+        state: params.result.state,
+        url: null,
+        error:
+          params.result.state === "failed"
+            ? (params.result.error ?? "It could not be applied.")
+            : null,
+      }),
+    );
   }
 
   /**
@@ -362,6 +714,88 @@ class DreamerService {
     });
   }
 
+  /**
+   * Proposals with their label, the Sink that can apply each, and its apply.
+   * A proposal labeled bad, or one a newer proposal supersedes, has no Sink:
+   * it is not up for review. `superseded` is computed when not given.
+   */
+  private async proposalsOf(
+    viewer: DreamerViewer,
+    rows: ProposalRow[],
+    superseded?: Set<string>,
+  ): Promise<DreamerProposal[]> {
+    const [labelled, applies] = await Promise.all([
+      this.withLabels(viewer, "proposal", rows),
+      DreamerApplyModel.findForProposals({
+        organizationId: viewer.organizationId,
+        proposalIds: rows.map((row) => row.id),
+      }),
+    ]);
+    const sinks = labelled.map((proposal) =>
+      proposal.label?.label === "bad"
+        ? null
+        : sinkIdFor(toSinkProposal(proposal)),
+    );
+    const replaced =
+      superseded ??
+      (sinks.some(Boolean) ? await this.supersededIds(viewer) : new Set());
+    return labelled.map((proposal, index) => {
+      const apply = applies.find((item) => item.proposalId === proposal.id);
+      return {
+        ...proposal,
+        sink: replaced.has(proposal.id) ? null : sinks[index],
+        apply: apply ? toDreamerApply(apply) : null,
+      };
+    });
+  }
+
+  /**
+   * The viewer's personal proposals of finished runs the `archestra` program
+   * applies, with their applies: their entries are all the viewer's, and
+   * none is labeled bad or superseded.
+   */
+  private async deviceProposals(
+    viewer: DreamerViewer,
+  ): Promise<DreamerDeviceProposal[]> {
+    const candidates = await DreamerProposalModel.findOfFinishedRuns({
+      viewer,
+      owner: "mine",
+    });
+    const superseded = supersededAmong(
+      candidates.map((candidate) => candidate.identity),
+    );
+    const proposals = await this.proposalsOf(
+      viewer,
+      candidates.map((candidate) => candidate.proposal),
+      new Set(
+        candidates.flatMap((candidate, index) =>
+          superseded(index) ? [candidate.proposal.id] : [],
+        ),
+      ),
+    );
+    return proposals
+      .filter(
+        (proposal, index) =>
+          candidates[index].ownerKept && proposal.sink === DEVICE_SINK,
+      )
+      .map(toDeviceProposal);
+  }
+
+  /** The proposals of finished runs the viewer sees that a newer one supersedes. */
+  private async supersededIds(viewer: DreamerViewer): Promise<Set<string>> {
+    const candidates = await DreamerProposalModel.findOfFinishedRuns({
+      viewer,
+    });
+    const superseded = supersededAmong(
+      candidates.map((candidate) => candidate.identity),
+    );
+    return new Set(
+      candidates.flatMap((candidate, index) =>
+        superseded(index) ? [candidate.proposal.id] : [],
+      ),
+    );
+  }
+
   /** The item a label is set on, when the caller may see it. */
   private async requireLabelTarget(params: {
     caller: DreamerCaller;
@@ -379,27 +813,41 @@ class DreamerService {
   }
 
   /**
-   * Insights with their entries. Entries are shown as an item of the given
-   * scope lets the viewer see them (the item the viewer opened).
+   * Insights with their entries, and the quotes of those entries: a quote
+   * of an entry the viewer may not see, or one that left, is not shown.
    */
   private async insightDetails(params: {
     viewer: DreamerViewer;
     rows: InsightRow[];
-    team: boolean;
-  }): Promise<Array<DreamerInsight & { entries: DreamerEntry[] }>> {
-    const { viewer, rows, team } = params;
+  }): Promise<
+    Array<
+      DreamerInsight & {
+        entries: DreamerEntry[];
+        quotes: DreamerInsightQuote[];
+      }
+    >
+  > {
+    const { viewer, rows } = params;
     const insights = await this.insightsWithLabels(viewer, rows);
     const refs = await DreamerInsightModel.findEntryRefs(
       rows.map((row) => row.id),
     );
-    const entries = await this.resolveEntries({ viewer, refs, team });
-    return insights.map((insight) => ({
-      ...insight,
-      entries: pickEntries(
+    const entries = await this.resolveEntries({ viewer, refs });
+    const quotesOf = new Map(rows.map((row) => [row.id, row.quotes]));
+    return insights.map((insight) => {
+      const own = pickEntries(
         entries,
         refs.filter((ref) => ref.insightId === insight.id),
-      ),
-    }));
+      );
+      const shown = new Set(own.map(entryKey));
+      return {
+        ...insight,
+        entries: own,
+        quotes: (quotesOf.get(insight.id) ?? []).filter((quote) =>
+          shown.has(entryKey(quote)),
+        ),
+      };
+    });
   }
 
   /** The insights, each with what the insights list counts of it. */
@@ -409,10 +857,7 @@ class DreamerService {
   ): Promise<Array<T & Omit<DreamerInsightSummary, keyof DreamerInsight>>> {
     const counts = await DreamerInsightModel.findCounts({
       viewer,
-      insights: insights.map(({ id, scope }) => ({
-        id,
-        team: scope === "team",
-      })),
+      ids: insights.map(({ id }) => id),
     });
     return insights.map((insight) => {
       const found = counts.get(insight.id);
@@ -428,23 +873,21 @@ class DreamerService {
     return this.withLabels(
       viewer,
       "insight",
-      rows.map(({ team, ...row }) => ({
+      rows.map(({ team, quotes: _quotes, ...row }) => ({
         ...row,
         scope: team ? ("team" as const) : ("personal" as const),
       })),
     );
   }
 
-  /** The tasks and problems the refs name, from records the viewer may see. */
+  /** The tasks and problems the refs name. */
   private async resolveEntries(params: {
     viewer: DreamerViewer;
     refs: EntryRef[];
-    team: boolean;
   }): Promise<Map<string, DreamerEntry>> {
     const records = await DreamerRecordModel.findEntrySources({
       viewer: params.viewer,
       ids: [...new Set(params.refs.map((ref) => ref.recordId))],
-      team: params.team,
     });
     const entries = new Map<string, DreamerEntry>();
     for (const ref of params.refs) {
@@ -466,8 +909,9 @@ class DreamerService {
       targetType,
       targetIds: items.map((item) => item.id),
     });
+    const byTarget = new Map(labels.map((label) => [label.targetId, label]));
     return items.map((item) => {
-      const found = labels.find((label) => label.targetId === item.id);
+      const found = byTarget.get(item.id);
       return {
         ...item,
         label: found
@@ -489,13 +933,226 @@ class DreamerService {
 
 export const dreamerService = new DreamerService();
 
+/**
+ * Queue the run's task: `dreamer_run_v2`, which only workers of this version
+ * take (an older worker would run it with the job it has).
+ */
+export async function enqueueDreamerRun(runId: string): Promise<void> {
+  await taskQueueService.enqueue({
+    taskType: "dreamer_run_v2",
+    payload: { runId },
+    maxAttempts: 3,
+  });
+}
+
 // === internal ===
+
+/**
+ * The Sinks, in the order they are asked. The first that accepts a proposal
+ * applies it.
+ */
+const DREAMER_SINKS: DreamerSink[] = [dreamerPullRequestSink];
+
+/**
+ * The Sink of a personal change: the `archestra` program applies it on the
+ * person's computer and says how it went, so it is not in `DREAMER_SINKS`.
+ */
+const DEVICE_SINK = "archestra_cli" satisfies DreamerSinkId;
+
+/** An apply still running with no link after this long stopped inside its Sink. */
+const APPLY_STALE_AFTER_MS = 10 * 60_000;
+
+function sinkFor(proposal: DreamerSinkProposal): DreamerSink | null {
+  return DREAMER_SINKS.find((sink) => sink.accepts(proposal)) ?? null;
+}
+
+/**
+ * Wake-ups for the tray icons that wait for a click on Apply, keyed by the
+ * person ([`deviceKeyOf`]).
+ */
+const deviceApplyNotifier: KeyedNotifier = sharedNotifyHub.channel(
+  "dreamer_device_applies",
+);
+
+function deviceKeyOf(caller: DreamerCaller): string {
+  return `${caller.organizationId}:${caller.userId}`;
+}
+
+/** The Sink that applies the proposal: one of `DREAMER_SINKS`, or the person's computer. */
+function sinkIdFor(proposal: DreamerSinkProposal): DreamerSinkId | null {
+  const sink = sinkFor(proposal);
+  if (sink) return sink.id;
+  return acceptsOnDevice(proposal) ? DEVICE_SINK : null;
+}
+
+function toDeviceProposal(proposal: DreamerProposal): DreamerDeviceProposal {
+  const change = DreamerProposalChangeSchema.parse(proposal.body);
+  return {
+    id: proposal.id,
+    changeKind: proposal.changeKind,
+    target: proposal.target,
+    why: change.lesson,
+    edits: change.edits,
+    references: change.new_skill?.references ?? [],
+    supportPieces: proposal.supportPieces,
+    corpusPieces: proposal.corpusPieces,
+    url: new URL(
+      `/dreamer/proposals/${proposal.id}`,
+      config.frontendBaseUrl,
+    ).toString(),
+    apply: proposal.apply,
+  };
+}
+
+function toSinkProposal(row: {
+  id: string;
+  changeKind: DreamerSinkProposal["changeKind"];
+  scope: DreamerSinkProposal["scope"];
+  repo: string | null;
+  target: string;
+  body: Record<string, unknown>;
+  supportPieces: number;
+  corpusPieces: number;
+  peopleCount: number;
+}): DreamerSinkProposal {
+  return {
+    id: row.id,
+    changeKind: row.changeKind,
+    scope: row.scope,
+    repo: row.repo,
+    target: row.target,
+    body: DreamerProposalChangeSchema.parse(row.body),
+    supportPieces: row.supportPieces,
+    corpusPieces: row.corpusPieces,
+    peopleCount: row.peopleCount,
+  };
+}
+
+/**
+ * What the Sink returned, or a failure with a message people can read: the
+ * Sink's own words, or the Git host's. Anything else is logged and told in
+ * general words.
+ */
+async function runSink(
+  fn: () => Promise<DreamerSinkResult>,
+): Promise<DreamerSinkResult> {
+  try {
+    return await fn();
+  } catch (error) {
+    const known =
+      error instanceof DreamerSinkError ||
+      error instanceof ApiError ||
+      error instanceof GitHostError;
+    if (!known) logger.error({ err: error }, "A dreamer Sink failed");
+    return {
+      state: "failed",
+      url: null,
+      error: known
+        ? error.message
+        : "Something went wrong while applying it. Try again.",
+    };
+  }
+}
+
+async function saveResult(
+  id: string,
+  result: DreamerSinkResult,
+): Promise<DreamerApplyRow> {
+  return DreamerApplyModel.update({
+    id,
+    state: result.state,
+    url: result.url,
+    error: result.error ?? null,
+    ref: result.ref ?? null,
+  });
+}
+
+function toDreamerApply(row: DreamerApplyRow): DreamerApply {
+  return {
+    sink: row.sink,
+    state: row.state,
+    url: row.url,
+    error: row.error,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  };
+}
 
 /**
  * A queued or running run that has not moved for this long stopped without
  * finishing: a running one saves its state after every model call.
  */
 const RUN_STALE_AFTER_MS = 60 * 60_000;
+
+/**
+ * Whether the proposal at an index is superseded by one of a later run that
+ * proposes what it does: of the same kind, scope and canonical repo (and,
+ * for personal ones, the same people), with the same intent or fingerprint,
+ * or resting mostly on the same prompts, else pieces (`sameIntent`, which
+ * catches a change re-proposed under another name). Indexed by group,
+ * intent, fingerprint, piece and prompt, so only proposals that share one
+ * are compared.
+ */
+function supersededAmong(
+  identities: DreamerProposalIdentity[],
+): (index: number) => boolean {
+  const groupOf = (identity: DreamerProposalIdentity) =>
+    JSON.stringify([
+      identity.changeKind,
+      identity.scope,
+      identity.canonicalRepo,
+      identity.scope === "team" ? null : identity.citedPeople,
+    ]);
+  const evidence: DreamerIntentEvidence[] = identities.map((identity) => ({
+    pieces: identity.pieces.map(dreamerPieceId),
+    prompts: intentPromptsOf(identity.pieces),
+  }));
+  // A piece or a prompt the proposal rests on: a session cut anew names its
+  // pieces otherwise, but not its prompts.
+  const keysOf = ({ pieces, prompts }: DreamerIntentEvidence) =>
+    new Set([...pieces, ...(prompts ?? [])]);
+  // The newest run of each (group, intent) and (group, fingerprint), and the
+  // proposals of each (group, piece).
+  const newest = new Map<string, number>();
+  const citing = new Map<string, number[]>();
+  const note = (key: string, runSeq: number) =>
+    newest.set(key, Math.max(newest.get(key) ?? runSeq, runSeq));
+  identities.forEach((identity, index) => {
+    const group = groupOf(identity);
+    if (identity.intentKey !== null)
+      note(`${group}\nintent\n${identity.intentKey}`, identity.runSeq);
+    if (identity.fingerprint !== null)
+      note(`${group}\nfingerprint\n${identity.fingerprint}`, identity.runSeq);
+    for (const piece of keysOf(evidence[index])) {
+      const key = `${group}\n${piece}`;
+      citing.set(key, [...(citing.get(key) ?? []), index]);
+    }
+  });
+  return (index) => {
+    const identity = identities[index];
+    const group = groupOf(identity);
+    const later = (key: string) =>
+      (newest.get(key) ?? identity.runSeq) > identity.runSeq;
+    if (
+      (identity.intentKey !== null &&
+        later(`${group}\nintent\n${identity.intentKey}`)) ||
+      (identity.fingerprint !== null &&
+        later(`${group}\nfingerprint\n${identity.fingerprint}`))
+    ) {
+      return true;
+    }
+    const sharing = new Set(
+      [...keysOf(evidence[index])].flatMap(
+        (piece) => citing.get(`${group}\n${piece}`) ?? [],
+      ),
+    );
+    return [...sharing].some(
+      (other) =>
+        identities[other].runSeq > identity.runSeq &&
+        sameIntent(evidence[other], evidence[index]),
+    );
+  };
+}
 
 /** The people and the repos the entries come from, each once, sorted. */
 function sourcesOf(entries: DreamerEntry[]): {

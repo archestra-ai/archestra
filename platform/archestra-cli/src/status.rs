@@ -34,10 +34,7 @@ pub fn run(json: bool) -> Result<ExitCode, String> {
         runs: &Runs::default(),
         check: check.as_ref(),
         asked: &asked,
-        at_login: false,
         signs: true,
-        // The terminal has no window of the upload of the sessions.
-        upload: false,
     });
     let overview = model::overview(&state);
     if json {
@@ -126,6 +123,7 @@ fn sign(sign: Sign, colours: bool) -> String {
     let (character, colour) = match sign {
         Sign::On => ('●', "32"),
         Sign::Off => ('○', "2"),
+        Sign::Reached => ('○', "32"),
         Sign::Working => ('◐', "34"),
         Sign::Needs => ('!', "33"),
         Sign::Failed => ('✕', "31"),
@@ -186,7 +184,7 @@ mod tests {
                     },
                 ],
             )),
-            bridge: Some(line("Local MCP bridge", "Stopped", Sign::Off, Vec::new())),
+            bridge: Some(line("Local MCPs", "Stopped", Sign::Off, Vec::new())),
             problem: None,
         };
         assert_eq!(
@@ -200,7 +198,7 @@ Acme AI
         ○ LLM proxy                   Off
         ● Sign-in to the MCP gateway  Signed in
     - Cursor (cursor)                 Not installed
-○ Local MCP bridge                    Stopped
+○ Local MCPs                          Stopped
 
 Turn a part on or off: `archestra connect <app> --part <part>`, `archestra disconnect <app> --part <part>`."
         );

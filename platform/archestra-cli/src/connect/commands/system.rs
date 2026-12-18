@@ -37,6 +37,22 @@ fn get_served_program(remote: &Remote, manifest: &Manifest, home: &Path) -> Resu
     let Some(sha256) = manifest.program_sha256.as_deref() else {
         return Err("it serves no program for this computer".to_owned());
     };
+    // One update at a time: the tray icon or `archestra` in the background
+    // may be updating now. This waits for it, then looks again: the program
+    // it installed may be new enough.
+    let _lock = wait_for_update_lock(home)?;
+    // Only forward: a program whose version is not known may be older than
+    // the one on this computer.
+    let Some(served_version) = update::version_core(served) else {
+        return Err(format!(
+            "it names no version for the program it serves ({served})"
+        ));
+    };
+    if let install::Probe::Named(installed) = install::probe_version(&layout::program_path(home))
+        && installed >= served_version
+    {
+        return Ok(());
+    }
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -55,9 +71,50 @@ fn get_served_program(remote: &Remote, manifest: &Manifest, home: &Path) -> Resu
             home,
         ))
         .map_err(|error| error.to_string())?;
-    let installed = install_downloaded(home, &downloaded);
+    let installed = install_downloaded(home, &downloaded, Some(served_version));
     update::remove_downloaded_program(home);
-    installed.map_err(|error| error.to_string())
+    installed.map_err(|error| error.to_string())?;
+    // The run goes on with the program in place, so it must answer with a
+    // version new enough. A program that did not answer in time stays (it
+    // may be newer), and the connect can be tried again. A computer busy
+    // with the install a moment ago gets a few more tries.
+    let target = layout::program_path(home);
+    let mut probe = install::probe_version(&target);
+    for _ in 0..2 {
+        if probe != install::Probe::Unknown {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        probe = install::probe_version(&target);
+    }
+    match probe {
+        install::Probe::Named(installed) if installed >= served_version => Ok(()),
+        install::Probe::Unknown => Err(
+            "the program on this computer did not say its version in time: try again".to_owned(),
+        ),
+        _ => Err("the program on this computer is still older than the one it serves".to_owned()),
+    }
+}
+
+/// The lock of the update, once no other update holds it: at most the time
+/// an install may take ([`update::INSTALL_TIMEOUT`]).
+fn wait_for_update_lock(home: &Path) -> Result<update::UpdateLock, String> {
+    let deadline = std::time::Instant::now() + update::INSTALL_TIMEOUT;
+    loop {
+        match update::UpdateLock::try_acquire(home) {
+            Ok(Some(lock)) => return Ok(lock),
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+            Ok(None) => {
+                return Err(
+                    "another update of the program is still in work: try again when it ends"
+                        .to_owned(),
+                );
+            }
+            Err(error) => return Err(format!("cannot take the lock of the update: {error}")),
+        }
+    }
 }
 
 pub struct ThisComputer;
@@ -152,8 +209,8 @@ impl System for ThisComputer {
         open_url::open_url(url)
     }
 
-    fn install_program(&self, home: &Path) -> io::Result<Installed> {
-        install::install(home)
+    fn install_program(&self, home: &Path, by_double_click: bool) -> io::Result<Installed> {
+        install::install(home, by_double_click)
     }
 
     fn update_program(
@@ -259,6 +316,70 @@ impl System for ThisComputer {
         }
         record
     }
+
+    fn trash_download(&self, home: &Path) {
+        #[cfg(target_os = "macos")]
+        trash_installed_download(home);
+        #[cfg(not(target_os = "macos"))]
+        let _ = home;
+    }
+}
+
+/// Moves the downloaded app that runs to the Trash when the person put it
+/// among the apps ([`installed_download`]), and only while the app of this
+/// user is there: the person keeps one Archestra among the apps, never
+/// none. The Trash, not a delete: the person can take the app back.
+#[cfg(target_os = "macos")]
+fn trash_installed_download(home: &Path) {
+    use crate::tray::launcher;
+
+    let Ok(program) = std::env::current_exe() else {
+        return;
+    };
+    let Some(download) = installed_download(&program, home) else {
+        return;
+    };
+    let own = launcher::app_path(home);
+    // A link to the app of this user is that app under another path.
+    if !launcher::app_program(&own).is_file() || install::same_file(&download, &own) {
+        return;
+    }
+    match launcher::move_to_trash(&download) {
+        Ok(()) => tracing::info!(
+            app = %download.display(),
+            "the downloaded app is in the Trash: the app of this user is the one among the apps"
+        ),
+        Err(error) => tracing::warn!(
+            %error,
+            app = %download.display(),
+            "the downloaded app is not in the Trash: the apps list it beside the app of this user"
+        ),
+    }
+}
+
+/// The downloaded app of `program` that a person put among the apps: an
+/// app directly in `/Applications`, or in `~/Applications` under another
+/// name than the app of this user ([`crate::tray::launcher::app_path`]).
+/// The setup makes the app of this user and starts the tray icon from it,
+/// so this one is a second Archestra in Launchpad and Spotlight from then
+/// on. `None`: the program of no app, the app of this user itself, and an
+/// app that is not among the apps: on the disk image (a volume that cannot
+/// be written), in the folder of its download, or run by macOS from a
+/// folder of its own (App Translocation).
+#[cfg(any(target_os = "macos", test))]
+fn installed_download(program: &Path, home: &Path) -> Option<PathBuf> {
+    use crate::tray::launcher;
+
+    let app = launcher::app_of_program(program)?;
+    let translocated = app
+        .components()
+        .any(|part| part.as_os_str() == "AppTranslocation");
+    if translocated || app == launcher::app_path(home) {
+        return None;
+    }
+    let folder = app.parent()?;
+    (folder == Path::new("/Applications") || folder == home.join("Applications"))
+        .then(|| app.to_path_buf())
 }
 
 /// The folder where the download of `program` has its context file
@@ -287,16 +408,53 @@ fn folder_of_download(program: &Path, home: &Path) -> Option<PathBuf> {
 /// Puts a downloaded program into `~/.archestra/bin`. With `archestra` in
 /// the background, the program does it itself and starts `archestra` again
 /// on it, as `archestra update` does.
-fn install_downloaded(home: &Path, downloaded: &Path) -> io::Result<()> {
+fn install_downloaded(
+    home: &Path,
+    downloaded: &Path,
+    version: Option<(u64, u64, u64)>,
+) -> io::Result<()> {
+    // The download says its own version before it goes anywhere: the
+    // manifest names a version, and the file it serves may be another one.
+    // Only forward: an older program, or one that names no version, is not
+    // installed.
+    let installer = match (install::probe_version(downloaded), version) {
+        (install::Probe::Named(theirs), Some(served)) if theirs >= served => theirs,
+        (install::Probe::Unknown, _) => {
+            return Err(io::Error::other(
+                "the downloaded program did not say its version in time: try again",
+            ));
+        }
+        _ => {
+            return Err(io::Error::other(
+                "the downloaded program is not the version that the deployment names",
+            ));
+        }
+    };
     if !install::runs_in_the_background(home) {
-        return install::replace_program(downloaded, &layout::program_path(home));
+        let target = layout::program_path(home);
+        // Never in place of a program that is newer, or that may be (it
+        // did not say its version in time).
+        if target.is_file() && install::keeps_installed(install::probe_version(&target), version) {
+            return Ok(());
+        }
+        return install::replace_program(downloaded, &target);
     }
     let mut command = Command::new(downloaded);
     command
         .args(update::install_arguments())
         .stdin(std::process::Stdio::null());
+    // This run holds the lock of the update for the install.
+    update::hand_the_lock(&mut command, Some(installer));
     crate::bridge::process_tree::share_console(&mut command);
-    let status = command.status()?;
+    // At most the time an install may take: one that hangs is stopped, so
+    // it never holds the lock of the update for good.
+    let child = command.spawn()?;
+    let _ends_with_this = update::end_with_this_process(&child);
+    let Some(status) = update::wait_at_most(child, update::INSTALL_TIMEOUT) else {
+        return Err(io::Error::other(
+            "the downloaded program did not finish installing itself in time and was stopped",
+        ));
+    };
     if status.success() {
         Ok(())
     } else {
@@ -342,6 +500,76 @@ mod tests {
         );
     }
 
+    /// Only a downloaded app that the person put among the apps goes to
+    /// the Trash after its setup: never the app of this user, the app on
+    /// the disk image, one that macOS runs from a folder of its own, or a
+    /// program of no app.
+    #[test]
+    fn only_a_download_among_the_apps_goes_to_the_trash() {
+        use super::installed_download;
+
+        let home = Path::new("/Users/me");
+        let program = |app: &str| PathBuf::from(app).join("Contents/MacOS/archestra");
+        let download = |app: &str| installed_download(&program(app), home);
+
+        // Dragged to Applications, under any name.
+        assert_eq!(
+            download("/Applications/Archestra.app"),
+            Some(PathBuf::from("/Applications/Archestra.app"))
+        );
+        assert_eq!(
+            download("/Applications/Archestra 2.app"),
+            Some(PathBuf::from("/Applications/Archestra 2.app"))
+        );
+        // A second app beside the app of this user.
+        assert_eq!(
+            download("/Users/me/Applications/Archestra copy.app"),
+            Some(PathBuf::from("/Users/me/Applications/Archestra copy.app"))
+        );
+
+        // The app of this user: the tray icon runs from it.
+        assert_eq!(download("/Users/me/Applications/Archestra.app"), None);
+        // On the disk image, which cannot be written, and in the folder of
+        // a download.
+        assert_eq!(download("/Volumes/Archestra/Archestra.app"), None);
+        assert_eq!(
+            download("/Volumes/Archestra/Applications/Archestra.app"),
+            None
+        );
+        assert_eq!(download("/Users/me/Downloads/Archestra.app"), None);
+        assert_eq!(
+            download("/Users/me/Downloads/Applications/Archestra.app"),
+            None
+        );
+        // Deeper in Applications: a folder that the person made.
+        assert_eq!(download("/Applications/Tools/Archestra.app"), None);
+        // The apps of another user are not this person's.
+        assert_eq!(download("/Users/other/Applications/Archestra.app"), None);
+        // Run by macOS from a folder of its own (App Translocation).
+        assert_eq!(
+            download("/private/var/folders/ab/T/AppTranslocation/0A1B/d/Archestra.app"),
+            None
+        );
+        // Wherever that folder is: also with a home folder inside it.
+        let inside = Path::new("/private/var/AppTranslocation/0A1B");
+        assert_eq!(
+            installed_download(
+                &program("/private/var/AppTranslocation/0A1B/Applications/Archestra 2.app"),
+                inside
+            ),
+            None
+        );
+        // A program of no app: the file in `~/.archestra/bin`, a build.
+        assert_eq!(
+            installed_download(Path::new("/Applications/archestra"), home),
+            None
+        );
+        assert_eq!(
+            installed_download(Path::new("/Users/me/.archestra/bin/archestra"), home),
+            None
+        );
+    }
+
     use std::io::{BufRead, BufReader, Write};
     use std::net::{TcpListener, TcpStream};
     use std::sync::mpsc;
@@ -350,7 +578,9 @@ mod tests {
     use crate::program;
 
     /// The program that the test deployment serves.
-    const SERVED: &[u8] = b"the program that the deployment serves";
+    /// A stand-in that names the version it is served as, where a script
+    /// runs.
+    const SERVED: &[u8] = b"#!/bin/sh\necho 'archestra 99.0.0'\n";
 
     /// A deployment that keeps each connection open, as a real one does:
     /// its manifest, and its program for any computer.
@@ -399,6 +629,32 @@ mod tests {
         }
     }
 
+    /// A download that names an older version than the deployment says, or
+    /// none, replaces nothing: only forward.
+    #[cfg(unix)]
+    #[test]
+    fn a_download_older_than_the_manifest_says_is_not_installed() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let home = tempfile::tempdir().expect("home");
+        let target = layout::program_path(home.path());
+        std::fs::create_dir_all(target.parent().expect("bin")).expect("bin");
+        std::fs::write(&target, "#!/bin/sh\necho 'archestra 1.5.0'\n").expect("installed");
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755)).expect("mode");
+        let downloaded = home.path().join("downloaded");
+        for script in ["#!/bin/sh\necho 'archestra 1.0.0'\n", "#!/bin/sh\nexit 0\n"] {
+            std::fs::write(&downloaded, script).expect("download");
+            std::fs::set_permissions(&downloaded, std::fs::Permissions::from_mode(0o755))
+                .expect("mode");
+            assert!(install_downloaded(home.path(), &downloaded, Some((2, 0, 0))).is_err());
+            assert_eq!(
+                install::program_version(&target),
+                Some((1, 5, 0)),
+                "the installed program stays"
+            );
+        }
+    }
+
     /// The run asks the deployment for its manifest in its own runtime, and
     /// its client keeps that connection open. The download has another
     /// runtime: on that connection it would wait for ever.
@@ -429,10 +685,17 @@ mod tests {
         let got = got
             .recv_timeout(Duration::from_secs(30))
             .expect("the download ends");
-        assert_eq!(got, Ok(()));
-        assert_eq!(
-            std::fs::read(layout::program_path(home.path())).expect("the installed program"),
-            SERVED
-        );
+        // Windows cannot run the stand-in: it names no version, so it is
+        // not installed, and the run does not go on with it.
+        if cfg!(unix) {
+            assert_eq!(got, Ok(()));
+            assert_eq!(
+                std::fs::read(layout::program_path(home.path())).expect("the installed program"),
+                SERVED
+            );
+        } else {
+            assert!(got.is_err());
+            assert!(!layout::program_path(home.path()).exists());
+        }
     }
 }

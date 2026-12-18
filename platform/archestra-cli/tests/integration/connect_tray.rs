@@ -13,8 +13,7 @@ use archestra_cli::contexts::Contexts;
 use archestra_cli::contexts::commands::ContextCommand;
 use archestra_cli::links::commands::{self as link_commands, HANDED_TO_TRAY, PRESS_ENTER};
 use archestra_cli::tray::actions::{
-    self, AtLogin, Cancel, Desktop, FileQuestion, Line, Notice, Program, Ran, Runs, Seams,
-    TextQuestion,
+    self, Cancel, Desktop, FileQuestion, Line, Notice, Program, Ran, Runs, Seams, TextQuestion,
 };
 use archestra_cli::tray::model::{self, Action, AppStatus, Entry};
 use archestra_cli::tray::snapshot::{self, Sources};
@@ -279,21 +278,6 @@ impl Desktop for Screen {
     }
 }
 
-/// The start at login of the tray icon, in memory.
-#[derive(Default)]
-struct Login(Cell<bool>);
-
-impl AtLogin for Login {
-    fn is_on(&self) -> bool {
-        self.0.get()
-    }
-
-    fn set(&self, on: bool) -> Result<(), String> {
-        self.0.set(on);
-        Ok(())
-    }
-}
-
 impl World {
     /// The contexts of the tray tests: `(name, address)`, the first one
     /// current.
@@ -311,13 +295,11 @@ impl World {
         let env = self.computer.env(false);
         let program = InProcess::new(self, machine);
         let runs = Runs::default();
-        let login = Login::default();
         let seams = Seams {
             env: &env,
             runner: &SystemRunner,
             program: &program,
             desktop: screen,
-            at_login: &login,
             runs: &runs,
         };
         assert_eq!(actions::perform(action, &seams), actions::After::Nothing);
@@ -336,8 +318,6 @@ impl World {
             runs: &Runs::default(),
             check: None,
             asked: &[],
-            at_login: false,
-            upload: false,
             signs: false,
         });
         assert_eq!(
@@ -362,26 +342,24 @@ impl World {
             runs: &Runs::default(),
             check: None,
             asked: &[],
-            at_login: false,
-            upload: false,
             signs: false,
         });
-        // The apps are behind the line of the clients.
-        let clients = model::menu(&state)
+        // The apps are lines of the menu itself, each with its logo.
+        model::menu(&state)
             .into_iter()
             .find_map(|entry| match entry {
-                Entry::Submenu { label, entries, .. } if label.starts_with("Clients · ") => {
-                    Some(entries)
+                // A line of a state while a run works on the app, else the
+                // line that opens it.
+                Entry::Stated {
+                    label: line,
+                    icon: model::Icon { app: Some(_), .. },
+                    ..
                 }
-                _ => None,
-            })
-            .unwrap_or_default();
-        clients
-            .into_iter()
-            .find_map(|entry| match entry {
-                Entry::Item { label: line, .. } if line.starts_with(&format!("{label} · ")) => {
-                    Some(line)
-                }
+                | Entry::Item {
+                    label: line,
+                    icon: Some(model::Icon { app: Some(_), .. }),
+                    ..
+                } if line.starts_with(&format!("{label} · ")) => Some(line),
                 _ => None,
             })
             .unwrap_or_default()
@@ -486,9 +464,9 @@ fn the_status_of_a_connect_follows_the_command_to_the_sign_in() {
     );
     assert_eq!(waiting.rows[0].note, None, "the code is under the body");
     assert!(drawn.iter().any(|view| {
-        view.title == "Sign in to the MCP gateway"
+        view.title == "Connect to the MCP gateway"
             && view.body.as_deref()
-                == Some("Finish the sign-in of Claude Code in the browser tab that opened.")
+                == Some("Finish connecting Claude Code in the browser tab that opened.")
             && view
                 .rows
                 .last()
@@ -504,7 +482,7 @@ fn the_status_of_a_connect_follows_the_command_to_the_sign_in() {
     assert_eq!(rows[0], "Approval in the browser | Approved");
     assert_eq!(
         rows.last().map(String::as_str),
-        Some("Sign-in to the MCP gateway | Signed in")
+        Some("Connection to the MCP gateway | Connected")
     );
     assert!(
         rows[1..rows.len() - 1]
@@ -536,12 +514,12 @@ fn a_sign_in_that_did_not_finish_is_needed_and_the_menu_runs_it() {
     world.click(&Action::Connect { app: "claude-code" }, &machine, &screen);
     assert_eq!(
         screen.texts(),
-        ["Claude Code is set up. Sign-in needed: use Sign in to the MCP gateway in the menu."]
+        ["Claude Code is set up, and finishes connecting when first used."]
     );
     assert!(screen.notices.borrow()[0].failed);
     assert_eq!(
         world.app_line(&machine, "Claude Code"),
-        "Claude Code · Sign-in needed"
+        "Claude Code · Finish connecting"
     );
 
     let screen = Screen::default();
@@ -702,8 +680,6 @@ fn the_menu_adds_a_deployment_from_its_profile_and_removes_one_with_its_apps() {
         runs: &Runs::default(),
         check: None,
         asked: &[],
-        at_login: false,
-        upload: false,
         signs: false,
     });
     assert!(matches!(
@@ -721,7 +697,7 @@ fn a_context_link_adds_the_deployment_of_the_page_and_uses_it() {
     let machine = Machine::default();
     let env = world.computer.env(false);
     let program = InProcess::new(&world, &machine);
-    let (runs, login) = (Runs::default(), Login::default());
+    let runs = Runs::default();
     let encoded = world.mock.base_url.replace(':', "%3A").replace('/', "%2F");
     let link = format!("archestra://context?url={encoded}");
     let host = world.mock.base_url.trim_start_matches("http://").to_owned();
@@ -733,7 +709,6 @@ fn a_context_link_adds_the_deployment_of_the_page_and_uses_it() {
                 runner: &SystemRunner,
                 program: &program,
                 desktop: screen,
-                at_login: &login,
                 runs: &runs,
             },
         );
@@ -788,8 +763,6 @@ fn the_disconnect_of_a_deployment_takes_its_clients_off_and_its_connect_brings_t
             runs: &Runs::default(),
             check: None,
             asked: &[],
-            at_login: false,
-            upload: false,
             signs: false,
         });
         let menu = model::menu(&state);
@@ -848,7 +821,7 @@ fn the_disconnect_of_a_deployment_takes_its_clients_off_and_its_connect_brings_t
         .collect();
     assert_eq!(rows[0], "Claude Code | Connected");
     assert!(
-        rows.contains(&"Sign-in to the MCP gateway | Signed in".to_owned()),
+        rows.contains(&"Connection to the MCP gateway | Connected".to_owned()),
         "the app kept its sign-in: {rows:?}"
     );
     assert!(
@@ -945,8 +918,6 @@ fn the_disconnect_of_a_deployment_takes_its_clients_off_and_its_connect_brings_t
         runs: &Runs::default(),
         check: None,
         asked: &[],
-        at_login: false,
-        upload: false,
         signs: false,
     });
     let menu = model::menu(&state);
@@ -954,18 +925,23 @@ fn the_disconnect_of_a_deployment_takes_its_clients_off_and_its_connect_brings_t
         menu[0],
         Entry::Item {
             label: "staging · Disconnected".to_owned(),
+            subtitle: None,
             action: Some(Action::UseContext {
                 name: "staging".to_owned()
             }),
             mark: model::Mark::None,
             icon: None,
+            help: None,
         }
     );
     assert_eq!(model::health(&state), model::Health::NotConnected);
     assert!(
         !menu.iter().any(|entry| matches!(
             entry,
-            Entry::Submenu { label, .. } if label.starts_with("Clients")
+            Entry::Item {
+                icon: Some(model::Icon { app: Some(_), .. }),
+                ..
+            }
         )),
         "no client has a line with no deployment"
     );
@@ -981,7 +957,7 @@ fn a_link_handed_over_runs_the_connect_of_its_context() {
     let machine = Machine::default();
     let env = world.computer.env(false);
     let program = InProcess::new(&world, &machine);
-    let (screen, runs, login) = (Screen::default(), Runs::default(), Login::default());
+    let (screen, runs) = (Screen::default(), Runs::default());
     let encoded = world.mock.base_url.replace(':', "%3A").replace('/', "%2F");
     actions::follow_link(
         &format!("archestra://connect?url={encoded}&app=claude-code"),
@@ -990,7 +966,6 @@ fn a_link_handed_over_runs_the_connect_of_its_context() {
             runner: &SystemRunner,
             program: &program,
             desktop: &screen,
-            at_login: &login,
             runs: &runs,
         },
     );
@@ -1013,7 +988,7 @@ fn a_link_with_a_run_runs_the_connect_with_the_run() {
     let machine = Machine::default();
     let env = world.computer.env(false);
     let program = InProcess::new(&world, &machine);
-    let (screen, runs, login) = (Screen::default(), Runs::default(), Login::default());
+    let (screen, runs) = (Screen::default(), Runs::default());
     let encoded = world.mock.base_url.replace(':', "%3A").replace('/', "%2F");
     actions::follow_link(
         &format!("archestra://connect?url={encoded}&run={RUN}"),
@@ -1022,7 +997,6 @@ fn a_link_with_a_run_runs_the_connect_with_the_run() {
             runner: &SystemRunner,
             program: &program,
             desktop: &screen,
-            at_login: &login,
             runs: &runs,
         },
     );
@@ -1063,10 +1037,41 @@ fn the_check_asks_the_deployment_what_it_offers_and_serves() {
     served["programVersion"] = json!("9.9.9");
     served["programSha256"] = json!("a".repeat(64));
     world.mock.set_manifest(served);
-    assert_eq!(
-        snapshot::check(&home, &world.mock.base_url).update,
-        Some(Some("9.9.9".to_owned()))
-    );
+    // A file that does not start cannot say its version: it may be newer,
+    // so it is no reason to update.
+    assert_eq!(snapshot::check(&home, &world.mock.base_url).update, None);
+
+    // The installed program names no version (`--version` is unknown to
+    // it): it is from before it, so every program that names one is newer.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::write(&program, "#!/bin/sh\nexit 2\n").expect("program");
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("mode");
+        let found = snapshot::check(&home, &world.mock.base_url).update;
+        assert_eq!(
+            found.as_ref().and_then(|update| update.version.as_deref()),
+            Some("9.9.9")
+        );
+        assert_eq!(found.map(|update| update.sha256), Some("a".repeat(64)));
+    }
+
+    // An installed program of a newer version stays: what an older one is
+    // served is no update.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::write(&program, "#!/bin/sh\necho 'archestra 99.0.0'\n").expect("program");
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("mode");
+        assert_eq!(snapshot::check(&home, &world.mock.base_url).update, None);
+        std::fs::write(&program, "#!/bin/sh\necho 'archestra 9.9.9'\n").expect("program");
+        // The same version with other bytes is another build: an update.
+        assert!(
+            snapshot::check(&home, &world.mock.base_url)
+                .update
+                .is_some()
+        );
+    }
 
     // An Archestra from before the command answers: it is there, and its
     // Connect page sets up each app.
@@ -1093,6 +1098,28 @@ fn the_check_asks_the_deployment_what_it_offers_and_serves() {
     let check = snapshot::check(&home, &format!("http://{address}"));
     assert!(!check.reachable);
     assert_eq!(check.offered, None);
+
+    // A manifest of a newer format: what the deployment offers is not
+    // known, but the program it serves comes from its own route, so the
+    // tray icon gets the update that reads the new format.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::write(&program, "#!/bin/sh\necho 'archestra 0.0.1'\n").expect("program");
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("mode");
+        let mut newer = manifest();
+        newer["format"] = json!(99);
+        newer["programVersion"] = json!("9.9.9");
+        newer["programSha256"] = json!("b".repeat(64));
+        world.mock.set_manifest(newer);
+        let check = snapshot::check(&home, &world.mock.base_url);
+        assert!(check.reachable);
+        assert_eq!(check.offered, None);
+        assert_eq!(
+            check.update.map(|update| update.sha256),
+            Some("b".repeat(64))
+        );
+    }
 }
 
 /// An icon of a deployment: the one that the deployment's own tests write
@@ -1429,7 +1456,7 @@ fn a_double_click_that_starts_the_tray_icon_closes_its_window_by_itself() {
 
 /// Where there is no tray (Linux with no desktop session, as here with no
 /// variables) the real program says so, ends with 0 and touches nothing:
-/// no lock, no log file, no start at login.
+/// no lock, no log file.
 #[cfg(target_os = "linux")]
 #[test]
 fn the_real_program_has_no_tray_icon_on_this_system() {

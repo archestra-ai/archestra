@@ -188,9 +188,8 @@ function ConnectedNextSteps({ deviceName }: { deviceName: string | null }) {
       <p className="text-muted-foreground">
         <span>See your device on the </span>
         <Link href={DEVICES_HREF} className="underline">
-          Device tab
+          Connect page
         </Link>
-        <span> of Personal Settings</span>
         <span>.</span>
       </p>
     </>

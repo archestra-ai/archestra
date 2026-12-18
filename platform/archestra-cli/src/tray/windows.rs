@@ -7,10 +7,11 @@
 //! state of the tray icon is a thread-local of that thread, because the
 //! window procedure is a plain function. Each click runs on a thread of its
 //! own (a worker), so the menu never waits: the dialogs of a worker are
-//! windows of that thread, and its notifications are balloons of the icon.
+//! windows of that thread. The tray icon shows no notifications or
+//! balloons: a notice goes to the log ([`actions::log_notice`]).
 //!
 //! A connect, a sign-in and a disconnect show their steps in the submenu
-//! of their app; the step that waits for the person is a balloon.
+//! of their app, with the step that waits for the person.
 //!
 //! Two more threads: one takes the messages of other runs
 //! ([`super::handover`]), one asks the current Archestra for its manifest
@@ -29,7 +30,6 @@ mod menu_icons;
 mod menu_tip;
 mod open_menu;
 mod theme;
-mod upload_window;
 
 use std::cell::RefCell;
 use std::io;
@@ -65,45 +65,38 @@ use windows_sys::Win32::UI::HiDpi::{
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows_sys::Win32::UI::Shell::{
-    FOLDERID_Downloads, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_INFO, NIIF_LARGE_ICON,
-    NIIF_USER, NIIF_WARNING, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
-    SHGetKnownFolderPath, Shell_NotifyIconW,
+    FOLDERID_Downloads, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
+    NOTIFYICONDATAW, SHGetKnownFolderPath, Shell_NotifyIconW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, BS_DEFPUSHBUTTON, BS_PUSHBUTTON, CreateIconFromResourceEx, CreatePopupMenu,
     CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyWindow, DispatchMessageW, EC_LEFTMARGIN,
     EC_RIGHTMARGIN, EN_KILLFOCUS, EN_SETFOCUS, ES_AUTOHSCROLL, GetClientRect, GetCursorPos,
     GetDlgCtrlID, GetDlgItem, GetMessageW, GetWindowTextLengthW, GetWindowTextW, HICON, HMENU,
-    ICON_BIG, ICON_SMALL, IDC_ARROW, IDCANCEL, IDI_APPLICATION, IDI_WARNING, IDOK, IMAGE_ICON,
-    IsDialogMessageW, LR_DEFAULTCOLOR, LoadCursorW, LoadIconW, LoadImageW, MF_CHECKED, MF_GRAYED,
-    MF_POPUP, MF_SEPARATOR, MF_STRING, MSG, MoveWindow, NONCLIENTMETRICSW, PostMessageW,
-    PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SM_CXICON, SM_CXSMICON,
-    SPI_GETNONCLIENTMETRICS, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW,
-    SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON,
-    TrackPopupMenu, TranslateMessage, WM_APP, WM_CLOSE, WM_COMMAND, WM_CTLCOLORBTN,
-    WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_LBUTTONUP,
-    WM_MENUSELECT, WM_NULL, WM_RBUTTONUP, WM_SETFONT, WM_SETICON, WM_SETTINGCHANGE,
-    WM_SYSCOLORCHANGE, WM_THEMECHANGED, WM_TIMER, WNDCLASSEXW, WS_CAPTION, WS_CHILD,
-    WS_EX_APPWINDOW, WS_EX_DLGMODALFRAME, WS_OVERLAPPED, WS_POPUP, WS_SYSMENU, WS_TABSTOP,
-    WS_VISIBLE,
+    ICON_BIG, ICON_SMALL, IDC_ARROW, IDCANCEL, IDI_APPLICATION, IDOK, IsDialogMessageW,
+    LR_DEFAULTCOLOR, LoadCursorW, LoadIconW, MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR,
+    MF_STRING, MSG, MoveWindow, NONCLIENTMETRICSW, PostMessageW, PostQuitMessage, RegisterClassExW,
+    RegisterWindowMessageW, SM_CXICON, SM_CXSMICON, SPI_GETNONCLIENTMETRICS, SW_SHOW,
+    SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetTimer, SetWindowPos,
+    ShowWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_APP, WM_CLOSE,
+    WM_COMMAND, WM_CTLCOLORBTN, WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED,
+    WM_ERASEBKGND, WM_LBUTTONUP, WM_MENUSELECT, WM_NULL, WM_RBUTTONUP, WM_SETFONT, WM_SETICON,
+    WM_SETTINGCHANGE, WM_SYSCOLORCHANGE, WM_THEMECHANGED, WM_TIMER, WNDCLASSEXW, WS_CAPTION,
+    WS_CHILD, WS_EX_APPWINDOW, WS_EX_DLGMODALFRAME, WS_OVERLAPPED, WS_POPUP, WS_SYSMENU,
+    WS_TABSTOP, WS_VISIBLE,
 };
 
-use super::actions::sessions::{Confirmed, UploadDialog};
-use super::actions::{
-    self, After, AtLogin, Desktop, FileQuestion, Notice, Prompts, Runs, Seams, TextQuestion,
-};
+use super::actions::{self, After, Desktop, FileQuestion, Notice, Runs, Seams, TextQuestion};
 use super::badge;
 use super::brand;
 use super::child::ChildProgram;
 use super::handover::{Listener, Message};
-use super::login::{self, TrayLogin};
 use super::look::{self, Look, Paint};
 use super::model::{self, Action, Entry, Health, Icon, Mark, PRODUCT};
 use super::sessions_watch::Watch;
 use super::snapshot::{self, Asked, Check, Face, Sources};
 use super::status::Tracked;
 use super::{START_WAIT, TrayArgs};
-use crate::bridge::autostart::SystemRunKey;
 use crate::bridge::win32::wide;
 use crate::connect::SystemRunner;
 use crate::connect::paths::Environment;
@@ -119,8 +112,8 @@ const INBOX_MESSAGE: u32 = WM_APP + 2;
 const RESTART_MESSAGE: u32 = WM_APP + 3;
 /// A worker asks the tray icon to end.
 const QUIT_MESSAGE: u32 = WM_APP + 4;
-/// The watch of the sessions asks to offer their upload.
-const OFFER_SESSIONS_MESSAGE: u32 = WM_APP + 5;
+/// The watch of the sessions asks for the periodic upload.
+const PERIODIC_UPLOAD_MESSAGE: u32 = WM_APP + 5;
 /// A run changed or ended: the menu that is open shows it.
 const MENU_CHANGED_MESSAGE: u32 = WM_APP + 6;
 /// A run started or ended: the icon is brought up to date now, not at the
@@ -170,13 +163,10 @@ struct Shared {
     window: Window,
     icons: Mutex<TrayIcons>,
     runs: Runs,
-    login: TrayLogin<SystemRunKey>,
     /// The last check of the current Archestra.
     check: Mutex<Option<Check>>,
     /// The program that the runs start: this one.
     program: PathBuf,
-    /// The steps that waited for the person, notified once each.
-    prompts: Prompts,
     /// The hosts window that is open ([`hosts_window`]): its handle, 0
     /// with none.
     hosts_window: Mutex<usize>,
@@ -184,8 +174,8 @@ struct Shared {
     asked: Mutex<Vec<Asked>>,
     /// Wakes the check of the current Archestra.
     wake: Mutex<Sender<()>>,
-    /// Offers the upload of the Claude Code sessions, once for each
-    /// context.
+    /// Counts the Claude Code sessions to upload, and starts the periodic
+    /// upload.
     sessions: Arc<Watch>,
     /// What the tray icon connected on its own lately.
     auto: actions::AutoConnect,
@@ -226,8 +216,7 @@ impl Shared {
 }
 
 /// The icons of the tray icon, made for the scale of the notification
-/// area: the one in it, and the large ones of the notifications. The
-/// handles are numbers: the workers show notifications too.
+/// area. The handles are numbers, so the icons can move between threads.
 struct TrayIcons {
     dpi: u32,
     /// The brand they are of ([`brand::follow`]), and whether they are the
@@ -237,10 +226,6 @@ struct TrayIcons {
     /// The one in the notification area, with the badge of each state of
     /// the connection, in the order of [`HEALTHS`].
     tray: [usize; HEALTHS.len()],
-    /// The logo, for a notification of a run that went well.
-    logo: usize,
-    /// The warning of the system, for one that did not.
-    warning: usize,
 }
 
 impl TrayIcons {
@@ -249,21 +234,13 @@ impl TrayIcons {
     /// the program.
     fn at(dpi: u32, revision: u64, dark: bool) -> Self {
         let ico = brand::current().ico(dark);
-        // SAFETY: plain calls.
-        let (small, large) = unsafe {
-            (
-                GetSystemMetricsForDpi(SM_CXSMICON, dpi),
-                GetSystemMetricsForDpi(SM_CXICON, dpi),
-            )
-        };
-        let notification = look::notification_icon_size(large);
+        // SAFETY: plain call.
+        let small = unsafe { GetSystemMetricsForDpi(SM_CXSMICON, dpi) };
         Self {
             dpi,
             revision,
             dark,
             tray: HEALTHS.map(|health| badged_icon(&ico, small, health) as usize),
-            logo: icon_of(&ico, notification) as usize,
-            warning: warning_icon(notification) as usize,
         }
     }
 
@@ -274,7 +251,7 @@ impl TrayIcons {
     }
 
     fn destroy(&self) {
-        for icon in self.tray.into_iter().chain([self.logo, self.warning]) {
+        for icon in self.tray {
             if icon != 0 {
                 // SAFETY: an icon that this made, not a shared one.
                 unsafe { DestroyIcon(icon as HICON) };
@@ -320,17 +297,17 @@ thread_local! {
 /// Runs `archestra tray --foreground`: the tray icon in this process, until
 /// Quit.
 pub fn run(home: &Path, args: TrayArgs) -> ExitCode {
-    // Started by the Run key, the program got a console window of its own:
-    // close it. A console that it shares (a terminal) stays.
+    // Started with no terminal (a link, a double-click, the Run key of an
+    // older program), the program got a console window of its own: close
+    // it. A console that it shares (a terminal) stays.
     crate::bridge::win32::close_own_console();
 
-    let login = login::of_this_user(home);
     let wait = if args.after_update {
         START_WAIT
     } else {
         Duration::ZERO
     };
-    let lock = match super::prepare(home, wait, &login) {
+    let lock = match super::prepare(home, wait, || super::leave_the_start_at_login(home)) {
         Ok(Some(lock)) => lock,
         Ok(None) => {
             info!("a tray icon runs already");
@@ -343,7 +320,8 @@ pub fn run(home: &Path, args: TrayArgs) -> ExitCode {
         }
     };
     super::list_among_the_apps(home);
-    match show(home, args, login) {
+    super::start_the_bridge(home);
+    match show(home) {
         Ok(()) => {
             drop(lock);
             ExitCode::SUCCESS
@@ -356,7 +334,7 @@ pub fn run(home: &Path, args: TrayArgs) -> ExitCode {
 }
 
 /// Shows the icon and runs the message loop until Quit.
-fn show(home: &Path, args: TrayArgs, login: TrayLogin<SystemRunKey>) -> io::Result<()> {
+fn show(home: &Path) -> io::Result<()> {
     let listener = Listener::bind(home)?;
     let window = make_window(CLASS_NAME, Some(window_procedure))?;
     // Before the first menu: menus take the theme when they are made.
@@ -374,23 +352,21 @@ fn show(home: &Path, args: TrayArgs, login: TrayLogin<SystemRunKey>) -> io::Resu
             theme::taskbar_is_dark(),
         )),
         runs: Runs::default(),
-        login,
         check: Mutex::new(None),
         program: std::env::current_exe()?,
-        prompts: Prompts::default(),
         hosts_window: Mutex::new(0),
         asked: Mutex::default(),
         wake: Mutex::new(wake),
         sessions: Watch::start(home, {
             let window = Window::of(window);
-            move || window.post(OFFER_SESSIONS_MESSAGE)
+            move || window.post(PERIODIC_UPLOAD_MESSAGE)
         }),
 
         auto: actions::AutoConnect::default(),
     });
     let (inbox_sender, inbox) = mpsc::channel();
     let face = face_now(&shared);
-    // At login the taskbar may not be there yet: the timer tries again.
+    // The taskbar may not be there yet: the timer tries again.
     let shown = notify_icon(&shared, NIM_ADD, &face)
         .inspect_err(|error| warn!(%error, "the tray icon is not in the taskbar yet"))
         .is_ok();
@@ -406,14 +382,11 @@ fn show(home: &Path, args: TrayArgs, login: TrayLogin<SystemRunKey>) -> io::Resu
     });
     listen(listener, inbox_sender, shared.window);
     check_now_and_then(Arc::clone(&shared), woken);
-    if args.after_setup {
-        balloon(&shared, actions::set_up_notice(home));
-    }
+    // A click on Apply on a proposal's page: applied at once, then shown.
+    let proposals = Arc::clone(&shared);
+    super::dreamer_watch::start(home, move || proposals.ask_again());
     // SAFETY: the window is ours; no timer procedure: WM_TIMER comes to it.
     unsafe { SetTimer(window, TIMER_ID, REFRESH_INTERVAL.as_millis() as u32, None) };
-    // One "Start at login" for everything: a tray icon of before left the
-    // MCP bridge with a switch of its own.
-    actions::keep_bridge_login(home, shared.login.is_on(), &OsBridge, &shared.runs);
     info!("the tray icon runs");
 
     let mut message = MSG::default();
@@ -454,7 +427,8 @@ fn listen(mut listener: Listener, inbox: Sender<Message>, window: Window) {
 /// switch of the context, and then about every minute, or sooner after no
 /// answer, each wait with its jitter ([`snapshot::check_wait`]), and
 /// starts again from a program that an update installed meanwhile
-/// ([`super::instance::restart_for_installed`]). The badge
+/// ([`super::instance::restart_for_installed`]), or installs the update
+/// that the check found ([`actions::update_due`]). The badge
 /// of the icon follows the network.
 /// The connected apps are asked whether they are signed in at the start,
 /// after a switch, and every ten minutes: that runs their commands.
@@ -475,15 +449,27 @@ fn check_now_and_then(shared: Arc<Shared>, woken: Receiver<()>) {
                     After::Nothing
                 });
             }
-            *shared.check.lock().unwrap_or_else(PoisonError::into_inner) = check;
+            let running = super::instance::at_start(&shared.home);
+            // What an earlier version left of an old setup, and that keeps
+            // an app from starting, goes.
+            super::sweep_leftovers(&shared.home, shared.runs.quiet());
             // An update installed another program while the tray icon ran:
-            // it starts again from it, when no run or dialog is open.
-            if super::instance::restart_for_installed(
-                &shared.home,
-                super::instance::at_start(&shared.home),
-                shared.runs.quiet(),
-            ) {
+            // it starts again from it once the tray icon is ready (no run,
+            // window or open menu holds it).
+            let ready = shared.runs.quiet();
+            let restarting = super::instance::restart_for_installed(&shared.home, running, ready);
+            // Else the program that the check found is installed now, by
+            // itself: the menu has no line that updates.
+            let update = !restarting
+                && actions::update_due(&shared.home, check.as_ref(), running, &shared.runs);
+            shared.runs.note_pending(
+                !ready && actions::update_pending(&shared.home, check.as_ref(), running),
+            );
+            *shared.check.lock().unwrap_or_else(PoisonError::into_inner) = check;
+            if restarting {
                 shared.window.post(RESTART_MESSAGE);
+            } else if update {
+                work(Arc::clone(&shared), actions::update_by_itself);
             }
             if asked_apps.is_none_or(|at| at.elapsed() >= snapshot::ASK_APPS_INTERVAL) {
                 shared.ask_apps();
@@ -574,7 +560,10 @@ unsafe extern "system" fn window_procedure(
             }
         }
         // The selection of the open menu moved: the tooltip follows it.
-        WM_MENUSELECT => menu_tip::selected(wparam, lparam),
+        WM_MENUSELECT => {
+            open_menu::selected(wparam, lparam);
+            menu_tip::selected(wparam, lparam);
+        }
         ICON_MESSAGE => {
             // The low word of `lparam` is the mouse message on the icon.
             let event = (lparam & 0xffff) as u32;
@@ -584,10 +573,10 @@ unsafe extern "system" fn window_procedure(
         }
         INBOX_MESSAGE => take_messages(),
         MENU_CHANGED_MESSAGE => menu_changed(window),
-        OFFER_SESSIONS_MESSAGE => {
+        PERIODIC_UPLOAD_MESSAGE => {
             if let Some(shared) = with_shared(Arc::clone) {
                 work(shared, |seams| {
-                    actions::sessions::offer(seams);
+                    actions::sessions::periodic(seams);
                     After::Nothing
                 });
             }
@@ -715,8 +704,9 @@ fn take_messages() {
                 actions::follow_link(&link, seams);
                 After::Nothing
             }),
-            Message::SetUp => balloon(&shared, actions::set_up_notice(&shared.home)),
-            Message::Show => balloon(&shared, actions::running_notice(&shared.home)),
+            // Programs of other versions still ask the tray icon to show
+            // itself: it runs, in the taskbar, and shows no notification.
+            Message::SetUp | Message::Show => info!("asked to show itself: the tray icon runs"),
             Message::Quit => return quit(),
         }
     }
@@ -724,25 +714,47 @@ fn take_messages() {
 
 /// Builds the menu from the state, shows it at the pointer, and does what
 /// the person picked. A menu whose lines changed while it was open opens
-/// again at the same point.
+/// again at the same point, and so does one whose switch turned with a
+/// click that [`open_menu`] did not take ([`Action::keeps_menu_open`]).
 fn show_menu(window: HWND) {
     let Some(shared) = with_shared(Arc::clone) else {
         return;
     };
+    // The open menu holds the start again after an update, until it closes.
+    shared.runs.menu_opened(true);
     let mut at = None;
-    let action = loop {
+    let picked = loop {
         let entries = menu_entries(&shared);
         match popup(window, entries, at) {
-            open_menu::Closed::Picked(action) => break action,
+            open_menu::Closed::Picked(action, point) if action.keeps_menu_open() => {
+                // The open menu shows the end of the run.
+                work(Arc::clone(&shared), move |seams| {
+                    actions::perform(&action, seams)
+                });
+                at = Some(point);
+            }
+            open_menu::Closed::Picked(action, _) => break Some(action),
             open_menu::Closed::Reopen(point) => at = Some(point),
-            open_menu::Closed::Nothing => return,
+            open_menu::Closed::Nothing => break None,
         }
+    };
+    shared.runs.menu_opened(false);
+    let Some(action) = picked else {
+        return;
     };
     match action {
         // On this thread: the menu is the GUI.
         Action::Quit => quit(),
         Action::ManageHosts => hosts_window::show(&shared),
         action => work(shared, move |seams| actions::perform(&action, seams)),
+    }
+}
+
+/// A switch of the open menu turned ([`open_menu`]): its run starts, and
+/// the menu stays open.
+fn turned(action: Action) {
+    if let Some(shared) = with_shared(Arc::clone) {
+        work(shared, move |seams| actions::perform(&action, seams));
     }
 }
 
@@ -755,14 +767,15 @@ fn menu_changed(window: HWND) {
         return;
     };
     let entries = menu_entries(&shared);
+    let mut stated = Vec::new();
     let changed = open_menu::change(entries, tray_dpi(window), |entries| {
         let mut actions = Vec::new();
         let mut icons = menu_icons::MenuIcons::at(point, tray_dpi(window));
-        let menu = build_menu(entries, &mut actions, &mut icons)?;
+        let menu = build_menu(entries, &mut actions, &mut icons, &mut stated)?;
         Some((menu, actions, icons))
     });
     if let Some(actions) = changed {
-        menu_tip::begin(window, &tips_of(&actions), tray_dpi(window));
+        menu_tip::begin(window, &tips_of(&actions, stated), tray_dpi(window));
     }
 }
 
@@ -782,8 +795,6 @@ fn menu_entries(shared: &Shared) -> Vec<Entry> {
         runs: &shared.runs,
         check: check.as_ref(),
         asked: &asked,
-        at_login: shared.login.is_on(),
-        upload: true,
         // A menu of Windows draws a bitmap before any line.
         signs: true,
     });
@@ -805,7 +816,6 @@ fn work(shared: Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'sta
             runner: &SystemRunner,
             program: &program,
             desktop: &desktop,
-            at_login: &shared.login,
             runs: &shared.runs,
         };
         let after = job(&seams);
@@ -813,12 +823,8 @@ fn work(shared: Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'sta
         // open shows its end.
         shared.window.post(REFRESH_MESSAGE);
         shared.window.post(MENU_CHANGED_MESSAGE);
-        // One "Start at login" for everything: the MCP bridge follows the
-        // tray icon, after a run that put it there and after the switch.
-        actions::keep_bridge_login(&shared.home, shared.login.is_on(), &OsBridge, &shared.runs);
         // A run may have changed a setup or the context: the menu shows
-        // them as they are now, and a new context may offer the upload of
-        // the sessions.
+        // them as they are now, and the sessions as an upload left them.
         shared.ask_apps();
         shared.window.post(MENU_CHANGED_MESSAGE);
         shared.sessions.wake();
@@ -844,11 +850,12 @@ fn popup(window: HWND, entries: Vec<Entry>, at: Option<POINT>) -> open_menu::Clo
     // The logos of the apps, at the scale of the screen where the menu
     // opens. They outlive the menu, which does not delete them.
     let mut icons = menu_icons::MenuIcons::at(point, tray_dpi(window));
-    let Some(menu) = build_menu(&entries, &mut actions, &mut icons) else {
+    let mut stated = Vec::new();
+    let Some(menu) = build_menu(&entries, &mut actions, &mut icons, &mut stated) else {
         return open_menu::Closed::Nothing;
     };
-    menu_tip::begin(window, &tips_of(&actions), tray_dpi(window));
-    open_menu::opened(menu, point, entries, actions, icons);
+    menu_tip::begin(window, &tips_of(&actions, stated), tray_dpi(window));
+    open_menu::opened(menu, window, point, entries, actions, icons);
     // SAFETY: the menu and the window are valid. The window must be in the
     // foreground, or the menu does not close when the person clicks
     // elsewhere; the WM_NULL after it is the documented companion of that.
@@ -873,22 +880,30 @@ fn popup(window: HWND, entries: Vec<Entry>, at: Option<POINT>) -> open_menu::Clo
 
 /// The lines with a help text, by their ids: the menu tells the window its
 /// selection, and the tooltip of such a line shows when the selection rests
-/// on it.
-fn tips_of(actions: &[Action]) -> Vec<(u32, String)> {
+/// on it. `stated`: the lines of a state, as [`build_menu`] lists them.
+fn tips_of(actions: &[Action], stated: Vec<(u32, String)>) -> Vec<(u32, String)> {
     actions
         .iter()
         .zip(1u32..)
         .filter_map(|(action, id)| Some((id, model::help(action)?)))
+        .chain(stated)
         .collect()
 }
 
+/// The first id of a line of a state with a help text. Such an id is no
+/// action's: the ids of the actions count up from 1 and never come near
+/// it, so a click on the line picks nothing.
+const STATED_IDS: usize = 0x4000;
+
 /// A menu of the entries, its submenus included. The id of an item is its
 /// place in `actions`, plus 1. The line of an app has its logo before its
-/// label, from `icons`.
+/// label, from `icons`. `stated` gets the help text of each line of a
+/// state that has one, with the id of the line.
 fn build_menu(
     entries: &[Entry],
     actions: &mut Vec<Action>,
     icons: &mut menu_icons::MenuIcons,
+    stated: &mut Vec<(u32, String)>,
 ) -> Option<HMENU> {
     // SAFETY: plain call; null is the failure.
     let menu = unsafe { CreatePopupMenu() };
@@ -908,27 +923,49 @@ fn build_menu(
             Entry::Separator => append(MF_SEPARATOR, 0, None),
             Entry::Item {
                 label,
+                subtitle,
                 action,
                 mark,
                 icon,
+                help,
             } => {
                 let id = match action {
                     Some(action) => {
                         actions.push(action.clone());
                         actions.len()
                     }
+                    // A line with no action and a help text: an id that is
+                    // no action's, by which the menu says that the
+                    // selection rests on the line.
+                    None if help.is_some() => STATED_IDS + stated.len(),
                     None => 0,
                 };
+                if let Some(help) = help {
+                    stated.push((id as u32, help.replace('\n', "\r\n")));
+                }
                 let checked = if *mark == Mark::Check(true) {
                     MF_CHECKED
                 } else {
                     0
                 };
-                // A line with no action (a host during a run) is greyed.
-                let greyed = if action.is_none() { MF_GRAYED } else { 0 };
+                // A line with no action is greyed ("Log out" during a
+                // run), but not one with a sign (a host during a run):
+                // Windows 11 draws the bitmap of a greyed line in grey, and
+                // the sign is its colour. With no id, a click on it closes
+                // the menu and does nothing.
+                let greyed = if model::draws_disabled(action.as_ref(), *icon) {
+                    MF_GRAYED
+                } else {
+                    0
+                };
                 append(MF_STRING | checked | greyed, id, Some(&menu_text(label)));
                 if let Some(icon) = icon {
                     icons.set_on_last(menu, *icon);
+                }
+                // A Windows menu draws no second line under an item: it is
+                // a greyed line of its own.
+                if let Some(subtitle) = subtitle {
+                    append(MF_STRING | MF_GRAYED, 0, Some(&menu_text(subtitle)));
                 }
             }
             Entry::Submenu {
@@ -937,7 +974,7 @@ fn build_menu(
                 icon,
                 entries,
             } => {
-                let Some(submenu) = build_menu(entries, actions, icons) else {
+                let Some(submenu) = build_menu(entries, actions, icons, stated) else {
                     continue;
                 };
                 let text = match detail {
@@ -986,13 +1023,23 @@ fn build_menu(
                 append(MF_STRING, actions.len(), Some(&menu_text(label)));
                 icons.set_on_last(menu, Icon::sign(*sign));
             }
-            Entry::Stated { label, sign } => {
+            Entry::Stated { label, icon, help } => {
                 // Not greyed and not disabled: Windows 11 draws the
                 // bitmap and the text of both in grey, and the sign is its
-                // colour. A line with no id: a click on it closes the menu
-                // and does nothing.
-                append(MF_STRING, 0, Some(&menu_text(label)));
-                icons.set_on_last(menu, Icon::sign(*sign));
+                // colour. A line with no id, or with one that is no
+                // action's, by which the menu says that the selection rests
+                // on it: a click on it closes the menu and does nothing.
+                let id = match help {
+                    Some(help) => {
+                        let id = STATED_IDS + stated.len();
+                        // A tooltip of Windows starts a line at "\r\n".
+                        stated.push((id as u32, help.replace('\n', "\r\n")));
+                        id
+                    }
+                    None => 0,
+                };
+                append(MF_STRING, id, Some(&menu_text(label)));
+                icons.set_on_last(menu, *icon);
             }
         }
     }
@@ -1014,11 +1061,7 @@ fn restart() {
     match crate::bridge::autostart::spawn_detached(&super::program_to_start(&home), &arguments) {
         Ok(_) => quit(),
         Err(error) => {
-            warn!(%error, "the tray icon did not start again");
-            if let Some(shared) = with_shared(Arc::clone) {
-                let text = actions::restart_to_use(&shared.product());
-                balloon(&shared, Notice { text, failed: true });
-            }
+            warn!(%error, "the tray icon did not start again: it goes on with the program it runs");
         }
     }
 }
@@ -1073,40 +1116,6 @@ fn copy_text(field: &mut [u16], text: &str) {
     }
 }
 
-/// A notification: a balloon of the icon, which Windows 10 and 11 show as a
-/// toast.
-fn balloon(shared: &Shared, notice: Notice) {
-    // In the log too: a notification that was missed can be read there.
-    info!(text = %notice.text, failed = notice.failed, "a notification");
-    let icons = shared.icons();
-    // A notification leaves the icon as it is: no badge is read here.
-    let mut data = icon_data(shared, &icons, Health::NotConnected);
-    data.uFlags = NIF_INFO;
-    // A large icon of our own, made at the size the notification shows it:
-    // the logo, or the warning of the system for a run that failed. Without
-    // it, the stock icon of the system, which Windows sizes itself.
-    let icon = if notice.failed {
-        icons.warning
-    } else {
-        icons.logo
-    };
-    data.dwInfoFlags = if icon != 0 {
-        data.hBalloonIcon = icon as HICON;
-        NIIF_USER | NIIF_LARGE_ICON
-    } else if notice.failed {
-        NIIF_WARNING | NIIF_LARGE_ICON
-    } else {
-        NIIF_INFO | NIIF_LARGE_ICON
-    };
-    copy_text(&mut data.szInfo, &notice.text);
-    copy_text(&mut data.szInfoTitle, &shared.product());
-    // SAFETY: `data` is filled in and lives for the call; the lock keeps
-    // the icons until the taskbar has copied them.
-    if unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) } == 0 {
-        warn!(text = %notice.text, "the notification could not be shown");
-    }
-}
-
 /// The desktop of a worker: its dialogs are windows of its thread.
 struct WinDesktop {
     shared: Arc<Shared>,
@@ -1156,20 +1165,18 @@ impl Desktop for WinDesktop {
     }
 
     fn notify(&self, notice: Notice) {
-        balloon(&self.shared, notice);
+        actions::log_notice(&notice);
     }
 
     fn open(&self, url: &str) -> bool {
         crate::bridge::open_url::open_url(url)
     }
 
-    /// The menu shows the steps, also while it is open; the step that
-    /// waits for the person is a notification.
+    /// The menu shows the steps, also while it is open, with the step that
+    /// waits for the person.
     fn status_changed(&self, tracked: &Arc<Tracked>) {
+        let _ = tracked;
         self.shared.window.post(MENU_CHANGED_MESSAGE);
-        if let Some(notice) = self.shared.prompts.notice(tracked) {
-            balloon(&self.shared, notice);
-        }
     }
 
     /// The icon shows the run at once: a disconnect is not connected from
@@ -1177,12 +1184,6 @@ impl Desktop for WinDesktop {
     fn run_started(&self, tracked: &Arc<Tracked>) {
         self.status_changed(tracked);
         self.shared.window.post(REFRESH_MESSAGE);
-    }
-
-    /// The dialog of the upload, on a thread of its own; this worker waits
-    /// for the person to press Upload.
-    fn upload_sessions(&self, dialog: UploadDialog) -> Option<Confirmed> {
-        upload_window::open(dialog)
     }
 }
 
@@ -1254,10 +1255,6 @@ struct Colours {
     /// The second text of a dialog: the notes, and the texts that need
     /// nothing of the person.
     secondary: COLORREF,
-    /// The grey panel of the upload window: the prompt, and the track of
-    /// its bar.
-    panel: Fill,
-    panel_text: COLORREF,
     footer: Fill,
     /// The field of a dialog that asks for a text, and the same while the
     /// person types in it.
@@ -1268,8 +1265,6 @@ struct Colours {
     field_border: COLORREF,
     field_line: COLORREF,
     accent: COLORREF,
-    /// A text that says what is wrong.
-    error: COLORREF,
 }
 
 /// A background: its colour, and the brush that paints it.
@@ -1287,26 +1282,17 @@ impl Colours {
             content: Fill::of(palette.content),
             text: colour(palette.text),
             secondary: colour(palette.secondary),
-            panel: Fill::of(palette.panel),
-            panel_text: colour(palette.panel_text),
             footer: Fill::of(palette.footer),
             field: Fill::of(palette.field),
             field_active: Fill::of(palette.field_active),
             field_border: colour(palette.field_border),
             field_line: colour(palette.field_line),
             accent: colour(theme::accent(look)),
-            error: colour(palette.error),
         }
     }
 
     fn release(&self) {
-        for fill in [
-            &self.content,
-            &self.panel,
-            &self.footer,
-            &self.field,
-            &self.field_active,
-        ] {
+        for fill in [&self.content, &self.footer, &self.field, &self.field_active] {
             if fill.own {
                 // SAFETY: a brush that `Fill::of` made; nothing uses it now.
                 unsafe { DeleteObject(fill.brush as _) };
@@ -2228,22 +2214,6 @@ fn badged_icon(ico: &[u8], size: i32, health: Health) -> HICON {
             image.len() as u32,
             1,
             0x0003_0000,
-            size,
-            size,
-            LR_DEFAULTCOLOR,
-        )
-    }
-}
-
-/// The warning icon of the system at `size` pixels. Null: none.
-fn warning_icon(size: i32) -> HICON {
-    // SAFETY: a stock icon: no module, and an id in place of a name. Not
-    // shared, so that it has this size; `TrayIcons::destroy` destroys it.
-    unsafe {
-        LoadImageW(
-            std::ptr::null_mut(),
-            IDI_WARNING,
-            IMAGE_ICON,
             size,
             size,
             LR_DEFAULTCOLOR,

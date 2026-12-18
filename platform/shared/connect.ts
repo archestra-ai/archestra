@@ -580,7 +580,7 @@ export function connectContextFileName(origin: string): string {
 export const CONNECTION_SETUP_REVISION: Record<InstallerClientId, number> = {
   "claude-code": 2,
   cursor: 0,
-  codex: 2,
+  codex: 3,
   chatgpt: 0,
   "claude-desktop": 0,
   "copilot-cli": 0,
@@ -600,13 +600,6 @@ export const CONNECT_MIN_PROGRAM_VERSION = "0.2.0";
  * the links from it on.
  */
 export const CONNECT_LINKS_MIN_PROGRAM_VERSION = "0.2.0";
-
-/**
- * The first program version whose `archestra install --url` adds that
- * deployment as a context. The Connect page's CLI install command is one
- * line from it on; before it, the command also runs `archestra context add`.
- */
-export const INSTALL_ADDS_CONTEXT_MIN_PROGRAM_VERSION = "0.2.5";
 
 /** The program version each app's plan needs, when it needs more than the minimum. */
 export const CONNECT_APP_MIN_PROGRAM_VERSION: Partial<

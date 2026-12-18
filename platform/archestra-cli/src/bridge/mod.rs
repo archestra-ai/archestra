@@ -11,8 +11,7 @@
 //! [`prepare`] signs the device in and does the first sync. [`Bridge::run`]
 //! does the work until Archestra rejects the device key. [`start`] and
 //! [`stop`] are the commands `archestra bridge start` and
-//! `archestra bridge stop`; [`at_login`] has `archestra enable-auto-start` and
-//! `archestra disable-auto-start`.
+//! `archestra bridge stop`.
 //!
 //! The MCP bridge in the background is a part of `archestra` in the
 //! background ([`crate::background`]): it runs while the bridge is on
@@ -28,7 +27,6 @@ use std::time::Duration;
 use tokio::sync::{mpsc, watch};
 use tracing::{info, warn};
 
-pub mod at_login;
 pub mod autostart;
 pub(crate) mod backoff;
 mod channels;

@@ -118,9 +118,7 @@ impl Terminal for Person {
 #[derive(Default)]
 struct BridgeRecorder {
     running: Cell<bool>,
-    at_login: Cell<bool>,
-    /// `stop`, `disable`, `enable <config>`, `start <config>`, with the
-    /// config file relative to the home folder.
+    /// `start <config>`, with the config file relative to the home folder.
     calls: RefCell<Vec<String>>,
 }
 
@@ -144,19 +142,7 @@ impl BridgeControl for BridgeRecorder {
     fn status(&self, _home: &Path) -> Result<Status, String> {
         Ok(Status {
             running: self.running.get(),
-            auto_start: self.at_login.get(),
         })
-    }
-
-    fn disable(&self, home: &Path) -> Result<bool, String> {
-        self.note("disable", None, home);
-        Ok(self.at_login.replace(false))
-    }
-
-    fn enable(&self, home: &Path) -> Result<(), String> {
-        self.note("enable", None, home);
-        self.at_login.set(true);
-        Ok(())
     }
 
     fn start(&self, home: &Path, config: &Path) -> Result<(), String> {
@@ -177,6 +163,8 @@ struct Machine {
     /// The person cancels the run when its approval page opens.
     cancels_at_the_approval: Option<CancelRequest>,
     installs: Cell<u32>,
+    /// For each install: a person opened the program from the desktop.
+    installs_by_double_click: RefCell<Vec<bool>>,
     updates: Cell<u32>,
     sign_ins: RefCell<Vec<Vec<String>>>,
     /// The sign-ins that ran with no terminal, and how the next ones end
@@ -214,6 +202,10 @@ struct Machine {
     /// The addresses of the record of the program's download: no stream,
     /// no attribute.
     download: Vec<String>,
+    /// What a run asked of the download, in its order: `record` for its
+    /// record, `trash` for the downloaded app to go to the Trash. No app,
+    /// no Trash.
+    download_steps: RefCell<Vec<&'static str>>,
 }
 
 impl System for Machine {
@@ -237,8 +229,11 @@ impl System for Machine {
         true
     }
 
-    fn install_program(&self, _home: &Path) -> io::Result<Installed> {
+    fn install_program(&self, _home: &Path, by_double_click: bool) -> io::Result<Installed> {
         self.installs.set(self.installs.get() + 1);
+        self.installs_by_double_click
+            .borrow_mut()
+            .push(by_double_click);
         Ok(Installed::InPlace)
     }
 
@@ -329,7 +324,12 @@ impl System for Machine {
     }
 
     fn download_record(&self, _home: &Path) -> Vec<String> {
+        self.download_steps.borrow_mut().push("record");
         self.download.clone()
+    }
+
+    fn trash_download(&self, _home: &Path) {
+        self.download_steps.borrow_mut().push("trash");
     }
 }
 
@@ -970,7 +970,7 @@ fn a_named_app_that_is_connected_runs_as_an_update_and_revokes_what_it_replaced(
     );
     assert!(
         person.has_line(
-            "  Sign-in to the MCP gateway: Needed. To sign in: Start claude, run /mcp, pick \"prod_gateway\" and sign in."
+            "  Connection to the MCP gateway: Needed. To connect: Start claude, run /mcp, pick \"prod_gateway\" and sign in."
         ),
         "{text}"
     );
@@ -1014,7 +1014,7 @@ fn a_run_with_no_person_opens_the_approval_page_and_signs_in_with_no_terminal() 
     // A sign-out that went well says nothing more.
     assert!(person.warned.is_empty(), "{:?}", person.warned);
     assert!(
-        person.has_line("  Sign-in to the MCP gateway: Signed in"),
+        person.has_line("  Connection to the MCP gateway: Connected"),
         "{text}"
     );
     assert!(!text.contains("--sign-in"), "{text}");
@@ -1974,7 +1974,7 @@ fn the_real_program_installs_itself_connects_and_disconnects() {
         "{out}"
     );
     assert!(
-        out.contains("  Sign-in to the MCP gateway: Signed in"),
+        out.contains("  Connection to the MCP gateway: Connected"),
         "{out}"
     );
     assert!(world.receipt().is_some());
@@ -2035,7 +2035,7 @@ fn the_real_program_installs_itself_connects_and_disconnects() {
         concat!("archestra ", env!("CARGO_PKG_VERSION"))
     );
     serves["programSha256"] = json!(archestra_cli::program::sha256_hex(newer));
-    world.mock.set_manifest(serves);
+    world.mock.set_manifest(serves.clone());
     // `--check` only asks: it says what Archestra serves, and installs
     // nothing. With `--events` it says the same in lines that a program
     // reads, and the check is its only step.
@@ -2056,7 +2056,12 @@ fn the_real_program_installs_itself_connects_and_disconnects() {
         [
             json!({"event": "step", "step": "check", "state": "working"}),
             json!({"event": "step", "step": "check", "state": "done"}),
-            json!({"event": "update", "state": "available", "version": "9.9.9"}),
+            json!({
+                "event": "update",
+                "state": "available",
+                "version": "9.9.9",
+                "sha256": archestra_cli::program::sha256_hex(newer),
+            }),
         ],
         "{out}"
     );
@@ -2069,7 +2074,62 @@ fn the_real_program_installs_itself_connects_and_disconnects() {
         run(&installed, &["--version"]).1.trim(),
         concat!("archestra ", env!("CARGO_PKG_VERSION"))
     );
-    let (code, out, err) = run(&installed, &["update"]);
+    // A program that puts itself in place and fails after that, as when
+    // `archestra` in the background does not start again: the update says
+    // that the program is installed, never that it did not change.
+    let half = format!(
+        "#!/bin/sh\nif [ \"$1\" = install ]; then /bin/cp \"$0\" '{0}.new' && /bin/mv '{0}.new' '{0}'; echo 'archestra: cannot start archestra in the background' >&2; exit 1; fi\necho 'archestra 9.9.8'\n",
+        installed.display()
+    );
+    let half = half.as_bytes();
+    world.mock.serve_program(half);
+    let mut half_serves = serves.clone();
+    half_serves["programVersion"] = json!("9.9.8");
+    half_serves["programSha256"] = json!(archestra_cli::program::sha256_hex(half));
+    world.mock.set_manifest(half_serves);
+    let (code, out, err) = run(&installed, &["update", "--events"]);
+    assert_eq!(code, Some(1), "{out}\n{err}");
+    let failed = out
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).expect("an event"))
+        .find(|event| event["state"] == "failed")
+        .expect("a failed step");
+    assert_eq!(failed["step"], "install", "{out}");
+    let detail = failed["detail"].as_str().expect("a detail");
+    assert!(
+        detail.starts_with(
+            "the new program is installed, but it did not start archestra in the background again"
+        ),
+        "{detail}"
+    );
+    assert!(!detail.contains("did not change"), "{detail}");
+    assert_eq!(run(&installed, &["--version"]).1.trim(), "archestra 9.9.8");
+    // The installed program is that stand-in now: the program of this build
+    // updates it.
+    world.mock.serve_program(newer);
+    world.mock.set_manifest(serves.clone());
+    // An update that no person asked for, the tray icon's, comes only from
+    // an Archestra that the person chose: nothing chose this one yet.
+    let (code, out, err) = run(downloaded, &["update", "--auto"]);
+    assert_eq!(code, Some(0), "{out}\n{err}");
+    assert!(
+        out.contains("This computer does not update by itself from this Archestra"),
+        "{out}"
+    );
+    archestra_cli::update::save_archestra_url(&world.computer.home(), &world.mock.base_url)
+        .expect("save the address");
+    // This Archestra does not allow automatic updates (`auto_update` is
+    // false): the update that no person asked for does nothing, and says
+    // why.
+    let (code, out, err) = run(downloaded, &["update", "--auto"]);
+    assert_eq!(code, Some(0), "{out}\n{err}");
+    assert!(
+        out.contains("Archestra does not allow automatic updates"),
+        "{out}"
+    );
+    assert_eq!(run(&installed, &["--version"]).1.trim(), "archestra 9.9.8");
+    // A person who asks updates all the same.
+    let (code, out, err) = run(downloaded, &["update"]);
     assert_eq!(code, Some(0), "{out}\n{err}");
     assert!(
         out.contains("Updated the program to version 9.9.9."),

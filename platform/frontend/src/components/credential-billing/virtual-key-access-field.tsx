@@ -18,6 +18,8 @@ import {
 import {
   isSubscriptionKey,
   keysByProvider,
+  pickProviderKey,
+  takesSeveralKeys,
   useKeyOwnerLabel,
   useModelIdsByKey,
 } from "@/components/credential-billing/provider-key-data";
@@ -73,8 +75,10 @@ import { cn } from "@/lib/utils/tailwind";
  * Everything a new virtual key can reach: one picker that adds all of the
  * organization's providers, a provider key, a model pool or an auto router,
  * and one list of what's added. A provider row switches between that
- * provider's keys in place; pool and router rows open to show what's behind
- * them. Saves the same fields the separate pickers did.
+ * provider's keys in place, or, for a provider whose keys are separate
+ * endpoints (Azure AI Foundry, vLLM, Ollama, …), picks several of them; pool
+ * and router rows open to show what's behind them. Saves the same fields the
+ * separate pickers did.
  */
 export function VirtualKeyAccessField(props: AccessProps) {
   const model = useAccess(props);
@@ -231,7 +235,9 @@ function ProvidersBlock({ model }: { model: AccessModel }) {
 
 /**
  * A provider, the key it uses (a switcher when the provider has several),
- * how many models that key serves, and remove.
+ * how many models that key serves, and remove. A provider that takes several
+ * keys picks any number of them in the switcher, and counts the models they
+ * serve together.
  */
 function ProviderRowView({
   model,
@@ -242,29 +248,30 @@ function ProviderRowView({
 }) {
   const [only] = row.chosen;
   const hasChoice = row.options.length > 1;
+  const switcher = hasChoice && (row.several || row.chosen.length === 1);
   return (
     <div className="flex min-h-9 items-center gap-2">
       <ProviderIcon provider={row.provider} size={16} />
       <span className="w-40 shrink-0 truncate text-sm">{row.label}</span>
       <span className="flex min-w-0 flex-1 items-center gap-1.5 text-xs text-muted-foreground">
-        {row.chosen.length > 1 ? (
+        {switcher ? (
+          <KeySwitcher model={model} row={row} />
+        ) : row.chosen.length > 1 ? (
           <SeveralKeys row={row} />
         ) : only ? (
+          <span className="min-w-0 truncate text-foreground">{only.name}</span>
+        ) : null}
+        {row.chosen.length === 1 && only ? (
           <>
-            {hasChoice ? (
-              <KeySwitcher model={model} row={row} chosen={only} />
-            ) : (
-              <span className="min-w-0 truncate text-foreground">
-                {only.name}
-              </span>
-            )}
             {keyNote(only) && (
               <span className="min-w-0 truncate">· {keyNote(only)}</span>
             )}
             <ModelCount modelIds={only.modelIds} separator />
             {only.key.isPrimary && <PrimaryBadge />}
           </>
-        ) : null}
+        ) : (
+          <ModelCount modelIds={servedModelIds(row.chosen)} separator />
+        )}
       </span>
       <RemoveButton
         label={`Stop using ${row.label}`}
@@ -276,18 +283,13 @@ function ProviderRowView({
 
 /**
  * Picks which of the provider's keys the virtual key uses. Each option says
- * who owns the key, how it bills and how many models it serves.
+ * who owns the key, how it bills and how many models it serves. For a
+ * provider that takes several keys each pick adds or removes a key and the
+ * list stays open; the last key stays until the provider is removed.
  */
-function KeySwitcher({
-  model,
-  row,
-  chosen,
-}: {
-  model: AccessModel;
-  row: ProviderRow;
-  chosen: KeyOption;
-}) {
+function KeySwitcher({ model, row }: { model: AccessModel; row: ProviderRow }) {
   const [open, setOpen] = useState(false);
+  const chosenIds = new Set(row.chosen.map((option) => option.key.id));
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
@@ -298,9 +300,12 @@ function KeySwitcher({
           role="combobox"
           aria-expanded={open}
           aria-label={`${row.label} key`}
-          className="min-w-0 max-w-56 font-normal"
+          className={cn(
+            "min-w-0 font-normal",
+            row.chosen.length > 1 ? "max-w-96" : "max-w-56",
+          )}
         >
-          <span className="truncate">{chosen.name}</span>
+          <span className="truncate">{chosenSummary(row.chosen)}</span>
           <ChevronDown className="opacity-50" />
         </Button>
       </PopoverTrigger>
@@ -318,6 +323,10 @@ function KeySwitcher({
                   value={`key:${option.key.id}`}
                   keywords={[option.name, option.owner, billingKind(option)]}
                   onSelect={() => {
+                    if (row.several) {
+                      model.toggleKey(row.provider, option.key.id);
+                      return;
+                    }
                     model.swapKey(row.provider, option.key.id);
                     setOpen(false);
                   }}
@@ -334,7 +343,7 @@ function KeySwitcher({
                       <ModelCount modelIds={option.modelIds} separator />
                     </span>
                   </span>
-                  {option.key.id === chosen.key.id && (
+                  {chosenIds.has(option.key.id) && (
                     <Check className="size-4 shrink-0" aria-hidden />
                   )}
                 </CommandItem>
@@ -347,7 +356,9 @@ function KeySwitcher({
   );
 }
 
-/** A starting value can give one provider several keys: name them all. */
+/**
+ * A starting value can give a one-key provider several keys: name them all.
+ */
 function SeveralKeys({ row }: { row: ProviderRow }) {
   const names = row.chosen.map((option) => option.name).join(", ");
   return (
@@ -591,8 +602,13 @@ type KeyOption = {
 type ProviderRow = {
   provider: SupportedProvider;
   label: string;
-  /** The keys in the list (one, unless a starting value had several). */
+  /**
+   * The keys in the list: one, unless the provider takes several or a
+   * starting value had several.
+   */
   chosen: KeyOption[];
+  /** Whether the provider takes several keys, each another endpoint. */
+  several: boolean;
   /** Every key of the provider, for the switcher. */
   options: KeyOption[];
 };
@@ -609,8 +625,10 @@ type AccessModel = ReturnType<typeof useAccess>;
 /**
  * What's listed, what the picker can still add, and the actions. The picker
  * adds one key per provider; once a provider is listed its keys leave the
- * picker, and its row switches between them. With all organization providers
- * it adds no provider keys: every shared provider's primary key is already in.
+ * picker, and its row switches between them. A provider that takes several
+ * keys keeps its other keys in the picker, and its row picks several. With all
+ * organization providers it adds no provider keys: every shared provider's
+ * primary key is already in.
  */
 function useAccess(props: AccessProps) {
   const {
@@ -685,16 +703,21 @@ function useAccess(props: AccessProps) {
       provider,
       label: catalog.label(provider),
       chosen: chosenKeys(provider).map(keyOption),
+      several: takesSeveralKeys(provider),
       options: (grouped.get(provider) ?? []).map(keyOption),
     }));
 
   // Every key the picker can still add, by provider. A listed provider is
-  // left out: one key per provider, switched in its row.
+  // left out: one key per provider, switched in its row. A provider that
+  // takes several keys offers the ones not yet listed.
   const pickerProviders: PickerProvider[] = includeFutureProviders
     ? []
     : providers.flatMap((provider) => {
-        if (chosenKeys(provider).length > 0) return [];
-        const keys = (grouped.get(provider) ?? []).map(keyOption);
+        const chosenIds = new Set(chosenKeys(provider).map((key) => key.id));
+        if (chosenIds.size > 0 && !takesSeveralKeys(provider)) return [];
+        const keys = (grouped.get(provider) ?? [])
+          .filter((key) => !chosenIds.has(key.id))
+          .map(keyOption);
         return keys.length
           ? [{ provider, label: catalog.label(provider), keys }]
           : [];
@@ -721,6 +744,11 @@ function useAccess(props: AccessProps) {
           : mapping,
       ),
     );
+  // Adds or removes one of a several-key provider's keys, never its last one.
+  const toggleKey = (provider: SupportedProvider, providerApiKeyId: string) => {
+    const next = pickProviderKey(value, provider, providerApiKeyId);
+    if (next.some((mapping) => mapping.provider === provider)) onChange(next);
+  };
   const removeProvider = (provider: SupportedProvider) =>
     onChange(value.filter((mapping) => mapping.provider !== provider));
   const setAllProviders = (next: boolean) =>
@@ -755,6 +783,7 @@ function useAccess(props: AccessProps) {
     keyNameById,
     addKey,
     swapKey,
+    toggleKey,
     removeProvider,
     setAllProviders,
     addPool,
@@ -961,6 +990,20 @@ function AccessPicker({ model }: { model: AccessModel }) {
 // ---------------------------------------------------------------------------
 // Small shared bits
 // ---------------------------------------------------------------------------
+
+/** "Archestra 1P", or "2 keys: Archestra 1P, Archestra 3P". */
+function chosenSummary(chosen: KeyOption[]): string {
+  const names = chosen.map((option) => option.name).join(", ");
+  return chosen.length > 1
+    ? `${plural(chosen.length, "key", "keys")}: ${names}`
+    : names;
+}
+
+/** The models the keys serve together; null while any of them loads. */
+function servedModelIds(chosen: KeyOption[]): string[] | null {
+  if (chosen.some((option) => option.modelIds === null)) return null;
+  return [...new Set(chosen.flatMap((option) => option.modelIds ?? []))];
+}
 
 function tierModelsOf(tiers: RouterTiers | undefined) {
   return (Object.keys(TIER_LABELS) as (keyof typeof TIER_LABELS)[]).flatMap(

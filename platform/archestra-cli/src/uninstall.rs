@@ -5,8 +5,8 @@
 //!    could take their setups out. As `archestra disconnect` does, each app
 //!    is signed out of the MCP gateway first. If an app stays connected,
 //!    nothing else is removed.
-//! 2. Closes the tray icon, and removes it from the start at login with its
-//!    folder (`~/.archestra/tray`). Then stops `archestra` in the
+//! 2. Closes the tray icon, and removes its folder (`~/.archestra/tray`)
+//!    and the start at login of an older version. Then stops `archestra` in the
 //!    background, with the MCP bridge, and removes it from the start at
 //!    login. If one of them fails, nothing else is removed.
 //! 3. Asks each Archestra this computer is linked to (each linked context) to
@@ -41,6 +41,9 @@ use crate::{layout, shell_path};
 pub enum UninstallError {
     #[error("cannot find the home folder")]
     NoHome,
+    /// An update of the program is in work: nothing was removed.
+    #[error("{0}: nothing was removed. Run `archestra uninstall` again when it ends.")]
+    Updating(String),
     #[error(
         "An app is still connected to Archestra (see above), and only this program can disconnect it.\nNothing else was removed. Run `archestra uninstall` again after that is solved."
     )]
@@ -62,6 +65,11 @@ pub enum UninstallError {
 /// Runs `archestra uninstall`. Nothing to remove is a success.
 pub fn run() -> Result<ExitCode, UninstallError> {
     let home = std::env::home_dir().ok_or(UninstallError::NoHome)?;
+    // An install that runs now would put the program or `archestra` in the
+    // background back after this removed them: this waits for it, and holds
+    // the lock until the end, so no update starts meanwhile.
+    let update_lock = crate::update::UpdateLock::for_install(&home, crate::update::INSTALL_TIMEOUT)
+        .map_err(UninstallError::Updating)?;
     if !disconnect_apps(&home) {
         return Err(UninstallError::Apps);
     }
@@ -124,6 +132,12 @@ pub fn run() -> Result<ExitCode, UninstallError> {
             off_the_path
         )
     );
+    // The lock goes last. Its file is deleted while it is held: a process
+    // that waits for it and then locks the deleted file sees that the name
+    // is gone, and opens it again ([`crate::update::UpdateLock`]).
+    let _ = std::fs::remove_file(crate::update::lock_path(&home));
+    drop(update_lock);
+    let _ = std::fs::remove_dir(layout::archestra_dir(&home));
     Ok(ExitCode::SUCCESS)
 }
 
@@ -231,6 +245,8 @@ enum ProgramRemoval {
 /// empty.
 fn remove_program(home: &Path) -> io::Result<ProgramRemoval> {
     let program = layout::program_path(home);
+    // What updates downloaded and left there goes with the program.
+    crate::update::remove_all_downloads(home);
     let folders = [layout::bin_dir(home), layout::archestra_dir(home)];
     #[cfg(windows)]
     if is_this_program(&program) {
@@ -319,11 +335,10 @@ fn report(
         (false, false) => {}
     }
     lines.push(
-        match (bridge.stopped, bridge.autostart_removed) {
-            (true, true) => "- Stopped the MCP bridge and turned its auto-start off.",
-            (true, false) => "- Stopped the MCP bridge. Its auto-start was off.",
-            (false, true) => "- Turned the auto-start of the MCP bridge off. It did not run.",
-            (false, false) => "- The MCP bridge did not run, and its auto-start was off.",
+        if bridge.stopped {
+            "- Stopped the MCP bridge."
+        } else {
+            "- The MCP bridge did not run."
         }
         .to_owned(),
     );
@@ -418,6 +433,11 @@ mod tests {
         let home = tempfile::tempdir().expect("temp home");
         let program = layout::program_path(home.path());
         write(&program);
+        // A program that an update downloaded and left goes too.
+        write(&layout::bin_dir(home.path()).join(format!(
+            "archestra-update-4242{}",
+            std::env::consts::EXE_SUFFIX
+        )));
 
         assert_eq!(
             remove_program(home.path()).expect("remove"),
@@ -451,10 +471,7 @@ mod tests {
     #[test]
     fn report_says_what_went_and_how_to_remove_the_device_by_hand() {
         let home = Path::new("/h");
-        let stopped = Removal {
-            stopped: true,
-            autostart_removed: true,
-        };
+        let stopped = Removal { stopped: true };
         let report_text = report(
             home,
             TrayRemoval {
@@ -496,7 +513,7 @@ mod tests {
         assert!(report_text.starts_with(
             "Removed Archestra from this device.\n\
              - Closed the tray icon and took it out of the start at login.\n\
-             - Stopped the MCP bridge and turned its auto-start off.\n"
+             - Stopped the MCP bridge.\n"
         ));
         // One line for each Archestra.
         assert!(report_text.contains(
@@ -520,10 +537,7 @@ mod tests {
             layout::bridge_dir(home).display()
         )));
 
-        let nothing = Removal {
-            stopped: false,
-            autostart_removed: false,
-        };
+        let nothing = Removal { stopped: false };
         let report_text = report(
             home,
             NO_TRAY,
@@ -546,7 +560,7 @@ mod tests {
         );
         assert!(!report_text.contains("off your PATH"));
         assert!(!report_text.contains("archestra://"));
-        assert!(report_text.contains("The MCP bridge did not run, and its auto-start was off."));
+        assert!(report_text.contains("The MCP bridge did not run."));
         assert!(report_text.contains(
             "Archestra `archestra.example.com` did not unlink this device (Archestra answered with HTTP status 503).\n  \
              Unlink it by hand: https://archestra.example.com/account/devices"
@@ -609,10 +623,7 @@ mod tests {
         );
 
         let line = |files: BridgeFiles| {
-            let removal = Removal {
-                stopped: false,
-                autostart_removed: false,
-            };
+            let removal = Removal { stopped: false };
             report(
                 home.path(),
                 NO_TRAY,

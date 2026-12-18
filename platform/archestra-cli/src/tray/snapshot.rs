@@ -9,10 +9,11 @@ use std::time::Duration;
 
 use super::actions::Runs;
 use super::model::{
-    Account, AppLine, AppStatus, Bridge, ContextLine, Contexts, Health, PRODUCT, Reach, Setup,
-    State, Step,
+    Account, AppLine, AppStatus, Bridge, ContextLine, Contexts, Health, PRODUCT, ProposalLine,
+    Reach, SessionsLine, Setup, Sign, State, Step,
 };
 use super::status::{NO_APP, setup_needs_person, setup_steps};
+use crate::bridge::Update;
 use crate::bridge::control_plane::ServedProgram;
 use crate::bridge::state_file;
 use crate::connect::apps::APPS;
@@ -23,7 +24,7 @@ use crate::connect::receipt::{self, Receipt};
 use crate::connect::remote::Remote;
 use crate::connect::status::{self as setup, AppStatus as SetupStatus};
 use crate::contexts::{self, BridgeControl, Listed, host_of};
-use crate::{layout, program, update};
+use crate::update;
 
 /// How long the check waits for Archestra: it runs again soon.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -61,9 +62,10 @@ pub struct Check {
     pub base_url: String,
     /// It answered.
     pub reachable: bool,
-    /// It serves another program than the one in `~/.archestra/bin`: its
-    /// version, when it names one.
-    pub update: Option<Option<String>>,
+    /// The program that it serves is an update of the one in
+    /// `~/.archestra/bin` ([`update::update_of`]): the tray icon installs it
+    /// by itself ([`super::actions::update_due`]).
+    pub update: Option<Update>,
     /// The apps that it lets this program connect. `None`: not known.
     pub offered: Option<Vec<String>>,
     /// The apps that it shows on its Connect page and has no plan for.
@@ -72,6 +74,9 @@ pub struct Check {
     pub sign_in: bool,
     /// The apps connected to it by an earlier revision of their setup.
     pub outdated: Vec<String>,
+    /// The person's personal Dreamer proposals not applied yet, when this
+    /// computer is signed in to it.
+    pub proposals: Vec<ProposalLine>,
 }
 
 /// Asks the Archestra at `base_url` for its manifest, as a connect does
@@ -85,6 +90,7 @@ pub fn check(home: &Path, base_url: &str) -> Check {
         page_only: Vec::new(),
         sign_in: false,
         outdated: Vec::new(),
+        proposals: Vec::new(),
     };
     let Ok(remote) = Remote::with_timeouts(base_url, CONNECT_TIMEOUT, REQUEST_TIMEOUT) else {
         return unreachable;
@@ -104,12 +110,10 @@ pub fn check(home: &Path, base_url: &str) -> Check {
                 sha256,
                 auto_update: false,
             });
-            let installed = program::file_sha256(&layout::program_path(home)).ok();
             Check {
                 base_url: base_url.to_owned(),
                 reachable: true,
-                update: update::update_of(served, installed.as_deref())
-                    .map(|update| update.version),
+                update: update::update_of(served, update::Own::installed(home).as_ref()),
                 offered: Some(
                     manifest
                         .apps
@@ -140,6 +144,7 @@ pub fn check(home: &Path, base_url: &str) -> Check {
                     })
                     .map(|app| app.id.clone())
                     .collect(),
+                proposals: runtime.block_on(proposals(home, base_url)),
             }
         }
         Err(ManifestError::Remote(_)) => unreachable,
@@ -153,11 +158,57 @@ pub fn check(home: &Path, base_url: &str) -> Check {
             ..unreachable
         },
         // It answered, and needs a newer program: what it offers is not
-        // known until the update.
-        Err(ManifestError::NewerFormat { .. }) => Check {
-            reachable: true,
-            ..unreachable
-        },
+        // known until the update. The program it serves comes from its own
+        // route, which every Archestra from 1.6.0 on has, so the tray icon
+        // gets the update that reads the new format.
+        Err(ManifestError::NewerFormat { .. }) => {
+            let served = crate::bridge::http_client().ok().and_then(|http| {
+                runtime
+                    .block_on(update::served_program(&http, base_url))
+                    .ok()
+                    .flatten()
+            });
+            Check {
+                reachable: true,
+                update: update::update_of(served, update::Own::installed(home).as_ref()),
+                ..unreachable
+            }
+        }
+    }
+}
+
+/// The person's personal Dreamer proposals not applied yet, for the menu:
+/// none when this computer is not signed in or the ask fails. It never
+/// signs in: `archestra dreamer list` does. Those whose Apply button was
+/// clicked are applied by [`super::dreamer_watch`], not here.
+async fn proposals(home: &Path, base_url: &str) -> Vec<ProposalLine> {
+    let Some(context) = contexts::load(home)
+        .ready()
+        .ok()
+        .and_then(|contexts| contexts.by_address(base_url).cloned())
+    else {
+        return Vec::new();
+    };
+    let Ok(api) = crate::sessions::api::Api::new(home, &context) else {
+        return Vec::new();
+    };
+    if !api.is_signed_in() {
+        return Vec::new();
+    }
+    // As short as the ask of the manifest: the check waits for it.
+    match tokio::time::timeout(REQUEST_TIMEOUT, api.dreamer_proposals()).await {
+        Ok(Ok(proposals)) => proposals
+            .iter()
+            .map(|proposal| ProposalLine {
+                label: crate::dreamer::menu_label(proposal),
+                url: proposal.url.clone(),
+            })
+            .collect(),
+        Ok(Err(error)) => {
+            tracing::debug!(%error, "the tray icon could not read the Dreamer proposals");
+            Vec::new()
+        }
+        Err(_) => Vec::new(),
     }
 }
 
@@ -178,6 +229,22 @@ pub fn answers(base_url: &str) -> bool {
         runtime.block_on(manifest::fetch(&remote)),
         Err(ManifestError::Remote(_))
     )
+}
+
+/// Whether the Archestra at `base_url` gives this computer a credential
+/// (`archestra login`), as its manifest says. `None`: it did not answer.
+/// One from before the credential, or before the command, gives none.
+pub fn offers_credential(base_url: &str) -> Option<bool> {
+    let remote = Remote::with_timeouts(base_url, CONNECT_TIMEOUT, REQUEST_TIMEOUT).ok()?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .ok()?;
+    match runtime.block_on(manifest::fetch(&remote)) {
+        Ok(manifest) => Some(manifest.cli_grant),
+        Err(ManifestError::Remote(_)) => None,
+        Err(_) => Some(false),
+    }
 }
 
 /// Takes the brand of the deployment from its manifest: the product name
@@ -262,11 +329,6 @@ pub struct Sources<'a> {
     pub check: Option<&'a Check>,
     /// What the apps said of their setups the last time they were asked.
     pub asked: &'a [Asked],
-    /// The tray icon starts at login.
-    pub at_login: bool,
-    /// This desktop has the window of the upload of the Claude Code
-    /// sessions ([`State::upload`]).
-    pub upload: bool,
     /// The menu of this desktop draws a picture before a line
     /// ([`State::signs`]).
     pub signs: bool,
@@ -285,16 +347,16 @@ pub fn read(sources: &Sources<'_>) -> State {
                 reach: Reach::Unknown,
                 apps: Vec::new(),
                 bridge: Bridge::NotLinked,
-                update: None,
                 updating: runs.updating(),
-                checking: runs.checking(),
                 switching: runs.switching(),
                 busy: runs.busy(),
-                at_login: sources.at_login,
-                upload: false,
+                sessions: None,
                 account: Account::NotOffered,
                 chosen_off: Vec::new(),
+                proposals: Vec::new(),
                 signs: sources.signs,
+                host_run: None,
+                shared_cancel: false,
             };
         }
     };
@@ -303,13 +365,7 @@ pub fn read(sources: &Sources<'_>) -> State {
         .check
         .filter(|check| current.is_some_and(|current| current.base_url == check.base_url));
     let bridge = bridge(home, current, sources);
-    let update = match &bridge {
-        // The MCP bridge that runs says it first.
-        Bridge::Running { .. } => bridge_update(home),
-        _ => None,
-    }
-    .or_else(|| check.and_then(|check| check.update.clone()));
-    State {
+    let mut state = State {
         product: current
             .and_then(|current| current.app_name.clone())
             .unwrap_or_else(|| PRODUCT.to_owned()),
@@ -325,32 +381,87 @@ pub fn read(sources: &Sources<'_>) -> State {
                 .collect(),
         ),
         reach: reach(check),
-        apps: apps(&listed, check, sources),
+        apps: with_shared_approval(
+            with_failed_run_of_all(home, apps(&listed, check, sources), sources.runs),
+            sources.runs,
+        ),
         bridge,
-        update,
         updating: runs.updating(),
-        checking: runs.checking(),
         switching: runs.switching(),
         busy: runs.busy(),
-        at_login: sources.at_login,
-        upload: sources.upload,
+        sessions: sessions(home, runs),
         account: account(
             home,
             current.map(|current| current.base_url.as_str()),
             check,
+            runs,
         ),
         chosen_off: crate::connect::choice::off(home),
+        proposals: check
+            .map(|check| check.proposals.clone())
+            .unwrap_or_default(),
         signs: sources.signs,
-    }
+        host_run: runs.host(),
+        shared_cancel: false,
+    };
+    // A run of all clients that works on none of them yet has its own Cancel.
+    state.shared_cancel = runs.shared_cancellable()
+        && !state.apps.iter().any(|app| {
+            app.cancellable
+                && matches!(
+                    app.status,
+                    AppStatus::Connecting | AppStatus::Disconnecting | AppStatus::SigningIn
+                )
+        });
+    state
+}
+
+/// The sessions of the current context, as the watch of the sessions last
+/// counted them, and the upload that runs.
+fn sessions(home: &Path, runs: &Runs) -> Option<SessionsLine> {
+    let line = crate::sessions::tray_line(home)?;
+    let uploading = runs.uploading().then(|| {
+        crate::sessions::current_progress(home)
+            .filter(|progress| progress.is_running() && progress.sessions_total > 0)
+            .map_or_else(
+                || "Uploading".to_owned(),
+                |progress| {
+                    format!(
+                        "Uploading {} of {}",
+                        (progress.sessions_done + progress.sessions_failed + 1)
+                            .min(progress.sessions_total),
+                        progress.sessions_total
+                    )
+                },
+            )
+    });
+    Some(SessionsLine {
+        waiting: line.waiting,
+        first: line.first,
+        periodic: line.periodic,
+        uploading,
+        checked: line.checked,
+        uploaded: line.uploaded,
+        left_out: line.left_out,
+        failed: line.failed,
+    })
 }
 
 /// The sign-in to the current deployment. It is read from this computer
 /// alone: a sign-in that is there shows even before the first check, and
 /// "Log in" shows once a check found that the deployment offers it.
-fn account(home: &Path, base_url: Option<&str>, check: Option<&Check>) -> Account {
+fn account(home: &Path, base_url: Option<&str>, check: Option<&Check>, runs: &Runs) -> Account {
     let Some(base_url) = base_url else {
         return Account::NotOffered;
     };
+    // "Log in" in work: what it waits for, and its way out.
+    if runs.logging_in() {
+        let code = runs
+            .statuses()
+            .running(NO_APP)
+            .and_then(|tracked| tracked.status().waiting_code());
+        return Account::LoggingIn { code };
+    }
     match crate::grant::signed_in(home, &crate::connect::remote::origin_of(base_url)) {
         Some(signed_in) => Account::SignedIn(signed_in.account.email),
         None if check.is_some_and(|check| check.sign_in) => Account::SignedOut,
@@ -427,8 +538,8 @@ pub fn face(home: &Path, check: Option<&Check>, leaving: Option<&str>) -> Face {
 }
 
 /// The hosts window now: each host with its state, as the menu has it
-/// ([`super::model::hosts_view`]). It reads the contexts only, so the window
-/// can follow them every few seconds.
+/// ([`super::model::hosts_view`]). It reads the contexts and the login of
+/// this computer only, so the window can follow them every few seconds.
 pub fn hosts(home: &Path, check: Option<&Check>, runs: &Runs) -> super::model::HostsView {
     let state = match contexts::list(home) {
         Ok(listed) => {
@@ -438,6 +549,13 @@ pub fn hosts(home: &Path, check: Option<&Check>, runs: &Runs) -> super::model::H
             State {
                 busy: !runs.idle(),
                 switching: runs.switching(),
+                account: account(
+                    home,
+                    current.map(|current| current.base_url.as_str()),
+                    check,
+                    runs,
+                ),
+                host_run: runs.host(),
                 ..blank(
                     PRODUCT.to_owned(),
                     reach(check),
@@ -470,16 +588,16 @@ fn blank(product: String, reach: Reach, contexts: Vec<ContextLine>) -> State {
         contexts: Contexts::Ready(contexts),
         apps: Vec::new(),
         bridge: Bridge::NotLinked,
-        update: None,
         updating: false,
-        checking: false,
         switching: false,
         busy: false,
-        at_login: false,
-        upload: false,
+        sessions: None,
         account: Account::NotOffered,
         chosen_off: Vec::new(),
+        proposals: Vec::new(),
         signs: false,
+        host_run: None,
+        shared_cancel: false,
     }
 }
 
@@ -566,8 +684,9 @@ fn apps(listed: &[Listed], check: Option<&Check>, sources: &Sources<'_>) -> Vec<
                 label: app.label,
                 status,
                 setup,
-                run: run_steps(sources.runs, app.id),
+                run: run_steps(sources.env.home(), sources.runs, app.id),
                 part_run: sources.runs.part(app.id),
+                cancellable: sources.runs.can_cancel(app.id),
             }
         })
         .collect()
@@ -575,15 +694,22 @@ fn apps(listed: &[Listed], check: Option<&Check>, sources: &Sources<'_>) -> Vec<
 
 /// The steps of the run of the app that is in work: its own, or those of
 /// a connect that picks the apps.
-fn run_steps(runs: &Runs, app: &str) -> Vec<Step> {
+fn run_steps(home: &Path, runs: &Runs, app: &str) -> Vec<Step> {
     let board = runs.statuses();
-    let Some(tracked) = board.running(app).or_else(|| board.running(NO_APP)) else {
-        return Vec::new();
+    // A run of no single app has one approval for all clients: it shows
+    // once ([`with_shared_approval`]), not under each.
+    let (tracked, shared) = match board.running(app) {
+        Some(tracked) => (tracked, false),
+        None => match board.running(NO_APP) {
+            Some(tracked) => (tracked, true),
+            None => return failed_end(home, runs, app),
+        },
     };
     tracked
         .status()
         .rows_of(app)
         .into_iter()
+        .filter(|row| !(shared && row.label == super::status::APPROVAL_LABEL))
         .map(|row| Step {
             label: row.label,
             state: row.state,
@@ -594,21 +720,125 @@ fn run_steps(runs: &Runs, app: &str) -> Vec<Step> {
         .collect()
 }
 
+/// The approval in the browser of a run of no single app, once: under the
+/// first client the menu lists, with the code to compare.
+fn with_shared_approval(mut apps: Vec<AppLine>, runs: &Runs) -> Vec<AppLine> {
+    let Some(tracked) = runs.statuses().running(NO_APP) else {
+        return apps;
+    };
+    let listed = apps.iter().position(|app| {
+        !matches!(
+            app.status,
+            AppStatus::Disabled | AppStatus::PageOnly | AppStatus::NotInstalled
+        )
+    });
+    let carrier = listed.or(if apps.is_empty() { None } else { Some(0) });
+    let Some(carrier) = carrier else {
+        return apps;
+    };
+    let approval: Vec<Step> = tracked
+        .status()
+        .rows_of(apps[carrier].id)
+        .into_iter()
+        .filter(|row| row.label == super::status::APPROVAL_LABEL)
+        .map(|row| Step {
+            label: row.label,
+            state: row.state,
+            sign: row.sign,
+            note: row.note,
+            part: row.part,
+        })
+        .collect();
+    let run = &mut apps[carrier].run;
+    let rest = std::mem::take(run);
+    *run = approval;
+    run.extend(rest);
+    apps
+}
+
+/// A run of no single app (Connect all, a sign-in, a switch) that failed
+/// leaves its end once in the Clients submenu, until the next such run: no
+/// notification says why any more. Also with no client to list: the menu
+/// shows it alone then.
+fn with_failed_run_of_all(home: &Path, mut apps: Vec<AppLine>, runs: &Runs) -> Vec<AppLine> {
+    if runs.statuses().running(NO_APP).is_some() {
+        return apps;
+    }
+    let failed = failed_end(home, runs, NO_APP);
+    if failed.is_empty() {
+        return apps;
+    }
+    // The first client the menu lists that has no end of its own, else any
+    // client with none: the menu shows the steps of a client it does not
+    // list on their own.
+    let listed = |app: &AppLine| {
+        !matches!(
+            app.status,
+            AppStatus::Disabled | AppStatus::PageOnly | AppStatus::NotInstalled
+        )
+    };
+    let carrier = apps
+        .iter()
+        .position(|app| listed(app) && app.run.is_empty())
+        .or_else(|| apps.iter().position(|app| app.run.is_empty()));
+    if let Some(carrier) = carrier {
+        apps[carrier].run = failed;
+    }
+    apps
+}
+
+/// A failure of `app` that ended at `ended` is old news: the setup of the
+/// app was written since (a connect by a run of all clients, or one that
+/// connected it by itself), or a run of all clients went well since.
+fn overtaken(home: &Path, runs: &Runs, app: &str, ended: Option<std::time::SystemTime>) -> bool {
+    let Some(ended) = ended else {
+        return false;
+    };
+    let written_since = std::fs::metadata(receipt::receipt_path(home, app))
+        .and_then(|metadata| metadata.modified())
+        .is_ok_and(|written| written > ended);
+    written_since || runs.shared_success_after(ended)
+}
+
+/// The end of the last run of `app` when it failed, until the next run of
+/// the app: the tray icon shows no notification, so the menu is the one
+/// place that says why (a denied approval, a connect that failed).
+fn failed_end(home: &Path, runs: &Runs, app: &str) -> Vec<Step> {
+    let Some(tracked) = runs.statuses().get(app) else {
+        return Vec::new();
+    };
+    let status = tracked.status();
+    if !status.failed() || overtaken(home, runs, app, status.ended_at()) {
+        return Vec::new();
+    }
+    let view = status.view();
+    vec![Step {
+        label: view.title,
+        state: String::new(),
+        sign: Sign::Failed,
+        note: view.plain_body.or(view.body),
+        part: None,
+    }]
+}
+
 /// The MCP bridge of the current context, as `archestra bridge status`
 /// says it.
 fn bridge(home: &Path, current: Option<&Listed>, sources: &Sources<'_>) -> Bridge {
+    let linked = current.is_some_and(|current| current.bridge);
+    // A start has Cancel: the one of a computer that is not linked waits
+    // for the person in the browser.
+    if sources.runs.bridge_starting() {
+        return Bridge::Starting { linked };
+    }
     if sources.runs.bridge() || sources.runs.switching() {
         return Bridge::Busy;
     }
-    if !current.is_some_and(|current| current.bridge) {
+    if !linked {
         return Bridge::NotLinked;
     }
     let status = sources.bridge.status(home).unwrap_or_else(|error| {
         tracing::debug!(%error, "the MCP bridge could not be asked how it runs");
-        crate::bridge::autostart::Status {
-            running: false,
-            auto_start: false,
-        }
+        crate::bridge::autostart::Status { running: false }
     });
     if !status.running {
         return Bridge::Stopped;
@@ -620,11 +850,6 @@ fn bridge(home: &Path, current: Option<&Listed>, sources: &Sources<'_>) -> Bridg
             .collect()
     });
     Bridge::Running { servers }
-}
-
-/// The update that the MCP bridge that runs knows of.
-fn bridge_update(home: &Path) -> Option<Option<String>> {
-    state(home)?.update.map(|update| update.version)
 }
 
 /// The state file of the MCP bridge of the current context.
@@ -640,11 +865,180 @@ mod tests {
 
     use super::*;
     use crate::bridge::autostart::Status;
+
+    /// A failure of a client is old news once its setup was written after it,
+    /// or a run of all clients went well after it.
+    #[test]
+    fn a_failure_that_a_later_run_overtook_shows_no_more() {
+        use super::super::status::{End, RunStatus};
+        let home = tempfile::tempdir().expect("home");
+        let runs = Runs::default();
+        let failed = runs.statuses().put(
+            "claude-code",
+            RunStatus::connect(Some(("claude-code", "Claude Code")), "Acme AI"),
+        );
+        failed.update(|status| {
+            status.finish(
+                End::update_failed(Some("it did not answer".to_owned())),
+                false,
+            );
+        });
+        assert_eq!(run_steps(home.path(), &runs, "claude-code").len(), 1);
+        std::thread::sleep(Duration::from_millis(20));
+        // A run of all clients that failed after it says nothing of it.
+        let all = runs
+            .statuses()
+            .put(NO_APP, RunStatus::connect(None, "Acme AI"));
+        all.update(|status| {
+            status.finish(
+                End::update_failed(Some("it did not answer".to_owned())),
+                false,
+            );
+        });
+        assert_eq!(run_steps(home.path(), &runs, "claude-code").len(), 1);
+        // One went well after it (the end of a run notes it).
+        runs.note_shared_success(std::time::SystemTime::now());
+        assert!(run_steps(home.path(), &runs, "claude-code").is_empty());
+        // A later run of all clients that fails does not bring it back.
+        let again = runs
+            .statuses()
+            .put(NO_APP, RunStatus::connect(None, "Acme AI"));
+        again.update(|status| {
+            status.finish(
+                End::update_failed(Some("it did not answer".to_owned())),
+                false,
+            );
+        });
+        assert!(run_steps(home.path(), &runs, "claude-code").is_empty());
+
+        // The setup of the client was written after its failure.
+        let other = tempfile::tempdir().expect("home");
+        let runs = Runs::default();
+        let failed = runs.statuses().put(
+            "codex",
+            RunStatus::connect(Some(("codex", "Codex")), "Acme AI"),
+        );
+        failed.update(|status| {
+            status.finish(
+                End::update_failed(Some("it did not answer".to_owned())),
+                false,
+            );
+        });
+        assert_eq!(run_steps(other.path(), &runs, "codex").len(), 1);
+        std::thread::sleep(Duration::from_millis(20));
+        write_receipt(other.path(), "codex", "https://acme.example.com");
+        assert!(run_steps(other.path(), &runs, "codex").is_empty());
+    }
+
+    /// The approval of a run of no single app shows once, under the first
+    /// client listed, not under each client.
+    #[test]
+    fn a_shared_approval_shows_once() {
+        let runs = Runs::default();
+        runs.statuses().put(
+            NO_APP,
+            super::super::status::RunStatus::connect(None, "Acme AI"),
+        );
+        let approval = |steps: &[Step]| {
+            steps
+                .iter()
+                .filter(|step| step.label == super::super::status::APPROVAL_LABEL)
+                .count()
+        };
+        let line = |id: &'static str, status: AppStatus| AppLine {
+            id,
+            label: id,
+            status,
+            setup: None,
+            run: run_steps(Path::new("/nowhere"), &runs, id),
+            part_run: None,
+            cancellable: false,
+        };
+        let apps = with_shared_approval(
+            vec![
+                line("cursor", AppStatus::NotInstalled),
+                line("claude-code", AppStatus::NotConnected),
+                line("codex", AppStatus::NotConnected),
+            ],
+            &runs,
+        );
+        let counts: Vec<usize> = apps.iter().map(|app| approval(&app.run)).collect();
+        assert_eq!(counts, [0, 1, 0]);
+    }
+
+    /// A run of a client that failed leaves its end under the client in the
+    /// menu, until the next run: no notification says why any more.
+    #[test]
+    fn a_failed_run_leaves_its_end_under_its_client() {
+        let runs = Runs::default();
+        assert!(run_steps(Path::new("/nowhere"), &runs, "claude-code").is_empty());
+        let tracked = runs.statuses().put(
+            "claude-code",
+            super::super::status::RunStatus::connect(
+                Some(("claude-code", "Claude Code")),
+                "Acme AI",
+            ),
+        );
+        tracked.update(|status| {
+            status.finish(
+                super::super::status::End::update_failed(Some("it did not answer".to_owned())),
+                false,
+            );
+        });
+        let steps = run_steps(Path::new("/nowhere"), &runs, "claude-code");
+        assert_eq!(steps.len(), 1, "{steps:?}");
+        assert_eq!(steps[0].sign, Sign::Failed);
+        assert_eq!(steps[0].label, "The update did not finish");
+        // A run that went well leaves nothing: the line of the client says
+        // its state.
+        tracked.update(|status| {
+            status.finish(
+                super::super::status::End::up_to_date("Acme AI", "1.0.0"),
+                false,
+            );
+        });
+        assert!(run_steps(Path::new("/nowhere"), &runs, "claude-code").is_empty());
+
+        // A run of no single app that failed shows once, under the first
+        // client the menu lists.
+        let all = runs.statuses().put(
+            NO_APP,
+            super::super::status::RunStatus::connect(None, "Acme AI"),
+        );
+        all.update(|status| {
+            status.finish(
+                super::super::status::End::update_failed(Some("it did not answer".to_owned())),
+                false,
+            );
+        });
+        let line = |id: &'static str, status: AppStatus| AppLine {
+            id,
+            label: id,
+            status,
+            setup: None,
+            run: Vec::new(),
+            part_run: None,
+            cancellable: false,
+        };
+        let apps = with_failed_run_of_all(
+            Path::new("/nowhere"),
+            vec![
+                line("cursor", AppStatus::NotInstalled),
+                line("claude-code", AppStatus::NotConnected),
+                line("codex", AppStatus::NotConnected),
+            ],
+            &runs,
+        );
+        assert!(apps[0].run.is_empty());
+        assert_eq!(apps[1].run.len(), 1);
+        assert!(apps[2].run.is_empty());
+    }
     use crate::connect::command::{CommandEnv, CommandOutput};
     use crate::connect::paths::Paths;
     use crate::connect::plan::PROGRAM_VERSION;
     use crate::connect::receipt::{RECEIPT_FORMAT, Receipt};
     use crate::contexts::Contexts as Store;
+    use crate::layout;
     use crate::tray::model::Sign;
 
     /// Finds the commands named, and runs nothing.
@@ -668,12 +1062,6 @@ mod tests {
     impl BridgeControl for BridgeAnswer {
         fn status(&self, _home: &Path) -> Result<Status, String> {
             Ok(self.0.get())
-        }
-        fn disable(&self, _: &Path) -> Result<bool, String> {
-            unreachable!()
-        }
-        fn enable(&self, _: &Path) -> Result<(), String> {
-            unreachable!()
         }
         fn start(&self, _: &Path, _: &Path) -> Result<(), String> {
             unreachable!()
@@ -742,16 +1130,11 @@ mod tests {
             runs,
             check,
             asked,
-            at_login: true,
-            upload: false,
             signs: false,
         })
     }
 
-    const RUNNING: Status = Status {
-        running: true,
-        auto_start: true,
-    };
+    const RUNNING: Status = Status { running: true };
 
     #[test]
     fn the_state_comes_from_the_contexts_the_receipts_and_the_bridge() {
@@ -803,11 +1186,8 @@ mod tests {
                 servers: Some(vec![("files".to_owned(), "running".to_owned())]),
             }
         );
-        // The MCP bridge that runs knows of the update.
-        assert_eq!(state.update, Some(Some("0.3.1".to_owned())));
         // No check ended yet.
         assert_eq!(state.reach, Reach::Unknown);
-        assert!(state.at_login);
     }
 
     /// The steps of a setup come from `connect::status`: what the app said
@@ -845,7 +1225,7 @@ mod tests {
         let needed = Setup {
             steps: vec![
                 Step::of("Tools", "Connected", Sign::On).for_part("tools"),
-                Step::of("Sign-in to the MCP gateway", "Needed", Sign::Needs),
+                Step::of("Connection to the MCP gateway", "Needed", Sign::Needs),
             ],
             sign_in_needed: true,
             needs_person: true,
@@ -879,19 +1259,16 @@ mod tests {
         let check = Check {
             base_url: "https://acme.example.com".to_owned(),
             reachable: false,
-            update: Some(None),
+            update: None,
             offered: Some(vec!["claude-code".to_owned(), "opencode".to_owned()]),
             page_only: vec!["cursor".to_owned(), "chatgpt".to_owned()],
             sign_in: false,
             outdated: Vec::new(),
+            proposals: Vec::new(),
         };
-        let stopped = Status {
-            running: false,
-            auto_start: false,
-        };
+        let stopped = Status { running: false };
         let state = read_with(home.path(), stopped, Some(&check), &Runs::default());
         assert_eq!(state.reach, Reach::Unreachable);
-        assert_eq!(state.update, Some(None));
         let status = |state: &State, id: &str| {
             state
                 .apps
@@ -937,10 +1314,7 @@ mod tests {
     #[test]
     fn the_sign_in_of_the_current_deployment() {
         let home = home();
-        let stopped = Status {
-            running: false,
-            auto_start: false,
-        };
+        let stopped = Status { running: false };
         let check = |sign_in: bool| Check {
             base_url: "https://acme.example.com".to_owned(),
             reachable: true,
@@ -949,13 +1323,23 @@ mod tests {
             page_only: Vec::new(),
             sign_in,
             outdated: Vec::new(),
+            proposals: Vec::new(),
         };
         let account = |check: Option<&Check>| {
             read_with(home.path(), stopped, check, &Runs::default()).account
         };
+        // The hosts window says the same of the current host as the menu.
+        let host = |check: &Check| {
+            let view = hosts(home.path(), Some(check), &Runs::default());
+            (view.hosts[0].sign, view.hosts[0].state)
+        };
         assert_eq!(account(None), Account::NotOffered);
         assert_eq!(account(Some(&check(false))), Account::NotOffered);
         assert_eq!(account(Some(&check(true))), Account::SignedOut);
+        assert_eq!(
+            host(&check(true)),
+            (Sign::Reached, super::super::model::SIGNED_OUT)
+        );
         // A sign-in to another deployment is not this one's.
         crate::grant::sign_in_for_tests(
             home.path(),
@@ -968,6 +1352,7 @@ mod tests {
             account(None),
             Account::SignedIn("ada@example.com".to_owned())
         );
+        assert_eq!(host(&check(true)), (Sign::On, "Connected"));
     }
 
     #[test]
@@ -986,6 +1371,7 @@ mod tests {
             page_only: Vec::new(),
             sign_in: false,
             outdated: Vec::new(),
+            proposals: Vec::new(),
         };
         assert_eq!(
             face(home.path(), Some(&check), None),
@@ -1124,6 +1510,7 @@ mod tests {
             page_only: Vec::new(),
             sign_in: false,
             outdated: Vec::new(),
+            proposals: Vec::new(),
         };
         assert_eq!(
             face(home.path(), Some(&answered), None),

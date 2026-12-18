@@ -1,11 +1,7 @@
 "use client";
 
 import { AlertTriangle, Clock3, MessageCircleQuestion } from "lucide-react";
-import {
-  InlineNotice,
-  InlineNoticeBody,
-  InlineNoticeText,
-} from "@/components/ui/inline-notice";
+import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { NO_MODEL_ACTIVITY_WARNING_MS } from "@/lib/agent-run-activity";
 import {
   formatRuntimeDuration as formatDuration,
@@ -43,18 +39,12 @@ export function AgentRunLiveness({
       className={cn("shrink-0", className)}
     >
       <Icon aria-hidden />
-      {/* Title over detail as one block, so the icon and the deadline centre
-          on the pair rather than the detail wrapping the deadline onto a row
-          of its own. */}
-      <InlineNoticeBody>
+      {/* A status line, not an action: the deadline stays on the title's
+          row, so the notice keeps to one compact row on a phone. */}
+      <span className="flex items-baseline justify-between gap-x-3">
         <span className="font-medium">{presentation.title}</span>
-        <InlineNoticeText className="hidden @3xl:block">
-          {presentation.detail}
-        </InlineNoticeText>
-      </InlineNoticeBody>
-      <span data-slot="inline-notice-action" className="ml-auto tabular-nums">
         {Number.isNaN(deadline.getTime()) ? (
-          <span>{presentation.deadlineLabel}</span>
+          <span className="shrink-0">{presentation.deadlineLabel}</span>
         ) : (
           <time
             dateTime={deadline.toISOString()}
@@ -65,6 +55,9 @@ export function AgentRunLiveness({
           </time>
         )}
       </span>
+      <InlineNoticeText className="hidden @3xl:block">
+        {presentation.detail}
+      </InlineNoticeText>
     </InlineNotice>
   );
 }

@@ -151,6 +151,8 @@ const layerTable = [
       "src/agents/incoming-email/constants.ts",
       // The run link the app MCP backing resync (models-upper) reads.
       "src/services/apps/app-run-link.ts",
+      // The canonical repo identity the dreamer evidence model matches on.
+      "src/services/dreamer-canonical-repo.ts",
     ],
   },
   {
@@ -302,6 +304,7 @@ const layerTable = [
       "src/task-queue/task-queue.ts",
       "src/task-queue/periodic-tasks.ts",
       "src/task-queue/task-interrupted-error.ts",
+      "src/task-queue/task-reschedule.ts",
       // Active-use tracking belongs with the MCP runtime that owns hibernation.
       "src/services/mcp-active-use.ee.ts",
     ],
@@ -870,6 +873,7 @@ const layerTable = [
         files: [
           "src/routes/proxy/utils/grok-deferred-tools.ts",
           "src/routes/proxy/utils/reasoning-effort.ts",
+          "src/routes/proxy/utils/default-reasoning-effort.ts",
           "src/routes/proxy/image-edit-handler.ts",
           "src/routes/proxy/llm-proxy-auth.ts",
           "src/routes/proxy/llm-proxy-handler.ts",

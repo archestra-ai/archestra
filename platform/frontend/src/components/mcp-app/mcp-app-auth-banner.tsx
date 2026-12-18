@@ -6,14 +6,9 @@ import type { AuthErrorToolProps } from "@/components/chat/auth-error-tool";
 import { McpInstallDialogs } from "@/components/chat/mcp-install-dialogs";
 import { resolveToolAuthPrompt } from "@/components/chat/tool-auth-prompt";
 import { Button } from "@/components/ui/button";
-import {
-  InlineNotice,
-  InlineNoticeBody,
-  InlineNoticeText,
-} from "@/components/ui/inline-notice";
+import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import type { ToolAuthState } from "@/lib/chat/mcp-error-ui";
 import { useMcpInstallOrchestrator } from "@/lib/mcp/use-mcp-install-orchestrator";
-import { cn } from "@/lib/utils/tailwind";
 
 /**
  * Host-side notice for an MCP App whose tool call failed because its
@@ -88,34 +83,28 @@ export function McpAppAuthBanner({
           // while this marker is present, so they never cover its buttons.
           data-mcp-app-auth-notice=""
           className="m-2"
+          action={
+            <>
+              <PromptAction prompt={prompt} describedBy={messageId} />
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                className="text-muted-foreground"
+                onClick={onDismiss}
+                aria-label="Dismiss"
+              >
+                <X />
+              </Button>
+            </>
+          }
         >
           {resolved ? <Check /> : <KeyRound />}
-          <InlineNoticeBody>
-            <span className="font-medium">{prompt.title}</span>
-            <InlineNoticeText id={messageId}>
-              {prompt.description}
-            </InlineNoticeText>
-          </InlineNoticeBody>
+          <span className="font-medium">{prompt.title}</span>
+          <InlineNoticeText id={messageId}>
+            {prompt.description}
+          </InlineNoticeText>
           {/* In a narrow app, the buttons take their own row below the text.
               A lone Dismiss stays beside the text. */}
-          <div
-            className={cn(
-              "ml-auto flex shrink-0 items-center gap-2",
-              hasPromptAction(prompt) &&
-                "@max-lg:basis-full @max-lg:justify-end",
-            )}
-          >
-            <PromptAction prompt={prompt} describedBy={messageId} />
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              className="text-muted-foreground"
-              onClick={onDismiss}
-              aria-label="Dismiss"
-            >
-              <X />
-            </Button>
-          </div>
         </InlineNotice>
       )}
       <McpInstallDialogs orchestrator={orchestrator} />

@@ -786,11 +786,9 @@ fn context_use_moves_the_mcp_bridge() {
     contexts::save(&home, &contexts).expect("save");
     let machine = Machine::default();
     machine.bridge.running.set(true);
-    machine.bridge.at_login.set(true);
 
     // To b: a keeps that its MCP bridge ran; b is linked, so its MCP bridge
-    // starts with the connect. The start at login is not the matter of a
-    // switch: `archestra` in the background stays there.
+    // starts with the connect.
     let mut person = Person::away();
     assert_eq!(
         world.context(use_context("b"), &mut person, &machine),
@@ -1085,6 +1083,15 @@ fn a_download_brings_the_first_context() {
         )]
     );
     assert!(world.receipt().is_some());
+    // A file beside the program is no consent to updates from it.
+    assert_eq!(saved_source(&world), None);
+}
+
+/// The address that updates trust (`~/.archestra/url`).
+fn saved_source(world: &World) -> Option<String> {
+    std::fs::read_to_string(archestra_cli::layout::archestra_url_path(&world.home()))
+        .ok()
+        .map(|saved| saved.trim().to_owned())
 }
 
 #[test]

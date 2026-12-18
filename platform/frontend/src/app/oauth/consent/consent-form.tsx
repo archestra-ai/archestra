@@ -13,11 +13,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import {
-  InlineNotice,
-  InlineNoticeBody,
-  InlineNoticeText,
-} from "@/components/ui/inline-notice";
+import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import {
   useOAuthClientInfo,
   useSubmitOAuthConsent,
@@ -162,17 +158,13 @@ export function ConsentForm() {
         ) : isExpired ? (
           <InlineNotice>
             <Clock />
-            <InlineNoticeBody>
-              <span className="font-medium">Request expired</span>
-              <InlineNoticeText>
-                For your security, authorization requests expire after a few
-                minutes. Go back to{" "}
-                {queryClientName ||
-                  clientInfo?.client_name ||
-                  "the application"}{" "}
-                and connect again to start a new request.
-              </InlineNoticeText>
-            </InlineNoticeBody>
+            <span className="font-medium">Request expired</span>
+            <InlineNoticeText>
+              For your security, authorization requests expire after a few
+              minutes. Go back to{" "}
+              {queryClientName || clientInfo?.client_name || "the application"}{" "}
+              and connect again to start a new request.
+            </InlineNoticeText>
           </InlineNotice>
         ) : (
           <div className="space-y-3">

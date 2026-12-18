@@ -128,10 +128,22 @@ pub(super) fn show(mtm: MainThreadMarker, shared: &Arc<Shared>) {
     }
     to_front(mtm);
     window.makeKeyAndOrderFront(None);
+    // Open, it holds the start again after an update; [`refresh`] lets go
+    // once it is closed.
+    shared.runs.window_shown(true);
 }
 
 /// The hosts may have changed: the window, while it is open, shows them.
+/// On the timer of the item: it also notes whether the window is open, in
+/// the Dock too, which holds the start again after an update. Closing only
+/// hides it, so its visibility is the state.
 pub(super) fn refresh(mtm: MainThreadMarker) {
+    OPEN.with_borrow(|open| {
+        if let Some(open) = open {
+            let shown = open.window.isVisible() || open.window.isMiniaturized();
+            open.shared.runs.window_shown(shown);
+        }
+    });
     render(mtm, false);
 }
 
@@ -165,7 +177,11 @@ fn render(mtm: MainThreadMarker, shown: bool) {
             open.actions = actions;
         }
     });
-    let size = content.fittingSize();
+    let mut size = content.fittingSize();
+    // Never narrower than a row with the margin on each side: the fitting
+    // size alone can leave out the margin on the right, and "Close" then
+    // touches the edge of the window.
+    size.width = size.width.max(WIDTH + 2.0 * MARGIN);
     window.setContentView(Some(&content));
     let before = window.frame();
     let mut frame = window.frameRectForContentRect(NSRect::new(NSPoint::new(0.0, 0.0), size));

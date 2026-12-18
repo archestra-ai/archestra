@@ -1,11 +1,17 @@
 import {
+  jsonb,
   pgTable,
   text,
   timestamp,
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
-import type { DreamerLabelTarget, DreamerLabelValue } from "@/types/dreamer";
+import type {
+  DreamerLabelTarget,
+  DreamerLabelValue,
+  DreamerPieceSnapshot,
+  DreamerScope,
+} from "@/types/dreamer";
 import organizationsTable from "./organization";
 import usersTable from "./user";
 
@@ -30,6 +36,17 @@ const dreamerLabelsTable = pgTable(
     userId: text("user_id").references(() => usersTable.id, {
       onDelete: "set null",
     }),
+    /** The item's scope when labeled; null for labels from before it was kept. */
+    scope: text("scope").$type<DreamerScope>(),
+    /** The item's canonical repo when labeled; null for none or unknown. */
+    canonicalRepo: text("canonical_repo"),
+    /**
+     * The item's cited pieces when labeled: an insight's entries' records, a
+     * proposal's live citations. The dismissal carries over to a regrouped
+     * insight or a re-proposed change by them; null for labels from before
+     * they were kept.
+     */
+    pieces: jsonb("pieces").$type<DreamerPieceSnapshot[]>(),
     createdAt: timestamp("created_at", { mode: "date" }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { mode: "date" })
       .notNull()

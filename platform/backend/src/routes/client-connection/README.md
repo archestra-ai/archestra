@@ -1,15 +1,17 @@
 # Browser-approved client setup
 
-The Connect page's terminal command runs a public installer that connects a coding
-agent after the user approves it in the browser. The public `/connect.md` points
-agents to the Connect page, and gives agents without an installer
-(`?client=generic`) their own setup steps. `/llms.txt` links to it.
+The `archestra` app, which a person gets from the Connect page, connects the
+coding agents on their computer after they approve it in the browser. The
+single-app protocol below was the one of the old per-agent installer. No route
+serves that installer any more: its code stays in
+`services/agent-connection-setup/bootstrap` to be ported to the app. The public
+`/connect.md` points agents to the Connect page. `/llms.txt` links to it.
 The frontend root document also links to `/llms.txt` with `rel="describedby"`.
 
 ## Protocol
 
-1. Download `GET /api/client-connections/installer`. This is a public Node.js
-   script with no deployment credentials. Run it with `--url`, `--client`, and
+1. The installer (`bootstrap/client-connection-installer.ts`, a Node.js
+   script with no deployment credentials) runs with `--url`, `--client`, and
    optionally `--no-open`. It detects the terminal's operating system.
 2. `POST /api/client-connections` with `{ clientId, platform }` starts a ten-minute
    request. It returns a random browser request ID, a separate 256-bit polling
@@ -57,8 +59,7 @@ second body shape, and redeems a plan instead of a script.
    sends it when the person turns on a part that the app's setup does not
    have (`archestra connect <app> --part <part>`, or a click in the tray
    menu), with the parts the app has on that computer plus the new one. The
-   review reports it as `fromProgram`; the Connect page's choices
-   (`fromPage`) win over it. The manifest lists `exclude` in `startFields`;
+   review reports it as `fromProgram`. The manifest lists `exclude` in `startFields`;
    a program sends it nowhere else, since the body is strict.
 3. The program opens the verification path in a browser tab, as the installer
    does. `GET /api/client-connections/:id` returns `kind: "batch"` and, per app, the
@@ -123,13 +124,13 @@ second body shape, and redeems a plan instead of a script.
    given URLs this deployment serves, for setups made before receipts.
 10. A setup connects again with no approval.
    `POST /api/client-connections/refresh`
-   `{ token, setupId, run?, programVersion? }` answers `{ plan }` for the same
+   `{ token, setupId, programVersion? }` answers `{ plan }` for the same
    person, app and setup, through the same re-validation and builder as a
    redemption. The connect token must own the setup. The plan carries the same
    token, so concurrent refreshes are safe. The setup's marketplace credential
    and skills share link are replaced, and the ones of before end. 404: the
    setup does not belong to the grant. 410: the setup is revoked, what it gives
-   can no longer be given to its person, or `run` is a run of another account.
+   can no longer be given to its person.
    409: the app has no plan builder.
    `POST /api/auth/oauth2/token` with `grant_type=refresh_token`, the CLI's
    client id and the grant's refresh token rotates the grant. Its new `connect`
@@ -155,67 +156,13 @@ second body shape, and redeems a plan instead of a script.
     `disconnectedAt`; an `applied` result or a fresh plan clears it. The
     connected-clients list shows a client as connected while one of its
     setups is; a client whose every setup is disconnected carries
-    `disconnectedAt` and the machines it was disconnected on. The Connect
-    page's own disconnect (`DELETE /api/connected-clients/:clientId`) still
-    revokes the setups and the OAuth grant, so the next connect needs the
-    approval.
+    `disconnectedAt` and the machines it was disconnected on.
 
 The public routes of the program have no user, so they write no audit rows, as
 the script route does not. The plan and the refresh each write a log line with
 the app, the setup id and the program's version. The batch decision is audited like a single one, with
 `{ status, clientIds, platform }`. The `ticket` and `revokeToken` logging fields
 are redacted.
-
-### Connect runs: the Connect page follows the connect
-
-The Connect page's "Connect {App}" makes a connect run
-(`routes/client-connection-run`, `services/client-connection-run.ts`), so that it
-can show the connect as it goes:
-
-1. `POST /api/client-connections/runs` `{ clientId, platform, gateway?, plugins?,
-   exclude? }` (signed in) answers `{ id, expiresAt }`: 128 random bits in hex,
-   to take within 15 minutes. The page puts the id in the `archestra://` link
-   (`&run=`) and in the program's download (`?run=`, ignored by the file served).
-2. The program takes it once: `POST /api/client-connections/runs/take` `{ run }`
-   (public) answers `{ clientId }`; 409 when taken, 410 when expired, 404 when
-   unknown.
-3. The program names it in the batch start (`run`). The request keeps the run
-   and the page's choices for the run's app (`gateway`, `plugins`, `exclude`);
-   the review reports them on that app as `fromPage`, and the approval row
-   starts from them rather than from the earlier setup. The start answers
-   `fromPage: true` when the run brought choices: the program applies the
-   approved plan whole, with no part kept off. An app the review would hide
-   (its setup is `current`) shows when the run chose its parts, so that the
-   person approves them. The run then follows
-   the decision and the result of its app, both reports
-   (after the setup, after the sign-in). Another account's decision declines
-   the run; its approval also sets `approvedByAnotherAccount`.
-4. `GET /api/client-connections/runs/:id` (the same user) answers its state:
-   `waiting`, `taken`, `approval`, `working`, `done`, `failed`, `declined` or
-   `expired`, the `plan` once the program redeemed it (the sign-in that ends
-   the connect, `{ signIn: { howTo } | null }`), and the reported `result`
-   (outcome, parts, sign-in).
-
-5. A connect again with no approval names the run in the refresh
-   (`POST /api/client-connections/refresh` `{ token, run }`): a taken run of
-   the setup's own account, app and system goes on to `working` with
-   `reconnect: true`, and then follows the result. The page leaves the
-   approval step out for such a run and waits for no sign-in tab. A run of
-   another account refuses the refresh (410), so that the click gets its own
-   approval. So does a run whose choices differ from the kept setup: a part
-   left out that the setup has or kept that it lacks (the tools of the MCP
-   gateway count as kept when the setup names a gateway), another gateway
-   (named by its id or its slug), or other plugins. That approval starts from the page's choices. A
-   comparison that fails asks for the approval too. The page leaves out the
-   parts the deployment does not offer the app, so that a setup without them
-   matches. A refresh that follows a run with choices answers
-   `fromPage: true`: the program applies the plan whole, with the parts it
-   had turned off on the computer.
-
-A run is no credential: it never stands in for the approval. A run that does
-not fit a request (not taken, expired, of another app or system) is left out,
-and the approval goes on. Runs live in the cache under the SHA-256 of their id
-for an hour; making one is not audited, as the approval is.
 
 ## Claude Desktop
 
@@ -227,8 +174,7 @@ continues running when the approved installer restarts Desktop.
 This requires an allowed host-terminal tool. Computer use cannot be assumed
 to type commands into a terminal. Cowork's execution
 sandbox cannot configure the host app. Desktop Code can also deny localhost
-network access. The Connect page offers Claude Desktop a downloaded installer,
-with a terminal option for Desktops already on a third-party profile.
+network access.
 Do not infer the host OS from Cowork's sandbox or report sandbox edits as success.
 
 ## State and failure behavior
@@ -258,7 +204,7 @@ platform. The audit contains no polling proof or setup token. The `deviceCode`
 logging field is redacted.
 
 A reverse proxy must allow unauthenticated access to `/connect.md`, `/llms.txt`,
-`GET /api/client-connections/installer`, `POST /api/client-connections`,
+`POST /api/client-connections`,
 `POST /api/client-connections/poll`, the `archestra` program's routes
 (`POST /api/client-connections/grant`, `/plan`, `/refresh`, `/reissue`,
 `/result`, `/revoke` and `/whoami`), `POST /api/auth/oauth2/token` and
@@ -273,16 +219,14 @@ HTTPS is required except on loopback addresses for local development.
 From `platform/`:
 
 ```sh
-pnpm --dir backend exec vitest run src/routes/client-connection/decision.client-connection.route.test.ts src/services/agent-connection-setup/bootstrap/client-connection-installer.unit.test.ts
-pnpm --dir frontend exec vitest run src/app/connection/client-connection-approval.test.tsx src/app/connection/connect-command-panel.test.tsx
+pnpm --dir backend exec vitest run src/routes/client-connection src/services/agent-connection-setup/bootstrap/client-connection-installer.unit.test.ts
+pnpm --dir frontend exec vitest run src/app/connection
 ```
 
-For a real run, use Tilt, fetch the installer from the local frontend, and run it
-inside a disposable container or VM. Use Chrome to approve or deny the printed URL.
-Check the generated client configuration and complete native MCP OAuth. Do not run
-setup against a developer's personal client configuration as a test fixture.
+For a real run, use the `archestra` app against a local stack, and approve or deny
+its request in Chrome. Do not run setup against a developer's personal client
+configuration as a test fixture.
 
-Test the signed-out redirect, matching code requirement, mismatched client/OS,
-denial, expired request, duplicate decision, transient polling failures, and
-single-use script download. Check the original connection page still works without
-`connectRequest` in its URL.
+Test the signed-out redirect, matching code requirement, denial, expired request,
+duplicate decision and transient polling failures. Check the Connect page still
+works without `connectRequest` in its URL.

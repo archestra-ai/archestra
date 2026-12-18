@@ -224,6 +224,46 @@ fn an_approval_signs_in_and_the_refresh_token_stays_out_of_reach() {
     assert_eq!(every_sign_in(home.path()).len(), 1);
 }
 
+/// The deployment refused the token that this computer holds: a new one
+/// comes from the refresh token. When the sign-in was ended in Archestra,
+/// the refresh token is refused too, and the sign-in is over here: the
+/// caller asks for a new one.
+#[test]
+fn a_refused_connect_token_is_renewed_or_ends_the_sign_in() {
+    let (home, remote, fake) = signed_in_home();
+    assert_eq!(
+        run(connect_token_after_refusal(
+            home.path(),
+            &remote,
+            "cli_at_grant_1"
+        ))
+        .unwrap(),
+        "refreshed_1"
+    );
+    // Another run renewed it meanwhile: its token is the one to try.
+    assert_eq!(
+        run(connect_token_after_refusal(
+            home.path(),
+            &remote,
+            "cli_at_grant_1"
+        ))
+        .unwrap(),
+        "refreshed_1"
+    );
+    assert_eq!(fake.lock().unwrap().refreshes, 1);
+
+    fake.lock().unwrap().revoked_grant = true;
+    assert!(matches!(
+        run(connect_token_after_refusal(
+            home.path(),
+            &remote,
+            "refreshed_1"
+        )),
+        Err(GrantError::SignedOut(_))
+    ));
+    assert!(signed_in(home.path(), remote.base_url()).is_none());
+}
+
 #[test]
 fn a_connect_token_about_to_end_is_renewed_and_the_refresh_token_rotates() {
     let (home, remote, fake) = signed_in_home();

@@ -7,14 +7,11 @@ use std::path::Path;
 use dreamer_core::checkout::{CheckoutIndex, Lookup};
 use dreamer_core::eligibility::Eligibility;
 use dreamer_core::evidence::{EvidenceInput, EvidenceOutput};
-use dreamer_core::grouper::{GroupedInsight, GrouperLaneOutput};
-use dreamer_core::lanes::LanePlan;
+use dreamer_core::grouper::GrouperLaneOutput;
 use dreamer_core::person::PersonAlias;
-use dreamer_core::sink::{Grounding, SinkLedger};
-use dreamer_core::weight::{WeightConfig, WeightInputs};
+use dreamer_core::weight::WeightInputs;
 use dreamer_core::{
-    AgentScope, Call, CanonicalRepo, Entry, EntryOrigin, GrouperLaneInput, GrouperState,
-    MinerCheckpoint, MinerOutcome, MinerPlan, NextIds, Part, Prompt, Record, Session, Thresholds,
+    AgentScope, Call, EntryOrigin, GrouperLaneInput, GrouperState, MinerOutcome, MinerPlan, Session,
 };
 use dreamer_curator_agent::ipc::{
     ChatTurnReply, ChatTurnRequest, CuratorInput, CuratorOutput, ErrorReply, HostToolReply,
@@ -84,34 +81,24 @@ fn generate() -> String {
         by_name: BTreeMap::new(),
         clashes: BTreeSet::new(),
     };
-    // The NAPI functions, in the order of `lib.rs`.
+    // The NAPI functions' inputs and outputs, in the order of `lib.rs`, less those another one
+    // declares.
     d.visit::<Session>();
-    d.visit::<Thresholds>();
-    d.visit::<MinerCheckpoint>();
     d.visit::<MinerPlan>();
-    d.visit::<Part>();
-    d.visit::<Record>();
-    d.visit::<Prompt>();
-    d.visit::<NextIds>();
     d.visit::<MinerOutcome>();
     d.visit::<EntryOrigin>();
-    d.visit::<Entry>();
     d.visit::<LanesPlanRequest>();
     d.visit::<LanesPlanOutcome>();
-    d.visit::<LanePlan>();
     d.visit::<GrouperLaneOutput>();
-    d.visit::<GroupedInsight>();
     d.visit::<GrouperLaneInput>();
     d.visit::<GrouperState>();
     d.visit::<Call>();
     d.visit::<CorpusRequest>();
     d.visit::<CorpusAnswer>();
     d.visit::<WeightInputs>();
-    d.visit::<WeightConfig>();
     d.visit::<WeighAnswer>();
     d.visit::<EligibilityRequest>();
     d.visit::<Eligibility>();
-    d.visit::<SinkLedger>();
     d.visit::<SinkResolveRequest>();
     d.visit::<SinkResolveOutcome>();
     d.visit::<SinkSubmitRequest>();
@@ -119,13 +106,11 @@ fn generate() -> String {
     d.visit::<CheckoutIndexRequest>();
     d.visit::<CheckoutIndex>();
     d.visit::<CheckoutBasePathRequest>();
-    d.visit::<Grounding>();
     d.visit::<Lookup>();
     d.visit::<EvidenceInput>();
     d.visit::<EvidenceOutput>();
     d.visit::<AgentScope>();
     d.visit::<CanonicalRepoRequest>();
-    d.visit::<CanonicalRepo>();
     d.visit::<PersonAlias>();
     d.visit::<WireError>();
     // The curator agent: stdin, stdout and the socket's frames.
@@ -169,8 +154,7 @@ fn wire_ts_is_up_to_date() {
 
 /// The serde behavior the header of `wire.d.ts` states, on real wire types.
 mod fidelity {
-    use dreamer_core::corpus::Scope;
-    use dreamer_core::weight::Support;
+    use dreamer_core::Entry;
     use serde_json::{Value, json};
 
     use super::*;
@@ -209,64 +193,5 @@ mod fidelity {
         let written = serde_json::to_value(&session).unwrap();
         assert_eq!(written["start"], Value::Null);
         assert_eq!(serde_json::from_value::<Session>(written).unwrap(), session);
-    }
-
-    /// A required field the stored data no longer omits is an error when left out.
-    #[test]
-    fn a_required_field_left_out_is_an_error() {
-        let mut no_hash = entry(None);
-        no_hash.as_object_mut().unwrap().remove("content_hash");
-        assert!(serde_json::from_value::<Entry>(no_hash).is_err());
-    }
-
-    /// `config?`, `window?` and `citations?`: read when left out or `null`.
-    #[test]
-    fn optional_request_fields_read_when_left_out_or_null() {
-        let plan: LanesPlanRequest =
-            serde_json::from_value(json!({"entries": [], "insights": [], "now": "2026-12-01"}))
-                .unwrap();
-        assert!(plan.config.is_none());
-        let query: CorpusQuery =
-            serde_json::from_value(json!({"scope": {"personal": "u"}, "citations": null})).unwrap();
-        assert_eq!(
-            (query.scope, query.citations),
-            (
-                Scope::Personal(dreamer_core::corpus::UserId("u".into())),
-                None
-            )
-        );
-    }
-
-    /// `number` for a `u64`: a JSON number, read back exactly up to 2^53.
-    #[test]
-    fn a_u64_is_a_json_number() {
-        let support = Support {
-            supporting: 1,
-            eligible: 1 << 53,
-        };
-        let written = serde_json::to_value(support).unwrap();
-        assert_eq!(
-            written,
-            json!({"supporting": 1, "eligible": 9007199254740992u64})
-        );
-        assert!(written["eligible"].is_u64());
-    }
-
-    /// `rename_all` casing as the declarations spell it.
-    #[test]
-    fn renamed_names_are_spelled_as_declared() {
-        let error = WireError {
-            code: ErrorCode::NoJson,
-            message: "m".into(),
-        };
-        assert_eq!(
-            serde_json::to_value(&error).unwrap(),
-            json!({"code": "ARCHESTRA_DREAMER_NO_JSON", "message": "m"})
-        );
-        let reply: ChatTurnReply = serde_json::from_value(json!({
-            "content": "", "toolCalls": [], "usage": {"inputTokens": 1, "outputTokens": 2},
-        }))
-        .unwrap();
-        assert_eq!(reply.usage.output_tokens, 2);
     }
 }

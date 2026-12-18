@@ -177,7 +177,7 @@ const [answer] = JSON.parse(
 );
 assert.deepEqual(answer.support, { supporting: 1, eligible: 2 });
 assert.equal(answer.stats.users, 2);
-assert.equal(answer.mean_friction, 3);
+assert.deepEqual(answer.frictions, [friction]);
 
 const weighed = JSON.parse(
   dreamer.weigh(

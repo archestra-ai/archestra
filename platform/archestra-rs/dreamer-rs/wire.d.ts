@@ -198,7 +198,7 @@ export type ContentHash = string;
 /**
  * One per `CorpusQuery`, in order.
  */
-export type CorpusAnswer = { stats: ScopeStats, support: Support, frictions: Array<PieceFriction>, mean_friction: number, };
+export type CorpusAnswer = { stats: ScopeStats, support: Support, frictions: Array<PieceFriction>, };
 
 export type CorpusQuery = { scope: Scope, 
 /**

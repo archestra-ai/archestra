@@ -3,7 +3,6 @@
 //! between calls.
 //! Errors and panics cross the boundary as a `{ code, message }` JSON body.
 
-use std::any::Any;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use dreamer_core::corpus::{Corpus, CorpusError};
@@ -299,7 +298,6 @@ pub fn corpus_evaluate(input_json: String) -> napi::Result<String> {
                     stats: corpus.stats(&q.scope),
                     support: corpus.support(&q.scope, &citations),
                     frictions: corpus.frictions(&q.scope, &citations),
-                    mean_friction: corpus.mean_friction(&q.scope, &citations),
                 }
             })
             .collect();
@@ -419,15 +417,7 @@ pub fn checkout_base_path(input_json: String) -> napi::Result<String> {
 pub fn grounding_lookups(grounding_json: String) -> napi::Result<String> {
     guarded(|| {
         let grounding: Vec<Grounding> = parse(&grounding_json, "grounding")?;
-        let lookups: Vec<dreamer_core::checkout::Lookup> =
-            dreamer_core::checkout::lookups(&grounding)
-                .into_iter()
-                .map(|value| dreamer_core::checkout::Lookup {
-                    pattern: dreamer_core::checkout::grep_pattern(&value),
-                    value,
-                })
-                .collect();
-        to_json(&lookups)
+        to_json(&dreamer_core::checkout::lookups(&grounding))
     })
 }
 
@@ -491,22 +481,14 @@ pub fn miner_version() -> String {
 }
 
 fn guarded(f: impl FnOnce() -> Result<String, WireError>) -> napi::Result<String> {
-    match catch_unwind(AssertUnwindSafe(f)) {
-        Ok(result) => result.map_err(napi::Error::from),
-        Err(payload) => Err(WireError::internal(format!(
-            "rust panic: {}",
-            panic_payload_message(payload.as_ref())
-        ))
-        .into()),
-    }
-}
-
-fn panic_payload_message(payload: &(dyn Any + Send)) -> &str {
-    if let Some(s) = payload.downcast_ref::<&'static str>() {
-        return s;
-    }
-    if let Some(s) = payload.downcast_ref::<String>() {
-        return s.as_str();
-    }
-    "unknown panic payload"
+    catch_unwind(AssertUnwindSafe(f))
+        .unwrap_or_else(|payload| {
+            let message = payload
+                .downcast_ref::<&str>()
+                .copied()
+                .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+                .unwrap_or("unknown panic payload");
+            Err(WireError::internal(format!("rust panic: {message}")))
+        })
+        .map_err(napi::Error::from)
 }

@@ -142,7 +142,7 @@ impl ScopeHost {
         let Some(snapshot) = self.snapshot.clone() else {
             return;
         };
-        for value in checkout::lookups(&draft.grounding) {
+        for checkout::Lookup { value, .. } in checkout::lookups(&draft.grounding) {
             if !self.looked_up.insert(value.clone()) {
                 continue;
             }

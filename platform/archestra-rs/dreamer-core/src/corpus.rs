@@ -278,21 +278,6 @@ impl Corpus {
         self.cited(scope, citations).map(|p| p.friction).collect()
     }
 
-    /// Mean of `tool_errors + 2 * interruptions` over the cited pieces; 0 with none.
-    pub fn mean_friction(&self, scope: &Scope, citations: &[PieceKey]) -> f64 {
-        let frictions = self.frictions(scope, citations);
-        match frictions.len() {
-            0 => 0.0,
-            n => {
-                frictions
-                    .iter()
-                    .map(|f| f64::from(f.tool_errors) + 2.0 * f64::from(f.user_interruptions))
-                    .sum::<f64>()
-                    / n as f64
-            }
-        }
-    }
-
     fn cited<'a>(
         &'a self,
         scope: &'a Scope,
@@ -449,8 +434,6 @@ mod tests {
             }
         );
         assert_eq!(corpus.frictions(&scope, &cited).len(), 2);
-        assert!((corpus.mean_friction(&scope, &cited) - 2.5).abs() < 1e-12);
-        assert_eq!(corpus.mean_friction(&scope, &[]), 0.0);
     }
 
     #[test]

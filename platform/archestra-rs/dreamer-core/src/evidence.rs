@@ -544,10 +544,6 @@ mod tests {
                 "47f669c6f9a0594759b2c573c592bd4842fa2630bfdb9a79eb2c37f63d41a45c",
             ),
         ];
-        let want: Vec<(String, String)> = want
-            .iter()
-            .map(|(p, h)| ((*p).to_owned(), (*h).to_owned()))
-            .collect();
-        assert_eq!(got, want);
+        assert_eq!(got, want.map(|(p, h)| (p.to_owned(), h.to_owned())));
     }
 }

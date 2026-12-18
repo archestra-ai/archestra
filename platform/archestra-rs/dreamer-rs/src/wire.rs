@@ -95,7 +95,6 @@ pub struct CorpusAnswer {
     pub stats: ScopeStats,
     pub support: Support,
     pub frictions: Vec<PieceFriction>,
-    pub mean_friction: f64,
 }
 
 /// `weigh`'s output: `w(I)` and its line budget `B`.

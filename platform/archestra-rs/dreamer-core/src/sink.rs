@@ -3688,11 +3688,7 @@ mod tests {
                 "7bd68ef9fedf6beccfad1f051200fb6bdb6c2fbeef5c366eb924af19f62ed474",
             ),
         ];
-        let want: Vec<(String, String)> = want
-            .iter()
-            .map(|(f, i)| ((*f).to_owned(), (*i).to_owned()))
-            .collect();
-        assert_eq!(got, want);
+        assert_eq!(got, want.map(|(f, i)| (f.to_owned(), i.to_owned())));
     }
 
     /// Expected values from Node's `createHash("sha256")`, as the backend computed them.

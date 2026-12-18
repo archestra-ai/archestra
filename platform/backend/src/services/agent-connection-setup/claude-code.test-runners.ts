@@ -227,8 +227,6 @@ async function run(
         LANG: "C.UTF-8",
         TMPDIR: computer.root,
         NO_COLOR: "1",
-        // A scratch home has no keychain: the program keeps sign-ins in a file.
-        ARCHESTRA_CLI_CREDENTIAL_STORE: "file",
         ...(computer.configDir
           ? { CLAUDE_CONFIG_DIR: computer.configDir }
           : {}),

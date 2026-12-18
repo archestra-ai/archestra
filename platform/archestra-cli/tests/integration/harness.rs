@@ -26,11 +26,6 @@ pub const PYTHON: &str = if cfg!(windows) { "python" } else { "python3" };
 /// computer would find it there as a change.
 pub const NO_BYTECODE: &str = "-B";
 
-/// Every test that starts the program with a home folder of its own keeps
-/// its sign-ins in a file: the system's credential store is the user's, and
-/// on macOS a home folder with no keychain makes macOS ask the person.
-pub const FILE_CREDENTIAL_STORE: [(&str, &str); 1] = [("ARCHESTRA_CLI_CREDENTIAL_STORE", "file")];
-
 /// Short waits, so that the tests are quick. The sync interval is long: a
 /// test that is not about it gets no sync that it did not ask for.
 pub fn timings() -> Timings {

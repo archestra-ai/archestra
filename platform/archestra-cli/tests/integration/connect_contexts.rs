@@ -1412,7 +1412,6 @@ fn the_real_program_takes_the_context_file_beside_it() {
         let output = Command::new(&program)
             .args(args)
             .env_clear()
-            .envs(crate::harness::FILE_CREDENTIAL_STORE)
             .env("HOME", &home)
             .env("PATH", &path)
             .stdin(Stdio::null())

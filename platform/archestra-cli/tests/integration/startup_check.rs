@@ -114,7 +114,6 @@ fn remove_program(home: &Path) {
 fn environment(command: &mut Command, computer: &Computer) {
     command
         .env_clear()
-        .envs(crate::harness::FILE_CREDENTIAL_STORE)
         .env("HOME", computer.home())
         .env("PATH", computer.home().with_file_name("bin"))
         .env("TERM", "xterm-256color")
@@ -545,7 +544,6 @@ fn the_program_answers_for_codex_too() {
             ])
             .args(["--", "exec", "hello"])
             .env_clear()
-            .envs(crate::harness::FILE_CREDENTIAL_STORE)
             .env("HOME", home.path())
             .env("PATH", home.path())
             .env("ARCHESTRA_CODEX_GUARD", "0")

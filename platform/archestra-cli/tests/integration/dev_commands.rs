@@ -13,7 +13,6 @@ fn run(home: &Path, path: &std::ffi::OsStr, args: &[&str]) -> (Option<i32>, Stri
     let output = Command::new(env!("CARGO_BIN_EXE_archestra"))
         .args(args)
         .env_clear()
-        .envs(crate::harness::FILE_CREDENTIAL_STORE)
         .env("HOME", home)
         .env("USERPROFILE", home)
         .env("PATH", path)

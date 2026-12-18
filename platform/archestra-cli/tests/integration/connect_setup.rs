@@ -133,7 +133,6 @@ fn the_real_program_sets_the_computer_up_and_uninstall_takes_it_away() {
         let output = Command::new(program)
             .args(args)
             .env_clear()
-            .envs(crate::harness::FILE_CREDENTIAL_STORE)
             .env("HOME", &home)
             .env("PATH", &path)
             .stdin(Stdio::null())

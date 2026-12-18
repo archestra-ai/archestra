@@ -152,7 +152,6 @@ fn the_end_of_the_program_ends_a_sign_in_in_the_pseudo_terminal() {
     #[cfg(windows)]
     command.env("USERPROFILE", &home).env("HOME", &home);
     let mut program = command
-        .envs(crate::harness::FILE_CREDENTIAL_STORE)
         .env("PATH", probe().parent().expect("its folder"))
         .spawn()
         .expect("the program runs");

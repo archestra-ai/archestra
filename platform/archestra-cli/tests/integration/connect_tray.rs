@@ -1442,7 +1442,6 @@ fn the_real_program_has_no_tray_icon_on_this_system() {
         let output = Command::new(env!("CARGO_BIN_EXE_archestra"))
             .args(args)
             .env_clear()
-            .envs(crate::harness::FILE_CREDENTIAL_STORE)
             .env("HOME", &home)
             .stdin(Stdio::null())
             .output()
@@ -1459,7 +1458,6 @@ fn the_real_program_has_no_tray_icon_on_this_system() {
     let output = Command::new(env!("CARGO_BIN_EXE_archestra"))
         .arg("--help")
         .env_clear()
-        .envs(crate::harness::FILE_CREDENTIAL_STORE)
         .env("HOME", &home)
         .output()
         .expect("the program runs");

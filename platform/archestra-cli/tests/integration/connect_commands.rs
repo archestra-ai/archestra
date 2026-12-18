@@ -1933,7 +1933,6 @@ fn the_real_program_installs_itself_connects_and_disconnects() {
         let output = Command::new(program)
             .args(args)
             .env_clear()
-            .envs(crate::harness::FILE_CREDENTIAL_STORE)
             .env("HOME", &home)
             .env("PATH", &path)
             .stdin(Stdio::null())

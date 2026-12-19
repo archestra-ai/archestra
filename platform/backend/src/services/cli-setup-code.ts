@@ -1,5 +1,10 @@
 import { createHash, randomBytes } from "node:crypto";
-import { type AllowedCacheKey, CacheKey, cacheManager } from "@/cache-manager";
+import {
+  type AllowedCacheKey,
+  CacheKey,
+  cacheManager,
+  type TransactionalCache,
+} from "@/cache-manager";
 import { ApiError } from "@/types";
 
 /**
@@ -16,7 +21,10 @@ export const cliSetupCodeService = {
   /**
    * A new code of the person for one command (`purpose`). It ends the
    * code they got for that command before: one code of each command is live
-   * at a time, so a command copied earlier stops working.
+   * at a time, so a command copied earlier stops working. The end of the
+   * earlier code and the new one are one transaction under the lock of the
+   * person's command: two at once leave one live code, and a failure leaves
+   * the earlier code as it was and gives no new one.
    */
   async create(params: {
     userId: string;
@@ -24,46 +32,54 @@ export const cliSetupCodeService = {
     purpose: SetupCodePurpose;
   }) {
     const setupCode = randomBytes(16).toString("base64url");
+    const hash = hashOf(setupCode);
     const expiresAt = Date.now() + SETUP_CODE_TTL_MS;
     const current = currentKey(params.userId, params.purpose);
-    let earlier: string | undefined;
-    try {
-      earlier = await cacheManager.get<string>(current, { throwOnError: true });
-    } catch {
-      throw new ApiError(503, CACHE_UNAVAILABLE);
-    }
-    if (earlier) await cacheManager.delete(keyOfHash(earlier));
-    await write(setupCode, {
-      userId: params.userId,
-      organizationId: params.organizationId,
-      expiresAt,
+    await locked(current, async (cache) => {
+      const earlier = await cache.get<string>(current);
+      if (earlier) await cache.delete(keyOfHash(earlier));
+      await cache.set<SetupCode>(
+        keyOfHash(hash),
+        {
+          userId: params.userId,
+          organizationId: params.organizationId,
+          purpose: params.purpose,
+          expiresAt,
+        },
+        SETUP_CODE_TTL_MS,
+      );
+      await cache.set(current, hash, SETUP_CODE_TTL_MS);
     });
-    try {
-      await cacheManager.set(current, hashOf(setupCode), SETUP_CODE_TTL_MS);
-    } catch {
-      throw new ApiError(503, CACHE_UNAVAILABLE);
-    }
     return { setupCode, expiresAt: new Date(expiresAt).toISOString() };
   },
 
   /**
    * Uses the code: the person it signs in, or a 410 with `expired` when it
-   * is unknown, expired or already used.
+   * is unknown, expired, already used, or no longer the person's live code
+   * for its command. Under the lock of that command, so a code that a new
+   * one ends at the same moment is never used.
    */
   async use(params: {
     setupCode: string;
     expired: string;
   }): Promise<{ userId: string; organizationId: string }> {
-    const key = setupKey(params.setupCode);
-    // Taking the code serializes two starts with it across backend copies.
-    let setup: SetupCode | undefined;
+    const hash = hashOf(params.setupCode);
+    let found: SetupCode | undefined;
     try {
-      setup = await cacheManager.getAndDelete<SetupCode>(key, {
+      found = await cacheManager.get<SetupCode>(keyOfHash(hash), {
         throwOnError: true,
       });
     } catch {
       throw new ApiError(503, CACHE_UNAVAILABLE);
     }
+    if (!found?.purpose) throw new ApiError(410, params.expired);
+    const current = currentKey(found.userId, found.purpose);
+    const setup = await locked(current, async (cache) => {
+      const taken = await cache.getAndDelete<SetupCode>(keyOfHash(hash));
+      if (!taken || (await cache.get<string>(current)) !== hash) return null;
+      await cache.delete(current);
+      return taken;
+    });
     if (!setup || setup.expiresAt <= Date.now()) {
       throw new ApiError(410, params.expired);
     }
@@ -88,14 +104,11 @@ const CACHE_UNAVAILABLE =
 interface SetupCode {
   userId: string;
   organizationId: string;
+  purpose: SetupCodePurpose;
   expiresAt: number;
 }
 
 /** By the code's hash: the cache does not keep the code itself. */
-function setupKey(setupCode: string): AllowedCacheKey {
-  return keyOfHash(hashOf(setupCode));
-}
-
 function keyOfHash(hash: string): AllowedCacheKey {
   return `${CacheKey.DesktopDeviceSignIn}-setup-${hash}`;
 }
@@ -112,14 +125,15 @@ function currentKey(
   return `${CacheKey.DesktopDeviceSignIn}-setup-current-${purpose}-${userId}`;
 }
 
-async function write(setupCode: string, setup: SetupCode): Promise<void> {
+/** Runs `work` in one transaction under the lock of `scope`; a 503 on failure. */
+async function locked<T>(
+  scope: AllowedCacheKey,
+  work: (cache: TransactionalCache) => Promise<T>,
+): Promise<T> {
   try {
-    await cacheManager.set(
-      setupKey(setupCode),
-      setup,
-      Math.max(1, setup.expiresAt - Date.now()),
-    );
-  } catch {
+    return await cacheManager.withLock(scope, (cache) => work(cache));
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
     throw new ApiError(503, CACHE_UNAVAILABLE);
   }
 }

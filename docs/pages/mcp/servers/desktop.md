@@ -26,7 +26,7 @@ A desktop MCP server runs on a device that is linked to your account. Link your 
 
 The command signs the device in to Archestra and links it to your account by itself, so there is nothing to approve. The dialog says when the device is linked, and the **Device** tab then shows it as **Online**. A device that is already signed in, from `archestra login` or the tray icon, links with that sign-in.
 
-The command works once, for 30 minutes. Treat it like a password: whoever runs it first signs their device in to your account. If it expired, open the dialog again for a new one.
+The command works once, for 10 minutes, and opening the dialog again gives a new one that replaces it. Treat it like a password: whoever runs it first signs their device in to your account. If it expired, open the dialog again for a new one.
 
 ![The Device tab of Personal Settings with a linked device that is online](/docs/automated_screenshots/mcp-servers-desktop_device.webp)
 

@@ -279,7 +279,7 @@ export type AllowedCacheKey =
   | `${CacheKeyPrefix}`
   | `${CacheKeyPrefix}-${string}`;
 
-type TransactionalCache = Pick<
+export type TransactionalCache = Pick<
   CacheManager,
   "get" | "set" | "delete" | "getAndDelete" | "getAndDeleteMany"
 >;

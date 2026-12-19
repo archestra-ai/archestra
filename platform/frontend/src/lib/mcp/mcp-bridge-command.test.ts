@@ -76,18 +76,31 @@ describe("loginCommand", () => {
     }
   });
 
-  it("carries the setup code of the page, so the login needs no browser", () => {
-    expect(loginCommand("http://localhost:3000", false, "s3tup_C0de")).toBe(
+  // The code goes in the program's environment: another user of the
+  // computer can read a command line (`ps`), not another user's environment.
+  it("carries the setup code of the page in the environment, so the login needs no browser", () => {
+    const command = loginCommand("http://localhost:3000", false, "s3tup_C0de");
+    expect(command).toBe(
       "curl -fsSL http://localhost:3000/api/archestra-cli/install.sh \\\n" +
         "  | sh -s -- --url http://localhost:3000 && \\\n" +
-        "  ~/.archestra/bin/archestra login --url http://localhost:3000 \\\n" +
-        "    --setup-code s3tup_C0de",
+        "  ARCHESTRA_SETUP_CODE=s3tup_C0de \\\n" +
+        "    ~/.archestra/bin/archestra login --url http://localhost:3000",
     );
-    expect(
-      loginCommand("https://archestra.example.com/v1", true, "s3tup_C0de"),
-    ).toMatch(
-      /login --url https:\/\/archestra\.example\.com --setup-code s3tup_C0de$/,
+    expect(command).not.toContain("--setup-code");
+    const windows = loginCommand(
+      "https://archestra.example.com/v1",
+      true,
+      "s3tup_C0de",
     );
+    expect(windows).toBe(
+      `$env:ARCHESTRA_URL = 'https://archestra.example.com'; \`\n` +
+        "  irm https://archestra.example.com/api/archestra-cli/install.ps1 | iex; `\n" +
+        "  $env:ARCHESTRA_SETUP_CODE = 's3tup_C0de'; `\n" +
+        '  & "$env:USERPROFILE\\.archestra\\bin\\archestra.exe" `\n' +
+        "    login --url https://archestra.example.com; `\n" +
+        "  Remove-Item Env:ARCHESTRA_SETUP_CODE",
+    );
+    expect(windows).not.toContain("--setup-code");
   });
 });
 
@@ -96,8 +109,7 @@ describe("bridgeCommand", () => {
     expect(bridgeCommand("https://archestra.example.com/v1", false)).toBe(
       "curl -fsSL https://archestra.example.com/api/archestra-cli/install.sh \\\n" +
         "  | sh -s -- --url https://archestra.example.com && \\\n" +
-        "  ~/.archestra/bin/archestra bridge start \\\n" +
-        "    --url https://archestra.example.com",
+        "  ~/.archestra/bin/archestra bridge start --url https://archestra.example.com",
     );
   });
 
@@ -112,25 +124,27 @@ describe("bridgeCommand", () => {
     expect(command).not.toContain("&&");
   });
 
-  it("passes the setup code of the dialog to the program", () => {
-    expect(
-      bridgeCommand(
-        "https://archestra.example.com/v1",
-        false,
-        "AbCdEfGhIjKlMnOpQrStUv",
-      ),
-    ).toContain(
-      "--url https://archestra.example.com \\\n    --setup-code AbCdEfGhIjKlMnOpQrStUv",
+  it("passes the setup code of the dialog to the program in its environment", () => {
+    const command = bridgeCommand(
+      "https://archestra.example.com/v1",
+      false,
+      "AbCdEfGhIjKlMnOpQrStUv",
     );
-    expect(
-      bridgeCommand(
-        "https://archestra.example.com/v1",
-        true,
-        "AbCdEfGhIjKlMnOpQrStUv",
-      ),
-    ).toContain(
-      "bridge start --url https://archestra.example.com --setup-code AbCdEfGhIjKlMnOpQrStUv",
+    expect(command).toContain(
+      "  ARCHESTRA_SETUP_CODE=AbCdEfGhIjKlMnOpQrStUv \\\n" +
+        "    ~/.archestra/bin/archestra bridge start --url https://archestra.example.com",
     );
+    expect(command).not.toContain("--setup-code");
+    const windows = bridgeCommand(
+      "https://archestra.example.com/v1",
+      true,
+      "AbCdEfGhIjKlMnOpQrStUv",
+    );
+    expect(windows).toContain(
+      "  $env:ARCHESTRA_SETUP_CODE = 'AbCdEfGhIjKlMnOpQrStUv'; `\n",
+    );
+    expect(windows).toMatch(/Remove-Item Env:ARCHESTRA_SETUP_CODE$/);
+    expect(windows).not.toContain("--setup-code");
   });
 });
 

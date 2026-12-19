@@ -1,4 +1,5 @@
 import { vi } from "vitest";
+import { cacheManager } from "@/cache-manager";
 import db, { schema } from "@/database";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { cliSetupCodeService } from "@/services/cli-setup-code";
@@ -74,6 +75,58 @@ describe("POST /api/desktop-devices/setup-codes", () => {
     ).toEqual({ userId: user.id, organizationId });
     expect(
       await cliSetupCodeService.use({ setupCode: newer, expired: "expired" }),
+    ).toEqual({ userId: user.id, organizationId });
+  });
+
+  test("codes asked for at once leave one live code of the command", async () => {
+    const codes = await Promise.all(
+      Array.from({ length: 5 }, () =>
+        cliSetupCodeService.create({
+          userId: user.id,
+          organizationId,
+          purpose: "login",
+        }),
+      ),
+    );
+    const results = await Promise.allSettled(
+      codes.map(({ setupCode: code }) =>
+        cliSetupCodeService.use({ setupCode: code, expired: "expired" }),
+      ),
+    );
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+  });
+
+  test("a new code that cannot end the one before is not given, and the one before stays", async () => {
+    const { setupCode: earlier } = await cliSetupCodeService.create({
+      userId: user.id,
+      organizationId,
+      purpose: "bridge",
+    });
+    const withLock = cacheManager.withLock.bind(cacheManager);
+    vi.spyOn(cacheManager, "withLock").mockImplementationOnce(
+      (scope, callback) =>
+        withLock(scope, (cache, tx) =>
+          callback(
+            {
+              ...cache,
+              delete: async () => {
+                throw new Error("cache down");
+              },
+            },
+            tx,
+          ),
+        ),
+    );
+
+    await expect(
+      cliSetupCodeService.create({
+        userId: user.id,
+        organizationId,
+        purpose: "bridge",
+      }),
+    ).rejects.toMatchObject({ statusCode: 503 });
+    expect(
+      await cliSetupCodeService.use({ setupCode: earlier, expired: "expired" }),
     ).toEqual({ userId: user.id, organizationId });
   });
 

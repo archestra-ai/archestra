@@ -197,7 +197,6 @@ export function useDesktopDeviceSetupCode(options: {
 // ===
 
 const DESKTOP_DEVICES_POLL_MS = 5_000;
-/** Half the life of a setup code on the server (30 minutes). */
 /** A code lives 10 minutes: the page gets a new one well before. */
 const SETUP_CODE_REFRESH_MS = 4 * 60_000;
 const DESKTOP_MCP_STATUS_POLL_MS = 2_000;

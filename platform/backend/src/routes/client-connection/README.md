@@ -92,8 +92,10 @@ second body shape, and redeems a plan instead of a script.
    approval. If the publication of the approval was lost, the exchange
    recovers it from the bound setups.
    A sign-in (`signIn: true`) may carry the `setupCode` of a login command
-   copied from Archestra (`POST /api/desktop-devices/setup-codes`, 30
-   minutes, `services/cli-setup-code.ts`): the person's approval itself. The
+   copied from Archestra (`POST /api/desktop-devices/setup-codes`,
+   `services/cli-setup-code.ts`): the person's approval itself. A code lasts
+   10 minutes, and a new code for the same command (login or MCP bridge) ends
+   the one before. The command passes it in `ARCHESTRA_SETUP_CODE`. The
    start then builds and binds each app's setup for the person and
    organization of the code, as the sign-in decision does, and answers
    `{ status: "approved", deviceCode, clients }` with no browser. A setup code

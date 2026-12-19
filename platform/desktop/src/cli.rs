@@ -110,8 +110,9 @@ Options:
   --no-open         Print the approval address; do not open the browser.
                     Open it in a browser on this computer.
   --setup-code <code>
-                    From the login command copied from Archestra: signs
-                    this device in with no browser. It works one time.
+                    Signs this device in with no browser. It works one
+                    time. The command copied from Archestra passes it in
+                    ARCHESTRA_SETUP_CODE instead.
   -h, --help        Show this text.";
 
 const PARTS_HELP: &str = "\
@@ -313,9 +314,9 @@ Options:
   --no-open         Print the approval URL of the sign-in; do not open the
                     browser. Open it in a browser on this computer.
   --setup-code <code>
-                    From the command of the setup dialog in Archestra: it
-                    signs this computer in with no browser. It works one
-                    time.
+                    Signs this computer in with no browser. It works one
+                    time. The command of the setup dialog in Archestra
+                    passes it in ARCHESTRA_SETUP_CODE instead.
   -h, --help        Show this text.
 
 The MCP bridge has no sign-in of its own: it uses the sign-in of this
@@ -1428,6 +1429,10 @@ fn parse_bridge_start(mut arguments: impl Iterator<Item = String>) -> Result<Inv
             text: URL_AND_CONTEXT.to_owned(),
         });
     }
+    args.setup_code = setup_code_of(
+        args.setup_code.take(),
+        std::env::var(archestra_desktop::grant::SETUP_CODE_ENV).ok(),
+    );
     Ok(Invocation::Run(Command::BridgeStart(args)))
 }
 
@@ -1632,17 +1637,18 @@ fn parse_login(mut arguments: impl Iterator<Item = String>) -> Result<Invocation
     if more_than_one(&args.url, &args.context, &args.host) {
         return Err(refuse(URL_AND_CONTEXT));
     }
-    args.setup_code = login_setup_code(
+    args.setup_code = setup_code_of(
         args.setup_code.take(),
         std::env::var(archestra_desktop::grant::SETUP_CODE_ENV).ok(),
     );
     Ok(Invocation::Run(Command::Connect(args)))
 }
 
-/// The setup code of `archestra login`: the one typed with `--setup-code`,
-/// else the one a program that runs the login handed over in the
-/// environment (`ARCHESTRA_SETUP_CODE`), never on the command line.
-fn login_setup_code(flag: Option<String>, env: Option<String>) -> Option<String> {
+/// The setup code of `archestra login` and `archestra bridge start`: the one
+/// typed with `--setup-code`, else the one in the environment
+/// (`ARCHESTRA_SETUP_CODE`), where the command copied from Archestra and a
+/// program that runs the login put it, never on the command line.
+fn setup_code_of(flag: Option<String>, env: Option<String>) -> Option<String> {
     flag.or(env.filter(|code| !code.is_empty()))
 }
 
@@ -3335,10 +3341,10 @@ mod tests {
     fn the_setup_code_of_a_login_comes_typed_or_from_the_environment() {
         let typed = Some("typed".to_owned());
         let handed = Some("handed".to_owned());
-        assert_eq!(login_setup_code(typed.clone(), handed.clone()), typed);
-        assert_eq!(login_setup_code(None, handed.clone()), handed);
-        assert_eq!(login_setup_code(None, Some(String::new())), None);
-        assert_eq!(login_setup_code(None, None), None);
+        assert_eq!(setup_code_of(typed.clone(), handed.clone()), typed);
+        assert_eq!(setup_code_of(None, handed.clone()), handed);
+        assert_eq!(setup_code_of(None, Some(String::new())), None);
+        assert_eq!(setup_code_of(None, None), None);
     }
 
     /// The sign-in options, and `--events` for the tray icon (not in the

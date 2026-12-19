@@ -33,7 +33,9 @@ describe("McpBridgeSetup", () => {
   it("puts the setup code in the command, and says running it signs the device in", () => {
     render(<McpBridgeSetup device={null} />);
 
-    expect(screen.getByText(/--setup-code setup-code/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/ARCHESTRA_SETUP_CODE=setup-code/),
+    ).toBeInTheDocument();
     expect(
       screen.getByText(
         "Running it signs your device in to Example Platform and links it to your account.",
@@ -73,7 +75,7 @@ describe("McpBridgeSetup", () => {
 
     render(<McpBridgeSetup device={null} />);
 
-    expect(screen.queryByText(/--setup-code/)).toBeNull();
+    expect(screen.queryByText(/ARCHESTRA_SETUP_CODE/)).toBeNull();
     expect(
       screen.getByText(
         "Your device signs in to Example Platform on the browser page it opens.",

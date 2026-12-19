@@ -27,6 +27,10 @@ describe("Azure backing-model evidence", () => {
     ["embed-v-4-0", "embedding", ["embedding"]],
     ["Cohere-embed-v3-multilingual", "embedding", ["embedding"]],
     ["cohere-command-a", "text", ["chat", "responses"]],
+    // Meta Muse on Foundry: chat-completion and responses.
+    ["muse-ember-1.1", "text", ["chat", "responses"]],
+    ["muse-spark-1.3", "text", ["chat", "responses"]],
+    ["muse-wonder-1.0", "text", ["chat", "responses"]],
   ])(
     "classifies the provider-reported backing model %s",
     (underlyingModelName, kind, operations) => {

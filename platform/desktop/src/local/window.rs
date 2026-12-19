@@ -76,9 +76,10 @@ pub(crate) fn open(shown: Shown<'_>) -> Result<Infallible, String> {
         })
         .with_new_window_req_handler(move |url, _| {
             match navigation(&url, port) {
-                Navigation::System => elsewhere(url),
-                // A second window of the app would have no session.
-                Navigation::Stay => {}
+                // The app's own page in a new window: in the browser, which
+                // a launch link (the sidebar's address) signs in. A second
+                // window of the app would have no session.
+                Navigation::System | Navigation::Stay => elsewhere(url),
                 Navigation::Refuse => refused(&url),
             }
             NewWindowResponse::Deny

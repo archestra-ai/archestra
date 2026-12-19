@@ -49,6 +49,14 @@ export function AppLogo() {
     );
   }
 
+  return <DefaultAppLogo />;
+}
+
+/**
+ * The product's own wordmark, with no white-label logo: also the local app's,
+ * which has no organization to ask for one.
+ */
+export function DefaultAppLogo() {
   return (
     <div className="flex flex-col items-center gap-1">
       {/* The wordmark is drawn in near-black, so invert it for dark mode. */}

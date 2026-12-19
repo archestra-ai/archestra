@@ -11,7 +11,10 @@ use axum::body::Body;
 use axum::http::{Request, Response, StatusCode};
 use dreamer_local::fake::{self, FakeOptions};
 use http_body_util::BodyExt;
-use local_server::{App, Applier, ModelAccess, Options, ProposalDetail};
+use local_server::{
+    App, Applier, ClientPart, ClientSignIn, Clients, ConnectedClient, ConnectedClients,
+    ModelAccess, Options, ProposalDetail,
+};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
@@ -48,6 +51,41 @@ impl Applier for Recorder {
     }
 }
 
+/// The agents the program says this computer connected; fails when told to.
+#[derive(Default)]
+pub struct Agents {
+    pub fail: Mutex<Option<String>>,
+}
+
+impl Clients for Agents {
+    fn connected(&self) -> Result<ConnectedClients, String> {
+        if let Some(e) = self.fail.lock().unwrap().clone() {
+            return Err(e);
+        }
+        Ok(ConnectedClients {
+            app_signed_in: true,
+            clients: vec![ConnectedClient {
+                client_id: "claude-code".into(),
+                name: "Claude Code".into(),
+                last_connected_at: "2026-12-19T10:00:00Z".into(),
+                device_names: vec![],
+                last_seen_at: None,
+                parts: vec![ClientPart {
+                    part: "tools".into(),
+                    label: "MCP tools".into(),
+                    state: "done".into(),
+                    detail: None,
+                }],
+                sign_in: Some(ClientSignIn {
+                    state: "needed".into(),
+                    at: None,
+                    how_to: Some("Run /mcp in Claude Code.".into()),
+                }),
+            }],
+        })
+    }
+}
+
 pub struct Local {
     pub dir: tempfile::TempDir,
     pub home: PathBuf,
@@ -55,6 +93,7 @@ pub struct Local {
     pub repo: PathBuf,
     pub sessions_dir: PathBuf,
     pub applier: Arc<Recorder>,
+    pub agents: Arc<Agents>,
     pub app: App,
 }
 
@@ -66,10 +105,12 @@ impl Local {
         let seed = fake::seed(&home).unwrap();
         let data_dir = home.join(".archestra/local");
         let applier = Arc::new(Recorder::default());
+        let agents = Arc::new(Agents::default());
         let app = app(
             &home,
             &data_dir,
             &applier,
+            &agents,
             ModelAccess::fake(FakeOptions { delay }),
         );
         Self {
@@ -79,13 +120,20 @@ impl Local {
             repo: seed.repo,
             sessions_dir: seed.sessions_dir,
             applier,
+            agents,
             app,
         }
     }
 
     /// Another server over the same files, as when the program starts again.
     pub fn restart(&self, model: ModelAccess) -> App {
-        app(&self.home, &self.data_dir, &self.applier, model)
+        app(
+            &self.home,
+            &self.data_dir,
+            &self.applier,
+            &self.agents,
+            model,
+        )
     }
 
     pub async fn client(&self) -> Client {
@@ -102,14 +150,22 @@ impl Local {
     }
 }
 
-fn app(home: &Path, data_dir: &Path, applier: &Arc<Recorder>, model: ModelAccess) -> App {
+fn app(
+    home: &Path,
+    data_dir: &Path,
+    applier: &Arc<Recorder>,
+    agents: &Arc<Agents>,
+    model: ModelAccess,
+) -> App {
     let applier: Arc<dyn Applier> = applier.clone();
+    let clients: Arc<dyn Clients> = agents.clone();
     App::new(
         Options {
             data_dir: data_dir.to_owned(),
             home: home.to_owned(),
             model,
             applier,
+            clients,
             sessions: None,
         },
         PORT,

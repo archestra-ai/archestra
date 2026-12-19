@@ -83,15 +83,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Releases are rare and the release profile (one codegen unit, LTO)
+          # compiles slowly, so the builds take larger runners where the
+          # organization has them.
           # macOS: both CPUs on the arm64 runner; x86_64 is a cross build with
           # the same Apple toolchain.
           - target: aarch64-apple-darwin
-            runner: macos-latest
+            runner: macos-latest-xlarge
             file: archestra-darwin-arm64
             runs-here: true
             app: Archestra-darwin-arm64.dmg
           - target: x86_64-apple-darwin
-            runner: macos-latest
+            runner: macos-latest-xlarge
             file: archestra-darwin-x86_64
             runs-here: false
             app: Archestra-darwin-x86_64.dmg
@@ -99,7 +102,7 @@ jobs:
           # Each CPU builds on a runner of that CPU: musl-tools provides
           # musl-gcc for the runner's own CPU only.
           - target: x86_64-unknown-linux-musl
-            runner: ubuntu-24.04
+            runner: ubuntu-24.04-16core
             file: archestra-linux-x86_64
             runs-here: true
           - target: aarch64-unknown-linux-musl

@@ -411,7 +411,7 @@ describe("proposals up for review, and what their labels feed back", () => {
         }),
       });
       const first = await run();
-      const forAgent = await propose({
+      await propose({
         runId: first,
         ...handoff("coding_agent", "The e2e job fails one run in three."),
       });
@@ -436,14 +436,13 @@ describe("proposals up for review, and what their labels feed back", () => {
       expect(await ids(ctx.carol)).toEqual(
         [forPerson, sibling, newerForAgent].sort(),
       );
-      expect(await ids(ctx.carol)).not.toContain(forAgent);
     });
 
     test("a stored handoff without an issue is still hidden by a newer handoff on its sessions", async () => {
       await sendSessions();
       const citations = [cite(ctx.alice, "s1"), cite(ctx.bob, "b1")];
       const first = await run();
-      const stored = await propose({
+      await propose({
         runId: first,
         changeKind: "handoff",
         target: REPO,
@@ -479,7 +478,6 @@ describe("proposals up for review, and what their labels feed back", () => {
       });
 
       expect(await ids(ctx.carol)).toEqual([focused]);
-      expect(await ids(ctx.carol)).not.toContain(stored);
     });
   });
 

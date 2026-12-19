@@ -12,14 +12,16 @@ use tokio_util::sync::CancellationToken;
 use crate::artifacts::Artifacts;
 use crate::llm::{Metered, ModelAccess, ProgressSink, Stage, StageProgress, StageStats};
 use crate::local::{RepoRef, SessionQuery};
-use crate::pipeline::{self, Config, Hooks, Models, RunError, RunResult, SessionFilter};
+use crate::pipeline::{
+    self, Config, Hooks, Models, RunError, RunResult, ScopeOutcome, SessionFilter,
+};
 use crate::report;
 use crate::store::types::{Run, RunEnd, RunProgress, RunStatus, SettingsFields};
 use crate::store::{Store, StoreError};
 use crate::writer::RunStore;
 
-/// The pipeline a local run's row names.
-pub const PIPELINE_VERSION: &str = concat!("dreamer-local/", env!("CARGO_PKG_VERSION"));
+/// The pipeline a local run's row names: the hash of its prompts and numbers, as the cloud's.
+pub const PIPELINE_VERSION: &str = dreamer_core::PIPELINE_VERSION;
 
 /// What a stopped run's error says, as the cloud says it.
 pub const STOPPED: &str = "stopped";
@@ -185,9 +187,14 @@ pub fn run_end(
         Ok(run) => {
             let c = &run.counts;
             let n = |v: usize| Some(i64::try_from(v).unwrap_or(i64::MAX));
+            let (status, error) = match curator_notice(&run.scopes) {
+                CuratorNotice::None => (RunStatus::Done, None),
+                CuratorNotice::Some(notice) => (RunStatus::Done, Some(notice)),
+                CuratorNotice::Failed(why) => (RunStatus::Failed, Some(why)),
+            };
             RunEnd {
-                status: RunStatus::Done,
-                error: None,
+                status,
+                error,
                 sessions_succeeded: n(c.records),
                 sessions_skipped: n(c.skipped_private + c.pieces_too_short),
                 sessions_failed: n(c.miner_failures),
@@ -201,6 +208,37 @@ pub fn run_end(
     end.stage_tokens = Some(stage_tokens(stages));
     end.cost_usd = cost(stages);
     end
+}
+
+enum CuratorNotice {
+    None,
+    /// Some scopes finished: the run is done and keeps a note of the rest.
+    Some(String),
+    /// No scope finished and one failed: the run failed.
+    Failed(String),
+}
+
+/// What the run says of scopes the curator could not finish, as the cloud says it.
+fn curator_notice(scopes: &[ScopeOutcome]) -> CuratorNotice {
+    let failed: Vec<&str> = scopes.iter().filter_map(|s| s.failure.as_deref()).collect();
+    if failed.is_empty() {
+        return CuratorNotice::None;
+    }
+    let mut why: Vec<&str> = Vec::new();
+    for reason in failed.iter().copied() {
+        if !why.contains(&reason) {
+            why.push(reason);
+        }
+    }
+    let why = why.join("; ");
+    match failed.len() == scopes.len() {
+        true => CuratorNotice::Failed(format!("The curator could not finish: {why}")),
+        false => CuratorNotice::Some(format!(
+            "The curator could not finish {} of {} parts: {why}",
+            failed.len(),
+            scopes.len()
+        )),
+    }
 }
 
 /// `{"miner": {"input": n, "output": n}, ...}`, as the cloud keeps a run's tokens.
@@ -257,5 +295,41 @@ impl ProgressSink for StoreProgress {
         if let Err(e) = self.store.update_run_progress(&self.run_id, &last) {
             eprintln!("cannot keep the run's progress: {e}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scope(name: &str, failure: Option<&str>) -> ScopeOutcome {
+        ScopeOutcome {
+            scope: name.to_owned(),
+            insights: Vec::new(),
+            failure: failure.map(str::to_owned),
+            skipped: Vec::new(),
+            carried: Vec::new(),
+            log: Default::default(),
+        }
+    }
+
+    #[test]
+    fn a_run_says_which_scopes_the_curator_could_not_finish() {
+        assert!(matches!(curator_notice(&[]), CuratorNotice::None));
+        assert!(matches!(
+            curator_notice(&[scope("personal", None)]),
+            CuratorNotice::None
+        ));
+        let some = curator_notice(&[scope("repo:a", Some("no socket")), scope("personal", None)]);
+        assert!(
+            matches!(&some, CuratorNotice::Some(n) if n == "The curator could not finish 1 of 2 parts: no socket")
+        );
+        let all = curator_notice(&[
+            scope("repo:a", Some("no socket")),
+            scope("repo:b", Some("no socket")),
+        ]);
+        assert!(
+            matches!(&all, CuratorNotice::Failed(n) if n == "The curator could not finish: no socket")
+        );
     }
 }

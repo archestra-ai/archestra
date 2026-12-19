@@ -583,7 +583,10 @@ async fn run_stages<L: Llm>(
         );
         members.sort_by(|a, b| a.evidence.id.cmp(&b.evidence.id));
         match members.is_empty() {
-            true => llm.advance(),
+            true => {
+                llm.note("no insights left for personal: not curated");
+                llm.advance();
+            }
             false => {
                 let carried = carried.into_iter().collect();
                 outcomes.push(curation.scope(None, &members, carried).await?);

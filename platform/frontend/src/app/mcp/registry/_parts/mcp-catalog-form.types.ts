@@ -295,6 +295,8 @@ const activeAuthFormSchema = z
       .optional(),
     // Deployment environment assignment (null = the default environment)
     environmentId: z.string().uuid().nullable().optional(),
+    // Further environments whose agents and gateways may use the server
+    sharedEnvironmentIds: z.array(z.string().uuid()).optional(),
     // Read-only setup instructions (markdown) surfaced from the catalog item.
     // Rendered at the top of the form; not part of the submitted payload.
     instructions: z.string().optional(),

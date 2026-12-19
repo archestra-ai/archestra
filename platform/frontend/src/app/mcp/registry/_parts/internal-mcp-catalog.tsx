@@ -105,7 +105,10 @@ import { buildRemoteInstallCredentialPayload } from "@/lib/mcp/remote-install-pa
 import { useCanReauthenticateInputsReady } from "@/lib/mcp/use-can-reauthenticate";
 import { useMcpServerIssues } from "@/lib/mcp/use-mcp-server-issues";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
-import { resolveCatalogEnvironmentLabel } from "./catalog-environment-label";
+import {
+  resolveCatalogEnvironmentLabel,
+  resolveSharedEnvironmentNames,
+} from "./catalog-environment-label";
 import {
   type BulkRemoveKind,
   bulkRemoveCopy,
@@ -1052,6 +1055,13 @@ export function InternalMCPCatalog() {
         environments: environments ?? [],
       });
       if (label) set.add(label);
+      // A server shared with an environment is listed under it too, as the
+      // filter matches it there.
+      for (const name of resolveSharedEnvironmentNames({
+        sharedEnvironmentIds: it.sharedEnvironmentIds,
+        environments: environments ?? [],
+      }))
+        set.add(name);
     }
     return [...set].sort().map((value) => ({ value, label: value }));
   }, [issueIndex, environments]);

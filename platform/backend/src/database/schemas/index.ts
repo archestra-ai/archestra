@@ -182,6 +182,7 @@ export {
   interactionUserActivityUsersTable,
 } from "./interaction-user-activity";
 export { default as internalMcpCatalogTable } from "./internal-mcp-catalog";
+export { default as internalMcpCatalogSharedEnvironmentsTable } from "./internal-mcp-catalog-shared-environment";
 export { default as invitationsTable } from "./invitation";
 export {
   jiraChatOpsDeliveriesTable,

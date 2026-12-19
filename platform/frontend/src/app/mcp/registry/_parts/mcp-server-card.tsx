@@ -98,6 +98,7 @@ import { McpServerIssueBadge } from "./mcp-server-issue-badge";
 import { McpServerIssueNotice } from "./mcp-server-issue-notice";
 import { OAuthReauthIndicator } from "./oauth-reauth-indicator";
 import { useRegistryPageServers } from "./registry-page-servers";
+import { EnvironmentBadge } from "./shared-environments-badge";
 import { isOwnPersonalInstall } from "./uninstall-scope";
 import {
   UninstallServerDialog,
@@ -645,10 +646,11 @@ export function McpServerCard({
   */
   const compactInfoRow = hasCompactInfoContent ? (
     <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 text-sm text-muted-foreground">
-      {environmentLabel && (
-        <Badge variant="outline" className="shrink-0 text-muted-foreground">
-          <span className="max-w-32 truncate">{environmentLabel}</span>
-        </Badge>
+      {variant === "builtin" ? null : (
+        <EnvironmentBadge
+          label={environmentLabel}
+          sharedEnvironmentIds={item.sharedEnvironmentIds}
+        />
       )}
       {statusIssue && (
         <span

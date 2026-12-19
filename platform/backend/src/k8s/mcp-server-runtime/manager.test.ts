@@ -979,7 +979,7 @@ describe("McpServerRuntimeManager", () => {
 
       const tenantAId = "server-tenant-a";
       const tenantBId = "server-tenant-b";
-      const catalogId = "shared-multitenant-catalog";
+      const catalogId = "5b0d7c1e-3f4a-4b2c-9d8e-1a2b3c4d5e6f";
 
       vi.mocked(McpServerModel.findById).mockResolvedValueOnce({
         id: tenantAId,
@@ -1036,7 +1036,7 @@ describe("McpServerRuntimeManager", () => {
       ).default;
 
       const lastTenantId = "server-last-tenant";
-      const catalogId = "shared-multitenant-catalog";
+      const catalogId = "5b0d7c1e-3f4a-4b2c-9d8e-1a2b3c4d5e6f";
 
       vi.mocked(McpServerModel.findById).mockResolvedValueOnce({
         id: lastTenantId,
@@ -1102,7 +1102,7 @@ describe("McpServerRuntimeManager", () => {
           await import("@/models/internal-mcp-catalog")
         ).default;
 
-        const catalogId = "shared-multitenant-catalog";
+        const catalogId = "5b0d7c1e-3f4a-4b2c-9d8e-1a2b3c4d5e6f";
         const tenantAId = "server-tenant-a";
         const tenantBId = "server-tenant-b";
 
@@ -1252,7 +1252,9 @@ describe("McpServerRuntimeManager", () => {
         .spyOn(manager, "startServer")
         .mockResolvedValue(undefined);
 
-      await manager.reinstallSharedDeployment("empty-catalog");
+      await manager.reinstallSharedDeployment(
+        "6c1e8d2f-4a5b-4c3d-8e9f-2b3c4d5e6f70",
+      );
 
       expect(startServerSpy).not.toHaveBeenCalled();
 

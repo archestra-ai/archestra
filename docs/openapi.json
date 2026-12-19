@@ -389508,6 +389508,14 @@
                           "additionalProperties": false
                         }
                       },
+                      "sharedEnvironmentIds": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        }
+                      },
                       "authorName": {
                         "nullable": true,
                         "type": "string"
@@ -389680,6 +389688,7 @@
                       "deletedAt",
                       "labels",
                       "teams",
+                      "sharedEnvironmentIds",
                       "toolCount",
                       "skillCount"
                     ],
@@ -390596,6 +390605,15 @@
                         "key",
                         "value"
                       ]
+                    }
+                  },
+                  "sharedEnvironmentIds": {
+                    "description": "Additional environments whose agents, MCP gateways and apps may use this server's tools. The server keeps running under its own environment's rules. Omit to leave the current set unchanged; pass [] to stop sharing. The Default environment and the server's own environment cannot be listed.",
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                     }
                   },
                   "scope": {
@@ -391526,6 +391544,14 @@
                         "additionalProperties": false
                       }
                     },
+                    "sharedEnvironmentIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      }
+                    },
                     "authorName": {
                       "nullable": true,
                       "type": "string"
@@ -391605,7 +391631,8 @@
                     "updatedAt",
                     "deletedAt",
                     "labels",
-                    "teams"
+                    "teams",
+                    "sharedEnvironmentIds"
                   ],
                   "additionalProperties": false
                 }
@@ -392135,6 +392162,14 @@
                             "format": "uuid",
                             "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                           },
+                          "sharedEnvironmentIds": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "format": "uuid",
+                              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                            }
+                          },
                           "toolCount": {
                             "default": 0,
                             "type": "integer",
@@ -392325,6 +392360,7 @@
                           "labels",
                           "teams",
                           "environmentId",
+                          "sharedEnvironmentIds",
                           "toolCount",
                           "skillCount",
                           "catalogReinstallRequired",
@@ -392407,6 +392443,12 @@
                             "type": "string"
                           },
                           "catalogId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          "replicaOfId": {
+                            "nullable": true,
                             "type": "string",
                             "format": "uuid",
                             "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
@@ -392738,6 +392780,7 @@
                           "name",
                           "deploymentName",
                           "catalogId",
+                          "replicaOfId",
                           "serverType",
                           "secretId",
                           "environmentValues",
@@ -393519,6 +393562,12 @@
                           },
                           "environmentId": {
                             "type": "string"
+                          },
+                          "sharedEnvironmentIds": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
                           },
                           "authorId": {
                             "type": "string"
@@ -395436,6 +395485,14 @@
                         "additionalProperties": false
                       }
                     },
+                    "sharedEnvironmentIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      }
+                    },
                     "authorName": {
                       "nullable": true,
                       "type": "string"
@@ -395555,7 +395612,8 @@
                     "updatedAt",
                     "deletedAt",
                     "labels",
-                    "teams"
+                    "teams",
+                    "sharedEnvironmentIds"
                   ],
                   "additionalProperties": false
                 }
@@ -396465,6 +396523,15 @@
                       ]
                     }
                   },
+                  "sharedEnvironmentIds": {
+                    "description": "Additional environments whose agents, MCP gateways and apps may use this server's tools. The server keeps running under its own environment's rules. Omit to leave the current set unchanged; pass [] to stop sharing. The Default environment and the server's own environment cannot be listed.",
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    }
+                  },
                   "scope": {
                     "not": {}
                   },
@@ -397246,6 +397313,14 @@
                         "additionalProperties": false
                       }
                     },
+                    "sharedEnvironmentIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      }
+                    },
                     "authorName": {
                       "nullable": true,
                       "type": "string"
@@ -397325,7 +397400,8 @@
                     "updatedAt",
                     "deletedAt",
                     "labels",
-                    "teams"
+                    "teams",
+                    "sharedEnvironmentIds"
                   ],
                   "additionalProperties": false
                 }
@@ -400153,6 +400229,14 @@
                           "additionalProperties": false
                         }
                       },
+                      "sharedEnvironmentIds": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        }
+                      },
                       "authorName": {
                         "nullable": true,
                         "type": "string"
@@ -400232,7 +400316,8 @@
                       "updatedAt",
                       "deletedAt",
                       "labels",
-                      "teams"
+                      "teams",
+                      "sharedEnvironmentIds"
                     ],
                     "additionalProperties": false
                   }
@@ -401255,6 +401340,14 @@
                         "additionalProperties": false
                       }
                     },
+                    "sharedEnvironmentIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      }
+                    },
                     "authorName": {
                       "nullable": true,
                       "type": "string"
@@ -401334,7 +401427,8 @@
                     "updatedAt",
                     "deletedAt",
                     "labels",
-                    "teams"
+                    "teams",
+                    "sharedEnvironmentIds"
                   ],
                   "additionalProperties": false
                 }
@@ -460692,6 +460786,12 @@
                         "format": "uuid",
                         "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                       },
+                      "replicaOfId": {
+                        "nullable": true,
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
                       "serverType": {
                         "type": "string",
                         "enum": [
@@ -461019,6 +461119,7 @@
                       "name",
                       "deploymentName",
                       "catalogId",
+                      "replicaOfId",
                       "serverType",
                       "secretId",
                       "environmentValues",
@@ -461310,6 +461411,12 @@
                     "format": "uuid",
                     "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                   },
+                  "replicaOfId": {
+                    "nullable": true,
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
                   "secretId": {
                     "type": "string",
                     "format": "uuid",
@@ -461421,6 +461528,12 @@
                       "type": "string"
                     },
                     "catalogId": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "replicaOfId": {
+                      "nullable": true,
                       "type": "string",
                       "format": "uuid",
                       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
@@ -461706,6 +461819,7 @@
                     "name",
                     "deploymentName",
                     "catalogId",
+                    "replicaOfId",
                     "serverType",
                     "secretId",
                     "environmentValues",
@@ -462018,6 +462132,12 @@
                       "format": "uuid",
                       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                     },
+                    "replicaOfId": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
                     "serverType": {
                       "type": "string",
                       "enum": [
@@ -462299,6 +462419,7 @@
                     "name",
                     "deploymentName",
                     "catalogId",
+                    "replicaOfId",
                     "serverType",
                     "secretId",
                     "environmentValues",
@@ -462921,6 +463042,12 @@
                       "format": "uuid",
                       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                     },
+                    "replicaOfId": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
                     "serverType": {
                       "type": "string",
                       "enum": [
@@ -463202,6 +463329,7 @@
                     "name",
                     "deploymentName",
                     "catalogId",
+                    "replicaOfId",
                     "serverType",
                     "secretId",
                     "environmentValues",
@@ -463850,6 +463978,12 @@
                       "format": "uuid",
                       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                     },
+                    "replicaOfId": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
                     "serverType": {
                       "type": "string",
                       "enum": [
@@ -464131,6 +464265,7 @@
                     "name",
                     "deploymentName",
                     "catalogId",
+                    "replicaOfId",
                     "serverType",
                     "secretId",
                     "environmentValues",
@@ -464468,6 +464603,12 @@
                       "format": "uuid",
                       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                     },
+                    "replicaOfId": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
                     "serverType": {
                       "type": "string",
                       "enum": [
@@ -464749,6 +464890,7 @@
                     "name",
                     "deploymentName",
                     "catalogId",
+                    "replicaOfId",
                     "serverType",
                     "secretId",
                     "environmentValues",
@@ -466663,6 +466805,12 @@
                       "format": "uuid",
                       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                     },
+                    "replicaOfId": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
                     "serverType": {
                       "type": "string",
                       "enum": [
@@ -466944,6 +467092,7 @@
                     "name",
                     "deploymentName",
                     "catalogId",
+                    "replicaOfId",
                     "serverType",
                     "secretId",
                     "environmentValues",

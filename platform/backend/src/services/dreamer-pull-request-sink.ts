@@ -60,10 +60,13 @@ export const dreamerPullRequestSink: DreamerSink = {
       organizationId,
       repo: hostRepo,
     });
-    const pull = await client.json<{ state: string; merged: boolean }>(
-      `${client.repoApi(repo)}/pulls/${number}`,
-      { signal: AbortSignal.timeout(CHECK_TIMEOUT_MS) },
-    );
+    const pull = await client.json<{
+      state: string;
+      merged: boolean;
+      merged_at: string | null;
+    }>(`${client.repoApi(repo)}/pulls/${number}`, {
+      signal: AbortSignal.timeout(CHECK_TIMEOUT_MS),
+    });
     const state: DreamerPullRequestState = pull.merged
       ? "merged"
       : pull.state === "closed"
@@ -72,7 +75,12 @@ export const dreamerPullRequestSink: DreamerSink = {
     return {
       state: "done",
       url,
-      ref: { repo: path, number, state } satisfies PullRequestRef,
+      ref: {
+        repo: path,
+        number,
+        state,
+        mergedAt: state === "merged" ? pull.merged_at : null,
+      } satisfies PullRequestRef,
     };
   },
 };
@@ -87,6 +95,17 @@ export function pullRequestStateOf(
   return PullRequestRefSchema.safeParse(ref).data?.state ?? null;
 }
 
+/**
+ * When the pull request of a done apply merged, from its `ref`; null when
+ * it has not, or when it merged before the Sink kept the time.
+ */
+export function pullRequestMergedAtOf(
+  ref: Record<string, unknown> | null,
+): string | null {
+  const parsed = PullRequestRefSchema.safeParse(ref).data;
+  return parsed?.state === "merged" ? (parsed.mergedAt ?? null) : null;
+}
+
 // === internal ===
 
 /** What the Sink keeps of a pull request. */
@@ -95,6 +114,8 @@ const PullRequestRefSchema = z.object({
   repo: z.string(),
   number: z.number().int(),
   state: DreamerPullRequestStateSchema,
+  /** When it merged, as the host says; absent in refs kept before it was. */
+  mergedAt: z.iso.datetime({ offset: true }).nullable().optional(),
 });
 type PullRequestRef = z.infer<typeof PullRequestRefSchema>;
 

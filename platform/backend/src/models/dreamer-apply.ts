@@ -1,9 +1,12 @@
 import type {
   DreamerApplyState,
+  DreamerChangeKind,
+  DreamerProposalBody,
   DreamerSinkId,
 } from "@archestra/shared/dreamer";
 import { and, eq, inArray, lt, or, sql } from "drizzle-orm";
 import db, { schema } from "@/database";
+import { proposalCanonicalRepo, proposalCitesOnly } from "./dreamer-visibility";
 
 type ApplyRow = typeof schema.dreamerAppliesTable.$inferSelect;
 
@@ -111,7 +114,11 @@ class DreamerApplyModel {
       state: params.result.state,
       url: null,
       error: params.result.state === "failed" ? params.result.error : null,
-      ref: null,
+      // When the change landed: `updatedAt` moves on a failed undo too.
+      ref:
+        params.result.state === "done"
+          ? { appliedAt: new Date().toISOString() }
+          : null,
       userId: params.userId,
     };
     const [saved] = await db
@@ -199,6 +206,55 @@ class DreamerApplyModel {
         and(
           eq(table.organizationId, params.organizationId),
           inArray(table.proposalId, params.proposalIds),
+        ),
+      );
+  }
+
+  /**
+   * The done applies of one scope's own proposals, with what they changed: a
+   * repository's team proposals whose live citations bind to it, opened as
+   * pull requests; or a person's personal proposals whose live citations are
+   * all theirs, applied on their computer. Nothing of another scope: a
+   * repository's list never holds a person's own change.
+   */
+  static async findDoneOfScope(params: {
+    organizationId: string;
+    scope: { repo: string } | { owner: string };
+  }): Promise<
+    Array<{
+      apply: ApplyRow;
+      changeKind: DreamerChangeKind;
+      body: DreamerProposalBody;
+    }>
+  > {
+    const applies = schema.dreamerAppliesTable;
+    const proposals = schema.dreamerProposalsTable;
+    const ofScope =
+      "repo" in params.scope
+        ? and(
+            eq(proposals.scope, "team"),
+            eq(applies.sink, "pull_request"),
+            sql`${proposalCanonicalRepo()} = ${params.scope.repo}`,
+          )
+        : and(
+            eq(proposals.scope, "personal"),
+            eq(applies.sink, "archestra_cli"),
+            proposalCitesOnly(params.scope.owner),
+          );
+    return db
+      .select({
+        apply: applies,
+        changeKind: proposals.changeKind,
+        body: proposals.body,
+      })
+      .from(applies)
+      .innerJoin(proposals, eq(proposals.id, applies.proposalId))
+      .where(
+        and(
+          eq(applies.organizationId, params.organizationId),
+          eq(proposals.organizationId, params.organizationId),
+          eq(applies.state, "done"),
+          ofScope,
         ),
       );
   }

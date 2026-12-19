@@ -1138,7 +1138,7 @@ impl Tool for FinishTool {
                                 "category": {
                                     "type": "string",
                                     "enum": SkipReason::ALL,
-                                    "description": "already_covered: the setup already states it. no_matching_sink: a real pattern no kind can carry, such as a recurring chore awaiting a scheduled task; actionable friction is a handoff, not this. not_actionable: no concrete, grounded action at all. insufficient_audience: too few people back it for the target it needs. dismissed: a dismissed insight."
+                                    "description": "already_covered: the setup already states it and no failure came after it landed; failures after it mean it did not work, so fix that instead. no_matching_sink: a real pattern no kind can carry, such as a recurring chore awaiting a scheduled task; actionable friction is a handoff, not this. not_actionable: no concrete, grounded action at all. insufficient_audience: too few people back it for the target it needs. dismissed: a dismissed insight."
                                 },
                                 "detail": {"type": "string"}
                             },

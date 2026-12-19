@@ -11,6 +11,7 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 import type { SkillSandboxFileStorageProvider } from "@/types/skill-sandbox";
+import blobProvidersTable from "./blob-provider";
 import roomsTable from "./room";
 import roomMessagesTable from "./room-message";
 import usersTable from "./user";
@@ -25,9 +26,10 @@ const bytea = customType<{ data: Buffer; driverParam: Buffer }>({
  * A file uploaded to a room. Until a message attaches it (`message_id`), only
  * its uploader can read it; after that, the room's members can.
  *
- * The `storage_provider` / `data` / `object_key` triple matches `files` and
- * `kb_files`, so `skills-sandbox/file-storage.ts`'s `readRowBytes` works on
- * these rows unchanged.
+ * The `storage_provider` / `data` / `object_key` / `blob_provider_id` columns
+ * match `files` and `kb_files`, so `skills-sandbox/file-storage.ts`'s
+ * `readRowBytes` works on these rows unchanged. The organization is the
+ * room's, so a reader passes it alongside the row.
  */
 const roomFilesTable = pgTable(
   "room_files",
@@ -53,7 +55,17 @@ const roomFilesTable = pgTable(
       .default("db"),
     /** Bytes when storage_provider = 'db'; null when object_key is set. */
     data: bytea("data"),
+    /** Object key relative to the blob provider's key prefix. */
     objectKey: text("object_key"),
+    /**
+     * The blob provider holding the bytes. NO ACTION, not cascade or set
+     * null: deleting a provider must not leave rows whose bytes can no longer
+     * be found, so the delete is refused while files are stored in it.
+     */
+    blobProviderId: uuid("blob_provider_id").references(
+      () => blobProvidersTable.id,
+      { onDelete: "no action" },
+    ),
     createdAt: timestamp("created_at", { mode: "date" }).notNull().defaultNow(),
   },
   (table) => [
@@ -63,12 +75,25 @@ const roomFilesTable = pgTable(
       table.clientRequestId,
     ),
     index("room_files_message_id_idx").on(table.messageId),
+    index("room_files_blob_provider_id_idx")
+      .on(table.blobProviderId)
+      .where(sql`${table.blobProviderId} IS NOT NULL`),
     // Exactly one byte location per row; provider-agnostic, mirroring `files`.
     check(
       "room_files_storage_payload_chk",
       sql`(
         (${table.storageProvider} =  'db' AND ${table.data} IS NOT NULL AND ${table.objectKey} IS NULL)
         OR (${table.storageProvider} <> 'db' AND ${table.objectKey} IS NOT NULL AND ${table.data} IS NULL)
+      )`,
+    ),
+    // Mirrors `files_blob_provider_chk`: a `blob_provider` row names its
+    // provider, a `db` row names none.
+    check(
+      "room_files_blob_provider_chk",
+      sql`(
+        (${table.storageProvider} = 'db' AND ${table.blobProviderId} IS NULL)
+        OR (${table.storageProvider} = 'blob_provider' AND ${table.blobProviderId} IS NOT NULL)
+        OR ${table.storageProvider} IN ('filesystem', 's3')
       )`,
     ),
   ],

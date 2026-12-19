@@ -10,6 +10,7 @@ import { resolveDefaultEnvironmentForNewResource } from "@/services/environments
 import { ApiError } from "@/types";
 import { isUniqueConstraintError } from "@/utils/db";
 import { findAccessibleKnowledgeBase } from "./knowledge-base-access";
+import { upsertKnowledgeFileContent } from "./knowledge-file-bytes";
 
 export async function upsertKnowledgeFile(params: {
   id: string;
@@ -32,10 +33,7 @@ export async function upsertKnowledgeFile(params: {
     organizationId: params.organizationId,
     viewer: { userId: params.userId, teamIds: [], canManageAll: true },
   });
-  if (
-    existing &&
-    (existing.uploadedBy !== params.userId || existing.storageProvider !== "db")
-  ) {
+  if (existing && existing.uploadedBy !== params.userId) {
     throw new ApiError(409, "This file cannot be replaced by this uploader");
   }
   if (existing) {
@@ -70,9 +68,9 @@ export async function upsertKnowledgeFile(params: {
   if (!extracted.text.trim() && !extracted.warning) {
     throw new ApiError(400, "File has no readable content");
   }
-  let file: Awaited<ReturnType<typeof KbFileModel.upsertContent>>;
+  let file: Awaited<ReturnType<typeof upsertKnowledgeFileContent>>;
   try {
-    file = await KbFileModel.upsertContent({
+    file = await upsertKnowledgeFileContent({
       id: params.id,
       organizationId: params.organizationId,
       uploadedBy: params.userId,

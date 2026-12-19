@@ -37,6 +37,7 @@ vi.mock("@/lib/auth/auth.query", () => ({
         "/settings/apps",
         "/settings/skills",
         "/settings/knowledge",
+        "/settings/files",
         "/settings/environments",
         "/settings/users",
         "/settings/teams",

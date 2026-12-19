@@ -47698,7 +47698,7 @@ export type ListBlobProvidersResponses = {
         id: string;
         organizationId: string;
         name: string;
-        type: 's3' | 'gcs' | 'azure_blob';
+        type: 's3' | 'gcs' | 'azure_blob' | 'filesystem';
         config: {
             type: 's3';
             bucket: string;
@@ -47723,6 +47723,10 @@ export type ListBlobProvidersResponses = {
             authMethod: 'default_credential' | 'service_principal' | 'account_key' | 'sas_token';
             tenantId: string | null;
             clientId: string | null;
+        } | {
+            type: 'filesystem';
+            keyPrefix: string;
+            scope: 'organization' | 'volume';
         };
         createdAt: string;
         updatedAt: string;
@@ -47749,6 +47753,14 @@ export type ListBlobProvidersResponses = {
                 interactions: number;
                 mcpToolCalls: number;
             };
+            /**
+             * Whether new uploaded files are written here.
+             */
+            fileStorage: boolean;
+            /**
+             * Uploaded files whose contents are stored here. A provider that holds files cannot be deleted or pointed at another destination.
+             */
+            storedFiles: number;
         };
     }>;
 };
@@ -47782,6 +47794,9 @@ export type CreateBlobProviderData = {
             authMethod: 'default_credential' | 'service_principal' | 'account_key' | 'sas_token';
             tenantId?: string | null;
             clientId?: string | null;
+        } | {
+            type: 'filesystem';
+            keyPrefix?: string;
         };
         /**
          * Write-only secrets for the auth method: `accessKeyId`, `secretAccessKey`, `sessionToken` (S3); `serviceAccountKey` (GCS); `clientSecret`, `accountKey` or `sasToken` (Azure).
@@ -47875,7 +47890,7 @@ export type CreateBlobProviderResponses = {
         id: string;
         organizationId: string;
         name: string;
-        type: 's3' | 'gcs' | 'azure_blob';
+        type: 's3' | 'gcs' | 'azure_blob' | 'filesystem';
         config: {
             type: 's3';
             bucket: string;
@@ -47900,6 +47915,10 @@ export type CreateBlobProviderResponses = {
             authMethod: 'default_credential' | 'service_principal' | 'account_key' | 'sas_token';
             tenantId: string | null;
             clientId: string | null;
+        } | {
+            type: 'filesystem';
+            keyPrefix: string;
+            scope: 'organization' | 'volume';
         };
         createdAt: string;
         updatedAt: string;
@@ -47926,6 +47945,14 @@ export type CreateBlobProviderResponses = {
                 interactions: number;
                 mcpToolCalls: number;
             };
+            /**
+             * Whether new uploaded files are written here.
+             */
+            fileStorage: boolean;
+            /**
+             * Uploaded files whose contents are stored here. A provider that holds files cannot be deleted or pointed at another destination.
+             */
+            storedFiles: number;
         };
     };
 };
@@ -48052,6 +48079,9 @@ export type UpdateBlobProviderData = {
             authMethod: 'default_credential' | 'service_principal' | 'account_key' | 'sas_token';
             tenantId?: string | null;
             clientId?: string | null;
+        } | {
+            type: 'filesystem';
+            keyPrefix?: string;
         };
         /**
          * Write-only. Send only to replace the stored credentials.
@@ -48151,7 +48181,7 @@ export type UpdateBlobProviderResponses = {
         id: string;
         organizationId: string;
         name: string;
-        type: 's3' | 'gcs' | 'azure_blob';
+        type: 's3' | 'gcs' | 'azure_blob' | 'filesystem';
         config: {
             type: 's3';
             bucket: string;
@@ -48176,6 +48206,10 @@ export type UpdateBlobProviderResponses = {
             authMethod: 'default_credential' | 'service_principal' | 'account_key' | 'sas_token';
             tenantId: string | null;
             clientId: string | null;
+        } | {
+            type: 'filesystem';
+            keyPrefix: string;
+            scope: 'organization' | 'volume';
         };
         createdAt: string;
         updatedAt: string;
@@ -48202,6 +48236,14 @@ export type UpdateBlobProviderResponses = {
                 interactions: number;
                 mcpToolCalls: number;
             };
+            /**
+             * Whether new uploaded files are written here.
+             */
+            fileStorage: boolean;
+            /**
+             * Uploaded files whose contents are stored here. A provider that holds files cannot be deleted or pointed at another destination.
+             */
+            storedFiles: number;
         };
     };
 };
@@ -48407,6 +48449,7 @@ export type GetBootstrapResponses = {
             skillMarketplaceAnonymousAccess: boolean;
             playwrightMcpEnabled: boolean;
             allowChatFileUploads: boolean;
+            fileStorageBlobProviderId: string | null;
             allowUnauthenticatedLlmProxyRequests: boolean;
             keepMediaInLogs: boolean;
             blockUnpricedModels: boolean;
@@ -137300,6 +137343,7 @@ export type GetOrganizationResponses = {
         skillMarketplaceAnonymousAccess: boolean;
         playwrightMcpEnabled: boolean;
         allowChatFileUploads: boolean;
+        fileStorageBlobProviderId: string | null;
         allowUnauthenticatedLlmProxyRequests: boolean;
         keepMediaInLogs: boolean;
         blockUnpricedModels: boolean;
@@ -137794,6 +137838,7 @@ export type UpdateAppearanceSettingsResponses = {
         skillMarketplaceAnonymousAccess: boolean;
         playwrightMcpEnabled: boolean;
         allowChatFileUploads: boolean;
+        fileStorageBlobProviderId: string | null;
         allowUnauthenticatedLlmProxyRequests: boolean;
         keepMediaInLogs: boolean;
         blockUnpricedModels: boolean;
@@ -137948,6 +137993,10 @@ export type UpdateSecuritySettingsData = {
     body: {
         playwrightMcpEnabled?: boolean;
         allowChatFileUploads?: boolean;
+        /**
+         * The blob provider new uploaded files are written to. `null` stores them in the database. Files already stored stay where they are.
+         */
+        fileStorageBlobProviderId?: string | null;
         allowUnauthenticatedLlmProxyRequests?: boolean;
         keepMediaInLogs?: boolean;
         /**
@@ -138056,6 +138105,7 @@ export type UpdateSecuritySettingsResponses = {
         skillMarketplaceAnonymousAccess: boolean;
         playwrightMcpEnabled: boolean;
         allowChatFileUploads: boolean;
+        fileStorageBlobProviderId: string | null;
         allowUnauthenticatedLlmProxyRequests: boolean;
         keepMediaInLogs: boolean;
         blockUnpricedModels: boolean;
@@ -138310,6 +138360,7 @@ export type UpdateMcpSettingsResponses = {
         skillMarketplaceAnonymousAccess: boolean;
         playwrightMcpEnabled: boolean;
         allowChatFileUploads: boolean;
+        fileStorageBlobProviderId: string | null;
         allowUnauthenticatedLlmProxyRequests: boolean;
         keepMediaInLogs: boolean;
         blockUnpricedModels: boolean;
@@ -138563,6 +138614,7 @@ export type UpdateSkillsSettingsResponses = {
         skillMarketplaceAnonymousAccess: boolean;
         playwrightMcpEnabled: boolean;
         allowChatFileUploads: boolean;
+        fileStorageBlobProviderId: string | null;
         allowUnauthenticatedLlmProxyRequests: boolean;
         keepMediaInLogs: boolean;
         blockUnpricedModels: boolean;
@@ -139240,6 +139292,7 @@ export type UpdateAgentSettingsResponses = {
         skillMarketplaceAnonymousAccess: boolean;
         playwrightMcpEnabled: boolean;
         allowChatFileUploads: boolean;
+        fileStorageBlobProviderId: string | null;
         allowUnauthenticatedLlmProxyRequests: boolean;
         keepMediaInLogs: boolean;
         blockUnpricedModels: boolean;
@@ -139517,6 +139570,7 @@ export type UpdateConnectionSettingsResponses = {
         skillMarketplaceAnonymousAccess: boolean;
         playwrightMcpEnabled: boolean;
         allowChatFileUploads: boolean;
+        fileStorageBlobProviderId: string | null;
         allowUnauthenticatedLlmProxyRequests: boolean;
         keepMediaInLogs: boolean;
         blockUnpricedModels: boolean;
@@ -139834,6 +139888,7 @@ export type UpdateIntegrationSettingsResponses = {
         skillMarketplaceAnonymousAccess: boolean;
         playwrightMcpEnabled: boolean;
         allowChatFileUploads: boolean;
+        fileStorageBlobProviderId: string | null;
         allowUnauthenticatedLlmProxyRequests: boolean;
         keepMediaInLogs: boolean;
         blockUnpricedModels: boolean;
@@ -140097,6 +140152,7 @@ export type UpdateDefaultEnvironmentResponses = {
         skillMarketplaceAnonymousAccess: boolean;
         playwrightMcpEnabled: boolean;
         allowChatFileUploads: boolean;
+        fileStorageBlobProviderId: string | null;
         allowUnauthenticatedLlmProxyRequests: boolean;
         keepMediaInLogs: boolean;
         blockUnpricedModels: boolean;
@@ -140360,6 +140416,7 @@ export type UpdateAuthSettingsResponses = {
         skillMarketplaceAnonymousAccess: boolean;
         playwrightMcpEnabled: boolean;
         allowChatFileUploads: boolean;
+        fileStorageBlobProviderId: string | null;
         allowUnauthenticatedLlmProxyRequests: boolean;
         keepMediaInLogs: boolean;
         blockUnpricedModels: boolean;
@@ -140620,6 +140677,7 @@ export type UpdateKnowledgeSettingsResponses = {
         skillMarketplaceAnonymousAccess: boolean;
         playwrightMcpEnabled: boolean;
         allowChatFileUploads: boolean;
+        fileStorageBlobProviderId: string | null;
         allowUnauthenticatedLlmProxyRequests: boolean;
         keepMediaInLogs: boolean;
         blockUnpricedModels: boolean;
@@ -140870,6 +140928,7 @@ export type DropEmbeddingConfigResponses = {
         skillMarketplaceAnonymousAccess: boolean;
         playwrightMcpEnabled: boolean;
         allowChatFileUploads: boolean;
+        fileStorageBlobProviderId: string | null;
         allowUnauthenticatedLlmProxyRequests: boolean;
         keepMediaInLogs: boolean;
         blockUnpricedModels: boolean;
@@ -141482,6 +141541,7 @@ export type CompleteOnboardingResponses = {
         skillMarketplaceAnonymousAccess: boolean;
         playwrightMcpEnabled: boolean;
         allowChatFileUploads: boolean;
+        fileStorageBlobProviderId: string | null;
         allowUnauthenticatedLlmProxyRequests: boolean;
         keepMediaInLogs: boolean;
         blockUnpricedModels: boolean;

@@ -1,0 +1,47 @@
+suite: NOTES flags the deprecated ARCHESTRA_FILE_STORAGE_* values
+templates:
+  - templates/NOTES.txt
+release:
+  name: archestra-platform
+  namespace: archestra
+tests:
+  - it: lists each file storage variable set in archestra.env
+    set:
+      archestra.env:
+        ARCHESTRA_FILE_STORAGE_PROVIDER: "s3"
+        ARCHESTRA_FILE_STORAGE_S3_BUCKET: "archestra-files"
+    asserts:
+      - matchRegexRaw:
+          pattern: "Deprecated file storage variables:\n  - archestra.env.ARCHESTRA_FILE_STORAGE_PROVIDER\n  - archestra.env.ARCHESTRA_FILE_STORAGE_S3_BUCKET\n  These are removed in 1.7.0."
+
+  - it: ignores empty values
+    set:
+      archestra.env:
+        ARCHESTRA_FILE_STORAGE_PROVIDER: ""
+    asserts:
+      - notMatchRegexRaw:
+          pattern: Deprecated file storage variables
+
+  - it: says nothing for the chart's own filesystem volume
+    set:
+      archestra.fileStorage.provider: filesystem
+      archestra.fileStorage.filesystem.accessModes:
+        - ReadWriteMany
+    asserts:
+      - notMatchRegexRaw:
+          pattern: Deprecated file storage variables
+
+  - it: asks to move a volume mounted at another path
+    set:
+      archestra.fileStorage.provider: filesystem
+      archestra.fileStorage.filesystem.mountPath: /mnt/files
+    asserts:
+      - matchRegexRaw:
+          pattern: "mountPath is \"/mnt/files\".\n  From 1.7.0, filesystem blob providers only use /data/archestra_results."
+
+  - it: says nothing about the path at the default mount path
+    set:
+      archestra.fileStorage.provider: filesystem
+    asserts:
+      - notMatchRegexRaw:
+          pattern: File storage volume path

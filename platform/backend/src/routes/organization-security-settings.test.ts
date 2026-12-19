@@ -3,6 +3,7 @@ import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { createFastifyInstance } from "@/fastify-instance";
 import { registerAuditLogHook } from "@/middleware/audit-log-hook";
 import AuditLogModel from "@/models/audit-log";
+import BlobProviderModel from "@/models/blob-provider";
 import OrganizationModel from "@/models/organization";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import type { User } from "@/types";
@@ -51,6 +52,67 @@ describe("PATCH /api/organization/security-settings", () => {
       url: "/api/organization/security-settings",
       payload,
     });
+
+  describe("fileStorageBlobProviderId", () => {
+    const bucket = (organizationId: string) =>
+      BlobProviderModel.create({
+        organizationId,
+        name: "files",
+        config: {
+          type: "s3",
+          bucket: "files",
+          region: "us-east-1",
+          keyPrefix: "",
+          endpoint: null,
+          forcePathStyle: false,
+          authMethod: "default_chain",
+          roleArn: null,
+          externalId: null,
+        },
+        secretId: null,
+      });
+
+    test("files go to the database until a blob provider is picked, and again after null", async () => {
+      expect(
+        await OrganizationModel.getFileStorageBlobProviderId(organizationId),
+      ).toBeNull();
+      const provider = await bucket(organizationId);
+
+      const picked = await patch({ fileStorageBlobProviderId: provider.id });
+      expect(picked.statusCode).toBe(200);
+      expect(picked.json().fileStorageBlobProviderId).toBe(provider.id);
+
+      const cleared = await patch({ fileStorageBlobProviderId: null });
+      expect(cleared.statusCode).toBe(200);
+      expect(
+        await OrganizationModel.getFileStorageBlobProviderId(organizationId),
+      ).toBeNull();
+    });
+
+    test("another organization's blob provider is not found", async ({
+      makeOrganization,
+    }) => {
+      const foreign = await bucket((await makeOrganization()).id);
+
+      const response = await patch({ fileStorageBlobProviderId: foreign.id });
+
+      expect(response.statusCode).toBe(404);
+      expect(
+        await OrganizationModel.getFileStorageBlobProviderId(organizationId),
+      ).toBeNull();
+    });
+
+    test("leaving it out keeps the current choice", async () => {
+      const provider = await bucket(organizationId);
+      await patch({ fileStorageBlobProviderId: provider.id });
+
+      await patch({ allowChatFileUploads: false });
+
+      expect(
+        await OrganizationModel.getFileStorageBlobProviderId(organizationId),
+      ).toBe(provider.id);
+    });
+  });
 
   test("uploads and the built-in browser default on, and administrators can disable and re-enable the browser", async () => {
     expect(

@@ -501,9 +501,14 @@ archestra:
     # Set to a positive integer such as 1 to enable during targeted investigations.
     heapSnapshotsNearHeapLimit: 0
 
-  # Persistent "My Files" file storage. provider "db" (default) keeps bytes in
-  # Postgres; "filesystem" stores them on a PVC. When filesystem, the chart
-  # creates a PVC unless `existingClaim` names a pre-provisioned one.
+  # A volume for uploaded files. provider "db" (default) mounts nothing;
+  # "filesystem" mounts a PVC into the web and worker pods, for filesystem
+  # blob providers. The chart creates the PVC unless `existingClaim` names a
+  # pre-provisioned one. Which store uploaded files go to is an organization
+  # setting (Settings > Agents > File Storage); on the first start with
+  # "filesystem", a blob provider for the volume is created and selected there.
+  # Keep mountPath at /data/archestra_results: from 1.7.0 filesystem blob
+  # providers only use that path.
   fileStorage:
     provider: db
     filesystem:

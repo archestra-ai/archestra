@@ -626,8 +626,9 @@ export function ExecTerminal({
             {!compactControls && <span>Type</span>}
           </Button>
         </TooltipTrigger>
-        <TooltipContent>
-          Click inside the terminal to type and use the running app's controls.
+        <TooltipContent className="max-w-52">
+          <p className="font-medium">Type</p>
+          <p className="opacity-80">Keys and clicks go to the app.</p>
         </TooltipContent>
       </Tooltip>
       <Tooltip>
@@ -646,9 +647,11 @@ export function ExecTerminal({
             {!compactControls && <span>Select text</span>}
           </Button>
         </TooltipTrigger>
-        <TooltipContent>
-          Select and copy text with the browser. Typing and clicks are not sent
-          to the running app.
+        <TooltipContent className="max-w-52">
+          <p className="font-medium">Select text</p>
+          <p className="opacity-80">
+            Copy with the browser. The app gets no input.
+          </p>
         </TooltipContent>
       </Tooltip>
     </ButtonGroup>

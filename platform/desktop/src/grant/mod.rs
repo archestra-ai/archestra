@@ -514,12 +514,6 @@ impl GrantFile {
     /// Keeps the refresh token where the file says. A system store that
     /// refuses makes it the file's.
     fn keep_refresh_token(&mut self, token: &str) -> Result<(), GrantError> {
-        // A sign-in that a build with no store kept in the file goes to the
-        // system store with its next token, once a program that uses the
-        // store has it.
-        if self.store == Store::File && secrets::preferred() == Store::System {
-            self.store = Store::System;
-        }
         if self.store == Store::System {
             match secrets::write(&self.origin, token) {
                 Ok(()) => {

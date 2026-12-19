@@ -218,7 +218,6 @@ const desktopDeviceRoutes: FastifyPluginAsyncZod = async (fastify) => {
       });
     },
   );
-
 };
 
 export default desktopDeviceRoutes;

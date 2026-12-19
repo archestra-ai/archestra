@@ -27,7 +27,7 @@ import { ApiError } from "@/types";
  */
 
 /** `http://127.0.0.1:<port>/<path>` or `http://[::1]:<port>/<path>`. */
-export const LoopbackRedirectUriSchema = z
+const LoopbackRedirectUriSchema = z
   .string()
   .max(128)
   .refine(isLoopbackRedirectUri, {
@@ -36,16 +36,14 @@ export const LoopbackRedirectUriSchema = z
   });
 
 /** base64url(sha256(codeVerifier)). Only S256. */
-export const CodeChallengeSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+const CodeChallengeSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 
-export const LoopbackStateSchema = z
-  .string()
-  .regex(/^[A-Za-z0-9._~-]{16,128}$/);
+const LoopbackStateSchema = z.string().regex(/^[A-Za-z0-9._~-]{16,128}$/);
 
-export const CodeVerifierSchema = z.string().regex(/^[A-Za-z0-9._~-]{43,128}$/);
+const CodeVerifierSchema = z.string().regex(/^[A-Za-z0-9._~-]{43,128}$/);
 
 /** 32 random bytes, base64url: the exchange key and the authorization code. */
-export const LoopbackSecretSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+const LoopbackSecretSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 
 /** What a program sends to start a request. */
 export const LoopbackStartFields = {
@@ -93,10 +91,7 @@ export function newRequestSecret(): RequestSecret {
   };
 }
 
-export function deriveDeviceCode(
-  exchangeKey: string,
-  serverKey: string,
-): string {
+function deriveDeviceCode(exchangeKey: string, serverKey: string): string {
   return createHash("sha256")
     .update(`archestra-sign-in-v1\n${exchangeKey}\n${serverKey}`)
     .digest("base64url");
@@ -190,7 +185,7 @@ export async function exchangeAuthorizationCode<T extends object>(params: {
   };
 }
 
-export function sha256Hex(value: string): string {
+function sha256Hex(value: string): string {
   return createHash("sha256").update(value).digest("hex");
 }
 

@@ -2,7 +2,6 @@ import { vi } from "vitest";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { createFastifyInstance } from "@/fastify-instance";
 import { ConnectedClientModel, ConnectionSetupModel } from "@/models";
-import { LAST_SEEN_CACHE_TTL_MS } from "@/services/connected-client";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { setupTestCacheManager } from "@/test/cache-manager";
 import type { User } from "@/types";
@@ -104,7 +103,8 @@ describe("GET /api/connected-clients: Last active", () => {
     expect(lastSeenOf(await listClients(), "codex")).toBeNull();
 
     vi.useFakeTimers({
-      now: Date.now() + LAST_SEEN_CACHE_TTL_MS + 1000,
+      // Past the five minutes the entry is kept.
+      now: Date.now() + 6 * 60_000,
       toFake: ["Date"],
     });
     expect(lastSeenOf(await listClients(), "codex")).toEqual(

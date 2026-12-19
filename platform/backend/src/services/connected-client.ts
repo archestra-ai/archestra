@@ -24,7 +24,7 @@ const LAST_SEEN_DAYS = 30;
  * more. A few minutes old is fine for it; the read scans a person's month of
  * LLM and gateway calls.
  */
-export const LAST_SEEN_CACHE_TTL_MS = 5 * 60_000;
+const LAST_SEEN_CACHE_TTL_MS = 5 * 60_000;
 
 /**
  * What the user connected. `appSignedIn`: the `archestra` app holds a

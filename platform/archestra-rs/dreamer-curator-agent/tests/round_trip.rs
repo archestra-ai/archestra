@@ -73,6 +73,7 @@ fn input(socket: &Path, root: &Path, commit: &str) -> Value {
         "budgets": {"rule_lines": 3},
         "rejected_feedback": [],
         "dismissed_insight_keys": [],
+        "merged_proposals": [],
         "system_prompt": "You curate.",
         "model": "test-model",
         "max_turns": 5,

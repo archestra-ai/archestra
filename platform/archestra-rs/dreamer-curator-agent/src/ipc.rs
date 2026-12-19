@@ -77,6 +77,9 @@ pub struct CuratorInput {
     pub budgets: JsonObject,
     pub rejected_feedback: Vec<Value>,
     pub dismissed_insight_keys: Vec<String>,
+    /// Earlier proposals of this scope that landed, so the agent can tell guidance that came too
+    /// late from guidance that did not work.
+    pub merged_proposals: Vec<MergedProposal>,
     pub system_prompt: String,
     pub model: String,
     #[serde(default = "default_max_turns")]
@@ -89,6 +92,24 @@ pub struct CuratorInput {
     /// [`crate::compact_threshold`] of it; the host keeps the value fixed for the scope, so a
     /// resumed agent compacts at the same turn as the first one did.
     pub context_window_tokens: Option<NonZeroU64>,
+}
+
+/// A proposal that landed: its pull request merged, or its change applied on the person's
+/// computer and not undone. The excerpt is the Curator's own rationale, not the text that landed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(rename = "CuratorMergedProposal")
+)]
+#[serde(deny_unknown_fields)]
+pub struct MergedProposal {
+    pub change: Change,
+    /// The file it changed; `None` for a handoff.
+    pub path: Option<String>,
+    /// When it landed, as an ISO 8601 time.
+    pub merged_at: String,
+    pub rationale_excerpt: String,
 }
 
 fn default_max_turns() -> NonZeroUsize {
@@ -488,6 +509,7 @@ mod tests {
             "budgets": {"rule_lines": 4},
             "rejected_feedback": [],
             "dismissed_insight_keys": ["k1"],
+            "merged_proposals": [{"change": "rule", "path": "AGENTS.md", "merged_at": "2026-12-01T10:00:00Z", "rationale_excerpt": "r"}],
             "system_prompt": "curate",
             "model": "m",
         })

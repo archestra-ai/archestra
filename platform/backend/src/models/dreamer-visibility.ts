@@ -142,6 +142,14 @@ function proposalCites(userId: string): SQL<boolean> {
   )`;
 }
 
+/** Whether the proposals row has live citations, and all of them are the person's. */
+export function proposalCitesOnly(userId: string): SQL<boolean> {
+  return sql<boolean>`(${proposalCites(userId)} and not exists (
+    select 1 from (${proposalCitations()}) pco
+    where pco.user_id <> ${userId}
+  ))`;
+}
+
 /**
  * Whether one of the proposals row's live citations is the piece: of its
  * person, by its key.

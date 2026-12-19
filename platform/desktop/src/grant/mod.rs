@@ -180,6 +180,9 @@ pub async fn redeem(
     let origin = remote.base_url().to_owned();
     let _lock = lock(home, &origin)?;
     let mut held = GrantFile::read(home, &origin)?;
+    // A new grant stays in the store of the one it replaces: a sign-in that
+    // the release kept in the Keychain is not left there with no file.
+    let held_store = held.as_ref().map(|file| file.store);
     let current = match held.as_mut() {
         Some(file) => match connect_locked(home, remote, file).await {
             Ok(token) => Some(token),
@@ -214,7 +217,7 @@ pub async fn redeem(
                 origin: origin.clone(),
                 account: granted.account.clone(),
                 signed_in_at: now,
-                store: secrets::preferred(),
+                store: held_store.unwrap_or_else(secrets::preferred),
                 refresh_token: None,
                 tokens: BTreeMap::new(),
             };

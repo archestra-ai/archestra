@@ -50,6 +50,13 @@ impl Store {
 #[error("the {SYSTEM_LABEL} did not answer: {0}")]
 pub struct SecretError(pub String);
 
+/// Settles who signed this program at the start of the process, while the
+/// program on disk is still the one that runs: the check reads it, and an
+/// update that replaces it later would fail the check.
+pub fn settle() {
+    let _ = os::knows_this_program();
+}
+
 /// The store this computer uses for a new sign-in.
 pub fn preferred() -> Store {
     if cfg!(test)
@@ -122,9 +129,15 @@ mod os {
             let Ok(requirement) = SIGNED_BY_A_TEAM.parse::<SecRequirement>() else {
                 return false;
             };
-            SecCode::for_self(Flags::NONE)
+            match SecCode::for_self(Flags::NONE)
                 .and_then(|code| code.check_validity(Flags::NONE, &requirement))
-                .is_ok()
+            {
+                Ok(()) => true,
+                Err(error) => {
+                    tracing::info!(%error, "this program is not signed by a team: new sign-ins go to a file");
+                    false
+                }
+            }
         })
     }
 

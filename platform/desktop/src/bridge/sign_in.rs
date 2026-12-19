@@ -25,6 +25,10 @@ pub enum SignInError {
     Expired,
     #[error("Archestra approved the sign-in but sent no valid tunnel id")]
     NoTunnelId,
+    /// The release's sign-in in the Keychain, seen from a build that no
+    /// team signed: no second device is approved for it.
+    #[error("{0}")]
+    KeptByTheRelease(String),
 }
 
 /// How the sign-in asks for the approval.
@@ -49,10 +53,14 @@ pub(crate) async fn sign_in(
     base_url: &str,
     options: &SignInOptions<'_>,
 ) -> Result<ControlPlaneConfig, SignInError> {
-    if let Some(home) = std::env::home_dir()
-        && let Some(config) = with_grant(&home, http, base_url).await
-    {
-        return Ok(config);
+    if let Some(home) = std::env::home_dir() {
+        if let Some(config) = with_grant(&home, http, base_url).await {
+            return Ok(config);
+        }
+        let origin = crate::connect::remote::origin_of(base_url);
+        if let Some(kept) = crate::grant::kept_by_the_release(&home, &origin) {
+            return Err(SignInError::KeptByTheRelease(kept.to_string()));
+        }
     }
     let start = control_plane::start_sign_in(
         http,

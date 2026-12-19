@@ -133,7 +133,7 @@ pub enum GrantError {
     /// An unsigned build met the release's sign-in in the Keychain, which it
     /// does not use: it neither replaces nor removes that sign-in.
     #[error(
-        "The installed Archestra keeps the sign-in to {origin} in the macOS Keychain, and this build does not use the Keychain. Sign in and out with the installed Archestra. To drop that sign-in on this computer anyway, delete {}: it stays active in Archestra until it ends.",
+        "The sign-in to {origin} is in the macOS Keychain, which only a signed archestra uses (the release, or a dev build signed with an Apple Development certificate), and this build is not signed. Sign in and out with a signed archestra. To drop that sign-in on this computer anyway, delete {}: it stays active in Archestra until it ends.",
         path.display()
     )]
     KeptByTheRelease { origin: String, path: PathBuf },

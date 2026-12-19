@@ -99,8 +99,13 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
     // A build that no team signed does not replace the sign-in that the
     // release keeps in the Keychain: it says so before it changes anything
     // or asks for an approval.
+    // A program older than the deployment needs updates first: the newer
+    // one may be a signed release, which uses the Keychain.
     if !args.list
         && let Some(kept) = crate::grant::kept_by_the_release(&home, remote.base_url())
+        && !runtime
+            .block_on(manifest::fetch(&remote))
+            .is_ok_and(|manifest| manifest.needs_newer_program().is_some())
     {
         return Err(failed(format!("{kept} {NOTHING_CHANGED}")));
     }

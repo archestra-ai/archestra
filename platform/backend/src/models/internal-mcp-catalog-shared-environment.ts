@@ -1,4 +1,12 @@
-import { and, eq, inArray, notInArray } from "drizzle-orm";
+import {
+  type AnyColumn,
+  and,
+  eq,
+  inArray,
+  notInArray,
+  type SQL,
+  sql,
+} from "drizzle-orm";
 import db, { schema, withDbTransaction } from "@/database";
 
 /**
@@ -31,6 +39,18 @@ class InternalMcpCatalogSharedEnvironmentModel {
       map.get(catalogId)?.push(environmentId);
     }
     return map;
+  }
+
+  /**
+   * A server's shared environment IDs as a column of the query that reads the
+   * server, in the order {@link getEnvironmentIdsForCatalogs} gives, so a list
+   * read decorates its rows without another statement.
+   */
+  static environmentIdsColumn(catalogIdColumn: AnyColumn): SQL<string[]> {
+    const table = schema.internalMcpCatalogSharedEnvironmentsTable;
+    return sql<
+      string[]
+    >`coalesce((select array_agg(${table.environmentId}::text order by ${table.createdAt}, ${table.environmentId}) from ${table} where ${table.catalogId} = ${catalogIdColumn}), '{}'::text[])`;
   }
 
   static async getEnvironmentIds(catalogId: string): Promise<string[]> {

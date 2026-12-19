@@ -26,6 +26,7 @@ import {
   or,
   type SQL,
   sql,
+  getTableColumns,
 } from "drizzle-orm";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import db, { schema, type Transaction, withDbTransaction } from "@/database";
@@ -613,7 +614,13 @@ class InternalMcpCatalogModel {
     }
 
     const dbItems = await db
-      .select()
+      .select({
+        ...getTableColumns(catalog),
+        sharedEnvironmentIds:
+          InternalMcpCatalogSharedEnvironmentModel.environmentIdsColumn(
+            catalog.id,
+          ),
+      })
       .from(catalog)
       .where(inArray(catalog.id, ids));
     const position = new Map(ids.map((id, index) => [id, index]));
@@ -2704,7 +2711,12 @@ class InternalMcpCatalogModel {
    * Bulk-load list metadata for an array of DB rows and attach it.
    */
   private static async attachListMetadata(
-    dbItems: Array<typeof schema.internalMcpCatalogTable.$inferSelect>,
+    dbItems: Array<
+      typeof schema.internalMcpCatalogTable.$inferSelect & {
+        /** Read with the rows already; looked up here otherwise. */
+        sharedEnvironmentIds?: string[];
+      }
+    >,
   ): Promise<ListInternalMcpCatalog[]> {
     if (dbItems.length === 0) {
       return [];
@@ -2723,7 +2735,9 @@ class InternalMcpCatalogModel {
       InternalMcpCatalogModel.getToolStats(ids),
       InternalMcpCatalogModel.getSkillStats(ids),
       InternalMcpCatalogSharedEnvironmentModel.getEnvironmentIdsForCatalogs(
-        ids,
+        dbItems
+          .filter((item) => item.sharedEnvironmentIds === undefined)
+          .map((item) => item.id),
       ),
     ]);
 
@@ -2731,7 +2745,8 @@ class InternalMcpCatalogModel {
       ...item,
       labels: labelsMap.get(item.id) || [],
       teams: teamsMap.get(item.id) || [],
-      sharedEnvironmentIds: sharedEnvironmentIdsMap.get(item.id) ?? [],
+      sharedEnvironmentIds:
+        item.sharedEnvironmentIds ?? sharedEnvironmentIdsMap.get(item.id) ?? [],
       toolCount: toolStatsMap.get(item.id)?.toolCount ?? 0,
       providesUi: toolStatsMap.get(item.id)?.providesUi ?? false,
       skillCount: skillStatsMap.get(item.id) ?? 0,

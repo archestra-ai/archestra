@@ -816,19 +816,14 @@ Chat streams, A2A task streams and LLM proxy settings stay in sync across replic
 
 ## MCP Servers
 
-- **`ARCHESTRA_MCP_OAUTH_ENFORCE_OUTBOUND_VALIDATION`** - Enables optional hardening for backend requests to upstream MCP OAuth providers, for both remote and self-hosted MCP servers.
-  - Default: `false`. Set exactly `true` to enforce validation. With the default, existing HTTP and private endpoints, redirects, discovery fallbacks and token refresh behavior remain unchanged. This protection is not active by default.
-  - Enforcement covers metadata and scope discovery, dynamic client registration, authorization-code exchange (including proxy servers), refresh and client-credentials grants. Each destination must pass URL and DNS validation and the catalog's environment egress policy; the remote MCP server's base host must also be permitted. Missing organization context or a missing or foreign environment fails closed.
-  - Production requires HTTPS and public unicast addresses; private, loopback, link-local and reserved addresses are rejected, including mixed DNS answers. Connections use the validated address while retaining the original hostname for TLS. Development and test deployments retain the shared validator's HTTP and loopback exceptions.
-  - Metadata GETs may follow up to three redirects, validating every destination. Requests carrying credentials cannot follow redirects. Each fetch, including redirects and response reading, has a 30-second deadline and a 1 MiB response limit.
-  - Before enabling, check that your providers use supported endpoints and that the environment permits their metadata, registration and token hosts. Private production providers can be listed in `ARCHESTRA_MCP_OAUTH_ALLOWED_PRIVATE_DESTINATIONS`; HTTP production providers and providers redirecting token POSTs require compatibility mode. Disabling restores compatibility without rotating tokens, clearing credentials or forcing reconnection.
-  - This setting does not change incoming OAuth authentication to Archestra, the Connection page, LLM provider networking or other outbound URL consumers.
+- **`ARCHESTRA_MCP_OAUTH_ENFORCE_OUTBOUND_VALIDATION`** - Hardens the backend's requests to MCP OAuth providers (discovery, client registration, token exchange and refresh).
+  - Default: `false`. Set `true` to require HTTPS and public addresses in production, apply the environment's egress policy, and refuse redirects on requests that carry credentials.
+  - Providers on private addresses are refused unless listed in `ARCHESTRA_MCP_OAUTH_ALLOWED_PRIVATE_DESTINATIONS`.
 
-- **`ARCHESTRA_MCP_OAUTH_ALLOWED_PRIVATE_DESTINATIONS`** - Private hosts that MCP OAuth may still reach while `ARCHESTRA_MCP_OAUTH_ENFORCE_OUTBOUND_VALIDATION` is `true`. Use it when your MCP servers and their authorization servers run on your internal network.
-  - Default: empty. Without enforcement, private hosts are already reachable and this setting has no effect.
-  - Values: a comma-separated list of hostnames (`auth.corp.internal`), subdomain wildcards (`*.svc.cluster.local`, which does not match the bare domain) and IP addresses or CIDRs (`10.20.0.0/16`, `fd00::/8`). A listed hostname may resolve to any private address; a CIDR admits any host that resolves inside it. Entries that cannot be parsed are logged and ignored.
-  - Only private ranges can be opened: RFC 1918, IPv6 unique-local and carrier-grade NAT (`100.64.0.0/10`). Loopback, link-local (including the cloud metadata address `169.254.169.254`), multicast and reserved addresses stay refused whatever the list contains.
-  - Every other check still applies to listed hosts: HTTPS in production, DNS pinning, redirect rules, the catalog's environment egress policy, the deadline and the response limit.
+- **`ARCHESTRA_MCP_OAUTH_ALLOWED_PRIVATE_DESTINATIONS`** - Private hosts that MCP OAuth may still reach while enforcement is on.
+  - Default: empty. Has no effect when `ARCHESTRA_MCP_OAUTH_ENFORCE_OUTBOUND_VALIDATION` is `false`.
+  - Values: comma-separated hostnames, `*.domain` wildcards or CIDRs, for example `auth.corp.internal,*.svc.cluster.local,10.20.0.0/16`.
+  - Loopback and link-local addresses, including `169.254.169.254`, are always refused.
 
 - **`ARCHESTRA_MCP_SERVER_TOOLS_REFRESH_INTERVAL_MINUTES`** - Re-syncs every installed MCP server's tools and Skills from the live server at this interval, in minutes.
   - Default: unset (no periodic refresh)

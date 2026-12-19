@@ -28,11 +28,6 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import {
   useGithubAppConfigs,
@@ -47,14 +42,13 @@ import {
   type DreamerSettings,
   useDreamerRepoAccess,
   useDreamerSettings,
-  useSaveDreamerRepoAccess,
   useSaveDreamerSettings,
 } from "./dreamer.query";
 import { LocalSettingsTab } from "./local-settings-tab";
 
 /**
  * The organization's dreamer settings: the LLM key and the model of the
- * Miner and of the Curator (the run's), the Grouper's model, the Miner's
+ * Miner, of the Grouper and of the Curator (the run's), the Miner's
  * batching, and the thresholds of the steps; for admins, the repository
  * access and the danger zone too. The embedding model is the knowledge base's, shown only.
  */
@@ -70,6 +64,7 @@ function OrganizationSettingsTab() {
   const { data: admin } = useHasPermissions({
     organizationSettings: ["update"],
   });
+  const access = useDreamerRepoAccess({ enabled: !!admin });
   if (settings.isLoadingError) {
     return (
       <QueryLoadError
@@ -81,8 +76,13 @@ function OrganizationSettingsTab() {
   if (!settings.data) return null;
   return (
     <div className="flex flex-col gap-12">
-      <SettingsForm settings={settings.data} />
-      {admin ? <RepoAccessSection /> : null}
+      <SettingsForm settings={settings.data} access={access.data ?? null} />
+      {access.isLoadingError ? (
+        <QueryLoadError
+          title="Couldn't load the repository access"
+          onRetry={() => access.refetch()}
+        />
+      ) : null}
       {admin ? <CleanDataSection /> : null}
     </div>
   );
@@ -127,7 +127,17 @@ const THRESHOLDS: {
 
 type DreamerSettingsForm = UseFormReturn<PutDreamerSettingsBody>;
 
-function SettingsForm({ settings }: { settings: DreamerSettings }) {
+/**
+ * One Save for the settings and, for admins, the repository access (`access`,
+ * null for others). They are stored apart, so only a changed one is sent.
+ */
+function SettingsForm({
+  settings,
+  access,
+}: {
+  settings: DreamerSettings;
+  access: DreamerRepoAccess | null;
+}) {
   const save = useSaveDreamerSettings();
   const form = useForm<PutDreamerSettingsBody>({
     defaultValues: inputOf(settings),
@@ -136,14 +146,36 @@ function SettingsForm({ settings }: { settings: DreamerSettings }) {
   useEffect(() => reset(inputOf(settings)), [settings, reset]);
   const valid = PutDreamerSettingsBodySchema.safeParse(form.watch()).success;
 
+  const accessForm = useForm<RepoAccessValues>({
+    defaultValues: repoAccessValuesOf(access),
+  });
+  const { reset: resetAccess } = accessForm;
+  useEffect(
+    () => resetAccess(repoAccessValuesOf(access)),
+    [access, resetAccess],
+  );
+
+  const settingsChanged = form.formState.isDirty;
+  const accessChanged = accessForm.formState.isDirty;
+
   return (
     <form
-      className="flex max-w-2xl flex-col gap-8"
-      onSubmit={form.handleSubmit((values) => save.mutate(values))}
+      className="flex max-w-3xl flex-col gap-8"
+      onSubmit={form.handleSubmit((values) =>
+        save.mutate({
+          settings: settingsChanged ? values : undefined,
+          repoAccess:
+            access && accessChanged
+              ? repoAccessOf(accessForm.getValues(), access)
+              : undefined,
+        }),
+      )}
     >
       <section className="flex flex-col gap-4">
         <h2 className="text-base font-semibold">Models</h2>
-        <Table>
+        {/* The table's edges line up with the heading and the fields below,
+            and the Key and Model selects are equally wide. */}
+        <Table className="[&_:is(th,td)]:px-0 [&_:is(th,td):nth-child(1)]:pr-4 [&_:is(th,td):nth-child(2)]:pr-2 [&_:is(th,td):nth-child(3)]:pl-2">
           <TableHeader>
             <TableRow className="hover:bg-transparent">
               <TableHead className="w-1/4">Stage</TableHead>
@@ -152,20 +184,18 @@ function SettingsForm({ settings }: { settings: DreamerSettings }) {
             </TableRow>
           </TableHeader>
           <TableBody>
+            {/* In the order the pipeline runs them, one control per cell. */}
             <StageRow form={form} stage={MINER} />
-            <StageRow form={form} stage={CURATOR} />
             <GrouperRow form={form} />
-            <EmbeddingsRow />
+            <StageRow form={form} stage={CURATOR} />
           </TableBody>
         </Table>
+        <MinerBatch form={form} />
+        <EmbeddingsLine />
       </section>
 
       <section className="flex flex-col gap-4">
         <h2 className="text-base font-semibold">Thresholds</h2>
-        <p className="text-sm text-muted-foreground">
-          The next review of a session and the next run use them. Records the
-          Miner already wrote stay as they are.
-        </p>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           {THRESHOLDS.map(({ key, label, min }) => (
             <div key={key} className="flex flex-col gap-1.5">
@@ -185,8 +215,16 @@ function SettingsForm({ settings }: { settings: DreamerSettings }) {
         </div>
       </section>
 
+      {access ? <RepoAccessFields form={accessForm} /> : null}
+
       <div className="flex gap-2">
-        <Button type="submit" size="sm" disabled={!valid || save.isPending}>
+        <Button
+          type="submit"
+          size="sm"
+          disabled={
+            !valid || !(settingsChanged || accessChanged) || save.isPending
+          }
+        >
           Save
         </Button>
       </div>
@@ -210,8 +248,12 @@ function StageRow({
   const set = (nextKeyId: string | null, nextModelId: string | null) => {
     form.setValue(stage.keyField, nextKeyId, { shouldDirty: true });
     form.setValue(stage.modelField, nextModelId, { shouldDirty: true });
-    // The Grouper's model is one of the run's key.
-    if (stage.keyField === "runLlmApiKeyId" && nextKeyId !== keyId) {
+    // With no key of its own, the Grouper's model is one of the Curator's key.
+    if (
+      stage.keyField === "runLlmApiKeyId" &&
+      nextKeyId !== keyId &&
+      !form.getValues("grouperLlmApiKeyId")
+    ) {
       form.setValue("grouperModelId", null, { shouldDirty: true });
     }
   };
@@ -243,65 +285,19 @@ function StageRow({
           popoverClassName="w-80"
         />
       </TableCell>
-      <TableCell className="space-y-2">
-        {keyId ? (
-          <LlmModelSearchableSelect
-            ariaLabel={`${stage.label} model`}
-            value={modelId ?? ""}
-            onValueChange={(value) => set(keyId, value)}
-            options={options}
-            placeholder={loading ? "Loading models..." : "Select model..."}
-            disabled={loading}
-          />
-        ) : null}
-        {stage.keyField === "minerLlmApiKeyId" && (
-          <MinerBatch form={form} keys={keys} />
-        )}
-      </TableCell>
-    </TableRow>
-  );
-}
-
-/**
- * The Grouper's model: one of the Curator's key, or of the organization's
- * default key when the Curator has none; "Same as Curator" clears it.
- */
-function GrouperRow({ form }: { form: DreamerSettingsForm }) {
-  const { data: organization } = useOrganization();
-  const runKeyId = form.watch("runLlmApiKeyId");
-  const modelId = form.watch("grouperModelId");
-  const keyId = runKeyId ?? organization?.defaultLlmApiKeyId ?? null;
-  const keys = useChatKeys(runKeyId);
-  const { options, loading } = useKeyModelOptions(keyId);
-  const keyName = runKeyId
-    ? (keys.find((key) => key.id === runKeyId)?.name ?? "")
-    : "Organization default";
-  return (
-    <TableRow className="hover:bg-transparent">
-      <TableCell>
-        <div className="font-medium">Grouper</div>
-        <div className="text-xs text-muted-foreground">
-          Groups records into insights.
-        </div>
-      </TableCell>
-      <TableCell className="truncate text-sm text-muted-foreground">
-        {keyName}
-      </TableCell>
       <TableCell>
         <LlmModelSearchableSelect
-          ariaLabel="Grouper model"
-          value={modelId ?? SAME_AS_CURATOR}
-          onValueChange={(value) =>
-            form.setValue(
-              "grouperModelId",
-              value === SAME_AS_CURATOR ? null : value,
-              { shouldDirty: true },
-            )
-          }
+          ariaLabel={`${stage.label} model`}
+          value={keyId ? (modelId ?? "") : ""}
+          onValueChange={(value) => set(keyId, value)}
           options={options}
-          includeAllOption
-          allLabel="Same as Curator"
-          placeholder={loading ? "Loading models..." : "Select model..."}
+          placeholder={
+            !keyId
+              ? "Organization default"
+              : loading
+                ? "Loading models..."
+                : "Select model..."
+          }
           disabled={!keyId || loading}
         />
       </TableCell>
@@ -310,106 +306,144 @@ function GrouperRow({ form }: { form: DreamerSettingsForm }) {
 }
 
 /**
- * The knowledge base's embedding model, read-only: the Grouper embeds
- * insights with it when a repository has too many for one prompt.
+ * The Grouper's key and model. "Same as Curator" as the key keeps the
+ * Curator's key (the organization's default when it has none), and then as the
+ * model keeps its model too.
  */
-function EmbeddingsRow() {
+function GrouperRow({ form }: { form: DreamerSettingsForm }) {
   const { data: organization } = useOrganization();
-  const { data: canOpenSettings } = useHasPermissions({
-    organizationSettings: ["read"],
-  });
-  const keyId = organization?.embeddingChatApiKeyId ?? null;
-  const model = organization?.embeddingModel ?? null;
-  const { data: apiKeys } = useAvailableLlmProviderApiKeys({
-    includeKeyId: keyId ?? undefined,
-    toastOnError: false,
-  });
-  const keyName = apiKeys?.find((key) => key.id === keyId)?.name;
+  const runKeyId = form.watch("runLlmApiKeyId");
+  const ownKeyId = form.watch("grouperLlmApiKeyId");
+  const modelId = form.watch("grouperModelId");
+  const keyId =
+    ownKeyId ?? runKeyId ?? organization?.defaultLlmApiKeyId ?? null;
+  const [open, setOpen] = useState(false);
+  const keys = useChatKeys(ownKeyId);
+  const { options, loading } = useKeyModelOptions(keyId);
+  const setKey = (nextKeyId: string | null) => {
+    setOpen(false);
+    if (nextKeyId === ownKeyId) return;
+    form.setValue("grouperLlmApiKeyId", nextKeyId, { shouldDirty: true });
+    form.setValue("grouperModelId", null, { shouldDirty: true });
+  };
   return (
     <TableRow className="hover:bg-transparent">
       <TableCell>
-        <div className="font-medium">Embeddings</div>
+        <div className="font-medium">Grouper</div>
         <div className="text-xs text-muted-foreground">
-          Used when a repository has too many insights for one prompt.
+          Groups records into insights.
         </div>
       </TableCell>
-      <TableCell className="truncate text-sm text-muted-foreground">
-        {keyName ?? "—"}
+      <TableCell>
+        <LlmProviderApiKeyDropdown
+          availableKeys={keys}
+          selectedApiKeyId={ownKeyId}
+          open={open}
+          onOpenChange={setOpen}
+          onSelectKey={setKey}
+          allOptionLabel={SAME_AS_CURATOR_LABEL}
+          allOptionSelected={!ownKeyId}
+          onSelectAllOption={() => setKey(null)}
+          triggerVariant="select"
+          triggerAriaLabel="Grouper key"
+          triggerClassName="w-full"
+          popoverClassName="w-80"
+        />
       </TableCell>
-      <TableCell className="space-y-1 text-sm">
-        {organization && (
-          <div>
-            {keyId && model ? (
-              <span className="text-muted-foreground">{model}</span>
-            ) : (
-              <span className="text-amber-600 dark:text-amber-400">
-                Not set
-              </span>
-            )}
-          </div>
-        )}
-        {canOpenSettings && (
-          <Link
-            href="/settings/knowledge"
-            className="text-xs underline underline-offset-2"
-          >
-            Change in knowledge base settings
-          </Link>
-        )}
+      <TableCell>
+        <LlmModelSearchableSelect
+          ariaLabel="Grouper model"
+          value={modelId ?? ""}
+          onValueChange={(value) =>
+            form.setValue(
+              "grouperModelId",
+              value === SAME_AS_CURATOR ? null : value,
+              { shouldDirty: true },
+            )
+          }
+          options={options}
+          includeAllOption={!ownKeyId}
+          allLabel={SAME_AS_CURATOR_LABEL}
+          placeholder={
+            !ownKeyId
+              ? SAME_AS_CURATOR_LABEL
+              : loading
+                ? "Loading models..."
+                : "Select model..."
+          }
+          disabled={!keyId || loading}
+        />
       </TableCell>
     </TableRow>
   );
 }
 
 /**
- * The Miner's batching. Only an OpenRouter key sends batches, so another
- * key cannot switch it on; one already on can still be switched off. A key
- * not listed (or not loaded yet) is not held against it.
+ * The Miner's batching. Only an OpenRouter key sends batches, so the switch
+ * shows only with one; one already on always shows, to be switched off.
  */
-function MinerBatch({
-  form,
-  keys,
-}: {
-  form: DreamerSettingsForm;
-  keys: { id: string; provider: string }[];
-}) {
+function MinerBatch({ form }: { form: DreamerSettingsForm }) {
   const { data: organization } = useOrganization();
   const keyId =
-    form.watch("minerLlmApiKeyId") ?? organization?.defaultLlmApiKeyId;
+    form.watch("minerLlmApiKeyId") ?? organization?.defaultLlmApiKeyId ?? null;
   const batch = form.watch("minerBatch");
-  const provider = keys.find((key) => key.id === keyId)?.provider;
-  const unsupported =
-    !batch && provider !== undefined && provider !== "openrouter";
+  const provider = useChatKeys(keyId).find((key) => key.id === keyId)?.provider;
+  if (!batch && provider !== "openrouter") return null;
   return (
-    <>
+    <div className="flex flex-col gap-1">
       <div className="flex items-center gap-2">
-        <Tooltip>
-          <TooltipTrigger asChild>
-            {/* Hover reaches the wrapper of a disabled switch. */}
-            <span className="inline-flex">
-              <Switch
-                id="dreamer-miner-batch"
-                checked={batch}
-                onCheckedChange={(value) =>
-                  form.setValue("minerBatch", value, { shouldDirty: true })
-                }
-                disabled={unsupported}
-                className="disabled:pointer-events-none"
-              />
-            </span>
-          </TooltipTrigger>
-          {unsupported && (
-            <TooltipContent>Needs an OpenRouter key</TooltipContent>
-          )}
-        </Tooltip>
-        <Label htmlFor="dreamer-miner-batch">Batch</Label>
+        <Switch
+          id="dreamer-miner-batch"
+          checked={batch}
+          onCheckedChange={(value) =>
+            form.setValue("minerBatch", value, { shouldDirty: true })
+          }
+        />
+        <Label htmlFor="dreamer-miner-batch">Batch Miner calls</Label>
       </div>
       {batch && (
         <p role="note" className="text-xs text-muted-foreground">
           OpenRouter keeps batch inputs for up to 30 days.
         </p>
       )}
-    </>
+    </div>
+  );
+}
+
+/**
+ * The knowledge base's embedding model, read-only: the Grouper embeds
+ * insights with it when a repository has too many for one prompt.
+ */
+function EmbeddingsLine() {
+  const { data: organization } = useOrganization();
+  const { data: canOpenSettings } = useHasPermissions({
+    organizationSettings: ["read"],
+  });
+  if (!organization) return null;
+  const model = organization.embeddingChatApiKeyId
+    ? organization.embeddingModel
+    : null;
+  return (
+    <p className="text-sm text-muted-foreground">
+      <span>Embeddings: </span>
+      {model ? (
+        <span className="text-foreground">{model}</span>
+      ) : (
+        <span className="text-amber-600 dark:text-amber-400">Not set</span>
+      )}
+      {canOpenSettings ? (
+        <span>
+          {" · "}
+          <Link
+            href="/settings/knowledge"
+            aria-label="Change the embedding model"
+            className="underline underline-offset-2"
+          >
+            Change
+          </Link>
+        </span>
+      ) : null}
+    </p>
   );
 }
 
@@ -427,6 +461,7 @@ function useChatKeys(keyId: string | null) {
 
 /** `LlmModelSearchableSelect`'s value for its "all" option. */
 const SAME_AS_CURATOR = "all";
+const SAME_AS_CURATOR_LABEL = "Same as Curator";
 
 /** The models of a key, as the model select lists them. */
 function useKeyModelOptions(keyId: string | null) {
@@ -452,57 +487,18 @@ function useKeyModelOptions(keyId: string | null) {
   return { options, loading: !!keyId && (isPending || isPlaceholderData) };
 }
 
+type RepoAccessValues = { appId: string | null; allowlist: string };
+
 /**
  * Admins only: the GitHub App or GitHub token that the Curator reads the
  * listed repositories with and that opens pull requests in them, and those
- * repositories. Saved apart from the settings above.
+ * repositories.
  */
-function RepoAccessSection() {
-  const access = useDreamerRepoAccess();
-  if (access.isLoadingError) {
-    return (
-      <QueryLoadError
-        title="Couldn't load the repository access"
-        onRetry={() => access.refetch()}
-      />
-    );
-  }
-  if (!access.data) return null;
-  return <RepoAccessForm access={access.data} />;
-}
-
-type RepoAccessValues = { appId: string | null; allowlist: string };
-
-function RepoAccessForm({ access }: { access: DreamerRepoAccess }) {
-  const save = useSaveDreamerRepoAccess();
+function RepoAccessFields({ form }: { form: UseFormReturn<RepoAccessValues> }) {
   const apps = useGithubAppConfigs();
   const tokens = useGithubPats();
-  const form = useForm<RepoAccessValues>({
-    defaultValues: repoAccessValuesOf(access),
-  });
-  const { reset } = form;
-  useEffect(() => reset(repoAccessValuesOf(access)), [access, reset]);
-
   return (
-    <form
-      className="flex max-w-2xl flex-col gap-4"
-      onSubmit={form.handleSubmit(({ appId, allowlist }) => {
-        const repos = allowlist
-          .split("\n")
-          .map((line) => line.trim())
-          .filter(Boolean);
-        // An untouched list keeps the stored one: a migrated `[]` denies all.
-        const unchanged = allowlist === repoAccessValuesOf(access).allowlist;
-        save.mutate({
-          githubAppConfigId: appId,
-          repoAllowlist: unchanged
-            ? access.repoAllowlist
-            : repos.length > 0
-              ? repos
-              : null,
-        });
-      })}
-    >
+    <section className="flex flex-col gap-4">
       <h2 className="text-base font-semibold">Repository access</h2>
       <p className="text-sm text-muted-foreground">
         The Curator reads a repository to check its proposals, and Open pull
@@ -562,21 +558,37 @@ function RepoAccessForm({ access }: { access: DreamerRepoAccess }) {
           their contents and pull requests.
         </p>
       </div>
-      <div className="flex gap-2">
-        <Button type="submit" size="sm" disabled={save.isPending}>
-          Save
-        </Button>
-      </div>
-    </form>
+    </section>
   );
 }
 
 const NO_APP = "none";
 
-function repoAccessValuesOf(access: DreamerRepoAccess): RepoAccessValues {
+function repoAccessValuesOf(
+  access: DreamerRepoAccess | null,
+): RepoAccessValues {
   return {
-    appId: access.githubAppConfigId,
-    allowlist: (access.repoAllowlist ?? []).join("\n"),
+    appId: access?.githubAppConfigId ?? null,
+    allowlist: (access?.repoAllowlist ?? []).join("\n"),
+  };
+}
+
+/** The repository access to store; `stored` is what the form was loaded from. */
+function repoAccessOf(
+  { appId, allowlist }: RepoAccessValues,
+  stored: DreamerRepoAccess,
+): DreamerRepoAccess {
+  // An untouched list keeps the stored one: a migrated `[]` denies all.
+  if (allowlist === repoAccessValuesOf(stored).allowlist) {
+    return { githubAppConfigId: appId, repoAllowlist: stored.repoAllowlist };
+  }
+  const repos = allowlist
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+  return {
+    githubAppConfigId: appId,
+    repoAllowlist: repos.length > 0 ? repos : null,
   };
 }
 
@@ -586,6 +598,7 @@ function inputOf(settings: DreamerSettings): PutDreamerSettingsBody {
     minerModelId: settings.minerModelId,
     runLlmApiKeyId: settings.runLlmApiKeyId,
     runModelId: settings.runModelId,
+    grouperLlmApiKeyId: settings.grouperLlmApiKeyId,
     grouperModelId: settings.grouperModelId,
     minerBatch: settings.minerBatch,
     thresholds: settings.thresholds,

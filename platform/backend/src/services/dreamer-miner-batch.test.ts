@@ -452,6 +452,7 @@ async function setup(fixtures: Fixtures) {
     minerModelId: miner.id,
     runLlmApiKeyId: null,
     runModelId: null,
+    grouperLlmApiKeyId: null,
     grouperModelId: null,
     minerBatch: true,
     thresholds: (await getDreamerSettings(organization.id)).defaultThresholds,
@@ -984,6 +985,7 @@ describe("the Miner in batches", () => {
       minerModelId: model.id,
       runLlmApiKeyId: null,
       runModelId: null,
+      grouperLlmApiKeyId: null,
       grouperModelId: null,
       minerBatch: true,
       thresholds: (await getDreamerSettings(world.organization.id))
@@ -1100,6 +1102,7 @@ describe("the Miner in batches", () => {
       minerModelId: world.miner.id,
       runLlmApiKeyId: null,
       runModelId: null,
+      grouperLlmApiKeyId: null,
       grouperModelId: null,
       minerBatch: true,
       thresholds: (await getDreamerSettings(world.organization.id))
@@ -1637,6 +1640,7 @@ describe("the Miner in batches, finding a send with no clear answer", () => {
       minerModelId: world.miner.id,
       runLlmApiKeyId: null,
       runModelId: null,
+      grouperLlmApiKeyId: null,
       grouperModelId: null,
       minerBatch: false,
       thresholds: (await getDreamerSettings(world.organization.id))

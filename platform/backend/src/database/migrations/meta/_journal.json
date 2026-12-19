@@ -4971,6 +4971,13 @@
       "when": 1797684432442,
       "tag": "0709_romantic_bloodscream",
       "breakpoints": true
+    },
+    {
+      "idx": 710,
+      "version": "7",
+      "when": 1797718789266,
+      "tag": "0710_public_kang",
+      "breakpoints": true
     }
   ]
 }

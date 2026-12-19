@@ -36,7 +36,12 @@ const dreamerSettingsTable = pgTable("dreamer_settings", {
   runModelId: uuid("run_model_id").references(() => modelsTable.id, {
     onDelete: "set null",
   }),
-  /** The Grouper's model, under the run's key; null for the run's model. */
+  /** The Grouper's own key; null for the run's key. */
+  grouperLlmApiKeyId: uuid("grouper_llm_api_key_id").references(
+    () => llmProviderApiKeysTable.id,
+    { onDelete: "set null" },
+  ),
+  /** A model of the Grouper's key, else of the run's; null for the run's model. */
   grouperModelId: uuid("grouper_model_id").references(() => modelsTable.id, {
     onDelete: "set null",
   }),

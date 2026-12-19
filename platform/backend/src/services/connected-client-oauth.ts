@@ -21,13 +21,18 @@ export function isOAuthClientForConnectClient(
   clientId: string,
   oauthClient: OAuthClientIdentity,
 ): boolean {
-  if (clientId === "chatgpt") clientId = "codex";
+  clientId = oauthAgentIdOf(clientId);
   return (
     isOAuthRecognisedClient(clientId) &&
     OAUTH_AGENTS[clientId].identities.some((identity) =>
       matchesIdentity(identity, oauthClient),
     )
   );
+}
+
+/** The agent a Connect client signs in to the gateway as: ChatGPT as Codex. */
+export function oauthAgentIdOf(clientId: string): string {
+  return clientId === "chatgpt" ? "codex" : clientId;
 }
 
 /** The Connect client an OAuth client belongs to, if any. */

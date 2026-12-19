@@ -500,7 +500,7 @@ describe("ConnectPage (no connect request)", () => {
     expect(dot()).toBe("offline");
   });
 
-  it("an agent's dot claims neither state while the devices are not known", () => {
+  it("an agent shows no dot while the devices are not known", () => {
     mockApp({ manifest: appManifest() });
     vi.mocked(useConnectedDevices).mockReturnValue({
       data: undefined,
@@ -527,6 +527,12 @@ describe("ConnectPage (no connect request)", () => {
         ?.querySelector("[data-state]")
         ?.getAttribute("data-state"),
     ).toBe("unknown");
+    expect(
+      within(screen.getByRole("region", { name: /Your local agents/ }))
+        .getByText("Claude Code")
+        .closest("tr")
+        ?.querySelector("[data-state]"),
+    ).toHaveClass("invisible");
   });
 
   it("ends the devices with a row for a new device: its button connects this computer, then the app as a download or with the CLI", async () => {

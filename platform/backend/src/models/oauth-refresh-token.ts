@@ -147,10 +147,12 @@ class OAuthRefreshTokenModel {
   static async listLiveGrants(params: {
     clientId: string;
     userId: string;
+    tx?: Transaction;
   }): Promise<Array<{ grantId: string; lastIssuedAt: Date }>> {
+    const conn = params.tx ?? db;
     const refresh = schema.oauthRefreshTokensTable;
     const access = schema.oauthAccessTokensTable;
-    const live = await db
+    const live = await conn
       .select({
         grantId: refresh.authorizationCodeId,
         lastIssuedAt: sql<Date>`max(${refresh.createdAt})`.mapWith(
@@ -175,7 +177,7 @@ class OAuthRefreshTokenModel {
     if (grants.size === 0) return [];
     // An agent's gateway and LLM proxy tokens are access tokens of the grant
     // with no refresh token of their own.
-    const used = await db
+    const used = await conn
       .select({
         grantId: access.authorizationCodeId,
         lastIssuedAt: sql<Date>`max(${access.createdAt})`.mapWith(

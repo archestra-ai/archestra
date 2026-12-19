@@ -4,7 +4,10 @@ import db, { schema } from "@/database";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import ConnectionSetupModel from "@/models/connection-setup";
 import DesktopDeviceModel from "@/models/desktop-device";
-import { authenticateArchestraCliConnectToken } from "@/services/archestra-cli-grant";
+import {
+  authenticateArchestraCliConnectToken,
+  revokeArchestraCliGrant,
+} from "@/services/archestra-cli-grant";
 import { desktopTunnelService } from "@/services/desktop-mcp/desktop-tunnel";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { connectTestDevice } from "@/test/desktop-mcp";
@@ -254,6 +257,39 @@ describe("DELETE /api/connected-devices/:id", () => {
     expect((await revoke(laptop.grantId)).statusCode).toBe(200);
     expect(await tokenCount(codex)).toBe(1);
     expect(await tokenCount(hosted)).toBe(1);
+  });
+
+  // `archestra logout` and a replayed refresh token end the sign-in the
+  // same way, not through the page.
+  test("the app signing out ends its agents' gateway sign-ins too, ChatGPT's as Codex's", async ({
+    makeOAuthClient,
+    makeOAuthAccessToken,
+  }) => {
+    const laptop = await signInTestApp({
+      organizationId,
+      userId: user.id,
+      deviceName: "work-laptop",
+      agents: ["codex"],
+    });
+    // The app connected ChatGPT there: it signs in as Codex.
+    await db
+      .update(schema.connectionSetupsTable)
+      .set({ clientId: "chatgpt" })
+      .where(eq(schema.connectionSetupsTable.oauthGrantId, laptop.grantId));
+    const { clientId } = await makeOAuthClient({
+      clientId: "https://chatgpt.com/oauth/codex/a1b2c3/client.json",
+      name: "Codex",
+    });
+    await makeOAuthAccessToken(clientId, user.id);
+
+    await revokeArchestraCliGrant(laptop.grantId);
+
+    expect(
+      await db
+        .select()
+        .from(schema.oauthAccessTokensTable)
+        .where(eq(schema.oauthAccessTokensTable.clientId, clientId)),
+    ).toEqual([]);
   });
 
   test("unlinks a device that has no sign-in of the app", async () => {

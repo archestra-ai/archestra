@@ -140,9 +140,12 @@ function AgentRow({
                 "absolute -right-0.5 -bottom-0.5 size-3 rounded-full ring-2 ring-card",
                 need
                   ? "bg-amber-500"
-                  : online
-                    ? "bg-emerald-500"
-                    : "bg-muted-foreground/50",
+                  : online === null
+                    ? // Not known yet: no dot, rather than a wrong one.
+                      "invisible"
+                    : online
+                      ? "bg-emerald-500"
+                      : "bg-muted-foreground/50",
               )}
             />
           </span>
@@ -188,7 +191,7 @@ function AgentRow({
  * Whether a computer the agent is on is online, as the devices table shows
  * them. An agent on no listed computer (signed in to the gateway by hand)
  * counts as online. Null while the devices are not read, or could not be:
- * the dot then claims neither.
+ * the row then shows no dot.
  */
 function isAgentOnline(
   agent: ConnectedAgent,

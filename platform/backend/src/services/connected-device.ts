@@ -1,17 +1,9 @@
 import { ARCHESTRA_CLI_OAUTH_CLIENT_ID } from "@archestra/shared";
 import { connectAgentLabel } from "@archestra/shared/connection-setup";
-import { type Transaction, withDbTransaction } from "@/database";
-import {
-  ConnectionSetupModel,
-  OAuthClientModel,
-  OAuthRefreshTokenModel,
-} from "@/models";
+import type { Transaction } from "@/database";
+import { ConnectionSetupModel, OAuthRefreshTokenModel } from "@/models";
 import DesktopDeviceModel from "@/models/desktop-device";
 import { revokeArchestraCliGrant } from "@/services/archestra-cli-grant";
-import {
-  connectClientForOAuthClient,
-  isHostedOAuthClient,
-} from "@/services/connected-client-oauth";
 import {
   type DesktopDeviceView,
   listDesktopDevicesForUser,
@@ -103,14 +95,9 @@ export async function listConnectedDevices(params: {
 
 /**
  * Ends everything one computer does as the user: the app's sign-in with the
- * setups of its agents, the device its MCP servers and session uploads run
- * under, and the gateway sign-ins its agents hold of their own. The app on
- * the computer finds its sign-in refused and asks to log in again. `false`:
- * the user has no such device.
- *
- * An agent's own gateway sign-in names no computer, so it ends only for an
- * agent that no other computer of the user still has connected: the same
- * agent there keeps its sign-in.
+ * setups of its agents, and the device its MCP servers and session uploads
+ * run under. The app on the computer finds its sign-in refused and asks to
+ * log in again. `false`: the user has no such device.
  */
 export async function revokeConnectedDevice(params: {
   id: string;
@@ -122,47 +109,20 @@ export async function revokeConnectedDevice(params: {
   );
   if (!device) return false;
   const { desktopDeviceId } = device;
-  const elsewhere = await agentsOnOtherComputers({
-    userId: params.userId,
-    grantId: device.grantId,
-  });
-  const leaving = new Set<string>(
-    device.agents
-      .map((agent) => agent.clientId)
-      .filter((clientId) => !elsewhere.has(clientId)),
-  );
-  const endWithDevice = async (tx: Transaction) => {
-    if (desktopDeviceId) {
-      await DesktopDeviceModel.deleteForUser({
-        id: desktopDeviceId,
-        userId: params.userId,
-        tx,
-      });
-    }
-    if (leaving.size === 0) return;
-    const signedIn = await OAuthClientModel.listWithUserTokens({
+  const deleteDesktopDevice = async (tx?: Transaction) => {
+    if (!desktopDeviceId) return;
+    await DesktopDeviceModel.deleteForUser({
+      id: desktopDeviceId,
       userId: params.userId,
       tx,
     });
-    for (const client of signedIn) {
-      // A hosted connector (claude.ai on the web) is on no computer.
-      if (isHostedOAuthClient(client)) continue;
-      const agent = connectClientForOAuthClient(client);
-      if (agent && leaving.has(agent)) {
-        await OAuthClientModel.revokeUserGrant({
-          clientId: client.clientId,
-          userId: params.userId,
-          tx,
-        });
-      }
-    }
   };
   // One transaction: a failure leaves the computer signed in and listed,
   // so the person can revoke it again.
   if (device.grantId) {
-    await revokeArchestraCliGrant(device.grantId, endWithDevice);
+    await revokeArchestraCliGrant(device.grantId, deleteDesktopDevice);
   } else {
-    await withDbTransaction(endWithDevice);
+    await deleteDesktopDevice();
   }
   return true;
 }
@@ -193,33 +153,6 @@ export async function findConnectedDeviceForAudit(
 }
 
 // === Internal helpers
-
-/**
- * The agents the app connected on the user's other computers, in every
- * organization: an agent's own gateway sign-in is the user's, not one
- * organization's.
- */
-async function agentsOnOtherComputers(params: {
-  userId: string;
-  grantId: string | null;
-}): Promise<Set<string>> {
-  const [grants, setups] = await Promise.all([
-    OAuthRefreshTokenModel.listLiveGrants({
-      clientId: ARCHESTRA_CLI_OAUTH_CLIENT_ID,
-      userId: params.userId,
-    }),
-    ConnectionSetupModel.listOfGrantsForUser({ userId: params.userId }),
-  ]);
-  const others = new Set(
-    grants
-      .map((grant) => grant.grantId)
-      .filter((grantId) => grantId !== params.grantId),
-  );
-  const theirs = setups.filter(
-    (setup) => setup.oauthGrantId !== null && others.has(setup.oauthGrantId),
-  );
-  return new Set(connectedAgents(theirs).map((agent) => agent.clientId));
-}
 
 /** For a sign-in whose app reported no hostname. */
 const UNNAMED = "Unnamed computer";

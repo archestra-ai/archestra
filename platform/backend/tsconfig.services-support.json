@@ -11,6 +11,7 @@
     "src/routes/mcp-gateway/protocol.ts",
     "src/routes/mcp-gateway/tasks.ts",
     "src/services/archestra-cli-grant.ts",
+    "src/services/agent-own-sign-ins.ts",
     "src/services/connection-base-urls.ts",
     "src/services/connection-setup-create.ts",
     "src/services/connection-setup-defaults.ts",

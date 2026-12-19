@@ -394,9 +394,10 @@ class ConnectionSetupModel {
     /** Only setups of this organization; with none, of every organization. */
     organizationId?: string;
     userId: string;
+    tx?: Transaction;
   }): Promise<ConnectionSetup[]> {
     const table = schema.connectionSetupsTable;
-    const rows = await db
+    const rows = await (params.tx ?? db)
       .select()
       .from(table)
       .where(

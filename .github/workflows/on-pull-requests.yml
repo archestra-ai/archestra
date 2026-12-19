@@ -1224,7 +1224,8 @@ jobs:
   backend-usage-limits-tests:
     name: Backend Usage Limits Tests (PostgreSQL)
     needs: [changed-inputs, backend-test-dependencies]
-    if: github.event_name == 'schedule' || (github.event_name == 'merge_group' && needs.changed-inputs.outputs.platform == 'true')
+    # Explicit: a skipped coverage-map fetch upstream would otherwise skip this.
+    if: ${{ !cancelled() && needs.backend-test-dependencies.result == 'success' && (github.event_name == 'schedule' || (github.event_name == 'merge_group' && needs.changed-inputs.outputs.platform == 'true')) }}
     runs-on: ${{ vars.GCE_RUNNERS == 'on' && !github.event.pull_request.head.repo.fork && 'archestra-gce-8core-spot' || 'ubuntu-24.04-8core' }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch; never for fork PRs.
     timeout-minutes: 15
     permissions:
@@ -1294,7 +1295,8 @@ jobs:
   backend-unit-tests:
     name: Backend Unit Tests (shard ${{ matrix.shard }}/${{ strategy.job-total }})
     needs: [changed-inputs, backend-test-dependencies]
-    if: github.event_name == 'schedule' || (github.event_name == 'merge_group' && needs.changed-inputs.outputs.backend != 'skip')
+    # Explicit: a skipped coverage-map fetch upstream would otherwise skip this.
+    if: ${{ !cancelled() && needs.backend-test-dependencies.result == 'success' && (github.event_name == 'schedule' || (github.event_name == 'merge_group' && needs.changed-inputs.outputs.backend != 'skip')) }}
     runs-on: ${{ vars.GCE_RUNNERS == 'on' && !github.event.pull_request.head.repo.fork && 'archestra-gce-16core-spot' || 'ubuntu-24.04-16core' }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch; never for fork PRs.
     # A merge-queue shard can take about 15 minutes, including setup and
     # cleanup. Leave room for cold caches while bounding hung test workers.

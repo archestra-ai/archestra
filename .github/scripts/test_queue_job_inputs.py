@@ -323,7 +323,7 @@ for (const [event_name, platform, desktop, ci = false, action = 'synchronize', l
   const context = {github: {event_name, event: {action, label: {name: label}}},
     steps: {scope: {outputs: {should_run: String(migration)}}, release: {outputs: {platform: pr ? '' : String(platform)}}},
     runner: {os: 'Linux'}, always: () => true, cancelled: () => false,
-    needs: {'changed-inputs': input, 'platform-e2e-inputs': input, detect: input}};
+    needs: {'changed-inputs': input, 'platform-e2e-inputs': input, 'backend-test-dependencies': input, detect: input}};
   const evaluate = guard => vm.runInNewContext(
     guard.replace(/^\$\{\{ (.*) \}\}$/, '$1').replace(/needs\.([\w-]+)/g, "needs['$1']"), context);
   outputs.run = event_name === 'merge_group' ? outputs.platform : String(evaluate(requested));

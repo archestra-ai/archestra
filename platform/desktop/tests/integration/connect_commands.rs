@@ -768,6 +768,47 @@ fn a_login_with_no_app_to_connect_signs_in_installs_and_links_the_bridge() {
     );
 }
 
+/// The same login on a computer whose connected context is another
+/// deployment: this one becomes the connected context, so commands use it,
+/// and its MCP bridge links. The other context stays, disconnected.
+#[test]
+fn a_login_with_no_app_to_connect_makes_its_deployment_the_connected_one() {
+    let world = World::new();
+    let home = world.computer.home();
+    let mut contexts = contexts::Contexts::empty();
+    let other = contexts.add("https://other.example.com", Some("other"));
+    contexts.current = Some(other.clone());
+    contexts::save(&home, &contexts).expect("save");
+    let mut no_app = manifest();
+    for app in no_app["apps"].as_array_mut().expect("the apps") {
+        app["enabled"] = json!(false);
+    }
+    no_app["cliGrant"] = json!(true);
+    no_app["grantDevice"] = json!(true);
+    world.mock.set_manifest(no_app);
+    world.mock.decide("approved", 2);
+    let (mut person, machine) = (Person::default(), Machine::default());
+
+    let exit = world.connect(
+        world.args(ConnectArgs {
+            login: true,
+            yes: true,
+            ..ConnectArgs::default()
+        }),
+        &mut person,
+        &machine,
+    );
+    let text = person.text();
+    assert_eq!(exit, Exit::Done, "{text}\n{:?}", person.warned);
+
+    let contexts = contexts::load(&home).ready().expect("contexts");
+    let connected = contexts.connected().expect("a connected context");
+    assert_eq!(connected.base_url, world.mock.base_url);
+    assert_ne!(connected.id, other);
+    assert!(contexts.by_id(&other).is_some(), "the other context stays");
+    assert_eq!(world.mock.device_links().len(), 1);
+}
+
 #[test]
 fn a_plugin_that_does_not_install_needs_a_manual_step_in_the_summary() {
     let world = World::new();

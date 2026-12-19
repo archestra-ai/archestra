@@ -1054,7 +1054,10 @@ fn sign_in_alone(
         .block_on(crate::grant::redeem(home, remote, &approved.device_code))
         .map_err(|error| failed(format!("{error}. {NOTHING_CHANGED}")))?;
     terminal.say(&format!("Signed in as {}.", who.describe()));
-    // As at the end of a login that connected apps.
+    // As at the end of a login that connected apps: this deployment is the
+    // connected one, also on a computer whose current context is another,
+    // and its MCP bridge links with the sign-in.
+    make_connected_alone(home, remote, manifest, system.bridge(), terminal);
     note(home, remote.base_url(), manifest);
     if let Err(error) = config::save(home, remote.base_url()) {
         tracing::warn!(%error, "the address of the deployment could not be saved");
@@ -1063,6 +1066,62 @@ fn sign_in_alone(
     terminal.say("");
     terminal.say(no_app);
     Ok(Exit::Done)
+}
+
+/// Makes the deployment of a sign-in with no app the connected context, as
+/// a login that connects apps does before it links the MCP bridge: the
+/// context is added when this computer has none for it, and the switch
+/// moves the MCP bridge. Apps connected to another deployment stay as they
+/// are, and the run says so. A step that fails is logged: the sign-in
+/// stands.
+fn make_connected_alone(
+    home: &Path,
+    remote: &Remote,
+    manifest: &Manifest,
+    bridge: &dyn contexts::BridgeControl,
+    terminal: &mut dyn Terminal,
+) {
+    let contexts::Loaded::Ready(mut contexts) = contexts::load(home) else {
+        return;
+    };
+    let known = contexts
+        .by_address(remote.base_url())
+        .or_else(|| {
+            manifest
+                .deployment_id
+                .as_deref()
+                .and_then(|id| contexts.by_deployment(id))
+        })
+        .map(|context| context.id.clone());
+    let id = match known {
+        Some(id) => id,
+        None => contexts.add(remote.base_url(), None),
+    };
+    if contexts
+        .by_id(&id)
+        .is_some_and(|context| contexts::same_address(&context.base_url, remote.base_url()))
+    {
+        contexts::fill_from(&mut contexts, &id, manifest);
+    }
+    match contexts::switch(
+        home,
+        &mut contexts,
+        &id,
+        bridge,
+        contexts::BridgeStart::Connect,
+    ) {
+        Ok(switched) => {
+            for warning in &switched.warnings {
+                terminal.warn(warning);
+            }
+            for (label, other) in &switched.elsewhere {
+                terminal.say(&format!("{label} stays connected to `{other}`."));
+            }
+        }
+        Err(error) => {
+            tracing::warn!(%error, "the deployment did not become the connected one");
+        }
+    }
 }
 
 /// Installs this program in `~/.archestra/bin`, as a connect or a login does

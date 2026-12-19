@@ -305,10 +305,10 @@ rl.on("line", (line) => {
       .getByRole("textbox", { name: "Arguments (one per line)" })
       .fill(`-e\n${FIXED_MCP_SCRIPT}`);
 
-    // Force manual reinstall by adding a prompted env var. "Add Variable"
+    // Force manual reinstall by adding a prompted env var. "Add setting"
     // opens its own sub-dialog, whose scope defaults to "Prompt at
     // installation" — exactly what this test needs.
-    await adminPage.getByRole("button", { name: "Add Variable" }).click();
+    await adminPage.getByRole("button", { name: "Add setting" }).click();
     const envVarDialog = adminPage.getByRole("dialog", {
       name: /Add environment variable/i,
     });

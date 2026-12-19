@@ -443,6 +443,11 @@ export const AUDIT_DECISIONS = {
     audited: false,
     reason: "MCP session-level transport state",
   },
+  archestraCliGrantsTable: {
+    audited: false,
+    reason:
+      "The sign-in of a user's own archestra program on one computer, written when its approval is redeemed; the approval (clientConnection.updated) and revoking the computer (desktopDevice.deleted) carry the audit signal",
+  },
   desktopDevicesTable: {
     audited: false,
     reason:

@@ -48,7 +48,8 @@ export const BatchClientConnectionStartSchema = z.strictObject({
           .optional(),
       }),
     )
-    .min(1)
+    // None only for a sign-in: a computer with no app to connect still
+    // signs in, for the MCP bridge and the uploads.
     .max(INSTALLER_CLIENT_IDS.length)
     .refine(
       (clients) =>
@@ -133,8 +134,8 @@ export type ConnectionRequestClient = z.infer<
 /** What the approval page shows about a pending request. */
 export const ClientConnectionReviewSchema = z.object({
   id: z.string(),
-  /** The first app of a batch request. */
-  clientId: ConnectionSetupClientIdSchema,
+  /** The first app of a batch request; null for a sign-in that names none. */
+  clientId: ConnectionSetupClientIdSchema.nullable(),
   platform: ConnectionSetupPlatformSchema,
   exclude: z.array(z.enum(CONNECT_SETUP_PARTS)),
   gateway: z.string().nullable(),

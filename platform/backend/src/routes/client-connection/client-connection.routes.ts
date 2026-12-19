@@ -637,7 +637,8 @@ const routes: FastifyPluginAsyncZod = async (app) => {
         response: constructResponseSchema(
           z.object({
             status: z.enum(["approved", "denied"]),
-            clientId: ConnectionSetupClientIdSchema,
+            /** The first app; null for a sign-in that names none. */
+            clientId: ConnectionSetupClientIdSchema.nullable(),
             platform: ConnectionSetupPlatformSchema,
             /** A request for several apps: the apps answered. */
             clientIds: z.array(ConnectionSetupClientIdSchema).optional(),

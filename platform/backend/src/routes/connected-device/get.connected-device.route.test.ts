@@ -7,6 +7,7 @@ import type { User } from "@/types";
 import {
   buildConnectedDeviceTestApp,
   signInTestApp,
+  signInWithNoApp,
 } from "./connected-device.test-helpers";
 
 describe("GET /api/connected-devices", () => {
@@ -127,6 +128,27 @@ describe("GET /api/connected-devices", () => {
     expect(
       devices.find((entry: { id: string }) => entry.id === device.id),
     ).toMatchObject({ name: "old-mini", agents: [] });
+  });
+
+  // The computer's one login: it signs in also with no app to connect, and
+  // its program registers the device with that sign-in.
+  test("lists a computer with nothing set up, with the device its sign-in registered", async () => {
+    const { grantId } = await signInWithNoApp({
+      organizationId,
+      userId: user.id,
+      deviceName: "old-mini",
+    });
+
+    const devices = await read();
+
+    expect(devices).toEqual([
+      expect.objectContaining({
+        id: grantId,
+        name: "old-mini",
+        platform: "linux",
+        agents: [],
+      }),
+    ]);
   });
 
   test("lists no device of the caller's from another organization", async ({

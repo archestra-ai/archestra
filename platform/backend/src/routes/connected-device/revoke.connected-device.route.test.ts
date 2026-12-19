@@ -2,6 +2,7 @@ import { and, eq } from "drizzle-orm";
 import { vi } from "vitest";
 import db, { schema } from "@/database";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
+import ArchestraCliGrantModel from "@/models/archestra-cli-grant";
 import ConnectionSetupModel from "@/models/connection-setup";
 import DesktopDeviceModel from "@/models/desktop-device";
 import { authenticateArchestraCliConnectToken } from "@/services/archestra-cli-grant";
@@ -12,6 +13,7 @@ import type { User } from "@/types";
 import {
   buildConnectedDeviceTestApp,
   signInTestApp,
+  signInWithNoApp,
 } from "./connected-device.test-helpers";
 
 describe("DELETE /api/connected-devices/:id", () => {
@@ -155,6 +157,23 @@ describe("DELETE /api/connected-devices/:id", () => {
     expect(await list()).toEqual([
       expect.objectContaining({ id: desktop.grantId, name: "home-desktop" }),
     ]);
+  });
+
+  test("revokes a computer with nothing set up: its sign-in and its device", async () => {
+    const { grantId, connectToken } = await signInWithNoApp({
+      organizationId,
+      userId: user.id,
+      deviceName: "old-mini",
+    });
+
+    expect((await revoke(grantId)).statusCode).toBe(200);
+
+    expect(await DesktopDeviceModel.findByUserId(user.id)).toBeNull();
+    expect(await ArchestraCliGrantModel.findByGrantId(grantId)).toBeNull();
+    await expect(
+      authenticateArchestraCliConnectToken(connectToken),
+    ).rejects.toMatchObject({ statusCode: 401 });
+    expect(await list()).toEqual([]);
   });
 
   test("unlinks a device that has no sign-in of the app", async () => {

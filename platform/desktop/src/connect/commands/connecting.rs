@@ -220,7 +220,24 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
     let whole = args.all || args.again || args.login;
     let ids: Vec<String> = match &app {
         Some(id) => vec![named(id, &manifest, &rows, &remote, env)?.app.id.clone()],
-        None if args.login => every_connectable(&rows, &deployment)?,
+        None if args.login => match every_connectable(&rows, &deployment) {
+            Ok(ids) => ids,
+            // No app to connect: the computer still signs in. The MCP
+            // bridge and the uploads need only the sign-in.
+            Err(_) if manifest.cli_grant => {
+                return sign_in_alone(
+                    args,
+                    &remote,
+                    &runtime,
+                    system,
+                    progress,
+                    terminal,
+                    &home,
+                    &host.options.cancel,
+                );
+            }
+            Err(stop) => return Err(stop),
+        },
         // Every app is connected already (a switch back to a deployment
         // whose apps the switch put back): the run ends well, and the MCP
         // bridge links itself as at the end of any connect, with no line:
@@ -635,7 +652,10 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
                 // The approval signs this computer in to the deployment (the
                 // CLI grant), or adds its setups to the sign-in it has: every
                 // plan of the run is for the grant.
-                let grant = !stopped && manifest.cli_grant && !approved_ids.is_empty();
+                // A sign-in is a grant also when no setup came of it (the
+                // apps had nothing to set up): the device needs only it.
+                let grant =
+                    !stopped && manifest.cli_grant && (signs_in || !approved_ids.is_empty());
                 if grant {
                     match runtime.block_on(crate::grant::redeem(
                         &home,
@@ -966,6 +986,88 @@ fn every_connectable(rows: &[Row<'_>], deployment: &str) -> Result<Vec<String>, 
         return Err(failed(format!("{text} {NOTHING_CHANGED}")));
     }
     Ok(ids)
+}
+
+/// `archestra login` on a computer with no app to connect: the computer
+/// signs in alone, with the same one approval (or setup code). The MCP
+/// bridge and the uploads need only the sign-in.
+#[allow(clippy::too_many_arguments)]
+fn sign_in_alone(
+    args: &ConnectArgs,
+    remote: &Remote,
+    runtime: &Runtime,
+    system: &dyn System,
+    progress: &dyn Progress,
+    terminal: &mut dyn Terminal,
+    home: &Path,
+    cancel: &CancelRequest,
+) -> Result<Exit, Stop> {
+    let deployment = host_of(remote.base_url());
+    let no_app = "archestra found no app on this computer to connect. Install Claude Code or Codex, then run `archestra connect`.";
+    if crate::grant::signed_in(home, remote.base_url()).is_some() {
+        terminal.say(&format!("archestra is signed in to {deployment}. {no_app}"));
+        return Ok(Exit::Done);
+    }
+    let loopback = runtime
+        .block_on(crate::loopback::Loopback::bind())
+        .map(|loopback| loopback.landing(crate::loopback::Landing::connect(remote.base_url())))
+        .map_err(|error| {
+            failed(format!(
+                "archestra could not listen for the browser on this computer: {error}. {NOTHING_CHANGED}"
+            ))
+        })?;
+    let begun = runtime
+        .block_on(approval::start(
+            remote,
+            &[],
+            &system.device_name(),
+            None,
+            true,
+            &loopback,
+            args.setup_code.as_deref(),
+        ))
+        .map_err(|error| failed(format!("{error}. {NOTHING_CHANGED}")))?;
+    let approved = match begun {
+        Begun::Approved(approved) => Some(approved),
+        Begun::Waiting(started) => {
+            let approval_url = format!("{}{}", remote.base_url(), started.verification_path);
+            terminal.say("");
+            terminal.say(&approval_text(&approval_url, true));
+            progress.event(&Event::Approval {
+                state: ApprovalState::Waiting,
+                url: Some(approval_url.clone()),
+            });
+            if args.no_open || !system.open_url(&approval_url) {
+                if !args.no_open {
+                    terminal.say("archestra could not open the browser.");
+                }
+                terminal.say(BY_HAND);
+            }
+            wait_for_approval(
+                remote,
+                runtime,
+                &started,
+                &loopback,
+                progress,
+                NOTHING_CHANGED,
+                cancel,
+            )?
+        }
+    };
+    let Some(approved) = approved else {
+        return Ok(Exit::Done);
+    };
+    progress.event(&Event::Approval {
+        state: ApprovalState::Approved,
+        url: None,
+    });
+    terminal.say("Approved.");
+    let who = runtime
+        .block_on(crate::grant::redeem(home, remote, &approved.device_code))
+        .map_err(|error| failed(format!("{error}. {NOTHING_CHANGED}")))?;
+    terminal.say(&format!("Signed in as {}.", who.describe()));
+    terminal.say(no_app);
+    Ok(Exit::Done)
 }
 
 /// The clients of `archestra connect --again`: every client that is

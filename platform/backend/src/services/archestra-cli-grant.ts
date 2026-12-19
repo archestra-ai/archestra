@@ -11,6 +11,7 @@ import config from "@/config";
 import { type Transaction, withDbTransaction } from "@/database";
 import {
   AgentModel,
+  ArchestraCliGrantModel,
   ConnectionSetupModel,
   OAuthAccessTokenModel,
   OAuthClientModel,
@@ -24,7 +25,11 @@ import {
 } from "@/services/connection-setup-access";
 import { revokeConnectionSetupById } from "@/services/connection-setup-revocation";
 import { dropRevokedSkillShareLinkRepo } from "@/services/skill-share-link";
-import { ApiError, type ConnectionSetup } from "@/types";
+import {
+  ApiError,
+  type ConnectionSetup,
+  type ConnectionSetupPlatform,
+} from "@/types";
 
 export const ARCHESTRA_CLI_ACCESS_TOKEN_TTL_SECONDS = 15 * 60;
 
@@ -39,22 +44,47 @@ export type ArchestraCliGrantResponse = {
 };
 
 /**
- * Links the setups of one approval to a CLI grant. With `current`, a valid
- * connect token of the same person and organization, they join that grant
- * and the answer is a fresh connect token for it (the program keeps its
- * refresh token). Otherwise a new grant starts.
+ * Links the setups of one approval to a CLI grant, for the person and
+ * organization of the setups. See {@link issueArchestraCliGrant}.
  */
 export async function issueArchestraCliGrantForSetups(
   setups: ConnectionSetup[],
   current?: string,
 ): Promise<ArchestraCliGrantResponse> {
-  const userId = setups[0]?.userId;
+  const first = setups[0];
+  if (!first) throw grantRedemptionGone();
+  return issueArchestraCliGrant({
+    userId: first.userId,
+    organizationId: first.organizationId,
+    deviceName: first.deviceName ?? null,
+    platform: first.platform,
+    setups,
+    current,
+  });
+}
+
+/**
+ * Issues the CLI grant of one sign-in: the person's one login of the
+ * `archestra` program on a computer. The approved setups (none for a
+ * computer with nothing to set up) are linked to it. With `current`, a valid
+ * connect token of the same person and organization, they join that grant
+ * and the answer is a fresh connect token for it (the program keeps its
+ * refresh token). Otherwise a new grant starts, with its row in
+ * `archestra_cli_grants`.
+ */
+export async function issueArchestraCliGrant(params: {
+  userId: string;
+  organizationId: string;
+  deviceName: string | null;
+  platform: ConnectionSetupPlatform | null;
+  setups: ConnectionSetup[];
+  current?: string;
+}): Promise<ArchestraCliGrantResponse> {
+  const { userId, organizationId, setups, current } = params;
   if (
-    !userId ||
     setups.some(
       (setup) =>
-        setup.userId !== userId ||
-        setup.organizationId !== setups[0].organizationId,
+        setup.userId !== userId || setup.organizationId !== organizationId,
     )
   ) {
     throw grantRedemptionGone();
@@ -64,10 +94,11 @@ export async function issueArchestraCliGrantForSetups(
     ? await authenticateArchestraCliConnectToken(current)
     : null;
   if (existing) {
-    const organizationId = await grantOrganizationId(existing.grantId);
+    const existingOrganizationId = await grantOrganizationId(existing.grantId);
     if (
       existing.userId !== userId ||
-      (organizationId !== null && organizationId !== setups[0].organizationId)
+      (existingOrganizationId !== null &&
+        existingOrganizationId !== organizationId)
     ) {
       throw new ApiError(
         403,
@@ -80,6 +111,14 @@ export async function issueArchestraCliGrantForSetups(
   await OAuthClientModel.ensureArchestraCliClient();
   return withDbTransaction(async (tx) => {
     const grantId = crypto.randomUUID();
+    await ArchestraCliGrantModel.create({
+      grantId,
+      userId,
+      organizationId,
+      deviceName: params.deviceName,
+      platform: params.platform,
+      tx,
+    });
     for (const setup of setups) {
       const attached = await ConnectionSetupModel.attachOAuthGrant({
         id: setup.id,
@@ -263,7 +302,7 @@ export async function exchangeArchestraCliToken(params: {
         ...setups.flatMap((setup) => originOf(setup.baseUrl)),
       ],
     });
-    const organizationId = setups[0]?.organizationId ?? null;
+    const organizationId = await grantOrganizationId(subject.grantId);
     const agent = profileId ? await AgentModel.findById(profileId) : null;
     const accessible =
       agent && agent.organizationId === organizationId
@@ -371,13 +410,13 @@ export async function archestraCliAccount(grantId: string): Promise<{
   name: string;
   organizationName: string | null;
 }> {
-  const [setup] = await ConnectionSetupModel.findByGrantId(grantId);
-  const user = setup ? await UserModel.getById(setup.userId) : null;
-  if (!setup || !user) {
+  const grant = await ArchestraCliGrantModel.findByGrantId(grantId);
+  const user = grant ? await UserModel.getById(grant.userId) : null;
+  if (!grant || !user) {
     throw signInNotValid();
   }
   const organization = await OrganizationModel.getByIdWithoutImages(
-    setup.organizationId,
+    grant.organizationId,
   );
   return {
     email: user.email,
@@ -478,6 +517,7 @@ export async function revokeArchestraCliGrant(
       grantId,
       tx,
     });
+    await ArchestraCliGrantModel.delete(grantId, tx);
     await alsoInTransaction?.(tx);
     return { revokedLinks, accessTokensDeleted, refreshTokensDeleted };
   });
@@ -490,8 +530,7 @@ export async function revokeArchestraCliGrant(
 
 // === Internal helpers
 
-/** The organization a grant was approved in, from its setups. */
-/** The organization of a grant: the one of its setups. */
+/** The organization a grant was approved in. */
 export async function archestraCliGrantOrganizationId(
   grantId: string,
 ): Promise<string | null> {
@@ -499,8 +538,10 @@ export async function archestraCliGrantOrganizationId(
 }
 
 async function grantOrganizationId(grantId: string): Promise<string | null> {
-  const [setup] = await ConnectionSetupModel.findByGrantId(grantId);
-  return setup?.organizationId ?? null;
+  return (
+    (await ArchestraCliGrantModel.findByGrantId(grantId))?.organizationId ??
+    null
+  );
 }
 
 const ACCESS_TOKEN_TTL_SECONDS = ARCHESTRA_CLI_ACCESS_TOKEN_TTL_SECONDS;

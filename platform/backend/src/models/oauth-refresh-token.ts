@@ -91,6 +91,19 @@ class OAuthRefreshTokenModel {
     );
   }
 
+  /**
+   * Serialises the ends of one user's app sign-ins, so each sees whether the
+   * others are still live. Taken after the grant's own lock.
+   */
+  static async lockUserGrantEnds(params: {
+    userId: string;
+    tx: Transaction;
+  }): Promise<void> {
+    await params.tx.execute(
+      sql`select pg_advisory_xact_lock(hashtextextended(${`oauth_grant_ends:${params.userId}`}, 0))`,
+    );
+  }
+
   /** `false`: the refresh token `id` is gone. */
   static async existsById(params: {
     id: string;

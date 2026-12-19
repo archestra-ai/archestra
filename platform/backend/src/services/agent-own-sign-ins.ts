@@ -1,4 +1,5 @@
 import { ARCHESTRA_CLI_OAUTH_CLIENT_ID } from "@archestra/shared";
+import { oauthAgentIdOf } from "@archestra/shared/connection-setup";
 import type { Transaction } from "@/database";
 import {
   ConnectionSetupModel,
@@ -8,7 +9,6 @@ import {
 import {
   connectClientForOAuthClient,
   isHostedOAuthClient,
-  oauthAgentIdOf,
 } from "@/services/connected-client-oauth";
 import { type ConnectionSetup, readConnectionSetupResult } from "@/types";
 
@@ -35,6 +35,9 @@ export async function endAgentOwnSignIns(params: {
   const leaving = connectedAgentIds(setups);
   if (leaving.size === 0) return;
 
+  // Another sign-in of the user that ends now would read this one as live,
+  // and this one that one: both would keep an agent they both had.
+  await OAuthRefreshTokenModel.lockUserGrantEnds({ userId, tx });
   const [grants, allSetups] = await Promise.all([
     OAuthRefreshTokenModel.listLiveGrants({
       clientId: ARCHESTRA_CLI_OAUTH_CLIENT_ID,

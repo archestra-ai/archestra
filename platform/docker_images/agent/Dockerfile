@@ -216,12 +216,12 @@ RUN --network=none \
 
 FROM agent-base AS agent-claude-code
 USER root
-RUN pnpm --config.ignore-scripts=false add --global @anthropic-ai/claude-code@2.1.339 \
+RUN pnpm --config.ignore-scripts=false add --global @anthropic-ai/claude-code@2.1.346 \
  && CLAUDE_PACKAGE_DIR=$(pnpm list --global --json @anthropic-ai/claude-code | jq -r '.[0].dependencies["@anthropic-ai/claude-code"].path') \
  && node "$CLAUDE_PACKAGE_DIR/install.cjs" \
  && claude --version \
  && mkdir -p /home/node/.claude \
- && printf '%s\n' '{"hasCompletedOnboarding":true,"lastOnboardingVersion":"2.1.339","theme":"dark","shiftEnterKeyBindingInstalled":true,"projects":{"/home/node/workspace":{"allowedTools":[],"hasTrustDialogAccepted":true}}}' > /home/node/.claude.json \
+ && printf '%s\n' '{"hasCompletedOnboarding":true,"lastOnboardingVersion":"2.1.346","theme":"dark","shiftEnterKeyBindingInstalled":true,"projects":{"/home/node/workspace":{"allowedTools":[],"hasTrustDialogAccepted":true}}}' > /home/node/.claude.json \
  && printf '%s\n' '{"skipDangerousModePermissionPrompt":true}' > /home/node/.claude/settings.json \
  && chmod 0600 /home/node/.claude.json /home/node/.claude/settings.json \
  && chown -R 1000:1000 /home/node
@@ -244,7 +244,7 @@ RUN --network=none \
 
 FROM agent-base AS agent-codex
 USER root
-RUN pnpm add --global @openai/codex@0.174.0 \
+RUN pnpm add --global @openai/codex@0.177.3 \
  && codex --version \
  && rm -rf /home/node/.cache/pnpm \
  && chown -R 1000:1000 /home/node
@@ -287,8 +287,8 @@ USER root
 # required MCP startup guard and refreshes runtime bindings on session resume.
 COPY --from=uv-hermes /uv /usr/local/bin/uv-hermes
 RUN --mount=type=bind,source=docker_images/agent/patches,target=/tmp/agent-image-patches \
-    hermes_version=0.23.6 \
- && hermes_commit=a6d60eda2aa6d0bf59189a79647ca8e35600a141 \
+    hermes_version=1.0.2 \
+ && hermes_commit=750c82d8c6ea29fe0d431cd71d4baef86692eb64 \
  && git clone --quiet --depth 1 --branch "v${hermes_version}" https://github.com/NousResearch/hermes-agent /opt/hermes \
  && test "$(git -C /opt/hermes rev-parse HEAD)" = "${hermes_commit}" \
  && case "${TARGETARCH}" in amd64) python_target=linux-x64 ;; arm64) python_target=linux-arm64 ;; *) exit 1 ;; esac \
@@ -412,14 +412,14 @@ ARG TARGETARCH
 ENV GROK_DISABLE_AUTOUPDATER=1
 USER root
 RUN case "$TARGETARCH" in \
-      amd64) grok_arch=x64; checksum=731f83e5e21dc619f33e2d40272ba2b82b62e13a282f2ee6ee8119042471161f ;; \
-      arm64) grok_arch=arm64; checksum=a8d52a1adc072998e59a8f600b2cab07deada910b66ecd39f4a02a9e524cdea6 ;; \
+      amd64) grok_arch=x64; checksum=133ef18200c0b36069c61627bd7446e3b0f365380380ee8dc6f39574071e8708 ;; \
+      arm64) grok_arch=arm64; checksum=2e129a658728ccdea3862f896f5af41f4c6423e7611fed9929b991f9ef1c6424 ;; \
       *) echo "Unsupported architecture: $TARGETARCH" >&2; exit 1 ;; \
     esac \
  && mkdir -p /tmp/grok /opt/grok/bin \
  && cd /tmp/grok \
- && npm pack --silent "@xai-official/grok-linux-${grok_arch}@1.0.107" \
- && tar -xzf "xai-official-grok-linux-${grok_arch}-1.0.107.tgz" \
+ && npm pack --silent "@xai-official/grok-linux-${grok_arch}@1.0.112" \
+ && tar -xzf "xai-official-grok-linux-${grok_arch}-1.0.112.tgz" \
  && echo "$checksum  package/bin/grok.br" | sha256sum -c - \
  && node -e 'const fs = require("fs"), zlib = require("zlib"); fs.writeFileSync("/opt/grok/bin/grok", zlib.brotliDecompressSync(fs.readFileSync("package/bin/grok.br")));' \
  && chmod 0755 /opt/grok/bin/grok \
@@ -447,8 +447,8 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && mkdir -p /tmp/kimi \
  && cd /tmp/kimi \
- && mv "$(npm pack --silent @moonshot-ai/kimi-code@2.9.1)" kimi-code.tgz \
- && echo "bfe6d474c064797c9e2e81bed7d3959ad4fc77646c7c9abb147fa088f8bf61b8d5fd8cc07f0b4c1382dd76d0a995d38bf490ba05394576a22f6e87a735699f97  kimi-code.tgz" | sha512sum -c - \
+ && mv "$(npm pack --silent @moonshot-ai/kimi-code@2.10.0)" kimi-code.tgz \
+ && echo "86aa1add20ceea859ec290be2e2d438dd3aeadcc0102910652b7212a8a281c1a58c7157dfb5b249333e3de65cd6711dcaddaba99cfe3b36af693304dd314bb40  kimi-code.tgz" | sha512sum -c - \
  && npm install --global --prefix /opt/kimi --ignore-scripts --no-audit --no-fund ./kimi-code.tgz \
  && ln -s /opt/kimi/bin/kimi /usr/local/bin/kimi \
  && cd / && rm -rf /tmp/kimi /root/.npm \
@@ -472,13 +472,13 @@ FROM agent-base AS agent-copilot
 USER root
 ENV COPILOT_AUTO_UPDATE=false
 RUN case "$TARGETARCH" in \
-      amd64) copilot_arch=x64; copilot_checksum=4e8986fb1155e983b9bee6dab902779b7e10640896d7f10124efb386a27c95e30a9c10b0a95b269f750607f6a757505c553d88bf8da71b17c30c81ffdc065b09 ;; \
-      arm64) copilot_arch=arm64; copilot_checksum=2c9d80dc92ad50a80c8db44109df829854e498e27a05245a5732a4127d294802d800a5796a6879d76440b759a8a03c00294454d1e3b09f2b6b0829216bdeda9f ;; \
+      amd64) copilot_arch=x64; copilot_checksum=075bb5ddbf7fce2d50d38964650bf4962047adb31e3b8b21149132e7da90c2b5d1c99db172a33ea1580f730d0e2ef6ff4e89ad3c1cbfa02883c2499a60cf8651 ;; \
+      arm64) copilot_arch=arm64; copilot_checksum=43d5f9b1073114c8185c558bab249d98fca5c8991dd78a2df63aad2beca2aadcae64787ec68e60d3802a14c9cb8cf893c4eafcd4480da9cb48c16a4fabe5db72 ;; \
       *) echo "Unsupported architecture: $TARGETARCH" >&2; exit 1 ;; \
     esac \
  && mkdir -p /opt/copilot \
  && cd /tmp \
- && mv "$(npm pack --silent @github/copilot-linux-${copilot_arch}@1.0.122)" copilot.tgz \
+ && mv "$(npm pack --silent @github/copilot-linux-${copilot_arch}@1.0.125)" copilot.tgz \
  && echo "$copilot_checksum  copilot.tgz" | sha512sum -c - \
  && tar -xzf copilot.tgz --strip-components=1 -C /opt/copilot \
  && test -s /opt/copilot/LICENSE.md \

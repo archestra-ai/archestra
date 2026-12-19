@@ -6,9 +6,11 @@ import {
 import { type AllowedCacheKey, CacheKey, cacheManager } from "@/cache-manager";
 import { withDbTransaction } from "@/database";
 import logger from "@/logging";
+import AuditLogModel from "@/models/audit-log";
 import ConnectionSetupModel from "@/models/connection-setup";
 import OrganizationModel from "@/models/organization";
 import UserModel from "@/models/user";
+import { reportAuditWriteFailure } from "@/observability/metrics/audit";
 import { CONNECT_PLAN_BUILDERS } from "@/services/agent-connection-setup/plans";
 import {
   archestraCliGrantOrganizationId,
@@ -63,8 +65,11 @@ class ClientConnectionService {
     params: (SingleStart | BatchClientConnectionStart) & LoopbackRedirect,
     /** The origin the program reached this deployment on. */
     origin?: string,
+    /** The program's request: its address, and what an audit row names. */
+    requester?: Requester,
   ): Promise<StartAnswer> {
-    if ("clients" in params) return this.startBatch(params, origin ?? null);
+    if ("clients" in params)
+      return this.startBatch(params, origin ?? null, requester ?? null);
     const id = randomBytes(24).toString("hex");
     const secret = newRequestSecret();
     const { deviceCode } = secret;
@@ -78,6 +83,7 @@ class ClientConnectionService {
       pollHash: sha256Hex(deviceCode),
       redirect,
       exchange: exchangeRecord(secret, redirect),
+      startIp: requester?.ip ?? null,
       ...ticketRecord(singleAppTicket(deviceCode)),
     };
     await writeConnectionState(pendingKey(id), pending, TTL);
@@ -109,13 +115,17 @@ class ClientConnectionService {
    * program, with an authorization code on approval.
    */
   async decide(params: DecideParams) {
-    const { pending, result } = await this.answer(params);
-    let redirectTo: string;
-    if (result.status === "denied") {
-      redirectTo = deniedRedirect(pending.redirect);
-    } else {
+    // Consuming the browser request serializes competing approvals and denials across replicas.
+    const pending = await takeConnectionState<Pending>(pendingKey(params.id));
+    if (!pending || pending.expiresAt <= Date.now()) throw requestGone();
+    // An approval's code is issued before anything is bound: when the cache
+    // cannot keep it, the request goes back as it was and the person can
+    // approve again. A code of an approval that then fails is never handed
+    // out, and its exchange finds no approval.
+    let approvedTo: string | null = null;
+    if (params.signIn || params.setups || params.setupId) {
       try {
-        redirectTo = await issueAuthorizationCode({
+        approvedTo = await issueAuthorizationCode({
           keyOf: codeKey,
           redirect: pending.redirect,
           exchange: pending.exchange,
@@ -123,9 +133,15 @@ class ClientConnectionService {
           requestExpiresAt: pending.expiresAt,
         });
       } catch (error) {
+        await restorePending(pending);
         throw unavailable(error);
       }
     }
+    const result = await this.answerTaken(pending, params);
+    const redirectTo =
+      result.status === "approved" && approvedTo
+        ? approvedTo
+        : deniedRedirect(pending.redirect);
     return { ...result, redirectTo };
   }
 
@@ -156,21 +172,6 @@ class ClientConnectionService {
       deviceCode,
       ...(polled.clients ? { clients: polled.clients } : {}),
     };
-  }
-
-  /** Answers a pending request; the pending request it took with it. */
-  private async answer(params: DecideParams): Promise<{
-    pending: Pending;
-    result: {
-      status: "approved" | "denied";
-      clientId: ConnectionSetupClientId;
-      platform: ConnectionSetupPlatform;
-      clientIds?: ConnectionSetupClientId[];
-    };
-  }> {
-    const pending = await takeConnectionState<Pending>(pendingKey(params.id));
-    if (!pending || pending.expiresAt <= Date.now()) throw requestGone();
-    return { pending, result: await this.answerTaken(pending, params) };
   }
 
   private async answerTaken(
@@ -446,6 +447,7 @@ class ClientConnectionService {
   private async startBatch(
     params: BatchClientConnectionStart & LoopbackRedirect,
     origin: string | null,
+    requester: Requester | null,
   ): Promise<StartAnswer> {
     const withoutPlan = params.clients.find(
       (client) => !CONNECT_PLAN_BUILDERS[client.clientId],
@@ -496,6 +498,7 @@ class ClientConnectionService {
       tokens,
       redirect,
       exchange: exchangeRecord(secret, redirect),
+      startIp: requester?.ip ?? null,
       ...(params.signIn ? { signIn: true } : {}),
     };
     await writeConnectionState(
@@ -513,7 +516,13 @@ class ClientConnectionService {
       TTL,
     );
     if (owner)
-      return this.signInWithSetupCode({ pending, deviceCode, owner, origin });
+      return this.signInWithSetupCode({
+        pending,
+        deviceCode,
+        owner,
+        origin,
+        requester,
+      });
     await writeConnectionState(pendingKey(id), pending, TTL);
     return {
       id,
@@ -533,6 +542,7 @@ class ClientConnectionService {
     deviceCode: string;
     owner: { userId: string; organizationId: string };
     origin: string | null;
+    requester: Requester | null;
   }): Promise<StartAnswer> {
     const { owner } = params;
     const user = await UserModel.getById(owner.userId);
@@ -560,6 +570,42 @@ class ClientConnectionService {
       },
       "connect: a setup code signed archestra in",
     );
+    // No one approved in the browser, so the start itself carries the audit
+    // signal of the sign-in, as the approval does for the browser's.
+    await AuditLogModel.create({
+      organizationId: owner.organizationId,
+      actorId: user.id,
+      actorType: "user",
+      actorName: user.name,
+      actorEmail: user.email,
+      action: "clientConnection.updated",
+      outcome: "success",
+      resourceType: "clientConnection",
+      resourceId: params.pending.id,
+      resourceName: params.pending.deviceName ?? null,
+      before: null,
+      after: {
+        status: "approved",
+        via: "setupCode",
+        clientIds: result.clientIds ?? [],
+        platform: params.pending.platform,
+        deviceName: params.pending.deviceName ?? null,
+      },
+      httpMethod: params.requester?.method ?? "POST",
+      httpPath: params.requester?.path ?? "/api/client-connections",
+      httpRoute: params.requester?.route ?? "/api/client-connections",
+      httpStatus: 200,
+      requestId: params.requester?.requestId ?? null,
+      sourceIp: params.requester?.ip ?? null,
+      userAgent: params.requester?.userAgent ?? null,
+      occurredAt: new Date(),
+    }).catch((err) => {
+      logger.error({ err }, "audit: failed to write audit log row");
+      reportAuditWriteFailure({
+        source: "http",
+        resourceType: "clientConnection",
+      });
+    });
     return {
       status: "approved",
       deviceCode: params.deviceCode,
@@ -669,11 +715,18 @@ class ClientConnectionService {
     pending: Pending,
     viewer: () => Viewer,
   ): Promise<ClientConnectionReview> {
+    const approverIp = viewer().ip ?? null;
     const common = {
       id: pending.id,
       platform: pending.platform,
       deviceName: pending.deviceName ?? null,
       expiresAt: new Date(pending.expiresAt).toISOString(),
+      // The program and the browser of a sign-in on one computer reach
+      // Archestra from the same address. Another one is a hint that someone
+      // else started the request: the page asks the person to make sure.
+      startedElsewhere: Boolean(
+        pending.startIp && approverIp && pending.startIp !== approverIp,
+      ),
     };
     if (pending.kind !== "batch") {
       return {
@@ -785,6 +838,8 @@ interface SinglePending extends SingleStart {
   /** Where the browser takes the answer to the program. */
   redirect: LoopbackRedirect;
   exchange: ExchangeRecord;
+  /** The address the program started the request from. */
+  startIp?: string | null;
 }
 
 interface BatchPending {
@@ -810,6 +865,8 @@ interface BatchPending {
   /** Where the browser takes the answer to the program. */
   redirect: LoopbackRedirect;
   exchange: ExchangeRecord;
+  /** The address the program started the request from. */
+  startIp?: string | null;
 }
 
 /** What an authorization code is kept with, beside its exchange record. */
@@ -822,6 +879,18 @@ type Pending = SinglePending | BatchPending;
 interface Viewer {
   userId: string;
   organizationId: string;
+  /** The address of the browser that reviews the request. */
+  ip?: string | null;
+}
+
+/** The program's start request, as an audit row names it. */
+export interface Requester {
+  ip: string;
+  userAgent: string | null;
+  requestId: string;
+  method: string;
+  path: string;
+  route: string | null;
 }
 
 interface SinglePollState {

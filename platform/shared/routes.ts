@@ -1277,6 +1277,7 @@ export const RouteId = {
   // Connection Setup Routes
   StartClientConnection: "startClientConnection",
   ExchangeClientConnectionCode: "exchangeClientConnectionCode",
+  RetiredClientConnectionPoll: "retiredClientConnectionPoll",
   GetClientConnection: "getClientConnection",
   DecideClientConnection: "decideClientConnection",
   RedeemClientConnectionGrant: "redeemClientConnectionGrant",
@@ -1327,6 +1328,8 @@ export const RouteId = {
   GetArchestraCliIcon: "getArchestraCliIcon",
   RegisterDesktopDeviceWithGrant: "registerDesktopDeviceWithGrant",
   CreateDesktopDeviceSetupCode: "createDesktopDeviceSetupCode",
+  RetiredDesktopDeviceSignIn: "retiredDesktopDeviceSignIn",
+  RetiredDesktopDeviceSignInPoll: "retiredDesktopDeviceSignInPoll",
   // Tunnel endpoints the tunnel client calls (OpenAI tunnel-client wire protocol)
   GetDesktopTunnel: "getDesktopTunnel",
   PollDesktopTunnel: "pollDesktopTunnel",

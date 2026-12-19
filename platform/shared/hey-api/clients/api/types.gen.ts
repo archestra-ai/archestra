@@ -59389,6 +59389,7 @@ export type GetClientConnectionResponses = {
             revokedInArchestra: boolean;
         }>;
         signIn: boolean;
+        startedElsewhere: boolean;
     };
 };
 
@@ -62704,7 +62705,9 @@ export type RegisterDesktopDeviceWithGrantResponses = {
 export type RegisterDesktopDeviceWithGrantResponse = RegisterDesktopDeviceWithGrantResponses[keyof RegisterDesktopDeviceWithGrantResponses];
 
 export type CreateDesktopDeviceSetupCodeData = {
-    body?: never;
+    body: {
+        purpose?: 'login' | 'bridge';
+    } | null;
     path?: never;
     query?: never;
     url: '/api/desktop-devices/setup-codes';

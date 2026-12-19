@@ -2,6 +2,7 @@ import { vi } from "vitest";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { createFastifyInstance } from "@/fastify-instance";
 import { ConnectedClientModel, ConnectionSetupModel } from "@/models";
+import { forgetLastSeen } from "@/services/connected-client";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { setupTestCacheManager } from "@/test/cache-manager";
 import type { User } from "@/types";
@@ -84,6 +85,28 @@ describe("GET /api/connected-clients: Last active", () => {
 
     expect(read).toHaveBeenCalledTimes(1);
     expect(lastSeenOf(clients, "claude-code")).toEqual(expect.any(String));
+  });
+
+  test("reads the traffic again once a connect forgot the entry", async ({
+    makeAgent,
+    makeInteraction,
+  }) => {
+    await redeem("codex");
+    expect(lastSeenOf(await listClients(), "codex")).toBeNull();
+    const gateway = await makeAgent({ organizationId });
+    await makeInteraction(gateway.id, {
+      userId: user.id,
+      source: "api",
+      externalAgentId: "openai_codex",
+    });
+
+    // A redeemed setup or a reported connect forgets it: the agent's first
+    // traffic shows at the next load, not minutes later.
+    await forgetLastSeen({ organizationId, userId: user.id });
+
+    expect(lastSeenOf(await listClients(), "codex")).toEqual(
+      expect.any(String),
+    );
   });
 
   test("reads the traffic again once the entry expired", async ({

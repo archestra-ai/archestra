@@ -12,8 +12,9 @@
 // redirect to the address it listens on), so a request started elsewhere
 // gets nothing from it.
 
-import { Check, Loader2 } from "lucide-react";
+import { Check, Loader2, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Tooltip,
@@ -116,9 +117,21 @@ export function SignInApproval({
               <Skeleton className="h-7 w-44" />
             </div>
           )}
-          <p className="mt-1 text-sm text-muted-foreground">
-            Approve only if you started this sign-in on that computer.
-          </p>
+          {request.data?.startedElsewhere ? (
+            // The program reached Archestra from another address than this
+            // browser: someone else may have started it and sent the link.
+            <InlineNotice variant="warning" className="mt-3">
+              <TriangleAlert aria-hidden />
+              <InlineNoticeText>
+                This sign-in was started from another network. Approve only if
+                you started it on that computer.
+              </InlineNoticeText>
+            </InlineNotice>
+          ) : (
+            <p className="mt-1 text-sm text-muted-foreground">
+              Approve only if you started this sign-in on that computer.
+            </p>
+          )}
         </div>
         {/* The answer. */}
         <div className="mt-6">

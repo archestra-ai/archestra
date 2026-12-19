@@ -515,6 +515,55 @@ describe("browser-approved client connection", () => {
     ).toBeNull();
   });
 
+  test("an approval whose code cannot be kept binds nothing, and the person can approve again", async () => {
+    const pending = await start();
+    const ticket = await setup();
+    const before = await ConnectionSetupModel.findById(ticket.setup.id);
+    const set = cacheManager.set.bind(cacheManager);
+    const fault = vi
+      .spyOn(cacheManager, "set")
+      .mockImplementation((key, value, ttl) =>
+        String(key).includes("-code-")
+          ? Promise.reject(new Error("cache write failed"))
+          : set(key, value, ttl),
+      );
+    const response = await decide(pending.id, ticket.setup.id);
+    expect(response.statusCode).toBe(503);
+    fault.mockRestore();
+    // Nothing was bound, and the request is still there to approve.
+    expect(
+      (await ConnectionSetupModel.findById(ticket.setup.id))?.tokenHash,
+    ).toBe(before?.tokenHash);
+    const deviceCode = await approve(pending, ticket.setup.id);
+    expect(
+      (
+        await ConnectionSetupModel.claimByToken({
+          rawToken: `archestra_con_${deviceCode}`,
+        })
+      )?.id,
+    ).toBe(ticket.setup.id);
+  });
+
+  test("the review says when the program started the request from another address", async () => {
+    const program = loopbackProgram();
+    const started = await app.inject({
+      method: "POST",
+      url: "/api/client-connections",
+      remoteAddress: "203.0.113.7",
+      payload: {
+        clientId: "claude-code",
+        platform: "linux",
+        ...program.startFields,
+      },
+    });
+    expect(started.statusCode).toBe(200);
+    const { id } = started.json<{ id: string }>();
+    const review = (remoteAddress: string) =>
+      app.inject({ url: `/api/client-connections/${id}`, remoteAddress });
+    expect((await review("203.0.113.7")).json().startedElsewhere).toBe(false);
+    expect((await review("198.51.100.9")).json().startedElsewhere).toBe(true);
+  });
+
   test("losing pending cache state fails closed", async () => {
     const pending = await start();
     await cacheManager.delete(

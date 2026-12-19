@@ -7,11 +7,13 @@ import {
   DESKTOP_DEVICE_GRANT_PATH,
   DESKTOP_DEVICE_SETUP_CODES_PATH,
   DESKTOP_DEVICES_PATH,
+  RETIRED_DESKTOP_DEVICE_SIGN_IN_PATH,
 } from "@/routes/route-paths";
 import {
   archestraCliGrantOrganizationId,
   authenticateArchestraCliConnectToken,
 } from "@/services/archestra-cli-grant";
+import { SETUP_CODE_PURPOSES } from "@/services/cli-setup-code";
 import { desktopBridgeControlService } from "@/services/desktop-mcp/desktop-bridge-control";
 import {
   assertServerOfDevice,
@@ -20,6 +22,7 @@ import {
   updateDesktopDeviceServer,
 } from "@/services/desktop-mcp/desktop-device";
 import { desktopDeviceRegistrationService } from "@/services/desktop-mcp/desktop-device-registration";
+import { RETIRED_SIGN_IN } from "@/services/loopback-sign-in";
 import {
   ApiError,
   ConnectionSetupPlatformSchema,
@@ -197,14 +200,45 @@ const desktopDeviceRoutes: FastifyPluginAsyncZod = async (fastify) => {
     },
   );
 
+  // The MCP bridge's own sign-in of programs from before the one login. The
+  // program now signs the bridge in with its one sign-in: an older program
+  // learns that it needs an update instead of a bare 404.
+  for (const [path, operationId] of [
+    [RETIRED_DESKTOP_DEVICE_SIGN_IN_PATH, RouteId.RetiredDesktopDeviceSignIn],
+    [
+      `${RETIRED_DESKTOP_DEVICE_SIGN_IN_PATH}/poll`,
+      RouteId.RetiredDesktopDeviceSignInPoll,
+    ],
+  ] as const) {
+    fastify.post(
+      path,
+      {
+        schema: {
+          operationId,
+          hide: true,
+          description:
+            "Retired: the MCP bridge signs in with the archestra program's one sign-in. Answers 410.",
+          tags: ["Desktop Devices"],
+        },
+      },
+      async () => {
+        throw new ApiError(410, RETIRED_SIGN_IN);
+      },
+    );
+  }
+
   fastify.post(
     DESKTOP_DEVICE_SETUP_CODES_PATH,
     {
       schema: {
         operationId: RouteId.CreateDesktopDeviceSetupCode,
         description:
-          "A setup code of the signed-in user, for a command they copy from Archestra (the MCP bridge setup dialog, the login command). The command's start uses it once and signs the computer in with no browser approval.",
+          "A setup code of the signed-in user, for a command they copy from Archestra (the MCP bridge setup dialog, the login command). The command's start uses it once and signs the computer in with no browser approval. Each command (`purpose`, default `login`) has one live code: a new one ends the one before. It expires after 10 minutes.",
         tags: ["Desktop Devices"],
+        // An empty body asks for the login command's code.
+        body: z
+          .object({ purpose: z.enum(SETUP_CODE_PURPOSES).optional() })
+          .nullish(),
         response: constructResponseSchema(
           z.object({ setupCode: z.string(), expiresAt: z.string() }),
         ),
@@ -215,6 +249,7 @@ const desktopDeviceRoutes: FastifyPluginAsyncZod = async (fastify) => {
       return desktopDeviceRegistrationService.createSetupCode({
         userId: request.user.id,
         organizationId: request.organizationId,
+        purpose: request.body?.purpose ?? "login",
       });
     },
   );

@@ -8,19 +8,41 @@ import { ApiError } from "@/types";
  * Connect page). The `archestra` program signs the computer in with it, with
  * no browser approval: the sign-in of `archestra login`, which `archestra
  * bridge start --setup-code` runs too. It works once and expires after
- * {@link SETUP_CODE_TTL_MS}.
+ * {@link SETUP_CODE_TTL_MS}. Each person has one live code for each command.
  *
  * The cache keeps the code's hash only.
  */
 export const cliSetupCodeService = {
-  async create(params: { userId: string; organizationId: string }) {
+  /**
+   * A new code of the person for one command (`purpose`). It ends the
+   * code they got for that command before: one code of each command is live
+   * at a time, so a command copied earlier stops working.
+   */
+  async create(params: {
+    userId: string;
+    organizationId: string;
+    purpose: SetupCodePurpose;
+  }) {
     const setupCode = randomBytes(16).toString("base64url");
     const expiresAt = Date.now() + SETUP_CODE_TTL_MS;
+    const current = currentKey(params.userId, params.purpose);
+    let earlier: string | undefined;
+    try {
+      earlier = await cacheManager.get<string>(current, { throwOnError: true });
+    } catch {
+      throw new ApiError(503, CACHE_UNAVAILABLE);
+    }
+    if (earlier) await cacheManager.delete(keyOfHash(earlier));
     await write(setupCode, {
       userId: params.userId,
       organizationId: params.organizationId,
       expiresAt,
     });
+    try {
+      await cacheManager.set(current, hashOf(setupCode), SETUP_CODE_TTL_MS);
+    } catch {
+      throw new ApiError(503, CACHE_UNAVAILABLE);
+    }
     return { setupCode, expiresAt: new Date(expiresAt).toISOString() };
   },
 
@@ -51,8 +73,15 @@ export const cliSetupCodeService = {
 
 // === Internal helpers
 
-/** A dialog gets a new code when this one has half its time left. */
-const SETUP_CODE_TTL_MS = 30 * 60 * 1000;
+/** The commands a setup code is for: each has one live code at a time. */
+export const SETUP_CODE_PURPOSES = ["login", "bridge"] as const;
+export type SetupCodePurpose = (typeof SETUP_CODE_PURPOSES)[number];
+
+/**
+ * A setup code signs a computer in with no approval, so it lives briefly.
+ * The page gets a new one well before it expires.
+ */
+const SETUP_CODE_TTL_MS = 10 * 60 * 1000;
 const CACHE_UNAVAILABLE =
   "Sign-in status is temporarily unavailable. Run the command again.";
 
@@ -64,7 +93,23 @@ interface SetupCode {
 
 /** By the code's hash: the cache does not keep the code itself. */
 function setupKey(setupCode: string): AllowedCacheKey {
-  return `${CacheKey.DesktopDeviceSignIn}-setup-${createHash("sha256").update(setupCode).digest("hex")}`;
+  return keyOfHash(hashOf(setupCode));
+}
+
+function keyOfHash(hash: string): AllowedCacheKey {
+  return `${CacheKey.DesktopDeviceSignIn}-setup-${hash}`;
+}
+
+function hashOf(setupCode: string): string {
+  return createHash("sha256").update(setupCode).digest("hex");
+}
+
+/** The hash of the person's live code for a command. */
+function currentKey(
+  userId: string,
+  purpose: SetupCodePurpose,
+): AllowedCacheKey {
+  return `${CacheKey.DesktopDeviceSignIn}-setup-current-${purpose}-${userId}`;
 }
 
 async function write(setupCode: string, setup: SetupCode): Promise<void> {

@@ -166,7 +166,8 @@ export function useUpdateDesktopMcpArguments() {
  * approval: the program signs in with the code, once, with no browser page.
  * A new one comes before it expires; a place opened again gets a new one.
  * Each command has a code of its own (`command`), so running one leaves the
- * other's working. The login command also gets a new one when the reader
+ * other's working, and only its newest code works: a new one ends the one
+ * before. A code lives 10 minutes. The login command also gets a new one when the reader
  * comes back to the page, since the one they copied may have been used; the
  * bridge dialog follows the device list instead, until its device is there.
  */
@@ -184,7 +185,9 @@ export function useDesktopDeviceSetupCode(options: {
     gcTime: 0,
     queryFn: async () => {
       const { data, error } =
-        await archestraApiSdk.createDesktopDeviceSetupCode();
+        await archestraApiSdk.createDesktopDeviceSetupCode({
+          body: { purpose: options.command },
+        });
       throwOnApiError(error, { toastOnError: false });
       return data?.setupCode ?? null;
     },
@@ -195,7 +198,8 @@ export function useDesktopDeviceSetupCode(options: {
 
 const DESKTOP_DEVICES_POLL_MS = 5_000;
 /** Half the life of a setup code on the server (30 minutes). */
-const SETUP_CODE_REFRESH_MS = 15 * 60_000;
+/** A code lives 10 minutes: the page gets a new one well before. */
+const SETUP_CODE_REFRESH_MS = 4 * 60_000;
 const DESKTOP_MCP_STATUS_POLL_MS = 2_000;
 
 function desktopMcpInstallationStatusKey(serverId: string | null) {

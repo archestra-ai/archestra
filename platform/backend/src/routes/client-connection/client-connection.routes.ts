@@ -33,11 +33,13 @@ import {
 import { connectDeploymentId } from "@/services/archestra-cli/connect-manifest";
 import { clientConnectionService } from "@/services/client-connection";
 import { mintRevokeToken, sha256Hex } from "@/services/connect-tickets";
+import { forgetLastSeen } from "@/services/connected-client";
 import {
   recordConnectionSetupResult,
   recordConnectResult,
   revokeConnectionSetup,
 } from "@/services/connection-setup-revocation";
+import { RETIRED_SIGN_IN } from "@/services/loopback-sign-in";
 import {
   LoopbackStartFields,
   LoopbackTokenBodySchema,
@@ -128,7 +130,33 @@ const routes: FastifyPluginAsyncZod = async (app) => {
       return clientConnectionService.start(
         request.body,
         getPublicRequestOrigin(request),
+        {
+          ip: request.ip,
+          userAgent: request.headers["user-agent"] ?? null,
+          requestId: request.id,
+          method: request.method,
+          path: request.url.split("?")[0] ?? request.url,
+          route: request.routeOptions.url ?? null,
+        },
       );
+    },
+  );
+
+  // The poll of programs from before the loopback sign-in: they learn that
+  // they need an update instead of a bare 404.
+  app.post(
+    "/api/client-connections/poll",
+    {
+      schema: {
+        operationId: RouteId.RetiredClientConnectionPoll,
+        hide: true,
+        tags: ["Connection Setups"],
+        description:
+          "Retired: the program takes the approval through its loopback redirect. Answers 410.",
+      },
+    },
+    async () => {
+      throw new ApiError(410, RETIRED_SIGN_IN);
     },
   );
 
@@ -531,6 +559,10 @@ const routes: FastifyPluginAsyncZod = async (app) => {
           outcome,
           details: { parts, signIn },
         });
+        await forgetLastSeen({
+          organizationId: setup.organizationId,
+          userId: setup.userId,
+        });
       }
       return reply.status(204).send();
     },
@@ -597,6 +629,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
         viewer: () => ({
           userId: request.user.id,
           organizationId: request.organizationId,
+          ip: request.ip,
         }),
       });
     },

@@ -60,6 +60,7 @@ beforeEach(() => {
         expiresAt: "2099-01-01T00:00:00Z",
         kind: "batch",
         signIn: true,
+        startedElsewhere: false,
         clients: [
           {
             clientId: "claude-code",
@@ -135,6 +136,36 @@ test("shows the computer that asks, with no code to compare, and hands the appro
   expect(assign).toHaveBeenCalledWith(
     "http://127.0.0.1:53682/callback?code=abc&state=xyz",
   );
+});
+
+test("says so when the sign-in was started from another network, and still lets the person approve", async () => {
+  server.use(
+    http.get(`${origin}/api/client-connections/request`, () =>
+      HttpResponse.json({
+        id: "request",
+        clientId: null,
+        platform: "linux",
+        exclude: [],
+        gateway: null,
+        plugins: null,
+        deviceName: "work-laptop",
+        expiresAt: "2099-01-01T00:00:00Z",
+        kind: "batch",
+        signIn: true,
+        startedElsewhere: true,
+        clients: [],
+      }),
+    ),
+  );
+  show();
+  expect(
+    await screen.findByText(
+      "This sign-in was started from another network. Approve only if you started it on that computer.",
+    ),
+  ).toBeVisible();
+  expect(
+    screen.getByRole("button", { name: "Connect this computer" }),
+  ).toBeEnabled();
 });
 
 test("a denial is sent, the card is told, and the app stops waiting", async () => {

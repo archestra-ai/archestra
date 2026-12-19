@@ -48,6 +48,48 @@ describe("POST /api/desktop-devices/setup-codes", () => {
     ).rejects.toMatchObject({ statusCode: 410 });
   });
 
+  test("a new code of a command ends the one before, and leaves the other command's", async () => {
+    const code = async (purpose?: "login" | "bridge") => {
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/desktop-devices/setup-codes",
+        ...(purpose ? { payload: { purpose } } : {}),
+      });
+      expect(response.statusCode).toBe(200);
+      const answer = response.json<{ setupCode: string; expiresAt: string }>();
+      // A code signs a computer in with no approval: it lives briefly.
+      expect(Date.parse(answer.expiresAt) - Date.now()).toBeLessThanOrEqual(
+        10 * 60_000,
+      );
+      return answer.setupCode;
+    };
+    const login = await code();
+    const bridge = await code("bridge");
+    const newer = await code("login");
+    await expect(
+      cliSetupCodeService.use({ setupCode: login, expired: "expired" }),
+    ).rejects.toMatchObject({ statusCode: 410 });
+    expect(
+      await cliSetupCodeService.use({ setupCode: bridge, expired: "expired" }),
+    ).toEqual({ userId: user.id, organizationId });
+    expect(
+      await cliSetupCodeService.use({ setupCode: newer, expired: "expired" }),
+    ).toEqual({ userId: user.id, organizationId });
+  });
+
+  test("the MCP bridge's own sign-in of an older program says it needs an update", async () => {
+    for (const url of [
+      "/api/desktop-devices/sign-in",
+      "/api/desktop-devices/sign-in/poll",
+    ]) {
+      const response = await app.inject({ method: "POST", url, payload: {} });
+      expect(response.statusCode).toBe(410);
+      expect(response.json().error.message).toBe(
+        "Update archestra to sign in.",
+      );
+    }
+  });
+
   test("getting a setup code writes no audit record", async () => {
     await setupCode();
     // The audit hook writes in the background after the response.

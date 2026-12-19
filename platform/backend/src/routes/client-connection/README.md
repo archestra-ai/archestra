@@ -4,7 +4,9 @@ The `archestra` app, which a person gets from the Connect page, connects the
 coding agents on their computer after they approve it in the browser. The
 single-app protocol below was the one of the old per-agent installer. No route
 serves that installer any more: its code stays in
-`services/agent-connection-setup/bootstrap` to be ported to the app. The public
+`services/agent-connection-setup/bootstrap` to be ported to the app. It still
+speaks the old protocol (a display code and a poll), which the routes no
+longer serve: a port must move it to the loopback sign-in below. The public
 `/connect.md` points agents to the Connect page. `/llms.txt` links to it.
 The frontend root document also links to `/llms.txt` with `rel="describedby"`.
 

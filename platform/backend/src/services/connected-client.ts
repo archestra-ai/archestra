@@ -130,6 +130,18 @@ interface LastSeenEntry {
   lastSeen: Record<string, string | null>;
 }
 
+/**
+ * Forgets the person's cached "Last active", so the next load reads it from
+ * the traffic: an agent that was just connected starts its traffic now, and
+ * its tombstone would hide it for minutes.
+ */
+export async function forgetLastSeen(params: {
+  organizationId: string;
+  userId: string;
+}): Promise<void> {
+  await cacheManager.delete(lastSeenCacheKey(params));
+}
+
 function lastSeenCacheKey(params: {
   organizationId: string;
   userId: string;

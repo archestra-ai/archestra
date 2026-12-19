@@ -1,6 +1,9 @@
 import { randomBytes } from "node:crypto";
 import DesktopDeviceModel from "@/models/desktop-device";
-import { cliSetupCodeService } from "@/services/cli-setup-code";
+import {
+  cliSetupCodeService,
+  type SetupCodePurpose,
+} from "@/services/cli-setup-code";
 import { grantDeviceKeyHash } from "@/services/desktop-mcp/desktop-device-grant-auth";
 import type { ConnectionSetupPlatform } from "@/types";
 import {
@@ -20,7 +23,11 @@ class DesktopDeviceRegistrationService {
    * Archestra (the MCP bridge setup dialog, the login command): its start
    * signs the computer in once, with no browser approval.
    */
-  async createSetupCode(params: { userId: string; organizationId: string }) {
+  async createSetupCode(params: {
+    userId: string;
+    organizationId: string;
+    purpose: SetupCodePurpose;
+  }) {
     return cliSetupCodeService.create(params);
   }
 

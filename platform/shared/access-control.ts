@@ -653,6 +653,7 @@ export const requiredEndpointPermissionsMap: Partial<
   // the route handler.
   [RouteId.StartClientConnection]: {},
   [RouteId.ExchangeClientConnectionCode]: {},
+  [RouteId.RetiredClientConnectionPoll]: {},
   // Any signed-in user may review a request and approve their own setup.
   // The decision service verifies setup ownership and revalidates its scope.
   [RouteId.GetClientConnection]: {},
@@ -703,6 +704,8 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.DeleteDesktopTunnel]: {},
   // Any signed-in user may get a setup code for, see, and remove their own device.
   [RouteId.CreateDesktopDeviceSetupCode]: {},
+  [RouteId.RetiredDesktopDeviceSignIn]: {},
+  [RouteId.RetiredDesktopDeviceSignInPoll]: {},
   [RouteId.GetDesktopDevices]: {},
   [RouteId.UpdateDesktopDeviceServer]: {},
   [RouteId.RestartDesktopDeviceServer]: {},

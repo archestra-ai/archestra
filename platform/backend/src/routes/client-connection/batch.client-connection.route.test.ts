@@ -856,6 +856,7 @@ describe("archestra connect: one approval for several apps", () => {
       const { setupCode } = await cliSetupCodeService.create({
         userId: user.id,
         organizationId,
+        purpose: "login",
       });
       const response = await startBatch({ signIn: true, setupCode });
       expect(response.statusCode, response.body).toBe(200);
@@ -892,6 +893,7 @@ describe("archestra connect: one approval for several apps", () => {
       const { setupCode } = await cliSetupCodeService.create({
         userId: user.id,
         organizationId,
+        purpose: "login",
       });
       expect((await startBatch({ signIn: true, setupCode })).statusCode).toBe(
         200,
@@ -907,10 +909,69 @@ describe("archestra connect: one approval for several apps", () => {
       ).rejects.toMatchObject({ statusCode: 410 });
     });
 
+    test("is recorded in the audit log, with no approval to carry it", async () => {
+      const { setupCode } = await cliSetupCodeService.create({
+        userId: user.id,
+        organizationId,
+        purpose: "login",
+      });
+      expect((await startBatch({ signIn: true, setupCode })).statusCode).toBe(
+        200,
+      );
+      const [row] = await db
+        .select()
+        .from(schema.auditLogsTable)
+        .where(eq(schema.auditLogsTable.action, "clientConnection.updated"));
+      expect(row).toMatchObject({
+        organizationId,
+        actorId: user.id,
+        resourceType: "clientConnection",
+        outcome: "success",
+        after: expect.objectContaining({
+          status: "approved",
+          via: "setupCode",
+          clientIds: ["claude-code", "codex"],
+        }),
+      });
+      // The code itself is never in the record.
+      expect(JSON.stringify(row)).not.toContain(setupCode);
+    });
+
+    test("a new code of a command ends the one before, and leaves the other command's", async () => {
+      const first = await cliSetupCodeService.create({
+        userId: user.id,
+        organizationId,
+        purpose: "login",
+      });
+      const bridge = await cliSetupCodeService.create({
+        userId: user.id,
+        organizationId,
+        purpose: "bridge",
+      });
+      const second = await cliSetupCodeService.create({
+        userId: user.id,
+        organizationId,
+        purpose: "login",
+      });
+      expect(
+        (await startBatch({ signIn: true, setupCode: first.setupCode }))
+          .statusCode,
+      ).toBe(410);
+      expect(
+        (await startBatch({ signIn: true, setupCode: bridge.setupCode }))
+          .statusCode,
+      ).toBe(200);
+      expect(
+        (await startBatch({ signIn: true, setupCode: second.setupCode }))
+          .statusCode,
+      ).toBe(200);
+    });
+
     test("is only for a sign-in, and an unknown code is refused", async () => {
       const { setupCode } = await cliSetupCodeService.create({
         userId: user.id,
         organizationId,
+        purpose: "login",
       });
       expect((await startBatch({ setupCode })).statusCode).toBe(400);
       expect(
@@ -1033,15 +1094,18 @@ describe("archestra connect: one approval for several apps", () => {
       );
       expect(current.ending.signIn).toBeNull();
 
-      // A Codex from before that, or one of no known version, gets no
-      // tools: never a sign-in of its own, only a note to update Codex.
-      for (const plan of [await planOf("0.151.0"), await planOf()]) {
-        expect(server(plan)).toBeUndefined();
-        expect(plan.ending.signIn).toBeNull();
-        expect(plan.steps.map((step) => step.id)).toContain(
-          "codex.mcp.too-old",
-        );
-      }
+      // A Codex from before that gets no tools: never a sign-in of its own,
+      // only a note to update Codex.
+      const tooOld = await planOf("0.151.0");
+      expect(server(tooOld)).toBeUndefined();
+      expect(tooOld.ending.signIn).toBeNull();
+      expect(tooOld.steps.map((step) => step.id)).toContain(
+        "codex.mcp.too-old",
+      );
+      // One of no known version gets the helper.
+      const unknown = await planOf();
+      expect(server(unknown)).toBeDefined();
+      expect(unknown.ending.signIn).toBeNull();
     });
 
     test("a part the program asks for comes from the page's defaults when the earlier setup lacks it", async () => {

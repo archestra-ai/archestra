@@ -26,13 +26,17 @@ import { ApiError } from "@/types";
  * server half, never the secret itself.
  */
 
-/** `http://127.0.0.1:<port>/<path>` or `http://[::1]:<port>/<path>`. */
+/**
+ * `http://127.0.0.1:<port>/callback` or `http://[::1]:<port>/callback`: the
+ * address the program listens on. A fixed path keeps a click on Approve or
+ * Deny from sending the browser to any other page of a local server.
+ */
 const LoopbackRedirectUriSchema = z
   .string()
   .max(128)
   .refine(isLoopbackRedirectUri, {
     message:
-      "redirectUri must be http://127.0.0.1:<port>/<path> or http://[::1]:<port>/<path>, with a port from 1024 to 65535 and no query or fragment.",
+      "redirectUri must be http://127.0.0.1:<port>/callback or http://[::1]:<port>/callback, with a port from 1024 to 65535 and no query or fragment.",
   });
 
 /** base64url(sha256(codeVerifier)). Only S256. */
@@ -189,6 +193,12 @@ function sha256Hex(value: string): string {
   return createHash("sha256").update(value).digest("hex");
 }
 
+/**
+ * What a program from before the loopback sign-in gets from a route it still
+ * calls (its poll, the MCP bridge's own sign-in): it needs an update.
+ */
+export const RETIRED_SIGN_IN = "Update archestra to sign in.";
+
 // === Internal helpers
 
 const AUTHORIZATION_CODE_TTL_MS = 5 * 60 * 1000;
@@ -197,7 +207,7 @@ function isLoopbackRedirectUri(value: string): boolean {
   // The URL parser normalizes too much (`127.1`, `localhost`): the form is
   // checked on the text itself.
   const match = value.match(
-    /^http:\/\/(127\.0\.0\.1|\[::1\]):(\d{4,5})(\/[A-Za-z0-9._~/-]{0,63})$/,
+    /^http:\/\/(127\.0\.0\.1|\[::1\]):(\d{4,5})\/callback$/,
   );
   if (!match) return false;
   const port = Number(match[2]);

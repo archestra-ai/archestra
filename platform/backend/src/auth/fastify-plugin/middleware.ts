@@ -27,6 +27,7 @@ import {
   CONNECTION_SETUP_SCRIPT_PREFIX,
   CONNECTION_STARTUP_GUARD_PATH,
   DESKTOP_DEVICE_GRANT_PATH,
+  RETIRED_DESKTOP_DEVICE_SIGN_IN_PATH,
   DESKTOP_TUNNEL_PREFIX,
   GITHUB_ACTIONS_TOKEN_PATH,
   GUARDRAILS_NOOP_ANNOTATOR_PATH,
@@ -248,6 +249,12 @@ export class Authnz {
       url.startsWith(`${DESKTOP_TUNNEL_PREFIX}/`) ||
       // The CLI grant's connect token in the body: checked in-route.
       (method === "POST" && url === DESKTOP_DEVICE_GRANT_PATH) ||
+      // Programs from before the one login still call these: they answer
+      // that the program needs an update.
+      (method === "POST" &&
+        (url === RETIRED_DESKTOP_DEVICE_SIGN_IN_PATH ||
+          url === `${RETIRED_DESKTOP_DEVICE_SIGN_IN_PATH}/poll` ||
+          url === "/api/client-connections/poll")) ||
       // The download of the `archestra` program is not secret.
       (isGetOrHead && url.startsWith(`${ARCHESTRA_CLI_DOWNLOAD_PREFIX}/`)) ||
       // Public connection-setup script endpoint: one-time token in URL, no session

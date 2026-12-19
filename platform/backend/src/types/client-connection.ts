@@ -146,6 +146,11 @@ export const ClientConnectionReviewSchema = z.object({
   clients: z.array(ConnectionRequestClientSchema),
   /** The approval signs the program in, and shows no app. */
   signIn: z.boolean(),
+  /**
+   * The program started the request from another address than the one the
+   * reviewing browser comes from: a hint that someone else started it.
+   */
+  startedElsewhere: z.boolean(),
 });
 
 export type ClientConnectionReview = z.infer<

@@ -223860,6 +223860,9 @@
                     },
                     "signIn": {
                       "type": "boolean"
+                    },
+                    "startedElsewhere": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -223873,7 +223876,8 @@
                     "expiresAt",
                     "kind",
                     "clients",
-                    "signIn"
+                    "signIn",
+                    "startedElsewhere"
                   ],
                   "additionalProperties": false
                 }
@@ -226046,6 +226050,7 @@
                         "type": "string"
                       },
                       "platform": {
+                        "nullable": true,
                         "type": "string",
                         "enum": [
                           "macos",
@@ -235632,7 +235637,27 @@
         "tags": [
           "Desktop Devices"
         ],
-        "description": "A setup code of the signed-in user, for a command they copy from Archestra (the MCP bridge setup dialog, the login command). The command's start uses it once and signs the computer in with no browser approval.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
+        "description": "A setup code of the signed-in user, for a command they copy from Archestra (the MCP bridge setup dialog, the login command). The command's start uses it once and signs the computer in with no browser approval. Each command (`purpose`, default `login`) has one live code: a new one ends the one before. It expires after 10 minutes.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "nullable": true,
+                "type": "object",
+                "properties": {
+                  "purpose": {
+                    "type": "string",
+                    "enum": [
+                      "login",
+                      "bridge"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Default Response",

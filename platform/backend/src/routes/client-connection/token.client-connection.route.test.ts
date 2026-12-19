@@ -86,6 +86,10 @@ describe("the loopback sign-in's token exchange", () => {
     "http://127.0.0.1:43123/callback#x",
     "http://user@127.0.0.1:43123/callback",
     "http://127.0.0.1:43123",
+    // Only the program's own path: no other page of a local server.
+    "http://127.0.0.1:43123/",
+    "http://127.0.0.1:43123/admin/delete",
+    "http://127.0.0.1:43123/callback/x",
     "http://attacker.example:43123/callback",
     "http://127.0.0.1.attacker.example:43123/callback",
   ])("a start with the redirect %s is refused", async (redirectUri) => {
@@ -100,6 +104,16 @@ describe("the loopback sign-in's token exchange", () => {
       },
     });
     expect(response.statusCode).toBe(400);
+  });
+
+  test("the poll of a program from before the loopback sign-in says it needs an update", async () => {
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/client-connections/poll",
+      payload: { deviceCode: "x".repeat(43) },
+    });
+    expect(response.statusCode).toBe(410);
+    expect(response.json().error.message).toBe("Update archestra to sign in.");
   });
 
   test("a start needs the redirect, an S256 challenge and a state", async () => {

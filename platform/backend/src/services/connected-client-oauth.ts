@@ -4,6 +4,7 @@ import {
   OAUTH_RECOGNISED_CLIENT_IDS,
   type OAuthAgentId,
   type OAuthAgentIdentity,
+  oauthAgentIdOf,
 } from "@archestra/shared/connection-setup";
 
 interface OAuthClientIdentity {
@@ -28,11 +29,6 @@ export function isOAuthClientForConnectClient(
       matchesIdentity(identity, oauthClient),
     )
   );
-}
-
-/** The agent a Connect client signs in to the gateway as: ChatGPT as Codex. */
-export function oauthAgentIdOf(clientId: string): string {
-  return clientId === "chatgpt" ? "codex" : clientId;
 }
 
 /** The Connect client an OAuth client belongs to, if any. */

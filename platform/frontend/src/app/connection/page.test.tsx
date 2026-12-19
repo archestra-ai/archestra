@@ -500,6 +500,49 @@ describe("ConnectPage (no connect request)", () => {
     expect(dot()).toBe("offline");
   });
 
+  it("Codex's gateway sign-in follows the computer where the app connected ChatGPT", () => {
+    mockApp({ manifest: appManifest() });
+    vi.mocked(useConnectedDevices).mockReturnValue({
+      data: [
+        {
+          id: "work-laptop",
+          name: "work-laptop",
+          platform: "macos",
+          signedInAt: "2026-01-01T00:00:00.000Z",
+          lastActiveAt: "2026-01-02T00:00:00.000Z",
+          online: false,
+          agents: [{ clientId: "chatgpt", name: "ChatGPT" }],
+          programVersion: "0.4.0",
+          programUpdate: null,
+          programAutoUpdate: true,
+          servers: [],
+        },
+      ],
+      isLoadingError: false,
+    } as unknown as ReturnType<typeof useConnectedDevices>);
+    mockConnected({
+      appSignedIn: true,
+      clients: [
+        {
+          clientId: "codex",
+          name: "Codex",
+          lastConnectedAt: "2026-01-02T00:00:00.000Z",
+          deviceNames: [],
+          lastSeenAt: null,
+        },
+      ],
+    });
+    openConnectPage();
+
+    expect(
+      within(screen.getByRole("region", { name: /Your local agents/ }))
+        .getByText("Codex CLI")
+        .closest("tr")
+        ?.querySelector("[data-state]")
+        ?.getAttribute("data-state"),
+    ).toBe("offline");
+  });
+
   it("an agent shows no dot while the devices are not known", () => {
     mockApp({ manifest: appManifest() });
     vi.mocked(useConnectedDevices).mockReturnValue({

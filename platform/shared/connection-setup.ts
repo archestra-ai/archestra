@@ -404,6 +404,11 @@ export const OAUTH_RECOGNISED_CLIENT_IDS = Object.keys(
   OAUTH_AGENTS,
 ) as OAuthAgentId[];
 
+/** The agent a Connect client signs in to the gateway as: ChatGPT as Codex. */
+export function oauthAgentIdOf(clientId: string): string {
+  return clientId === "chatgpt" ? "codex" : clientId;
+}
+
 export function isOAuthRecognisedClient(id: string): id is OAuthAgentId {
   return Object.hasOwn(OAUTH_AGENTS, id);
 }

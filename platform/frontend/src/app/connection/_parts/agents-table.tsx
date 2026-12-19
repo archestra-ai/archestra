@@ -5,7 +5,10 @@
 // only what is the agent's own: whether it is connected, where, whether
 // guardrails know it, and what it still needs.
 
-import { NATIVE_SESSION_CLIENT_LABELS } from "@archestra/shared/connection-setup";
+import {
+  NATIVE_SESSION_CLIENT_LABELS,
+  oauthAgentIdOf,
+} from "@archestra/shared/connection-setup";
 import { OpenAppaSolidIcon } from "@/components/openappa-icon";
 import {
   Table,
@@ -198,8 +201,10 @@ function isAgentOnline(
   devices: ConnectedDevice[] | undefined,
 ): boolean | null {
   if (!devices) return null;
+  // ChatGPT's setup and Codex's gateway sign-in are one agent's.
+  const id = oauthAgentIdOf(agent.clientId);
   const on = devices.filter((device) =>
-    device.agents.some((listed) => listed.clientId === agent.clientId),
+    device.agents.some((listed) => oauthAgentIdOf(listed.clientId) === id),
   );
   return on.length === 0 || on.some((device) => device.online);
 }

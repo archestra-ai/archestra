@@ -99,7 +99,12 @@ pub(crate) fn open(shown: Shown<'_>) -> Result<Infallible, String> {
         // The web view lives as long as the loop.
         let _ = &webview;
         match event {
-            Event::NewEvents(StartCause::Init) => menu::install(),
+            Event::NewEvents(StartCause::Init) => {
+                menu::install();
+                // Started from the tray, the program is not the active app:
+                // without this the window opens behind the others.
+                window.set_focus();
+            }
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
                 ..

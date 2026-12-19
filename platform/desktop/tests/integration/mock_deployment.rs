@@ -97,6 +97,10 @@ struct Inner {
     /// What the next asks for a fresh plan answer, in order, instead of
     /// the plan. With none left: the plan.
     refresh_answers: std::collections::VecDeque<(StatusCode, String)>,
+    /// How often the program redeemed an approval for the CLI grant.
+    grant_redeems: u32,
+    /// The body of each registration of this device with the grant.
+    device_links: Vec<Value>,
 }
 
 impl Default for Inner {
@@ -137,6 +141,8 @@ impl Default for Inner {
             fresh_plans: 0,
             refreshes: Vec::new(),
             refresh_answers: std::collections::VecDeque::new(),
+            grant_redeems: 0,
+            device_links: Vec::new(),
         }
     }
 }
@@ -168,6 +174,8 @@ impl MockDeployment {
             .route("/api/client-connections/reissue", post(reissue))
             .route("/api/client-connections/refresh", post(refresh))
             .route("/api/client-connections/result", post(result))
+            .route("/api/client-connections/grant", post(grant))
+            .route("/api/desktop-devices/grant", post(device_link))
             .route("/v1/health", get(health))
             .route("/v1/connection-instructions", get(instructions))
             .with_state(Arc::clone(&inner));
@@ -276,6 +284,16 @@ impl MockDeployment {
     /// The `redirectUri`, `codeChallenge` and `state` of each start.
     pub fn loopbacks(&self) -> Vec<(String, String, String)> {
         self.lock().loopbacks.clone()
+    }
+
+    /// How often the program redeemed an approval for the CLI grant.
+    pub fn grant_redeems(&self) -> u32 {
+        self.lock().grant_redeems
+    }
+
+    /// The body of each registration of this device with the grant.
+    pub fn device_links(&self) -> Vec<Value> {
+        self.lock().device_links.clone()
     }
 
     /// The body of each token exchange.
@@ -752,4 +770,29 @@ async fn result(State(inner): State<Shared>, Json(body): Json<Value>) -> Respons
     inner.results.push((text("token"), text("outcome")));
     inner.result_bodies.push(body);
     StatusCode::NO_CONTENT.into_response()
+}
+
+/// `POST /api/client-connections/grant`: a new CLI grant for the approval.
+async fn grant(State(inner): State<Shared>) -> Response {
+    inner.lock().expect("the mock state").grant_redeems += 1;
+    Json(json!({
+        "access_token": "cli_at_mock",
+        "token_type": "Bearer",
+        "expires_in": 900,
+        "expires_at": 4_102_444_800_u64,
+        "refresh_token": "cli_rt_mock",
+        "scope": "connect mcp llm:proxy offline_access",
+        "account": { "email": "ada@example.com", "name": "Ada" },
+    }))
+    .into_response()
+}
+
+/// `POST /api/desktop-devices/grant`: the device of the grant, with no key.
+async fn device_link(State(inner): State<Shared>, Json(body): Json<Value>) -> Response {
+    inner
+        .lock()
+        .expect("the mock state")
+        .device_links
+        .push(body);
+    Json(json!({ "tunnelId": "tunnel_mock" })).into_response()
 }

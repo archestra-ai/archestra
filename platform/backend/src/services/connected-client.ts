@@ -7,6 +7,7 @@ import {
 import { type AllowedCacheKey, CacheKey, cacheManager } from "@/cache-manager";
 import logger from "@/logging";
 import {
+  ArchestraCliGrantModel,
   ConnectedClientModel,
   ConnectionSetupModel,
   OAuthClientModel,
@@ -25,6 +26,12 @@ const LAST_SEEN_DAYS = 30;
  * LLM and gateway calls.
  */
 const LAST_SEEN_CACHE_TTL_MS = 5 * 60_000;
+/**
+ * An entry with a tombstone (an agent with no traffic yet) lives only this
+ * long: a just-connected agent's first call shows within a minute, whatever
+ * page read came between its connect and that call.
+ */
+const LAST_SEEN_TOMBSTONE_TTL_MS = 60_000;
 
 /**
  * What the user connected. `appSignedIn`: the `archestra` app holds a
@@ -197,7 +204,9 @@ async function lastSeenOf(params: {
     await cacheManager.set<LastSeenEntry>(
       lastSeenCacheKey(params),
       { lastSeen },
-      LAST_SEEN_CACHE_TTL_MS,
+      Object.values(lastSeen).includes(null)
+        ? LAST_SEEN_TOMBSTONE_TTL_MS
+        : LAST_SEEN_CACHE_TTL_MS,
     );
   } catch (error) {
     // The next load reads the traffic again; nothing else depends on it.
@@ -240,15 +249,22 @@ async function appSignedInHere(params: {
   organizationId: string;
   userId: string;
 }): Promise<boolean> {
-  const [grants, setups] = await Promise.all([
+  const [grants, rows, setups] = await Promise.all([
     OAuthRefreshTokenModel.listLiveGrants({
       clientId: ARCHESTRA_CLI_OAUTH_CLIENT_ID,
       userId: params.userId,
     }),
+    ArchestraCliGrantModel.listForUser(params),
     ConnectionSetupModel.listOfGrantsForUser(params),
   ]);
   const live = new Set(grants.map((grant) => grant.grantId));
-  return setups.some(
-    (setup) => setup.oauthGrantId !== null && live.has(setup.oauthGrantId),
+  // A grant's own row names its organization, also with no setup (a
+  // computer with no app to connect); a grant from before the rows has its
+  // setups in this organization.
+  return (
+    rows.some((row) => live.has(row.grantId)) ||
+    setups.some(
+      (setup) => setup.oauthGrantId !== null && live.has(setup.oauthGrantId),
+    )
   );
 }

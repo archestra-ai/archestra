@@ -706,6 +706,68 @@ fn a_run_connects_the_ticked_apps_with_one_approval() {
 /// A plugin that does not install is a warning, and the run goes on: the
 /// summary then says that the part needs a manual step, never that it is
 /// installed.
+/// `archestra login` on a computer with no app it can connect: the computer
+/// signs in alone, and the run ends as any login that went well. The
+/// program is installed, the deployment is kept as the connected context,
+/// and the MCP bridge links with the sign-in, with no approval of its own.
+#[test]
+fn a_login_with_no_app_to_connect_signs_in_installs_and_links_the_bridge() {
+    let world = World::new();
+    let mut no_app = manifest();
+    for app in no_app["apps"].as_array_mut().expect("the apps") {
+        app["enabled"] = json!(false);
+    }
+    no_app["cliGrant"] = json!(true);
+    no_app["grantDevice"] = json!(true);
+    world.mock.set_manifest(no_app);
+    world.mock.decide("approved", 2);
+    let (mut person, machine) = (Person::default(), Machine::default());
+
+    let exit = world.connect(
+        world.args(ConnectArgs {
+            login: true,
+            yes: true,
+            ..ConnectArgs::default()
+        }),
+        &mut person,
+        &machine,
+    );
+    let text = person.text();
+    assert_eq!(exit, Exit::Done, "{text}\n{:?}", person.warned);
+
+    // One sign-in with no app, then the grant.
+    assert_eq!(world.mock.starts()[0]["clients"], json!([]));
+    assert_eq!(world.mock.grant_redeems(), 1);
+    assert!(text.contains("Signed in as ada@example.com"), "{text}");
+    // Installed, as any login.
+    assert_eq!(machine.installs.get(), 1);
+    // The deployment is the connected context: commands use it from now on.
+    let contexts = contexts::load(&world.computer.home())
+        .ready()
+        .expect("contexts");
+    assert_eq!(
+        contexts
+            .connected()
+            .map(|context| context.base_url.as_str()),
+        Some(world.mock.base_url.as_str())
+    );
+    // The bridge links with the sign-in: one device, no key, started.
+    let links = world.mock.device_links();
+    assert_eq!(links.len(), 1, "{links:?}");
+    assert_eq!(links[0]["withoutKey"], json!(true));
+    assert_eq!(
+        machine
+            .bridge
+            .calls()
+            .iter()
+            .filter(|call| call.starts_with("start"))
+            .count(),
+        1,
+        "{:?}",
+        machine.bridge.calls()
+    );
+}
+
 #[test]
 fn a_plugin_that_does_not_install_needs_a_manual_step_in_the_summary() {
     let world = World::new();

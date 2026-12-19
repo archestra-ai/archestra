@@ -109,7 +109,9 @@ describe("GET /api/connected-clients: Last active", () => {
     );
   });
 
-  test("reads the traffic again once the entry expired", async ({
+  // Connect, a page read, then the agent's first call: the read cached a
+  // tombstone, which lives one minute only.
+  test("shows a just-connected agent's first call within a minute", async ({
     makeAgent,
     makeInteraction,
   }) => {
@@ -122,17 +124,38 @@ describe("GET /api/connected-clients: Last active", () => {
       externalAgentId: "openai_codex",
     });
 
-    // Within the time the entry is kept, the tombstone still answers.
+    // Within the minute the tombstone still answers.
     expect(lastSeenOf(await listClients(), "codex")).toBeNull();
 
-    vi.useFakeTimers({
-      // Past the five minutes the entry is kept.
-      now: Date.now() + 6 * 60_000,
-      toFake: ["Date"],
-    });
+    vi.useFakeTimers({ now: Date.now() + 61_000, toFake: ["Date"] });
     expect(lastSeenOf(await listClients(), "codex")).toEqual(
       expect.any(String),
     );
+  });
+
+  test("keeps an entry with no tombstone for five minutes", async ({
+    makeAgent,
+    makeInteraction,
+  }) => {
+    await redeem("codex");
+    const gateway = await makeAgent({ organizationId });
+    const call = (createdAt: Date) =>
+      makeInteraction(gateway.id, {
+        userId: user.id,
+        source: "api",
+        externalAgentId: "openai_codex",
+        createdAt,
+      });
+    await call(new Date(Date.now() - DAY_MS));
+    const first = lastSeenOf(await listClients(), "codex");
+    expect(first).toEqual(expect.any(String));
+    await call(new Date());
+
+    vi.useFakeTimers({ now: Date.now() + 2 * 60_000, toFake: ["Date"] });
+    expect(lastSeenOf(await listClients(), "codex")).toBe(first);
+
+    vi.useFakeTimers({ now: Date.now() + 4 * 60_000, toFake: ["Date"] });
+    expect(lastSeenOf(await listClients(), "codex")).not.toBe(first);
   });
 
   test("keeps one person's entry from another's", async ({

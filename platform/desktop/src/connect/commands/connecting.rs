@@ -228,6 +228,7 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
                 return sign_in_alone(
                     args,
                     &remote,
+                    &manifest,
                     &runtime,
                     system,
                     progress,
@@ -266,24 +267,7 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
         },
     };
 
-    match system.install_program(&home, false) {
-        Ok(installed) => {
-            // The links open the installed program from now on.
-            if matches!(installed, Installed::Copied { .. }) {
-                register_links(system, &home);
-            }
-            if let Some(line) = installed.line(terminal.is_interactive()) {
-                terminal.say("");
-                terminal.say(&line);
-            }
-        }
-        Err(error) => {
-            return Err(failed(format!(
-                "archestra could not install itself in {}: {error}. {NOTHING_CHANGED}",
-                crate::layout::bin_dir(&home).display()
-            )));
-        }
-    }
+    install_here(system, &home, terminal)?;
     let closed: Vec<&str> = rows
         .iter()
         .filter(|row| row.app.quits_app && ids.contains(&row.app.id))
@@ -990,11 +974,14 @@ fn every_connectable(rows: &[Row<'_>], deployment: &str) -> Result<Vec<String>, 
 
 /// `archestra login` on a computer with no app to connect: the computer
 /// signs in alone, with the same one approval (or setup code). The MCP
-/// bridge and the uploads need only the sign-in.
+/// bridge and the uploads need only the sign-in. It ends as any login that
+/// went well: the program is installed, the deployment is kept as a
+/// context (the others stay), and the MCP bridge links with the sign-in.
 #[allow(clippy::too_many_arguments)]
 fn sign_in_alone(
     args: &ConnectArgs,
     remote: &Remote,
+    manifest: &Manifest,
     runtime: &Runtime,
     system: &dyn System,
     progress: &dyn Progress,
@@ -1008,6 +995,7 @@ fn sign_in_alone(
         terminal.say(&format!("archestra is signed in to {deployment}. {no_app}"));
         return Ok(Exit::Done);
     }
+    install_here(system, home, terminal)?;
     let loopback = runtime
         .block_on(crate::loopback::Loopback::bind())
         .map(|loopback| loopback.landing(crate::loopback::Landing::connect(remote.base_url())))
@@ -1066,8 +1054,37 @@ fn sign_in_alone(
         .block_on(crate::grant::redeem(home, remote, &approved.device_code))
         .map_err(|error| failed(format!("{error}. {NOTHING_CHANGED}")))?;
     terminal.say(&format!("Signed in as {}.", who.describe()));
+    // As at the end of a login that connected apps.
+    note(home, remote.base_url(), manifest);
+    if let Err(error) = config::save(home, remote.base_url()) {
+        tracing::warn!(%error, "the address of the deployment could not be saved");
+    }
+    link_bridge(home, remote, runtime, system.bridge(), true, terminal);
+    terminal.say("");
     terminal.say(no_app);
     Ok(Exit::Done)
+}
+
+/// Installs this program in `~/.archestra/bin`, as a connect or a login does
+/// before it changes anything: the links open the installed program from
+/// then on.
+fn install_here(system: &dyn System, home: &Path, terminal: &mut dyn Terminal) -> Result<(), Stop> {
+    match system.install_program(home, false) {
+        Ok(installed) => {
+            if matches!(installed, Installed::Copied { .. }) {
+                register_links(system, home);
+            }
+            if let Some(line) = installed.line(terminal.is_interactive()) {
+                terminal.say("");
+                terminal.say(&line);
+            }
+            Ok(())
+        }
+        Err(error) => Err(failed(format!(
+            "archestra could not install itself in {}: {error}. {NOTHING_CHANGED}",
+            crate::layout::bin_dir(home).display()
+        ))),
+    }
 }
 
 /// The clients of `archestra connect --again`: every client that is

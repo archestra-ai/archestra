@@ -188,7 +188,7 @@ export function proposalRecordIds(): SQL<string[]> {
       select fpie.record_id from ${schema.dreamerProposalInsightsTable} fpi
       join ${schema.dreamerInsightEntriesTable} fpie on fpie.insight_id = fpi.insight_id
       where fpi.proposal_id = ${proposals.id}
-      union
+      union all
       select fcr.id from ${schema.dreamerRecordsTable} fcr
       join jsonb_array_elements(${proposals.citations}) fce(e)
         on fcr.organization_id = ${proposals.organizationId}

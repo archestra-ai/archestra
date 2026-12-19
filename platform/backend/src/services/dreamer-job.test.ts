@@ -3898,7 +3898,7 @@ describe("the Curator stage, resumed", () => {
     expect(state).toMatchObject({ stage: "done" });
     await db
       .update(schema.dreamerRunsTable)
-      .set({ state: { ...(state as object), version: 5 } })
+      .set({ state: { ...(state as object), version: 6 } })
       .where(eq(schema.dreamerRunsTable.id, first));
     await fourthSession(world);
 
@@ -3921,7 +3921,7 @@ describe("the Curator stage, resumed", () => {
     const { state } = await runRow(id);
     await db
       .update(schema.dreamerRunsTable)
-      .set({ state: { ...(state as object), version: 3 } })
+      .set({ state: { ...(state as object), version: 6 } })
       .where(eq(schema.dreamerRunsTable.id, id));
     const calls = [model.prompts.length, model.turns.length];
 

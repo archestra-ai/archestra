@@ -38,6 +38,7 @@ const terminalState = vi.hoisted(() => ({
   props: null as {
     taskId: string;
     title?: string;
+    compactControls?: boolean;
     showManualCommand?: boolean;
     showDisconnectedStatus?: boolean;
     onCommandChange?: (command: string | null) => void;
@@ -69,14 +70,16 @@ vi.mock("@/components/agent-run-logs", async (importOriginal) => ({
   AgentRunLogs: ({
     title,
     actions,
+    compact,
   }: {
     title?: string;
     actions?: import("react").ReactNode;
+    compact?: boolean;
   }) => (
     <div>
       <span>{title}</span>
       {actions}
-      <div>Retained run output</div>
+      <div data-compact={compact ? "true" : undefined}>Retained run output</div>
     </div>
   ),
 }));
@@ -658,6 +661,43 @@ describe("AgentRunChatSession", () => {
 
     expect(screen.queryByText("Live terminal task-1")).not.toBeInTheDocument();
     expect(screen.getByText("Retained run output")).toBeInTheDocument();
+  });
+
+  it("shows an ended run's output with no heading above it", () => {
+    queryState.value.data = run({
+      state: "TASK_STATE_COMPLETED",
+      lastModelActivityAt: "2026-08-28T17:30:00.000Z",
+      endedAt: "2026-08-28T18:00:00.000Z",
+    });
+    render(<AgentRunChatSession taskId="task-1" />);
+
+    expect(screen.getByText("Retained run output")).toBeInTheDocument();
+    expect(screen.queryByText("Output")).not.toBeInTheDocument();
+  });
+
+  it("keeps the terminal's controls in its own bars on a phone", () => {
+    queryState.value.data = run({
+      state: "TASK_STATE_WORKING",
+      endedAt: null,
+    });
+    const { rerender } = render(<AgentRunChatSession taskId="task-1" />);
+    expect(terminalState.props?.compactControls).toBe(false);
+
+    viewport.isMobile = true;
+    mobileHeaderSlots();
+    rerender(<AgentRunChatSession key="mobile" taskId="task-1" />);
+    expect(terminalState.props?.compactControls).toBe(true);
+
+    queryState.value.data = run({
+      state: "TASK_STATE_COMPLETED",
+      lastModelActivityAt: "2026-08-28T17:30:00.000Z",
+      endedAt: "2026-08-28T18:00:00.000Z",
+    });
+    rerender(<AgentRunChatSession key="mobile" taskId="task-1" />);
+    expect(screen.getByText("Retained run output")).toHaveAttribute(
+      "data-compact",
+      "true",
+    );
   });
 
   it("connects a service-account manager while keeping run mutations owner-only", async () => {

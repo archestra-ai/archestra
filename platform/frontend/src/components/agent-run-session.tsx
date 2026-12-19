@@ -676,7 +676,8 @@ export function AgentRunChatSession({
             <AgentRunTerminal
               taskId={run?.taskId ?? activeTaskId}
               active
-              title={mobileRunHeader ? "" : live ? "Live terminal" : "Output"}
+              title="Live terminal"
+              compactControls={mobileRunHeader}
               showManualCommand={false}
               showDisconnectedStatus={false}
               onCommandChange={setConnectionCommand}
@@ -694,7 +695,8 @@ export function AgentRunChatSession({
               ref={logsRef}
               key={run.taskId}
               run={run}
-              title={mobileRunHeader ? "" : live ? "Live terminal" : "Output"}
+              title={live && !mobileRunHeader ? "Live terminal" : undefined}
+              compact={mobileRunHeader}
               sessionId={isOwner ? run.sessionId : undefined}
               actions={live && !canAttach ? <ReadOnlyTerminalBadge /> : null}
             />

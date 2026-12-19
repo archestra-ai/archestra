@@ -5,7 +5,7 @@ import type {
   AgentRunLogsErrorMessage,
   AgentRunLogsMessage,
 } from "@archestra/shared";
-import { Download, FileX2, TerminalSquare } from "lucide-react";
+import { Copy, Download, FileX2, TerminalSquare } from "lucide-react";
 import {
   type ReactNode,
   type Ref,
@@ -19,6 +19,7 @@ import { TerminalRecording } from "@/components/terminal-recording";
 import { Button } from "@/components/ui/button";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import type { AgentRun } from "@/lib/agent-runtime.query";
+import { copyToClipboard } from "@/lib/clipboard";
 import { formatBytes } from "@/lib/utils/format-bytes";
 import websocketService from "@/lib/websocket/websocket";
 
@@ -52,13 +53,20 @@ export function AgentRunDownloadMenuItems({
 
 export function AgentRunLogs({
   run,
-  title = "Output",
+  title,
   sessionId,
   actions,
+  compact = false,
   ref,
 }: {
   run: AgentRun;
+  /** None for an ended run: the panel is plainly its output. */
   title?: string;
+  /**
+   * For small screens: a slimmer playback bar that carries the copy button,
+   * and no status bar unless it has something to say.
+   */
+  compact?: boolean;
   sessionId?: string;
   /** Beside the title, such as a note that the view is read-only. */
   actions?: ReactNode;
@@ -329,15 +337,45 @@ export function AgentRunLogs({
     run.endedAt,
   ]);
 
+  const tailOnly =
+    retainedStatus?.source === "tail" && retainedStatus.truncated;
+  // A complete recording's status bar says only that, beside a copy button
+  // the playback bar can carry instead.
+  const footer =
+    !compact ||
+    isStreaming ||
+    omittedBytes > 0 ||
+    (Boolean(terminalContent) && tailOnly);
+
   return (
     <DeploymentLogPanel
       title={title}
       actions={actions}
       content={terminalContent}
+      footer={footer}
       contentRenderer={(output) => (
         <TerminalRecording
           key={`${run.taskId}:${fullRecording}`}
           content={output}
+          compact={compact}
+          actions={
+            footer ? undefined : (
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Copy output"
+                title="Copy output"
+                onClick={() => {
+                  copyToClipboard(output).then(
+                    () => toast.success("Output copied"),
+                    () => toast.error("Could not copy output"),
+                  );
+                }}
+              >
+                <Copy />
+              </Button>
+            )
+          }
         />
       )}
       error={error}

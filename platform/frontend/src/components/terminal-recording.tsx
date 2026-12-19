@@ -7,17 +7,32 @@ import {
   SkipForward,
   WrapText,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { TerminalPlayback } from "@/components/terminal-playback";
 import { indexTerminalRecording } from "@/components/terminal-recording-index";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
+import { cn } from "@/lib/utils/tailwind";
 
 /** A terminal recording is a sequence of screens, not just its final buffer. */
-export function TerminalRecording({ content }: { content: string }) {
+export function TerminalRecording({
+  content,
+  compact = false,
+  actions,
+}: {
+  content: string;
+  /**
+   * For small screens: step buttons only, no jumps to the start or end, and
+   * lines wrapped to start with.
+   */
+  compact?: boolean;
+  /** At the end of the playback bar, such as a copy button. */
+  actions?: ReactNode;
+}) {
   const positions = useMemo(() => indexTerminalRecording(content), [content]);
   const [selectedOffset, setSelectedOffset] = useState<number | null>(null);
-  const [wrapLines, setWrapLines] = useState(false);
+  // A phone is narrower than the recorded terminal: wrap rather than clip.
+  const [wrapLines, setWrapLines] = useState(compact);
   const last = positions.length - 1;
   const matchingPosition =
     selectedOffset === null
@@ -30,16 +45,23 @@ export function TerminalRecording({ content }: { content: string }) {
     setSelectedOffset(next >= last ? null : positions[Math.max(0, next)]);
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <div className="flex shrink-0 items-center gap-2 border-b border-slate-800 px-3 py-1 text-slate-400">
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Recording start"
-          onClick={() => seek(0)}
-          disabled={position === 0}
-        >
-          <SkipBack />
-        </Button>
+      <div
+        className={cn(
+          "flex shrink-0 items-center border-b border-slate-800 py-1 text-slate-400",
+          compact ? "gap-1 px-1.5" : "gap-2 px-3",
+        )}
+      >
+        {!compact && (
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Recording start"
+            onClick={() => seek(0)}
+            disabled={position === 0}
+          >
+            <SkipBack />
+          </Button>
+        )}
         <Button
           variant="ghost"
           size="icon-sm"
@@ -67,15 +89,17 @@ export function TerminalRecording({ content }: { content: string }) {
         >
           <ChevronRight />
         </Button>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Recording end"
-          onClick={() => seek(last)}
-          disabled={position === last}
-        >
-          <SkipForward />
-        </Button>
+        {!compact && (
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Recording end"
+            onClick={() => seek(last)}
+            disabled={position === last}
+          >
+            <SkipForward />
+          </Button>
+        )}
         <span className="min-w-10 text-right text-xs tabular-nums">
           {position === last
             ? "End"
@@ -97,6 +121,7 @@ export function TerminalRecording({ content }: { content: string }) {
           <WrapText />
           <span className="hidden sm:inline">Wrap lines</span>
         </Button>
+        {actions}
       </div>
       <TerminalPlayback content={replay} wrapLines={wrapLines} />
     </div>

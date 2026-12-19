@@ -17,6 +17,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
+import { useLocalMode } from "@/lib/local-mode.context";
 import {
   isRunActive,
   useDreamerPeople,
@@ -52,6 +53,8 @@ export default function DreamerPage() {
   const stopRun = useStopDreamerRun();
   const people = useDreamerPeople();
   const admin = people.data?.admin ?? false;
+  // The local app has one person: nobody else to filter by.
+  const local = useLocalMode();
 
   const tab = tabOf(searchParams.get("tab"));
   const owner = parseOwnerFilter(searchParams.get("owner"));
@@ -116,7 +119,11 @@ export default function DreamerPage() {
   return (
     <PageLayout
       title="Nocturne"
-      description="Rules, skills and setup changes found in the sessions people sent."
+      description={
+        local
+          ? "Rules, skills and setup changes found in your Claude Code sessions."
+          : "Rules, skills and setup changes found in the sessions people sent."
+      }
       tabs={TABS.map(({ id, label }) => ({
         label,
         href: tabHref(id),
@@ -160,12 +167,14 @@ export default function DreamerPage() {
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                {RUN_SESSIONS.map((sessions) => (
+                {(local ? LOCAL_RUN_SESSIONS : RUN_SESSIONS).map((sessions) => (
                   <DropdownMenuItem
                     key={sessions}
                     onSelect={() => startRun.mutate(sessions)}
                   >
-                    Last {sessions} sessions per person
+                    {local
+                      ? `Last ${sessions} sessions`
+                      : `Last ${sessions} sessions per person`}
                   </DropdownMenuItem>
                 ))}
               </DropdownMenuContent>
@@ -219,11 +228,11 @@ export default function DreamerPage() {
               ]}
               searchPlaceholder="Search runs…"
             />
-            {ownerFilter}
+            {local ? null : ownerFilter}
           </FilterBar>
         </CollectionFilters>
       )}
-      {tab === "records" && admin && (
+      {tab === "records" && admin && !local && (
         <CollectionFilters>
           <FilterBar leading>{ownerFilter}</FilterBar>
         </CollectionFilters>
@@ -268,6 +277,9 @@ const RUN_LISTS = { proposals: ProposalsTab, insights: InsightsTab };
 
 /** How many of each person's newest sessions a run can read. */
 const RUN_SESSIONS = [100, 300, 500];
+
+/** The same, in the local app: one person's newest sessions. */
+const LOCAL_RUN_SESSIONS = [20, 50, 100];
 
 const TABS: { id: TabId; label: string }[] = [
   { id: "proposals", label: "Proposals" },

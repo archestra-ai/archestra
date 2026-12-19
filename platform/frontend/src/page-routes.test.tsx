@@ -1,6 +1,6 @@
 import { matchRoutes } from "react-router";
 import { describe, expect, it } from "vitest";
-import { pageRoutes } from "./router";
+import { pageRoutes } from "./page-routes";
 
 const load = async () => ({ default: () => null });
 

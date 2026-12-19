@@ -40,6 +40,7 @@ import {
 } from "@/lib/github/github-credentials.query";
 import { useLlmModels } from "@/lib/llm-models.query";
 import { useAvailableLlmProviderApiKeys } from "@/lib/llm-provider-api-keys.query";
+import { useLocalMode } from "@/lib/local-mode.context";
 import { useOrganization } from "@/lib/organization.query";
 import {
   type DreamerSettings,
@@ -48,6 +49,7 @@ import {
   useSaveDreamerRepoAccess,
   useSaveDreamerSettings,
 } from "./dreamer.query";
+import { LocalSettingsTab } from "./local-settings-tab";
 
 /**
  * The organization's dreamer settings: the LLM key and the model of the
@@ -56,6 +58,13 @@ import {
  * access too. The embedding model is the knowledge base's, shown only.
  */
 export function SettingsTab() {
+  // The local app has no organization, LLM keys or GitHub: its own form.
+  return useLocalMode() ? <LocalSettingsTab /> : <OrganizationSettingsTab />;
+}
+
+// === internal ===
+
+function OrganizationSettingsTab() {
   const settings = useDreamerSettings();
   const { data: admin } = useHasPermissions({
     organizationSettings: ["update"],
@@ -76,8 +85,6 @@ export function SettingsTab() {
     </div>
   );
 }
-
-// === internal ===
 
 /** A stage that has its own LLM key and model; the Curator's are the run's. */
 type StageFields = {

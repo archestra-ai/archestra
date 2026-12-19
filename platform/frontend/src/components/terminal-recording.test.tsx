@@ -41,3 +41,23 @@ test("rewinds before a screen clear, stays at that position as output arrives, a
     `${recording}\r\nLater output`,
   );
 });
+
+test("keeps a compact bar to stepping and its caller's actions", () => {
+  render(
+    <TerminalRecording
+      content={"First\r\n\x1b[2JSecond"}
+      compact
+      actions={<button type="button">Copy output</button>}
+    />,
+  );
+  expect(
+    screen.getByRole("button", { name: "Previous recorded screen" }),
+  ).toBeEnabled();
+  expect(screen.queryByRole("button", { name: "Recording start" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Recording end" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Copy output" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Wrap lines" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+});

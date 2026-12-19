@@ -6,9 +6,11 @@ import type {
 } from "@archestra/shared/dreamer";
 import { and, eq, inArray, lt, or, sql } from "drizzle-orm";
 import db, { schema } from "@/database";
+import type { DreamerPieceRef } from "@/types/dreamer";
 import {
   proposalCanonicalRepo,
   proposalCitesOnly,
+  proposalPieces,
   proposalRecordIds,
 } from "./dreamer-visibility";
 
@@ -231,6 +233,8 @@ class DreamerApplyModel {
       body: DreamerProposalBody;
       /** The records the proposal rests on (`proposalRecordIds`). */
       recordIds: string[];
+      /** Its live citations' pieces, of which a superseded cut has no record. */
+      pieces: DreamerPieceRef[];
     }>
   > {
     const applies = schema.dreamerAppliesTable;
@@ -255,6 +259,7 @@ class DreamerApplyModel {
         changeKind: proposals.changeKind,
         body: proposals.body,
         recordIds: proposalRecordIds(),
+        pieces: proposalPieces(),
       })
       .from(applies)
       .innerJoin(proposals, eq(proposals.id, applies.proposalId))

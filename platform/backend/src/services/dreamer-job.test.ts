@@ -19,7 +19,7 @@ import {
 import AgentSetupItemModel from "@/models/agent-setup-item";
 import CodingSessionModel from "@/models/coding-session";
 import DreamerApplyModel from "@/models/dreamer-apply";
-import { dreamerPromptHash } from "@/models/dreamer-evidence";
+import { dreamerEvidence, dreamerPromptHash } from "@/models/dreamer-evidence";
 import DreamerLabelModel from "@/models/dreamer-label";
 import DreamerRunModel from "@/models/dreamer-run";
 import DreamerSettingsModel from "@/models/dreamer-settings";
@@ -3693,6 +3693,102 @@ describe("the Curator stage, resumed", () => {
     });
 
     expect(await trajectories()).toEqual([]);
+    const calls = model.turns.length;
+    await handleDreamerRun({ runId: id }, { taskId: "task" });
+
+    expect(await runRow(id)).toMatchObject({ status: "done" });
+    const resumed = model.turns.slice(calls);
+    expect(resumed.length).toBeGreaterThan(0);
+    expect(resumed.map(({ brief }) => brief.merged_proposals)).toEqual(
+      resumed.map(() => []),
+    );
+  });
+
+  test("a resumed scope whose landed change lost a cited piece with no record is told nothing of it, and the trajectory that may quote it goes", async ({
+    world,
+  }) => {
+    await ownDeploySkill(world, "# Deploy\n\nRun deploy.sh.\n");
+    for (const [sessionId, days] of [
+      ["aaaa1111-0001", 16],
+      ["bbbb2222-0002", 15],
+    ] as const) {
+      await world.record({
+        user: world.alice,
+        sessionId,
+        day: daysAgo(days),
+        what: "The deploy login expired",
+        repo: "",
+      });
+    }
+    // A change her computer applied cites two cuts superseded since: no
+    // record is left of either, so none pins the run.
+    const cut = (pieceKey: string) => ({
+      userId: world.alice.id,
+      pieceKey,
+      promptHashes: [],
+      canonicalRepo: null,
+      day: daysAgo(20),
+    });
+    const path = "~/.claude/CLAUDE.md";
+    const [change] = await db
+      .insert(schema.dreamerProposalsTable)
+      .values({
+        organizationId: world.organization.id,
+        runId: await world.create(),
+        changeKind: "rule",
+        scope: "personal",
+        repo: null,
+        target: path,
+        body: dreamerProposalBody({
+          to: {
+            scope: "personal",
+            path,
+            destination: `personal:${world.alice.id}:${path}`,
+          },
+        }),
+        sessionsN: 2,
+        sessionsM: 2,
+        citations: [cut("2222cccc-0000-c1"), cut("3333dddd-0000-c1")],
+      })
+      .returning();
+    await DreamerApplyModel.saveDeviceResult({
+      organizationId: world.organization.id,
+      proposalId: change.id,
+      sink: "archestra_cli",
+      userId: world.alice.id,
+      result: { state: "done" },
+    });
+    const id = await world.create(2);
+    const shutdown = new AbortController();
+    const model = serveModel((_, used) => {
+      if (used === MODEL) shutdown.abort();
+      return undefined;
+    });
+    await runUntilShutdown(id, shutdown);
+    expect(model.turns.map(({ brief }) => brief.merged_proposals)).toEqual([
+      [expect.objectContaining({ change: "rule", path })],
+    ]);
+    const trajectories = () =>
+      db
+        .select()
+        .from(schema.dreamerCuratorTrajectoriesTable)
+        .where(eq(schema.dreamerCuratorTrajectoriesTable.runId, id));
+    expect(await trajectories()).toHaveLength(1);
+
+    // Alice takes one cut back while the run is stopped; the change still
+    // stands on the other.
+    await dreamerEvidence.retract({
+      organizationId: world.organization.id,
+      userId: world.alice.id,
+      pieceKey: "2222cccc-0000-c1",
+      reason: "deleted",
+    });
+
+    expect(await trajectories()).toEqual([]);
+    // Nothing scrubbed the run: it resumes its curator.
+    expect(await runRow(id)).toMatchObject({
+      state: expect.objectContaining({ stage: "curator" }),
+    });
     const calls = model.turns.length;
     await handleDreamerRun({ runId: id }, { taskId: "task" });
 

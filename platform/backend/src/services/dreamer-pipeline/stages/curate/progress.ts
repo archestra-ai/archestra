@@ -104,13 +104,16 @@ export type RejectedFeedback = {
 };
 
 /**
- * A landed proposal the agent reads, and the records it rests on: its
- * rationale may quote them, so they are checked and withdrawn with the run's
- * evidence.
+ * A landed proposal the agent reads, and what it rests on: its rationale may
+ * quote its records, so they are checked and withdrawn with the run's
+ * evidence, and its cited pieces, which a superseded cut outlives its record
+ * in, so a resumed scope drops it once one is withdrawn.
  */
 export type LandedProposal = {
   wire: Wire.CuratorMergedProposal;
+  proposalId: string;
   recordIds: string[];
+  pieces: DreamerPieceId[];
 };
 
 /**

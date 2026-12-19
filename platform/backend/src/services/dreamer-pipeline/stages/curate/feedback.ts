@@ -10,6 +10,7 @@ import { sortedKeys } from "../../../dreamer-curator-agent";
 import { dreamerCore } from "../../core";
 import type { RunContext } from "../../run/context";
 import type { InsightEvidence } from "./evidence";
+import { standingLanded } from "./landed";
 import {
   type RejectedFeedback,
   unique,
@@ -184,9 +185,9 @@ function dismissedDestination(
 
 /**
  * Recheck a restored plan's feedback before any scope asks the model again:
- * an unfinished scope whose rejected item or dismissal no longer stands
- * loses it with its turns and receipts and starts over. Feedback given since is
- * not added. Whether a scope changed.
+ * an unfinished scope whose rejected item, dismissal or landed proposal no
+ * longer stands loses it with its turns and receipts and starts over.
+ * Feedback given since is not added. Whether a scope changed.
  */
 export async function revalidateScopes(
   run: RunContext,
@@ -228,8 +229,10 @@ export async function revalidateScopes(
     const dismissedInsights = scope.input.dismissed_insight_keys.filter((id) =>
       insightsNow.has(id),
     );
+    const landed = await standingLanded(run.organizationId, scope);
     if (
       kept.length === scope.rejected.length &&
+      landed.length === scope.landed.length &&
       dismissals.length === scope.context.dismissals.length &&
       dismissedInsights.length === scope.input.dismissed_insight_keys.length
     ) {
@@ -237,6 +240,7 @@ export async function revalidateScopes(
     }
     changed = true;
     scope.rejected = kept;
+    scope.landed = landed;
     scope.context.dismissals = dismissals;
     scope.input.dismissed_insight_keys = dismissedInsights;
     scope.turns = [];

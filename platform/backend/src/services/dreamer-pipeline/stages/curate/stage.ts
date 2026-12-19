@@ -186,6 +186,9 @@ async function openTrajectory(
           targetId: from.targetId,
         })),
       ),
+      proposalIds: (state.curator?.scopes ?? []).flatMap((each) =>
+        each.landed.map((item) => item.proposalId),
+      ),
     });
   } catch (error) {
     logger.warn(

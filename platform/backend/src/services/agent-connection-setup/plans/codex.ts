@@ -382,7 +382,7 @@ function toolsSteps(
     },
     // A sign-in that Codex keeps for the gateway goes before the helper's
     // token, and Codex stops when it runs out: the helper is the only one.
-    ...(helper ? ownSignInSteps(ctx, mcp) : []),
+    ...(helper ? ownSignInSteps(mcp) : []),
     {
       id: "codex.mcp.notice",
       part: "tools",
@@ -395,31 +395,17 @@ function toolsSteps(
 
 /**
  * Codex keeps its sign-in in the keyring, or in a file when there is none.
- * `codex mcp logout` clears both, but fails on a Linux computer with no
- * keyring even when Codex holds no sign-in. On Linux a step first clears
- * the file store alone; then the keyring's step has no part, so its
- * expected failure there is a line of the run and does not mark the tools
- * as waiting for a step by hand.
+ * `codex mcp logout` clears both, but fails whenever the keyring holds no
+ * sign-in for the gateway: on macOS and Windows, where a fresh setup never
+ * had one, and on a Linux computer with no keyring at all. So a step of the
+ * tools clears the file store alone, which succeeds when nothing is stored;
+ * the keyring's step has no part, so its failure is a line of the run and
+ * does not mark the tools as waiting for a step by hand. Codex cannot say
+ * whether a keyring sign-in is there (`codex mcp list` reports "unknown"
+ * for a gateway of the helper), so that line also says what to run.
  */
-function ownSignInSteps(
-  ctx: SetupScriptContext,
-  mcp: SetupScriptMcpSection,
-): ConnectStep[] {
+function ownSignInSteps(mcp: SetupScriptMcpSection): ConnectStep[] {
   const name = mcp.serverName;
-  const byHand = (command: string) =>
-    `Codex could not clear its own sign-in to "${name}". If Codex asks you to sign in, run ${command}.`;
-  if (ctx.platform !== "linux") {
-    return [
-      {
-        id: "codex.mcp.own-sign-in",
-        part: "tools",
-        type: "command",
-        argv: ["codex", "mcp", "logout", name],
-        onFailure: { warn: byHand(`codex mcp logout ${name}`) },
-        undo: {},
-      },
-    ];
-  }
   return [
     {
       id: "codex.mcp.own-sign-in.file",
@@ -434,9 +420,7 @@ function ownSignInSteps(
         name,
       ],
       onFailure: {
-        warn: byHand(
-          `codex -c mcp_oauth_credentials_store=file mcp logout ${name}`,
-        ),
+        warn: `Codex could not clear its own sign-in to "${name}". If Codex asks you to sign in, run codex -c mcp_oauth_credentials_store=file mcp logout ${name}.`,
       },
       undo: {},
     },
@@ -445,7 +429,7 @@ function ownSignInSteps(
       type: "command",
       argv: ["codex", "mcp", "logout", name],
       onFailure: {
-        warn: `Codex found no keyring here to clear a sign-in to "${name}" from.`,
+        warn: `Codex had no sign-in of its own to "${name}" in the keyring, or could not clear it. If Codex asks you to sign in, run codex mcp logout ${name}.`,
       },
       undo: {},
     },

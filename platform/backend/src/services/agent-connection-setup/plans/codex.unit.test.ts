@@ -329,47 +329,39 @@ describe("buildCodexPlan", () => {
     );
   });
 
-  test("with a grant Codex's own sign-in to the gateway is cleared, after the gateway is in config.toml", () => {
-    const built = plan(context(), { appVersion: "0.177.1" });
-    const ids = built.steps.map((s) => s.id);
-    expect(ids.indexOf("codex.mcp.own-sign-in")).toBe(
-      ids.indexOf("codex.mcp") + 1,
-    );
-    const cleared = step(built, "codex.mcp.own-sign-in", "command");
-    expect(cleared.argv).toEqual(["codex", "mcp", "logout", "prod_gateway"]);
-    expect(cleared.part).toBe("tools");
-    expect(cleared.undo).toEqual({});
-    expect(cleared.onFailure?.warn).toContain("codex mcp logout prod_gateway");
-    expect(ids).not.toContain("codex.mcp.own-sign-in.file");
-    // On Linux a desktop with a keyring keeps the sign-in there, and a
-    // computer with no keyring keeps it in a file, where `codex mcp logout`
-    // fails as it reaches for the keyring. A step of the tools clears the
-    // file; the keyring's step has no part, so that failure does not mark
-    // the tools as waiting for a step by hand.
-    const linux = plan(context({ platform: "linux" }), {
-      appVersion: "0.177.1",
-    });
-    const linuxIds = linux.steps.map((s) => s.id);
-    expect(linuxIds.indexOf("codex.mcp.own-sign-in.file")).toBe(
-      linuxIds.indexOf("codex.mcp") + 1,
-    );
-    expect(linuxIds.indexOf("codex.mcp.own-sign-in")).toBe(
-      linuxIds.indexOf("codex.mcp.own-sign-in.file") + 1,
-    );
-    const file = step(linux, "codex.mcp.own-sign-in.file", "command");
-    expect(file.part).toBe("tools");
-    expect(file.argv).toEqual([
-      "codex",
-      "-c",
-      "mcp_oauth_credentials_store=file",
-      "mcp",
-      "logout",
-      "prod_gateway",
-    ]);
-    const keyring = step(linux, "codex.mcp.own-sign-in", "command");
-    expect(keyring.part).toBeUndefined();
-    expect(keyring.argv).toEqual(["codex", "mcp", "logout", "prod_gateway"]);
-    expect(keyring.onFailure?.warn).toContain("no keyring");
+  // A keyring with no sign-in for the gateway makes `codex mcp logout` fail:
+  // on macOS and Windows a fresh setup always has none, and a Linux computer
+  // may have no keyring. A step of the tools clears the file store, which
+  // succeeds when nothing is stored; the keyring's step has no part, so its
+  // failure never marks the tools as waiting for a step by hand.
+  test("with a grant Codex's own sign-in to the gateway is cleared, after the gateway is in config.toml, on every system", () => {
+    for (const platform of ["macos", "windows", "linux"] as const) {
+      const built = plan(context({ platform }), { appVersion: "0.177.1" });
+      const ids = built.steps.map((s) => s.id);
+      expect(ids.indexOf("codex.mcp.own-sign-in.file")).toBe(
+        ids.indexOf("codex.mcp") + 1,
+      );
+      expect(ids.indexOf("codex.mcp.own-sign-in")).toBe(
+        ids.indexOf("codex.mcp.own-sign-in.file") + 1,
+      );
+      const file = step(built, "codex.mcp.own-sign-in.file", "command");
+      expect(file.part).toBe("tools");
+      expect(file.undo).toEqual({});
+      expect(file.argv).toEqual([
+        "codex",
+        "-c",
+        "mcp_oauth_credentials_store=file",
+        "mcp",
+        "logout",
+        "prod_gateway",
+      ]);
+      const keyring = step(built, "codex.mcp.own-sign-in", "command");
+      expect(keyring.part).toBeUndefined();
+      expect(keyring.argv).toEqual(["codex", "mcp", "logout", "prod_gateway"]);
+      expect(keyring.onFailure?.warn).toContain(
+        "codex mcp logout prod_gateway",
+      );
+    }
     // Without a grant Codex's own sign-in is the one in use.
     expect(plan(context()).steps.map((s) => s.id)).not.toContain(
       "codex.mcp.own-sign-in",

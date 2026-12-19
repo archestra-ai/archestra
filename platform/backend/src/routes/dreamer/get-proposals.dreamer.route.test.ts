@@ -289,12 +289,6 @@ describe("GET /api/dreamer/proposals", () => {
         },
       ],
     };
-    await db
-      .update(schema.dreamerProposalsTable)
-      // What an older version wrote: the column's type is today's body.
-      .set({ body: stored as unknown as DreamerProposalBody })
-      .where(eq(schema.dreamerProposalsTable.id, id));
-
     const expected = {
       ...current,
       weight: 0,
@@ -302,9 +296,20 @@ describe("GET /api/dreamer/proposals", () => {
       fit: null,
       additional_files: [{ ...stored.additional_files[0], fit: null }],
     };
-    expect((await read(ctx.carol, id)).body).toEqual(expected);
-    const [listed] = await list(ctx.carol);
-    expect(listed.body).toEqual(expected);
+    const { budget: ___, ...unbudgeted } = stored;
+    // What an older version wrote, and what a run it curated published after
+    // the upgrade: line counts and no budget of either kind.
+    for (const body of [stored, unbudgeted]) {
+      await db
+        .update(schema.dreamerProposalsTable)
+        // The column's type is today's body.
+        .set({ body: body as unknown as DreamerProposalBody })
+        .where(eq(schema.dreamerProposalsTable.id, id));
+
+      expect((await read(ctx.carol, id)).body).toEqual(expected);
+      const [listed] = await list(ctx.carol);
+      expect(listed.body).toEqual(expected);
+    }
   });
 
   test("citations from a known repo and an unknown one leave a proposal no repo", async () => {

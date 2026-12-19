@@ -219,8 +219,9 @@ function asRead<
 }
 
 /**
- * A body made before budgets were in tokens counts lines: its budget and fit
- * read as unknown, never as tokens.
+ * A body without `budget_tokens` was made before budgets were in tokens, or
+ * published by a run that curated before: whatever it counted, its budget and
+ * fit read as unknown, never as tokens. Zod drops the fields it counted them in.
  */
 const LegacyBodySchema = DreamerProposalBodySchema.omit({
   budget_tokens: true,
@@ -228,24 +229,22 @@ const LegacyBodySchema = DreamerProposalBodySchema.omit({
   additional_files: true,
 })
   .extend({
-    budget: z.number(),
+    budget_tokens: z.undefined().optional(),
     additional_files: z.array(
       DreamerProposalBodySchema.shape.additional_files.element.omit({
         fit: true,
       }),
     ),
   })
-  .transform(
-    ({ budget: _lines, additional_files, ...body }): DreamerProposalBody => ({
-      ...body,
-      budget_tokens: null,
+  .transform(({ additional_files, ...body }): DreamerProposalBody => ({
+    ...body,
+    budget_tokens: null,
+    fit: null,
+    additional_files: additional_files.map((file) => ({
+      ...file,
       fit: null,
-      additional_files: additional_files.map((file) => ({
-        ...file,
-        fit: null,
-      })),
-    }),
-  );
+    })),
+  }));
 
 const StoredBodySchema = z.union([DreamerProposalBodySchema, LegacyBodySchema]);
 

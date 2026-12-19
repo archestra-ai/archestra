@@ -728,7 +728,7 @@ jobs:
           report() {
             local title="$1" result="$2" pushed="$3" summary="$4" links="$5" ask="$6"
             if [[ "$result" == "failure" ]]; then
-              local line=":rotating_light: $title update failed. <$RUN_URL|View workflow run>"
+              local line="$title update failed. <$RUN_URL|View workflow run>"
               # One client can fail after another one pushed its update.
               if [[ "$pushed" == "true" && -n "$links" ]]; then
                 line+=" The run still proposed $summary: $links"

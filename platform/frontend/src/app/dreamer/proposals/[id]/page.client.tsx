@@ -18,10 +18,11 @@ import {
 import {
   budgetLabel,
   CHANGE_KIND_LABELS,
+  listProposals,
   netLinesLabel,
+  parseKindFilter,
   proposalTitle,
   sizeLabel,
-  sortProposals,
   weightLabel,
 } from "../../_parts/dreamer.utils";
 import { EntriesTable } from "../../_parts/entries-table";
@@ -71,7 +72,10 @@ export function ProposalPage({ id }: { id: string }) {
       sessions={null}
       pieces={data.supportPieces}
       corpusPieces={data.corpusPieces}
-      ids={sortProposals(list.data ?? []).map((item) => item.id)}
+      ids={listProposals(
+        list.data ?? [],
+        parseKindFilter(searchParams.get("kind")),
+      ).map((item) => item.id)}
       currentId={data.id}
       basePath="/dreamer/proposals"
       facts={<BudgetFacts proposal={data} />}

@@ -5,6 +5,7 @@ import type {
 import { describe, expect, it } from "vitest";
 import type { DreamerProposal, DreamerRun } from "./dreamer.query";
 import {
+  listProposals,
   ownerQuery,
   parseOwnerFilter,
   parseRunFilter,
@@ -17,7 +18,6 @@ import {
   serializeOwnerFilter,
   serializeRunFilter,
   sizeLabel,
-  sortProposals,
 } from "./dreamer.utils";
 
 describe("proposalDiff", () => {
@@ -160,22 +160,28 @@ describe("proposalStatusLabel", () => {
   });
 });
 
-describe("sortProposals", () => {
+describe("listProposals", () => {
+  const proposals = (
+    [
+      ["light", 0.1, "rule"],
+      ["heavy-a", 0.9, "setup"],
+      ["mid", 0.5, "rule"],
+      ["heavy-b", 0.9, "handoff"],
+    ] as const
+  ).map(([id, weight, changeKind]) => ({
+    id,
+    changeKind,
+    body: body({ weight }),
+  }));
+  const listed = (kind?: DreamerProposal["changeKind"]) =>
+    listProposals(proposals, kind).map((item) => item.id);
+
   it("puts the heaviest first, keeping equal weights in the server's order", () => {
-    const sorted = sortProposals(
-      [
-        ["light", 0.1],
-        ["heavy-a", 0.9],
-        ["mid", 0.5],
-        ["heavy-b", 0.9],
-      ].map(([id, weight]) => ({ id, body: body({ weight: Number(weight) }) })),
-    );
-    expect(sorted.map((item) => item.id)).toEqual([
-      "heavy-a",
-      "heavy-b",
-      "mid",
-      "light",
-    ]);
+    expect(listed()).toEqual(["heavy-a", "heavy-b", "mid", "light"]);
+  });
+
+  it("keeps only the proposals of the kind picked", () => {
+    expect(listed("rule")).toEqual(["mid", "light"]);
   });
 });
 

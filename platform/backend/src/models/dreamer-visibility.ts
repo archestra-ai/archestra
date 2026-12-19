@@ -8,9 +8,10 @@ import { dreamerSnapshotWithdrawnSql, pieceRefsOf } from "./dreamer-evidence";
 
 /**
  * Which items a list keeps: the team's ("shared"), the viewer's own
- * ("mine"), or those that cite one person (their user id). An insight or a
- * proposal is the team's when it is of the `team` scope, and the viewer's own
- * when it cites them and is not the team's. A record is its person's.
+ * ("mine"), or one person's (their user id). An insight or a proposal is the
+ * team's when it is of the `team` scope, and a person's own when it cites
+ * them and is not the team's; by user id, insights keep the team's that cite
+ * them too. A record is its person's.
  */
 export type DreamerOwnerFilter = "mine" | "shared" | (string & {});
 
@@ -85,13 +86,10 @@ export const dreamerVisibility = {
     if (owner === undefined) return undefined;
     if (owner === "shared")
       return eq(schema.dreamerProposalsTable.scope, "team");
-    if (owner === "mine") {
-      return and(
-        proposalCites(viewer.userId),
-        eq(schema.dreamerProposalsTable.scope, "personal"),
-      );
-    }
-    return proposalCites(owner);
+    return and(
+      proposalCites(owner === "mine" ? viewer.userId : owner),
+      eq(schema.dreamerProposalsTable.scope, "personal"),
+    );
   },
 
   /** A row of the insights table the viewer may see. */

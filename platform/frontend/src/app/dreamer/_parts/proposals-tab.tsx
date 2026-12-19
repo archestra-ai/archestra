@@ -1,5 +1,6 @@
 "use client";
 
+import type { DreamerChangeKind } from "@archestra/shared/dreamer";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Lightbulb } from "lucide-react";
 import { useMemo } from "react";
@@ -10,10 +11,10 @@ import { useRouter } from "@/lib/navigation";
 import { type DreamerProposal, useDreamerProposals } from "./dreamer.query";
 import {
   budgetLabel,
+  listProposals,
   listQuery,
   ofLabel,
   proposalStatusLabel,
-  sortProposals,
   weightLabel,
 } from "./dreamer.utils";
 import { goesToColumn, proposalColumn, ratingColumn } from "./proposal-columns";
@@ -32,13 +33,17 @@ export type RunListProps = {
 export function ProposalsTab({
   runId,
   owner,
+  kind,
   ready,
   hasActiveFilters,
   onClearFilters,
-}: RunListProps) {
+}: RunListProps & {
+  /** The kind of change to show; undefined for all. */
+  kind: DreamerChangeKind | undefined;
+}) {
   const router = useRouter();
   const local = useLocalMode();
-  const query = listQuery({ runId, owner });
+  const query = listQuery({ runId, owner, kind });
   // The local app has one person: a people count says nothing there. Its
   // table is the short one of its design: no weight or budget either.
   const columns = useMemo(
@@ -54,9 +59,9 @@ export function ProposalsTab({
     enabled: ready,
   });
   // A proposal's page steps through the list in this same order.
-  const sorted = useMemo(
-    () => sortProposals(proposals.data ?? []),
-    [proposals.data],
+  const listed = useMemo(
+    () => listProposals(proposals.data ?? [], kind),
+    [proposals.data, kind],
   );
 
   if (proposals.isLoadingError) {
@@ -71,7 +76,7 @@ export function ProposalsTab({
   return (
     <DataTable
       columns={columns}
-      data={sorted}
+      data={listed}
       fixedWidthColumnIds={FIXED_WIDTH}
       flexibleColumnIds={["proposal"]}
       hideSelectedCount

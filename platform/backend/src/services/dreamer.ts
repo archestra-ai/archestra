@@ -214,6 +214,24 @@ class DreamerService {
   }
 
   /**
+   * Delete all runs' data and, with `records`, every mined record, for the
+   * whole organization (`dreamerEvidence.clean`); the route lets only its
+   * admins. Refused while a run is queued or running.
+   */
+  async cleanData(params: {
+    caller: DreamerViewer;
+    records: boolean;
+  }): Promise<void> {
+    const { caller, records } = params;
+    const { organizationId, userId } = caller;
+    const outcome = await dreamerEvidence.clean({ organizationId, records });
+    if (outcome === "run_in_progress") {
+      throw new ApiError(409, "A run is in progress. Stop it first.");
+    }
+    logger.info({ organizationId, userId, records }, "Dreamer data cleaned");
+  }
+
+  /**
    * The people the owner filter offers: for a dreamer admin, everyone with a
    * record, names anonymized but their own; for anyone else, none.
    */

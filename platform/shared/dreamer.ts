@@ -853,7 +853,7 @@ export type DreamerTrajectory = z.infer<typeof DreamerTrajectorySchema>;
 /**
  * Which items a list keeps: "mine" (with an entry of the caller, and not the
  * team's), "shared" (the team's), or the user id of one person (with an entry
- * of theirs). Missing: all.
+ * of theirs; a proposal, only when it is not the team's). Missing: all.
  */
 export const DreamerOwnerFilterSchema = z.union([
   z.enum(["mine", "shared"]),
@@ -869,6 +869,10 @@ export const ListDreamerRunItemsQuerySchema = z.object({
   runId: z.string().uuid().optional(),
   owner: DreamerOwnerFilterSchema.optional(),
 });
+
+/** Deletes all runs' data for everyone; with `records`, the mined records too. */
+export const CleanDreamerDataBodySchema = z.object({ records: z.boolean() });
+export type CleanDreamerDataBody = z.infer<typeof CleanDreamerDataBodySchema>;
 
 /**
  * Whether the caller is a dreamer admin, and the people the owner filter

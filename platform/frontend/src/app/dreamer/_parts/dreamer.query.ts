@@ -257,6 +257,19 @@ export function useDeleteDreamerRecord() {
   });
 }
 
+/** Delete all runs' data and, on demand, the mined records, for everyone. */
+export function useCleanDreamerData() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: shared.CleanDreamerDataBody) =>
+      post<{ success: boolean }>({ url: "/api/dreamer/clean", body }),
+    onSuccess: () => toast.success("Data deleted"),
+    // A 409 means someone started a run meanwhile.
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: dreamerKeys.all }),
+  });
+}
+
 export function isRunActive(run: DreamerRun): boolean {
   return run.status === "queued" || run.status === "running";
 }

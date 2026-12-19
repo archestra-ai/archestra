@@ -1,13 +1,14 @@
-import type {
-  DreamerChangeKind,
-  DreamerEntry,
-  DreamerHandoff,
-  DreamerHandoffOwner,
-  DreamerInsightKind,
-  DreamerProposalBody,
-  DreamerProposalFit,
-  DreamerScope,
-  DreamerSkipReason,
+import {
+  type DreamerChangeKind,
+  DreamerChangeKindSchema,
+  type DreamerEntry,
+  type DreamerHandoff,
+  type DreamerHandoffOwner,
+  type DreamerInsightKind,
+  type DreamerProposalBody,
+  type DreamerProposalFit,
+  type DreamerScope,
+  type DreamerSkipReason,
 } from "@archestra/shared/dreamer";
 import { format } from "date-fns/format";
 import { parseISO } from "date-fns/parseISO";
@@ -188,13 +189,16 @@ export function proposalDiff(proposal: DreamerProposal): DiffFile[] {
 }
 
 /**
- * The order proposals are listed and stepped through: the heaviest first;
- * equal weights keep the server's order (the sort is stable).
+ * The proposals as they are listed and stepped through: those of the kind
+ * (undefined for all), the heaviest first; equal weights keep the server's
+ * order (the sort is stable).
  */
-export function sortProposals<T extends Pick<DreamerProposal, "body">>(
-  proposals: T[],
-): T[] {
-  return [...proposals].sort((a, b) => b.body.weight - a.body.weight);
+export function listProposals<
+  T extends Pick<DreamerProposal, "body" | "changeKind">,
+>(proposals: T[], kind: DreamerChangeKind | undefined): T[] {
+  return proposals
+    .filter((proposal) => kind === undefined || proposal.changeKind === kind)
+    .sort((a, b) => b.body.weight - a.body.weight);
 }
 
 /**
@@ -261,10 +265,12 @@ export function trajectoriesHref(runId: string, scopeKey?: string): string {
 export function listQuery(params: {
   runId: string | undefined;
   owner: string | undefined;
+  kind?: DreamerChangeKind;
 }): string {
   const query = new URLSearchParams();
   if (params.runId) query.set("run", params.runId);
   if (params.owner) query.set("owner", params.owner);
+  if (params.kind) query.set("kind", params.kind);
   const text = query.toString();
   return text ? `?${text}` : "";
 }
@@ -323,6 +329,18 @@ export function ownerQuery(
 
 /** The owner select's value for all, which the URL leaves out. */
 export const OWNER_ALL = "all";
+
+// === The kind filter ===
+
+/** The `kind` URL parameter of the proposals; undefined for all kinds. */
+export function parseKindFilter(
+  raw: string | null,
+): DreamerChangeKind | undefined {
+  return DreamerChangeKindSchema.safeParse(raw).data;
+}
+
+/** The kind select's value for all, which the URL leaves out. */
+export const KIND_ALL = "all";
 
 // === The run filter ===
 

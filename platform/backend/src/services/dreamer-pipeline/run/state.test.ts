@@ -1,9 +1,9 @@
+import { describe, expect, test } from "vitest";
 import {
   DreamerUnknownStateError,
   parseRunState,
   STATE_VERSION,
 } from "@/services/dreamer-pipeline/run/state";
-import { describe, expect, test } from "vitest";
 
 describe("parseRunState", () => {
   test.each([4, 5, 6, STATE_VERSION])(

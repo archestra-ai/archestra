@@ -7,6 +7,7 @@ import { QueryLoadError } from "@/components/query-load-error";
 import { Button } from "@/components/ui/button";
 import { DataTable } from "@/components/ui/data-table";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
+import { useLocalMode } from "@/lib/local-mode.context";
 import { useRouter } from "@/lib/navigation";
 import { DeleteRecordDialog } from "./delete-record-dialog";
 import { MonoChip, TitleCell } from "./dreamer-ui";
@@ -33,7 +34,9 @@ export function RecordsTab({
   const records = useDreamerRecords({ limit: pageSize, offset, owner });
   const people = useDreamerPeople();
   const me = people.data?.userId;
-  const admin = people.data?.admin ?? false;
+  const local = useLocalMode();
+  // One person in the local app: whose a record is goes without saying.
+  const showPerson = (people.data?.admin ?? false) && !local;
   const [deleting, setDeleting] = useState<string | null>(null);
 
   const columns = useMemo<ColumnDef<DreamerRecordSummary>[]>(
@@ -48,7 +51,7 @@ export function RecordsTab({
           />
         ),
       },
-      ...(admin
+      ...(showPerson
         ? [
             {
               id: "person",
@@ -103,7 +106,7 @@ export function RecordsTab({
           ),
       },
     ],
-    [admin, me],
+    [showPerson, me],
   );
 
   if (records.isLoadingError) {
@@ -132,7 +135,11 @@ export function RecordsTab({
         isLoading={records.isPending}
         emptyIcon={FileText}
         emptyMessage="No records yet"
-        emptyDescription="Send your Claude Code sessions from this machine."
+        emptyDescription={
+          local
+            ? "A run reads your Claude Code sessions."
+            : "Send your Claude Code sessions from this machine."
+        }
         onRowClick={(record) => router.push(`/dreamer/records/${record.id}`)}
       />
       <DeleteRecordDialog

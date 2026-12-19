@@ -24,6 +24,7 @@ import {
   useMyDelegations,
   useRevokeDelegation,
 } from "@/lib/service-account-delegation.query";
+import { cn } from "@/lib/utils/tailwind";
 
 const PAUSED_REASON_LABELS: Record<
   MyDelegation["pausedReasons"][number],
@@ -105,7 +106,8 @@ export function DelegationsSection() {
     {
       id: "status",
       header: "Status",
-      size: 110,
+      // Fits "Needs approval" and its glyph, which do not wrap.
+      size: 140,
       cell: ({ row }) => <Status delegation={row.original} />,
     },
     {
@@ -152,12 +154,14 @@ export function DelegationsSection() {
       className="scroll-mt-6"
       title="Acting on your behalf"
       description="Service accounts that run agents with your connections."
+      // Beside the title on a phone, where the table drops below the label
+      // and the count would otherwise sit between the description and it.
+      titleExtra={
+        awaiting > 0 && <WaitingForYou count={awaiting} className="md:hidden" />
+      }
       headerExtra={
         awaiting > 0 && (
-          <span className="flex items-center gap-1.5 text-xs font-medium text-sidebar-attention-foreground">
-            <OnboardingDot label="" />
-            <span>{awaiting} waiting for you</span>
-          </span>
+          <WaitingForYou count={awaiting} className="hidden md:flex" />
         )
       }
     >
@@ -242,5 +246,25 @@ function Status({ delegation }: { delegation: MyDelegation }) {
         . Approve again to resume.
       </TooltipContent>
     </Tooltip>
+  );
+}
+
+function WaitingForYou({
+  count,
+  className,
+}: {
+  count: number;
+  className?: string;
+}) {
+  return (
+    <span
+      className={cn(
+        "flex items-center gap-1.5 text-xs font-medium text-sidebar-attention-foreground",
+        className,
+      )}
+    >
+      <OnboardingDot label="" />
+      <span>{count} waiting for you</span>
+    </span>
   );
 }

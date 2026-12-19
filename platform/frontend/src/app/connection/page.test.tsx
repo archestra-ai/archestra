@@ -40,6 +40,7 @@ import { useConnectedDevices } from "@/lib/connected-device.query";
 import { useGuardrailsDeployment } from "@/lib/guardrails-deployment.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { useLlmProxy } from "@/lib/llm-proxy.query";
+import { LocalModeProvider } from "@/lib/local-mode.context";
 import { useInternalMcpCatalog } from "@/lib/mcp/internal-mcp-catalog.query";
 import { useRouter, useSearchParams } from "@/lib/navigation";
 import { useOrganization } from "@/lib/organization.query";
@@ -576,6 +577,34 @@ describe("ConnectPage (no connect request)", () => {
         .closest("tr")
         ?.querySelector("[data-state]"),
     ).toHaveClass("invisible");
+  });
+
+  it("the local app does not read the organization's computers for the dots", () => {
+    vi.mocked(useConnectedDevices).mockReturnValue({
+      data: undefined,
+    } as unknown as ReturnType<typeof useConnectedDevices>);
+    mockConnected({
+      appSignedIn: true,
+      clients: [
+        {
+          clientId: "claude-code",
+          name: "Claude Code",
+          lastConnectedAt: "2026-01-02T00:00:00.000Z",
+          deviceNames: ["work-laptop"],
+          lastSeenAt: null,
+        },
+      ],
+    });
+    render(
+      <LocalModeProvider>
+        <ConnectionPage />
+      </LocalModeProvider>,
+    );
+
+    expect(
+      screen.getByRole("region", { name: /Your local agents/ }),
+    ).toHaveTextContent("Claude Code");
+    expect(useConnectedDevices).toHaveBeenCalledWith({ enabled: false });
   });
 
   it("ends the devices with a row for a new device: its button connects this computer, then the app as a download or with the CLI", async () => {

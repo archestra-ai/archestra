@@ -239,6 +239,8 @@ class DreamerApplyModel {
         : and(
             eq(proposals.scope, "personal"),
             eq(applies.sink, "archestra_cli"),
+            // Applied on this person's computer, not only cited by them now.
+            eq(applies.userId, params.scope.owner),
             proposalCitesOnly(params.scope.owner),
           );
     return db

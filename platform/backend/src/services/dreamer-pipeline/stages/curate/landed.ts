@@ -49,9 +49,12 @@ export async function landedProposals(params: {
       rationale_excerpt: excerpt(row.body.rationale),
     });
   }
-  return landed
-    .sort((a, b) => b.merged_at.localeCompare(a.merged_at))
-    .slice(0, LANDED_MAX);
+  return (
+    landed
+      // Hosts keep their own offsets: compare instants, not strings.
+      .sort((a, b) => Date.parse(b.merged_at) - Date.parse(a.merged_at))
+      .slice(0, LANDED_MAX)
+  );
 }
 
 // === internal ===
@@ -62,8 +65,9 @@ const LANDED_MAX = 40;
 const EXCERPT_CHARS = 300;
 
 function excerpt(text: string): string {
-  const flat = text.replace(/\s+/g, " ").trim();
+  // By code point, so a cut never splits a surrogate pair.
+  const flat = [...text.replace(/\s+/g, " ").trim()];
   return flat.length <= EXCERPT_CHARS
-    ? flat
-    : `${flat.slice(0, EXCERPT_CHARS - 1)}…`;
+    ? flat.join("")
+    : `${flat.slice(0, EXCERPT_CHARS - 1).join("")}…`;
 }

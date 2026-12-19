@@ -329,68 +329,54 @@ describe("buildCodexPlan", () => {
     );
   });
 
-  test("with a grant Codex's own sign-in to the gateway is cleared, after the gateway is in config.toml", () => {
-    const built = plan(context(), { appVersion: "0.177.1" });
-    const ids = built.steps.map((s) => s.id);
-    expect(ids.indexOf("codex.mcp.own-sign-in")).toBe(
-      ids.indexOf("codex.mcp") + 1,
-    );
-    const cleared = step(built, "codex.mcp.own-sign-in", "command");
-    expect(cleared.argv).toEqual(["codex", "mcp", "logout", "prod_gateway"]);
-    expect(cleared.part).toBe("tools");
-    expect(cleared.undo).toEqual({});
-    expect(cleared.onFailure?.warn).toContain("codex mcp logout prod_gateway");
-    expect(ids).not.toContain("codex.mcp.own-sign-in.file");
-    // On Linux a desktop with a keyring keeps the sign-in there, and a
-    // computer with no keyring keeps it in a file, where `codex mcp logout`
-    // fails as it reaches for the keyring. A step of the tools clears the
-    // file; the keyring's step has no part, so that failure does not mark
-    // the tools as waiting for a step by hand.
-    const linux = plan(context({ platform: "linux" }), {
-      appVersion: "0.177.1",
-    });
-    const linuxIds = linux.steps.map((s) => s.id);
-    expect(linuxIds.indexOf("codex.mcp.own-sign-in.file")).toBe(
-      linuxIds.indexOf("codex.mcp") + 1,
-    );
-    expect(linuxIds.indexOf("codex.mcp.own-sign-in")).toBe(
-      linuxIds.indexOf("codex.mcp.own-sign-in.file") + 1,
-    );
-    const file = step(linux, "codex.mcp.own-sign-in.file", "command");
-    expect(file.part).toBe("tools");
-    expect(file.argv).toEqual([
-      "codex",
-      "-c",
-      "mcp_oauth_credentials_store=file",
-      "mcp",
-      "logout",
-      "prod_gateway",
-    ]);
-    const keyring = step(linux, "codex.mcp.own-sign-in", "command");
-    expect(keyring.part).toBeUndefined();
-    expect(keyring.argv).toEqual(["codex", "mcp", "logout", "prod_gateway"]);
-    expect(keyring.onFailure?.warn).toContain("no keyring");
+  // A keyring with no sign-in for the gateway makes `codex mcp logout` fail:
+  // on macOS and Windows a fresh setup always has none, and a Linux computer
+  // may have no keyring. A step of the tools clears the file store, which
+  // succeeds when nothing is stored; the keyring's step has no part, so its
+  // failure never marks the tools as waiting for a step by hand.
+  test("with a grant Codex's own sign-in to the gateway is cleared, after the gateway is in config.toml, on every system", () => {
+    for (const platform of ["macos", "windows", "linux"] as const) {
+      const built = plan(context({ platform }), { appVersion: "0.177.1" });
+      const ids = built.steps.map((s) => s.id);
+      expect(ids.indexOf("codex.mcp.own-sign-in.file")).toBe(
+        ids.indexOf("codex.mcp") + 1,
+      );
+      expect(ids.indexOf("codex.mcp.own-sign-in")).toBe(
+        ids.indexOf("codex.mcp.own-sign-in.file") + 1,
+      );
+      const file = step(built, "codex.mcp.own-sign-in.file", "command");
+      expect(file.part).toBe("tools");
+      expect(file.undo).toEqual({});
+      expect(file.argv).toEqual([
+        "codex",
+        "-c",
+        "mcp_oauth_credentials_store=file",
+        "mcp",
+        "logout",
+        "prod_gateway",
+      ]);
+      const keyring = step(built, "codex.mcp.own-sign-in", "command");
+      expect(keyring.part).toBeUndefined();
+      expect(keyring.argv).toEqual(["codex", "mcp", "logout", "prod_gateway"]);
+      expect(keyring.onFailure?.warn).toContain(
+        "codex mcp logout prod_gateway",
+      );
+    }
     // Without a grant Codex's own sign-in is the one in use.
     expect(plan(context()).steps.map((s) => s.id)).not.toContain(
       "codex.mcp.own-sign-in",
     );
   });
 
-  test("with a grant a Codex before the helper keeps its own sign-in, and the run says why", () => {
+  // Under a grant the program's login is the only one: a Codex that cannot
+  // get the gateway's token from the program gets no tools, never a sign-in.
+  test("with a grant a Codex before the helper gets no tools and no sign-in, and the run says why", () => {
     for (const appVersion of ["0.151.9", null]) {
       const built = plan(context(), { appVersion });
-      expect(step(built, "codex.mcp", "tomlSet").value).not.toHaveProperty(
-        "http_headers_helper",
-      );
-      expect(built.steps.map((s) => s.id)).not.toContain(
-        "codex.mcp.own-sign-in",
-      );
-      expect(built.ending.signIn?.argv).toEqual([
-        "codex",
-        "mcp",
-        "login",
-        "prod_gateway",
-      ]);
+      expect(
+        built.steps.filter((s) => s.part === "tools" || s.id === "codex.mcp"),
+      ).toEqual([]);
+      expect(built.ending.signIn).toBeNull();
       const note = step(built, "codex.mcp.too-old", "note");
       expect(note.level).toBe("warn");
       expect(note.text).toContain("Codex 0.152.0 or later");
@@ -398,20 +384,19 @@ describe("buildCodexPlan", () => {
         appVersion !== null,
       );
     }
-    // A setup with no tools has nothing to sign in to.
+    // A setup with no tools has nothing to warn about.
     const proxyOnly = plan(context({ mcp: null }), { appVersion: null });
     expect(proxyOnly.steps.map((s) => s.id)).not.toContain("codex.mcp.too-old");
   });
 
-  test("with a grant an address that cmd cannot take as one word keeps Codex's own sign-in", () => {
+  test("with a grant an address that cmd cannot take as one word gets no tools and no sign-in", () => {
     const built = plan(
       context({ mcp: { ...MCP, url: `${ORIGIN}/v1/mcp/prod%20gateway` } }),
       { appVersion: "0.177.1" },
     );
-    expect(step(built, "codex.mcp", "tomlSet").value).not.toHaveProperty(
-      "http_headers_helper",
-    );
-    expect(built.ending.signIn?.argv?.[2]).toBe("login");
+    expect(built.steps.map((s) => s.id)).not.toContain("codex.mcp");
+    expect(built.ending.signIn).toBeNull();
+    expect(step(built, "codex.mcp.address", "note").level).toBe("warn");
     expect(built.steps.map((s) => s.id)).not.toContain("codex.mcp.too-old");
   });
 

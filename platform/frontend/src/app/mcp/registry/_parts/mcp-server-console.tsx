@@ -262,14 +262,14 @@ export function McpServerConsole({
             onClick={() => shell.setFocusTerminal(true)}
             icon={<SquareTerminal />}
             label="Type"
-            tip="Click inside the terminal to type and use the running app's controls."
+            tip="Keys and clicks go to the app."
           />
           <SegButton
             active={!shell.focusTerminal}
             onClick={() => shell.setFocusTerminal(false)}
             icon={<TextSelect />}
             label="Select text"
-            tip="Select and copy text with the browser. Typing and clicks are not sent to the running app."
+            tip="Copy with the browser. The app gets no input."
           />
         </div>
       );

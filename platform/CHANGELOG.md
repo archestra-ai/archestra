@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.4.52](https://github.com/archestra-ai/archestra/compare/platform-v1.4.51...platform-v1.4.52) (2026-12-19)
+
+
+### Bug Fixes
+
+* **agent-runtime:** pick up a rotated GitHub user token in running runs (backport release/1.4) ([#12630](https://github.com/archestra-ai/archestra/issues/12630)) ([e2d9e29](https://github.com/archestra-ai/archestra/commit/e2d9e29f8fc701f0250be8e5084e77e949b856a7))
+
+
+### Miscellaneous Chores
+
+* update client versions (release/1.4) ([#12518](https://github.com/archestra-ai/archestra/issues/12518)) ([69d47fe](https://github.com/archestra-ai/archestra/commit/69d47fe0a6019a41273d589af02c3f381b04423b))
+* update client versions (release/1.4) ([#12581](https://github.com/archestra-ai/archestra/issues/12581)) ([ffc42ba](https://github.com/archestra-ai/archestra/commit/ffc42ba4b256812d722084b181a27f1d5a026c64))
+
 ## [1.4.51](https://github.com/archestra-ai/archestra/compare/platform-v1.4.50...platform-v1.4.51) (2026-12-17)
 
 

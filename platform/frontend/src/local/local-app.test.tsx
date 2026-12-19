@@ -18,24 +18,24 @@ import { localRoutes } from "./local-app";
 import { LOCAL_SESSION_STORAGE_KEY, startLocalSession } from "./local-session";
 
 /**
- * The local app against the local server's responses: every page opens,
- * and it asks for nothing outside `/api/dreamer/`.
- *
- * The responses are hand-made until the local server writes its own; then
- * this points at `archestra-rs/local-server/tests/fixtures/responses`.
+ * The local app against the local server's own responses
+ * (`archestra-rs/local-server/tests/fixtures/responses`, written by its route
+ * test from a run of its fake model): every page opens, and it asks for
+ * nothing outside `/api/dreamer/`.
  */
 const FIXTURES_DIR = path.resolve(
   import.meta.dirname,
-  "../../../shared/fixtures/dreamer-local/responses",
+  "../../../archestra-rs/local-server/tests/fixtures/responses",
 );
 
 const API_ORIGIN = "http://localhost:9000";
-const RUN_ID = "11111111-1111-4111-8111-111111111111";
-const PERSONAL_PROPOSAL = "44444444-4444-4444-8444-444444444441";
-const TEAM_PROPOSAL = "44444444-4444-4444-8444-444444444442";
-const INSIGHT = "33333333-3333-4333-8333-333333333331";
-const RECORD = "22222222-2222-4222-8222-222222222221";
-const TRAJECTORY = "55555555-5555-4555-8555-555555555551";
+const RUN_ID = "00000000-0000-4000-8000-000000000001";
+const PERSONAL_PROPOSAL = "00000000-0000-4000-8000-000000000006";
+const TEAM_PROPOSAL = "00000000-0000-4000-8000-000000000007";
+const INSIGHT = "00000000-0000-4000-8000-000000000005";
+const RECORD = "00000000-0000-4000-8000-000000000002";
+/** The run's first trajectory, which its page opens; the fixture is the second one's. */
+const TRAJECTORY = "00000000-0000-4000-8000-000000000008";
 
 /** The fixture each GET answers with, by path. */
 const GETS: Record<string, string> = {
@@ -86,8 +86,8 @@ describe("the local app", () => {
     const router = renderAt("/");
 
     // `/` opens Nocturne, on the proposals.
-    await screen.findByText(
-      "Two sessions lost time to the wrong test database.",
+    await screen.findAllByText(
+      "Both sessions reran the suite in strict mode by hand.",
     );
     expect(router.state.location.pathname).toBe("/dreamer");
     // One person: no filter by person.
@@ -108,20 +108,18 @@ describe("the local app", () => {
     ).toBeNull();
 
     await go(router, "/dreamer?tab=insights");
-    await screen.findByText("Widget tests are run by hand");
+    await screen.findAllByText("strict mode is set by hand");
 
     await go(router, `/dreamer/insights/${INSIGHT}`);
-    await screen.findByText(
-      "The widget tests ran against the development database twice and failed.",
-    );
+    await screen.findAllByText("Each rerun sets the strict flag by hand.");
 
     await go(router, "/dreamer?tab=records");
-    await screen.findByText("Add a widget filter");
+    await screen.findAllByText(/nocturne-demo/);
     // Whose a record is goes without saying.
     expect(screen.queryByRole("columnheader", { name: "Person" })).toBeNull();
 
     await go(router, `/dreamer/records/${RECORD}`);
-    await screen.findByText("Ran the widget tests");
+    await screen.findAllByText("ran the suite without strict mode");
 
     await go(router, `/dreamer/runs/${RUN_ID}/trajectories`);
     await screen.findAllByText(/submit_proposal/);

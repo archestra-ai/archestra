@@ -182,6 +182,11 @@ export const DreamerRunSchema = z.object({
   stage: DreamerRunStageSchema.nullable(),
   /** How many model calls the run made so far. */
   callsDone: z.number().int(),
+  /**
+   * What the run spent so far in USD, at the models' list prices. Only the
+   * local app knows it; null when no price was known.
+   */
+  costUsd: z.number().nullable().optional(),
 });
 export type DreamerRun = z.infer<typeof DreamerRunSchema>;
 

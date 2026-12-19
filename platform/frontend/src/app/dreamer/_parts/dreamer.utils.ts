@@ -67,7 +67,12 @@ export function runStatusLabel(run: DreamerRun): string {
   if (run.status === "failed") return `Failed: ${run.error ?? "unknown error"}`;
   if (run.status === "queued") return "Queued";
   if (run.status === "running" && run.stage === "miner") {
-    return `Miner ${run.sessionsMined}/${run.sessions ?? 0}`;
+    return [
+      `Miner ${run.sessionsMined}/${run.sessions ?? 0}`,
+      costLabel(run.costUsd),
+    ]
+      .filter(Boolean)
+      .join(" · ");
   }
   const step =
     run.status === "done"
@@ -82,7 +87,15 @@ export function runStatusLabel(run: DreamerRun): string {
     run.sessions === null ? null : countLabel(run.sessions, "piece", "pieces");
   // A done run keeps a note of what it could not finish.
   const notice = run.status === "done" ? run.error : null;
-  return [step, calls, pieces, notice].filter(Boolean).join(" · ");
+  return [step, calls, pieces, costLabel(run.costUsd), notice]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+/** "$0.0090", "$1.24": what a local run spent; null when it is not known. */
+export function costLabel(costUsd: number | null | undefined): string | null {
+  if (costUsd === null || costUsd === undefined) return null;
+  return `$${costUsd.toFixed(costUsd < 0.1 ? 4 : 2)}`;
 }
 
 /** A session day (`YYYY-MM-DD`) or a timestamp as "3 Dec". */

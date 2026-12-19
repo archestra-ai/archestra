@@ -174,6 +174,14 @@ describe("runStatusLabel", () => {
       "Done · 3 calls · 2 pieces",
     ],
     [
+      { status: "done", callsDone: 9, sessions: 2, costUsd: 0.009 },
+      "Done · 9 calls · 2 pieces · $0.0090",
+    ],
+    [
+      { stage: "miner", sessions: 5, sessionsMined: 2, costUsd: 0.4567 },
+      "Miner 2/5 · $0.46",
+    ],
+    [
       {
         status: "done",
         callsDone: 3,

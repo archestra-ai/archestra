@@ -766,8 +766,9 @@ jobs:
   # (start at login, tray icon, process handling). Each system builds and
   # tests it, so a change for one cannot break another with no signal. It is
   # a Cargo workspace of its own, apart from platform/archestra-rs.
-  # Lint affected PRs and merge groups. Both desktop and platform releases
-  # run the tests on all three operating systems, as does the nightly run.
+  # Lint affected PRs and merge groups, and test them on Linux. Both desktop
+  # and platform releases run the tests on all three operating systems, as
+  # does the nightly run.
   desktop-checks:
     name: Desktop Checks (${{ matrix.os }})
     needs: [changed-inputs]
@@ -847,17 +848,33 @@ jobs:
       - name: Install clippy
         run: rustup component add clippy
 
+      # Tests run on every system for desktop and platform releases and
+      # nightly, and on Linux for any other change to the program's inputs,
+      # so a change learns of a broken test before the release PR does.
+      - name: Decide whether the tests run
+        id: tests
+        env:
+          FULL: ${{ github.event_name == 'schedule' || needs.changed-inputs.outputs.desktop == 'true' }}
+          STATIC: ${{ needs.changed-inputs.outputs.desktop_static == 'true' }}
+        run: |
+          if [[ "$FULL" == true || ( "$STATIC" == true && "$RUNNER_OS" == Linux ) ]]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
       # The pages of the local app (macOS and Linux), embedded in the
-      # program as release builds embed them: the build and the tests see
-      # the same files. Windows has no local app.
+      # program as release builds embed them: the tests see the same files.
+      # Lint does not need them, so a run without tests skips the install.
+      # Windows has no local app.
       - name: Setup node and pnpm for the local app's pages
-        if: runner.os != 'Windows'
+        if: runner.os != 'Windows' && steps.tests.outputs.run == 'true'
         uses: $/.github/actions/setup-env
         with:
           working-directory: ./platform
 
       - name: Build the local app's pages
-        if: runner.os != 'Windows'
+        if: runner.os != 'Windows' && steps.tests.outputs.run == 'true'
         working-directory: ./platform
         run: |
           pnpm --dir frontend build:local
@@ -876,19 +893,23 @@ jobs:
       - name: Rust lint with the dev commands
         run: cargo clippy --all-targets --locked --features dev-commands -- -D warnings
 
-      # The tests run small MCP servers in Python, which each runner has
-      # (`python` on Windows, `python3` elsewhere).
-      - name: Rust tests
-        if: github.event_name == 'schedule' || needs.changed-inputs.outputs.desktop == 'true'
-        run: cargo test --locked
+      # Each test in a process of its own: see .config/nextest.toml.
+      - name: Install cargo-nextest
+        if: steps.tests.outputs.run == 'true'
+        uses: taiki-e/install-action@v2.90.19
+        with:
+          tool: cargo-nextest@0.9.152
 
-      # On Linux only: the dev commands serve the backend's parity tests and
-      # the clean-image check, which run on Linux, and clippy above compiles
-      # them on every system. A second full suite on macOS and Windows cost
-      # three to four minutes of the queue's longest job.
-      - name: Rust tests with the dev commands
-        if: runner.os == 'Linux' && (github.event_name == 'schedule' || needs.changed-inputs.outputs.desktop == 'true')
-        run: cargo test --locked --features dev-commands
+      # The tests run small MCP servers in Python, which each runner has
+      # (`python` on Windows, `python3` elsewhere). Linux runs them with the
+      # dev commands, which the backend's parity tests and the clean-image
+      # check use there; macOS and Windows run them without, which includes
+      # the tests that a build without the feature has no `dev` command.
+      - name: Rust tests
+        if: steps.tests.outputs.run == 'true'
+        env:
+          FEATURES: ${{ runner.os == 'Linux' && '--features dev-commands' || '' }}
+        run: cargo nextest run --locked --profile ci $FEATURES
 
   # The archestra program on a Linux computer with no Node and no Python,
   # once with git and once without it: git is needed only for skills and

@@ -225,6 +225,7 @@ Required RBAC permission: [`organizationSettings:update`](/docs/reference/permis
 |-----------|------|----------|-------------|
 | `playwrightMcpEnabled` | `boolean` | No |  |
 | `allowChatFileUploads` | `boolean` | No |  |
+| `fileStorageBlobProviderId` | `string \| null` | No | The blob provider new uploaded files are written to. `null` stores them in the database. Files already stored stay where they are. |
 | `allowUnauthenticatedLlmProxyRequests` | `boolean` | No |  |
 | `keepMediaInLogs` | `boolean` | No |  |
 | `blockUnpricedModels` | `boolean` | No | Refuse LLM proxy requests to models with no price (the ones charged at the default estimate) with a 403, until an administrator sets the model's price. |

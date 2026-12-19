@@ -3,7 +3,11 @@ import type {
   GcsBlobProviderConfig,
   GcsBlobProviderCredentials,
 } from "@/types/blob-provider";
-import { BlobProvider, describeBlobProviderError } from "./blob-provider";
+import {
+  type BlobObject,
+  BlobProvider,
+  describeBlobProviderError,
+} from "./blob-provider";
 
 /**
  * A Google Cloud Storage bucket, written through the Cloud Storage JSON API
@@ -86,16 +90,31 @@ export class GcsBlobProvider extends BlobProvider {
     return describeBlobProviderError(error);
   }
 
+  protected isAlreadyExists(error: unknown): boolean {
+    const gaxios = error as {
+      status?: number;
+      response?: { status?: number };
+    } | null;
+    // The `ifGenerationMatch=0` precondition failed: a live object exists.
+    return (gaxios?.response?.status ?? gaxios?.status) === 412;
+  }
+
   protected async putObject(params: {
     key: string;
     body: Buffer | string;
     contentType: string;
+    ifAbsent: boolean;
   }): Promise<void> {
     const client = await this.auth.getClient();
     await client.request({
       url: `${API}/upload/storage/v1/b/${encodeURIComponent(this.bucket)}/o`,
       method: "POST",
-      params: { uploadType: "media", name: params.key },
+      params: {
+        uploadType: "media",
+        name: params.key,
+        // Generation 0 means "no live object": the write is then a create.
+        ...(params.ifAbsent ? { ifGenerationMatch: 0 } : {}),
+      },
       headers: { "Content-Type": params.contentType },
       timeout: REQUEST_TIMEOUT_MS,
       body:
@@ -124,6 +143,39 @@ export class GcsBlobProvider extends BlobProvider {
       method: "DELETE",
       timeout: REQUEST_TIMEOUT_MS,
     });
+  }
+
+  protected async listObjects(prefix: string): Promise<BlobObject[]> {
+    const client = await this.auth.getClient();
+    const objects: BlobObject[] = [];
+    let pageToken: string | undefined;
+    do {
+      const response = await client.request<{
+        items?: { name: string; size?: string; updated?: string }[];
+        nextPageToken?: string;
+      }>({
+        url: `${API}/storage/v1/b/${encodeURIComponent(this.bucket)}/o`,
+        method: "GET",
+        params: {
+          prefix,
+          delimiter: "/",
+          fields: "items(name,size,updated),nextPageToken",
+          ...(pageToken ? { pageToken } : {}),
+        },
+        timeout: REQUEST_TIMEOUT_MS,
+      });
+      for (const item of response.data.items ?? []) {
+        // An object at the prefix itself is a folder marker, not a file.
+        if (item.name === prefix) continue;
+        objects.push({
+          key: item.name,
+          size: Number(item.size ?? 0),
+          modifiedAt: item.updated ? new Date(item.updated) : new Date(0),
+        });
+      }
+      pageToken = response.data.nextPageToken;
+    } while (pageToken);
+    return objects;
   }
 
   protected locationOf(key: string): string {

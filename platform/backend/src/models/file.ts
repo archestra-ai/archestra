@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, isNull } from "drizzle-orm";
+import { and, asc, count, desc, eq, isNotNull, isNull } from "drizzle-orm";
 import {
   ownerColumnsFromUserId,
   userIdFromOwnerColumns,
@@ -29,6 +29,7 @@ const artifactColumns = {
   createdAt: schema.filesTable.createdAt,
   storageProvider: schema.filesTable.storageProvider,
   objectKey: schema.filesTable.objectKey,
+  blobProviderId: schema.filesTable.blobProviderId,
   projectId: schema.filesTable.projectId,
 } as const;
 
@@ -61,6 +62,8 @@ class FileModel {
     /** Bytes when storageProvider = 'db'; null when objectKey is set. */
     data: Buffer | null;
     objectKey: string | null;
+    /** The blob provider holding the bytes; omitted when they are inline. */
+    blobProviderId?: string | null;
   }): Promise<PersistedFile> {
     let row: FileRow | undefined;
     try {
@@ -79,6 +82,7 @@ class FileModel {
           data: params.data,
           storageProvider: params.storageProvider,
           objectKey: params.objectKey,
+          blobProviderId: params.blobProviderId ?? null,
         })
         .returning();
     } catch (error) {
@@ -103,6 +107,7 @@ class FileModel {
     organizationId: string;
     storageProvider: PersistedFile["storageProvider"];
     objectKey: string | null;
+    blobProviderId: string | null;
     data: Buffer | null;
     mimeType: string;
     sizeBytes: number;
@@ -113,6 +118,7 @@ class FileModel {
         data: params.data,
         storageProvider: params.storageProvider,
         objectKey: params.objectKey,
+        blobProviderId: params.blobProviderId,
         mimeType: params.mimeType,
         sizeBytes: params.sizeBytes,
       })
@@ -356,6 +362,56 @@ class FileModel {
     await executor
       .delete(schema.filesTable)
       .where(eq(schema.filesTable.id, id));
+  }
+
+  /** How many of an organization's files each blob provider holds. */
+  static async countByBlobProvider(
+    organizationId: string,
+  ): Promise<Map<string, number>> {
+    const rows = await db
+      .select({
+        blobProviderId: schema.filesTable.blobProviderId,
+        files: count(),
+      })
+      .from(schema.filesTable)
+      .where(
+        and(
+          eq(schema.filesTable.organizationId, organizationId),
+          isNotNull(schema.filesTable.blobProviderId),
+        ),
+      )
+      .groupBy(schema.filesTable.blobProviderId);
+    return new Map(
+      rows.flatMap((row) =>
+        row.blobProviderId ? [[row.blobProviderId, row.files] as const] : [],
+      ),
+    );
+  }
+
+  /**
+   * Point an organization's `filesystem` or `s3` rows that name no blob
+   * provider yet at the one created from the deprecated
+   * ARCHESTRA_FILE_STORAGE_* variables. The rows keep their provider value and
+   * key, so a pod of the previous release still reads them during a rolling
+   * upgrade. Returns how many rows it changed.
+   */
+  static async assignBlobProviderToEnvRows(params: {
+    organizationId: string;
+    storageProvider: "filesystem" | "s3";
+    blobProviderId: string;
+  }): Promise<number> {
+    const rows = await db
+      .update(schema.filesTable)
+      .set({ blobProviderId: params.blobProviderId })
+      .where(
+        and(
+          eq(schema.filesTable.organizationId, params.organizationId),
+          eq(schema.filesTable.storageProvider, params.storageProvider),
+          isNull(schema.filesTable.blobProviderId),
+        ),
+      )
+      .returning({ id: schema.filesTable.id });
+    return rows.length;
   }
 }
 

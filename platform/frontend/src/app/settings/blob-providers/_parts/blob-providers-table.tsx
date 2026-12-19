@@ -368,6 +368,18 @@ const PROVIDER_TYPES = Object.keys(
 function DestinationCell({ provider }: { provider: BlobProvider }) {
   const { config } = provider;
   const { uri } = blobProviderLocation(provider);
+  if (config.type === "filesystem") {
+    return (
+      <div className="min-w-0">
+        <div className="truncate font-mono text-[13px] leading-5">
+          {blobProviderLocation(provider).uri}
+        </div>
+        <div className="mt-0.5 text-xs text-muted-foreground">
+          Mounted volume
+        </div>
+      </div>
+    );
+  }
   const prefix = config.keyPrefix ? `/${config.keyPrefix}/` : "/";
 
   const root = config.type === "azure_blob" ? config.container : config.bucket;
@@ -577,6 +589,13 @@ function describeIdentity(provider: BlobProvider): {
             icon: Cpu,
           };
       }
+      break;
+    case "filesystem":
+      return {
+        title: "No sign-in",
+        detail: "Files on a mounted volume",
+        icon: HardDrive,
+      };
   }
   return { title: "Unknown", detail: "", icon: KeyRound };
 }

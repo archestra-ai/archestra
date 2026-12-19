@@ -303,6 +303,8 @@ const layerTable = [
       "src/task-queue/periodic-tasks.ts",
       "src/task-queue/task-interrupted-error.ts",
       "src/task-queue/task-reschedule.ts",
+      // Building a blob provider from its row and secret, for the file store.
+      "src/blob-providers/resolve.ts",
       // Active-use tracking belongs with the MCP runtime that owns hibernation.
       "src/services/mcp-active-use.ee.ts",
     ],

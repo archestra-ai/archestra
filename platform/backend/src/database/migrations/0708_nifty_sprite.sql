@@ -1,0 +1,20 @@
+-- Adds two nullable columns whose existing rows are all NULL. Each constraint
+-- is added NOT VALID and validated in a separate statement, which does not
+-- block writes. The index is partial on blob_provider_id IS NOT NULL, so it is
+-- built empty: no existing row has a value yet.
+ALTER TABLE "files" ADD COLUMN "blob_provider_id" uuid;--> statement-breakpoint
+ALTER TABLE "organization" ADD COLUMN "file_storage_blob_provider_id" uuid;--> statement-breakpoint
+ALTER TABLE "files" ADD CONSTRAINT "files_blob_provider_id_blob_providers_id_fk" FOREIGN KEY ("blob_provider_id") REFERENCES "public"."blob_providers"("id") ON DELETE no action ON UPDATE no action NOT VALID;--> statement-breakpoint
+ALTER TABLE "files" VALIDATE CONSTRAINT "files_blob_provider_id_blob_providers_id_fk";--> statement-breakpoint
+CREATE INDEX "files_blob_provider_id_idx" ON "files" USING btree ("blob_provider_id") WHERE "files"."blob_provider_id" IS NOT NULL;--> statement-breakpoint
+ALTER TABLE "files" ADD CONSTRAINT "files_blob_provider_chk" CHECK ((
+        ("files"."storage_provider" = 'db' AND "files"."blob_provider_id" IS NULL)
+        OR ("files"."storage_provider" = 'blob_provider' AND "files"."blob_provider_id" IS NOT NULL)
+        OR "files"."storage_provider" IN ('filesystem', 's3')
+      )) NOT VALID;--> statement-breakpoint
+ALTER TABLE "files" VALIDATE CONSTRAINT "files_blob_provider_chk";--> statement-breakpoint
+-- The organization's file storage setting references a blob provider. The FK
+-- lives here only: declaring it in the Drizzle schema would be circular
+-- (blob_providers references organization).
+ALTER TABLE "organization" ADD CONSTRAINT "organization_file_storage_blob_provider_id_blob_providers_id_fk" FOREIGN KEY ("file_storage_blob_provider_id") REFERENCES "public"."blob_providers"("id") ON DELETE no action ON UPDATE no action NOT VALID;--> statement-breakpoint
+ALTER TABLE "organization" VALIDATE CONSTRAINT "organization_file_storage_blob_provider_id_blob_providers_id_fk";

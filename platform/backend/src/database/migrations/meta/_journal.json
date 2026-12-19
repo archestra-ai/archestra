@@ -4957,6 +4957,13 @@
       "when": 1797626335686,
       "tag": "0707_curvy_invisible_woman",
       "breakpoints": true
+    },
+    {
+      "idx": 708,
+      "version": "7",
+      "when": 1797679689934,
+      "tag": "0708_nifty_sprite",
+      "breakpoints": true
     }
   ]
 }

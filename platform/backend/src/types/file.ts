@@ -17,14 +17,17 @@ export type PersistedFile = Omit<
 > & { userId: string };
 
 /**
- * Minimal row shape the sandbox byte-storage router needs to read or delete a
- * stored blob. `files` rows carry `storageProvider`/`objectKey`; upload rows
- * (`skill_sandbox_files`, always Postgres bytes) omit them — a missing
- * provider is treated as `db`.
+ * Minimal row shape the byte-storage router needs to read or delete a stored
+ * blob. `files` rows carry where their bytes are; upload rows
+ * (`skill_sandbox_files`, always Postgres bytes) omit that, and a missing
+ * provider is treated as `db`. A row stored outside the database must carry
+ * its organization, which scopes the lookup of its blob provider.
  */
 export type StoredBlobRow = {
   id: string;
   data: Buffer | null;
+  organizationId?: string;
   storageProvider?: z.infer<typeof SkillSandboxFileStorageProviderSchema>;
   objectKey?: string | null;
+  blobProviderId?: string | null;
 };

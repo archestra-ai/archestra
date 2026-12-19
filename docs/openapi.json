@@ -177558,7 +177558,8 @@
                         "enum": [
                           "s3",
                           "gcs",
-                          "azure_blob"
+                          "azure_blob",
+                          "filesystem"
                         ]
                       },
                       "config": {
@@ -177700,6 +177701,33 @@
                               "clientId"
                             ],
                             "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "type": "string",
+                                "enum": [
+                                  "filesystem"
+                                ]
+                              },
+                              "keyPrefix": {
+                                "type": "string"
+                              },
+                              "scope": {
+                                "type": "string",
+                                "enum": [
+                                  "organization",
+                                  "volume"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "type",
+                              "keyPrefix",
+                              "scope"
+                            ],
+                            "additionalProperties": false
                           }
                         ]
                       },
@@ -177749,12 +177777,24 @@
                             ],
                             "additionalProperties": false,
                             "description": "LLM and MCP logs whose content the log archive wrote here. They can no longer be opened once the provider is deleted."
+                          },
+                          "fileStorage": {
+                            "type": "boolean",
+                            "description": "Whether new uploaded files are written here."
+                          },
+                          "storedFiles": {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991,
+                            "description": "Uploaded files whose contents are stored here. A provider that holds files cannot be deleted or pointed at another destination."
                           }
                         },
                         "required": [
                           "costExports",
                           "logArchive",
-                          "archivedLogs"
+                          "archivedLogs",
+                          "fileStorage",
+                          "storedFiles"
                         ],
                         "additionalProperties": false,
                         "description": "What writes to this provider. Deleting a provider in use moves its users to another provider."
@@ -178180,6 +178220,25 @@
                           "container",
                           "authMethod"
                         ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "type": "string",
+                            "enum": [
+                              "filesystem"
+                            ]
+                          },
+                          "keyPrefix": {
+                            "default": "",
+                            "type": "string",
+                            "maxLength": 512
+                          }
+                        },
+                        "required": [
+                          "type"
+                        ]
                       }
                     ]
                   },
@@ -178228,7 +178287,8 @@
                       "enum": [
                         "s3",
                         "gcs",
-                        "azure_blob"
+                        "azure_blob",
+                        "filesystem"
                       ]
                     },
                     "config": {
@@ -178370,6 +178430,33 @@
                             "clientId"
                           ],
                           "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "enum": [
+                                "filesystem"
+                              ]
+                            },
+                            "keyPrefix": {
+                              "type": "string"
+                            },
+                            "scope": {
+                              "type": "string",
+                              "enum": [
+                                "organization",
+                                "volume"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "keyPrefix",
+                            "scope"
+                          ],
+                          "additionalProperties": false
                         }
                       ]
                     },
@@ -178419,12 +178506,24 @@
                           ],
                           "additionalProperties": false,
                           "description": "LLM and MCP logs whose content the log archive wrote here. They can no longer be opened once the provider is deleted."
+                        },
+                        "fileStorage": {
+                          "type": "boolean",
+                          "description": "Whether new uploaded files are written here."
+                        },
+                        "storedFiles": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991,
+                          "description": "Uploaded files whose contents are stored here. A provider that holds files cannot be deleted or pointed at another destination."
                         }
                       },
                       "required": [
                         "costExports",
                         "logArchive",
-                        "archivedLogs"
+                        "archivedLogs",
+                        "fileStorage",
+                        "storedFiles"
                       ],
                       "additionalProperties": false,
                       "description": "What writes to this provider. Deleting a provider in use moves its users to another provider."
@@ -178852,6 +178951,25 @@
                           "container",
                           "authMethod"
                         ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "type": "string",
+                            "enum": [
+                              "filesystem"
+                            ]
+                          },
+                          "keyPrefix": {
+                            "default": "",
+                            "type": "string",
+                            "maxLength": 512
+                          }
+                        },
+                        "required": [
+                          "type"
+                        ]
                       }
                     ]
                   },
@@ -178912,7 +179030,8 @@
                       "enum": [
                         "s3",
                         "gcs",
-                        "azure_blob"
+                        "azure_blob",
+                        "filesystem"
                       ]
                     },
                     "config": {
@@ -179054,6 +179173,33 @@
                             "clientId"
                           ],
                           "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "enum": [
+                                "filesystem"
+                              ]
+                            },
+                            "keyPrefix": {
+                              "type": "string"
+                            },
+                            "scope": {
+                              "type": "string",
+                              "enum": [
+                                "organization",
+                                "volume"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "keyPrefix",
+                            "scope"
+                          ],
+                          "additionalProperties": false
                         }
                       ]
                     },
@@ -179103,12 +179249,24 @@
                           ],
                           "additionalProperties": false,
                           "description": "LLM and MCP logs whose content the log archive wrote here. They can no longer be opened once the provider is deleted."
+                        },
+                        "fileStorage": {
+                          "type": "boolean",
+                          "description": "Whether new uploaded files are written here."
+                        },
+                        "storedFiles": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991,
+                          "description": "Uploaded files whose contents are stored here. A provider that holds files cannot be deleted or pointed at another destination."
                         }
                       },
                       "required": [
                         "costExports",
                         "logArchive",
-                        "archivedLogs"
+                        "archivedLogs",
+                        "fileStorage",
+                        "storedFiles"
                       ],
                       "additionalProperties": false,
                       "description": "What writes to this provider. Deleting a provider in use moves its users to another provider."
@@ -180166,6 +180324,12 @@
                         "allowChatFileUploads": {
                           "type": "boolean"
                         },
+                        "fileStorageBlobProviderId": {
+                          "nullable": true,
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
                         "allowUnauthenticatedLlmProxyRequests": {
                           "type": "boolean"
                         },
@@ -180896,6 +181060,7 @@
                         "skillMarketplaceAnonymousAccess",
                         "playwrightMcpEnabled",
                         "allowChatFileUploads",
+                        "fileStorageBlobProviderId",
                         "allowUnauthenticatedLlmProxyRequests",
                         "keepMediaInLogs",
                         "blockUnpricedModels",
@@ -533683,6 +533848,12 @@
                     "allowChatFileUploads": {
                       "type": "boolean"
                     },
+                    "fileStorageBlobProviderId": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
                     "allowUnauthenticatedLlmProxyRequests": {
                       "type": "boolean"
                     },
@@ -534413,6 +534584,7 @@
                     "skillMarketplaceAnonymousAccess",
                     "playwrightMcpEnabled",
                     "allowChatFileUploads",
+                    "fileStorageBlobProviderId",
                     "allowUnauthenticatedLlmProxyRequests",
                     "keepMediaInLogs",
                     "blockUnpricedModels",
@@ -535543,6 +535715,12 @@
                     "allowChatFileUploads": {
                       "type": "boolean"
                     },
+                    "fileStorageBlobProviderId": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
                     "allowUnauthenticatedLlmProxyRequests": {
                       "type": "boolean"
                     },
@@ -536273,6 +536451,7 @@
                     "skillMarketplaceAnonymousAccess",
                     "playwrightMcpEnabled",
                     "allowChatFileUploads",
+                    "fileStorageBlobProviderId",
                     "allowUnauthenticatedLlmProxyRequests",
                     "keepMediaInLogs",
                     "blockUnpricedModels",
@@ -536995,6 +537174,13 @@
                   "allowChatFileUploads": {
                     "type": "boolean"
                   },
+                  "fileStorageBlobProviderId": {
+                    "description": "The blob provider new uploaded files are written to. `null` stores them in the database. Files already stored stay where they are.",
+                    "nullable": true,
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
                   "allowUnauthenticatedLlmProxyRequests": {
                     "type": "boolean"
                   },
@@ -537130,6 +537316,12 @@
                     },
                     "allowChatFileUploads": {
                       "type": "boolean"
+                    },
+                    "fileStorageBlobProviderId": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                     },
                     "allowUnauthenticatedLlmProxyRequests": {
                       "type": "boolean"
@@ -537861,6 +538053,7 @@
                     "skillMarketplaceAnonymousAccess",
                     "playwrightMcpEnabled",
                     "allowChatFileUploads",
+                    "fileStorageBlobProviderId",
                     "allowUnauthenticatedLlmProxyRequests",
                     "keepMediaInLogs",
                     "blockUnpricedModels",
@@ -538323,6 +538516,12 @@
                     "allowChatFileUploads": {
                       "type": "boolean"
                     },
+                    "fileStorageBlobProviderId": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
                     "allowUnauthenticatedLlmProxyRequests": {
                       "type": "boolean"
                     },
@@ -539053,6 +539252,7 @@
                     "skillMarketplaceAnonymousAccess",
                     "playwrightMcpEnabled",
                     "allowChatFileUploads",
+                    "fileStorageBlobProviderId",
                     "allowUnauthenticatedLlmProxyRequests",
                     "keepMediaInLogs",
                     "blockUnpricedModels",
@@ -539512,6 +539712,12 @@
                     "allowChatFileUploads": {
                       "type": "boolean"
                     },
+                    "fileStorageBlobProviderId": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
                     "allowUnauthenticatedLlmProxyRequests": {
                       "type": "boolean"
                     },
@@ -540242,6 +540448,7 @@
                     "skillMarketplaceAnonymousAccess",
                     "playwrightMcpEnabled",
                     "allowChatFileUploads",
+                    "fileStorageBlobProviderId",
                     "allowUnauthenticatedLlmProxyRequests",
                     "keepMediaInLogs",
                     "blockUnpricedModels",
@@ -542185,6 +542392,12 @@
                     "allowChatFileUploads": {
                       "type": "boolean"
                     },
+                    "fileStorageBlobProviderId": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
                     "allowUnauthenticatedLlmProxyRequests": {
                       "type": "boolean"
                     },
@@ -542915,6 +543128,7 @@
                     "skillMarketplaceAnonymousAccess",
                     "playwrightMcpEnabled",
                     "allowChatFileUploads",
+                    "fileStorageBlobProviderId",
                     "allowUnauthenticatedLlmProxyRequests",
                     "keepMediaInLogs",
                     "blockUnpricedModels",
@@ -543509,6 +543723,12 @@
                     "allowChatFileUploads": {
                       "type": "boolean"
                     },
+                    "fileStorageBlobProviderId": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
                     "allowUnauthenticatedLlmProxyRequests": {
                       "type": "boolean"
                     },
@@ -544239,6 +544459,7 @@
                     "skillMarketplaceAnonymousAccess",
                     "playwrightMcpEnabled",
                     "allowChatFileUploads",
+                    "fileStorageBlobProviderId",
                     "allowUnauthenticatedLlmProxyRequests",
                     "keepMediaInLogs",
                     "blockUnpricedModels",
@@ -544907,6 +545128,12 @@
                     "allowChatFileUploads": {
                       "type": "boolean"
                     },
+                    "fileStorageBlobProviderId": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
                     "allowUnauthenticatedLlmProxyRequests": {
                       "type": "boolean"
                     },
@@ -545637,6 +545864,7 @@
                     "skillMarketplaceAnonymousAccess",
                     "playwrightMcpEnabled",
                     "allowChatFileUploads",
+                    "fileStorageBlobProviderId",
                     "allowUnauthenticatedLlmProxyRequests",
                     "keepMediaInLogs",
                     "blockUnpricedModels",
@@ -546165,6 +546393,12 @@
                     "allowChatFileUploads": {
                       "type": "boolean"
                     },
+                    "fileStorageBlobProviderId": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
                     "allowUnauthenticatedLlmProxyRequests": {
                       "type": "boolean"
                     },
@@ -546895,6 +547129,7 @@
                     "skillMarketplaceAnonymousAccess",
                     "playwrightMcpEnabled",
                     "allowChatFileUploads",
+                    "fileStorageBlobProviderId",
                     "allowUnauthenticatedLlmProxyRequests",
                     "keepMediaInLogs",
                     "blockUnpricedModels",
@@ -547391,6 +547626,12 @@
                     "allowChatFileUploads": {
                       "type": "boolean"
                     },
+                    "fileStorageBlobProviderId": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
                     "allowUnauthenticatedLlmProxyRequests": {
                       "type": "boolean"
                     },
@@ -548121,6 +548362,7 @@
                     "skillMarketplaceAnonymousAccess",
                     "playwrightMcpEnabled",
                     "allowChatFileUploads",
+                    "fileStorageBlobProviderId",
                     "allowUnauthenticatedLlmProxyRequests",
                     "keepMediaInLogs",
                     "blockUnpricedModels",
@@ -548625,6 +548867,12 @@
                     "allowChatFileUploads": {
                       "type": "boolean"
                     },
+                    "fileStorageBlobProviderId": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
                     "allowUnauthenticatedLlmProxyRequests": {
                       "type": "boolean"
                     },
@@ -549355,6 +549603,7 @@
                     "skillMarketplaceAnonymousAccess",
                     "playwrightMcpEnabled",
                     "allowChatFileUploads",
+                    "fileStorageBlobProviderId",
                     "allowUnauthenticatedLlmProxyRequests",
                     "keepMediaInLogs",
                     "blockUnpricedModels",
@@ -549796,6 +550045,12 @@
                     "allowChatFileUploads": {
                       "type": "boolean"
                     },
+                    "fileStorageBlobProviderId": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
                     "allowUnauthenticatedLlmProxyRequests": {
                       "type": "boolean"
                     },
@@ -550526,6 +550781,7 @@
                     "skillMarketplaceAnonymousAccess",
                     "playwrightMcpEnabled",
                     "allowChatFileUploads",
+                    "fileStorageBlobProviderId",
                     "allowUnauthenticatedLlmProxyRequests",
                     "keepMediaInLogs",
                     "blockUnpricedModels",
@@ -552171,6 +552427,12 @@
                     "allowChatFileUploads": {
                       "type": "boolean"
                     },
+                    "fileStorageBlobProviderId": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
                     "allowUnauthenticatedLlmProxyRequests": {
                       "type": "boolean"
                     },
@@ -552901,6 +553163,7 @@
                     "skillMarketplaceAnonymousAccess",
                     "playwrightMcpEnabled",
                     "allowChatFileUploads",
+                    "fileStorageBlobProviderId",
                     "allowUnauthenticatedLlmProxyRequests",
                     "keepMediaInLogs",
                     "blockUnpricedModels",

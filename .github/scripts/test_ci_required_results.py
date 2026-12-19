@@ -33,10 +33,11 @@ class RequiredResultTests(unittest.TestCase):
             ("success", "", "", False), ("failure", "false", "false", False),
             ("cancelled", "false", "false", False),
         ):
-            with self.subTest(result=result, platform=platform, desktop=desktop):
-                run = subprocess.run(["bash", "-e", "-c", gate], capture_output=True,
-                                     env=os.environ | {"RESULT": result, "PLATFORM": platform, "DESKTOP": desktop})
-                self.assertEqual(run.returncode == 0, accepted)
+            for security in ("true", "false", "", "unknown"):
+                with self.subTest(result=result, platform=platform, desktop=desktop, security=security):
+                    run = subprocess.run(["bash", "-e", "-c", gate], capture_output=True, env=os.environ | {
+                        "RESULT": result, "PLATFORM": platform, "DESKTOP": desktop, "CI_SECURITY": security})
+                    self.assertEqual(run.returncode == 0, accepted and security in ("true", "false"))
 
     def backend(self, **overrides):
         return subprocess.run(

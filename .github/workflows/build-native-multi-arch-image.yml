@@ -128,7 +128,9 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read # Required to compare the image's source and build recipe.
-      packages: write # Publish images and caches using the repository token.
+      packages: write # Retag the verified digest in GHCR.
+      id-token: write # Sign this attempt's selection of unchanged inputs.
+      attestations: write # Read the previous proof and attest the selected digest.
     outputs:
       reused: ${{ steps.reuse.outputs.reused }}
     steps:
@@ -162,6 +164,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           MAX_AGE_DAYS: 7
         run: bash .github/scripts/reuse-unchanged-image.sh
+
+      # The original build has a different source SHA. Bind this run's verified
+      # selection to the current revision, just like a newly built manifest.
+      - name: Attest verified image reuse
+        if: steps.reuse.outputs.reused == 'true'
+        uses: actions/attest-build-provenance@v4.2.2
+        with:
+          subject-name: ${{ inputs.image_registry }}/${{ inputs.image_name }}
+          subject-digest: ${{ steps.reuse.outputs.digest }}
 
   build-image:
     name: Build ${{ inputs.image_name }} (${{ matrix.os_and_arch }})
@@ -248,7 +259,7 @@ jobs:
           CAN_EXPORT_CACHE: ${{ inputs.push_image && inputs.auth_provider != 'none' && inputs.cache_image_name == '' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')) }}
           CACHE_COMPRESSION: ${{ inputs.cache_compression }}
           # Keep the queue's intermediate layers separate from release inputs.
-          STAGING_BUILD: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_ref == 'refs/heads/main' && inputs.environment == 'merge-queue-build' && inputs.auth_provider == 'ghcr' && inputs.amd64_only && inputs.push_image && inputs.image_name == 'platform-slim' }}
+          STAGING_BUILD: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_ref == 'refs/heads/main' && github.repository == 'archestra-ai/archestra' && inputs.environment == '' && inputs.auth_provider == 'ghcr' && inputs.amd64_only && inputs.push_image && inputs.image_name == 'platform-slim' }}
           STAGING_CACHE: ${{ steps.build-cache.outputs.backend == 'artifact-registry' && 'us-docker.pkg.dev/friendly-path-465518-r6/ci-build-cache' || inputs.image_registry }}/platform
           PREVIOUS_CACHE: ${{ inputs.staging_cache_digest }}
         run: |
@@ -398,7 +409,7 @@ jobs:
           # so assigning the deployment tag requires no rebuild.
           version: ${{ github.event_name == 'merge_group' && github.sha || inputs.version }}
           previous-image: ${{ inputs.previous_image }}
-          sentry-auth-token: ${{ secrets.PLATFORM_NEXTJS_SOURCE_MAP_SENTRY_AUTH_TOKEN }}
+          sentry-auth-token: ${{ github.event_name != 'merge_group' && secrets.PLATFORM_NEXTJS_SOURCE_MAP_SENTRY_AUTH_TOKEN || '' }}
           cache-from: ${{ steps.cache-refs.outputs.cache-from }}
           cache-to: ${{ steps.cache-refs.outputs.cache-to }}
 
@@ -525,47 +536,32 @@ jobs:
           python3 "$policy_dir/release-handoff.py" push-index
 
       - name: Create manifest list and push
+        id: manifest
         if: ${{ !startsWith(inputs.checkout_ref, 'platform-v') }}
         working-directory: /tmp/digests
         run: |
           # Stable aliases move only in the release workflow's approved publication job.
           shopt -s nullglob
           digest_files=(*)
-          ((${#digest_files[@]} > 0)) || { echo "No image digests found" >&2; exit 1; }
+          expected=2
+          if [[ "$AMD64_ONLY" == true ]]; then expected=1; fi
+          ((${#digest_files[@]} == expected)) || { echo "Incomplete image digests" >&2; exit 1; }
           sources=()
           for digest_file in "${digest_files[@]}"; do
+            [[ "$digest_file" =~ ^[a-f0-9]{64}$ && "$(cat "$digest_file")" == "$GITHUB_SHA" ]]
             sources+=("${IMAGE_REGISTRY}/${IMAGE_NAME}@sha256:${digest_file}")
           done
-          docker buildx imagetools create \
+          # Sign the descriptor returned by this push. A tag can move before inspection.
+          docker buildx imagetools create --metadata-file "$RUNNER_TEMP/manifest.json" \
             -t "${IMAGE_REGISTRY}/${IMAGE_NAME}:${VERSION}" \
             "${sources[@]}"
+          jq -er '."containerimage.descriptor".digest | select(test("^sha256:[0-9a-f]{64}$")) | "digest=" + .' \
+            "$RUNNER_TEMP/manifest.json" >> "$GITHUB_OUTPUT"
         env:
           IMAGE_REGISTRY: ${{ inputs.image_registry }}
           IMAGE_NAME: ${{ inputs.image_name }}
           VERSION: ${{ inputs.version }}
-
-      - name: Inspect image
-        run: |
-          docker buildx imagetools inspect "${IMAGE_REGISTRY}/${IMAGE_NAME}:${VERSION}"
-        env:
-          IMAGE_REGISTRY: ${{ inputs.image_registry }}
-          IMAGE_NAME: ${{ inputs.image_name }}
-          VERSION: ${{ inputs.version }}
-
-      # Attest CI images so Dockerfiles that build on them can verify them
-      # (the organization supply-chain policy's base-image check). A release
-      # build is attested by release-please.yml before it is published.
-      - name: Resolve manifest digest
-        id: manifest
-        if: ${{ !startsWith(inputs.checkout_ref, 'platform-v') }}
-        shell: bash
-        env:
-          IMAGE: ${{ inputs.image_registry }}/${{ inputs.image_name }}
-          VERSION: ${{ inputs.version }}
-        run: |
-          digest=$(docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{json .Manifest}}' \
-            | jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))')
-          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          AMD64_ONLY: ${{ inputs.amd64_only }}
 
       - name: Attest CI image
         if: ${{ !startsWith(inputs.checkout_ref, 'platform-v') }}

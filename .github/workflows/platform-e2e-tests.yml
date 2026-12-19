@@ -108,7 +108,7 @@ jobs:
       attestations: write # Attest the new image manifests.
     uses: $/.github/workflows/deploy-dev-platform-images.yml
     with:
-      version: queue-${{ github.sha }}-${{ github.run_id }}
+      version: queue-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
 
   # NOTE: there are deliberately NO same-named "placeholder" jobs for the
   # NON-MATRIX checks below. GitHub treats a SKIPPED check run as satisfying a

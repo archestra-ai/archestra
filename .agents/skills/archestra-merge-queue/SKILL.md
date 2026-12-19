@@ -47,8 +47,9 @@ allow queue entry but do not validate the combined merge-group commit.
    operation with `expectedHeadOid` to queue only that revision. Do not run preflight
    separately before enqueue. The wrapper already runs it once. For deployable
    changes the `main` queue builds staging images alongside static checks
-   and codegen. Missing or failed builds block the merge. Test suites run
-   on queued releases only. Use the
+   and codegen. Missing or failed builds block the merge. CI and image recipe
+   changes run security policy tests. Application tests run on queued releases
+   only. Use the
    wrapper once on the finished revision, not on intermediate commits or pushes.
    With the dev VM (`IS_DEV_VM_USED` set), run
    `platform/scripts/dev-vm-enqueue.sh <PR-number> --repo <repository>` from

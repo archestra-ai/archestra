@@ -26,10 +26,16 @@ REGISTRY = 'ghcr.io/archestra-ai/ci'
 REPOSITORY = 'archestra-ai/archestra'
 WORKFLOW = 'platform-e2e-tests.yml'
 FILENAME = 'staging-images.json'
+SIGNER = f'{REPOSITORY}/.github/workflows/build-native-multi-arch-image.yml'
+QUEUE = 'refs/heads/gh-readonly-queue/main/'
 SHA = handoff.SHA
 DIGEST = handoff.DIGEST
 SLIM = f'{REGISTRY}/platform-slim'
 MAX_LAYER = 128 * 1024**2
+
+
+class MissingReceipt(Exception):
+    """GitHub confirmed there was no queue build or no staging receipt."""
 
 
 def affects_staging(path):
@@ -78,10 +84,40 @@ def inspect(ref):
     return digest
 
 
+def verify_image(image, digest, sha, invocation=None):
+    """Verify a publisher's signature and the caller identity in its certificate."""
+    if not (re.fullmatch(re.escape(REGISTRY) + r'/[a-z0-9-]+', image)
+            and SHA.fullmatch(sha) and DIGEST.fullmatch(digest)):
+        raise ValueError('Invalid staging image identity')
+    verified = json.loads(handoff.gh([
+        'attestation', 'verify', f'oci://{image}@{digest}', '--repo', REPOSITORY,
+        '--signer-workflow', SIGNER, '--signer-digest', sha, '--source-digest', sha,
+        '--deny-self-hosted-runners', '--format', 'json',
+    ]))
+    subject = {'name': image, 'digest': {'sha256': digest.removeprefix('sha256:')}}
+    workflow = f'https://github.com/{REPOSITORY}/.github/workflows/'
+    for row in verified:
+        result = row['verificationResult']
+        if subject not in result['statement']['subject']:
+            continue
+        cert = result['signature']['certificate']
+        ref = cert['sourceRepositoryRef']
+        if cert['buildTrigger'] == 'merge_group' and ref.startswith(QUEUE):
+            if cert['buildConfigURI'] != f'{workflow}{WORKFLOW}@{ref}':
+                continue
+            if invocation is None or cert['runInvocationURI'] == invocation:
+                return
+        # Previous images may come from recovery or from before the queue rollout.
+        if invocation is None and ref == 'refs/heads/main' and cert['buildTrigger'] in ('push', 'workflow_dispatch'):
+            if cert['buildConfigURI'] in (f'{workflow}on-commits-to-main.yml@{ref}',
+                                         f'{workflow}deploy-dev-platform-images.yml@{ref}'):
+                return
+    raise ValueError(f'No matching signed provenance for {image} at {sha}')
+
+
 def previous_assets(sha, digest):
     """Resolve the preceding slim frontend without pulling the runtime layers."""
-    if not SHA.fullmatch(sha) or not DIGEST.fullmatch(digest):
-        raise ValueError('Expected a published staging revision and digest')
+    verify_image(SLIM, digest, sha)
 
     def manifest(value):
         if not DIGEST.fullmatch(value):
@@ -92,11 +128,9 @@ def previous_assets(sha, digest):
     amd64, = [row['digest'] for row in index['manifests']
               if row.get('platform', {}).get('os') == 'linux' and row['platform'].get('architecture') == 'amd64']
     layer = manifest(amd64)['layers'][-1]
-    # Older builds ended with a tiny WORKDIR layer or the entire rootfs.
-    # Use their matching full image during the transition.
+    # Older images have no separate asset layer. Skip the optional carry-over.
     if not 1024 <= layer['size'] <= MAX_LAYER:
-        full = inspect(f'{REGISTRY}/platform:{sha}')
-        return f'previous-image={REGISTRY}/platform@{full}'
+        return ''
     if not DIGEST.fullmatch(layer['digest']) or not layer['mediaType'].endswith('gzip'):
         raise ValueError('Unexpected frontend layer')
     return f"previous-assets-digest={layer['digest']}"
@@ -144,7 +178,7 @@ def restore_assets(digest, directory, opener=urllib.request.urlopen):
 def record(sha, run, attempt, cache_digest=''):
     names = inventory(sha)
     with ThreadPoolExecutor(6) as pool:
-        images = dict(zip(names, pool.map(lambda name: inspect(f'{REGISTRY}/{name}:queue-{sha}-{run}'), names)))
+        images = dict(zip(names, pool.map(lambda name: inspect(f'{REGISTRY}/{name}:queue-{sha}-{run}-{attempt}'), names)))
     receipt = {'sha': sha, 'run': run, 'attempt': attempt, 'images': images}
     if DIGEST.fullmatch(cache_digest):
         receipt['cache'] = cache_digest
@@ -157,19 +191,24 @@ def load_receipt(sha, request, fetch):
     root = f'repos/{REPOSITORY}/actions'
     listing = handoff.pages(f'{root}/workflows/{WORKFLOW}/runs?event=merge_group&head_sha={sha}',
                             'workflow_runs', request)
+    if not listing:
+        raise MissingReceipt(f'No queue run for {sha}')
     runs = [run for run in listing if run['head_sha'] == sha
             and run['repository']['full_name'] == run['head_repository']['full_name'] == REPOSITORY
             and run['event'] == 'merge_group' and run['head_branch'].startswith('gh-readonly-queue/main/')
             and run['path'] == f'.github/workflows/{WORKFLOW}']
-    if not runs:
-        raise ValueError(f'No main queue build for {sha}')
+    if len(runs) != len(listing):
+        raise ValueError(f'Unexpected queue run identity for {sha}')
     latest = max(runs, key=lambda item: item['run_number'])
     run, attempt = int(latest['id']), int(latest['run_attempt'])
     jobs = handoff.pages(f'{root}/runs/{run}/attempts/{attempt}/jobs', 'jobs', request)
     if [j['conclusion'] for j in jobs if j['name'] == 'Merge E2E Test Reports'] != ['success']:
         raise ValueError(f'No successful staging gate for {sha}, run {run}, attempt {attempt}')
     name = f'staging-images-{attempt}'
-    artifacts = handoff.pages(f'{root}/runs/{run}/artifacts?name={name}', 'artifacts', request)
+    # List every attempt. An older receipt alone is a mismatch, not absence.
+    artifacts = handoff.pages(f'{root}/runs/{run}/artifacts', 'artifacts', request)
+    if not any(row['name'].startswith('staging-images') for row in artifacts):
+        raise MissingReceipt(f'No staging receipt for {sha}, run {run}')
     artifact = handoff.archive_metadata(artifacts, name, dt.datetime.now(dt.timezone.utc))
     if artifact['size_in_bytes'] > 65536:
         raise ValueError('Oversized staging artifact')
@@ -184,9 +223,14 @@ def load_receipt(sha, request, fetch):
 
 
 def select(sha, request=handoff.api, fetch=handoff.download):
-    images = load_receipt(sha, request, fetch)['images']
+    receipt = load_receipt(sha, request, fetch)
+    images = receipt['images']
     if sorted(images) != inventory(sha) or not all(DIGEST.fullmatch(d) for d in images.values()):
         raise ValueError('Invalid or incomplete staging image set')
+    # Finish the entire verification pass before the first main tag is written.
+    invocation = f"https://github.com/{REPOSITORY}/actions/runs/{receipt['run']}/attempts/{receipt['attempt']}"
+    with ThreadPoolExecutor(6) as pool:
+        list(pool.map(lambda name: verify_image(f'{REGISTRY}/{name}', images[name], sha, invocation), images))
     return images
 
 
@@ -195,7 +239,10 @@ def previous_cache(sha, image_digest):
     # A manual rebuild, expired receipt or cache miss just costs a cold build.
     if not SHA.fullmatch(sha) or not DIGEST.fullmatch(image_digest):
         return ''
-    receipt = load_receipt(sha, handoff.api, handoff.download)
+    try:
+        receipt = load_receipt(sha, handoff.api, handoff.download)
+    except MissingReceipt:
+        return ''
     digest = receipt.get('cache', '')
     return digest if receipt['images']['platform-slim'] == image_digest and DIGEST.fullmatch(digest) else ''
 
@@ -212,6 +259,16 @@ def promote(sha, images):
         list(pool.map(tag, images))
 
 
+def publish(sha, request=handoff.api, fetch=handoff.download):
+    try:
+        images = select(sha, request, fetch)
+    except MissingReceipt as error:
+        print(f'::notice::{error}. Rebuilding staging images on main.', file=sys.stderr)
+        return 'missing'
+    promote(sha, images)
+    return 'promoted'
+
+
 def main(command):
     sha = os.environ['GITHUB_SHA']
     if os.environ['GITHUB_REPOSITORY'] != REPOSITORY or not SHA.fullmatch(sha):
@@ -220,19 +277,23 @@ def main(command):
         print(f"staging={str(changed(os.environ['BASE_SHA'], sha)).lower()}")
     elif command == 'current' and os.environ['GITHUB_EVENT_NAME'] == 'push':
         print(f"deploy={str(not changed(sha, os.environ['MAIN_SHA'])).lower()}")
+    elif command == 'verify-reuse' and os.environ['GITHUB_EVENT_NAME'] in ('merge_group', 'push'):
+        verify_image(os.environ['IMAGE'], os.environ['SOURCE_DIGEST'], os.environ['PREVIOUS_SHA'])
     elif command == 'previous-assets':
-        print(previous_assets(os.environ['PREVIOUS_SHA'], os.environ['PREVIOUS_DIGEST']))
+        previous, digest = os.environ['PREVIOUS_SHA'], os.environ['PREVIOUS_DIGEST']
+        print(previous_assets(previous, digest), flush=True)
+        if os.environ['GITHUB_EVENT_NAME'] == 'merge_group':
+            print(f'cache-digest={previous_cache(previous, digest)}')
     elif command == 'restore-assets':
         restore_assets(os.environ['ASSETS_DIGEST'], Path('platform/docker/prev-static-assets'))
-    elif command == 'previous-cache' and os.environ['GITHUB_EVENT_NAME'] == 'merge_group':
-        digest = previous_cache(os.environ['PREVIOUS_SHA'], os.environ['PREVIOUS_DIGEST'])
-        print(f'cache-digest={digest}')
     elif command == 'record' and os.environ['GITHUB_EVENT_NAME'] == 'merge_group':
         value = record(sha, int(os.environ['GITHUB_RUN_ID']), int(os.environ['GITHUB_RUN_ATTEMPT']),
                        os.environ.get('STAGING_CACHE_DIGEST', ''))
         (Path(os.environ['RUNNER_TEMP']) / FILENAME).write_text(json.dumps(value) + '\n')
     elif command == 'promote' and os.environ['GITHUB_EVENT_NAME'] == 'push' and os.environ['GITHUB_REF'] == 'refs/heads/main':
-        promote(sha, select(sha))
+        publication = publish(sha)
+        with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+            print(f'publication={publication}', file=output)
     else:
         raise ValueError('Unexpected staging command or event')
 

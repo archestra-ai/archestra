@@ -40,15 +40,21 @@ Two release tracks: **RCs** publish from `main` (`1.5.0-rc.N`), **stable** relea
 
 GitHub Actions compares the merge group's base and head. A change to the platform version in `.github/release-please/.release-please-manifest.json` runs the full suite before the release PR merges, including RCs on `main` and stable versions on `release/X.Y`. A desktop-only package version bump in `platform/desktop/Cargo.toml` on `main` runs the desktop and CI script suites. Scheduled image builds still supply security scans.
 
-Ordinary PR pushes skip automated tests and the platform production build. The queue runs static checks, policy checks and code generation. Code generation can compile native dependencies on a cache miss. A successful merge can reach staging with a regression that the next release catches. For earlier feedback, run focused tests locally. Each existing stable branch uses its own copy of the workflows.
+Ordinary PR pushes skip application tests and the platform production build. Changes to `.github/`, Dockerfiles, Docker ignore files or `platform/docker/` run focused CI security tests on the PR and in the queue. The queue runs static checks, policy checks and code generation. Code generation can compile native dependencies on a cache miss. A successful merge can reach staging with a regression that the next release catches. For earlier feedback, run focused tests locally. Each existing stable branch uses its own copy of the workflows.
 
 **How changes reach staging**
 
-For deployable changes the `main` merge queue builds the `linux/amd64` `platform-slim` image in parallel with static checks. It reuses unchanged companion images when possible. Manual development builds and releases still produce both platform variants. The last layer of the slim image holds the current frontend. The next build fetches that layer by digest so tabs opened before the rollout can still load their files.
+For deployable changes the `main` merge queue builds the `linux/amd64` `platform-slim` image in parallel with static checks. It reuses unchanged companion images only after verifying their signed provenance. Automatic staging builds have no source-map upload credentials. Manual development builds and releases still produce both platform variants. The last layer of the slim image holds the current frontend. The next build can fetch that layer by digest from a verified image so tabs opened before the rollout can still load their files.
 
-The required **Merge E2E Test Reports** check verifies the build result and saves every staging image digest in `staging-images-<attempt>`. Missing images or a failed upload block the merge. Changes confined to excluded tests, desktop sources, screenshot tooling or unrelated CI files skip staging. The desktop release lock, Helm chart and image recipes still trigger it.
+The required **Merge E2E Test Reports** check verifies the build result and saves every staging image digest in `staging-images-<attempt>`. Missing images or a failed upload block the merge. Retry the entire queue run because the tags and receipt are specific to the attempt. Changes confined to excluded tests, desktop sources, screenshot tooling or unrelated CI files skip staging. The desktop release lock, Helm chart and image recipes still trigger it.
 
-After merge, **On commits to main** checks the exact queue SHA and successful attempt, verifies the saved digests, tags those images with the merged SHA and dispatches the staging and demo rollout. A newer deployable change on `main` supersedes an older promotion. The automatic path never rebuilds. If a direct push, changed SHA or missing artifact leaves no matching build, inspect the failed promotion. A manual dispatch of **On commits to main** on `main` rebuilds and deploys the current revision.
+For a deployable push, **On commits to main** checks the exact SHA and the latest queue attempt.
+
+- With a valid receipt, it verifies every signed image against the workflow, SHA and run attempt before tagging any image for deployment.
+- With no queue run (for example, an admin bypass) or no staging receipt after a successful gate, it rebuilds on `main` using **Deploy Dev Platform Images**. This recovery builds images only. It does not run the release test suite.
+- A failed gate, mismatched attempt, expired or invalid receipt, failed verification or API error stops deployment. Investigate the failure before using manual recovery.
+
+Both paths serialize publication per SHA and skip the staging and demo rollout if a newer deployable change has landed. A manual dispatch of **On commits to main** on `main` rebuilds and deploys the current revision.
 
 - **RC:** merging the release PR on `main` publishes `X.Y.0-rc.N`.
 - **Stable:** merging the release PR on `release/X.Y` publishes `X.Y.Z`.

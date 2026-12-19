@@ -31,6 +31,22 @@ process.stdout.write(JSON.stringify(vm.runInNewContext(input.expression, input.c
 
 
 class CachePolicyTests(unittest.TestCase):
+    def test_queue_build_has_no_application_environment_or_upload_credentials(self):
+        workflows = ROOT / ".github/workflows"
+        slim = (workflows / "deploy-dev-platform-images.yml").read_text().split("  publish-dev-platform-slim-image:\n")[1]
+        native = (workflows / "build-native-multi-arch-image.yml").read_text()
+        environment = re.search(r"      environment: \$\{\{ (.*) \}\}", slim).group(1)
+        forwarding = re.search(r"_AUTH_TOKEN: \$\{\{ (.*) \}\}", slim).group(1)
+        build = re.search(r"-auth-token: \$\{\{ (.*) \}\}", native).group(1)
+        token = re.search(r"secrets\.(\w+)", forwarding).group(1)
+        for event, ref, expected in (("merge_group", "refs/heads/gh-readonly-queue/main/pr-1", False),
+                                     ("merge_group", "refs/heads/main", False),
+                                     ("workflow_dispatch", "refs/heads/main", True)):
+            context = {"github": {"event_name": event, "ref": ref}, "secrets": {token: "present"}}
+            self.assertEqual(evaluate(environment, context), "staging-build" if expected else "")
+            for expression in (forwarding, build):
+                self.assertEqual(evaluate(expression, context), "present" if expected else "")
+
     def test_staging_imports_only_pinned_layers_and_never_writes_the_release_cache(self):
         workflow = (ROOT / ".github/workflows/build-native-multi-arch-image.yml").read_text()
         step = workflow.split("      - name: Resolve build cache refs\n", 1)[1].split("      - name:", 1)[0]
@@ -49,8 +65,8 @@ class CachePolicyTests(unittest.TestCase):
         ):
             with self.subTest(image=image, event=event, branch=branch, source=source), tempfile.TemporaryDirectory() as tmp:
                 output = Path(tmp) / "output"
-                context = {"github": {"event_name": event, "event": {"merge_group": {"base_ref": f"refs/heads/{branch}"}}},
-                           "inputs": {"environment": "merge-queue-build", "amd64_only": True, "push_image": True,
+                context = {"github": {"repository": "archestra-ai/archestra", "event_name": event, "event": {"merge_group": {"base_ref": f"refs/heads/{branch}"}}},
+                           "inputs": {"environment": "", "amd64_only": True, "push_image": True,
                                       "auth_provider": "ghcr", "image_name": image}}
                 self.assertIs(evaluate(expression, context), enabled)
                 subprocess.run(["bash", "-e", "-c", script], check=True, env=os.environ | {

@@ -151,10 +151,12 @@ jobs:
           RESULT: ${{ needs.changed-inputs.result }}
           PLATFORM: ${{ needs.changed-inputs.outputs.platform }}
           DESKTOP: ${{ needs.changed-inputs.outputs.desktop }}
+          CI_SECURITY: ${{ needs.changed-inputs.outputs.ci_security }}
         run: |
+          [[ "$CI_SECURITY" == true || "$CI_SECURITY" == false ]] || { echo "::error::Missing CI security decision."; exit 1; }
           case "$RESULT:$PLATFORM:$DESKTOP" in
             success:true:true|success:false:true) echo "Release candidate detected." ;;
-            success:false:false) echo "Tests deferred to release." ;;
+            success:false:false) echo "Application tests deferred to release." ;;
             *) echo "::error::Missing or inconsistent release decision."; exit 1 ;;
           esac
 
@@ -162,6 +164,12 @@ jobs:
         if: needs.changed-inputs.outputs.desktop == 'true'
         run: |
           python3 -m unittest discover -s .github/scripts -p "test_*.py"
+
+      - name: Test CI security policies
+        if: needs.changed-inputs.outputs.ci_security == 'true' && needs.changed-inputs.outputs.desktop == 'false'
+        run: |
+          cd .github/scripts
+          python3 -m unittest test_{ci_*,queue_job_inputs,platform_dockerfile,release_handoff,release_image_security,reusable_workflow_calls,agent_image_inputs}.py
 
       # The lite dev stack's decisions (platform/scripts/dev-lite.sh), with its
       # processes stubbed.
@@ -966,6 +974,7 @@ jobs:
       contents: read # Required to checkout the repository and fetch the merge group base.
     outputs:
       platform: ${{ steps.diff.outputs.platform }}
+      ci_security: ${{ steps.diff.outputs.ci_security }}
       desktop_static: ${{ steps.diff.outputs.desktop_static }}
       platform_rust: ${{ steps.diff.outputs.platform_rust }}
       ai_labs: ${{ steps.diff.outputs.ai_labs }}

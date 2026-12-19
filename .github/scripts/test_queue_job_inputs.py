@@ -66,13 +66,26 @@ class ClassificationTests(unittest.TestCase):
             return
         self.assertEqual(result.returncode, 0, result.stderr)
         decisions = dict(line.split("=") for line in result.stdout.splitlines())
-        self.assertEqual(set(decisions), {"platform", "desktop", "platform_rust", "ai_labs", "desktop_static"})
+        self.assertEqual(set(decisions), {"platform", "desktop", "platform_rust", "ai_labs", "desktop_static", "ci_security"})
         self.assertTrue(set(decisions.values()) <= {"true", "false"})
         return {name for name, value in decisions.items() if value == "true"}
 
-    def test_pr_never_starts_suites_even_with_release_files(self):
+    def test_only_ci_and_image_inputs_trigger_the_policy_tests(self):
+        for path in ("platform/backend/server.ts", "docs/intro.md", "platform/Dockerfile",
+                     "platform/docker/scripts/build.mjs", "platform/.dockerignore", "tools/foo.Dockerfile",
+                     ".github/workflows/deploy.yml", ".github/scripts/publish.py"):
+            file = self.root / path
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text("changed")
+            expected = set() if path.endswith((".ts", ".md")) else {"ci_security"}
+            for event in ("pull_request", "merge_group"):
+                with self.subTest(path=path, event=event):
+                    self.assertEqual(self.classify(event=event), expected)
+            file.unlink()
+
+    def test_pr_never_starts_application_suites_even_with_release_files(self):
         self.platform.write_text('{"platform":"1.6.0-rc.1"}')
-        self.assertEqual(self.classify(event="pull_request"), set())
+        self.assertEqual(self.classify(event="pull_request"), {"ci_security"})
 
     def test_feature_and_backport_only_request_static_checks(self):
         for path in ("platform/archestra-rs/lib.rs", "ai-labs/main.rs", "platform/desktop/Cargo.lock"):
@@ -81,12 +94,12 @@ class ClassificationTests(unittest.TestCase):
             file.write_text("changed")
         self.platform.write_text('{ "platform": "1.5.0" }')
         for branch in ("main", "release/1.5"):
-            self.assertEqual(self.classify(branch), {"platform_rust", "ai_labs", "desktop_static"})
+            self.assertEqual(self.classify(branch), {"platform_rust", "ai_labs", "desktop_static", "ci_security"})
 
     def test_rc_and_stable_release_run_all_suites_even_with_only_a_version_bump(self):
         for branch, version in (("main", "1.6.0-rc.1"), ("release/1.5", "1.5.1")):
             self.platform.write_text(json.dumps({"platform": version}))
-            self.assertEqual(self.classify(branch), {"platform", "desktop"})
+            self.assertEqual(self.classify(branch), {"platform", "desktop", "ci_security"})
 
     def test_desktop_only_release(self):
         self.desktop.write_text('[package]\nversion = "0.1.1"')
@@ -103,12 +116,19 @@ class ClassificationTests(unittest.TestCase):
 
 
 class WorkflowPolicyTests(unittest.TestCase):
+    def test_promotion_and_recovery_share_one_workflow_lock_per_sha(self):
+        source = (ROOT / ".github/workflows/on-commits-to-main.yml").read_text()
+        concurrency = source.split("\nconcurrency:\n", 1)[1].split("\njobs:\n", 1)[0]
+        self.assertIn("  group: staging-publish-${{ github.sha }}\n", concurrency)
+        self.assertIn("  cancel-in-progress: false\n", concurrency)
+
     def test_queue_prepares_images_and_main_deploys_only_after_success(self):
         conditions = {}
         for filename, jobs in {
             "platform-e2e-tests": ["staging-images"],
             "deploy-dev-platform-images": ["publish-dev-platform-image"],
-            "on-commits-to-main": ["promote-staging-images", "deploy-dev-platform-images", "deploy-to-staging-and-demo"],
+            "on-commits-to-main": ["promote-staging-images", "deploy-dev-platform-images", "staging-revision",
+                                   "deploy-to-staging-and-demo"],
         }.items():
             source = (ROOT / f".github/workflows/{filename}.yml").read_text()
             for job in jobs:
@@ -120,27 +140,38 @@ const vm = require('node:vm');
 const assert = require('node:assert/strict');
 const conditions = JSON.parse(process.argv[1]);
 const main = 'refs/heads/main', repo = 'archestra-ai/archestra';
-function runs(job, event_name, {ref = main, repository = repo, staging = 'true', result = 'success', stopped = false} = {}) {
+function runs(job, event_name, {ref = main, repository = repo, staging = 'true', result = 'success',
+                               publication = 'promoted', build = 'skipped', current = 'true', stopped = false} = {}) {
   const context = {github: {event_name, ref, repository, event: {merge_group: {base_ref: ref}}},
     cancelled: () => stopped,
     needs: {'platform-e2e-inputs': {outputs: {staging}},
-      'promote-staging-images': {result, outputs: {deploy: staging}},
-      'deploy-dev-platform-images': {result}}};
-  return vm.runInNewContext(conditions[job].replace(/needs\.([\w-]+)/g, "needs['$1']"), context);
+      'promote-staging-images': {result, outputs: {publication}},
+      'deploy-dev-platform-images': {result: build}}};
+  const evaluate = key => vm.runInNewContext(conditions[key].replace(/needs\.([\w-]+)/g, "needs['$1']"), context);
+  context.needs['staging-revision'] = {result: evaluate('staging-revision') ? 'success' : 'skipped', outputs: {deploy: current}};
+  return evaluate(job);
 }
 for (const event of ['pull_request', 'merge_group', 'push', 'workflow_dispatch', 'schedule']) {
   assert.equal(runs('staging-images', event), event === 'merge_group');
   assert.equal(runs('publish-dev-platform-image', event), event === 'workflow_dispatch');
   assert.equal(runs('promote-staging-images', event), event === 'push');
-  assert.equal(runs('deploy-dev-platform-images', event), event === 'workflow_dispatch');
   for (const result of ['success', 'failure', 'cancelled', 'skipped', '']) {
-    for (const staging of ['true', 'false', '']) {
-      const ok = result === 'success' && (event === 'workflow_dispatch' || (event === 'push' && staging === 'true'));
-      assert.equal(runs('deploy-to-staging-and-demo', event, {result, staging}), ok);
+    // Empty output covers a docs-only push. A verification error cannot trigger a fallback.
+    for (const publication of ['promoted', 'missing', '', 'invalid']) {
+      const manual = event === 'workflow_dispatch';
+      const push = event === 'push' && result === 'success';
+      const rebuild = manual || (push && publication === 'missing');
+      assert.equal(runs('deploy-dev-platform-images', event, {result, publication}), rebuild);
+      for (const build of ['success', 'failure', 'skipped', 'cancelled']) {
+        const ok = (rebuild && build === 'success') || (push && publication === 'promoted' && build === 'skipped');
+        assert.equal(runs('deploy-to-staging-and-demo', event, {result, publication, build}), ok);
+        if (push) assert.equal(runs('deploy-to-staging-and-demo', event, {result, publication, build, current: 'false'}), false);
+      }
     }
   }
   for (const opts of [{ref: 'refs/heads/release/1.5'}, {repository: 'other/fork'}, {stopped: true}]) {
-    assert.equal(runs('deploy-to-staging-and-demo', event, opts), false);
+    assert.equal(runs('deploy-dev-platform-images', event, {...opts, publication: 'missing'}), false);
+    assert.equal(runs('deploy-to-staging-and-demo', event, {...opts, publication: 'missing', build: 'success'}), false);
   }
 }
 for (const opts of [{ref: 'refs/heads/release/1.5'}, {repository: 'other/fork'}, {staging: 'false'}, {staging: ''}]) {
@@ -186,19 +217,22 @@ for (const opts of [{ref: 'refs/heads/release/1.5'}, {repository: 'other/fork'},
                         step_if = re.search(r"^        if: (.*)$", step, re.M)
                         self.assertIsNotNone(step_if, f"{job}: {name}")
                         target = "desktop" if job == "desktop-checks" or name == "Test CI and release scripts" else "platform"
+                        if name == "Test CI security policies":
+                            target = "security"
                         conditions[f"{job}: {name}"] = [target, job_if, step_if.group(1)]
         program = r"""
 const vm = require('node:vm');
 const assert = require('node:assert/strict');
 const conditions = JSON.parse(process.argv[1]);
-for (const [event_name, platform, desktop] of [
+for (const [event_name, platform, desktop, ci = false] of [
+  ['pull_request', false, false, true], ['merge_group', false, false, true], ['merge_group', true, true, true],
   ['pull_request', false, false], ['merge_group', false, false],
   ['merge_group', true, true], ['merge_group', false, true],
   ['schedule', false, false], ['workflow_dispatch', false, false],
 ]) {
   const scanner = ['schedule', 'workflow_dispatch'].includes(event_name);
-  const expected = {platform, desktop, images: platform || scanner, placeholder: !platform && !scanner};
-  const outputs = {platform: String(platform), desktop: String(desktop),
+  const expected = {platform, desktop, security: ci && !desktop, images: platform || scanner, placeholder: !platform && !scanner};
+  const outputs = {ci_security: String(ci), platform: String(platform), desktop: String(desktop),
     platform_rust: 'true', ai_labs: 'true', desktop_static: 'true', run: String(platform), should_run: String(platform)};
   const input = {result: 'success', outputs};
   const context = {github: {event_name, event: {action: 'labeled', label: {name: 'run-e2e'}}},

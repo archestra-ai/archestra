@@ -12,25 +12,27 @@ on:
 # Each job will explicitly declare the permissions it needs
 permissions: {}
 
-# Automatic pushes promote the exact queue build. Manual dispatch remains
-# the explicit recovery path for a direct push or a missing build receipt.
+# Hold the same lock from receipt lookup through promotion or rebuild. Never
+# let a docs-only push cancel another revision's pending staging publication.
+concurrency:
+  group: staging-publish-${{ github.sha }}
+  cancel-in-progress: false
+
+# A push without a queue receipt uses the manual recovery workflow.
+# Verification errors stop publication and cannot request a rebuild.
 jobs:
   promote-staging-images:
     name: Promote merge queue images
-    if: github.event_name == 'push' && github.repository == 'archestra-ai/archestra'
-    # Serialize writers of the same tags. A later docs-only push must
-    # never cancel a pending promotion of an earlier deployable revision.
-    concurrency:
-      group: staging-publish-${{ github.sha }}
-      cancel-in-progress: false
+    if: github.event_name == 'push' && github.repository == 'archestra-ai/archestra' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read # Compare the actual pushed range, including batched merges.
       actions: read # Read the exact merge-group run's image digests.
+      attestations: read # Verify provenance before publishing any staging tags.
       packages: write # Tag the verified manifests in GHCR, without a build.
     outputs:
-      deploy: ${{ steps.current.outputs.deploy }}
+      publication: ${{ steps.publish.outputs.publication }}
       warm: ${{ steps.diff.outputs.warm }}
     steps:
       - uses: actions/checkout@v7.0.1
@@ -59,30 +61,20 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ github.token }}
       - name: Publish the queued digests under the merged SHA
+        id: publish
         if: steps.diff.outputs.staging == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 .github/scripts/staging-images.py promote
-      - name: Skip a superseded deployment
-        if: steps.diff.outputs.staging == 'true'
-        id: current
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          # A slower promotion or an old rerun must not roll back a newer
-          # deploy. Docs-only commits on top still need this deployment.
-          git -c credential.helper= \
-              -c credential.helper='!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f' \
-              fetch --depth=1 origin refs/heads/main
-          MAIN_SHA=$(git rev-parse FETCH_HEAD) python3 .github/scripts/staging-images.py current >> "$GITHUB_OUTPUT"
 
   deploy-dev-platform-images:
-    name: Rebuild staging images manually
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    concurrency:
-      group: staging-publish-${{ github.sha }}
-      cancel-in-progress: false
+    name: Rebuild staging images
+    needs: [promote-staging-images]
+    if: >-
+      !cancelled() && github.repository == 'archestra-ai/archestra' && github.ref == 'refs/heads/main' && (
+        github.event_name == 'workflow_dispatch' ||
+        (github.event_name == 'push' && needs.promote-staging-images.result == 'success' &&
+         needs.promote-staging-images.outputs.publication == 'missing'))
     uses: $/.github/workflows/deploy-dev-platform-images.yml
     permissions:
       contents: read # Required to invoke the reusable image publishing workflow.
@@ -96,7 +88,39 @@ jobs:
       DEVELOPMENT_GCP_DEPLOY_SERVICE_ACCOUNT_NAME: ${{ vars.DEVELOPMENT_GCP_DEPLOY_SERVICE_ACCOUNT_NAME }}
       DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER: ${{ vars.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER }}
       # Passed by name so the staging-build environment can supply the value.
-      PLATFORM_NEXTJS_SOURCE_MAP_SENTRY_AUTH_TOKEN: ${{ secrets.PLATFORM_NEXTJS_SOURCE_MAP_SENTRY_AUTH_TOKEN }}
+      PLATFORM_NEXTJS_SOURCE_MAP_SENTRY_AUTH_TOKEN: ${{ github.event_name == 'workflow_dispatch' && secrets.PLATFORM_NEXTJS_SOURCE_MAP_SENTRY_AUTH_TOKEN || '' }}
+
+  # Check after either publication path. A slow rebuild must never roll back
+  # a newer deployment. Keep checkout out of the privileged dispatch job.
+  staging-revision:
+    name: Check staging revision
+    needs: [promote-staging-images, deploy-dev-platform-images]
+    if: >-
+      !cancelled() && github.event_name == 'push' && needs.promote-staging-images.result == 'success' && (
+        (needs.promote-staging-images.outputs.publication == 'promoted' && needs.deploy-dev-platform-images.result == 'skipped') ||
+        (needs.promote-staging-images.outputs.publication == 'missing' && needs.deploy-dev-platform-images.result == 'success'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read # Compare the published commit with the current main tree.
+    outputs:
+      deploy: ${{ steps.current.outputs.deploy }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+          sparse-checkout: .github/scripts
+      - name: Skip a superseded deployment
+        id: current
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git -c credential.helper= \
+              -c credential.helper='!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f' \
+              fetch --depth=1 origin refs/heads/main
+          MAIN_SHA=$(git rev-parse FETCH_HEAD) python3 .github/scripts/staging-images.py current >> "$GITHUB_OUTPUT"
 
   # Staging and demo are deployed by archestra-ai/infra
   # (.github/workflows/deploy-platform.yml), which holds their Helm values and
@@ -107,10 +131,10 @@ jobs:
   # cancelled, which is not a failure here.
   deploy-to-staging-and-demo:
     name: Deploy to staging and demo
-    needs: [promote-staging-images, deploy-dev-platform-images]
+    needs: [staging-revision, deploy-dev-platform-images]
     if: >-
       !cancelled() && github.repository == 'archestra-ai/archestra' && github.ref == 'refs/heads/main' && (
-        (github.event_name == 'push' && needs.promote-staging-images.result == 'success' && needs.promote-staging-images.outputs.deploy == 'true') ||
+        (github.event_name == 'push' && needs.staging-revision.result == 'success' && needs.staging-revision.outputs.deploy == 'true') ||
         (github.event_name == 'workflow_dispatch' && needs.deploy-dev-platform-images.result == 'success'))
     # Never cancel a dispatched deploy's wait; queued ones collapse to the
     # newest commit, which contains the older ones' changes.

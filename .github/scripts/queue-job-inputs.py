@@ -50,6 +50,11 @@ def static_checks(base, head):
     common = any(path.startswith(CI_INPUTS) for path in changed)
     toolchain = "platform/rust-toolchain.toml" in changed
     return {
+        "ci_security": any(
+            path.startswith((".github/", "platform/docker/"))
+            or Path(path).name.startswith("Dockerfile") or path.endswith((".Dockerfile", ".dockerignore"))
+            for path in changed
+        ),
         "platform_rust": common or toolchain or any(path.startswith("platform/archestra-rs/") for path in changed),
         "ai_labs": common or any(path.startswith(("ai-labs/", ".agents/skills/archestra-dev-bench-analysis/"))
                                  for path in changed),

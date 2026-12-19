@@ -243,10 +243,16 @@ export function useDeleteDreamerRecord() {
       }>({ url: `/api/dreamer/records/${id}` });
       throwOnApiError(error);
     },
-    onSuccess: () => {
+    onSuccess: (_data, id) => {
       toast.success("Record deleted");
+      // Its own page is being left: asking for it again would only get a 404.
+      const detail = [...dreamerKeys.records, "detail", id];
       // Its tasks and problems leave every insight and proposal.
-      queryClient.invalidateQueries({ queryKey: dreamerKeys.all });
+      queryClient.invalidateQueries({
+        queryKey: dreamerKeys.all,
+        predicate: (query) =>
+          JSON.stringify(query.queryKey) !== JSON.stringify(detail),
+      });
     },
   });
 }

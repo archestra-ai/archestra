@@ -346,7 +346,10 @@ async function embed(
 }
 
 const LANE_TOO_LARGE = "ARCHESTRA_DREAMER_LANE_TOO_LARGE";
-/** What a run says when an item does not fit one Grouper call on its own. */
+/**
+ * What a run says when an item does not fit one Grouper call on its own.
+ * @internal exported for tests
+ */
 export const LANE_TOO_LARGE_MESSAGE =
   "Dreamer could not group this run: one insight or session entry is too long to fit in a single grouping request.";
 

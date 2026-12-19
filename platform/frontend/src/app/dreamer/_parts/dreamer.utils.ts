@@ -197,6 +197,23 @@ export function sortProposals<T extends Pick<DreamerProposal, "body">>(
   return [...proposals].sort((a, b) => b.body.weight - a.body.weight);
 }
 
+/**
+ * What became of the proposal, in a word or two. An apply that waits or
+ * failed changed nothing yet; the proposal's page says where it is.
+ */
+export function proposalStatusLabel({
+  apply,
+  label,
+}: Pick<DreamerProposal, "apply" | "label">): string {
+  // A change being undone is still there until the computer says otherwise.
+  if (apply?.state === "done" || apply?.state === "undoing") {
+    return apply.sink === "pull_request" && apply.pullRequestState !== "merged"
+      ? "PR opened"
+      : "Applied";
+  }
+  return label?.label === "bad" ? "Dismissed" : "New";
+}
+
 /** "0.42" */
 export function weightLabel(weight: number): string {
   return weight.toFixed(2);

@@ -89,7 +89,7 @@ export function ProposalPage({ id }: { id: string }) {
           ) : (
             <>
               <ChangeDiff proposal={data} />
-              <ApplyStatus proposal={data} variant="detail" />
+              <ApplyStatus proposal={data} />
               {local && data.scope === "team" ? (
                 <p className="text-sm text-muted-foreground">
                   A repository change is not applied from here: make it in the

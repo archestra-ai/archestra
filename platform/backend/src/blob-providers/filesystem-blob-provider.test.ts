@@ -1,7 +1,7 @@
 import * as fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, test } from "@/test";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { useFilesystemVolume } from "@/test/file-storage";
 import { BlobAlreadyExistsError } from "./blob-provider";
 import { FilesystemBlobProvider } from "./filesystem-blob-provider";

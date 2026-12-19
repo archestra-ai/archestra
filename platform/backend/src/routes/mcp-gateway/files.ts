@@ -813,14 +813,24 @@ async function egressRefusal(
   url: URL,
   scope: Parameters<UpstreamHttpCall>[0]["networkPolicyScope"],
 ): Promise<string | undefined> {
-  if (!scope.organizationId) return undefined;
-  const verdict = await evaluateRemoteServerUrlAgainstNetworkPolicy({
-    serverType: "remote",
-    serverUrl: url.href,
-    environmentId: scope.environmentId,
-    organizationId: scope.organizationId,
-  });
-  if (verdict.allowed) return undefined;
+  const { organizationId } = scope;
+  if (!organizationId) return undefined;
+  const environmentIds =
+    scope.callerEnvironmentId === null
+      ? [scope.environmentId]
+      : [scope.environmentId, scope.callerEnvironmentId];
+  const verdicts = await Promise.all(
+    environmentIds.map((environmentId) =>
+      evaluateRemoteServerUrlAgainstNetworkPolicy({
+        serverType: "remote",
+        serverUrl: url.href,
+        environmentId,
+        organizationId,
+      }),
+    ),
+  );
+  const verdict = verdicts.find((candidate) => !candidate.allowed);
+  if (!verdict || verdict.allowed) return undefined;
   logger.info(
     { organizationId: scope.organizationId, reason: verdict.message },
     "Network egress policy refused an MCP file upload target",

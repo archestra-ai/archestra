@@ -40,7 +40,9 @@ import {
 } from "@/lib/github/github-credentials.query";
 import { useLlmModels } from "@/lib/llm-models.query";
 import { useAvailableLlmProviderApiKeys } from "@/lib/llm-provider-api-keys.query";
+import { useLocalMode } from "@/lib/local-mode.context";
 import { useOrganization } from "@/lib/organization.query";
+import { CleanDataSection } from "./clean-data-section";
 import {
   type DreamerSettings,
   useDreamerRepoAccess,
@@ -48,14 +50,22 @@ import {
   useSaveDreamerRepoAccess,
   useSaveDreamerSettings,
 } from "./dreamer.query";
+import { LocalSettingsTab } from "./local-settings-tab";
 
 /**
  * The organization's dreamer settings: the LLM key and the model of the
  * Miner and of the Curator (the run's), the Grouper's model, the Miner's
  * batching, and the thresholds of the steps; for admins, the repository
- * access too. The embedding model is the knowledge base's, shown only.
+ * access and the danger zone too. The embedding model is the knowledge base's, shown only.
  */
 export function SettingsTab() {
+  // The local app has no organization, LLM keys or GitHub: its own form.
+  return useLocalMode() ? <LocalSettingsTab /> : <OrganizationSettingsTab />;
+}
+
+// === internal ===
+
+function OrganizationSettingsTab() {
   const settings = useDreamerSettings();
   const { data: admin } = useHasPermissions({
     organizationSettings: ["update"],
@@ -73,11 +83,10 @@ export function SettingsTab() {
     <div className="flex flex-col gap-12">
       <SettingsForm settings={settings.data} />
       {admin ? <RepoAccessSection /> : null}
+      {admin ? <CleanDataSection /> : null}
     </div>
   );
 }
-
-// === internal ===
 
 /** A stage that has its own LLM key and model; the Curator's are the run's. */
 type StageFields = {

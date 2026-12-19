@@ -43,31 +43,33 @@ export function AgentRunLiveness({
       className={cn("shrink-0", className)}
     >
       <Icon aria-hidden />
-      {/* A status line, not an action: the deadline stays on the title's
-          row, so the notice keeps to one compact row on a phone. */}
-      <span className="flex items-baseline justify-between gap-x-3">
-        <span className="font-medium">
+      {/* One row: the icon, title, explanation and deadline all sit on the
+          same line, so the deadline lines up with the rest instead of
+          hanging off the first of two lines. On a narrow strip the
+          explanation drops out rather than wrapping. */}
+      <div className="flex min-w-0 items-center gap-x-3">
+        <span className="shrink-0 font-medium">
           {urgentOnly && waitingForInput && !presentation.needsAttention
             ? "Waiting for input"
             : presentation.title}
         </span>
+        <InlineNoticeText className="hidden min-w-0 flex-1 truncate @3xl:block">
+          {urgentOnly && waitingForInput && !presentation.needsAttention
+            ? "The run is waiting for your response."
+            : presentation.detail}
+        </InlineNoticeText>
         {Number.isNaN(deadline.getTime()) ? (
-          <span className="shrink-0">{presentation.deadlineLabel}</span>
+          <span className="ml-auto shrink-0">{presentation.deadlineLabel}</span>
         ) : (
           <time
             dateTime={deadline.toISOString()}
             title={`Hard deadline: ${deadline.toLocaleString()}`}
-            className="shrink-0 tabular-nums"
+            className="ml-auto shrink-0 tabular-nums"
           >
             {presentation.deadlineLabel}
           </time>
         )}
-      </span>
-      <InlineNoticeText className="hidden @3xl:block">
-        {urgentOnly && waitingForInput && !presentation.needsAttention
-          ? "The run is waiting for your response."
-          : presentation.detail}
-      </InlineNoticeText>
+      </div>
     </InlineNotice>
   );
 }

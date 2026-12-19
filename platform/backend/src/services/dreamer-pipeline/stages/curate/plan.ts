@@ -15,6 +15,7 @@ import {
   windowStart,
 } from "./evidence";
 import { FeedbackCache, scopeFeedback } from "./feedback";
+import { landedProposals } from "./landed";
 import {
   type CuratorProgress,
   type InsightBrief,
@@ -347,6 +348,10 @@ async function pin(params: {
       })),
       budgets: { batch_lines: budget },
       dismissed_insight_keys: fed.dismissedInsights,
+      merged_proposals: await landedProposals({
+        organizationId: run.organizationId,
+        scope,
+      }),
     },
     rejected: fed.rejected,
     turns: [],

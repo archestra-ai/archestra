@@ -524,6 +524,7 @@ Required RBAC permission: [`mcpRegistry:create`](/docs/reference/permissions#mcp
 | `labels[].key` | `string` | Yes | Label key. |
 | `labels[].value` | `string` | Yes | Label value. |
 | `environmentId` | `string \| null` | No | ID of the environment this server belongs to. Pass null for the default environment. Omit it to use your own environment, or the organization's landing environment for new MCP servers when you have none. |
+| `sharedEnvironmentIds` | `string[]` | No | IDs of further environments whose agents, MCP gateways and apps may use this server's tools. The server keeps running under its own environment's rules. Leave out to keep it in its own environment alone. The default environment cannot be listed. |
 | `initialGrants` | `object[]` | No |  |
 | `initialGrants[].subject` | `object` | Yes |  |
 | `initialGrants[].subject.type` | `"user" \| "team" \| "serviceAccount" \| "oauthClient" \| "role" \| "organization"` | Yes |  |

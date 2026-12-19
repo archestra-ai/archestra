@@ -927,6 +927,7 @@ mod tests {
             approval_code: None,
             host_failure: None,
             faded: false,
+            local: model::LocalApp::None,
         }
     }
 

@@ -50,13 +50,25 @@ export function lastActiveColumn(guardrails: boolean): string {
 export function AgentsTable({
   overview,
   connecting = false,
+  lastActive = true,
+  online = true,
 }: {
-  overview: ConnectOverview;
+  overview: Pick<ConnectOverview, "agents" | "guardrails">;
   /** The person just approved the app's sign-in: its agents are on the way. */
   connecting?: boolean;
+  /**
+   * The "Last active" column: off in the local app, which does not see the
+   * agents' calls.
+   */
+  lastActive?: boolean;
+  /**
+   * Whether each agent's computer is online: off in the local app, which
+   * has no route for the organization's computers.
+   */
+  online?: boolean;
 }) {
   const { agents } = overview;
-  const devices = useConnectedDevices().data;
+  const devices = useConnectedDevices({ enabled: online }).data;
   // The computer the agents are on, where they are all on one.
   const computers = [...new Set(agents.flatMap((agent) => agent.deviceNames))];
   // Guardrails know some agents and not others, where the deployment has them.
@@ -84,9 +96,13 @@ export function AgentsTable({
                 {guardrails && (
                   <TableHead className="h-12">Guardrails</TableHead>
                 )}
-                <TableHead className={cn("h-12", lastActiveColumn(guardrails))}>
-                  Last active
-                </TableHead>
+                {lastActive && (
+                  <TableHead
+                    className={cn("h-12", lastActiveColumn(guardrails))}
+                  >
+                    Last active
+                  </TableHead>
+                )}
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -96,6 +112,7 @@ export function AgentsTable({
                   agent={agent}
                   guardrails={guardrails}
                   online={isAgentOnline(agent, devices)}
+                  lastActive={lastActive}
                   // More than one computer: each row says which.
                   showComputers={computers.length !== 1}
                 />
@@ -112,12 +129,14 @@ function AgentRow({
   agent,
   guardrails,
   online,
+  lastActive,
   showComputers,
 }: {
   agent: ConnectedAgent;
   guardrails: boolean;
   /** Null while the devices are not known. */
   online: boolean | null;
+  lastActive: boolean;
   showComputers: boolean;
 }) {
   const need = needOf(agent);
@@ -181,11 +200,13 @@ function AgentRow({
           <NativeGuardrails agent={agent} />
         </TableCell>
       )}
-      <TableCell className="text-sm text-muted-foreground">
-        {agent.lastSeenAt
-          ? formatRelativeTimeFromNow(agent.lastSeenAt)
-          : "Not yet"}
-      </TableCell>
+      {lastActive && (
+        <TableCell className="text-sm text-muted-foreground">
+          {agent.lastSeenAt
+            ? formatRelativeTimeFromNow(agent.lastSeenAt)
+            : "Not yet"}
+        </TableCell>
+      )}
     </TableRow>
   );
 }

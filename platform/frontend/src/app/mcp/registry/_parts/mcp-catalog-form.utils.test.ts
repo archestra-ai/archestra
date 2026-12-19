@@ -53,6 +53,39 @@ describe("transformFormToApiData", () => {
     });
   });
 
+  it("sends the environments a server is shared with, never its own", () => {
+    const values: McpCatalogFormValues = {
+      name: "Shared MCP",
+      description: "",
+      icon: null,
+      serverType: "remote",
+      serverUrl: "https://mcp.example.com",
+      authMethod: "none",
+      includeBearerPrefix: true,
+      oauthConfig: undefined,
+      enterpriseManagedConfig: null,
+      localConfig: undefined,
+      deploymentSpecYaml: "",
+      originalDeploymentSpecYaml: "",
+      labels: [],
+      scope: "personal",
+      teams: [],
+      environmentId: "11111111-1111-4111-8111-111111111111",
+      sharedEnvironmentIds: [
+        "11111111-1111-4111-8111-111111111111",
+        "22222222-2222-4222-8222-222222222222",
+      ],
+    };
+
+    expect(transformFormToApiData(values).sharedEnvironmentIds).toEqual([
+      "22222222-2222-4222-8222-222222222222",
+    ]);
+    expect(
+      transformFormToApiData({ ...values, sharedEnvironmentIds: undefined })
+        .sharedEnvironmentIds,
+    ).toEqual([]);
+  });
+
   it("saves AWS IAM sign-in for a remote server, and loads it back", () => {
     const awsIamConfig = {
       roleArn: "arn:aws:iam::123456789012:role/archestra-agents",
@@ -1433,6 +1466,7 @@ describe("desktop MCP servers", () => {
       icon: null,
       labels: [{ key: "team", value: "hardware" }],
       environmentId: null,
+      sharedEnvironmentIds: [],
       desktopConfig: { command: null, url: null },
     });
   });
@@ -1563,6 +1597,7 @@ describe("desktop MCP servers", () => {
       icon: null,
       labels: [{ key: "team", value: "hardware" }],
       environmentId: null,
+      sharedEnvironmentIds: [],
       desktopConfig: { command: null, url: null },
     });
   });

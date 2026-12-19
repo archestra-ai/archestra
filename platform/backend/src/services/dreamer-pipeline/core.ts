@@ -65,8 +65,9 @@ export const dreamerCore = {
     parsed<Wire.Entry[]>(
       napi.recordEntries(JSON.stringify(record), JSON.stringify(origin)),
     ),
-  lanesPlan: (input: Wire.LanesPlanRequest) =>
-    parsed<Wire.LanesPlanOutcome>(napi.lanesPlan(JSON.stringify(input))),
+  /** Throws `ARCHESTRA_DREAMER_LANE_TOO_LARGE` for an item too large for a call alone. */
+  lanesPlan: (input: Wire.LanesInput) =>
+    parsed<Wire.LanesOutcome>(napi.lanesPlan(JSON.stringify(input))),
   /** A lane's core state stays the core's JSON string: the run stores it as is. */
   grouperStart: (input: Wire.GrouperLaneInput): string =>
     napi.grouperStart(JSON.stringify(input)),

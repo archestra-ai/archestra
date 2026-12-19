@@ -509,6 +509,10 @@ vi.mock("@tanstack/react-query", async () => {
   return {
     ...actual,
     useQuery: () => ({ data: [] }),
+    // The runtime's credential dialog saves through mutations; no test here
+    // submits one, and there is no QueryClient to give them.
+    useMutation: () => ({ mutateAsync: vi.fn(), isPending: false }),
+    useQueryClient: () => ({ invalidateQueries: vi.fn() }),
   };
 });
 
@@ -1412,6 +1416,13 @@ vi.mock("@/components/ui/select", async () => {
         </span>
       );
     },
+    SelectGroup: ({ children }: { children?: React.ReactNode }) => (
+      <>{children}</>
+    ),
+    SelectLabel: ({ children }: { children?: React.ReactNode }) => (
+      <span>{children}</span>
+    ),
+    SelectSeparator: () => null,
   };
 });
 

@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use super::actions::Runs;
 use super::model::{
-    Account, AppLine, AppStatus, Bridge, ContextLine, Contexts, Health, HostRun, McpServer,
-    PRODUCT, ProposalLine, Reach, SessionsLine, Setup, Sign, State, Step,
+    Account, AppLine, AppStatus, Bridge, ContextLine, Contexts, Health, HostRun, LocalApp,
+    McpServer, PRODUCT, ProposalLine, Reach, SessionsLine, Setup, Sign, State, Step,
 };
 use super::status::{NO_APP, setup_needs_person, setup_steps};
 use crate::bridge::Update;
@@ -370,6 +370,7 @@ pub fn read(sources: &Sources<'_>) -> State {
                 approval_code: None,
                 host_failure: None,
                 faded: false,
+                local: local_app(),
             };
         }
     };
@@ -422,6 +423,7 @@ pub fn read(sources: &Sources<'_>) -> State {
             .and_then(|tracked| tracked.status().waiting_code()),
         host_failure: runs.host_failure(),
         faded: super::pulse::faded_now(),
+        local: local_app(),
     };
     // A run of all clients that works on none of them yet has its own Cancel.
     state.shared_cancel = runs.shared_cancellable()
@@ -674,6 +676,19 @@ fn blank(product: String, reach: Reach, contexts: Vec<ContextLine>) -> State {
         approval_code: None,
         host_failure: None,
         faded: false,
+        local: LocalApp::None,
+    }
+}
+
+/// The line of the local app that this tray icon serves.
+fn local_app() -> LocalApp {
+    #[cfg(unix)]
+    {
+        crate::local::tray::line()
+    }
+    #[cfg(not(unix))]
+    {
+        LocalApp::None
     }
 }
 

@@ -3,17 +3,12 @@ name: Publish Docs to archestra.ai
 # Refresh production docs from main independently of platform releases.
 
 on:
+  # The archestra-website-deploy App holds no private key. Its workload
+  # federation policies trust publish-docs-on-main.yml (push) and this
+  # workflow (workflow_dispatch), both on main; a policy matches the top-level
+  # workflow, so each caller has its own. The App's client ID is a variable of
+  # the website-deploy environment (main only).
   workflow_call:
-    # The values live in the website-deploy environment (main only). A called
-    # workflow sees an environment secret only when its caller passes it by
-    # name; otherwise it resolves to an empty string.
-    secrets:
-      ARCHESTRA_WEBSITE_DEPLOY_GITHUB_APP_ID:
-        required: true
-        description: App ID for the Archestra Website Deploy GitHub App
-      ARCHESTRA_WEBSITE_DEPLOY_GITHUB_APP_PRIVATE_KEY:
-        required: true
-        description: Private key for the Archestra Website Deploy GitHub App
   workflow_dispatch:
 
 permissions: {}
@@ -25,13 +20,14 @@ concurrency:
 jobs:
   trigger-website-deploy:
     name: Refresh archestra.ai Docs
-    if: github.ref == 'refs/heads/main'
+    if: github.repository == 'archestra-ai/archestra' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment:
       name: website-deploy
-      deployment: false # A secrets and branch gate; nothing is deployed.
+      deployment: false # A branch gate; nothing is deployed.
     permissions:
       contents: read
+      id-token: write # mints the App token through workload federation
     steps:
       - name: Checkout GitHub App token action
         uses: actions/checkout@v7.0.1
@@ -41,10 +37,9 @@ jobs:
 
       - name: Generate website deployment token
         id: generate-token
-        uses: archestra-ai/.github/actions/github-app-token@v1.50.0
+        uses: archestra-ai/.github/actions/github-app-token@v1.54.0
         with:
-          app-id: ${{ secrets.ARCHESTRA_WEBSITE_DEPLOY_GITHUB_APP_ID }}
-          private-key: ${{ secrets.ARCHESTRA_WEBSITE_DEPLOY_GITHUB_APP_PRIVATE_KEY }}
+          client-id: ${{ vars.ARCHESTRA_WEBSITE_DEPLOY_GITHUB_APP_CLIENT_ID }}
           owner: archestra-ai
           repositories: website
           permission-actions: write

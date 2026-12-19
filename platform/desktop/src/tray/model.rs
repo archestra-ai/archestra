@@ -81,6 +81,23 @@ pub struct State {
     /// The host that a run in work connects, disconnects or removes: its
     /// address, and what the run does to it.
     pub host_run: Option<(String, HostRun)>,
+    /// The local app that the tray icon serves on this computer (macOS and
+    /// Linux): its "Archestra" line.
+    pub local: LocalApp,
+}
+
+/// The local app of the tray icon: the Archestra pages served on
+/// `127.0.0.1` with no deployment (`crate::local::tray`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum LocalApp {
+    /// No local app here: Windows, or a tray icon that did not start one.
+    #[default]
+    None,
+    Starting,
+    /// It serves: a click opens it.
+    Ready,
+    /// It did not start, and why: the line shows greyed, with the reason.
+    Failed(String),
 }
 
 /// What a run in work does to a host.
@@ -490,6 +507,8 @@ pub enum Action {
     /// Opens again the approval page of the connect in work, with the
     /// code to compare: the person closed it, or lost it.
     OpenApprovalPage,
+    /// "Archestra": the local app in the browser, with a new launch link.
+    OpenLocalApp,
     Quit,
 }
 
@@ -670,24 +689,26 @@ fn pulse(entries: &mut [Entry]) {
 fn lines(state: &State) -> Vec<Entry> {
     let contexts = match &state.contexts {
         Contexts::Ready(contexts) if !contexts.is_empty() => contexts,
-        Contexts::Ready(_) => return not_set_up(),
+        Contexts::Ready(_) => return not_set_up(state),
         Contexts::Unreadable(reason) => {
-            return vec![
-                Entry::Note(reason.clone()),
-                Entry::Separator,
-                version_note(),
-                quit(),
-            ];
+            let mut entries = local_app_entries(&state.local);
+            entries.extend([Entry::Note(reason.clone()), Entry::Separator]);
+            entries.push(version_note());
+            entries.push(quit());
+            return entries;
         }
     };
     let current = contexts.iter().find(|context| context.current);
-    // The first upload of the sessions, over everything else. Then the
-    // hosts, each with its state: a click connects or disconnects it, and
-    // the line of the window that manages them.
-    let mut entries: Vec<Entry> = first_upload(state)
-        .into_iter()
-        .chain(first_upload(state).map(|_| Entry::Separator))
-        .collect();
+    // The line that opens the local app, then the first upload of the
+    // sessions, over everything else. Then the hosts, each with its state:
+    // a click connects or disconnects it, and the line of the window that
+    // manages them.
+    let mut entries = local_app_entries(&state.local);
+    entries.extend(
+        first_upload(state)
+            .into_iter()
+            .chain(first_upload(state).map(|_| Entry::Separator)),
+    );
     entries.extend(contexts.iter().map(|context| host_entry(context, state)));
     entries.push(item(
         MANAGE_HOSTS.to_owned(),
@@ -1010,14 +1031,41 @@ fn current(state: &State) -> Option<&ContextLine> {
 
 /// The menu of a computer with no context: the window of the hosts adds
 /// the first one.
-fn not_set_up() -> Vec<Entry> {
-    vec![
+fn not_set_up(state: &State) -> Vec<Entry> {
+    let mut entries = local_app_entries(&state.local);
+    entries.extend([
         item(MANAGE_HOSTS.to_owned(), Action::ManageHosts, Mark::None),
         Entry::Separator,
-        version_note(),
-        quit(),
-    ]
+    ]);
+    entries.push(version_note());
+    entries.push(quit());
+    entries
 }
+
+/// The line of the local app: "Open Archestra", which opens it, at the top
+/// of the menu. It needs no host, so every menu has it. One that is starting or
+/// that did not start is greyed, with why under it; none on a system with
+/// no local app.
+fn local_app_entries(local: &LocalApp) -> Vec<Entry> {
+    let line = |action, subtitle| Entry::Item {
+        label: LOCAL_APP.to_owned(),
+        subtitle,
+        action,
+        mark: Mark::None,
+        icon: None,
+        help: None,
+    };
+    let entry = match local {
+        LocalApp::None => return Vec::new(),
+        LocalApp::Ready => line(Some(Action::OpenLocalApp), None),
+        LocalApp::Starting => line(None, Some("Starting".to_owned())),
+        LocalApp::Failed(reason) => line(None, Some(reason.clone())),
+    };
+    vec![entry, Entry::Separator]
+}
+
+/// The line of the local app.
+pub const LOCAL_APP: &str = "Open Archestra";
 
 /// The line that opens the window of the hosts.
 pub const MANAGE_HOSTS: &str = "Manage hosts";
@@ -2069,6 +2117,7 @@ mod tests {
             approval_code: None,
             host_failure: None,
             faded: false,
+            local: LocalApp::None,
         }
     }
 
@@ -2179,6 +2228,59 @@ mod tests {
     /// The lines of the clients, drawn.
     fn clients(state: &State) -> Vec<String> {
         drawn(&clients_menu(state))
+    }
+
+    #[test]
+    fn the_local_app_has_one_open_archestra_line_at_the_top_of_every_menu() {
+        let mut connected = state();
+        connected.local = LocalApp::Ready;
+        let mut no_host = state();
+        no_host.contexts = Contexts::Ready(Vec::new());
+        no_host.local = LocalApp::Ready;
+        let mut unreadable = state();
+        unreadable.contexts = Contexts::Unreadable("contexts.json is not JSON".to_owned());
+        unreadable.local = LocalApp::Ready;
+        for state in [connected, no_host, unreadable] {
+            let lines = drawn(&menu(&state));
+            assert_eq!(lines[0], "Open Archestra -> OpenLocalApp", "{lines:#?}");
+            assert_eq!(lines[1], "---", "{lines:#?}");
+            assert_eq!(
+                lines
+                    .iter()
+                    .filter(|line| line.contains("OpenLocalApp"))
+                    .count(),
+                1
+            );
+        }
+    }
+
+    #[test]
+    fn a_local_app_that_did_not_start_greys_its_line_with_why() {
+        let mut state = state();
+        state.local = LocalApp::Failed("cannot open the database: disk full".to_owned());
+        let lines = drawn(&menu(&state));
+        let at = lines
+            .iter()
+            .position(|line| line == "Open Archestra")
+            .unwrap_or_else(|| panic!("no Open Archestra line: {lines:#?}"));
+        assert_eq!(lines[at + 1], "  cannot open the database: disk full");
+        assert!(lines.iter().any(|line| line == "Quit -> Quit"));
+        state.local = LocalApp::Starting;
+        let lines = drawn(&menu(&state));
+        let at = lines
+            .iter()
+            .position(|line| line == "Open Archestra")
+            .unwrap();
+        assert_eq!(lines[at + 1], "  Starting");
+    }
+
+    #[test]
+    fn no_local_app_has_no_line() {
+        let lines = drawn(&menu(&state()));
+        assert!(
+            !lines.iter().any(|line| line.contains("Archestra")),
+            "{lines:#?}"
+        );
     }
 
     #[test]

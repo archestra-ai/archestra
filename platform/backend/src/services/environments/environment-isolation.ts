@@ -11,6 +11,11 @@ import { schema } from "@/database";
  * is the org "Default" environment — a real peer, not a wildcard — so matching is
  * strict equality (`IS NOT DISTINCT FROM`). Today every row is `null`/Default, so
  * existing deployments are unaffected until an admin assigns a non-default env.
+ *
+ * An MCP server belongs to one home environment and can also be shared with
+ * further named environments (`internal_mcp_catalog_shared_environment`). Its
+ * tools are then visible from the home environment and from each of those.
+ * Default is never a share target, so a Default caller matches by home alone.
  */
 
 /**
@@ -24,9 +29,27 @@ const ENVIRONMENT_EXEMPT_CATALOG_IDS = [
 ];
 
 /**
+ * SQL condition, for use inside a query over `internal_mcp_catalog`, that the
+ * catalog row is in `environmentId`: its home is that environment, or it is
+ * shared with it. No exemptions: {@link catalogInEnvironmentPredicate} is the
+ * visibility rule, this is plain membership (name uniqueness uses it too).
+ */
+export function catalogRowInEnvironment(
+  environmentId: string | null,
+  catalog = schema.internalMcpCatalogTable,
+): SQL {
+  const home = sql`${catalog.environmentId} is not distinct from ${environmentId}`;
+  if (environmentId === null) return home;
+  const shares = schema.internalMcpCatalogSharedEnvironmentsTable;
+  return sql`(${home} or exists (select 1 from ${shares} where ${shares.catalogId} = ${catalog.id} and ${shares.environmentId} = ${environmentId}))`;
+}
+
+/**
  * SQL predicate selecting `tools` rows that belong to `agentEnvironmentId`'s
- * environment, or are exempt from isolation. A tool's environment is its catalog
- * item's environment (`tools.catalogId -> internal_mcp_catalog.environment_id`).
+ * environment, or are exempt from isolation. A tool's environments are its
+ * catalog item's: the home environment
+ * (`tools.catalogId -> internal_mcp_catalog.environment_id`) and the ones the
+ * server is shared with.
  *
  * Exempt (always visible):
  * - built-in catalogs (Archestra, Playwright)
@@ -45,13 +68,14 @@ export function toolInEnvironmentPredicate(
   return or(
     inArray(tools.catalogId, ENVIRONMENT_EXEMPT_CATALOG_IDS),
     isNotNull(tools.delegateToAgentId),
-    sql`exists (select 1 from ${catalog} where ${catalog.id} = ${tools.catalogId} and ${catalog.environmentId} is not distinct from ${agentEnvironmentId})`,
+    sql`exists (select 1 from ${catalog} where ${catalog.id} = ${tools.catalogId} and ${catalogRowInEnvironment(agentEnvironmentId)})`,
   ) as SQL;
 }
 
 /**
  * SQL predicate selecting `internal_mcp_catalog` rows visible from
- * `agentEnvironmentId`'s environment: strict equality (null = Default), with the
+ * `agentEnvironmentId`'s environment: the server's home (null = Default) or an
+ * environment it is shared with, with the
  * built-in catalogs exempt for the same reason {@link toolInEnvironmentPredicate}
  * exempts them — their tools are callable from every environment, so hiding the
  * server that owns them would be incoherent.
@@ -68,7 +92,7 @@ export function catalogInEnvironmentPredicate(
 ): SQL {
   return or(
     inArray(catalog.id, ENVIRONMENT_EXEMPT_CATALOG_IDS),
-    sql`${catalog.environmentId} is not distinct from ${agentEnvironmentId}`,
+    catalogRowInEnvironment(agentEnvironmentId, catalog),
   ) as SQL;
 }
 
@@ -78,12 +102,18 @@ export function catalogInEnvironmentPredicate(
  * cross-environment server as if it did not exist.
  */
 export function catalogVisibleInEnvironment(
-  catalog: { id: string; environmentId: string | null },
+  catalog: {
+    id: string;
+    environmentId: string | null;
+    sharedEnvironmentIds: string[];
+  },
   agentEnvironmentId: string | null,
 ): boolean {
   return (
     ENVIRONMENT_EXEMPT_CATALOG_IDS.includes(catalog.id) ||
-    catalog.environmentId === agentEnvironmentId
+    catalog.environmentId === agentEnvironmentId ||
+    (agentEnvironmentId !== null &&
+      catalog.sharedEnvironmentIds.includes(agentEnvironmentId))
   );
 }
 

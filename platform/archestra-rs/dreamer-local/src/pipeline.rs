@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use dreamer_core::corpus::{Corpus, Day, PieceFacts, PieceKey, Scope, UserId, Window};
@@ -13,7 +13,9 @@ use dreamer_core::evidence::{
     PieceEvidence, base_session, evidence,
 };
 use dreamer_core::grouper::{GrouperLaneOutput, InsightKey, merge};
-use dreamer_core::lanes::{EntryKey, LaneConfig, UnseenEntry, plan_lanes};
+use dreamer_core::lanes::{
+    Embeddings, ItemVector, LaneConfig, LanePlan, LanesInput, LanesOutcome, plan_lanes,
+};
 use dreamer_core::partition::InsightId;
 use dreamer_core::sink::{
     BatchContext, CorpusStats, FrozenTarget, LivePiece, OrgId, OwnerId, PersonalInventory,
@@ -29,14 +31,18 @@ use serde::Serialize;
 use serde_json::json;
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
+use tokio_util::sync::CancellationToken;
 
 use crate::artifacts::{Artifacts, slug, write_atomic};
 use crate::host::{Relay, ScopeHost, ScopeLog};
 use crate::llm::{ChatRequest, Llm, Metered, Stage};
 use crate::local::{
     InputError, OWNER, Pin, RepoMap, RepoRef, SessionQuery, Snapshot, personal_setup,
-    read_sessions, today,
+    read_sessions_where, today,
 };
+use crate::store::StoreError;
+use crate::store::types::NoChange;
+use crate::writer::{MinedRecord, RunInsight, RunStore, Writer, scope_key};
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Models {
@@ -73,8 +79,32 @@ pub enum RunError {
     Input(#[from] InputError),
     #[error("lane planning: {0}")]
     Lanes(#[from] dreamer_core::lanes::LaneError),
+    /// The core's final pass never asks for embeddings: a bug if it does.
+    #[error("lane planning asked for embeddings after its final pass")]
+    EmbeddingsAfterFinalPass,
     #[error("corpus: {0}")]
     Corpus(#[from] dreamer_core::corpus::CorpusError),
+    #[error("cannot keep the run's results: {0}")]
+    Store(#[from] StoreError),
+    #[error("stopped")]
+    Stopped,
+}
+
+/// Which session files a run reads: a skip list the embedding program keeps.
+pub type SessionFilter = Arc<dyn Fn(&Path) -> bool + Send + Sync>;
+
+/// What a caller adds to a run beyond `Config`: where its results are kept as each stage ends,
+/// when to stop, the thresholds, and which session files to leave out.
+#[derive(Clone, Default)]
+pub struct Hooks {
+    /// Written as each stage ends; the run folder is written either way.
+    pub store: Option<RunStore>,
+    /// Cancelled: the run stops at its next await and returns `Stopped`; what was stored stays.
+    pub cancel: CancellationToken,
+    /// The steps' thresholds; the pipeline's own when none.
+    pub thresholds: Option<Thresholds>,
+    /// Session files this keeps are read; all when none.
+    pub sessions: Option<SessionFilter>,
 }
 
 /// Counts of the run, by stage.
@@ -93,9 +123,8 @@ pub struct Counts {
     pub miner_failures: usize,
     pub entries: usize,
     pub lanes: usize,
+    /// One per lane.
     pub grouper_calls: usize,
-    /// The longest lane in calls: lanes run in parallel, their calls one after the other.
-    pub grouper_waves: usize,
     /// Calls that failed twice and were dropped (their entries stay ungrouped).
     pub grouper_calls_dropped: usize,
     pub insights: usize,
@@ -168,6 +197,8 @@ struct Mined {
     canonical: Option<CanonicalRepo>,
     friction: PieceFriction,
     recovered: u32,
+    title: String,
+    prompts_reviewed: u32,
     outcome: PieceOutcome,
 }
 
@@ -179,8 +210,35 @@ enum PieceOutcome {
 }
 
 pub async fn run<L: Llm>(config: &Config, llm: Arc<Metered<L>>) -> Result<RunResult, RunError> {
+    run_with(config, llm, Hooks::default()).await
+}
+
+/// `run`, writing to the hooks' store as each stage ends and stopping when they cancel.
+pub async fn run_with<L: Llm>(
+    config: &Config,
+    llm: Arc<Metered<L>>,
+    hooks: Hooks,
+) -> Result<RunResult, RunError> {
+    let cancel = hooks.cancel.clone();
+    tokio::select! {
+        biased;
+        () = cancel.cancelled() => Err(RunError::Stopped),
+        result = run_stages(config, llm, hooks) => result,
+    }
+}
+
+async fn run_stages<L: Llm>(
+    config: &Config,
+    llm: Arc<Metered<L>>,
+    hooks: Hooks,
+) -> Result<RunResult, RunError> {
     let now = today();
-    let thresholds = Thresholds::default();
+    let thresholds = hooks.thresholds.unwrap_or_default();
+    let mut writer = hooks.store.map(Writer::new);
+    let withdrawn = match &writer {
+        Some(w) => w.store().withdrawn_pieces()?,
+        None => BTreeSet::new(),
+    };
     let repos = RepoMap::open(&config.repos)?;
     // Before any paid call: a checkout that cannot be cloned fails the run for free.
     let mut snapshots: BTreeMap<CanonicalRepo, Arc<Snapshot>> = BTreeMap::new();
@@ -199,7 +257,10 @@ pub async fn run<L: Llm>(config: &Config, llm: Arc<Metered<L>>) -> Result<RunRes
         });
         snapshots.insert(local.canonical.clone(), Arc::new(snapshot));
     }
-    let set = read_sessions(&config.sessions, &repos)?;
+    let keep = |path: &Path| hooks.sessions.as_ref().is_none_or(|keep| keep(path));
+    let mut set = read_sessions_where(&config.sessions, &repos, &keep)?;
+    // A deleted record's piece, or one the Miner found private, is never read again.
+    set.pieces.retain(|p| !withdrawn.contains(&p.session.id));
     let mut counts = Counts {
         session_files: set.files,
         pieces: set.pieces.len(),
@@ -218,15 +279,18 @@ pub async fn run<L: Llm>(config: &Config, llm: Arc<Metered<L>>) -> Result<RunRes
     let mut prompts = Vec::new();
     for piece in &set.pieces {
         let plan = plan_review(&piece.session, &thresholds, None);
+        let mut prompts_reviewed = 0;
         let outcome = match plan {
             MinerPlan::Fresh { part, .. } | MinerPlan::Continue { part, .. } => {
                 let prompt = miner_prompt(&piece.session, part, None);
                 counts.miner_prompt_chars += prompt.system.len() + prompt.user.len();
+                let labels = PromptLabels::of(&piece.session, part);
+                prompts_reviewed = labels.to.saturating_sub(labels.from);
                 prompts.push(MinerJob {
                     index: mined.len(),
                     piece: piece.session.id.clone(),
                     prompt,
-                    labels: PromptLabels::of(&piece.session, part),
+                    labels,
                 });
                 PieceOutcome::Failed
             }
@@ -242,6 +306,8 @@ pub async fn run<L: Llm>(config: &Config, llm: Arc<Metered<L>>) -> Result<RunRes
                 user_interruptions: piece.count(Role::Interrupted),
             },
             recovered: piece.count(Role::Recovered),
+            title: piece.session.title.clone(),
+            prompts_reviewed,
             outcome,
         });
     }
@@ -265,6 +331,9 @@ pub async fn run<L: Llm>(config: &Config, llm: Arc<Metered<L>>) -> Result<RunRes
             PieceOutcome::Failed => counts.miner_failures += 1,
             PieceOutcome::TooShort => {}
         }
+    }
+    if let Some(w) = &mut writer {
+        store_records(w, &mined)?;
     }
 
     // Entries, keyed per piece: the core's `<session prefix>:<id>` repeats across the
@@ -424,6 +493,23 @@ pub async fn run<L: Llm>(config: &Config, llm: Arc<Metered<L>>) -> Result<RunRes
         }
     }
     config.artifacts.write("insights.json", &insights);
+    if let Some(w) = &mut writer {
+        let kinds: Vec<&str> = grouped.iter().map(|g| kind_name(g.kind)).collect();
+        let stored: Vec<RunInsight<'_>> = prepared
+            .iter()
+            .zip(&grouped)
+            .zip(&kinds)
+            .map(|((p, g), kind)| RunInsight {
+                id: &p.evidence.id.0,
+                kind,
+                what: &g.what,
+                description: &g.description,
+                quotes: &g.quotes,
+                entries: &g.entries,
+            })
+            .collect();
+        w.insights(&stored)?;
+    }
 
     // Personal grounding is checked against what the evidence files show of a piece: its whole
     // record, which holds every entry's text.
@@ -465,6 +551,7 @@ pub async fn run<L: Llm>(config: &Config, llm: Arc<Metered<L>>) -> Result<RunRes
         },
         now,
         owner: owner.clone(),
+        writer: writer.as_ref(),
     };
 
     // A repo's insights go to its checkout's scope; the rest to the person's own setup.
@@ -485,10 +572,10 @@ pub async fn run<L: Llm>(config: &Config, llm: Arc<Metered<L>>) -> Result<RunRes
     );
     let mut outcomes = Vec::new();
     if !leftovers_go_personal && !personal.is_empty() {
-        outcomes.push(curation.scope(None, &personal, Vec::new()).await);
+        outcomes.push(curation.scope(None, &personal, Vec::new()).await?);
     }
     for (repo, members) in &by_repo {
-        outcomes.push(curation.scope(repo.as_ref(), members, Vec::new()).await);
+        outcomes.push(curation.scope(repo.as_ref(), members, Vec::new()).await?);
     }
     if leftovers_go_personal {
         let carried: BTreeSet<String> = outcomes.iter().flat_map(leftovers).collect();
@@ -500,14 +587,20 @@ pub async fn run<L: Llm>(config: &Config, llm: Arc<Metered<L>>) -> Result<RunRes
         );
         members.sort_by(|a, b| a.evidence.id.cmp(&b.evidence.id));
         match members.is_empty() {
-            true => llm.advance(),
+            true => {
+                llm.note("no insights left for personal: not curated");
+                llm.advance();
+            }
             false => {
                 let carried = carried.into_iter().collect();
-                outcomes.push(curation.scope(None, &members, carried).await);
+                outcomes.push(curation.scope(None, &members, carried).await?);
             }
         }
     }
 
+    if let Some(w) = &writer {
+        store_no_change(w, &outcomes)?;
+    }
     counts.scopes = outcomes.len();
     let routed_ids: BTreeSet<&str> = outcomes
         .iter()
@@ -535,6 +628,80 @@ pub async fn run<L: Llm>(config: &Config, llm: Arc<Metered<L>>) -> Result<RunRes
         insights,
         scopes: outcomes,
     })
+}
+
+fn kind_name(kind: InsightKind) -> &'static str {
+    match kind {
+        InsightKind::Problem => "problem",
+        InsightKind::Chore => "chore",
+    }
+}
+
+/// The mined pieces' records, and the private ones withdrawn.
+fn store_records(w: &mut Writer, mined: &[Mined]) -> Result<(), StoreError> {
+    let mut records = Vec::new();
+    for (index, m) in mined.iter().enumerate() {
+        match &m.outcome {
+            PieceOutcome::Record(record) => records.push(MinedRecord {
+                index,
+                key: &m.key.0,
+                record,
+                remote: &m.remote,
+                canonical: m.canonical.as_ref().map(CanonicalRepo::as_str),
+                day: m.day.to_string(),
+                title: &m.title,
+                prompts_reviewed: m.prompts_reviewed,
+                friction: m.friction.tool_errors + 2 * m.friction.user_interruptions,
+            }),
+            PieceOutcome::Private => w.withdraw_private(&m.key.0)?,
+            PieceOutcome::Failed | PieceOutcome::TooShort => {}
+        }
+    }
+    w.records(&records)
+}
+
+/// Why each insight a scope curated got no change, from the last scope that curated it; none
+/// for an insight some scope routed a proposal for.
+fn store_no_change(w: &Writer, outcomes: &[ScopeOutcome]) -> Result<(), StoreError> {
+    let routed: BTreeSet<&str> = outcomes
+        .iter()
+        .flat_map(|o| &o.log.routed)
+        .flat_map(|r| r.insight_ids.iter().map(|i| i.0.as_str()))
+        .collect();
+    let mut why: BTreeMap<&str, NoChange> = BTreeMap::new();
+    for o in outcomes {
+        for id in o.insights.iter().filter(|id| !routed.contains(id.as_str())) {
+            let reason = match &o.failure {
+                Some(failure) => NoChange {
+                    reason: format!("The curator stopped before proposing a change ({failure})"),
+                    category: None,
+                },
+                None => match o.skipped.iter().find(|s| s.insight_id.0 == *id) {
+                    Some(s) => NoChange {
+                        reason: s.detail.clone(),
+                        category: Some(skip_name(s.category).to_owned()),
+                    },
+                    None => NoChange {
+                        reason: "The curator proposed no change for it".to_owned(),
+                        category: None,
+                    },
+                },
+            };
+            why.insert(id, reason);
+        }
+    }
+    why.iter()
+        .try_for_each(|(id, reason)| w.no_change(id, reason))
+}
+
+fn skip_name(reason: SkipReason) -> &'static str {
+    match reason {
+        SkipReason::AlreadyCovered => "already_covered",
+        SkipReason::NoMatchingSink => "no_matching_sink",
+        SkipReason::NotActionable => "not_actionable",
+        SkipReason::InsufficientAudience => "insufficient_audience",
+        SkipReason::Dismissed => "dismissed",
+    }
 }
 
 /// What `--min-people 1` sends on to the personal scope, as the report states it.
@@ -622,6 +789,7 @@ struct Curation<'a, L> {
     floor: TeamFloor,
     now: Day,
     owner: UserId,
+    writer: Option<&'a Writer>,
 }
 
 impl<L: Llm> Curation<'_, L> {
@@ -632,7 +800,7 @@ impl<L: Llm> Curation<'_, L> {
         repo: Option<&CanonicalRepo>,
         members: &[&Prepared],
         carried: Vec<String>,
-    ) -> ScopeOutcome {
+    ) -> Result<ScopeOutcome, StoreError> {
         let scope = repo
             .cloned()
             .map_or_else(|| Scope::Personal(self.owner.clone()), Scope::Repo);
@@ -706,6 +874,13 @@ impl<L: Llm> Curation<'_, L> {
         let count = briefs.len();
         self.llm
             .note(&format!("curating {count} insights for {name}{leftover}"));
+        let trajectory = match self.writer {
+            Some(w) => Some(Trajectory {
+                id: w.store().open_trajectory(w.run_id(), &scope_key(repo))?,
+                writer: w,
+            }),
+            None => None,
+        };
         let outcome = curate(
             self.llm,
             self.config,
@@ -718,10 +893,26 @@ impl<L: Llm> Curation<'_, L> {
                 carried,
                 floor: self.floor,
             },
+            trajectory.as_ref(),
         )
         .await;
+        if let Some(t) = &trajectory {
+            t.writer.proposals(&outcome.log.routed)?;
+            let ended = match &outcome.failure {
+                Some(reason) => json!({"kind": "failed", "reason": reason}),
+                None => json!({
+                    "kind": "done",
+                    "skipped": outcome.skipped.iter().map(|s| json!({
+                        "insight_id": t.writer.insight_id(&s.insight_id.0),
+                        "category": skip_name(s.category),
+                        "detail": s.detail,
+                    })).collect::<Vec<_>>(),
+                }),
+            };
+            t.writer.store().close_trajectory(&t.id, &ended)?;
+        }
         self.llm.advance();
-        outcome
+        Ok(outcome)
     }
 }
 
@@ -822,21 +1013,10 @@ async fn group<L: Llm>(
     now: Day,
     counts: &mut Counts,
 ) -> Result<Vec<dreamer_core::grouper::GroupedInsight>, RunError> {
-    let unseen: Vec<UnseenEntry> = entries
-        .values()
-        .filter_map(|(e, _)| {
-            Some(UnseenEntry {
-                key: EntryKey(e.id.clone()),
-                day: Day::try_from(e.day.as_str()).ok()?,
-                canonical_repo: e.canonical_repo.clone(),
-            })
-        })
-        .collect();
-    // A local run starts with no stored insights, so every repo fits one lane (K = 1).
-    let plan = plan_lanes(unseen, Vec::new(), now, &LaneConfig::default())?;
+    let unseen: Vec<Entry> = entries.values().map(|(e, _)| e.clone()).collect();
+    let plan = plan(unseen, now, hashed_words)?;
     counts.lanes = plan.lanes.len();
-    counts.grouper_waves = plan.lanes.iter().map(|l| l.calls.len()).max().unwrap_or(0);
-    counts.grouper_calls = plan.lanes.iter().map(|l| l.calls.len()).sum();
+    counts.grouper_calls = plan.lanes.len();
     llm.begin(Stage::Grouper, "calls", counts.grouper_calls);
 
     let dropped = Arc::new(Mutex::new(0usize));
@@ -845,11 +1025,13 @@ async fn group<L: Llm>(
         let input = GrouperLaneInput {
             lane: lane.id.clone(),
             insights: Vec::new(),
+            secondary_insights: Vec::new(),
+            members: Vec::new(),
             earlier: Vec::new(),
-            calls: lane
-                .calls
+            unseen: lane
+                .unseen
                 .iter()
-                .map(|call| call.iter().map(|k| entries[&k.0].0.clone()).collect())
+                .map(|k| entries[&k.0].0.clone())
                 .collect(),
             thresholds: *thresholds,
         };
@@ -920,7 +1102,67 @@ async fn group<L: Llm>(
         .collect())
 }
 
-/// One lane's Grouper calls as `grouper/<lane>.json` keeps them, rewritten after each call.
+/// The lanes of a local run, which starts with no stored insight and no earlier entry. A pool
+/// over one call is embedded by `embed`, and planned again: an item `embed` gives no vector is
+/// halved by id with the others like it.
+fn plan(
+    unseen: Vec<Entry>,
+    now: Day,
+    embed: impl Fn(&str) -> Option<Vec<f64>>,
+) -> Result<LanePlan, RunError> {
+    let input = LanesInput {
+        unseen,
+        earlier: Vec::new(),
+        insights: Vec::new(),
+        now,
+        embeddings: Embeddings::Pending,
+        config: LaneConfig::default(),
+    };
+    let requests = match plan_lanes(input.clone())? {
+        LanesOutcome::Plan(plan) => return Ok(plan),
+        LanesOutcome::EmbeddingsRequired(requests) => requests,
+    };
+    let vectors = requests
+        .into_iter()
+        .map(|r| ItemVector {
+            vector: embed(&r.text),
+            id: r.id,
+        })
+        .collect();
+    match plan_lanes(LanesInput {
+        embeddings: Embeddings::Final(vectors),
+        ..input
+    })? {
+        LanesOutcome::Plan(plan) => Ok(plan),
+        LanesOutcome::EmbeddingsRequired(_) => Err(RunError::EmbeddingsAfterFinalPass),
+    }
+}
+
+/// Dimensions of `hashed_words`.
+const HASHED_DIMENSIONS: usize = 256;
+
+/// A local embedding with no model: the counts of the text's lowercase words, hashed into
+/// `HASHED_DIMENSIONS` buckets. Entries that share their words land close together; `None` for
+/// a text with no word.
+fn hashed_words(text: &str) -> Option<Vec<f64>> {
+    let mut vector = vec![0.0; HASHED_DIMENSIONS];
+    let words = text
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.len() > 2)
+        .map(str::to_lowercase);
+    let mut any = false;
+    for word in words {
+        // FNV-1a: stable across runs and platforms.
+        let hash = word.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
+            (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+        });
+        vector[(hash % HASHED_DIMENSIONS as u64) as usize] += 1.0;
+        any = true;
+    }
+    any.then_some(vector)
+}
+
+/// One lane's Grouper call as `grouper/<lane>.json` keeps it, rewritten after each answer.
 #[derive(Serialize)]
 struct GrouperArtifact {
     lane: String,
@@ -934,6 +1176,12 @@ struct GrouperCallArtifact {
     answers: Vec<String>,
     errors: Vec<String>,
     applied: bool,
+}
+
+/// A scope's stored trajectory, which its turns are written to as they come.
+pub(crate) struct Trajectory<'a> {
+    pub id: String,
+    pub writer: &'a Writer,
 }
 
 /// What a scope's agent is given besides its context: the index and the files it points into.
@@ -952,6 +1200,7 @@ async fn curate<L: Llm>(
     ctx: BatchContext,
     snapshot: Option<Arc<Snapshot>>,
     work: ScopeWork,
+    trajectory: Option<&Trajectory<'_>>,
 ) -> ScopeOutcome {
     let ScopeWork {
         insights,
@@ -1036,9 +1285,11 @@ async fn curate<L: Llm>(
         model: config.models.curator.clone(),
         token: token.clone(),
         host: Arc::clone(&host),
-        log: crate::host::TurnLog::new(config.artifacts.clone(), dir.clone()),
+        log: crate::host::TurnLog::new(config.artifacts.clone(), dir.clone())
+            .storing(trajectory.map(|t| (Arc::clone(t.writer.store()), t.id.clone()))),
     });
-    let server = tokio::spawn(relay.serve(listener));
+    // Stopped with the scope, also when a stopped run drops this future.
+    let server = AbortOnDrop(tokio::spawn(relay.serve(listener)));
 
     let scope = repo.map_or(AgentScope::Personal, |_| AgentScope::Repo);
     let into_object = |v: serde_json::Value| match v {
@@ -1056,6 +1307,8 @@ async fn curate<L: Llm>(
         budgets: into_object(budgets),
         rejected_feedback: Vec::new(),
         dismissed_insight_keys: Vec::new(),
+        // A local run has no pull requests, so no proposal of it has landed.
+        merged_proposals: Vec::new(),
         system_prompt: curator_agent_system_prompt(scope),
         model: config.models.curator.clone(),
         max_turns: config.curator_max_turns,
@@ -1065,7 +1318,7 @@ async fn curate<L: Llm>(
     };
     // The agent runs in this process: the binary's main only adds the stdin/stdout shell.
     let result = dreamer_curator_agent::run(input).await;
-    server.abort();
+    drop(server);
     match result {
         Ok(output) => finish(None, output.skipped),
         Err(e) => finish(Some(e.to_string()), Vec::new()),
@@ -1087,6 +1340,15 @@ fn write_evidence(
     evidence_dir.canonicalize()
 }
 
+/// A task that stops when its handle is dropped.
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 fn random_token() -> Result<BearerToken, String> {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes).map_err(|e| format!("no randomness for the relay token: {e}"))?;
@@ -1097,6 +1359,96 @@ fn random_token() -> Result<BearerToken, String> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
+    use dreamer_core::EntryKind;
+    use dreamer_core::lanes::EntryKey;
+    use dreamer_core::partition::LeafId;
+
+    use super::*;
+
+    /// `n` problems of one repository from `n` sessions, about two topics.
+    fn cold_start(n: usize) -> Vec<Entry> {
+        let remote = "git@github.com:acme/demo.git";
+        (0..n)
+            .map(|i| Entry {
+                id: format!("s{i:04}:p0"),
+                kind: EntryKind::Problem,
+                session: format!("s{i:04}"),
+                day: "2026-12-15".into(),
+                repo: remote.into(),
+                canonical_repo: dreamer_core::canonical_repo(remote),
+                project: "demo".into(),
+                person: "dev".into(),
+                text: match i % 2 {
+                    0 => "the deploy login expired mid release".into(),
+                    _ => "the test database migration ran twice".into(),
+                },
+                quote: String::new(),
+                needed: String::new(),
+                skill: String::new(),
+                content_hash: Default::default(),
+                prompts: Vec::new(),
+            })
+            .collect()
+    }
+
+    fn now() -> Day {
+        Day::try_from("2026-12-16").unwrap()
+    }
+
+    fn assert_each_once_within_a_call(plan: &LanePlan, n: usize) {
+        let mut seen = BTreeSet::new();
+        for lane in &plan.lanes {
+            assert!((1..=60).contains(&lane.unseen.len()), "{}", lane.id.0);
+            assert!(lane.unseen.iter().all(|k| seen.insert(k.clone())));
+        }
+        assert_eq!(seen.len(), n);
+    }
+
+    #[test]
+    fn a_cold_start_over_one_call_splits_by_topic_with_local_vectors() {
+        let plan = plan(cold_start(130), now(), hashed_words).unwrap();
+        assert!(plan.lanes.len() >= 3);
+        assert!(
+            plan.lanes
+                .iter()
+                .all(|l| matches!(l.leaf, LeafId::Embedded(_)))
+        );
+        assert_each_once_within_a_call(&plan, 130);
+        // The two topics never share a lane.
+        for lane in &plan.lanes {
+            let topics: BTreeSet<usize> = lane
+                .unseen
+                .iter()
+                .map(|EntryKey(k)| k[1..5].parse::<usize>().unwrap() % 2)
+                .collect();
+            assert_eq!(topics.len(), 1, "{}", lane.id.0);
+        }
+    }
+
+    #[test]
+    fn injected_vectors_split_the_pool_and_entries_without_one_are_halved_by_id() {
+        let entries = cold_start(130);
+        // The injected embedder knows only the login topic.
+        let embed = |text: &str| text.contains("login").then(|| vec![1.0, 0.0]);
+        let plan = plan(entries, now(), embed).unwrap();
+        assert_each_once_within_a_call(&plan, 130);
+        let kinds: BTreeSet<bool> = plan
+            .lanes
+            .iter()
+            .map(|l| matches!(l.leaf, LeafId::Embedded(_)))
+            .collect();
+        assert_eq!(kinds, BTreeSet::from([true, false]));
+    }
+
+    #[test]
+    fn a_pool_within_one_call_embeds_nothing() {
+        let plan = plan(cold_start(60), now(), |_| panic!("no embedding needed")).unwrap();
+        assert_eq!(plan.lanes.len(), 1);
+        assert_eq!(plan.lanes[0].unseen.len(), 60);
+    }
+
     #[test]
     fn the_core_and_the_agent_agree_on_the_evidence_root() {
         assert_eq!(

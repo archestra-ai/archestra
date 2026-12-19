@@ -30,6 +30,8 @@ type DeleteConfirmDialogProps = {
    * undo outside the app — so a stray click cannot delete the wrong thing.
    */
   confirmationPhrase?: string;
+  /** Options of the removal, above the phrase to type. */
+  children?: React.ReactNode;
   /**
    * Keeps the confirm button disabled for this long after the dialog opens,
    * so a notice about what else goes with the removal gets read first.
@@ -50,6 +52,7 @@ export function DeleteConfirmDialog({
   confirmDisabled = false,
   confirmVariant = "destructive",
   confirmationPhrase,
+  children,
   confirmDelayMs,
   headerClassName,
 }: DeleteConfirmDialogProps) {
@@ -106,6 +109,7 @@ export function DeleteConfirmDialog({
           confirm();
         }}
       >
+        {children ? <DialogBody>{children}</DialogBody> : null}
         {confirmationPhrase !== undefined && (
           <DialogBody className="flex flex-col gap-2">
             <Label htmlFor={inputId}>

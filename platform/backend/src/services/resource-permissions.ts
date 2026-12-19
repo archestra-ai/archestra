@@ -869,6 +869,7 @@ export class ResourcePermissions {
             name: catalog.name,
             organizationId: params.organizationId,
             environmentId: catalog.environmentId,
+            sharedEnvironmentIds: catalog.sharedEnvironmentIds,
             audience: nextAudience,
             excludeId: catalog.id,
             toolPrefix: catalog.toolPrefix,

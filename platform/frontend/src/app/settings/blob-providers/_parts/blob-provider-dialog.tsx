@@ -3,6 +3,7 @@
 import {
   BLOB_PROVIDER_TYPE_LABELS,
   type BlobProviderType,
+  FILESYSTEM_BLOB_PROVIDER_VOLUME,
 } from "@archestra/shared";
 import { AlertTriangle } from "lucide-react";
 import { useEffect, useRef } from "react";
@@ -88,6 +89,7 @@ export function BlobProviderDialog({
 
   const isS3 = values.type === "s3";
   const isAzure = values.type === "azure_blob";
+  const isFilesystem = values.type === "filesystem";
   const assumeRole = isS3 && values.authMethod === "assume_role";
   const s3Keys = isS3 && values.authMethod === "access_key";
   const usesSessionToken = form.secretFields.includes("sessionToken");
@@ -194,30 +196,41 @@ export function BlobProviderDialog({
             </div>
           )}
 
-          {/* How the server signs in. */}
-          <Field
-            id={`${id}-auth`}
-            label="Authentication"
-            hint={BLOB_PROVIDER_AUTH_HINTS[values.type][values.authMethod]}
-          >
-            <Select
-              value={values.authMethod}
-              onValueChange={(value) => set({ authMethod: value })}
+          {isFilesystem && (
+            <Field
+              {...field("keyPrefix", "Folder")}
+              hint={`Optional. A folder inside this organization's own directory on the volume mounted at ${FILESYSTEM_BLOB_PROVIDER_VOLUME} in every web and worker pod.`}
             >
-              <SelectTrigger id={`${id}-auth`} className="w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {Object.entries(BLOB_PROVIDER_AUTH_LABELS[values.type]).map(
-                  ([value, label]) => (
-                    <SelectItem key={value} value={value}>
-                      {label}
-                    </SelectItem>
-                  ),
-                )}
-              </SelectContent>
-            </Select>
-          </Field>
+              <Input {...text("keyPrefix")} placeholder="archestra" />
+            </Field>
+          )}
+
+          {/* How the server signs in. */}
+          {!isFilesystem && (
+            <Field
+              id={`${id}-auth`}
+              label="Authentication"
+              hint={BLOB_PROVIDER_AUTH_HINTS[values.type][values.authMethod]}
+            >
+              <Select
+                value={values.authMethod}
+                onValueChange={(value) => set({ authMethod: value })}
+              >
+                <SelectTrigger id={`${id}-auth`} className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {Object.entries(BLOB_PROVIDER_AUTH_LABELS[values.type]).map(
+                    ([value, label]) => (
+                      <SelectItem key={value} value={value}>
+                        {label}
+                      </SelectItem>
+                    ),
+                  )}
+                </SelectContent>
+              </Select>
+            </Field>
+          )}
 
           {assumeRole && (
             <Field {...field("roleArn", "Role ARN")}>
@@ -301,93 +314,98 @@ export function BlobProviderDialog({
           )}
 
           {/* Everything optional. Remounts when it must open. */}
-          <AdvancedSection
-            key={`${open}-${provider?.id ?? "new"}-${values.type}-${advancedError}`}
-            defaultOpen={advancedOpen}
-            scrollIntoViewOnOpen
-          >
-            <Field
-              {...field("keyPrefix", "Key prefix")}
-              hint="Every object is written under this prefix."
+          {!isFilesystem && (
+            <AdvancedSection
+              key={`${open}-${provider?.id ?? "new"}-${values.type}-${advancedError}`}
+              defaultOpen={advancedOpen}
+              scrollIntoViewOnOpen
             >
-              <Input {...text("keyPrefix")} placeholder="archestra" />
-            </Field>
-
-            {(isS3 || isAzure) && (
               <Field
-                {...field("endpoint", "Custom endpoint")}
-                hint={
-                  isS3
-                    ? "Only for S3-compatible stores such as MinIO, Cloudflare R2 or Ceph."
-                    : "Only for sovereign clouds or Azurite. Defaults to https://<account>.blob.core.windows.net."
-                }
+                {...field("keyPrefix", "Key prefix")}
+                hint="Every object is written under this prefix."
               >
-                <Input
-                  {...text("endpoint")}
-                  placeholder={
-                    isS3
-                      ? "https://s3.example.com"
-                      : "https://finopsexports.blob.core.usgovcloudapi.net"
-                  }
-                />
+                <Input {...text("keyPrefix")} placeholder="archestra" />
               </Field>
-            )}
 
-            {isS3 && (
-              <div className="flex items-start justify-between gap-4">
-                <div className="space-y-0.5">
-                  <Label htmlFor={`${id}-path-style`}>
-                    Path-style addressing
-                  </Label>
-                  <Hint>Most S3-compatible stores need this.</Hint>
-                </div>
-                <Switch
-                  id={`${id}-path-style`}
-                  checked={values.forcePathStyle}
-                  onCheckedChange={(checked) =>
-                    set({ forcePathStyle: checked })
-                  }
-                />
-              </div>
-            )}
-
-            {assumeRole && (
-              <>
+              {(isS3 || isAzure) && (
                 <Field
-                  {...field("externalId", "External ID")}
-                  hint="When the role's trust policy requires one."
+                  {...field("endpoint", "Custom endpoint")}
+                  hint={
+                    isS3
+                      ? "Only for S3-compatible stores such as MinIO, Cloudflare R2 or Ceph."
+                      : "Only for sovereign clouds or Azurite. Defaults to https://<account>.blob.core.windows.net."
+                  }
                 >
-                  <Input {...text("externalId")} />
+                  <Input
+                    {...text("endpoint")}
+                    placeholder={
+                      isS3
+                        ? "https://s3.example.com"
+                        : "https://finopsexports.blob.core.usgovcloudapi.net"
+                    }
+                  />
                 </Field>
-                <div className="space-y-1.5">
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <Field {...field("accessKeyId", "Source access key ID")}>
-                      <Input {...text("accessKeyId")} />
-                    </Field>
-                    <Field
-                      {...field("secretAccessKey", "Source secret access key")}
-                    >
-                      <SecretInput {...text("secretAccessKey")} />
-                    </Field>
-                  </div>
-                  <Hint>
-                    {keepsStored
-                      ? "Credentials used to assume the role. Leave empty to keep the stored ones."
-                      : "Credentials used to assume the role. Leave empty to use the server's own AWS identity."}
-                  </Hint>
-                </div>
-              </>
-            )}
+              )}
 
-            {usesSessionToken && (
-              <Field
-                {...field("sessionToken", "Session token")}
-                hint="For temporary credentials."
-              >
-                <SecretInput {...text("sessionToken")} />
-              </Field>
-            )}
-          </AdvancedSection>
+              {isS3 && (
+                <div className="flex items-start justify-between gap-4">
+                  <div className="space-y-0.5">
+                    <Label htmlFor={`${id}-path-style`}>
+                      Path-style addressing
+                    </Label>
+                    <Hint>Most S3-compatible stores need this.</Hint>
+                  </div>
+                  <Switch
+                    id={`${id}-path-style`}
+                    checked={values.forcePathStyle}
+                    onCheckedChange={(checked) =>
+                      set({ forcePathStyle: checked })
+                    }
+                  />
+                </div>
+              )}
+
+              {assumeRole && (
+                <>
+                  <Field
+                    {...field("externalId", "External ID")}
+                    hint="When the role's trust policy requires one."
+                  >
+                    <Input {...text("externalId")} />
+                  </Field>
+                  <div className="space-y-1.5">
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <Field {...field("accessKeyId", "Source access key ID")}>
+                        <Input {...text("accessKeyId")} />
+                      </Field>
+                      <Field
+                        {...field(
+                          "secretAccessKey",
+                          "Source secret access key",
+                        )}
+                      >
+                        <SecretInput {...text("secretAccessKey")} />
+                      </Field>
+                    </div>
+                    <Hint>
+                      {keepsStored
+                        ? "Credentials used to assume the role. Leave empty to keep the stored ones."
+                        : "Credentials used to assume the role. Leave empty to use the server's own AWS identity."}
+                    </Hint>
+                  </div>
+                </>
+              )}
+
+              {usesSessionToken && (
+                <Field
+                  {...field("sessionToken", "Session token")}
+                  hint="For temporary credentials."
+                >
+                  <SecretInput {...text("sessionToken")} />
+                </Field>
+              )}
+            </AdvancedSection>
+          )}
 
           {failure && (
             <InlineNotice
@@ -452,7 +470,7 @@ const ADVANCED_FIELDS = [
 
 function providerUsesAdvanced(provider: BlobProvider | null): boolean {
   const config = provider?.config;
-  if (!config) return false;
+  if (!config || config.type === "filesystem") return false;
   if (config.keyPrefix) return true;
   switch (config.type) {
     case "s3":

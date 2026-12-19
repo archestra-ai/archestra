@@ -262,6 +262,13 @@ pub trait Program {
         None
     }
 
+    /// Starts the window of the local app (`archestra app`) on its own,
+    /// without waiting for it. An error: it did not start.
+    #[cfg(target_os = "macos")]
+    fn start_app_window(&self) -> std::io::Result<()> {
+        Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
+    }
+
     /// The program that this tray icon runs, as it was at its start. A
     /// newer one in `~/.archestra/bin` is an update that it has not
     /// started from yet.
@@ -1060,9 +1067,43 @@ pub fn perform(action: &Action, seams: &Seams<'_>) -> After {
                 open_page(&page, seams);
             }
         }
+        Action::OpenLocalApp => open_local_app(seams),
         Action::Quit => return After::Quit,
     }
     After::Nothing
+}
+
+/// "Open Archestra": the local app that this tray icon serves. On macOS in its
+/// window: the program starts `archestra app`, which gets a launch link of
+/// its own from `server.json`, or brings the open window to the front.
+/// Elsewhere, and when that process does not start, in the browser, with a
+/// new launch link (which signs one tab in, once). The link is not shown
+/// when the browser does not open: a click on the line again makes
+/// another.
+fn open_local_app(seams: &Seams<'_>) {
+    #[cfg(target_os = "macos")]
+    match seams.program.start_app_window() {
+        Ok(()) => return,
+        Err(error) => {
+            tracing::warn!(%error, "the Archestra window did not start: the browser opens the app");
+        }
+    }
+    #[cfg(unix)]
+    let opened = crate::local::tray::launch_url();
+    #[cfg(not(unix))]
+    let opened: Result<String, String> = Err(crate::local::NOT_HERE.to_owned());
+    match opened {
+        Ok(url) => {
+            if !seams.desktop.open(&url) {
+                seams.desktop.notify(Notice::warning(
+                    "The browser did not open. Click Open Archestra in the menu again.".to_owned(),
+                ));
+            }
+        }
+        Err(reason) => seams
+            .desktop
+            .notify(Notice::warning(format!("Archestra did not open: {reason}"))),
+    }
 }
 
 /// "Choose what to connect": the part on or off for every app, now and at

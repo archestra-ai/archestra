@@ -11,6 +11,7 @@ import {
   OrganizationModel,
 } from "@/models";
 import CodingSessionModel from "@/models/coding-session";
+import { dreamerEvidence } from "@/models/dreamer-evidence";
 import DreamerRunModel from "@/models/dreamer-run";
 import DreamerSettingsModel from "@/models/dreamer-settings";
 import {
@@ -875,6 +876,29 @@ describe("the Miner in batches", () => {
     expect(openRouter.deleted).toEqual(["batch-1"]);
     expect(await batchesLeft()).toEqual([]);
     expect(await runRow(runId)).toMatchObject({ status: "failed" });
+  });
+
+  test("a deleted run still has its batch cancelled and deleted, by a task of the organization", async ({
+    world,
+  }) => {
+    const openRouter = fakeOpenRouter({
+      script: ["in_progress"],
+      cancel: "ok",
+    });
+    const runId = await world.createRun();
+    const organizationId = world.organization.id;
+    await expect(step(runId)).rejects.toBeInstanceOf(TaskReschedule);
+    await DreamerRunModel.markFailed({ id: runId, error: "stopped" });
+    await dreamerEvidence.clean({ organizationId, records: false });
+
+    const sweep = () =>
+      handleDreamerRun({ organizationId }, { taskId: "task" });
+    await expect(sweep()).rejects.toBeInstanceOf(TaskReschedule);
+    expect(openRouter.cancelled).toEqual(["batch-1"]);
+    await sweep();
+
+    expect(openRouter.deleted).toEqual(["batch-1"]);
+    expect(await batchesLeft()).toEqual([]);
   });
 
   test("a stale run's batch is deleted when the next run starts", async ({

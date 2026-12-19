@@ -15,6 +15,7 @@ import {
   updateEnvironment,
 } from "@/services/environments/environment";
 import type { InstallStatusReporter } from "@/services/mcp-catalog-update";
+import { withdrawSharesFromEnvironment } from "@/services/mcp-shared-environment-replicas";
 import {
   ApiError,
   type CreateEnvironment,
@@ -111,6 +112,9 @@ export async function deleteEnvironmentAndReassign(params: {
       );
     }
   }
+  // Servers shared with the environment stop running copies in it first,
+  // while its namespace can still be read.
+  await withdrawSharesFromEnvironment(environment.id);
   await deleteEnvironment(params);
 }
 

@@ -6,6 +6,8 @@ import {
   type GcsAuthMethod,
   S3_AUTH_METHOD_LABELS,
   type S3AuthMethod,
+  FILESYSTEM_BLOB_PROVIDER_VOLUME,
+  filesystemFolderError,
 } from "@archestra/shared";
 import { useEffect, useId, useState } from "react";
 import {
@@ -64,6 +66,7 @@ export function useBlobProviderForm({
   const keepsStored =
     !!provider?.hasCredentials &&
     provider.config.type === values.type &&
+    provider.config.type !== "filesystem" &&
     provider.config.authMethod === values.authMethod;
   const errors = validate(values, keepsStored);
   const errorFor = (name: keyof BlobProviderFormValues) =>
@@ -139,6 +142,7 @@ export const BLOB_PROVIDER_TYPES: BlobProviderType[] = [
   "s3",
   "gcs",
   "azure_blob",
+  "filesystem",
 ];
 
 /** One line on what each provider type covers. */
@@ -146,6 +150,7 @@ export const BLOB_PROVIDER_TYPE_HINTS: Record<BlobProviderType, string> = {
   s3: "Also MinIO, Cloudflare R2, Ceph and other S3-compatible stores.",
   gcs: "A Cloud Storage bucket.",
   azure_blob: "A container in a storage account.",
+  filesystem: `A folder for this organization on the volume every pod mounts at ${FILESYSTEM_BLOB_PROVIDER_VOLUME}.`,
 };
 
 /** Auth method labels per provider type, in display order. */
@@ -156,6 +161,8 @@ export const BLOB_PROVIDER_AUTH_LABELS: Record<
   s3: S3_AUTH_METHOD_LABELS,
   gcs: GCS_AUTH_METHOD_LABELS,
   azure_blob: AZURE_BLOB_AUTH_METHOD_LABELS,
+  // A mounted volume has no sign-in.
+  filesystem: {},
 };
 
 /** What each auth method authenticates as, in a sentence. */
@@ -184,6 +191,7 @@ export const BLOB_PROVIDER_AUTH_HINTS: Record<
     account_key: "One of the storage account's access keys.",
     sas_token: "A shared access signature for the container.",
   },
+  filesystem: {},
 };
 
 export type BlobProviderFormValues = FormValues;
@@ -195,6 +203,7 @@ const DEFAULT_AUTH: Record<BlobProviderType, string> = {
   s3: "default_chain",
   gcs: "application_default",
   azure_blob: "default_credential",
+  filesystem: "",
 };
 
 type FormValues = {
@@ -235,8 +244,8 @@ function toForm(provider: BlobProvider | null): FormValues {
   const base: FormValues = {
     type: config?.type ?? "s3",
     name: provider?.name ?? "",
-    keyPrefix: config?.keyPrefix ?? "",
-    authMethod: config?.authMethod ?? DEFAULT_AUTH.s3,
+    keyPrefix: "",
+    authMethod: DEFAULT_AUTH[config?.type ?? "s3"],
     bucket: "",
     region: "us-east-1",
     forcePathStyle: false,
@@ -256,9 +265,13 @@ function toForm(provider: BlobProvider | null): FormValues {
     sasToken: "",
   };
   switch (config?.type) {
+    case "filesystem":
+      return { ...base, keyPrefix: config.keyPrefix };
     case "s3":
       return {
         ...base,
+        keyPrefix: config.keyPrefix,
+        authMethod: config.authMethod,
         bucket: config.bucket,
         region: config.region,
         endpoint: config.endpoint ?? "",
@@ -267,10 +280,17 @@ function toForm(provider: BlobProvider | null): FormValues {
         externalId: config.externalId ?? "",
       };
     case "gcs":
-      return { ...base, bucket: config.bucket };
+      return {
+        ...base,
+        keyPrefix: config.keyPrefix,
+        authMethod: config.authMethod,
+        bucket: config.bucket,
+      };
     case "azure_blob":
       return {
         ...base,
+        keyPrefix: config.keyPrefix,
+        authMethod: config.authMethod,
         accountName: config.accountName,
         container: config.container,
         endpoint: config.endpoint ?? "",
@@ -314,6 +334,8 @@ function toConfig(values: FormValues): CreateBlobProviderBody["config"] {
         tenantId: values.tenantId || null,
         clientId: values.clientId || null,
       };
+    case "filesystem":
+      return { type: "filesystem", keyPrefix: values.keyPrefix };
   }
 }
 
@@ -344,6 +366,8 @@ function secretFields(values: FormValues): TextField[] {
           : values.authMethod === "sas_token"
             ? ["sasToken"]
             : [];
+    case "filesystem":
+      return [];
   }
 }
 
@@ -356,7 +380,13 @@ function validate(
     if (!values[name].trim()) errors[name] = `${label} is required`;
   };
   required("name", "Name");
-  if (values.endpoint && !/^https?:\/\/.+/.test(values.endpoint)) {
+  // The endpoint field is not shown for a filesystem provider; a value typed
+  // under another type must not block the form with an error nobody can see.
+  if (
+    values.type !== "filesystem" &&
+    values.endpoint &&
+    !/^https?:\/\/.+/.test(values.endpoint)
+  ) {
     errors.endpoint = "Must be an http(s) URL";
   }
   switch (values.type) {
@@ -394,6 +424,11 @@ function validate(
         }
       }
       break;
+    case "filesystem": {
+      const folderError = filesystemFolderError(values.keyPrefix);
+      if (folderError) errors.keyPrefix = folderError;
+      break;
+    }
   }
   return errors;
 }

@@ -257,6 +257,24 @@ class CodingSessionModel {
       .set({ minerState: params.minerState })
       .where(eq(sessions.id, params.id));
   }
+
+  /**
+   * The Miner reviews every piece of the organization's sessions from scratch
+   * next time; a piece it skipped as private stays skipped.
+   */
+  static async resetMinerStates(
+    tx: Transaction,
+    organizationId: string,
+  ): Promise<void> {
+    await tx.execute(sql`
+      update coding_sessions cs set miner_state = jsonb_set(cs.miner_state, '{pieces}', (
+        select coalesce(jsonb_object_agg(
+          p.key, p.value || '{"record": null, "checkpoint": null}'::jsonb), '{}'::jsonb)
+        from jsonb_each(cs.miner_state -> 'pieces') p
+      ))
+      where cs.organization_id = ${organizationId}
+        and jsonb_typeof(cs.miner_state -> 'pieces') = 'object'`);
+  }
 }
 
 export default CodingSessionModel;

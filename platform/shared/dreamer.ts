@@ -182,6 +182,11 @@ export const DreamerRunSchema = z.object({
   stage: DreamerRunStageSchema.nullable(),
   /** How many model calls the run made so far. */
   callsDone: z.number().int(),
+  /**
+   * What the run spent so far in USD, at the models' list prices. Only the
+   * local app knows it; null when no price was known.
+   */
+  costUsd: z.number().nullable().optional(),
 });
 export type DreamerRun = z.infer<typeof DreamerRunSchema>;
 
@@ -246,6 +251,74 @@ export const DreamerSettingsSchema = DreamerSettingsFieldsSchema.extend({
   updatedAt: z.date().nullable(),
 });
 export type DreamerSettings = z.infer<typeof DreamerSettingsSchema>;
+
+// === Local settings ===
+
+/**
+ * The one person of the local app (`archestra` on a person's own computer):
+ * the owner id its records, entries and people carry.
+ */
+export const DREAMER_LOCAL_OWNER = "me";
+
+/**
+ * The local app's thresholds. It runs for one person, so a team change needs
+ * one person and has no threshold of its own.
+ */
+export const DreamerLocalThresholdsSchema = DreamerThresholdsSchema.omit({
+  teamPeople: true,
+});
+export type DreamerLocalThresholds = z.infer<
+  typeof DreamerLocalThresholdsSchema
+>;
+
+/** A model id as OpenRouter names it, such as `vendor/model`. */
+const LocalModelSchema = z.string().trim().min(1).max(NAME_MAX).nullable();
+
+const DreamerLocalSettingsFieldsSchema = z.object({
+  minerModel: LocalModelSchema,
+  grouperModel: LocalModelSchema,
+  curatorModel: LocalModelSchema,
+  /** Folders of repository checkouts the Curator reads. */
+  repos: z.array(z.string().trim().min(1).max(NAME_MAX)).max(ITEMS_MAX),
+  /** A run reads the sessions of this many last days. */
+  windowDays: z.number().int().min(1).max(3650),
+  /** Where the sessions are; null for Claude Code's own folder. */
+  sessionsDir: z.string().trim().min(1).max(NAME_MAX).nullable(),
+  thresholds: DreamerLocalThresholdsSchema,
+});
+
+/** The local app's settings. The model key is never sent back. */
+export const DreamerLocalSettingsSchema =
+  DreamerLocalSettingsFieldsSchema.extend({
+    /** Whether a model key is saved. */
+    hasKey: z.boolean(),
+    /** The thresholds when nothing is saved. */
+    defaultThresholds: DreamerLocalThresholdsSchema,
+    /** `windowDays` when nothing is saved. */
+    defaultWindowDays: z.number().int().min(1),
+  });
+export type DreamerLocalSettings = z.infer<typeof DreamerLocalSettingsSchema>;
+
+/** A model a step of a local run can run on: what OpenRouter lists. */
+export const DreamerLocalModelSchema = z.object({
+  id: z.string().min(1),
+  name: z.string(),
+});
+export type DreamerLocalModel = z.infer<typeof DreamerLocalModelSchema>;
+
+/** The local settings to save; `key`, when given, replaces the saved key. */
+export const PutDreamerLocalSettingsBodySchema =
+  DreamerLocalSettingsFieldsSchema.extend({
+    key: z.string().trim().min(1).max(NAME_MAX).optional(),
+  });
+export type PutDreamerLocalSettingsBody = z.infer<
+  typeof PutDreamerLocalSettingsBodySchema
+>;
+
+/** What the local app's page posts to trade its one-time launch token. */
+export const LocalSessionBodySchema = z.object({ launch: z.string().min(1) });
+/** The session token every later `/api` call carries. */
+export const LocalSessionSchema = z.object({ token: z.string().min(1) });
 
 /** What the Curator may read beyond public github.com repositories (admins only). */
 export const DreamerRepoAccessSchema = z.object({
@@ -780,7 +853,7 @@ export type DreamerTrajectory = z.infer<typeof DreamerTrajectorySchema>;
 /**
  * Which items a list keeps: "mine" (with an entry of the caller, and not the
  * team's), "shared" (the team's), or the user id of one person (with an entry
- * of theirs). Missing: all.
+ * of theirs; a proposal, only when it is not the team's). Missing: all.
  */
 export const DreamerOwnerFilterSchema = z.union([
   z.enum(["mine", "shared"]),
@@ -796,6 +869,10 @@ export const ListDreamerRunItemsQuerySchema = z.object({
   runId: z.string().uuid().optional(),
   owner: DreamerOwnerFilterSchema.optional(),
 });
+
+/** Deletes all runs' data for everyone; with `records`, the mined records too. */
+export const CleanDreamerDataBodySchema = z.object({ records: z.boolean() });
+export type CleanDreamerDataBody = z.infer<typeof CleanDreamerDataBodySchema>;
 
 /**
  * Whether the caller is a dreamer admin, and the people the owner filter

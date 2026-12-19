@@ -710,6 +710,11 @@ export const AUDIT_DECISIONS = {
     audited: false,
     reason: "join: catalog × team; parent (catalog) audited",
   },
+  internalMcpCatalogSharedEnvironmentsTable: {
+    audited: false,
+    reason:
+      "join: catalog × environment; parent (catalog) audited, and the catalog audit snapshot includes sharedEnvironmentIds",
+  },
   agentUsersTable: {
     audited: false,
     reason: "join: agent × user; parent (agent) audited",

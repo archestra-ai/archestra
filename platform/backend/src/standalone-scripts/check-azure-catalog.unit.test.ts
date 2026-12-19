@@ -73,6 +73,7 @@ describe("findAzureCatalogDrift", () => {
         entry("gpt-realtime-translate", ["realtimeTranslation"]),
         entry("text-embedding-3-large", ["embeddings"]),
         entry("cohere-command-a", ["chatCompletion"], { format: "Cohere" }),
+        entry("muse-spark-1.3", ["chatCompletion", "responses"]),
         entry("FLUX.2-pro", ["imageGenerations", "imageEdits"], {
           format: "Black Forest Labs",
         }),

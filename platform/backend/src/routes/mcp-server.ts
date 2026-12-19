@@ -93,6 +93,7 @@ import {
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 // oxlint-disable-next-line no-restricted-imports -- runtime-gated EE wake wording
 import { describeConsoleWakeFailure } from "@/services/mcp-server-wake.ee";
+import { reconcileSharedEnvironmentReplicasInBackground } from "@/services/mcp-shared-environment-replicas";
 // SPDX-SnippetEnd
 import { mintCatalogToolNames } from "@/services/mcp-tool-names";
 import { ResourcePermissions } from "@/services/resource-permissions";
@@ -1034,6 +1035,9 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
             fastify.log.info(
               `Started K8s deployment for local MCP server: ${mcpServer.name}`,
             );
+            // The new install's copies in the environments its server is
+            // shared with.
+            reconcileSharedEnvironmentReplicasInBackground(catalogItem.id);
 
             // For local servers, return immediately without waiting for tools
             // Tools will be fetched asynchronously after the deployment is ready
@@ -1937,6 +1941,11 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
       if (!restored) {
         throw new ApiError(404, "MCP server not found");
       }
+      // Its copies in the environments its server is shared with went with
+      // the uninstall; they come back with it.
+      if (restored.catalogId) {
+        reconcileSharedEnvironmentReplicasInBackground(restored.catalogId);
+      }
       await syncDeviceAfterDesktopInstallChange(restored);
       return reply.send(restored);
     },
@@ -2777,6 +2786,13 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
             localInstallationStatus: "success",
           });
           broadcastMcpInstallationStatus(id, "success", null);
+          // The restart above took the install's environment copies with it;
+          // this creates any it did not have (a restored install has none).
+          if (updatedServer.catalogId) {
+            reconcileSharedEnvironmentReplicasInBackground(
+              updatedServer.catalogId,
+            );
+          }
           logger.info(
             { serverId: id, serverName: mcpServer.name },
             "MCP server reinstalled successfully",

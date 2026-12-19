@@ -5,13 +5,8 @@ import type { ReactNode } from "react";
 import Link from "@/components/link";
 import { PageBackLink } from "@/components/page-back-link";
 import { PageLayout } from "@/components/page-layout";
-import {
-  FACTS_UNDER_BACK_LINK,
-  Fact,
-  FactList,
-  HeaderFact,
-  SourceChips,
-} from "./dreamer-ui";
+import { useLocalMode } from "@/lib/local-mode.context";
+import { Fact, FactList, SourceChips } from "./dreamer-ui";
 import type { DreamerRun } from "./dreamer.query";
 import {
   ofLabel,
@@ -22,11 +17,12 @@ import {
 import { ItemStepper } from "./item-stepper";
 
 /**
- * The page of a rated item, the same for a proposal and an insight: the back
- * arrow on the Type row, then People, Repos, Run, Sessions and Pieces, and
- * the previous/next buttons on the right.
+ * The page of a rated item, the same for a proposal and an insight: its title
+ * with the previous/next buttons, then all its facts in one list. The header
+ * stays on screen while the page scrolls, so the facts are below it.
  */
 export function ItemPageLayout(params: {
+  title: string;
   /** What the item is, after its scope: "rule", "insight". */
   kind: string;
   scope: DreamerScope;
@@ -49,73 +45,16 @@ export function ItemPageLayout(params: {
   ids: string[];
   currentId: string;
   basePath: string;
-  documentTitle: string;
+  /** The item's own facts, as `Fact`s after the shared ones. */
+  facts?: ReactNode;
   children: ReactNode;
 }) {
   const { run } = params;
+  // The local app has one person: their name on every item says nothing.
+  const local = useLocalMode();
   return (
     <PageLayout
-      title={
-        <HeaderFact
-          label="Type"
-          hint="Team: enough people back it for a change to a repository. Personal: for one person's own setup."
-        >
-          {SCOPE_LABELS[params.scope]} {params.kind}
-        </HeaderFact>
-      }
-      description={
-        <div className={FACTS_UNDER_BACK_LINK}>
-          <FactList>
-            <Fact
-              label="People"
-              hint="The people whose sessions it comes from. A dreamer admin sees other people as Person and a code."
-            >
-              <SourceChips people={params.people} />
-            </Fact>
-            <Fact label="Repos" hint="The repos those sessions were in.">
-              <SourceChips repos={params.repos} />
-            </Fact>
-            <Fact label="Run" hint={params.runHint}>
-              <span className="flex flex-wrap items-baseline gap-x-2">
-                <span>{run ? runLabel(run) : "—"}</span>
-                {run && params.admin && (
-                  <Link
-                    href={trajectoriesHref(
-                      run.id,
-                      // A team item's repo is curated as the scope `repo:<repo>`;
-                      // a personal item's scope is its owner's, so no scope.
-                      params.scope === "team" && params.repo
-                        ? `repo:${params.repo}`
-                        : undefined,
-                    )}
-                    className="text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground"
-                  >
-                    Trajectory
-                  </Link>
-                )}
-              </span>
-            </Fact>
-            {params.sessions === null ? null : (
-              <Fact
-                label="Sessions"
-                hint="The sessions it comes from. A session cut at its compactions is one session of several pieces."
-              >
-                {params.sessions}
-              </Fact>
-            )}
-            <Fact
-              label="Pieces"
-              hint={
-                params.corpusPieces === null
-                  ? `It comes from ${params.pieces} pieces: session records, one per stretch of a session between compactions.`
-                  : `It comes from ${params.pieces} of the ${params.corpusPieces} pieces the run looked at: session records, one per stretch of a session between compactions.`
-              }
-            >
-              {ofLabel(params.pieces, params.corpusPieces)}
-            </Fact>
-          </FactList>
-        </div>
-      }
+      title={params.title}
       backLink={<PageBackLink href="/dreamer">Back to Nocturne</PageBackLink>}
       actionButton={
         <ItemStepper
@@ -124,10 +63,69 @@ export function ItemPageLayout(params: {
           basePath={params.basePath}
         />
       }
-      documentTitle={params.documentTitle}
       stackHeaderOnMobile
     >
-      {params.children}
+      <div className="flex flex-col gap-6">
+        <FactList>
+          <Fact
+            label="Type"
+            hint="Team: enough people back it for a change to a repository. Personal: for one person's own setup."
+          >
+            {SCOPE_LABELS[params.scope]} {params.kind}
+          </Fact>
+          {!local && (
+            <Fact
+              label="People"
+              hint="The people whose sessions it comes from. A dreamer admin sees other people as Person and a code."
+            >
+              <SourceChips people={params.people} />
+            </Fact>
+          )}
+          <Fact label="Repos" hint="The repos those sessions were in.">
+            <SourceChips repos={params.repos} />
+          </Fact>
+          <Fact label="Run" hint={params.runHint}>
+            <span className="flex flex-wrap items-baseline gap-x-2">
+              <span>{run ? runLabel(run) : "—"}</span>
+              {run && params.admin && (
+                <Link
+                  href={trajectoriesHref(
+                    run.id,
+                    // A team item's repo is curated as the scope `repo:<repo>`;
+                    // a personal item's scope is its owner's, so no scope.
+                    params.scope === "team" && params.repo
+                      ? `repo:${params.repo}`
+                      : undefined,
+                  )}
+                  className="text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground"
+                >
+                  Trajectory
+                </Link>
+              )}
+            </span>
+          </Fact>
+          {params.sessions === null ? null : (
+            <Fact
+              label="Sessions"
+              hint="The sessions it comes from. A session cut at its compactions is one session of several pieces."
+            >
+              {params.sessions}
+            </Fact>
+          )}
+          <Fact
+            label="Pieces"
+            hint={
+              params.corpusPieces === null
+                ? `It comes from ${params.pieces} pieces: session records, one per stretch of a session between compactions.`
+                : `It comes from ${params.pieces} of the ${params.corpusPieces} pieces the run looked at: session records, one per stretch of a session between compactions.`
+            }
+          >
+            {ofLabel(params.pieces, params.corpusPieces)}
+          </Fact>
+          {params.facts}
+        </FactList>
+        {params.children}
+      </div>
     </PageLayout>
   );
 }

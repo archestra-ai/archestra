@@ -3,12 +3,15 @@ import { withDbTransaction } from "@/database";
 import {
   AppModel,
   ConversationModel,
-  KbFileModel,
   KnowledgeBaseConnectorModel,
   KnowledgeBaseModel,
   VirtualApiKeyModel,
 } from "@/models";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
+import {
+  createKnowledgeFile,
+  deleteKnowledgeFile,
+} from "@/services/knowledge-file-bytes";
 import { projectService } from "@/services/project";
 import { describe, expect, test } from "@/test";
 
@@ -129,7 +132,7 @@ describe("removing an object for good removes its permission policy", () => {
   test("deleting a knowledge file", async ({ makeOrganization, makeUser }) => {
     const organizationId = (await makeOrganization()).id;
     const uploader = await makeUser();
-    const file = await KbFileModel.create({
+    const file = await createKnowledgeFile({
       organizationId,
       directoryId: null,
       filename: "notes.txt",
@@ -146,7 +149,7 @@ describe("removing an object for good removes its permission policy", () => {
     };
     expect(await policyOf(key)).not.toBeNull();
 
-    expect(await KbFileModel.delete({ id: file.id, organizationId })).toBe(
+    expect(await deleteKnowledgeFile({ id: file.id, organizationId })).toBe(
       true,
     );
     expect(await policyOf(key)).toBeNull();

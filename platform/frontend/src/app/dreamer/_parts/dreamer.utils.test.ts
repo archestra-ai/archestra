@@ -5,10 +5,12 @@ import type {
 import { describe, expect, it } from "vitest";
 import type { DreamerProposal, DreamerRun } from "./dreamer.query";
 import {
+  listProposals,
   ownerQuery,
   parseOwnerFilter,
   parseRunFilter,
   proposalDiff,
+  proposalStatusLabel,
   proposalTitle,
   pullRequestLabel,
   runQuery,
@@ -16,7 +18,6 @@ import {
   serializeOwnerFilter,
   serializeRunFilter,
   sizeLabel,
-  sortProposals,
 } from "./dreamer.utils";
 
 describe("proposalDiff", () => {
@@ -112,22 +113,75 @@ describe("proposalDiff", () => {
   });
 });
 
-describe("sortProposals", () => {
+describe("proposalStatusLabel", () => {
+  const at = {
+    error: null,
+    createdAt: "2026-12-16T00:00:00Z",
+    updatedAt: "2026-12-16T00:00:00Z",
+  };
+  const bad = {
+    label: "bad",
+    feedback: "Too broad.",
+    userId: null,
+    userName: null,
+    updatedAt: "2026-12-16T00:00:00Z",
+  } as const;
+  const onComputer = (state: "running" | "done" | "failed" | "undoing") =>
+    ({
+      ...at,
+      sink: "archestra_cli",
+      state,
+      url: null,
+      pullRequestState: null,
+    }) as const;
+  const pullRequest = (pullRequestState: "open" | "merged" | "closed") =>
+    ({
+      ...at,
+      sink: "pull_request",
+      state: "done",
+      url: "https://github.com/acme/tools/pull/7",
+      pullRequestState,
+    }) as const;
+
+  it.each([
+    ["untouched", null, null, "New"],
+    ["waiting for the computer", onComputer("running"), null, "New"],
+    ["failed", onComputer("failed"), null, "New"],
+    ["on the computer", onComputer("done"), null, "Applied"],
+    ["being undone", onComputer("undoing"), null, "Applied"],
+    ["its pull request open", pullRequest("open"), null, "PR opened"],
+    ["its pull request merged", pullRequest("merged"), null, "Applied"],
+    ["its pull request closed", pullRequest("closed"), null, "PR opened"],
+    ["labeled bad", null, bad, "Dismissed"],
+    ["failed, then labeled bad", onComputer("failed"), bad, "Dismissed"],
+    ["applied, then labeled bad", onComputer("done"), bad, "Applied"],
+  ] as const)("%s", (_name, apply, label, expected) => {
+    expect(proposalStatusLabel({ apply, label })).toBe(expected);
+  });
+});
+
+describe("listProposals", () => {
+  const proposals = (
+    [
+      ["light", 0.1, "rule"],
+      ["heavy-a", 0.9, "setup"],
+      ["mid", 0.5, "rule"],
+      ["heavy-b", 0.9, "handoff"],
+    ] as const
+  ).map(([id, weight, changeKind]) => ({
+    id,
+    changeKind,
+    body: body({ weight }),
+  }));
+  const listed = (kind?: DreamerProposal["changeKind"]) =>
+    listProposals(proposals, kind).map((item) => item.id);
+
   it("puts the heaviest first, keeping equal weights in the server's order", () => {
-    const sorted = sortProposals(
-      [
-        ["light", 0.1],
-        ["heavy-a", 0.9],
-        ["mid", 0.5],
-        ["heavy-b", 0.9],
-      ].map(([id, weight]) => ({ id, body: body({ weight: Number(weight) }) })),
-    );
-    expect(sorted.map((item) => item.id)).toEqual([
-      "heavy-a",
-      "heavy-b",
-      "mid",
-      "light",
-    ]);
+    expect(listed()).toEqual(["heavy-a", "heavy-b", "mid", "light"]);
+  });
+
+  it("keeps only the proposals of the kind picked", () => {
+    expect(listed("rule")).toEqual(["mid", "light"]);
   });
 });
 
@@ -172,6 +226,14 @@ describe("runStatusLabel", () => {
     [
       { status: "done", callsDone: 3, sessions: 2 },
       "Done · 3 calls · 2 pieces",
+    ],
+    [
+      { status: "done", callsDone: 9, sessions: 2, costUsd: 0.009 },
+      "Done · 9 calls · 2 pieces · $0.0090",
+    ],
+    [
+      { stage: "miner", sessions: 5, sessionsMined: 2, costUsd: 0.4567 },
+      "Miner 2/5 · $0.46",
     ],
     [
       {

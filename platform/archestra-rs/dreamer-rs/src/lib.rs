@@ -9,7 +9,8 @@ use dreamer_core::corpus::{Corpus, CorpusError};
 use dreamer_core::eligibility::TeamFloor;
 use dreamer_core::evidence::EvidenceInput;
 use dreamer_core::grouper::GrouperLaneOutput;
-use dreamer_core::lanes::{LaneError, LanePlan};
+use dreamer_core::lanes::{LaneError, LanePlan, LanesInput};
+use dreamer_core::partition::PartitionError;
 use dreamer_core::person::PersonAlias;
 use dreamer_core::sink::{ContentHash, Grounding, PersonalPath, RepoPath, SinkLedger, TargetRef};
 use dreamer_core::weight::{WeightConfig, WeightError, WeightInputs};
@@ -26,9 +27,9 @@ mod wire;
 
 use wire::{
     ApplyEditsOutcome, ApplyEditsRequest, CanonicalRepoRequest, CheckoutBasePathRequest,
-    CheckoutIndexRequest, CorpusAnswer, CorpusRequest, EligibilityRequest, ErrorCode,
-    LanesPlanOutcome, LanesPlanRequest, SinkReceipt, SinkResolveOutcome, SinkResolveRequest,
-    SinkSubmitAnswer, SinkSubmitOutcome, SinkSubmitRequest, WeighAnswer, WireError,
+    CheckoutIndexRequest, CorpusAnswer, CorpusRequest, EligibilityRequest, ErrorCode, SinkReceipt,
+    SinkResolveOutcome, SinkResolveRequest, SinkSubmitAnswer, SinkSubmitOutcome, SinkSubmitRequest,
+    WeighAnswer, WireError,
 };
 
 impl WireError {
@@ -63,8 +64,20 @@ impl From<DreamerError> for WireError {
 
 impl From<LaneError> for WireError {
     fn from(error: LaneError) -> Self {
+        let code = match &error {
+            LaneError::Partition {
+                source: PartitionError::Oversized(_),
+                ..
+            } => ErrorCode::LaneTooLarge,
+            LaneError::DuplicateEntry(_)
+            | LaneError::DuplicateInsight(_)
+            | LaneError::Partition { .. }
+            | LaneError::UnknownLane(_)
+            | LaneError::MissingLane(_)
+            | LaneError::Reconcile(_) => ErrorCode::Lanes,
+        };
         Self {
-            code: ErrorCode::Lanes,
+            code,
             message: error.to_string(),
         }
     }
@@ -203,23 +216,13 @@ pub fn record_entries(record_json: String, origin_json: String) -> napi::Result<
     })
 }
 
-/// `LanesPlanRequest` JSON to `LanesPlanOutcome` JSON: the run's `LanePlan`, or the insights to
-/// embed when a repository's insights exceed the budget and carry no vectors.
+/// `LanesInput` JSON to `LanesOutcome` JSON: the run's `LanePlan`, or, on the first pass only,
+/// the texts to embed when a repository's pool does not fit one call.
 #[napi]
 pub fn lanes_plan(input_json: String) -> napi::Result<String> {
     guarded(|| {
-        let input: LanesPlanRequest = parse(&input_json, "lanes input")?;
-        let outcome = match dreamer_core::lanes::plan_lanes(
-            input.entries,
-            input.insights,
-            input.now,
-            &input.config,
-        ) {
-            Ok(plan) => LanesPlanOutcome::Plan(plan),
-            Err(LaneError::EmbeddingsRequired(ids)) => LanesPlanOutcome::EmbeddingsRequired(ids),
-            Err(error) => return Err(error.into()),
-        };
-        to_json(&outcome)
+        let input: LanesInput = parse(&input_json, "lanes input")?;
+        to_json(&dreamer_core::lanes::plan_lanes(input)?)
     })
 }
 

@@ -50,6 +50,20 @@ impl Program for ChildProgram {
         super::snapshot::offers_credential(base_url)
     }
 
+    /// `archestra app`, with what it says in the tray's log.
+    #[cfg(target_os = "macos")]
+    fn start_app_window(&self) -> std::io::Result<()> {
+        let log = std::env::home_dir()
+            .and_then(|home| {
+                std::fs::OpenOptions::new()
+                    .append(true)
+                    .open(crate::layout::tray_log_path(&home))
+                    .ok()
+            })
+            .map_or_else(Stdio::null, Stdio::from);
+        crate::local::start_window_of(&self.program, log)
+    }
+
     fn run_watched(
         &self,
         arguments: &[String],

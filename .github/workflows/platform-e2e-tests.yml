@@ -1,15 +1,11 @@
 name: Platform E2E Tests
 
-# Runs automatically in merge queue as the required E2E gate. Ordinary PR
-# updates report the required checks without building images or running E2E.
-# Add the "run-e2e" label to trigger the full E2E suite on demand,
-# hibernation included. Remove and re-add the label to re-trigger after new
-# commits.
-#
-# MCP idle-hibernation coverage stays OFF the merge queue: the leg is ~10
-# minutes of mostly serial waiting, which every queued merge was paying.
-# The nightly schedule, workflow_dispatch and the "run-e2e" label run the
-# hibernation project in four isolated file shards.
+# Prepare the SHA-versioned staging images on main merge groups. Only a push
+# of that exact SHA to main may promote them and dispatch a deployment.
+# Full E2E runs on platform releases, nightly and on manual dispatch. Add
+# run-e2e for PR coverage including hibernation. Remove and re-add the label
+# after new commits to request another run. Cross-browser, SAML, recovery
+# and musl checks stay on the release, scheduled and manual paths.
 #
 # Three test environments:
 #   - Lite: the platform as one quickstart-mode container plus WireMock and
@@ -26,13 +22,10 @@ name: Platform E2E Tests
 #     runs the openappa project on a lite stack booted with the beta switch on.
 # Test runners are allocated only after both images are published. This trades
 # setup overlap for lower billed execution time, including on failed builds.
-# Merge-queue / label runs cover chromium only; the nightly schedule (and
-# manual workflow_dispatch, which matches it) additionally runs the firefox +
-# webkit projects, which only carry the @firefox/@webkit-tagged tests.
 on:
   workflow_dispatch:
   schedule:
-    # Nightly full cross-browser run (includes firefox + webkit).
+    # Run E2E and refresh images for the nightly byte scan.
     - cron: "0 3 * * *"
   pull_request:
     types:
@@ -56,7 +49,9 @@ env:
   RELEASED_SANDBOX_BASE_IMAGE: ghcr.io/archestra-ai/sandbox-base:latest
   PLATFORM_IMAGE_REGISTRY: ghcr.io/archestra-ai/ci
   PLATFORM_IMAGE_NAME: platform
-  MCP_SERVER_BASE_IMAGE_REGISTRY: ghcr.io/archestra-ai/ci
+  # Scheduled and manual runs can share a SHA with staging. Reserve the bare
+  # commit tag for its signed image, including when reusing an E2E cache hit.
+  MCP_SERVER_BASE_E2E_IMAGE: ghcr.io/archestra-ai/ci/mcp-server-base:${{ github.sha }}-e2e
   MCP_SERVER_BASE_IMAGE_NAME: mcp-server-base
   # Dependabot PRs use the same restricted secret context as forks even though
   # their branches live in this repository and report head.repo.fork=false.
@@ -72,32 +67,53 @@ jobs:
     permissions:
       contents: read
     outputs:
-      run: ${{ steps.diff.outputs.run }}
+      run: ${{ steps.diff.outputs.platform }}
+      staging: ${{ steps.diff.outputs.staging }}
     steps:
       - uses: actions/checkout@v7.0.1
         if: github.event_name == 'merge_group'
         with:
           persist-credentials: false
           fetch-depth: 1
-      - name: Classify merge-group inputs
+      - name: Classify staging and E2E inputs
         id: diff
         env:
           EVENT_NAME: ${{ github.event_name }}
+          REQUESTED: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name == 'run-e2e') }}
+          BASE_REF: ${{ github.event.merge_group.base_ref }}
           GH_TOKEN: ${{ github.token }}
           BASE_SHA: ${{ github.event.merge_group.base_sha }}
-          HEAD_SHA: ${{ github.event.merge_group.head_sha }}
         run: |
           set -euo pipefail
-          run=true
           if [ "$EVENT_NAME" = merge_group ]; then
             # shellcheck disable=SC2016
             git -c credential.helper= \
                 -c credential.helper='!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f' \
                 fetch --depth=1 origin "$BASE_SHA"
-            run=$(python3 .github/scripts/e2e-test-inputs.py "$BASE_SHA" "$HEAD_SHA")
+            python3 .github/scripts/queue-job-inputs.py >> "$GITHUB_OUTPUT"
+          else
+            echo "platform=$REQUESTED" >> "$GITHUB_OUTPUT"
           fi
-          echo "run=$run" >> "$GITHUB_OUTPUT"
-          echo "Run full E2E: $run" >> "$GITHUB_STEP_SUMMARY"
+
+          if [[ "$EVENT_NAME" == merge_group && "$BASE_REF" == refs/heads/main && "$GITHUB_REPOSITORY" == archestra-ai/archestra ]]; then
+            python3 .github/scripts/staging-images.py changed >> "$GITHUB_OUTPUT"
+          else
+            echo "staging=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  staging-images:
+    name: Build staging images
+    needs: [platform-e2e-inputs]
+    if: github.event_name == 'merge_group' && github.repository == 'archestra-ai/archestra' && github.event.merge_group.base_ref == 'refs/heads/main' && needs.platform-e2e-inputs.outputs.staging == 'true'
+    permissions:
+      contents: read # Check out the exact queue revision.
+      actions: read # Resolve the previous main image's staging cache.
+      packages: write # Publish run-specific candidate tags in GHCR.
+      id-token: write # Read build caches and sign CI images.
+      attestations: write # Attest the new image manifests.
+    uses: $/.github/workflows/deploy-dev-platform-images.yml
+    with:
+      version: queue-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
 
   # NOTE: there are deliberately NO same-named "placeholder" jobs for the
   # NON-MATRIX checks below. GitHub treats a SKIPPED check run as satisfying a
@@ -118,19 +134,27 @@ jobs:
   # independently verifies classification and skipped test results. Docker scan PR placeholders live in
   # docker-image-scanning.yml; do not duplicate those check names here.
   platform-e2e-build-placeholder:
-    needs: [platform-e2e-inputs]
+    needs: [platform-e2e-inputs, staging-images]
     name: Build ${{ matrix.name }} Image
     runs-on: ubuntu-latest
     # Expand the named required checks for PR entry and a classified queue skip.
     # On a full queue run this placeholder matrix stays unexpanded.
-    if: ${{ !cancelled() && needs.platform-e2e-inputs.result == 'success' && ((github.event_name == 'pull_request' && (github.event.action != 'labeled' || github.event.label.name != 'run-e2e')) || (github.event_name == 'merge_group' && needs.platform-e2e-inputs.outputs.run == 'false')) }}
+    if: always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.platform-e2e-inputs.outputs.run == 'false'
     strategy:
       fail-fast: false
       matrix:
         name: [Platform, MCP Server Base]
     steps:
-      - name: Skip full image build on ordinary PR updates
-        run: echo "Full E2E image builds run in merge queue, on the nightly/manual runs, or when the run-e2e label is added."
+      - name: Check staging image publication outside releases
+        env:
+          STAGING: ${{ needs.platform-e2e-inputs.outputs.staging }}
+          RESULT: ${{ needs.staging-images.result }}
+        run: |
+          case "$STAGING:$RESULT" in
+            true:success) echo "Staging images published for this queue revision." ;;
+            false:skipped) echo "No staging images required." ;;
+            *) echo "::error::Unexpected staging build result $STAGING:$RESULT"; exit 1 ;;
+          esac
 
   # Build Docker images for e2e tests (platform and MCP server base).
   # Trusted runs push the platform image to GHCR so
@@ -140,7 +164,7 @@ jobs:
     needs: [platform-e2e-inputs]
     name: Build ${{ matrix.name }} Image
     runs-on: ${{ vars.GCE_RUNNERS == 'on' && !github.event.pull_request.head.repo.fork && matrix.gce-runner || matrix.runner }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch; never for fork PRs.
-    if: ${{ needs.platform-e2e-inputs.outputs.run == 'true' && (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name == 'run-e2e')) }}
+    if: needs.platform-e2e-inputs.outputs.run == 'true'
     permissions:
       contents: read # Required to checkout the repository and build images for E2E jobs.
       packages: write # Trusted CI publishes images and caches to GHCR.
@@ -184,14 +208,13 @@ jobs:
       # main keeps the `buildcache` tag. A release line reads and writes its
       # own (`buildcache-release-1.4`): its Dockerfile and base images differ
       # from main's, and main's builds replace a shared tag, so on a shared
-      # tag a release line's build found no layer to reuse. Nothing else
-      # exports a release line's intermediate layers (the staging builds that
-      # fill `buildcache-amd64` are main's), so its E2E build exports them.
+      # tag a release line's build found no layer to reuse. Its E2E build
+      # exports the release line's intermediate layers.
       # The caches this job writes (`buildcache`, `buildcache-release-*` and
       # the MCP Server Base's) live in Artifact Registry on the GCE runners:
       # exporting them to GHCR was most of the runners' internet egress. On
       # any other runner, and for untrusted PRs, they stay on GHCR. The
-      # `buildcache-amd64` the staging builds fill is read from
+      # `buildcache-amd64` that manual main builds fill is read from
       # ci-build-cache-trusted there (release builds read it, so only main
       # and release branches may write it).
       - name: Choose build cache registry
@@ -262,9 +285,7 @@ jobs:
           password: ${{ github.token }}
 
       # Reuse a platform image already built for this exact image-input hash —
-      # by a labeled run-e2e build, a prior merge-queue entry, or the scheduled
-      # warm build — instead of rebuilding
-      # it on the merge-queue critical path. The hash covers the ./platform
+      # by a prior release candidate, labeled PR or scheduled build. The hash covers the ./platform
       # context plus the workflow/action files that define the build command.
       # On a hit we do a registry-side manifest copy to the commit-SHA e2e
       # tag, so the test jobs' existing `:${sha}-e2e` pull contract is
@@ -283,7 +304,7 @@ jobs:
           INPUT_TAG="${IMAGE_REPO}:input-${INPUT_HASH}"
           SLIM_INPUT_TAG="${INPUT_TAG}-slim"
           # `-e2e` suffix, NOT the bare `:${sha}` tag: the staging deploy
-          # (on-commits-to-main -> deploy-dev-platform-images) publishes its
+          # (on-commits-to-main) publishes its
           # image — built with `--build-arg VERSION=${sha}`, which bakes
           # ARCHESTRA_VERSION — under the bare
           # commit-SHA tag, and the cluster pulls that tag by name. The e2e
@@ -348,8 +369,8 @@ jobs:
           # Docker Scout reads this attached SBOM directly instead of spending
           # ~3m35s storing and indexing the image again during every scan.
           sbom: generator=docker/scout-sbom-indexer:1.24.0@sha256:4b67f29eb0d1244ab0f62de867ac5dafd7262fcd7ebbdefa6ec8aacd6b15252d
-          # Import both the E2E cache and the amd64 cache populated by staging
-          # and manual dev builds. Each workflow keeps its own writer
+          # Import the E2E cache and the amd64 cache populated by manual
+          # dev builds. Each workflow keeps its own writer
           # to avoid last-writer-wins cache-manifest clobbering.
           cache-from: |
             type=registry,ref=${{ steps.platform-cache.outputs.ref }}
@@ -423,13 +444,11 @@ jobs:
         if: ${{ !matrix.use-build-action && env.UNTRUSTED_PR != 'true' }}
         shell: bash
         env:
-          IMAGE_REPO: ${{ env.MCP_SERVER_BASE_IMAGE_REGISTRY }}/${{ env.MCP_SERVER_BASE_IMAGE_NAME }}
-          GIT_SHA: ${{ github.sha }}
+          SHA_TAG: ${{ env.MCP_SERVER_BASE_E2E_IMAGE }}
         run: |
           set -euo pipefail
           INPUT_HASH=$(bash .github/scripts/e2e-image-input-hash.sh mcp-base)
-          INPUT_TAG="${IMAGE_REPO}:input-${INPUT_HASH}"
-          SHA_TAG="${IMAGE_REPO}:${GIT_SHA}"
+          INPUT_TAG="${SHA_TAG%:*}:input-${INPUT_HASH}"
           echo "input_tag=${INPUT_TAG}" >> "${GITHUB_OUTPUT}"
           REUSE=false
           if docker buildx imagetools inspect "${INPUT_TAG}" >/dev/null 2>&1; then
@@ -453,9 +472,9 @@ jobs:
           platforms: linux/amd64
           push: ${{ env.UNTRUSTED_PR != 'true' && 'true' || 'false' }}
           load: ${{ env.UNTRUSTED_PR == 'true' && 'true' || 'false' }}
-          # Trusted pushes tag both the commit SHA (what the jobs pull) and the
+          # Trusted pushes tag both the E2E image (what the jobs pull) and the
           # input-hash tag (what the reuse step above checks next time).
-          tags: ${{ env.UNTRUSTED_PR != 'true' && format('{0}/{1}:{2},{3}', env.MCP_SERVER_BASE_IMAGE_REGISTRY, env.MCP_SERVER_BASE_IMAGE_NAME, github.sha, steps.mcp-base-reuse.outputs.input_tag) || format('{0}:{1}', matrix.local-tag-prefix, github.sha) }}
+          tags: ${{ env.UNTRUSTED_PR != 'true' && format('{0},{1}', env.MCP_SERVER_BASE_E2E_IMAGE, steps.mcp-base-reuse.outputs.input_tag) || format('{0}:{1}', matrix.local-tag-prefix, github.sha) }}
           cache-from: type=registry,ref=${{ steps.build-cache.outputs.prefix }}/${{ env.MCP_SERVER_BASE_IMAGE_NAME }}:buildcache
           # Untrusted PRs have no registry credentials to export the cache back.
           cache-to: ${{ env.UNTRUSTED_PR != 'true' && format('type=registry,ref={0}/{1}:buildcache,mode=max,ignore-error=true', steps.build-cache.outputs.prefix, env.MCP_SERVER_BASE_IMAGE_NAME) || '' }}
@@ -485,12 +504,12 @@ jobs:
           retention-days: 1
           compression-level: 0 # Already gzipped
 
-  # Start screenshot compute only once the queue's exact images are published.
+  # Start screenshot compute only once the E2E images are published.
   # This removes the second full platform build from the independent docs job.
   docs-screenshot-capture:
     name: Capture Docs Screenshots (validation)
-    needs: [platform-e2e-build]
-    if: github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name == 'run-e2e')
+    needs: [platform-e2e-inputs, platform-e2e-build]
+    if: github.event_name != 'schedule' && needs.platform-e2e-inputs.outputs.run == 'true'
     runs-on: ${{ vars.GCE_RUNNERS == 'on' && !github.event.pull_request.head.repo.fork && 'archestra-gce-8core-spot' || 'ubuntu-24.04-8core' }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch; never for fork PRs.
     timeout-minutes: 25
     permissions:
@@ -501,7 +520,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 1
-      - name: Load the queue's platform image
+      - name: Load the E2E platform image
         id: platform-image
         uses: $/.github/actions/load-platform-image
         with:
@@ -515,12 +534,12 @@ jobs:
           # The embedded Kind cluster pulls this itself; a host-daemon pull
           # would duplicate the transfer. Private mirrors keep the harness's
           # existing public MCP-base fallback (their local tag is not pullable).
-          mcp-server-base-image: ${{ env.UNTRUSTED_PR != 'true' && format('{0}/{1}:{2}', env.MCP_SERVER_BASE_IMAGE_REGISTRY, env.MCP_SERVER_BASE_IMAGE_NAME, github.sha) || '' }}
+          mcp-server-base-image: ${{ env.UNTRUSTED_PR != 'true' && env.MCP_SERVER_BASE_E2E_IMAGE || '' }}
 
   docs-screenshot-validation:
     name: Docs Screenshot Validation
     needs: [platform-e2e-inputs, docs-screenshot-capture]
-    if: always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch')
+    if: always() && github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -534,7 +553,6 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           VALIDATION_ONLY: "true"
           E2E_REQUIRED: ${{ needs.platform-e2e-inputs.outputs.run }}
-
           REQUIRE_LABELED_CAPTURE: ${{ github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name == 'run-e2e' }}
           CAPTURE_RESULT: ${{ needs.docs-screenshot-capture.result }}
         run: python3 .github/scripts/check-docs-screenshot-result.py
@@ -551,8 +569,8 @@ jobs:
   # The required check is "Merge E2E Test Reports", not this job.
   platform-e2e-k8s-tests:
     name: Platform E2E Tests (K8s)
-    needs: [platform-e2e-build]
-    if: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || github.event_name == 'merge_group' || github.event.label.name == 'run-e2e' }}
+    needs: [platform-e2e-inputs, platform-e2e-build]
+    if: needs.platform-e2e-inputs.outputs.run == 'true'
     # Setup dominates this environment; keep the existing 8-vCPU runner.
     runs-on: ${{ vars.GCE_RUNNERS == 'on' && !github.event.pull_request.head.repo.fork && 'archestra-gce-8core-spot' || 'ubuntu-24.04-8core' }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch; never for fork PRs.
     timeout-minutes: 60
@@ -622,7 +640,7 @@ jobs:
           # itself when the pod schedules — no host pull, no ~77s kind-load.
           # Untrusted PRs load a local artifact tag, which must be kind-loaded.
           platform-image-in-cluster-pull: ${{ env.UNTRUSTED_PR == 'true' && 'false' || 'true' }}
-          mcp-server-base-image-tag: ${{ env.UNTRUSTED_PR == 'true' && format('mcp-server-base:{0}', github.sha) || format('{0}/{1}:{2}', env.MCP_SERVER_BASE_IMAGE_REGISTRY, env.MCP_SERVER_BASE_IMAGE_NAME, github.sha) }}
+          mcp-server-base-image-tag: ${{ env.UNTRUSTED_PR == 'true' && format('mcp-server-base:{0}', github.sha) || env.MCP_SERVER_BASE_E2E_IMAGE }}
           # Images are already published; the budget covers several retries
           # of a slow or failing registry pull, and a working pull ends the wait.
           image-pull-timeout-seconds: "180"
@@ -718,17 +736,14 @@ jobs:
         if: ${{ always() && steps.e2e.outcome == 'failure' }}
         run: exit 1
 
-  # Hibernation is deliberately off the merge queue, but the labelled/nightly
-  # run was the workflow's 22-minute critical path: four serial spec files ran
-  # for 16.6 minutes after one cluster setup, with topology alone taking 8.1
-  # minutes. Playwright's dependency-aware --shard partition leaves empty
+  # Playwright's dependency-aware --shard partition leaves empty
   # shards for this serial project, so the matrix partitions its four spec
   # files explicitly. Each gets an isolated cluster so file-local serial state
   # remains intact while all independent groups overlap.
   platform-e2e-hibernation-tests:
     name: Platform E2E Tests (Hibernation ${{ matrix.name }})
-    needs: [platform-e2e-build]
-    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event.label.name == 'run-e2e' }}
+    needs: [platform-e2e-inputs, platform-e2e-build]
+    if: needs.platform-e2e-inputs.outputs.run == 'true'
     runs-on: ${{ vars.GCE_RUNNERS == 'on' && !github.event.pull_request.head.repo.fork && 'archestra-gce-16core-spot' || 'ubuntu-24.04-16core' }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch; never for fork PRs.
     timeout-minutes: 60
     strategy:
@@ -794,7 +809,7 @@ jobs:
           platform-image-tag: ${{ env.UNTRUSTED_PR == 'true' && format('archestra-platform:{0}', github.sha) || format('{0}/{1}:{2}-e2e-slim', env.PLATFORM_IMAGE_REGISTRY, env.PLATFORM_IMAGE_NAME, github.sha) }}
           platform-context: ./platform
           platform-image-in-cluster-pull: ${{ env.UNTRUSTED_PR == 'true' && 'false' || 'true' }}
-          mcp-server-base-image-tag: ${{ env.UNTRUSTED_PR == 'true' && format('mcp-server-base:{0}', github.sha) || format('{0}/{1}:{2}', env.MCP_SERVER_BASE_IMAGE_REGISTRY, env.MCP_SERVER_BASE_IMAGE_NAME, github.sha) }}
+          mcp-server-base-image-tag: ${{ env.UNTRUSTED_PR == 'true' && format('mcp-server-base:{0}', github.sha) || env.MCP_SERVER_BASE_E2E_IMAGE }}
           image-pull-timeout-seconds: "180"
           # Production retains its 120s safety floor. ENABLE_E2E_TEST_ENDPOINTS
           # gates this isolated cluster's accelerated 8s timing profile.
@@ -854,8 +869,8 @@ jobs:
   # the org here is never in the "no keys yet" state that job exists to cover.
   platform-e2e-lite-tests:
     name: Platform E2E Tests (Lite ${{ matrix.name }})
-    needs: [platform-e2e-build]
-    if: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || github.event_name == 'merge_group' || github.event.label.name == 'run-e2e' }}
+    needs: [platform-e2e-inputs, platform-e2e-build]
+    if: needs.platform-e2e-inputs.outputs.run == 'true'
     # 8-core runner, as before the runner migration. Each leg boots the
     # full lite stack and then runs Playwright next to it: the pre-migration
     # single lite job ran 6.9 min on 8 vcpu where the 4-vcpu legs ran 8-9
@@ -871,7 +886,7 @@ jobs:
         include:
           # Each leg boots its own full lite stack. The API and identity
           # provider projects follow the first Chromium shard on its existing
-          # stack, avoiding a separate runner and duplicate setup. Nightly
+          # stack, avoiding a separate runner and duplicate setup. The
           # cross-browser projects ride that second step too.
           # Two Chromium shards retain the complete project while avoiding a
           # third full lite stack and its runner setup. They split by FILE via
@@ -891,8 +906,6 @@ jobs:
           # The OpenAPPA project runs in the quickstart job, on its own stack.
           - name: chromium-1of2
             chromium_shard: "1"
-            secondary_projects_default: api --project=identity-providers
-            secondary_projects_nightly: api --project=identity-providers --project=identity-providers-saml --project=firefox --project=webkit
           - name: chromium-2of2
             chromium_shard: "2"
     permissions:
@@ -950,7 +963,7 @@ jobs:
       - name: Wait for MCP server base image
         if: ${{ env.UNTRUSTED_PR != 'true' }}
         env:
-          MCP_SERVER_BASE_IMAGE: ${{ format('{0}/{1}:{2}', env.MCP_SERVER_BASE_IMAGE_REGISTRY, env.MCP_SERVER_BASE_IMAGE_NAME, github.sha) }}
+          MCP_SERVER_BASE_IMAGE: ${{ env.MCP_SERVER_BASE_E2E_IMAGE }}
         run: |
           deadline=$(( $(date +%s) + 60 ))
           until docker buildx imagetools inspect "${MCP_SERVER_BASE_IMAGE}" > /dev/null 2>&1; do
@@ -972,7 +985,7 @@ jobs:
           # registry — they fall back to the script's published :latest
           # default (host-loaded images are invisible to the embedded Kind).
           # supply-chain-policy: allow-latest quickstart needs a published public fallback
-          MCP_SERVER_BASE_IMAGE: ${{ env.UNTRUSTED_PR == 'true' && env.RELEASED_MCP_SERVER_BASE_IMAGE || format('{0}/{1}:{2}', env.MCP_SERVER_BASE_IMAGE_REGISTRY, env.MCP_SERVER_BASE_IMAGE_NAME, github.sha) }}
+          MCP_SERVER_BASE_IMAGE: ${{ env.UNTRUSTED_PR == 'true' && env.RELEASED_MCP_SERVER_BASE_IMAGE || env.MCP_SERVER_BASE_E2E_IMAGE }}
         run: ./platform/scripts/e2e-lite.sh up
 
       - name: Configure embedded Kind registry cache
@@ -1007,10 +1020,6 @@ jobs:
         id: e2e
         uses: $/.github/actions/run-e2e-tests
         with:
-          # Merge queue / on-demand label runs cover chromium only. The nightly
-          # schedule (and manual workflow_dispatch) add firefox + webkit to the
-          # chromium-1of2 leg's second step; they only carry the
-          # @firefox/@webkit-tagged tests.
           projects: chromium
           extra_args: "--grep-invert '@quickstart' --workers=3"
           timeout: "20"
@@ -1022,7 +1031,7 @@ jobs:
         if: ${{ matrix.name == 'chromium-1of2' }}
         uses: $/.github/actions/run-e2e-tests
         with:
-          projects: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && matrix.secondary_projects_nightly || matrix.secondary_projects_default }}
+          projects: ${{ github.event_name == 'pull_request' && 'api --project=identity-providers' || 'api --project=identity-providers --project=identity-providers-saml --project=firefox --project=webkit' }}
           extra_args: "--grep-invert '@quickstart'"
           timeout: "20"
           env_file: /tmp/lite-e2e.env
@@ -1081,8 +1090,8 @@ jobs:
   #      starts from first-run state.
   platform-quickstart-e2e-tests:
     name: Platform E2E Tests (Quickstart)
-    needs: [platform-e2e-build]
-    if: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || github.event_name == 'merge_group' || github.event.label.name == 'run-e2e' }}
+    needs: [platform-e2e-inputs, platform-e2e-build]
+    if: needs.platform-e2e-inputs.outputs.run == 'true'
     # The test steps are short; image loads and platform startup dominate
     # this job. Match the other E2E legs' 8-vCPU runner so image extraction
     # and first-run initialization are not CPU-bound.
@@ -1125,7 +1134,7 @@ jobs:
       - name: Wait for MCP server base image
         if: ${{ env.UNTRUSTED_PR != 'true' }}
         env:
-          MCP_SERVER_BASE_IMAGE: ${{ format('{0}/{1}:{2}', env.MCP_SERVER_BASE_IMAGE_REGISTRY, env.MCP_SERVER_BASE_IMAGE_NAME, github.sha) }}
+          MCP_SERVER_BASE_IMAGE: ${{ env.MCP_SERVER_BASE_E2E_IMAGE }}
         run: |
           deadline=$(( $(date +%s) + 60 ))
           until docker buildx imagetools inspect "${MCP_SERVER_BASE_IMAGE}" > /dev/null 2>&1; do
@@ -1148,7 +1157,7 @@ jobs:
           PLATFORM_IMAGE: ${{ steps.load-openappa-image.outputs.image-tag }}
           # Same MCP server base image choice as the lite job.
           # supply-chain-policy: allow-latest quickstart needs a published public fallback
-          MCP_SERVER_BASE_IMAGE: ${{ env.UNTRUSTED_PR == 'true' && env.RELEASED_MCP_SERVER_BASE_IMAGE || format('{0}/{1}:{2}', env.MCP_SERVER_BASE_IMAGE_REGISTRY, env.MCP_SERVER_BASE_IMAGE_NAME, github.sha) }}
+          MCP_SERVER_BASE_IMAGE: ${{ env.UNTRUSTED_PR == 'true' && env.RELEASED_MCP_SERVER_BASE_IMAGE || env.MCP_SERVER_BASE_E2E_IMAGE }}
         run: ./platform/scripts/e2e-lite.sh up
 
       - name: Configure embedded Kind registry cache (OpenAPPA)
@@ -1463,7 +1472,7 @@ jobs:
         id: e2e
         uses: $/.github/actions/run-e2e-tests
         with:
-          projects: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'quickstart --project=quickstart-recovery' || 'quickstart' }}
+          projects: ${{ github.event_name == 'pull_request' && 'quickstart' || 'quickstart --project=quickstart-recovery' }}
           # Run all tests tagged @quickstart: MCP install, auth origin, and first-time chat flow
           extra_args: "--grep '@quickstart'"
           env_file: /tmp/quickstart-e2e.env
@@ -1509,10 +1518,11 @@ jobs:
 
   # `rust-napi-musl-smoke` is the Dockerfile stage that actually loads every
   # musl-built NAPI addon. The merge-group Rust job keeps the fast Cargo target
-  # compile check; this scheduled/manual build owns the slower runtime smoke.
+  # compile check. Only releases, nightly and manual runs do this OIDC build.
   platform-rust-napi-musl-smoke:
     name: Platform Rust NAPI musl Smoke
-    if: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' }}
+    needs: [platform-e2e-inputs]
+    if: github.event_name != 'pull_request' && needs.platform-e2e-inputs.outputs.run == 'true'
     runs-on: ${{ vars.GCE_RUNNERS == 'on' && !github.event.pull_request.head.repo.fork && 'archestra-gce-16core-spot' || 'ubuntu-24.04-16core' }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch; never for fork PRs.
     timeout-minutes: 30
     permissions:
@@ -1526,7 +1536,7 @@ jobs:
           fetch-depth: 1
 
       # The Platform Dockerfile builds from dhi.io, which refuses anonymous
-      # pulls. Scheduled and manual runs only, so the OIDC login always applies.
+      # pulls.
       - name: Log in to Docker Hardened Images
         uses: $/.github/actions/dhi-login
         with:
@@ -1540,19 +1550,9 @@ jobs:
           target: rust-napi-musl-smoke
           provenance: "false"
 
-  # The merge queue's e2e gate. This is the required "Merge E2E Test Reports"
-  # status check — the per-shard jobs are NOT required, so this job is the only
-  # thing standing between a red shard and main.
-  #
-  # It deliberately does NOTHING but read the test-leg results: no
-  # checkout, no pnpm install, no artifact download. Report MERGING (which needs
-  # all of that) moved to the separate, non-required `platform-e2e-report` job
-  # below so it runs OFF the merge-queue critical path. Merging the report used
-  # to cost ~40-50s of checkout + `pnpm install` + blob download here, and this
-  # job is the LAST required check to go green (it needs the test jobs), so every
-  # one of those seconds delayed the merge. Stripped down, the gate reports
-  # green within runner-spinup time of the last shard finishing.
-  #
+  # Check staging and E2E results independently. Record the exact image
+  # digests only after the required jobs pass. Report merging stays off the
+  # critical path and cannot substitute for this check.
   # Keep the job `name:` EXACTLY "Merge E2E Test Reports" — it is the context
   # named in the branch ruleset's required status checks. Renaming it silently
   # un-gates the queue.
@@ -1561,20 +1561,20 @@ jobs:
     needs:
       [
         platform-e2e-inputs,
+        staging-images,
         platform-e2e-build,
+        platform-rust-napi-musl-smoke,
         platform-e2e-k8s-tests,
         platform-e2e-hibernation-tests,
         platform-e2e-lite-tests,
         platform-quickstart-e2e-tests,
       ]
-    # `!cancelled()` (not `always()`) so a cancelled upstream still cancels the
-    # gate; the event guard keeps it running on merge_group / on-demand runs but
-    # reporting skipped (and thus satisfying the ruleset) on ordinary PR pushes.
-    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || github.event_name == 'merge_group' || github.event.label.name == 'run-e2e') }}
+    # Validate even if the classifier or a required leg failed or was skipped.
+    if: always() && (github.event_name != 'pull_request' || (github.event.action == 'labeled' && github.event.label.name == 'run-e2e'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    # No permissions needed: this job only inspects `needs.*.result`.
-    permissions: {}
+    permissions:
+      contents: read # Read the image inventory and local artifact action.
     steps:
       # Without this the job would succeed whenever it starts, so red test legs
       # would ride through the queue unnoticed — which is exactly how a broken
@@ -1584,52 +1584,62 @@ jobs:
         env:
           INPUT_RESULT: ${{ needs.platform-e2e-inputs.result }}
           RUN_E2E: ${{ needs.platform-e2e-inputs.outputs.run }}
+          STAGING: ${{ needs.platform-e2e-inputs.outputs.staging }}
+          STAGING_RESULT: ${{ needs.staging-images.result }}
           BUILD_RESULT: ${{ needs.platform-e2e-build.result }}
           K8S_RESULT: ${{ needs.platform-e2e-k8s-tests.result }}
           HIBERNATION_RESULT: ${{ needs.platform-e2e-hibernation-tests.result }}
           LITE_RESULT: ${{ needs.platform-e2e-lite-tests.result }}
           QUICKSTART_RESULT: ${{ needs.platform-quickstart-e2e-tests.result }}
-          RUN_HIBERNATION: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event.label.name == 'run-e2e' }}
+          MUSL_RESULT: ${{ needs.platform-rust-napi-musl-smoke.result }}
         run: |
           if [ "$INPUT_RESULT" != success ]; then
-            echo "::error::E2E input classification failed."
+            echo "::error::E2E input detection failed."
             exit 1
           fi
-          if [ "$RUN_E2E" = false ]; then
-            for result in "$BUILD_RESULT" "$K8S_RESULT" "$LITE_RESULT" "$QUICKSTART_RESULT" "$HIBERNATION_RESULT"; do
-              [ "$result" = skipped ] || exit 1
-            done
-            echo "No E2E inputs changed; full E2E intentionally skipped."
-            exit 0
-          fi
-          [ "$RUN_E2E" = true ] && [ "$BUILD_RESULT" = success ] || exit 1
-          failed=0
-          for pair in "k8s:$K8S_RESULT" "lite:$LITE_RESULT" "quickstart:$QUICKSTART_RESULT"; do
-            name="${pair%%:*}"; result="${pair##*:}"
-            echo "$name: $result"
-            # `skipped` is NOT tolerated here, on any event. Every event that
-            # runs this gate runs these three legs too — the gate's `if` and
-            # theirs are the same expression — so a skipped leg means one
-            # never started, and accepting that let it satisfy the required
-            # check under its own name: the exact masking the NOTE at the top
-            # of this file forbids. Hibernation is the one leg that really
-            # does skip on some gate-running events, and RUN_HIBERNATION
-            # below is what makes that legitimate rather than assumed.
-            if [ "$result" != "success" ]; then
-              failed=1
+          case "$STAGING:$STAGING_RESULT" in
+            true:success|false:skipped) ;;
+            *) echo "::error::Unexpected staging build result $STAGING:$STAGING_RESULT"; exit 1 ;;
+          esac
+          case "$GITHUB_EVENT_NAME:$RUN_E2E" in
+            merge_group:false) expected=skipped ;;
+            merge_group:true|schedule:true|workflow_dispatch:true|pull_request:true) expected=success ;;
+            *) echo "::error::Missing or inconsistent E2E decision."; exit 1 ;;
+          esac
+          for pair in "build:$BUILD_RESULT" "k8s:$K8S_RESULT" "lite:$LITE_RESULT" \
+                      "quickstart:$QUICKSTART_RESULT" "hibernation:$HIBERNATION_RESULT"; do
+            if [ "${pair##*:}" != "$expected" ]; then
+              echo "::error::$pair (expected $expected)"
+              exit 1
             fi
           done
-          echo "hibernation: $HIBERNATION_RESULT"
-          if [ "$RUN_HIBERNATION" = "true" ] && [ "$HIBERNATION_RESULT" != "success" ]; then
-            failed=1
-          elif [ "$RUN_HIBERNATION" != "true" ] && [ "$HIBERNATION_RESULT" != "success" ] && [ "$HIBERNATION_RESULT" != "skipped" ]; then
-            failed=1
-          fi
-          if [ "$failed" = "1" ]; then
-            echo "::error::One or more e2e jobs failed - failing the merge-queue gate."
+          musl_expected=$expected
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then musl_expected=skipped; fi
+          if [ "$MUSL_RESULT" != "$musl_expected" ]; then
+            echo "::error::musl:$MUSL_RESULT (expected $musl_expected)"
             exit 1
           fi
-          echo "All e2e jobs green."
+          echo "E2E jobs: $expected"
+
+      - name: Checkout staging image inventory
+        if: needs.platform-e2e-inputs.outputs.staging == 'true'
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Resolve staging image digests
+        if: needs.platform-e2e-inputs.outputs.staging == 'true'
+        env:
+          STAGING_CACHE_DIGEST: ${{ needs.staging-images.outputs.staging_cache_digest }}
+        run: python3 .github/scripts/staging-images.py record
+      - name: Save staging image digests for main
+        if: needs.platform-e2e-inputs.outputs.staging == 'true'
+        uses: $/.github/actions/github-upload-artifact
+        with:
+          name: staging-images-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/staging-images.json
+          if-no-files-found: error
+          retention-days: 1
 
   # Merges the per-shard Playwright blob reports into a single HTML/JSON report
   # and writes the job summary. NOT a required check and NOT on the merge-queue
@@ -1646,7 +1656,7 @@ jobs:
         platform-e2e-lite-tests,
         platform-quickstart-e2e-tests,
       ]
-    if: ${{ !cancelled() && needs.platform-e2e-inputs.outputs.run == 'true' && (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || github.event_name == 'merge_group' || github.event.label.name == 'run-e2e') }}
+    if: ${{ !cancelled() && needs.platform-e2e-inputs.outputs.run == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -1691,7 +1701,7 @@ jobs:
           name: playwright-report
           path: platform/e2e-tests/playwright-report/
           # Shorter retention for success, full retention for failures
-          retention-days: ${{ (needs.platform-e2e-k8s-tests.result == 'success' && (needs.platform-e2e-hibernation-tests.result == 'success' || needs.platform-e2e-hibernation-tests.result == 'skipped') && needs.platform-e2e-lite-tests.result == 'success' && needs.platform-quickstart-e2e-tests.result == 'success') && 7 || 30 }}
+          retention-days: ${{ (needs.platform-e2e-k8s-tests.result == 'success' && needs.platform-e2e-hibernation-tests.result == 'success' && needs.platform-e2e-lite-tests.result == 'success' && needs.platform-quickstart-e2e-tests.result == 'success') && 7 || 30 }}
 
       - name: Write test summary
         if: always()
@@ -1700,15 +1710,12 @@ jobs:
           report-file: platform/e2e-tests/results.json
           job-summary: true
 
-  # Only the nightly run on main covers the hibernation suite and the
-  # firefox/webkit projects, and no merge depends on it, so a failure there
-  # would otherwise go unnoticed. The first attempt stays quiet:
-  # retry-nightly-platform-e2e.yml re-runs its failed jobs once, and only a
-  # failure of that second attempt (or a later manual one) is reported.
+  # Retry failed nightly jobs once before alerting.
   notify:
     name: Report a nightly failure
     needs:
       [
+        platform-e2e-merge-reports,
         platform-e2e-build,
         platform-e2e-k8s-tests,
         platform-e2e-hibernation-tests,
@@ -1730,7 +1737,7 @@ jobs:
         id: alert
         uses: $/.github/actions/post-failure-alert
         with:
-          summary: "The nightly Platform E2E run on main failed. These suites run only nightly, so nothing else catches these failures."
+          summary: "The nightly Platform E2E run on main failed again after retry."
           slack-channel: ${{ vars.CI_ALERTS_SLACK_CHANNEL_ID }}
           service-account: ${{ vars.CI_ALERTS_SECRETS_SERVICE_ACCOUNT }}
           workload-identity-provider: ${{ vars.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER }}

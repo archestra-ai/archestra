@@ -297,19 +297,6 @@ jobs:
             echo "Created tag ${TAG_NAME} -> ${RELEASE_SHA}"
           fi
 
-      # Release-please names the release "<component>: v<version>", and the
-      # component also builds the tag, so the name can't change there without
-      # renaming the platform-v* tags everything else keys on. Retitle the draft
-      # instead, to match the "Archestra Desktop" and "Archestra CLI" releases.
-      - name: Title the draft release
-        if: ${{ !inputs.handoff-fixture && (steps.resolve-release.outputs.should_publish == 'true') }}
-        env:
-          GH_TOKEN: ${{ steps.generate-token.outputs.token }}
-          GH_REPO: ${{ github.repository }}
-          TAG_NAME: ${{ steps.resolve-release.outputs.tag_name }}
-          VERSION: ${{ steps.resolve-release.outputs.version }}
-        run: gh release edit "$TAG_NAME" --title "Archestra Platform v${VERSION}"
-
       - name: Resolve previous release on this branch
         if: ${{ !inputs.handoff-fixture && (steps.resolve-release.outputs.should_publish == 'true') }}
         id: previous-release

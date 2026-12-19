@@ -2276,6 +2276,8 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.DeleteDreamerLabel]: {},
   // Only the record's person may delete it; the service checks.
   [RouteId.DeleteDreamerRecord]: {},
+  // Deletes everyone's: organization admins only.
+  [RouteId.CleanDreamerData]: { organizationSettings: ["update"] },
   [RouteId.GetDreamerSettings]: {},
   [RouteId.GetDreamerPeople]: {},
   [RouteId.PutDreamerSettings]: {},
@@ -2486,6 +2488,7 @@ export const requiredPagePermissionsMap: Record<string, Permissions> = {
   "/settings/apps": { organizationSettings: ["read"] },
   "/settings/environments": { environment: ["update"] },
   "/settings/knowledge": { organizationSettings: ["read"] },
+  "/settings/files": { organizationSettings: ["read"] },
   "/settings/users": { member: ["read"] },
   "/settings/teams": { team: ["read"] },
   "/settings/roles": { ac: ["read"] },

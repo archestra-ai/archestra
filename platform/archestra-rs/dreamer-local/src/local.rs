@@ -85,6 +85,21 @@ pub fn utc_stamp() -> String {
     format!("{day}T{:02}{:02}{:02}Z", s / 3600, s / 60 % 60, s % 60)
 }
 
+/// `at` in UTC as ISO 8601 with milliseconds, such as `2026-12-19T10:04:05.123Z`.
+pub fn utc_iso(at: SystemTime) -> String {
+    let since = at.duration_since(UNIX_EPOCH).unwrap_or_default();
+    let secs = since.as_secs();
+    let day = day_of_epoch_days(i64::try_from(secs / 86_400).unwrap_or(0));
+    let s = secs % 86_400;
+    format!(
+        "{day}T{:02}:{:02}:{:02}.{:03}Z",
+        s / 3600,
+        s / 60 % 60,
+        s % 60,
+        since.subsec_millis()
+    )
+}
+
 fn day_of_epoch_days(days: i64) -> Day {
     // Howard Hinnant's civil_from_days; `Day` parses only its wire form.
     let z = days + 719_468;
@@ -120,8 +135,11 @@ struct SessionFile {
     modified: SystemTime,
 }
 
-/// `<dir>/<project>/<session id>.jsonl`, newest first.
-fn session_files(query: &SessionQuery) -> Result<Vec<SessionFile>, InputError> {
+/// `<dir>/<project>/<session id>.jsonl`, newest first, of the files `keep` keeps.
+fn session_files(
+    query: &SessionQuery,
+    keep: &dyn Fn(&Path) -> bool,
+) -> Result<Vec<SessionFile>, InputError> {
     let oldest = SystemTime::now()
         .checked_sub(std::time::Duration::from_secs(
             u64::from(query.window_days) * 86_400,
@@ -148,7 +166,7 @@ fn session_files(query: &SessionQuery) -> Result<Vec<SessionFile>, InputError> {
                 .metadata()
                 .and_then(|m| m.modified())
                 .map_err(io_error(&path))?;
-            if modified >= oldest {
+            if modified >= oldest && keep(&path) {
                 files.push(SessionFile {
                     id: id.to_owned(),
                     path,
@@ -192,7 +210,16 @@ pub struct SessionSet {
 }
 
 pub fn read_sessions(query: &SessionQuery, repos: &RepoMap) -> Result<SessionSet, InputError> {
-    let files = session_files(query)?;
+    read_sessions_where(query, repos, &|_| true)
+}
+
+/// `read_sessions` over the session files `keep` keeps, such as those a skip list leaves.
+pub fn read_sessions_where(
+    query: &SessionQuery,
+    repos: &RepoMap,
+    keep: &dyn Fn(&Path) -> bool,
+) -> Result<SessionSet, InputError> {
+    let files = session_files(query, keep)?;
     let mut remotes: BTreeMap<String, String> = BTreeMap::new();
     let mut pieces = Vec::new();
     let mut undated = 0;

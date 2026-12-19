@@ -1,0 +1,112 @@
+{
+  "id": "00000000-0000-4000-8000-000000000005",
+  "what": "strict mode is set by hand",
+  "kind": "problem",
+  "description": "Each rerun sets the strict flag by hand.",
+  "scope": "personal",
+  "repo": null,
+  "createdRunId": "00000000-0000-4000-8000-000000000001",
+  "updatedRunId": "00000000-0000-4000-8000-000000000001",
+  "createdAt": "2026-12-18T09:00:00.000Z",
+  "updatedAt": "2026-12-18T09:00:00.000Z",
+  "label": null,
+  "taskCount": 0,
+  "problemCount": 2,
+  "sessions": 2,
+  "pieces": 2,
+  "corpusPieces": 2,
+  "proposalCount": 1,
+  "peopleCount": 1,
+  "entries": [
+    {
+      "recordId": "00000000-0000-4000-8000-000000000003",
+      "entryId": "p1",
+      "kind": "problem",
+      "text": "reran by hand after flaky mocks",
+      "quote": "the mocks are flaky",
+      "skill": null,
+      "needed": "DEMO_STRICT_MODE in the shell",
+      "steps": null,
+      "sessionId": "nocturne-demo-b",
+      "title": "",
+      "day": "2026-12-16",
+      "repo": "github.com/acme/nocturne-demo",
+      "userId": "me",
+      "userName": "You"
+    },
+    {
+      "recordId": "00000000-0000-4000-8000-000000000002",
+      "entryId": "p1",
+      "kind": "problem",
+      "text": "reran by hand after flaky mocks",
+      "quote": "the mocks are flaky",
+      "skill": null,
+      "needed": "DEMO_STRICT_MODE in the shell",
+      "steps": null,
+      "sessionId": "nocturne-demo-a",
+      "title": "",
+      "day": "2026-12-17",
+      "repo": "github.com/acme/nocturne-demo",
+      "userId": "me",
+      "userName": "You"
+    }
+  ],
+  "quotes": [
+    {
+      "recordId": "00000000-0000-4000-8000-000000000003",
+      "entryId": "p1",
+      "text": "the mocks are flaky"
+    }
+  ],
+  "proposals": [
+    {
+      "id": "00000000-0000-4000-8000-000000000006",
+      "runId": "00000000-0000-4000-8000-000000000001",
+      "changeKind": "rule",
+      "scope": "personal",
+      "repo": "github.com/acme/nocturne-demo",
+      "target": "~/.claude/CLAUDE.md",
+      "body": {
+        "rationale": "Both sessions reran the suite in strict mode by hand.",
+        "to": {
+          "scope": "personal",
+          "path": "~/.claude/CLAUDE.md",
+          "destination": "personal:me:~/.claude/CLAUDE.md"
+        },
+        "edits": [
+          {
+            "old": "",
+            "new": "- Before a rerun, set `DEMO_STRICT_MODE=1` in your shell.\n"
+          }
+        ],
+        "additional_files": [],
+        "grounding": [
+          {
+            "kind": "env",
+            "value": "DEMO_STRICT_MODE"
+          }
+        ],
+        "weight": 0.5697159968434247,
+        "budget": 52,
+        "fit": {
+          "changed_lines": 1,
+          "positive_net": 1,
+          "net_lines": 1,
+          "allowed_growth": 51,
+          "base_lines": 1,
+          "context_cap": 150
+        },
+        "handoff": null,
+        "new_skill": null
+      },
+      "supportPieces": 2,
+      "corpusPieces": 2,
+      "peopleCount": 1,
+      "fromViewer": true,
+      "label": null,
+      "sink": "archestra_cli",
+      "apply": null
+    }
+  ],
+  "noChange": null
+}

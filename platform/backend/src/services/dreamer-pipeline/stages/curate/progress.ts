@@ -84,6 +84,7 @@ type PinnedInput = {
   insights: InsightBrief[];
   budgets: { batch_lines: number };
   dismissed_insight_keys: string[];
+  merged_proposals: Wire.CuratorMergedProposal[];
 };
 
 /** A rejected edit a scope's agent reads, and what it rests on. */

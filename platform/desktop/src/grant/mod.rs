@@ -271,13 +271,24 @@ pub async fn redeem(
     };
     let mut file = match (granted.refresh_token, held) {
         // A new grant: whatever this computer held before is replaced.
-        (Some(refresh_token), _) => {
+        (Some(refresh_token), held) => {
+            // A new grant in place of one that the release keeps in the
+            // Keychain stays there, so that no item is left with no file;
+            // any other goes where this build puts a new sign-in.
+            let store = match (held.as_ref().map(|file| file.store), secrets::preferred()) {
+                (Some(Store::System), Store::File)
+                    if !secrets::file_chosen() && !secrets::signed_by_a_team() =>
+                {
+                    Store::System
+                }
+                (_, preferred) => preferred,
+            };
             let mut file = GrantFile {
                 format: FORMAT,
                 origin: origin.clone(),
                 account: granted.account.clone(),
                 signed_in_at: now,
-                store: secrets::preferred(),
+                store,
                 refresh_token: None,
                 tokens: BTreeMap::new(),
                 tokens_in_file: false,

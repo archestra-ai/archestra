@@ -38,6 +38,7 @@ const terminalState = vi.hoisted(() => ({
   props: null as {
     taskId: string;
     title?: string;
+    compactControls?: boolean;
     showManualCommand?: boolean;
     showDisconnectedStatus?: boolean;
     onCommandChange?: (command: string | null) => void;
@@ -69,14 +70,16 @@ vi.mock("@/components/agent-run-logs", async (importOriginal) => ({
   AgentRunLogs: ({
     title,
     actions,
+    compact,
   }: {
     title?: string;
     actions?: import("react").ReactNode;
+    compact?: boolean;
   }) => (
     <div>
       <span>{title}</span>
       {actions}
-      <div>Retained run output</div>
+      <div data-compact={compact ? "true" : undefined}>Retained run output</div>
     </div>
   ),
 }));
@@ -660,6 +663,44 @@ describe("AgentRunChatSession", () => {
     expect(screen.getByText("Retained run output")).toBeInTheDocument();
   });
 
+  it("shows an ended run's output with no heading above it", () => {
+    queryState.value.data = run({
+      state: "TASK_STATE_COMPLETED",
+      lastModelActivityAt: "2026-08-28T17:30:00.000Z",
+      endedAt: "2026-08-28T18:00:00.000Z",
+    });
+    render(<AgentRunChatSession taskId="task-1" />);
+
+    expect(screen.getByText("Retained run output")).toBeInTheDocument();
+    expect(screen.queryByText("Output")).not.toBeInTheDocument();
+  });
+
+  it("keeps the terminal's controls in its own bars, and the recording compact on a phone", () => {
+    queryState.value.data = run({
+      state: "TASK_STATE_WORKING",
+      endedAt: null,
+    });
+    const { rerender } = render(<AgentRunChatSession taskId="task-1" />);
+    expect(terminalState.props?.compactControls).toBe(true);
+    expect(terminalState.props?.title).toBe("");
+
+    viewport.isMobile = true;
+    mobileHeaderSlots();
+    rerender(<AgentRunChatSession key="mobile" taskId="task-1" />);
+    expect(terminalState.props?.compactControls).toBe(true);
+
+    queryState.value.data = run({
+      state: "TASK_STATE_COMPLETED",
+      lastModelActivityAt: "2026-08-28T17:30:00.000Z",
+      endedAt: "2026-08-28T18:00:00.000Z",
+    });
+    rerender(<AgentRunChatSession key="mobile" taskId="task-1" />);
+    expect(screen.getByText("Retained run output")).toHaveAttribute(
+      "data-compact",
+      "true",
+    );
+  });
+
   it("connects a service-account manager while keeping run mutations owner-only", async () => {
     queryState.value.data = run({
       viewerRole: "shared",
@@ -691,9 +732,10 @@ describe("AgentRunChatSession", () => {
     expect(screen.getByText("Retained run output")).toBeInTheDocument();
     expect(screen.queryByText("Live terminal task-1")).not.toBeInTheDocument();
     // While the run is live, the terminal's own header says it is read-only:
-    // one panel, not a banner above a second "Output" panel.
-    expect(screen.getByText("Live terminal")).toBeInTheDocument();
+    // one panel, not a banner above a second panel, and no heading naming
+    // the obvious.
     expect(screen.getByText("Read-only")).toBeInTheDocument();
+    expect(screen.queryByText("Live terminal")).not.toBeInTheDocument();
     expect(screen.queryByText("Output")).not.toBeInTheDocument();
     // None of the owner-only controls are rendered.
     expect(

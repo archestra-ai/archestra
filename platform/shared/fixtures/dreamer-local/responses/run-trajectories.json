@@ -1,0 +1,20 @@
+[
+  {
+    "id": "55555555-5555-4555-8555-555555555551",
+    "scopeKey": "personal:me",
+    "turnCount": 2,
+    "inputTokens": 1200,
+    "outputTokens": 300,
+    "outcome": {
+      "kind": "done",
+      "skipped": [
+        {
+          "insight_id": "33333333-3333-4333-8333-333333333332",
+          "category": "not_actionable",
+          "detail": "Running tests by hand is expected."
+        }
+      ]
+    },
+    "createdAt": "2026-12-18T09:12:30.000Z"
+  }
+]

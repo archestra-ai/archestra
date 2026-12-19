@@ -215,6 +215,12 @@ export const AUDITABLE_ROUTES: Record<string, AuditableRouteConfig> = {
     action: "clientPrivacy.updated",
     onlyWhenChanged: true,
   },
+  // A user approving or denying the sign-in of a tunnel client (the handler
+  // sets the snapshots).
+  "/api/desktop-devices/sign-in/:id/decision": {
+    resourceType: "desktopDeviceSignIn",
+    action: "desktopDeviceSignIn.updated",
+  },
   // A user revoking one of their computers: the app's sign-in on it and its
   // device.
   "/api/connected-devices/:id": {

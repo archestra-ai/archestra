@@ -1,7 +1,5 @@
 //! HTTP calls to Archestra: tunnel metadata, poll, response, state report,
-//! the link of the device to the sign-in, and the removal of the device.
-//! Every tunnel call carries a short-lived `device` token of the sign-in
-//! ([`super::device_auth`]).
+//! sign-in, and the removal of the device.
 //!
 //! The tunnel calls use the wire protocol of the OpenAI tunnel client.
 
@@ -14,12 +12,14 @@ use tokio::time::Instant;
 use tracing::warn;
 
 use crate::bridge::config::ControlPlaneConfig;
-use crate::bridge::device_auth::DeviceAuth;
 
 /// The reserved channel. A message on it is for the tunnel client itself,
 /// not for an MCP server. The id of a catalog item is a UUID, so no catalog
 /// item has this channel.
 pub(crate) const BRIDGE_CHANNEL: &str = "archestra-bridge";
+
+/// Every device key starts with this prefix.
+pub const DEVICE_KEY_PREFIX: &str = "archestra_dev_";
 
 const CLIENT_NAME: &str = "archestra-mcp-bridge";
 const CLIENT_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -50,37 +50,21 @@ pub enum ControlPlaneError {
     Status(u16),
     #[error("Archestra sent an answer that is not valid: {0}")]
     Decode(#[from] serde_json::Error),
-    /// The computer holds no sign-in for the deployment, or Archestra ended
-    /// it.
-    #[error("archestra is not signed in to {0}. Run `archestra login`.")]
-    SignedOut(String),
-    /// The sign-in has no device of this computer: another computer of the
-    /// person was linked since, or none was yet.
-    #[error("this computer is not linked to {0}. Run `archestra bridge start`.")]
-    NotLinked(String),
-    /// The sign-in gave no token for another reason (the network, the
-    /// credential store).
-    #[error("archestra could not get a token of its sign-in: {0}")]
-    Grant(String),
 }
 
 impl ControlPlaneError {
-    /// The device is not signed in (any more): Archestra refused its token
-    /// twice, the sign-in ended, or another computer took the link. A retry
-    /// does not help.
+    /// `401` or `403`: the device key is not valid (any more). The user must
+    /// sign in again; a retry does not help.
     pub fn is_auth(&self) -> bool {
-        matches!(
-            self,
-            Self::Status(401 | 403) | Self::SignedOut(_) | Self::NotLinked(_)
-        )
+        matches!(self, Self::Status(401 | 403))
     }
 
     /// A failure of a response POST that can go away with a retry.
     fn is_transient_for_response(&self) -> bool {
         match self {
-            Self::Transport(_) | Self::Grant(_) => true,
+            Self::Transport(_) => true,
             Self::Status(status) => matches!(status, 408 | 429 | 502 | 503 | 504),
-            Self::Decode(_) | Self::SignedOut(_) | Self::NotLinked(_) => false,
+            Self::Decode(_) => false,
         }
     }
 }
@@ -215,20 +199,16 @@ pub(crate) struct ControlPlane {
     http: reqwest::Client,
     base_url: String,
     tunnel_id: String,
-    auth: DeviceAuth,
+    api_key: String,
 }
 
 impl ControlPlane {
-    pub(crate) fn new(
-        http: reqwest::Client,
-        config: &ControlPlaneConfig,
-        auth: DeviceAuth,
-    ) -> Self {
+    pub(crate) fn new(http: reqwest::Client, config: &ControlPlaneConfig) -> Self {
         Self {
             http,
             base_url: config.base_url.clone(),
             tunnel_id: config.tunnel_id.clone(),
-            auth,
+            api_key: config.api_key.clone(),
         }
     }
 
@@ -236,35 +216,11 @@ impl ControlPlane {
         format!("{}/v1/tunnels/{}{suffix}", self.base_url, self.tunnel_id)
     }
 
-    /// Sends a tunnel request with a `device` token. A `401` gets one more
-    /// try with a new token: the one that was held ended early.
-    async fn send(
-        &self,
-        method: reqwest::Method,
-        url: String,
-        build: impl Fn(reqwest::RequestBuilder) -> reqwest::RequestBuilder,
-    ) -> Result<reqwest::Response, ControlPlaneError> {
-        let token = self.auth.token(&self.base_url).await?;
-        let response = build(self.request(method.clone(), url.clone(), &token))
-            .send()
-            .await?;
-        if response.status() != reqwest::StatusCode::UNAUTHORIZED {
-            return Ok(response);
-        }
-        let token = self.auth.after_refusal(&self.base_url, &token).await?;
-        Ok(build(self.request(method, url, &token)).send().await?)
-    }
-
-    fn request(
-        &self,
-        method: reqwest::Method,
-        url: String,
-        token: &str,
-    ) -> reqwest::RequestBuilder {
+    fn request(&self, method: reqwest::Method, url: String) -> reqwest::RequestBuilder {
         let request = self
             .http
             .request(method, url)
-            .bearer_auth(token)
+            .bearer_auth(&self.api_key)
             .header(CLIENT_NAME_HEADER, CLIENT_NAME)
             .header(CLIENT_VERSION_HEADER, CLIENT_VERSION)
             .header(CLIENT_TARGET_HEADER, crate::program::target());
@@ -278,20 +234,20 @@ impl ControlPlane {
     /// their config.
     pub(crate) async fn tunnel_metadata(&self) -> Result<TunnelMetadata, ControlPlaneError> {
         let response = self
-            .send(reqwest::Method::GET, self.tunnel_url(""), |request| {
-                request.timeout(REQUEST_TIMEOUT)
-            })
+            .request(reqwest::Method::GET, self.tunnel_url(""))
+            .timeout(REQUEST_TIMEOUT)
+            .send()
             .await?;
         decode_json(response).await
     }
 
-    /// Asks Archestra to remove this device: the Device tab does not show
-    /// it any more.
+    /// Asks Archestra to remove this device: the device key stops working,
+    /// and the Device tab does not show the device any more.
     pub(crate) async fn remove_device(&self) -> Result<(), ControlPlaneError> {
         let status = self
-            .send(reqwest::Method::DELETE, self.tunnel_url(""), |request| {
-                request.timeout(REMOVE_DEVICE_TIMEOUT)
-            })
+            .request(reqwest::Method::DELETE, self.tunnel_url(""))
+            .timeout(REMOVE_DEVICE_TIMEOUT)
+            .send()
             .await?
             .status();
         if status.is_success() {
@@ -314,13 +270,11 @@ impl ControlPlane {
             "/poll?limit={POLL_LIMIT}&timeout_ms={}",
             wait.as_millis()
         ));
-        let info = server_info_header(ready_channels);
         let response = self
-            .send(reqwest::Method::GET, url, |request| {
-                request
-                    .header(SERVER_INFO_HEADER, info.as_str())
-                    .timeout(wait + guard)
-            })
+            .request(reqwest::Method::GET, url)
+            .header(SERVER_INFO_HEADER, server_info_header(ready_channels))
+            .timeout(wait + guard)
+            .send()
             .await?;
         let received_at = Instant::now();
 
@@ -372,18 +326,12 @@ impl ControlPlane {
     }
 
     async fn try_post_response(&self, response: &TunnelResponse) -> Result<(), ControlPlaneError> {
-        let body = serde_json::to_vec(response)?;
         let status = self
-            .send(
-                reqwest::Method::POST,
-                self.tunnel_url("/response"),
-                |request| {
-                    request
-                        .header(reqwest::header::CONTENT_TYPE, "application/json")
-                        .body(body.clone())
-                        .timeout(REQUEST_TIMEOUT)
-                },
-            )
+            .request(reqwest::Method::POST, self.tunnel_url("/response"))
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(serde_json::to_vec(response)?)
+            .timeout(REQUEST_TIMEOUT)
+            .send()
             .await?
             .status();
         if status.is_success() {
@@ -521,22 +469,84 @@ async fn decode_json<T: serde::de::DeserializeOwned>(
     Ok(serde_json::from_slice(&body)?)
 }
 
-/// The device that Archestra linked to the sign-in.
+/// The answer of `POST /api/desktop-devices/sign-in`: a request that waits
+/// for the person in the browser, or, with a setup code that Archestra
+/// knows, the device it linked at once.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SignInStart {
+    /// The program's half of the request's secret, for the exchange.
+    #[serde(default)]
+    pub exchange_key: Option<String>,
+    #[serde(default)]
+    pub verification_path: Option<String>,
+    /// When Archestra drops the request.
+    #[serde(default)]
+    pub expires_at: Option<String>,
+    /// The setup code was the approval.
+    #[serde(default)]
+    pub approved: Option<GrantDevice>,
+}
+
+/// Starts a sign-in. `loopback`: where the browser comes back to.
+/// `setup_code`: from the command of a setup dialog in Archestra.
+pub(crate) async fn start_sign_in(
+    http: &reqwest::Client,
+    base_url: &str,
+    device_name: &str,
+    platform: &str,
+    setup_code: Option<&str>,
+    loopback: &crate::loopback::Loopback,
+) -> Result<SignInStart, ControlPlaneError> {
+    let mut body = json!({ "deviceName": device_name, "platform": platform });
+    if let Some(setup_code) = setup_code {
+        body["setupCode"] = json!(setup_code);
+    }
+    loopback.add_start_fields(&mut body);
+    post_json(
+        http,
+        format!("{base_url}/api/desktop-devices/sign-in"),
+        &body,
+    )
+    .await
+}
+
+/// Exchanges the code that the browser brought back for the device's key.
+/// A code works one time.
+pub(crate) async fn exchange_sign_in(
+    http: &reqwest::Client,
+    base_url: &str,
+    code: &str,
+    verifier: &str,
+    exchange_key: &str,
+) -> Result<GrantDevice, ControlPlaneError> {
+    let body = json!({ "code": code, "codeVerifier": verifier, "exchangeKey": exchange_key });
+    post_json(
+        http,
+        format!("{base_url}/api/desktop-devices/sign-in/token"),
+        &body,
+    )
+    .await
+}
+
+/// A device that Archestra registered: by the CLI grant, by a setup code, or
+/// by the exchange of an approval.
 #[derive(Debug, Clone, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct LinkedDevice {
+pub(crate) struct GrantDevice {
+    pub device_key: String,
     pub tunnel_id: String,
 }
 
-/// Links this device to the CLI grant with one of its `connect` tokens:
-/// the sign-in of `archestra login` is the approval.
+/// Registers this device with a `connect` token of the CLI grant: the
+/// sign-in of `archestra login` is the approval.
 pub(crate) async fn register_with_grant(
     http: &reqwest::Client,
     base_url: &str,
     token: &str,
     device_name: &str,
     platform: &str,
-) -> Result<LinkedDevice, ControlPlaneError> {
+) -> Result<GrantDevice, ControlPlaneError> {
     let body = json!({ "token": token, "deviceName": device_name, "platform": platform });
     post_json(http, format!("{base_url}/api/desktop-devices/grant"), &body).await
 }
@@ -566,9 +576,8 @@ mod tests {
             &ControlPlaneConfig {
                 base_url: "https://archestra.example.com".to_owned(),
                 tunnel_id: "tunnel_6b1f0c2e4d5a4f7e8a9b0c1d2e3f4a5b".to_owned(),
-                api_key: String::new(),
+                api_key: format!("{DEVICE_KEY_PREFIX}code"),
             },
-            DeviceAuth::Fixed("cli_at_device".to_owned()),
         )
     }
 
@@ -586,14 +595,10 @@ mod tests {
     }
 
     #[test]
-    fn requests_have_the_device_token_and_the_client_headers() {
+    fn requests_have_the_bearer_key_and_the_client_headers() {
         let control_plane = control_plane();
         let request = control_plane
-            .request(
-                reqwest::Method::GET,
-                control_plane.tunnel_url("/poll"),
-                "cli_at_device",
-            )
+            .request(reqwest::Method::GET, control_plane.tunnel_url("/poll"))
             .build()
             .expect("the request builds");
         let header = |name: &str| {
@@ -605,7 +610,7 @@ mod tests {
         };
         assert_eq!(
             header("authorization").as_deref(),
-            Some("Bearer cli_at_device")
+            Some("Bearer archestra_dev_code")
         );
         assert_eq!(
             header("x-tunnel-client-name").as_deref(),
@@ -827,11 +832,27 @@ mod tests {
     }
 
     #[test]
-    fn a_linked_device_decodes_with_only_its_tunnel() {
-        let device: LinkedDevice = serde_json::from_value(json!({
-            "tunnelId": "tunnel_ab",
+    fn sign_in_answers_decode() {
+        let start: SignInStart = serde_json::from_value(json!({
+            "id": "s1",
+            "exchangeKey": "half",
+            "verificationPath": "/devices/approve?request=s1",
+            "expiresAt": "2026-11-10T12:10:00.000Z",
         }))
         .expect("decodes");
+        assert_eq!(start.exchange_key.as_deref(), Some("half"));
+        assert_eq!(
+            start.verification_path.as_deref(),
+            Some("/devices/approve?request=s1")
+        );
+        assert!(start.approved.is_none());
+
+        let start: SignInStart = serde_json::from_value(json!({
+            "approved": {"deviceKey": "archestra_dev_k", "tunnelId": "tunnel_ab"},
+        }))
+        .expect("decodes");
+        let device = start.approved.expect("approved");
+        assert_eq!(device.device_key, "archestra_dev_k");
         assert_eq!(device.tunnel_id, "tunnel_ab");
     }
 }

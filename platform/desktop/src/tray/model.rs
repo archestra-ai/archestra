@@ -344,8 +344,8 @@ pub enum Bridge {
 }
 
 /// What [`Action::Cancel`] names to end a start of the MCP bridge: the
-/// start of a computer with no sign-in waits for the sign-in's approval in
-/// the browser, and a person who closed that page has no other way out.
+/// start of a computer that is not linked waits for the approval in the
+/// browser, and a person who closed that page has no other way out.
 pub const BRIDGE_KEY: &str = "(bridge)";
 
 /// What a click does. [`super::actions`] carries it out.

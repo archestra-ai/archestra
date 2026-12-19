@@ -1,35 +1,20 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import {
-  ARCHESTRA_CLI_OAUTH_CLIENT_ID,
-  DESKTOP_DEVICE_OAUTH_SCOPE,
-  OAUTH_TOKEN_TYPE,
-} from "@archestra/shared";
 import { afterEach, beforeEach, expect, vi } from "vitest";
 import config from "@/config";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import DesktopDeviceModel from "@/models/desktop-device";
 import {
-  authenticateArchestraCliConnectToken,
-  exchangeArchestraCliToken,
-  issueArchestraCliGrant,
-} from "@/services/archestra-cli-grant";
-import { desktopDeviceRegistrationService } from "@/services/desktop-mcp/desktop-device-registration";
-import type {
-  ConnectionSetupPlatform,
-  DesktopDevice,
-  DesktopMcpJsonRpcMessage,
-} from "@/types";
+  DESKTOP_DEVICE_KEY_PREFIX,
+  desktopTunnelService,
+} from "@/services/desktop-mcp/desktop-tunnel";
+import type { DesktopDevice, DesktopMcpJsonRpcMessage } from "@/types";
 
 export interface TestDevice {
   device: DesktopDevice;
-  /** A short-lived `device` token of the computer's CLI grant. */
-  deviceToken: string;
-  /** A `connect` token of the computer's CLI grant. */
-  connectToken: string;
-  grantId: string;
+  deviceKey: string;
   tunnelId: string;
   /**
    * The headers the tunnel client of this device sends: the bearer header,
@@ -39,9 +24,7 @@ export interface TestDevice {
 }
 
 /**
- * Signs in the `archestra` program of a computer for a user, as an approved
- * sign-in with nothing to set up does, registers its device with the grant
- * and gets a `device` token of it, as the program does. With
+ * Registers a device for a user, as an approved sign-in does. With
  * `programVersion`, the device has reported that version of its program
  * already, and sends it with each request, as a tunnel client does: a poll
  * with no version stores that the device reported none.
@@ -50,93 +33,34 @@ export async function connectTestDevice(params: {
   organizationId: string;
   userId: string;
   name?: string;
-  platform?: ConnectionSetupPlatform;
   programVersion?: string;
-  /** A `connect` token of a grant the computer has already: no new one. */
-  connectToken?: string;
 }): Promise<TestDevice> {
-  const signedIn = await signInTestComputer(params);
+  const deviceKey = `${DESKTOP_DEVICE_KEY_PREFIX}${randomBytes(32).toString("base64url")}`;
+  const created = await DesktopDeviceModel.replaceForUser({
+    organizationId: params.organizationId,
+    userId: params.userId,
+    name: params.name ?? "MBP-0142",
+    platform: "macos",
+    keyHash: desktopTunnelService.hashDeviceKey(deviceKey),
+  });
   const { programVersion } = params;
   if (programVersion) {
-    await DesktopDeviceModel.recordPoll(signedIn.device.id, {
+    await DesktopDeviceModel.recordPoll(created.id, {
       clientVersion: programVersion,
       clientTarget: null,
       clientSha256: null,
     });
   }
-  const device =
-    (await DesktopDeviceModel.findById(signedIn.device.id)) ?? signedIn.device;
+  const device = (await DesktopDeviceModel.findById(created.id)) ?? created;
   return {
-    ...signedIn,
     device,
+    deviceKey,
+    tunnelId: desktopTunnelService.tunnelIdForDevice(device.id),
     headers: {
-      authorization: `Bearer ${signedIn.deviceToken}`,
+      authorization: `Bearer ${deviceKey}`,
       ...(programVersion ? { "x-tunnel-client-version": programVersion } : {}),
     },
   };
-}
-
-/**
- * The CLI grant of a computer with no app setup, its registered device, and
- * a `device` token of the grant.
- */
-export async function signInTestComputer(params: {
-  organizationId: string;
-  userId: string;
-  name?: string;
-  platform?: ConnectionSetupPlatform;
-  /** A `connect` token of a grant the computer has already: no new one. */
-  connectToken?: string;
-}): Promise<Omit<TestDevice, "headers">> {
-  const name = params.name ?? "MBP-0142";
-  const platform = params.platform ?? "macos";
-  const connectToken =
-    params.connectToken ??
-    (
-      await issueArchestraCliGrant({
-        userId: params.userId,
-        organizationId: params.organizationId,
-        deviceName: name,
-        platform,
-        setups: [],
-      })
-    ).access_token;
-  const { tunnelId } = await desktopDeviceRegistrationService.registerForGrant({
-    grantId: await grantIdOf(connectToken),
-    userId: params.userId,
-    organizationId: params.organizationId,
-    deviceName: name,
-    platform,
-  });
-  const deviceToken = await deviceTokenOf(connectToken);
-  const device = await DesktopDeviceModel.findByUserId(params.userId);
-  if (!device) throw new Error("the device was not registered");
-  return {
-    device,
-    deviceToken,
-    connectToken,
-    grantId: device.oauthGrantId ?? "",
-    tunnelId,
-  };
-}
-
-/** A `device` token of the grant of a `connect` token, by token exchange. */
-export async function deviceTokenOf(connectToken: string): Promise<string> {
-  const exchanged = await exchangeArchestraCliToken({
-    clientId: ARCHESTRA_CLI_OAUTH_CLIENT_ID,
-    subjectToken: connectToken,
-    subjectTokenType: OAUTH_TOKEN_TYPE.AccessToken,
-    scope: DESKTOP_DEVICE_OAUTH_SCOPE,
-    tokenEndpointOrigin: "http://localhost:3000",
-  });
-  if (!exchanged.ok) {
-    throw new Error(`no device token: ${exchanged.body.error_description}`);
-  }
-  return exchanged.body.access_token;
-}
-
-async function grantIdOf(connectToken: string): Promise<string> {
-  return (await authenticateArchestraCliConnectToken(connectToken)).grantId;
 }
 
 /**

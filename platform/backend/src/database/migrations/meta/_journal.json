@@ -4950,13 +4950,6 @@
       "when": 1797625915569,
       "tag": "0706_tiny_expediter",
       "breakpoints": true
-    },
-    {
-      "idx": 707,
-      "version": "7",
-      "when": 1797685516820,
-      "tag": "0707_curved_randall",
-      "breakpoints": true
     }
   ]
 }

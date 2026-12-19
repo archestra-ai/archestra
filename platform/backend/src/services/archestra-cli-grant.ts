@@ -2,7 +2,6 @@ import { randomBytes } from "node:crypto";
 import {
   ARCHESTRA_CLI_OAUTH_CLIENT_ID,
   CONNECT_OAUTH_SCOPE,
-  DESKTOP_DEVICE_OAUTH_SCOPE,
   LLM_PROXY_OAUTH_SCOPE,
   MCP_GATEWAY_OAUTH_SCOPE,
   OAUTH_TOKEN_TYPE,
@@ -12,7 +11,6 @@ import config from "@/config";
 import { type Transaction, withDbTransaction } from "@/database";
 import {
   AgentModel,
-  ArchestraCliGrantModel,
   ConnectionSetupModel,
   OAuthAccessTokenModel,
   OAuthClientModel,
@@ -20,19 +18,13 @@ import {
   OrganizationModel,
   UserModel,
 } from "@/models";
-import DesktopDeviceModel from "@/models/desktop-device";
 import {
   findAccessibleGateway,
   findAccessibleLlmProxy,
 } from "@/services/connection-setup-access";
 import { revokeConnectionSetupById } from "@/services/connection-setup-revocation";
 import { dropRevokedSkillShareLinkRepo } from "@/services/skill-share-link";
-import {
-  ApiError,
-  type ConnectionSetup,
-  type ConnectionSetupPlatform,
-  type DesktopDevice,
-} from "@/types";
+import { ApiError, type ConnectionSetup } from "@/types";
 
 export const ARCHESTRA_CLI_ACCESS_TOKEN_TTL_SECONDS = 15 * 60;
 
@@ -47,47 +39,22 @@ export type ArchestraCliGrantResponse = {
 };
 
 /**
- * Links the setups of one approval to a CLI grant, for the person and
- * organization of the setups. See {@link issueArchestraCliGrant}.
+ * Links the setups of one approval to a CLI grant. With `current`, a valid
+ * connect token of the same person and organization, they join that grant
+ * and the answer is a fresh connect token for it (the program keeps its
+ * refresh token). Otherwise a new grant starts.
  */
 export async function issueArchestraCliGrantForSetups(
   setups: ConnectionSetup[],
   current?: string,
 ): Promise<ArchestraCliGrantResponse> {
-  const first = setups[0];
-  if (!first) throw grantRedemptionGone();
-  return issueArchestraCliGrant({
-    userId: first.userId,
-    organizationId: first.organizationId,
-    deviceName: first.deviceName ?? null,
-    platform: first.platform,
-    setups,
-    current,
-  });
-}
-
-/**
- * Issues the CLI grant of one sign-in: the person's one login of the
- * `archestra` program on a computer. The approved setups (none for a
- * computer with nothing to set up) are linked to it. With `current`, a valid
- * connect token of the same person and organization, they join that grant
- * and the answer is a fresh connect token for it (the program keeps its
- * refresh token). Otherwise a new grant starts, with its row in
- * `archestra_cli_grants`.
- */
-export async function issueArchestraCliGrant(params: {
-  userId: string;
-  organizationId: string;
-  deviceName: string | null;
-  platform: ConnectionSetupPlatform | null;
-  setups: ConnectionSetup[];
-  current?: string;
-}): Promise<ArchestraCliGrantResponse> {
-  const { userId, organizationId, setups, current } = params;
+  const userId = setups[0]?.userId;
   if (
+    !userId ||
     setups.some(
       (setup) =>
-        setup.userId !== userId || setup.organizationId !== organizationId,
+        setup.userId !== userId ||
+        setup.organizationId !== setups[0].organizationId,
     )
   ) {
     throw grantRedemptionGone();
@@ -97,11 +64,10 @@ export async function issueArchestraCliGrant(params: {
     ? await authenticateArchestraCliConnectToken(current)
     : null;
   if (existing) {
-    const existingOrganizationId = await grantOrganizationId(existing.grantId);
+    const organizationId = await grantOrganizationId(existing.grantId);
     if (
       existing.userId !== userId ||
-      (existingOrganizationId !== null &&
-        existingOrganizationId !== organizationId)
+      (organizationId !== null && organizationId !== setups[0].organizationId)
     ) {
       throw new ApiError(
         403,
@@ -114,14 +80,6 @@ export async function issueArchestraCliGrant(params: {
   await OAuthClientModel.ensureArchestraCliClient();
   return withDbTransaction(async (tx) => {
     const grantId = crypto.randomUUID();
-    await ArchestraCliGrantModel.create({
-      grantId,
-      userId,
-      organizationId,
-      deviceName: params.deviceName,
-      platform: params.platform,
-      tx,
-    });
     for (const setup of setups) {
       const attached = await ConnectionSetupModel.attachOAuthGrant({
         id: setup.id,
@@ -275,15 +233,11 @@ export async function exchangeArchestraCliToken(params: {
     );
   }
   const scope = params.scope?.trim();
-  if (
-    scope !== MCP_GATEWAY_OAUTH_SCOPE &&
-    scope !== LLM_PROXY_OAUTH_SCOPE &&
-    scope !== DESKTOP_DEVICE_OAUTH_SCOPE
-  ) {
+  if (scope !== MCP_GATEWAY_OAUTH_SCOPE && scope !== LLM_PROXY_OAUTH_SCOPE) {
     return exchangeError(
       400,
       "invalid_scope",
-      'Requested scope must be exactly "mcp", "llm:proxy" or "device".',
+      'Requested scope must be exactly "mcp" or "llm:proxy".',
     );
   }
 
@@ -293,28 +247,12 @@ export async function exchangeArchestraCliToken(params: {
   } catch {
     return exchangeError(400, "invalid_grant", "Invalid subject token.");
   }
-  // A `device` token is the grant's own computer: every connect token of the
-  // grant may get one. The others need their scope on the grant.
-  const allowed =
-    scope === DESKTOP_DEVICE_OAUTH_SCOPE
-      ? subject.scopes?.includes(CONNECT_OAUTH_SCOPE)
-      : subject.scopes?.includes(scope);
-  if (!subject.userId || !allowed) {
+  if (!subject.userId || !subject.scopes?.includes(scope)) {
     return exchangeError(400, "invalid_grant", "Invalid subject token.");
   }
 
   let referenceId: string | null = null;
-  if (scope === DESKTOP_DEVICE_OAUTH_SCOPE) {
-    const device = await DesktopDeviceModel.findByGrantId(subject.grantId);
-    if (!device || device.userId !== subject.userId) {
-      return exchangeError(
-        400,
-        "invalid_target",
-        "This sign-in has no device. Register the device first.",
-      );
-    }
-    referenceId = `${DESKTOP_DEVICE_REFERENCE_PREFIX}${device.id}`;
-  } else if (scope === MCP_GATEWAY_OAUTH_SCOPE) {
+  if (scope === MCP_GATEWAY_OAUTH_SCOPE) {
     const setups = await ConnectionSetupModel.findByGrantId(subject.grantId);
     const profileId = await resolveMcpResource({
       resource: params.resource,
@@ -325,7 +263,7 @@ export async function exchangeArchestraCliToken(params: {
         ...setups.flatMap((setup) => originOf(setup.baseUrl)),
       ],
     });
-    const organizationId = await grantOrganizationId(subject.grantId);
+    const organizationId = setups[0]?.organizationId ?? null;
     const agent = profileId ? await AgentModel.findById(profileId) : null;
     const accessible =
       agent && agent.organizationId === organizationId
@@ -433,58 +371,19 @@ export async function archestraCliAccount(grantId: string): Promise<{
   name: string;
   organizationName: string | null;
 }> {
-  const grant = await ArchestraCliGrantModel.findByGrantId(grantId);
-  const user = grant ? await UserModel.getById(grant.userId) : null;
-  if (!grant || !user) {
+  const [setup] = await ConnectionSetupModel.findByGrantId(grantId);
+  const user = setup ? await UserModel.getById(setup.userId) : null;
+  if (!setup || !user) {
     throw signInNotValid();
   }
   const organization = await OrganizationModel.getByIdWithoutImages(
-    grant.organizationId,
+    setup.organizationId,
   );
   return {
     email: user.email,
     name: user.name,
     organizationName: organization?.name ?? null,
   };
-}
-
-/**
- * The desktop device that a `device` token of a CLI grant names (the MCP
- * bridge's tunnel, the session uploads), or null for any other token: not
- * the program's, not a `device` token, expired, of a revoked grant, or of a
- * device the grant no longer has.
- */
-export async function desktopDeviceOfToken(
-  token: string,
-): Promise<DesktopDevice | null> {
-  const accessToken = await OAuthAccessTokenModel.getByTokenHash(
-    OAuthAccessTokenModel.hashTokenForLookup(token),
-  );
-  const deviceId = accessToken?.referenceId?.startsWith(
-    DESKTOP_DEVICE_REFERENCE_PREFIX,
-  )
-    ? accessToken.referenceId.slice(DESKTOP_DEVICE_REFERENCE_PREFIX.length)
-    : null;
-  if (
-    !accessToken ||
-    !deviceId ||
-    !accessToken.userId ||
-    !accessToken.grantId ||
-    accessToken.clientId !== ARCHESTRA_CLI_OAUTH_CLIENT_ID ||
-    accessToken.expiresAt <= new Date() ||
-    !accessToken.scopes?.includes(DESKTOP_DEVICE_OAUTH_SCOPE)
-  ) {
-    return null;
-  }
-  const device = await DesktopDeviceModel.findById(deviceId);
-  if (
-    !device ||
-    device.oauthGrantId !== accessToken.grantId ||
-    device.userId !== accessToken.userId
-  ) {
-    return null;
-  }
-  return device;
 }
 
 /**
@@ -579,8 +478,6 @@ export async function revokeArchestraCliGrant(
       grantId,
       tx,
     });
-    // The grant's row, and with it the computer's desktop device.
-    await ArchestraCliGrantModel.delete(grantId, tx);
     await alsoInTransaction?.(tx);
     return { revokedLinks, accessTokensDeleted, refreshTokensDeleted };
   });
@@ -593,7 +490,8 @@ export async function revokeArchestraCliGrant(
 
 // === Internal helpers
 
-/** The organization a grant was approved in. */
+/** The organization a grant was approved in, from its setups. */
+/** The organization of a grant: the one of its setups. */
 export async function archestraCliGrantOrganizationId(
   grantId: string,
 ): Promise<string | null> {
@@ -601,14 +499,9 @@ export async function archestraCliGrantOrganizationId(
 }
 
 async function grantOrganizationId(grantId: string): Promise<string | null> {
-  return (
-    (await ArchestraCliGrantModel.findByGrantId(grantId))?.organizationId ??
-    null
-  );
+  const [setup] = await ConnectionSetupModel.findByGrantId(grantId);
+  return setup?.organizationId ?? null;
 }
-
-/** The `referenceId` of a `device` token: the desktop device it names. */
-const DESKTOP_DEVICE_REFERENCE_PREFIX = "desktop-device:";
 
 const ACCESS_TOKEN_TTL_SECONDS = ARCHESTRA_CLI_ACCESS_TOKEN_TTL_SECONDS;
 const REFRESH_TOKEN_TTL_SECONDS = 30 * 24 * 60 * 60;

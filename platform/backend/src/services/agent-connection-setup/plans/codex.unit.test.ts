@@ -376,15 +376,21 @@ describe("buildCodexPlan", () => {
     );
   });
 
-  // Under a grant the program's login is the only one: a Codex that cannot
-  // get the gateway's token from the program gets no tools, never a sign-in.
-  test("with a grant a Codex before the helper gets no tools and no sign-in, and the run says why", () => {
+  test("with a grant a Codex before the helper keeps its own sign-in, and the run says why", () => {
     for (const appVersion of ["0.151.9", null]) {
       const built = plan(context(), { appVersion });
-      expect(
-        built.steps.filter((s) => s.part === "tools" || s.id === "codex.mcp"),
-      ).toEqual([]);
-      expect(built.ending.signIn).toBeNull();
+      expect(step(built, "codex.mcp", "tomlSet").value).not.toHaveProperty(
+        "http_headers_helper",
+      );
+      expect(built.steps.map((s) => s.id)).not.toContain(
+        "codex.mcp.own-sign-in",
+      );
+      expect(built.ending.signIn?.argv).toEqual([
+        "codex",
+        "mcp",
+        "login",
+        "prod_gateway",
+      ]);
       const note = step(built, "codex.mcp.too-old", "note");
       expect(note.level).toBe("warn");
       expect(note.text).toContain("Codex 0.152.0 or later");
@@ -392,19 +398,20 @@ describe("buildCodexPlan", () => {
         appVersion !== null,
       );
     }
-    // A setup with no tools has nothing to warn about.
+    // A setup with no tools has nothing to sign in to.
     const proxyOnly = plan(context({ mcp: null }), { appVersion: null });
     expect(proxyOnly.steps.map((s) => s.id)).not.toContain("codex.mcp.too-old");
   });
 
-  test("with a grant an address that cmd cannot take as one word gets no tools and no sign-in", () => {
+  test("with a grant an address that cmd cannot take as one word keeps Codex's own sign-in", () => {
     const built = plan(
       context({ mcp: { ...MCP, url: `${ORIGIN}/v1/mcp/prod%20gateway` } }),
       { appVersion: "0.177.1" },
     );
-    expect(built.steps.map((s) => s.id)).not.toContain("codex.mcp");
-    expect(built.ending.signIn).toBeNull();
-    expect(step(built, "codex.mcp.address", "note").level).toBe("warn");
+    expect(step(built, "codex.mcp", "tomlSet").value).not.toHaveProperty(
+      "http_headers_helper",
+    );
+    expect(built.ending.signIn?.argv?.[2]).toBe("login");
     expect(built.steps.map((s) => s.id)).not.toContain("codex.mcp.too-old");
   });
 

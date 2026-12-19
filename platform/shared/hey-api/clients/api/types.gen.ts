@@ -62651,11 +62651,113 @@ export type RegisterDesktopDeviceWithGrantResponses = {
      * Default Response
      */
     200: {
+        deviceKey: string;
         tunnelId: string;
     };
 };
 
 export type RegisterDesktopDeviceWithGrantResponse = RegisterDesktopDeviceWithGrantResponses[keyof RegisterDesktopDeviceWithGrantResponses];
+
+export type StartDesktopDeviceSignInData = {
+    body: {
+        deviceName: string;
+        platform: 'macos' | 'linux' | 'windows';
+        setupCode?: string;
+        redirectUri: string;
+        codeChallenge: string;
+        state: string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/desktop-devices/sign-in';
+};
+
+export type StartDesktopDeviceSignInErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type StartDesktopDeviceSignInError = StartDesktopDeviceSignInErrors[keyof StartDesktopDeviceSignInErrors];
+
+export type StartDesktopDeviceSignInResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        id: string;
+        exchangeKey: string;
+        verificationPath: string;
+        expiresAt: string;
+    } | {
+        approved: {
+            deviceKey: string;
+            tunnelId: string;
+        };
+    };
+};
+
+export type StartDesktopDeviceSignInResponse = StartDesktopDeviceSignInResponses[keyof StartDesktopDeviceSignInResponses];
 
 export type CreateDesktopDeviceSetupCodeData = {
     body?: never;
@@ -62743,6 +62845,367 @@ export type CreateDesktopDeviceSetupCodeResponses = {
 };
 
 export type CreateDesktopDeviceSetupCodeResponse = CreateDesktopDeviceSetupCodeResponses[keyof CreateDesktopDeviceSetupCodeResponses];
+
+export type GetDesktopDeviceSetupSignInData = {
+    body?: never;
+    path: {
+        setupCode: string;
+    };
+    query?: never;
+    url: '/api/desktop-devices/setup-codes/{setupCode}/sign-in';
+};
+
+export type GetDesktopDeviceSetupSignInErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type GetDesktopDeviceSetupSignInError = GetDesktopDeviceSetupSignInErrors[keyof GetDesktopDeviceSetupSignInErrors];
+
+export type GetDesktopDeviceSetupSignInResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        deviceName: string;
+        platform: 'macos' | 'linux' | 'windows';
+    } | null;
+};
+
+export type GetDesktopDeviceSetupSignInResponse = GetDesktopDeviceSetupSignInResponses[keyof GetDesktopDeviceSetupSignInResponses];
+
+export type ExchangeDesktopDeviceSignInCodeData = {
+    body: {
+        code: string;
+        codeVerifier: string;
+        exchangeKey: string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/desktop-devices/sign-in/token';
+};
+
+export type ExchangeDesktopDeviceSignInCodeErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type ExchangeDesktopDeviceSignInCodeError = ExchangeDesktopDeviceSignInCodeErrors[keyof ExchangeDesktopDeviceSignInCodeErrors];
+
+export type ExchangeDesktopDeviceSignInCodeResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        deviceKey: string;
+        tunnelId: string;
+    };
+};
+
+export type ExchangeDesktopDeviceSignInCodeResponse = ExchangeDesktopDeviceSignInCodeResponses[keyof ExchangeDesktopDeviceSignInCodeResponses];
+
+export type GetDesktopDeviceSignInData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/desktop-devices/sign-in/{id}';
+};
+
+export type GetDesktopDeviceSignInErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type GetDesktopDeviceSignInError = GetDesktopDeviceSignInErrors[keyof GetDesktopDeviceSignInErrors];
+
+export type GetDesktopDeviceSignInResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        deviceName: string;
+        platform: 'macos' | 'linux' | 'windows';
+        expiresAt: string;
+    };
+};
+
+export type GetDesktopDeviceSignInResponse = GetDesktopDeviceSignInResponses[keyof GetDesktopDeviceSignInResponses];
+
+export type DecideDesktopDeviceSignInData = {
+    body: {
+        decision: 'approve' | 'deny';
+    };
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/desktop-devices/sign-in/{id}/decision';
+};
+
+export type DecideDesktopDeviceSignInErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type DecideDesktopDeviceSignInError = DecideDesktopDeviceSignInErrors[keyof DecideDesktopDeviceSignInErrors];
+
+export type DecideDesktopDeviceSignInResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        status: 'approved' | 'denied';
+        redirectTo: string;
+    };
+};
+
+export type DecideDesktopDeviceSignInResponse = DecideDesktopDeviceSignInResponses[keyof DecideDesktopDeviceSignInResponses];
 
 export type DeleteDesktopTunnelData = {
     body?: never;

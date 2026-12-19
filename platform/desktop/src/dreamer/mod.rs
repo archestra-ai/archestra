@@ -158,18 +158,14 @@ async fn find_anywhere(
 }
 
 async fn sign_in(home: &Path, api: &Api) -> Result<(), DreamerError> {
-    if !device::signed_in(home, api.base_url()) {
+    let origin = crate::connect::remote::origin_of(api.base_url());
+    if crate::grant::signed_in(home, &origin).is_none() {
         println!(
             "Sign this computer in to {} to read your proposals.",
             api.base_url()
         );
-        if !crate::grant::sign_in_with_login(home, api.base_url(), None, true) {
-            return Err(DreamerError::Api(ApiError::NotSignedIn(
-                api.base_url().to_owned(),
-            )));
-        }
     }
-    device::link_here(home, api.base_url()).await?;
+    device::sign_in_here(home, api.base_url(), true).await?;
     Ok(())
 }
 
@@ -782,17 +778,10 @@ mod tests {
     }
 
     /// A home folder with a current context for an Archestra that answers
-    /// with `app`: signed in with `archestra login`, its device linked. The
-    /// sign-in's token endpoint gives the device token `key`.
+    /// with `app`, signed in with a device key.
     async fn home_signed_in_to(app: axum::Router) -> (tempfile::TempDir, Api) {
         use crate::bridge::config::{Config, ControlPlaneConfig};
 
-        let app = app.route(
-            "/api/auth/oauth2/token",
-            axum::routing::post(|| async {
-                axum::Json(serde_json::json!({"access_token": "key", "expires_in": 900}))
-            }),
-        );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -805,15 +794,10 @@ mod tests {
         context.bridge_config = Some(context.new_bridge_config());
         crate::contexts::save(dir.path(), &contexts).unwrap();
         let context = contexts.current().cloned().unwrap();
-        crate::grant::sign_in_for_tests(
-            dir.path(),
-            &crate::connect::remote::origin_of(&url),
-            "ada@example.com",
-        );
         let config = Config::new(ControlPlaneConfig {
             base_url: url,
             tunnel_id: "tunnel_t0".to_owned(),
-            api_key: String::new(),
+            api_key: "key".to_owned(),
         });
         let path = context.bridge_config_path(dir.path()).unwrap();
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();

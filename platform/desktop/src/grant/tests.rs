@@ -57,6 +57,7 @@ async fn device(State(fake): State<Shared>, Json(body): Json<Value>) -> Json<Val
     let mut fake = fake.lock().unwrap();
     fake.devices.push(body);
     Json(json!({
+        "deviceKey": format!("archestra_dev_{}", fake.devices.len()),
         "tunnelId": "tunnel_0123456789abcdef0123456789abcdef",
     }))
 }
@@ -135,10 +136,6 @@ async fn token(State(fake): State<Shared>, body: String) -> (StatusCode, Json<Va
                 return refused("invalid_grant");
             }
             let scope = fields.get("scope").cloned().unwrap_or_default();
-            // A device token names the device the grant linked.
-            if scope == "device" && fake.devices.is_empty() {
-                return refused("invalid_target");
-            }
             fake.exchanges
                 .push((scope.clone(), fields.get("resource").cloned()));
             (
@@ -379,30 +376,22 @@ fn a_sign_out_revokes_the_refresh_token_and_forgets_the_grant() {
     ));
 }
 
-/// The MCP bridge and the session uploads are the device of this computer:
-/// the grant links it with one call and no approval, and each request of
-/// the device carries a short-lived `device` token of the grant, renewed
-/// when refused. No key is kept. With no grant there is nothing to link.
+/// The MCP bridge and the session uploads sign this device in with the
+/// grant: one call with a connect token, no approval. With no grant for
+/// the deployment there is nothing to sign in with.
 #[test]
-fn the_device_links_with_the_grant_and_gets_short_lived_tokens() {
-    use crate::bridge::DeviceAuth;
-    use crate::bridge::control_plane::ControlPlaneError;
+fn the_device_of_the_bridge_signs_in_with_the_grant() {
     let (home, remote, fake) = signed_in_home();
     let http = crate::bridge::http_client().unwrap();
-    let auth = DeviceAuth::Grant {
-        home: home.path().to_owned(),
-    };
-    let base_url = remote.base_url();
-    // Not linked yet: the deployment gives no device token.
-    assert!(matches!(
-        run(auth.token(base_url)),
-        Err(ControlPlaneError::NotLinked(_))
-    ));
-
-    let config = run(crate::bridge::sign_in::link(&auth, &http, base_url)).expect("linked");
+    let config = run(crate::bridge::sign_in::with_grant(
+        home.path(),
+        &http,
+        remote.base_url(),
+    ))
+    .expect("a device");
+    assert_eq!(config.api_key, "archestra_dev_1");
     assert_eq!(config.tunnel_id, "tunnel_0123456789abcdef0123456789abcdef");
-    assert_eq!(config.base_url, base_url);
-    assert!(config.api_key.is_empty());
+    assert_eq!(config.base_url, remote.base_url());
     let devices = fake.lock().unwrap().devices.clone();
     assert_eq!(devices.len(), 1);
     assert!(
@@ -412,23 +401,13 @@ fn the_device_links_with_the_grant_and_gets_short_lived_tokens() {
         "{devices:?}"
     );
 
-    let token = run(auth.token(base_url)).expect("a device token");
-    assert!(token.starts_with("device_"), "{token}");
-    // Held until it ends, then renewed after a refusal.
-    assert_eq!(run(auth.token(base_url)).unwrap(), token);
-    let renewed = run(auth.after_refusal(base_url, &token)).expect("renewed");
-    assert_ne!(renewed, token);
-
     let other = tempfile::tempdir().unwrap();
-    let signed_out = DeviceAuth::Grant {
-        home: other.path().to_owned(),
-    };
-    assert!(matches!(
-        run(crate::bridge::sign_in::link(&signed_out, &http, base_url)),
-        Err(crate::bridge::sign_in::SignInError::SignedOut(_))
-    ));
-    assert!(matches!(
-        run(signed_out.token(base_url)),
-        Err(ControlPlaneError::SignedOut(_))
-    ));
+    assert!(
+        run(crate::bridge::sign_in::with_grant(
+            other.path(),
+            &http,
+            remote.base_url(),
+        ))
+        .is_none()
+    );
 }

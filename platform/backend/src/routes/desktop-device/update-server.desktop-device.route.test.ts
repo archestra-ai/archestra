@@ -155,7 +155,7 @@ describe("PUT /api/desktop-devices/:id/servers/:catalogId", () => {
           servers: [{ catalogId, enabled: false }],
         },
       });
-      expect(JSON.stringify(rows)).not.toContain(device.deviceToken);
+      expect(JSON.stringify(rows)).not.toContain(device.deviceKey);
     });
   });
 });

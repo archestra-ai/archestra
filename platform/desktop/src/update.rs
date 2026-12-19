@@ -1951,7 +1951,7 @@ mod tests {
         let bridge = crate::bridge::config::ControlPlaneConfig {
             base_url: "https://bridge.example.com".to_owned(),
             tunnel_id: "tunnel_test".to_owned(),
-            api_key: String::new(),
+            api_key: format!("{}key", control_plane::DEVICE_KEY_PREFIX),
         };
         std::fs::create_dir_all(layout::bridge_dir(home.path())).expect("mkdir");
         Config::new(bridge)

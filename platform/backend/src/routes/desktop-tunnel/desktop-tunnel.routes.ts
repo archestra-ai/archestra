@@ -301,19 +301,19 @@ const ServerInfoSchema = z.object({
 });
 
 /**
- * Checks the device token in `onRequest`, before Fastify reads and parses the
- * body, so a caller without a valid token cannot make the server parse a body
+ * Checks the device key in `onRequest`, before Fastify reads and parses the
+ * body, so a caller without a valid key cannot make the server parse a body
  * of up to the API body limit. The handler takes the device with
  * {@link authenticatedDevice}.
  */
 async function authenticate(request: FastifyRequest): Promise<void> {
   const header = request.headers.authorization;
-  const token = header?.match(/^Bearer\s+(.+)$/i)?.[1] ?? null;
+  const deviceKey = header?.match(/^Bearer\s+(.+)$/i)?.[1] ?? null;
   // Not validated yet in `onRequest`; a malformed id matches no device.
   const { tunnelId } = request.params as { tunnelId?: string };
   const device = await desktopTunnelService.authenticate({
     tunnelId: tunnelId ?? "",
-    token,
+    deviceKey,
   });
   authenticatedDevices.set(request, device);
 }

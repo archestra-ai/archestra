@@ -98,11 +98,6 @@ pub enum Purpose {
     Mcp { resource: String },
     /// The LLM proxy.
     Llm,
-    /// The device of this computer: the MCP bridge's tunnel and the
-    /// uploads of the sessions. The grant links the device
-    /// ([`crate::bridge::control_plane::register_with_grant`]); a token is
-    /// refused while it is not linked (`invalid_target`).
-    Device,
 }
 
 impl Purpose {
@@ -110,7 +105,6 @@ impl Purpose {
         match self {
             Self::Mcp { .. } => "mcp",
             Self::Llm => "llm:proxy",
-            Self::Device => "device",
         }
     }
 
@@ -118,7 +112,6 @@ impl Purpose {
         match self {
             Self::Mcp { resource } => format!("mcp {resource}"),
             Self::Llm => "llm".to_owned(),
-            Self::Device => "device".to_owned(),
         }
     }
 }
@@ -141,10 +134,6 @@ pub enum GrantError {
     File { path: PathBuf, source: io::Error },
     #[error(transparent)]
     Lock(#[from] LockError),
-    /// A `device` token was refused: the grant has no device of this
-    /// computer linked (yet).
-    #[error("this computer's device is not linked to the sign-in at {0}")]
-    NotLinked(String),
 }
 
 /// The sign-in of this computer to `origin`, from its file. Reads no
@@ -344,11 +333,6 @@ pub async fn token_for(
                 retried = true;
                 file.tokens.remove(CONNECT);
             }
-            FormAnswer::Refused { error, .. }
-                if error == "invalid_target" && matches!(purpose, Purpose::Device) =>
-            {
-                return Err(GrantError::NotLinked(origin));
-            }
             FormAnswer::Refused {
                 status,
                 error,
@@ -362,59 +346,6 @@ pub async fn token_for(
             }
         }
     }
-}
-
-/// A token for `purpose` after the deployment refused `refused` (401): the
-/// held one is dropped when it is that one, and a new one is exchanged.
-pub async fn token_after_refusal(
-    home: &Path,
-    remote: &Remote,
-    purpose: &Purpose,
-    refused: &str,
-) -> Result<Held, GrantError> {
-    let origin = remote.base_url().to_owned();
-    {
-        let _lock = lock(home, &origin)?;
-        if let Some(mut file) = GrantFile::read(home, &origin)? {
-            let key = purpose.key();
-            if file
-                .tokens
-                .get(&key)
-                .is_some_and(|held| held.token == refused)
-            {
-                file.tokens.remove(&key);
-                file.write(home)?;
-            }
-        }
-    }
-    token_for(home, remote, purpose).await
-}
-
-/// Signs this computer in to `base_url` with `archestra login`, in this
-/// terminal: the one sign-in of the computer, which also connects the apps
-/// it finds. With a setup code it needs no browser. `true`: the computer
-/// holds the sign-in now (one app whose step failed is no reason to stop).
-pub(crate) fn sign_in_with_login(
-    home: &Path,
-    base_url: &str,
-    setup_code: Option<&str>,
-    open_browser: bool,
-) -> bool {
-    let Ok(program) = std::env::current_exe() else {
-        return false;
-    };
-    let mut command = std::process::Command::new(program);
-    command.args(["login", "--url", base_url]);
-    if let Some(code) = setup_code {
-        command.args(["--setup-code", code]);
-    }
-    if !open_browser {
-        command.arg("--no-open");
-    }
-    if command.status().is_err() {
-        return false;
-    }
-    signed_in(home, &crate::connect::remote::origin_of(base_url)).is_some()
 }
 
 /// The person and organization of the grant, as the deployment says now.
@@ -716,11 +647,10 @@ fn lock(home: &Path, origin: &str) -> Result<OwnedLock, LockError> {
     OwnedLock::acquire(&path, LOCK_WAIT, LOCK_STALE)
 }
 
-/// Writes a sign-in of `email` to `origin`, as an approval would on a
-/// computer with no credential store (the refresh token in the file), for
-/// the tests of what reads it: this crate's and its integration tests.
-#[doc(hidden)]
-pub fn sign_in_for_tests(home: &Path, origin: &str, email: &str) {
+/// Writes a sign-in of `email` to `origin`, as an approval would, for the
+/// tests of what reads it.
+#[cfg(test)]
+pub(crate) fn sign_in_for_tests(home: &Path, origin: &str, email: &str) {
     GrantFile {
         format: FORMAT,
         origin: origin.to_owned(),

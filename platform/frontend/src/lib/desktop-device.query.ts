@@ -160,6 +160,23 @@ export function useUpdateDesktopMcpArguments() {
   });
 }
 
+/** A pending device sign-in, for the approval page. */
+export function useDesktopDeviceSignIn(id: string) {
+  return useQuery({
+    queryKey: ["desktop-device-sign-in", id] as const,
+    enabled: Boolean(id),
+    retry: false,
+    refetchOnWindowFocus: false,
+    queryFn: async () => {
+      const { data, error } = await archestraApiSdk.getDesktopDeviceSignIn({
+        path: { id },
+      });
+      throwOnApiError(error, { toastOnError: false });
+      return data;
+    },
+  });
+}
+
 /**
  * A setup code for a command copied from Archestra: the MCP bridge setup
  * dialog's and the Connect page's login command. Copying the command is the
@@ -168,7 +185,7 @@ export function useUpdateDesktopMcpArguments() {
  * Each command has a code of its own (`command`), so running one leaves the
  * other's working. The login command also gets a new one when the reader
  * comes back to the page, since the one they copied may have been used; the
- * bridge dialog follows the device list instead, until its device is there.
+ * bridge dialog keeps its code, which it watches for the linked device.
  */
 export function useDesktopDeviceSetupCode(options: {
   enabled: boolean;
@@ -188,6 +205,52 @@ export function useDesktopDeviceSetupCode(options: {
       throwOnApiError(error, { toastOnError: false });
       return data?.setupCode ?? null;
     },
+  });
+}
+
+/**
+ * The device that the setup dialog's command linked, read every 2 seconds
+ * while the dialog waits for it; null until the command ran.
+ */
+export function useDesktopDeviceSetupSignIn(params: {
+  setupCode: string | null | undefined;
+  enabled: boolean;
+}) {
+  const { setupCode, enabled } = params;
+  return useQuery({
+    queryKey: ["desktop-device-setup-sign-in", setupCode] as const,
+    enabled: enabled && Boolean(setupCode),
+    refetchInterval: DESKTOP_MCP_STATUS_POLL_MS,
+    queryFn: async () => {
+      const { data, error } = await archestraApiSdk.getDesktopDeviceSetupSignIn(
+        {
+          path: { setupCode: setupCode ?? "" },
+        },
+      );
+      throwOnApiError(error, { toastOnError: false });
+      return data ?? null;
+    },
+  });
+}
+
+export function useDecideDesktopDeviceSignIn(id: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (
+      body: archestraApiTypes.DecideDesktopDeviceSignInData["body"],
+    ) => {
+      const { data, error } = await archestraApiSdk.decideDesktopDeviceSignIn({
+        path: { id },
+        body,
+      });
+      if (error) {
+        handleApiError(error);
+        throw toApiError(error);
+      }
+      return data;
+    },
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: desktopDevicesQueryKey }),
   });
 }
 

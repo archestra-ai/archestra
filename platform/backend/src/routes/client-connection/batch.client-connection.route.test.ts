@@ -11,7 +11,6 @@ import {
   type FastifyInstanceWithZod,
 } from "@/fastify-instance";
 import { registerAuditLogHook } from "@/middleware/audit-log-hook";
-import ArchestraCliGrantModel from "@/models/archestra-cli-grant";
 import ConnectionSetupModel from "@/models/connection-setup";
 import OAuthClientModel from "@/models/oauth-client";
 import OrganizationModel from "@/models/organization";
@@ -20,10 +19,7 @@ import {
   CONNECT_PLAN_BUILDERS,
   type ConnectPlanBuilder,
 } from "@/services/agent-connection-setup/plans";
-import {
-  authenticateArchestraCliConnectToken,
-  issueArchestraCliGrantForSetups,
-} from "@/services/archestra-cli-grant";
+import { issueArchestraCliGrantForSetups } from "@/services/archestra-cli-grant";
 import { cliSetupCodeService } from "@/services/cli-setup-code";
 import { connectTicket } from "@/services/connect-tickets";
 import { marketplaceMaterializer } from "@/skills/marketplace";
@@ -792,9 +788,7 @@ describe("archestra connect: one approval for several apps", () => {
       expect(denied.answer.status).toBe("denied");
     });
 
-    // The computer's one login: it signs in also when it has nothing to
-    // set up, for the MCP bridge and the uploads.
-    test("with nothing offered, the sign-in still signs the computer in, once, with no setup", async () => {
+    test("with nothing offered, the sign-in is refused and stays open", async () => {
       await OrganizationModel.patch(organizationId, {
         connectionSkillsEnabled: false,
         connectionLlmProxyEnabled: false,
@@ -804,50 +798,11 @@ describe("archestra connect: one approval for several apps", () => {
         async (_user, _org, resource) => resource !== "mcpGateway",
       );
       const pending = await started({ signIn: true });
-      const approved = await approveSignIn(pending.id);
-      expect(approved.statusCode, approved.body).toBe(200);
-      expect(pending.answer).toEqual({ status: "approved", clients: [] });
-
-      await redeemGrant(pending.deviceCode);
-      const subject = await authenticateArchestraCliConnectToken(connectToken);
-      expect(
-        await ArchestraCliGrantModel.findByGrantId(subject.grantId),
-      ).toMatchObject({
-        userId: user.id,
-        organizationId,
-        deviceName: "work-laptop",
-        platform: "linux",
-      });
-      expect(await ConnectionSetupModel.findByGrantId(subject.grantId)).toEqual(
-        [],
-      );
-      // One approval, one grant.
-      const again = await app.inject({
-        method: "POST",
-        url: "/api/client-connections/grant",
-        payload: { deviceCode: pending.deviceCode },
-      });
-      expect(again.statusCode).toBe(410);
-    });
-
-    test("a computer with no app to connect signs in with a sign-in that names none", async () => {
-      const pending = await started({ signIn: true, clients: [] });
-      expect((await review(pending.id)).json()).toMatchObject({
-        clientId: null,
-        clients: [],
-        signIn: true,
-      });
-      expect((await approveSignIn(pending.id)).statusCode).toBe(200);
-      expect(pending.answer).toEqual({ status: "approved", clients: [] });
-      await redeemGrant(pending.deviceCode);
-      await expect(
-        authenticateArchestraCliConnectToken(connectToken),
-      ).resolves.toMatchObject({ userId: user.id });
-    });
-
-    test("a request of no app that is not a sign-in is refused", async () => {
-      const response = await startBatch({ clients: [] });
-      expect(response.statusCode).toBe(400);
+      const refused = await approveSignIn(pending.id);
+      expect(refused.statusCode).toBe(400);
+      expect(refused.json().error.message).toMatch(/nothing to set up/);
+      expect((await review(pending.id)).statusCode).toBe(200);
+      expect(pending.answer.status).toBe("pending");
     });
   });
 
@@ -886,6 +841,9 @@ describe("archestra connect: one approval for several apps", () => {
         clientId: "codex",
         deviceName: "work-laptop",
       });
+      expect(
+        await cliSetupCodeService.linkedDevice({ setupCode, userId: user.id }),
+      ).toEqual({ deviceName: "work-laptop", platform: "linux" });
     });
 
     test("works once, for whichever start comes first", async () => {
@@ -901,9 +859,13 @@ describe("archestra connect: one approval for several apps", () => {
       expect(again.json().error.message).toBe(
         "This login command expired. Copy a new one from Archestra.",
       );
-      // Nor does any other start get a second use of it.
+      // Nor does the MCP bridge get a second use of it.
       await expect(
-        cliSetupCodeService.use({ setupCode, expired: "expired" }),
+        cliSetupCodeService.use({
+          setupCode,
+          device: { deviceName: "other", platform: "linux" },
+          expired: "expired",
+        }),
       ).rejects.toMatchObject({ statusCode: 410 });
     });
 
@@ -991,7 +953,7 @@ describe("archestra connect: one approval for several apps", () => {
       });
     });
 
-    test("the plan of Codex signs it in to the MCP gateway with the sign-in of the program: no sign-in of its own is ever left to the person", async () => {
+    test("the plan of Codex signs it in to the MCP gateway with the sign-in of the program: no sign-in of its own is left to the person", async () => {
       // The builder of Codex itself: the stand-in has no steps of an app.
       CONNECT_PLAN_BUILDERS.codex = codexBuilder;
       await signedIn();
@@ -1033,14 +995,12 @@ describe("archestra connect: one approval for several apps", () => {
       );
       expect(current.ending.signIn).toBeNull();
 
-      // A Codex from before that, or one of no known version, gets no
-      // tools: never a sign-in of its own, only a note to update Codex.
+      // A Codex from before that, or one of no known version, keeps the
+      // sign-in of its own.
       for (const plan of [await planOf("0.151.0"), await planOf()]) {
-        expect(server(plan)).toBeUndefined();
-        expect(plan.ending.signIn).toBeNull();
-        expect(plan.steps.map((step) => step.id)).toContain(
-          "codex.mcp.too-old",
-        );
+        expect(server(plan)).toBeDefined();
+        expect(server(plan)?.http_headers_helper).toBeUndefined();
+        expect(plan.ending.signIn).not.toBeNull();
       }
     });
 

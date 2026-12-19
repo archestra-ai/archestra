@@ -590,7 +590,6 @@ fn linked_context(home: &Path, mock: &MockControlPlane, name: &str) -> String {
     Config::new(mock.control_plane_config())
         .save(&config)
         .expect("config");
-    mock.sign_in_linked(home);
     if contexts.current.is_none() {
         contexts.current = Some(id.clone());
     }
@@ -621,18 +620,14 @@ async fn bridge_start_with_no_address_links_the_current_context() {
     let config = layout::bridge_config_path(home);
     assert_eq!(target.config_path, config);
     assert_eq!(target.url.as_deref(), Some(mock.base_url.as_str()));
-    // The sign-in of `archestra login` links the device: no other approval.
-    mock.sign_in(home);
     let prepared = archestra_desktop::bridge::prepare(&archestra_desktop::bridge::StartOptions {
         url: target.url.clone(),
         config_path: target.config_path.clone(),
-        auth: archestra_desktop::bridge::DeviceAuth::Grant {
-            home: home.to_owned(),
-        },
+        open_browser: false,
+        setup_code: None,
     })
     .await
-    .expect("linked");
-    assert_eq!(mock.links().len(), 1);
+    .expect("signed in");
     assert_eq!(prepared.config.control_plane.base_url, mock.base_url);
     assert!(
         context_commands::bridge_started(home, target, &bridge, true)

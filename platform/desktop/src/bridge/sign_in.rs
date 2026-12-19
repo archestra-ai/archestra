@@ -1,54 +1,165 @@
-//! The link of this computer's device to the sign-in of `archestra login`.
-//! The MCP bridge and the uploads of the sessions have no sign-in of their
-//! own: the CLI grant links the device with no approval, and every request
-//! of the device carries a short-lived token of the grant
-//! ([`super::device_auth`]). A computer with no sign-in signs in with
-//! `archestra login` first: that one approval is the only one.
+//! Sign-in of a device: start, open the approval page, wait for the browser
+//! to come back to this computer ([`crate::loopback`]), and exchange its
+//! code for the device key. A setup code of the setup dialog in Archestra
+//! is the approval itself: no browser.
+
+use tracing::warn;
 
 use crate::bridge::config::{ControlPlaneConfig, is_valid_tunnel_id};
-use crate::bridge::control_plane::ControlPlaneError;
-use crate::bridge::device_auth::DeviceAuth;
+use crate::bridge::control_plane::{self, ControlPlaneError, DEVICE_KEY_PREFIX, GrantDevice};
+use crate::bridge::open_url::open_url;
+use crate::loopback::{Answer, Landing, Loopback, deadline_of};
 
 #[derive(Debug, thiserror::Error)]
 pub enum SignInError {
-    #[error("archestra is not signed in to {0}. Run `archestra login --url {0}`, then try again.")]
-    SignedOut(String),
     #[error(transparent)]
     ControlPlane(#[from] ControlPlaneError),
-    #[error("Archestra linked the device but sent no valid tunnel id")]
+    #[error("archestra could not listen for the browser on this computer: {0}")]
+    Listen(#[from] std::io::Error),
+    #[error("the sign-in was denied in the browser")]
+    Denied,
+    #[error("the sign-in was not approved in time; start the tunnel client again")]
+    Expired,
+    #[error("this setup command expired or was already used; copy a new one from Archestra")]
+    SetupCodeExpired,
+    #[error("Archestra approved the sign-in but sent no valid tunnel id")]
     NoTunnelId,
+    #[error("Archestra sent a sign-in answer that this program cannot read")]
+    Unreadable,
 }
 
-/// Links the device of this computer to the sign-in for `base_url`: the
-/// config of the MCP bridge's control plane. No approval: the sign-in is
-/// the approval. Archestra keeps one device for each person, so this
-/// replaces the device of another computer of theirs.
-pub(crate) async fn link(
-    auth: &DeviceAuth,
+/// How the sign-in asks for the approval.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SignInOptions<'a> {
+    /// Open the approval page in the browser. The URL is printed always.
+    pub open_browser: bool,
+    /// From the command of a setup dialog in Archestra.
+    pub setup_code: Option<&'a str>,
+}
+
+/// Runs the sign-in at `base_url`. With a setup code that Archestra knows,
+/// the command is the approval, and no browser page opens. Else it prints
+/// the approval URL, opens it in the browser when `open_browser` is set,
+/// and waits for the browser to come back. It returns when the user
+/// approves.
+pub(crate) async fn sign_in(
     http: &reqwest::Client,
     base_url: &str,
+    options: &SignInOptions<'_>,
 ) -> Result<ControlPlaneConfig, SignInError> {
-    if !auth.signed_in(base_url) {
-        return Err(SignInError::SignedOut(base_url.to_owned()));
+    if let Some(home) = std::env::home_dir()
+        && let Some(config) = with_grant(&home, http, base_url).await
+    {
+        return Ok(config);
     }
-    let tunnel_id = match auth.link(http, base_url).await {
-        Err(ControlPlaneError::SignedOut(_)) => {
-            return Err(SignInError::SignedOut(base_url.to_owned()));
+    let loopback = Loopback::bind().await?.landing(Landing::device(base_url));
+    let start = control_plane::start_sign_in(
+        http,
+        base_url,
+        &device_name(),
+        std::env::consts::OS,
+        options.setup_code,
+        &loopback,
+    )
+    .await
+    .map_err(|error| match error {
+        ControlPlaneError::Status(400 | 404 | 410) if options.setup_code.is_some() => {
+            SignInError::SetupCodeExpired
         }
-        linked => linked?,
+        error => error.into(),
+    })?;
+    if let Some(device) = start.approved {
+        return config_of(base_url, device);
+    }
+    let (Some(exchange_key), Some(verification_path)) = (
+        start.exchange_key.as_deref(),
+        start.verification_path.as_deref(),
+    ) else {
+        return Err(SignInError::Unreadable);
     };
-    config_of(base_url, tunnel_id)
+    let approval_url = format!("{base_url}{verification_path}");
+
+    println!("{}", approval_text(&approval_url));
+    if options.open_browser && !open_url(&approval_url) {
+        warn!("could not open the browser; open the URL by hand");
+    }
+
+    let deadline = deadline_of(start.expires_at.as_deref());
+    match loopback.wait(deadline, &|| false).await? {
+        Answer::Code(code) => {
+            let device = control_plane::exchange_sign_in(
+                http,
+                base_url,
+                &code,
+                loopback.verifier(),
+                exchange_key,
+            )
+            .await?;
+            config_of(base_url, device)
+        }
+        Answer::Denied => Err(SignInError::Denied),
+        Answer::Expired | Answer::Cancelled => Err(SignInError::Expired),
+    }
 }
 
-fn config_of(base_url: &str, tunnel_id: String) -> Result<ControlPlaneConfig, SignInError> {
-    if !is_valid_tunnel_id(&tunnel_id) {
+/// The config of a device that Archestra registered.
+fn config_of(base_url: &str, device: GrantDevice) -> Result<ControlPlaneConfig, SignInError> {
+    if !is_valid_tunnel_id(&device.tunnel_id) || !device.device_key.starts_with(DEVICE_KEY_PREFIX) {
         return Err(SignInError::NoTunnelId);
     }
     Ok(ControlPlaneConfig {
         base_url: base_url.to_owned(),
-        tunnel_id,
-        api_key: String::new(),
+        tunnel_id: device.tunnel_id,
+        api_key: device.device_key,
     })
+}
+
+/// The device signed in with the sign-in of `archestra login`, when this
+/// computer holds one for the deployment: no approval in the browser. None
+/// with no sign-in, or a deployment that does not register a device for it
+/// (from before the route): the approval runs then.
+pub(crate) async fn with_grant(
+    home: &std::path::Path,
+    http: &reqwest::Client,
+    base_url: &str,
+) -> Option<ControlPlaneConfig> {
+    crate::grant::signed_in(home, &crate::connect::remote::origin_of(base_url))?;
+    let remote = crate::connect::remote::Remote::new(base_url)
+        .ok()?
+        .with_home(home);
+    let token = crate::grant::connect_token(home, &remote)
+        .await
+        .inspect_err(|error| warn!(%error, "the sign-in gave no token for this device"))
+        .ok()?;
+    let device = control_plane::register_with_grant(
+        http,
+        base_url,
+        &token,
+        &device_name(),
+        std::env::consts::OS,
+    )
+    .await
+    .inspect_err(|error| warn!(%error, "the device was not registered with the sign-in"))
+    .ok()?;
+    if !is_valid_tunnel_id(&device.tunnel_id) || !device.device_key.starts_with(DEVICE_KEY_PREFIX) {
+        warn!("the deployment registered the device with no valid tunnel id or key");
+        return None;
+    }
+    println!("This device is signed in with the sign-in of archestra.");
+    Some(ControlPlaneConfig {
+        base_url: base_url.to_owned(),
+        tunnel_id: device.tunnel_id,
+        api_key: device.device_key,
+    })
+}
+
+/// What the terminal says while the sign-in waits for the user.
+fn approval_text(approval_url: &str) -> String {
+    format!(
+        "This device is not authorized. Approve it in the browser on this computer:\n\
+         {approval_url}\n\
+         On a computer with no browser, copy the command of the MCP bridge setup in Archestra instead."
+    )
 }
 
 /// The name of the device in Archestra: the hostname, with no domain.
@@ -84,29 +195,31 @@ mod tests {
     }
 
     #[test]
-    fn a_linked_device_needs_a_valid_tunnel_id_and_keeps_no_key() {
-        let base = "https://archestra.example.com";
-        let tunnel = "tunnel_0123456789abcdef0123456789abcdef";
-        let config = config_of(base, tunnel.to_owned()).expect("valid");
-        assert_eq!(config.tunnel_id, tunnel);
-        assert!(config.api_key.is_empty());
-        assert!(matches!(
-            config_of(base, "nope".to_owned()),
-            Err(SignInError::NoTunnelId)
-        ));
+    fn the_terminal_names_where_to_approve() {
+        let url = "https://archestra.example.com/devices/approve?request=r1";
+        let text = approval_text(url);
+        assert!(text.contains(url));
+        assert!(!text.contains("code "));
     }
 
-    #[tokio::test]
-    async fn a_computer_with_no_sign_in_is_told_to_log_in() {
-        let home = tempfile::tempdir().expect("a home");
-        let auth = DeviceAuth::Grant {
-            home: home.path().to_owned(),
+    #[test]
+    fn a_device_needs_a_tunnel_id_and_a_device_key() {
+        let device = |device_key: &str, tunnel_id: &str| GrantDevice {
+            device_key: device_key.to_owned(),
+            tunnel_id: tunnel_id.to_owned(),
         };
-        let http = reqwest::Client::new();
-        let error = link(&auth, &http, "https://archestra.example.com")
-            .await
-            .expect_err("no sign-in");
-        assert!(matches!(error, SignInError::SignedOut(_)));
-        assert!(error.to_string().contains("archestra login"));
+        let base = "https://archestra.example.com";
+        let tunnel = "tunnel_0123456789abcdef0123456789abcdef";
+        let config = config_of(base, device("archestra_dev_k", tunnel)).expect("valid");
+        assert_eq!(config.api_key, "archestra_dev_k");
+        assert_eq!(config.tunnel_id, tunnel);
+        assert!(matches!(
+            config_of(base, device("k", tunnel)),
+            Err(SignInError::NoTunnelId)
+        ));
+        assert!(matches!(
+            config_of(base, device("archestra_dev_k", "nope")),
+            Err(SignInError::NoTunnelId)
+        ));
     }
 }

@@ -29,8 +29,7 @@ const OK: u16 = 200;
 const ACCEPTED: u16 = 202;
 const BAD_GATEWAY: u16 = 502;
 
-/// Polls until Archestra refuses the device (`401` or `403` twice, or the
-/// sign-in ended). Then the
+/// Polls until Archestra rejects the device key (`401` or `403`). Then the
 /// status is "signed out" and the loop returns: a retry does not help.
 pub(crate) async fn poll_loop(
     control_plane: Arc<ControlPlane>,
@@ -86,7 +85,7 @@ pub(crate) async fn poll_loop(
                 }
             }
             Err(error) if error.is_auth() => {
-                error!(%error, "Archestra refused the device; it is signed out");
+                error!(%error, "Archestra rejected the device key; the device is signed out");
                 set_status(state, BridgeStatus::SignedOut);
                 return;
             }

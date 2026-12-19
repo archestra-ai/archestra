@@ -81,7 +81,7 @@ describe("GET /api/connected-devices", () => {
   });
 
   test("makes one device of a computer's sign-in and what its app reports", async () => {
-    const { grantId, connectToken } = await signInTestApp({
+    const { grantId } = await signInTestApp({
       organizationId,
       userId: user.id,
       deviceName: "work-laptop",
@@ -91,7 +91,6 @@ describe("GET /api/connected-devices", () => {
       userId: user.id,
       name: "work-laptop",
       programVersion: "0.4.0",
-      connectToken,
     });
     await DesktopDeviceModel.recordPoll(device.id);
 
@@ -108,32 +107,26 @@ describe("GET /api/connected-devices", () => {
     ]);
   });
 
-  test("lists a computer with nothing set up, with its device", async () => {
+  test("keeps a device with no sign-in of the app as a computer of its own", async () => {
     const { grantId } = await signInTestApp({
       organizationId,
       userId: user.id,
       deviceName: "work-laptop",
     });
-    const mini = await connectTestDevice({
+    const { device } = await connectTestDevice({
       organizationId,
       userId: user.id,
       name: "old-mini",
-      programVersion: "0.4.0",
     });
 
     const devices = await read();
 
     expect(devices.map((entry: { id: string }) => entry.id).sort()).toEqual(
-      [grantId, mini.grantId].sort(),
+      [grantId, device.id].sort(),
     );
     expect(
-      devices.find((entry: { id: string }) => entry.id === mini.grantId),
-    ).toMatchObject({
-      name: "old-mini",
-      agents: [],
-      // Its device, by the grant: what its program reports.
-      programVersion: "0.4.0",
-    });
+      devices.find((entry: { id: string }) => entry.id === device.id),
+    ).toMatchObject({ name: "old-mini", agents: [] });
   });
 
   test("lists no device of the caller's from another organization", async ({

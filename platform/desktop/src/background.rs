@@ -164,7 +164,7 @@ async fn bridge_loop(home: &Path, pinned: Option<&Path>, in_flight: &Arc<AtomicU
         let config_path = config_path.as_path();
         info!("the MCP bridge starts");
         tokio::select! {
-            ended = run_bridge(home, config_path, Arc::clone(in_flight)) => match ended {
+            ended = run_bridge(config_path, Arc::clone(in_flight)) => match ended {
                 Ok(()) => {
                     error!("signed out; run `archestra bridge start` again to sign in");
                     // Off until the user signs in again: not a new sign-in
@@ -190,25 +190,17 @@ async fn bridge_loop(home: &Path, pinned: Option<&Path>, in_flight: &Arc<AtomicU
 
 /// Syncs the config file and runs the MCP bridge. It returns when the
 /// device is signed out.
-async fn run_bridge(
-    home: &Path,
-    config_path: &Path,
-    in_flight: Arc<AtomicUsize>,
-) -> Result<(), BridgeError> {
-    // The sign-in of this user gives the device its tokens.
-    let auth = bridge::DeviceAuth::Grant {
-        home: home.to_owned(),
-    };
+async fn run_bridge(config_path: &Path, in_flight: Arc<AtomicUsize>) -> Result<(), BridgeError> {
     let prepared = bridge::prepare(&StartOptions {
         url: None,
         config_path: config_path.to_owned(),
-        auth: auth.clone(),
+        open_browser: true,
+        setup_code: None,
     })
     .await?;
     let mut bridge = Bridge::new(RunOptions {
         config_path: config_path.to_owned(),
         control_plane: prepared.config.control_plane,
-        auth,
         timings: Timings::default(),
         sync: prepared.sync,
         update: prepared.update,

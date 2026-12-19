@@ -133,7 +133,7 @@ export default function DreamerPage() {
         <div className="flex items-center gap-2">
           {lastRun && (
             <span
-              className="flex max-w-80 items-center gap-1.5 truncate text-sm text-muted-foreground"
+              className="flex max-w-28 items-center gap-1.5 truncate text-sm text-muted-foreground sm:max-w-80"
               title={runStatusLabel(lastRun)}
             >
               {isRunActive(lastRun) && (
@@ -278,8 +278,11 @@ const RUN_LISTS = { proposals: ProposalsTab, insights: InsightsTab };
 /** How many of each person's newest sessions a run can read. */
 const RUN_SESSIONS = [100, 300, 500];
 
-/** The same, in the local app: one person's newest sessions. */
-const LOCAL_RUN_SESSIONS = [20, 50, 100];
+/**
+ * The same, in the local app: one person's newest sessions. Five is a first
+ * try of a new key and models at a small cost.
+ */
+const LOCAL_RUN_SESSIONS = [5, 20, 50, 100];
 
 const TABS: { id: TabId; label: string }[] = [
   { id: "proposals", label: "Proposals" },

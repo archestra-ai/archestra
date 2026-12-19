@@ -1,10 +1,11 @@
+import { EMBEDDING_BATCH_SIZE } from "@archestra/shared";
 import { eq } from "drizzle-orm";
 import { HttpResponse, http } from "msw";
 import db, { schema } from "@/database";
 import { OrganizationModel } from "@/models";
 import { describe, expect, test } from "@/test";
 import { useMswServer } from "@/test/msw";
-import { embedBatchRaw } from "./embedder";
+import { rawEmbedder } from "./embedder";
 import { EmbeddingModelNotConfigured } from "./errors";
 
 const BASE_URL = "https://embed.test/v1";
@@ -13,7 +14,7 @@ const SECRET = "what the person did in the session";
 const DIMENSIONS = 4;
 const server = useMswServer();
 
-describe("embedBatchRaw", () => {
+describe("rawEmbedder", () => {
   test("returns the vectors in input order", async ({
     makeOrganization,
     makeSecret,
@@ -156,6 +157,40 @@ describe("embedBatchRaw", () => {
     expect(vectors).toEqual(texts.map((text) => vectorOf(text)));
   });
 
+  test("a client that sends one request per text takes as many texts at once as it sends", async ({
+    makeOrganization,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const org = await makeOrganization();
+    const batchSizeOf = async (
+      provider: "openai" | "bedrock",
+      model: string,
+    ) => {
+      await configureEmbedding({
+        org,
+        makeSecret,
+        makeLlmProviderApiKey,
+        model,
+        provider,
+      });
+      return (await rawEmbedder(org.id, { source: SOURCE })).batchSize;
+    };
+
+    // Titan takes one text per InvokeModel call, eight calls at a time.
+    expect(await batchSizeOf("bedrock", "amazon.titan-embed-image-v1")).toBe(8);
+    expect(await batchSizeOf("bedrock", "amazon.titan-embed-text-v2:0")).toBe(
+      8,
+    );
+    // Cohere Embed on Bedrock, like the OpenAI API, takes a batch per call.
+    expect(await batchSizeOf("bedrock", "cohere.embed-v4:0")).toBe(
+      EMBEDDING_BATCH_SIZE,
+    );
+    expect(await batchSizeOf("openai", "text-embedding-3-small")).toBe(
+      EMBEDDING_BATCH_SIZE,
+    );
+  });
+
   test("throws a typed error when no embedding model is configured", async ({
     makeOrganization,
   }) => {
@@ -170,6 +205,14 @@ describe("embedBatchRaw", () => {
 
 // === helpers ===
 
+async function embedBatchRaw(
+  organizationId: string,
+  texts: string[],
+  opts: { source: typeof SOURCE },
+) {
+  return (await rawEmbedder(organizationId, opts)).embed(texts);
+}
+
 async function configureEmbedding(params: {
   org: { id: string };
   makeSecret: (overrides: {
@@ -178,15 +221,16 @@ async function configureEmbedding(params: {
   makeLlmProviderApiKey: (
     organizationId: string,
     secretId: string | null,
-    overrides: { provider: "openai"; baseUrl: string },
+    overrides: { provider: "openai" | "bedrock"; baseUrl: string },
   ) => Promise<{ id: string }>;
   model: string;
+  provider?: "openai" | "bedrock";
 }) {
   const secret = await params.makeSecret({
     secret: { apiKey: "test-key" },
   });
   const key = await params.makeLlmProviderApiKey(params.org.id, secret.id, {
-    provider: "openai",
+    provider: params.provider ?? "openai",
     baseUrl: BASE_URL,
   });
   await OrganizationModel.patch(params.org.id, {

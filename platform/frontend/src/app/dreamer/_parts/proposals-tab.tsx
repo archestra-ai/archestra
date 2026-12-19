@@ -128,7 +128,9 @@ const columnsFor = (query: string): ColumnDef<DreamerProposal>[] => [
     id: "budget",
     header: "Budget",
     size: 100,
-    cell: ({ row }) => <span>{budgetLabel(row.original.body.budget)}</span>,
+    cell: ({ row }) => (
+      <span>{budgetLabel(row.original.body.budget_tokens)}</span>
+    ),
   },
   {
     id: "pieces",

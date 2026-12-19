@@ -75,6 +75,9 @@ struct Brief<'a> {
     rejected_feedback: &'a [Value],
     dismissed_insight_keys: &'a [String],
     merged_proposals: &'a [MergedProposal],
+    /// Left out when there is none: every repository scope's brief.
+    #[serde(skip_serializing_if = "<[String]>::is_empty")]
+    repo_skill_names: &'a [String],
 }
 
 fn checkout(input: &CuratorInput) -> Result<Option<Checkout>, CuratorError> {
@@ -169,6 +172,7 @@ pub async fn run(input: CuratorInput) -> Result<CuratorOutput, CuratorError> {
         rejected_feedback: &input.rejected_feedback,
         dismissed_insight_keys: &input.dismissed_insight_keys,
         merged_proposals: &input.merged_proposals,
+        repo_skill_names: &input.repo_skill_names,
     };
     let message = format!(
         "Curation input:\n```json\n{}\n```",

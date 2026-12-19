@@ -26,14 +26,13 @@
       }
     ],
     "weight": 0.5697159968434247,
-    "budget": 52,
+    "budget_tokens": 645,
     "fit": {
-      "changed_lines": 1,
-      "positive_net": 1,
-      "net_lines": 1,
-      "allowed_growth": 51,
-      "base_lines": 1,
-      "context_cap": 150
+      "changed_tokens": 15,
+      "net_tokens": 15,
+      "allowed_growth_tokens": 644,
+      "base_tokens": 2,
+      "context_cap_tokens": 2000
     },
     "handoff": null,
     "new_skill": null

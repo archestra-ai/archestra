@@ -893,7 +893,7 @@ impl Tool for ResolveTargetTool {
     fn definition(&self) -> ToolDefinition {
         definition(
             "resolve_target",
-            "Resolve where a change for the cited evidence would land. For a file: the destination, its current text and hash, base_lines (L), context_cap (E, null for scripts and configs), remaining_budget_lines (lines you may insert or replace; deletions cost 0) and allowed_growth_lines (how much the file may grow net; your own deletions in the same change free room). For repo_handoff / personal_handoff: the scope. Or an abstain reason. Call it before submit_proposal for every target, each additional file included.",
+            "Resolve where a change for the cited evidence would land. For a file: the destination, its current text and hash, base_tokens (T), context_cap_tokens (E, null for scripts and configs), remaining_budget_tokens (estimated tokens, about 4 characters each, you may insert or rewrite; deletions cost 0) and remaining_growth_tokens (how many tokens the file may grow by, net; your own deletions in the same change free room). For repo_handoff: the scope. Or an abstain reason. Call it before submit_proposal for every target, each additional file included.",
             json!({
                 "type": "object",
                 "properties": {
@@ -936,7 +936,7 @@ impl Tool for SubmitProposalTool {
     fn definition(&self) -> ToolDefinition {
         definition(
             "submit_proposal",
-            "Submit one proposal for a resolved target. The host validates it and answers accepted or rejected with a reason. A handoff has no edits and a handoff brief; a repository setup may change several files at once with additional_files, all within one remaining_budget_lines.",
+            "Submit one proposal for a resolved target: once per file target, its other files in additional_files, and a handoff once per distinct problem and owner. The host validates it and answers accepted or rejected with a reason. A handoff has no edits and a handoff brief; a repository setup may change several files at once with additional_files, all within one remaining_budget_tokens.",
             json!({
                 "type": "object",
                 "properties": {
@@ -946,7 +946,7 @@ impl Tool for SubmitProposalTool {
                     "edits": edits_schema(),
                     "references": {
                         "type": ["array", "null"],
-                        "description": "Only for new_skill: files of references/ for deep or branching detail, so SKILL.md stays a short router. Each file has the same line budget.",
+                        "description": "Only for new_skill: files of references/ for deep or branching detail, so SKILL.md stays a short router. Each file has the same token budget.",
                         "items": {
                             "type": "object",
                             "properties": {
@@ -972,20 +972,21 @@ impl Tool for SubmitProposalTool {
                     },
                     "handoff": {
                         "type": ["object", "null"],
-                        "description": "Required for change handoff, absent otherwise. owner coding_agent: a product or multi-module bug that needs code and tests (repo_handoff only). owner human: a process, review, permission, ownership or external infrastructure decision.",
+                        "description": "Required for change handoff, absent otherwise. One owner, one problem, one done_condition; hand off unrelated failures separately. owner coding_agent: a product or multi-module bug that needs code and tests. owner human: a process, review, permission, ownership or external infrastructure decision.",
                         "properties": {
                             "title": {"type": "string"},
                             "owner": {"type": "string", "enum": ["coding_agent", "human"]},
                             "problem": {"type": "string", "description": "The observed symptoms and their impact."},
-                            "recommended_action": {"type": "string", "description": "The concrete next step; for a coding agent, the brief it starts from."}
+                            "recommended_action": {"type": "string", "description": "The concrete next step; for a coding agent, the brief it starts from."},
+                            "done_condition": {"type": "string", "description": "What anyone can observe once the problem is gone: a check that passes, a review time, a permission granted."}
                         },
-                        "required": ["title", "owner", "problem", "recommended_action"],
+                        "required": ["title", "owner", "problem", "recommended_action", "done_condition"],
                         "additionalProperties": false
                     },
                     "citations": {"type": "array", "items": {"type": "string"}},
                     "grounding": {
                         "type": "array",
-                        "description": "Concrete facts of this repo or tool the change rests on. evidence: a fact the cited sessions show, only for a handoff.",
+                        "description": "Concrete facts of this repo or tool the change rests on, one fact per entry, each value exactly as the source has it. evidence: a fact the cited sessions show, only for a handoff; its value is a short phrase copied verbatim from the evidence file, not a paraphrase.",
                         "items": {
                             "type": "object",
                             "properties": {
@@ -1050,9 +1051,9 @@ fn edits_schema() -> Value {
 fn target_schema() -> Value {
     json!({
         "type": "object",
-        "description": "kind is one of repo_file {rel_path}, repo_skill {skill_path}, personal_settings {path}, personal_skill {name}, personal_rule {}, repo_handoff {}, personal_handoff {}. Give only the selector of the kind; leave the others out, empty or null.",
+        "description": "kind is one of repo_file {rel_path}, repo_skill {skill_path}, personal_settings {path}, personal_skill {name}, personal_rule {}, repo_handoff {}. Give only the selector of the kind; leave the others out, empty or null.",
         "properties": {
-            "kind": {"type": "string", "enum": ["repo_file", "repo_skill", "personal_settings", "personal_skill", "personal_rule", "repo_handoff", "personal_handoff"]},
+            "kind": {"type": "string", "enum": ["repo_file", "repo_skill", "personal_settings", "personal_skill", "personal_rule", "repo_handoff"]},
             "rel_path": {"type": ["string", "null"]},
             "skill_path": {"type": ["string", "null"]},
             "path": {"type": ["string", "null"]},

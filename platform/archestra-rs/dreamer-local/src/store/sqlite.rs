@@ -2,6 +2,7 @@
 //! writer). Migrations are numbered SQL files applied in order at open and tracked with
 //! `PRAGMA user_version`; they only add, so a newer database still reads here.
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
@@ -440,6 +441,21 @@ fn proposal_rows(
 
 /// Each proposal's Sink: a personal one may be applied here unless it is labeled bad or a
 /// newer proposal of the same intent supersedes it.
+/// The order proposals are listed and stepped through, as the cloud lists them: the heaviest
+/// first (one whose body has no weight last), then the one more pieces support, then by id.
+fn review_order(a: &Proposal, b: &Proposal) -> Ordering {
+    let weight = |p: &Proposal| p.body.get("weight").and_then(Value::as_f64);
+    let by_weight = match (weight(a), weight(b)) {
+        (Some(a), Some(b)) => b.total_cmp(&a),
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (None, None) => Ordering::Equal,
+    };
+    by_weight
+        .then_with(|| b.support_pieces.cmp(&a.support_pieces))
+        .then_with(|| a.id.cmp(&b.id))
+}
+
 fn with_sinks(conn: &Connection, rows: Vec<ProposalRow>) -> Result<Vec<Proposal>, StoreError> {
     let newest = newest_by_intent(conn)?;
     Ok(rows
@@ -1082,7 +1098,9 @@ impl Store for SqliteStore {
             .into_iter()
             .filter(|row| owner_keeps(owner, &row.proposal.scope))
             .collect();
-        with_sinks(&conn, rows)
+        let mut proposals = with_sinks(&conn, rows)?;
+        proposals.sort_by(review_order);
+        Ok(proposals)
     }
 
     fn proposal(&self, id: &str) -> Result<Option<ProposalDetail>, StoreError> {

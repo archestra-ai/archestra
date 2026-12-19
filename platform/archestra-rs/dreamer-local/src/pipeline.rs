@@ -20,7 +20,7 @@ use dreamer_core::partition::InsightId;
 use dreamer_core::sink::{
     BatchContext, CorpusStats, FrozenTarget, LivePiece, OrgId, OwnerId, PersonalInventory,
 };
-use dreamer_core::weight::{LineBudget, PieceFriction, WeightConfig, WeightInputs, weight};
+use dreamer_core::weight::{PieceFriction, TokenBudget, WeightConfig, WeightInputs, weight};
 use dreamer_core::{
     AgentScope, CanonicalRepo, Entry, EntryOrigin, GrouperLaneInput, GrouperState, InsightKind,
     MinerOutcome, MinerPlan, NextIds, Prompt, PromptLabels, Record, Role, Thresholds,
@@ -146,7 +146,7 @@ pub struct InsightSummary {
     pub what: String,
     pub description: String,
     pub weight: f64,
-    pub budget_lines: u32,
+    pub budget_tokens: u32,
     /// Distinct sessions: the continuations of one session after a compaction are one.
     pub sessions: usize,
     /// Distinct pieces (a session's parts between compactions): what the weight counts.
@@ -477,7 +477,7 @@ async fn run_stages<L: Llm>(
             what: facts.what,
             description: facts.description,
             weight: w,
-            budget_lines: budget.0,
+            budget_tokens: budget.0,
             sessions: facts.sessions,
             pieces: facts.pieces,
             days: facts.days,
@@ -743,7 +743,7 @@ struct Weigher<'a> {
 }
 
 impl Weigher<'_> {
-    fn weigh(&self, scope: &Scope, p: &Prepared) -> (f64, LineBudget) {
+    fn weigh(&self, scope: &Scope, p: &Prepared) -> (f64, TokenBudget) {
         let newest = p.days.last().copied().unwrap_or(self.now);
         let w = weight(
             &WeightInputs {
@@ -804,7 +804,7 @@ impl<L: Llm> Curation<'_, L> {
         let scope = repo
             .cloned()
             .map_or_else(|| Scope::Personal(self.owner.clone()), Scope::Repo);
-        let budgets: BTreeMap<&InsightId, (f64, LineBudget)> = members
+        let budgets: BTreeMap<&InsightId, (f64, TokenBudget)> = members
             .iter()
             .map(|p| (&p.evidence.id, self.weigher.weigh(&scope, p)))
             .collect();
@@ -823,7 +823,7 @@ impl<L: Llm> Curation<'_, L> {
                 let (w, budget) = budgets
                     .get(&facts.insight_id)
                     .copied()
-                    .unwrap_or((0.0, LineBudget(0)));
+                    .unwrap_or((0.0, TokenBudget(0)));
                 let mut detail = match serde_json::to_value(facts) {
                     Ok(serde_json::Value::Object(detail)) => detail,
                     _ => JsonObject::new(),
@@ -831,7 +831,7 @@ impl<L: Llm> Curation<'_, L> {
                 // The brief carries the id itself.
                 detail.remove("insight_id");
                 detail.insert("weight".into(), json!(w));
-                detail.insert("budget_lines".into(), json!(budget.0));
+                detail.insert("budget_tokens".into(), json!(budget.0));
                 InsightBrief {
                     insight_id: dreamer_curator_agent::ipc::InsightId(facts.insight_id.0.clone()),
                     detail,
@@ -855,11 +855,11 @@ impl<L: Llm> Curation<'_, L> {
                 uploaders: stats.users,
             },
             weight: self.weigher.config,
-            batch_budget: budgets
+            batch_budget_tokens: budgets
                 .values()
                 .map(|(_, b)| *b)
                 .max()
-                .unwrap_or(LineBudget(0)),
+                .unwrap_or(TokenBudget(0)),
             dismissals: Vec::new(),
             checkout: snapshot.as_ref().map(|s| s.index.clone()),
             personal: BTreeMap::from([(OwnerId(OWNER.to_owned()), self.inventory.clone())]),
@@ -1214,9 +1214,9 @@ async fn curate<L: Llm>(
         "uploaders": ctx.corpus.uploaders,
     });
     let budgets = json!({
-        "batch_lines": ctx.batch_budget.0,
-        "max_lines": ctx.weight.max_lines,
-        "context_cap": ctx.weight.context_cap,
+        "batch_budget_tokens": ctx.batch_budget_tokens.0,
+        "max_tokens": ctx.weight.max_tokens,
+        "context_cap_tokens": ctx.weight.context_cap_tokens,
     });
     let host = Arc::new(Mutex::new(ScopeHost::new(
         ctx,
@@ -1309,6 +1309,8 @@ async fn curate<L: Llm>(
         dismissed_insight_keys: Vec::new(),
         // A local run has no pull requests, so no proposal of it has landed.
         merged_proposals: Vec::new(),
+        // A local run knows of no repository skill its person uploaded.
+        repo_skill_names: Vec::new(),
         system_prompt: curator_agent_system_prompt(scope),
         model: config.models.curator.clone(),
         max_turns: config.curator_max_turns,

@@ -10,8 +10,10 @@ import { sortedKeys } from "../../../dreamer-curator-agent";
 import { dreamerCore } from "../../core";
 import type { RunContext } from "../../run/context";
 import type { InsightEvidence } from "./evidence";
+import { standingLanded } from "./landed";
 import {
   type RejectedFeedback,
+  startOver,
   unique,
   type CuratorProgress,
 } from "./progress";
@@ -135,7 +137,12 @@ function dismissalsOn(
           destination,
           pieces: item.pieces.map(dreamerPieceId),
           prompts: item.prompts,
-          recipient: item.recipient,
+          // A dismissed handoff holds for its issue alone, not for a
+          // sibling handoff of another problem on the same sessions.
+          handoff:
+            item.targetType === "proposal" && item.changeKind === "handoff"
+              ? { issue_key: item.intentKey, fingerprint: item.fingerprint }
+              : null,
         });
       }
     }
@@ -179,9 +186,9 @@ function dismissedDestination(
 
 /**
  * Recheck a restored plan's feedback before any scope asks the model again:
- * an unfinished scope whose rejected item or dismissal no longer stands
- * loses it with its turns and receipts and starts over. Feedback given since is
- * not added. Whether a scope changed.
+ * an unfinished scope whose rejected item, dismissal or landed proposal no
+ * longer stands loses it with its turns and receipts and starts over.
+ * Feedback given since is not added. Whether a scope changed.
  */
 export async function revalidateScopes(
   run: RunContext,
@@ -223,8 +230,10 @@ export async function revalidateScopes(
     const dismissedInsights = scope.input.dismissed_insight_keys.filter((id) =>
       insightsNow.has(id),
     );
+    const landed = await standingLanded(run.organizationId, scope);
     if (
       kept.length === scope.rejected.length &&
+      landed.length === scope.landed.length &&
       dismissals.length === scope.context.dismissals.length &&
       dismissedInsights.length === scope.input.dismissed_insight_keys.length
     ) {
@@ -232,10 +241,10 @@ export async function revalidateScopes(
     }
     changed = true;
     scope.rejected = kept;
+    scope.landed = landed;
     scope.context.dismissals = dismissals;
     scope.input.dismissed_insight_keys = dismissedInsights;
-    scope.turns = [];
-    scope.receipts = [];
+    startOver(scope);
   }
   return changed;
 }

@@ -6,7 +6,13 @@ import type {
 } from "@archestra/shared/dreamer";
 import { and, eq, inArray, lt, or, sql } from "drizzle-orm";
 import db, { schema } from "@/database";
-import { proposalCanonicalRepo, proposalCitesOnly } from "./dreamer-visibility";
+import type { DreamerPieceRef } from "@/types/dreamer";
+import {
+  proposalCanonicalRepo,
+  proposalCitesOnly,
+  proposalPieces,
+  proposalRecordIds,
+} from "./dreamer-visibility";
 
 type ApplyRow = typeof schema.dreamerAppliesTable.$inferSelect;
 
@@ -211,7 +217,7 @@ class DreamerApplyModel {
   }
 
   /**
-   * The done applies of one scope's own proposals, with what they changed: a
+   * The done applies of one scope's own proposals: a
    * repository's team proposals whose live citations bind to it, opened as
    * pull requests; or a person's personal proposals whose live citations are
    * all theirs, applied on their computer. Nothing of another scope: a
@@ -220,13 +226,9 @@ class DreamerApplyModel {
   static async findDoneOfScope(params: {
     organizationId: string;
     scope: { repo: string } | { owner: string };
-  }): Promise<
-    Array<{
-      apply: ApplyRow;
-      changeKind: DreamerChangeKind;
-      body: DreamerProposalBody;
-    }>
-  > {
+    /** Only the applies of these proposals, when given. */
+    proposalIds?: string[];
+  }): Promise<ApplyRow[]> {
     const applies = schema.dreamerAppliesTable;
     const proposals = schema.dreamerProposalsTable;
     const ofScope =
@@ -243,12 +245,9 @@ class DreamerApplyModel {
             eq(applies.userId, params.scope.owner),
             proposalCitesOnly(params.scope.owner),
           );
-    return db
-      .select({
-        apply: applies,
-        changeKind: proposals.changeKind,
-        body: proposals.body,
-      })
+    if (params.proposalIds?.length === 0) return [];
+    const rows = await db
+      .select({ apply: applies })
       .from(applies)
       .innerJoin(proposals, eq(proposals.id, applies.proposalId))
       .where(
@@ -256,7 +255,48 @@ class DreamerApplyModel {
           eq(applies.organizationId, params.organizationId),
           eq(proposals.organizationId, params.organizationId),
           eq(applies.state, "done"),
+          params.proposalIds
+            ? inArray(applies.proposalId, params.proposalIds)
+            : undefined,
           ofScope,
+        ),
+      );
+    return rows.map((row) => row.apply);
+  }
+
+  /**
+   * What each of the proposals says and rests on, for a scope's landed
+   * proposals once they are chosen: the aggregates are read for these alone.
+   */
+  static async findLandedBasis(params: {
+    organizationId: string;
+    proposalIds: string[];
+  }): Promise<
+    Array<{
+      proposalId: string;
+      changeKind: DreamerChangeKind;
+      body: DreamerProposalBody;
+      /** The records the proposal rests on (`proposalRecordIds`). */
+      recordIds: string[];
+      /** Its live citations' pieces, of which a superseded cut has no record. */
+      pieces: DreamerPieceRef[];
+    }>
+  > {
+    if (params.proposalIds.length === 0) return [];
+    const proposals = schema.dreamerProposalsTable;
+    return db
+      .select({
+        proposalId: proposals.id,
+        changeKind: proposals.changeKind,
+        body: proposals.body,
+        recordIds: proposalRecordIds(),
+        pieces: proposalPieces(),
+      })
+      .from(proposals)
+      .where(
+        and(
+          eq(proposals.organizationId, params.organizationId),
+          inArray(proposals.id, params.proposalIds),
         ),
       );
   }

@@ -86,7 +86,7 @@ function proposal(
       edits: [],
       grounding: [],
       weight: 1,
-      budget: 20,
+      budget_tokens: 250,
       fit: null,
       additional_files: [],
       handoff: null,

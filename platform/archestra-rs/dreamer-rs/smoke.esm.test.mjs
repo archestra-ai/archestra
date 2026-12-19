@@ -30,6 +30,8 @@ const infallible = {
     JSON.stringify({ from: 0, to: 0 }),
   ],
 };
+// A fallible export whose later arguments are no strings gets only its JSON.
+const jsonOnly = new Set(["lanesPlan"]);
 for (const name of esmKeys) {
   const fn = mod[name];
   assert.equal(typeof fn, "function", name);
@@ -37,7 +39,8 @@ for (const name of esmKeys) {
     assert.notEqual(fn(...infallible[name]), undefined, name);
     continue;
   }
-  assert.throws(() => fn("not json", "not json", "not json"), (error) => {
+  const args = jsonOnly.has(name) ? ["not json"] : ["not json", "not json", "not json"];
+  assert.throws(() => fn(...args), (error) => {
     assert.match(error.code, /^ARCHESTRA_DREAMER_/, name);
     return true;
   });

@@ -80,6 +80,12 @@ pub struct CuratorInput {
     /// Earlier proposals of this scope that landed, so the agent can tell guidance that came too
     /// late from guidance that did not work.
     pub merged_proposals: Vec<MergedProposal>,
+    /// A personal scope's only: the names of the repository skills its person already has, which
+    /// a new personal skill must not take. Never set for a repository scope, whose brief is
+    /// shared.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub repo_skill_names: Vec<String>,
     pub system_prompt: String,
     pub model: String,
     #[serde(default = "default_max_turns")]
@@ -333,8 +339,6 @@ pub enum TargetRef {
     PersonalRule,
     /// A handoff for the repository's team: no file.
     RepoHandoff,
-    /// A handoff for one person: no file.
-    PersonalHandoff,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -354,19 +358,20 @@ pub enum ResolveTargetResult {
         /// The target's text at the pinned commit; edits anchor on it.
         base_text: String,
         base_hash: String,
-        /// `L`: lines of `base_text`.
-        base_lines: u32,
-        /// `E`: the ceiling an agent-loaded file grows to; `None` for a script or a config.
-        context_cap: Option<u32>,
-        /// How many lines the change may insert or replace; deletions cost nothing.
-        remaining_budget_lines: u32,
-        /// How much the file may grow, net; deletions in the same change free room.
-        allowed_growth_lines: u32,
+        /// `T`: estimated tokens of `base_text`.
+        base_tokens: u32,
+        /// `E` in tokens: the ceiling an agent-loaded file grows to; `None` for a script or a
+        /// config.
+        context_cap_tokens: Option<u32>,
+        /// How many tokens the change may insert or rewrite; deletions cost nothing.
+        remaining_budget_tokens: u32,
+        /// How many tokens the file may grow by, net; deletions in the same change free room.
+        remaining_growth_tokens: u32,
     },
     /// A handoff target: a scope, with no file to edit.
     ResolvedScope {
         destination: String,
-        budget_lines: u32,
+        budget_tokens: u32,
     },
     Abstain {
         reason: String,
@@ -482,6 +487,8 @@ pub struct HandoffBrief {
     pub owner: HandoffOwner,
     pub problem: String,
     pub recommended_action: String,
+    /// What the recipient observes once the problem is gone.
+    pub done_condition: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -506,7 +513,7 @@ mod tests {
             "repo_root": "/work/checkout",
             "corpus_stats": {"n": 12, "m": 3},
             "insights": [{"insight_id": "i-1", "title": "flaky test", "pieces": ["p1"]}],
-            "budgets": {"rule_lines": 4},
+            "budgets": {"batch_budget_tokens": 40},
             "rejected_feedback": [],
             "dismissed_insight_keys": ["k1"],
             "merged_proposals": [{"change": "rule", "path": "AGENTS.md", "merged_at": "2026-12-01T10:00:00Z", "rationale_excerpt": "r"}],
@@ -673,6 +680,7 @@ mod tests {
                 "owner": "human",
                 "problem": "PRs wait two days",
                 "recommended_action": "Add a reviewer",
+                "done_condition": "A pull request is reviewed within a day",
             },
             "citations": ["p1"],
             "grounding": [{"kind": "evidence", "value": "waits for review"}],

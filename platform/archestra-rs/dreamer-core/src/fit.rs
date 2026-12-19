@@ -1,29 +1,35 @@
-//! Whether a proposal's edits fit its line budget. All edits of a batch are anchored against the
+//! Whether a proposal's edits fit its token budget. All edits of a batch are anchored against the
 //! target text frozen at batch start; one `TargetLedger` per target file accounts for them:
 //!
 //! ```text
-//! L              = lines of the frozen base
-//! E              = the context ceiling of the file, or none (a script, a config)
+//! tokens(s)      = ceil(chars(s) / 4)                  // every scalar counts; only "" is 0
+//! T              = tokens of the frozen base
+//! E              = the context ceiling of the file in tokens, or none (a script, a config)
 //! allowed_growth = B                                   if no E
-//!                = 0                                   if L >= E
-//!                = min(E - L, B * (E - L) / E)         else (integer division, multiply first)
-//! changed_lines  = inserted + replaced lines           // blank lines count; deletions are 0
-//! net_lines      = final_lines - L                     // over all edits of the proposal
-//! accept iff changed_lines <= B AND max(0, net_lines) <= allowed_growth
+//!                = 0                                   if T >= E
+//!                = min(E - T, B * (E - T) / E)         else (integer division, multiply first)
+//! changed_tokens = ceil(inserted scalars / 4)          // over the proposal; deletions are 0
+//! net_tokens     = tokens(base with all edits applied) - T
+//! accept iff changed_tokens <= B AND max(0, net_tokens) <= allowed_growth
 //! ```
 //!
-//! A proposal's deletions pay for its own growth only: separate proposals become separate pull
-//! requests, so the batch sums each proposal's positive growth, never a signed net.
+//! Tokens, not lines: a line is free to be as long as a paragraph, a token is not. A proposal's
+//! deletions pay for its own growth only: separate proposals become separate pull requests, so
+//! the batch sums each proposal's positive growth, never a signed net. The batch keeps raw
+//! scalars and rounds the sum once, so small proposals cannot each round to nothing.
 
 use std::collections::BTreeSet;
 use std::ops::RangeInclusive;
 
 use serde::{Deserialize, Serialize};
 
-use crate::weight::LineBudget;
+use crate::weight::TokenBudget;
 
-/// The ceiling `E` a file's growth answers to: `None` for a file no agent loads into its
-/// context (a script, a CI workflow, a settings file, a reference file read on demand).
+/// The estimate's divisor: about four characters a token for English prose and code.
+const CHARS_PER_TOKEN: usize = 4;
+
+/// The ceiling `E` in tokens a file's growth answers to: `None` for a file no agent loads into
+/// its context (a script, a CI workflow, a settings file, a reference file read on demand).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(transparent)]
@@ -39,16 +45,35 @@ pub enum Edit {
     Append { text: String },
 }
 
-/// What one proposal does to one file, against its budget.
+/// What one proposal does to one file, against its budget, in estimated tokens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct FitOutcome {
-    pub changed_lines: u32,
-    pub positive_net: u32,
-    pub net_lines: i32,
-    pub allowed_growth: u32,
-    pub base_lines: u32,
-    pub context_cap: Option<u32>,
+    pub changed_tokens: u32,
+    pub net_tokens: i32,
+    pub allowed_growth_tokens: u32,
+    pub base_tokens: u32,
+    pub context_cap_tokens: Option<u32>,
+}
+
+/// What a batch spent on one file, in raw scalars: rounded only when compared.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct Spent {
+    /// Scalars the accepted proposals inserted.
+    pub changed_chars: u32,
+    /// The sum of each accepted proposal's own positive growth.
+    pub grown_chars: u32,
+}
+
+/// What a proposal may still spend on a file, two separate limits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Remaining {
+    /// `min(B, batch B - batch changed)`: tokens it may insert or rewrite.
+    pub budget_tokens: u32,
+    /// `min(allowed_growth(B), allowed_growth(batch B) - batch growth)`: tokens it may grow
+    /// the file by, net.
+    pub growth_tokens: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
@@ -73,44 +98,56 @@ pub enum FitRejection {
     DeletesProtected { edit: usize },
     #[error("edit {edit} rewrites too large a region to compare: split it into smaller edits")]
     EditTooLarge { edit: usize },
-    #[error("{changed} changed lines, the cap is {cap}")]
+    #[error("{changed} changed tokens, the cap is {cap}")]
     ChangedOverCap { changed: u32, cap: u32 },
     #[error(
-        "the file grows by {net} lines, {allowed} allowed: trim stale or redundant lines in the same edit"
+        "the file grows by {net} tokens, {allowed} allowed: trim stale or redundant text in the same edit"
     )]
     GrowthOverCap { net: u32, allowed: u32 },
-    #[error("the batch changes {changed} lines of this file, the cap is {cap}")]
+    #[error("the batch changes {changed} tokens of this file, the cap is {cap}")]
     BatchChangedOverCap { changed: u32, cap: u32 },
-    #[error("the batch grows this file by {net} lines, {allowed} allowed")]
+    #[error("the batch grows this file by {net} tokens, {allowed} allowed")]
     BatchGrowthOverCap { net: u32, allowed: u32 },
+    #[error(
+        "the anchor of edit {edit} is no longer in the file, and adding its text at the end would grow the file by {net} tokens, {allowed} allowed"
+    )]
+    StaleOverCap { edit: usize, net: u32, allowed: u32 },
+}
+
+/// How far a proposal's edits may grow a file, as its fit allowed: what rendering them on the
+/// file as it is now holds a stale edit's text added at the end to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct GrowthLimit {
+    pub allowed_growth_tokens: u32,
+    pub context_cap_tokens: Option<u32>,
 }
 
 /// The edits accepted so far on one target file of a batch.
 #[derive(Clone, Debug)]
 pub struct TargetLedger {
     base: String,
+    base_chars: usize,
     /// Byte offset where each line of the base starts.
     line_starts: Vec<usize>,
     protected: BTreeSet<usize>,
     context_cap: ContextCap,
     /// `max(B)` over the insights of the batch.
-    batch_budget: LineBudget,
+    batch_budget: TokenBudget,
     accepted: Vec<RangeInclusive<usize>>,
-    changed: u32,
-    /// The sum of each accepted proposal's own positive growth.
-    grown: u32,
+    spent: Spent,
 }
 
 /// One edit, resolved against the base.
 struct Resolved {
     /// Lines of the base it rewrites; `None` for an append.
     span: Option<RangeInclusive<usize>>,
-    changed: usize,
-    delta: i64,
+    /// Scalars a replace inserts; an append's are counted on the applied text.
+    inserted: usize,
 }
 
-/// At most this many line pairs are compared for one edit; a larger rewrite fails fast instead
-/// of spending quadratic time.
+/// At most this many cell pairs (characters, or lines for a protected passage) are compared for
+/// one edit; a larger rewrite fails fast instead of spending quadratic time.
 const MAX_DIFF_CELLS: usize = 4_000_000;
 
 impl TargetLedger {
@@ -120,21 +157,21 @@ impl TargetLedger {
         base: String,
         protected: &[String],
         context_cap: ContextCap,
-        batch_budget: LineBudget,
+        batch_budget: TokenBudget,
     ) -> Self {
         let line_starts = std::iter::once(0)
             .chain(base.match_indices('\n').map(|(i, _)| i + 1))
             .filter(|&i| i < base.len())
             .collect();
         let mut ledger = Self {
+            base_chars: base.chars().count(),
             base,
             line_starts,
             protected: BTreeSet::new(),
             context_cap,
             batch_budget,
             accepted: Vec::new(),
-            changed: 0,
-            grown: 0,
+            spent: Spent::default(),
         };
         let protected = protected
             .iter()
@@ -152,61 +189,90 @@ impl TargetLedger {
         ledger
     }
 
-    pub fn base_lines(&self) -> u32 {
-        saturate(self.line_starts.len())
+    /// What the accepted proposals spent on this file so far.
+    pub fn spent(&self) -> Spent {
+        self.spent
     }
 
-    /// What is left of the batch's cap on this file: `(changed lines, growth)`.
-    pub fn remaining(&self) -> (u32, u32) {
-        let lines = self.line_starts.len();
-        let batch_cap = self.batch_budget.0;
-        (
-            batch_cap.saturating_sub(self.changed),
-            allowed_growth(batch_cap, lines, self.context_cap).saturating_sub(self.grown),
+    /// What a proposal of budget `budget` may still spend on this file.
+    #[cfg(test)]
+    fn remaining(&self, budget: TokenBudget) -> Remaining {
+        remaining(
+            budget,
+            self.batch_budget,
+            self.base_chars,
+            self.context_cap,
+            self.spent,
         )
-    }
-
-    /// The growth a budget of `b` allows on this file.
-    pub fn allowed_growth(&self, b: LineBudget) -> u32 {
-        allowed_growth(b.0, self.line_starts.len(), self.context_cap)
     }
 
     /// Check one proposal's edits against its own budget and what the batch already spent on
     /// this file; record them when they fit.
-    pub fn fit(&mut self, budget: LineBudget, edits: &[Edit]) -> Result<FitOutcome, FitRejection> {
+    pub fn fit(&mut self, budget: TokenBudget, edits: &[Edit]) -> Result<FitOutcome, FitRejection> {
         if edits.is_empty() {
             return Err(FitRejection::NoEdits);
         }
         let cap = budget.0;
+        let cap_chars = (cap as usize).saturating_mul(CHARS_PER_TOKEN);
         let resolved = edits
             .iter()
             .enumerate()
-            .map(|(i, edit)| self.resolve(i, edit, cap))
+            .map(|(i, edit)| self.resolve(i, edit, cap_chars))
             .collect::<Result<Vec<_>, _>>()?;
         self.check_overlaps(&resolved)?;
 
-        let changed = saturate(resolved.iter().map(|r| r.changed).sum::<usize>());
-        let delta: i64 = resolved.iter().map(|r| r.delta).sum();
-        let net = positive(delta);
-        let lines = self.line_starts.len();
+        // One rendering, the one the pull request gets: what appends add is what they add to
+        // it, separator newlines included.
+        let applied_chars = apply(&self.base, edits)?.text.chars().count();
+        let appended = match edits.iter().any(|e| matches!(e, Edit::Append { .. })) {
+            true => {
+                let replaces: Vec<Edit> = edits
+                    .iter()
+                    .filter(|e| matches!(e, Edit::Replace { .. }))
+                    .cloned()
+                    .collect();
+                let replaced_chars = apply(&self.base, &replaces)?.text.chars().count();
+                applied_chars.saturating_sub(replaced_chars)
+            }
+            false => 0,
+        };
+        let inserted = resolved
+            .iter()
+            .map(|r| r.inserted)
+            .sum::<usize>()
+            .saturating_add(appended);
+        let changed = tokens(inserted);
         if changed > cap {
             return Err(FitRejection::ChangedOverCap { changed, cap });
         }
-        let allowed = allowed_growth(cap, lines, self.context_cap);
-        if net > allowed {
-            return Err(FitRejection::GrowthOverCap { net, allowed });
+        let base_tokens = tokens(self.base_chars);
+        let net = i64::from(tokens(applied_chars)) - i64::from(base_tokens);
+        let growth = positive(net);
+        let allowed = allowed_growth(cap, base_tokens, self.context_cap);
+        if growth > allowed {
+            return Err(FitRejection::GrowthOverCap {
+                net: growth,
+                allowed,
+            });
         }
 
+        let spent = Spent {
+            changed_chars: self.spent.changed_chars.saturating_add(saturate(inserted)),
+            grown_chars: self
+                .spent
+                .grown_chars
+                .saturating_add(saturate(applied_chars.saturating_sub(self.base_chars))),
+        };
         let batch_cap = self.batch_budget.0;
-        let batch_changed = self.changed.saturating_add(changed);
+        let batch_changed = tokens(spent.changed_chars as usize);
         if batch_changed > batch_cap {
             return Err(FitRejection::BatchChangedOverCap {
                 changed: batch_changed,
                 cap: batch_cap,
             });
         }
-        let batch_grown = self.grown.saturating_add(net);
-        let batch_allowed = allowed_growth(batch_cap, lines, self.context_cap);
+        let batch_grown = growth_tokens(self.base_chars, spent.grown_chars as usize);
+        let batch_allowed = allowed_growth(batch_cap, base_tokens, self.context_cap);
         if batch_grown > batch_allowed {
             return Err(FitRejection::BatchGrowthOverCap {
                 net: batch_grown,
@@ -214,18 +280,16 @@ impl TargetLedger {
             });
         }
 
-        self.changed = batch_changed;
-        self.grown = batch_grown;
+        self.spent = spent;
         self.accepted
             .extend(resolved.into_iter().filter_map(|r| r.span));
         Ok(FitOutcome {
-            changed_lines: changed,
-            positive_net: net,
-            net_lines: i32::try_from(delta.clamp(i64::from(i32::MIN), i64::from(i32::MAX)))
+            changed_tokens: changed,
+            net_tokens: i32::try_from(net.clamp(i64::from(i32::MIN), i64::from(i32::MAX)))
                 .unwrap_or_default(),
-            allowed_growth: allowed,
-            base_lines: saturate(lines),
-            context_cap: self.context_cap.0,
+            allowed_growth_tokens: allowed,
+            base_tokens,
+            context_cap_tokens: self.context_cap.0,
         })
     }
 
@@ -240,7 +304,12 @@ impl TargetLedger {
             .unwrap_or(self.base.len())
     }
 
-    fn resolve(&self, index: usize, edit: &Edit, cap: u32) -> Result<Resolved, FitRejection> {
+    fn resolve(
+        &self,
+        index: usize,
+        edit: &Edit,
+        cap_chars: usize,
+    ) -> Result<Resolved, FitRejection> {
         let (anchor, with) = match edit {
             Edit::Append { text } if text.trim().is_empty() => {
                 return Err(FitRejection::NoOpEdit { edit: index });
@@ -248,32 +317,32 @@ impl TargetLedger {
             Edit::Replace { anchor, with } if anchor == with => {
                 return Err(FitRejection::NoOpEdit { edit: index });
             }
-            Edit::Append { text } => {
-                let added = text.split_inclusive('\n').count();
+            Edit::Append { .. } => {
                 return Ok(Resolved {
                     span: None,
-                    changed: added,
-                    delta: added as i64,
+                    inserted: 0,
                 });
             }
             Edit::Replace { anchor, with } => (anchor.as_str(), with.as_str()),
         };
         let start = locate(&self.base, anchor, index)?;
         let (span, old, new) = self.rewrite(start, anchor, with);
-        let (first_line, last_line) = (*span.start(), *span.end());
-        let old_lines: Vec<&str> = old.split_inclusive('\n').map(trim_newline).collect();
-        let new_lines: Vec<&str> = new.split_inclusive('\n').map(trim_newline).collect();
-        let kept = kept_old_lines(&old_lines, &new_lines, cap)
-            .ok_or(FitRejection::EditTooLarge { edit: index })?;
-        let touches_protected = (first_line..=last_line)
-            .any(|line| self.protected.contains(&line) && !kept.contains(&(line - first_line)));
-        if touches_protected {
-            return Err(FitRejection::DeletesProtected { edit: index });
+        let too_large = FitRejection::EditTooLarge { edit: index };
+        if span.clone().any(|line| self.protected.contains(&line)) {
+            let first_line = *span.start();
+            let old_lines: Vec<&str> = old.split_inclusive('\n').map(trim_newline).collect();
+            let new_lines: Vec<&str> = new.split_inclusive('\n').map(trim_newline).collect();
+            let kept = kept_old_lines(&old_lines, &new_lines).ok_or(too_large)?;
+            if span
+                .clone()
+                .any(|line| self.protected.contains(&line) && !kept.contains(&(line - first_line)))
+            {
+                return Err(FitRejection::DeletesProtected { edit: index });
+            }
         }
         Ok(Resolved {
-            span: Some(first_line..=last_line),
-            changed: new_lines.len() - kept.len(),
-            delta: new_lines.len() as i64 - old_lines.len() as i64,
+            span: Some(span),
+            inserted: inserted_chars(&old, &new, cap_chars).ok_or(too_large)?,
         })
     }
 
@@ -320,7 +389,6 @@ impl TargetLedger {
         Ok(())
     }
 }
-
 /// A file with a proposal's edits applied.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -339,6 +407,35 @@ pub struct Applied {
 /// that changed since the base, a second occurrence may be another edit's text. Edits on the
 /// same lines are refused as `fit` refuses them.
 pub fn apply(file: &str, edits: &[Edit]) -> Result<Applied, FitRejection> {
+    render(file, edits).map(|(applied, _)| applied)
+}
+
+/// [`apply`] on the file as it is now, which may have changed since the base the edits fit:
+/// when a stale edit's text went at the end, the file may grow by no more than `limit` allows,
+/// toward its ceiling too. Text the fit never counted must not take the file past either.
+pub fn apply_within(
+    file: &str,
+    edits: &[Edit],
+    limit: GrowthLimit,
+) -> Result<Applied, FitRejection> {
+    let (applied, stale_added) = render(file, edits)?;
+    let Some(edit) = stale_added else {
+        return Ok(applied);
+    };
+    let before = estimate_tokens(file);
+    let net = estimate_tokens(&applied.text).saturating_sub(before);
+    let allowed = match limit.context_cap_tokens {
+        Some(cap) => limit.allowed_growth_tokens.min(cap.saturating_sub(before)),
+        None => limit.allowed_growth_tokens,
+    };
+    match net > allowed {
+        true => Err(FitRejection::StaleOverCap { edit, net, allowed }),
+        false => Ok(applied),
+    }
+}
+
+/// [`apply`], and the first stale edit whose text went at the end, if any did.
+fn render(file: &str, edits: &[Edit]) -> Result<(Applied, Option<usize>), FitRejection> {
     struct Replace<'a> {
         edit: usize,
         bytes: std::ops::Range<usize>,
@@ -347,10 +444,10 @@ pub fn apply(file: &str, edits: &[Edit]) -> Result<Applied, FitRejection> {
     }
     enum AtEnd<'a> {
         Append(&'a str),
-        Stale(&'a str),
+        Stale(usize, &'a str),
     }
     // Only its view of the file's lines is used; its copy of the file becomes the result.
-    let view = TargetLedger::new(file.to_owned(), &[], ContextCap(None), LineBudget(0));
+    let view = TargetLedger::new(file.to_owned(), &[], ContextCap(None), TokenBudget(0));
     let mut replaces = Vec::new();
     let mut at_end = Vec::new();
     let mut stale = Vec::new();
@@ -367,7 +464,7 @@ pub fn apply(file: &str, edits: &[Edit]) -> Result<Applied, FitRejection> {
                 Err(empty @ FitRejection::EmptyAnchor { .. }) => return Err(empty),
                 Err(_) => {
                     stale.push(edit);
-                    at_end.push(AtEnd::Stale(added_lines(anchor, with)));
+                    at_end.push(AtEnd::Stale(edit, added_lines(anchor, with)));
                 }
             },
         }
@@ -379,11 +476,17 @@ pub fn apply(file: &str, edits: &[Edit]) -> Result<Applied, FitRejection> {
     for r in replaces {
         text.replace_range(r.bytes, r.with);
     }
+    let mut stale_added = None;
     for added in at_end {
         let added = match added {
             AtEnd::Append(added) => added,
-            AtEnd::Stale(added) if text.contains(added.trim()) => continue,
-            AtEnd::Stale(added) => added,
+            AtEnd::Stale(_, added) if text.contains(added.trim()) => continue,
+            AtEnd::Stale(edit, added) => {
+                if !added.trim().is_empty() {
+                    stale_added = stale_added.or(Some(edit));
+                }
+                added
+            }
         };
         if added.trim().is_empty() {
             continue;
@@ -396,7 +499,7 @@ pub fn apply(file: &str, edits: &[Edit]) -> Result<Applied, FitRejection> {
             text.push('\n');
         }
     }
-    Ok(Applied { text, stale })
+    Ok((Applied { text, stale }, stale_added))
 }
 
 /// What a stale replace adds: when `with` keeps `anchor` whole, the lines it adds before or after
@@ -445,23 +548,53 @@ fn overlap_after(spans: &[(usize, &RangeInclusive<usize>)], k: usize) -> Result<
     }
 }
 
-/// `L`: the lines of `text` as the ledger counts them; a last line without `\n` counts.
-pub fn line_count(text: &str) -> usize {
-    text.lines().count()
+/// The estimated tokens of `s`: every Unicode scalar counts, whitespace and newlines included,
+/// so only the empty string is free.
+pub fn estimate_tokens(s: &str) -> u32 {
+    tokens(s.chars().count())
 }
 
-/// The growth `budget` allows on a file of `lines` lines: all of it with no ceiling, else a share
+pub(crate) fn tokens(chars: usize) -> u32 {
+    saturate(chars.div_ceil(CHARS_PER_TOKEN))
+}
+
+/// The tokens `grown` scalars add to a base of `base` scalars: rounded on the sum, so growth
+/// that rounds to nothing alone still counts once it adds up.
+fn growth_tokens(base: usize, grown: usize) -> u32 {
+    tokens(base.saturating_add(grown)).saturating_sub(tokens(base))
+}
+
+/// What a proposal of budget `budget` may still spend on a file of `base_chars` scalars, after
+/// the batch spent `spent` of its `batch_budget` there. Each limit stands on its own.
+pub fn remaining(
+    budget: TokenBudget,
+    batch_budget: TokenBudget,
+    base_chars: usize,
+    cap: ContextCap,
+    spent: Spent,
+) -> Remaining {
+    let base = tokens(base_chars);
+    let batch_changed = tokens(spent.changed_chars as usize);
+    let batch_grown = growth_tokens(base_chars, spent.grown_chars as usize);
+    Remaining {
+        budget_tokens: budget.0.min(batch_budget.0.saturating_sub(batch_changed)),
+        growth_tokens: allowed_growth(budget.0, base, cap)
+            .min(allowed_growth(batch_budget.0, base, cap).saturating_sub(batch_grown)),
+    }
+}
+
+/// The growth `budget` allows on a file of `base` tokens: all of it with no ceiling, else a share
 /// that shrinks as the file nears `E` and never overshoots it.
-pub fn allowed_growth(budget: u32, lines: usize, cap: ContextCap) -> u32 {
+pub fn allowed_growth(budget: u32, base: u32, cap: ContextCap) -> u32 {
     let Some(e) = cap.0 else {
         return budget;
     };
-    let (lines, e) = (lines as u64, u64::from(e));
-    match lines >= e {
+    let (base, e) = (u64::from(base), u64::from(e));
+    match base >= e {
         true => 0,
-        // e > lines >= 0, so e > 0.
+        // e > base >= 0, so e > 0.
         false => {
-            let room = e - lines;
+            let room = e - base;
             u32::try_from(room.min(u64::from(budget) * room / e)).unwrap_or(u32::MAX)
         }
     }
@@ -483,11 +616,26 @@ fn trim_newline(line: &str) -> &str {
     line.strip_suffix('\n').unwrap_or(line)
 }
 
-/// Indices of the old lines a longest common subsequence keeps in the new text; `None` when the
-/// region is too large to compare. Lines common to both ends are kept outright, so a large anchor
-/// with a small change costs only its changed middle. A middle with more than `cap` new lines
-/// past its old ones is over any budget whatever the diff says, so it fails without one.
-fn kept_old_lines(old: &[&str], new: &[&str], cap: u32) -> Option<BTreeSet<usize>> {
+/// Scalars `new` inserts over `old`: those outside a longest common subsequence, after the
+/// common prefix and suffix. `None` when the middles are too large to compare. A middle with
+/// more than `cap_chars` new scalars past its old ones is over any budget whatever the diff
+/// says, so it counts as all new without one.
+fn inserted_chars(old: &str, new: &str, cap_chars: usize) -> Option<usize> {
+    let old: Vec<char> = old.chars().collect();
+    let new: Vec<char> = new.chars().collect();
+    let (_, old_mid, new_mid) = trim_common(&old, &new);
+    if new_mid.len().saturating_sub(old_mid.len()) > cap_chars {
+        return Some(new_mid.len());
+    }
+    if old_mid.len().saturating_mul(new_mid.len()) > MAX_DIFF_CELLS {
+        return None;
+    }
+    Some(new_mid.len() - lcs_len(old_mid, new_mid))
+}
+
+/// The length of the common prefix of `old` and `new`, and their parts between it and their
+/// common suffix.
+fn trim_common<'a, T: PartialEq>(old: &'a [T], new: &'a [T]) -> (usize, &'a [T], &'a [T]) {
     let prefix = old.iter().zip(new).take_while(|(a, b)| a == b).count();
     let suffix = old[prefix..]
         .iter()
@@ -495,20 +643,38 @@ fn kept_old_lines(old: &[&str], new: &[&str], cap: u32) -> Option<BTreeSet<usize
         .zip(new[prefix..].iter().rev())
         .take_while(|(a, b)| a == b)
         .count();
-    let (old_mid, new_mid) = (
+    (
+        prefix,
         &old[prefix..old.len() - suffix],
         &new[prefix..new.len() - suffix],
-    );
-    let mut kept: BTreeSet<usize> = (0..prefix).chain(old.len() - suffix..old.len()).collect();
-    let over_budget = new_mid.len().saturating_sub(old_mid.len()) > cap as usize;
-    let too_large = old_mid.len().saturating_mul(new_mid.len()) > MAX_DIFF_CELLS;
-    if over_budget || too_large {
-        return match over_budget {
-            // Counted as all new: `fit` rejects it on the cap.
-            true => Some(kept),
-            false => None,
-        };
+    )
+}
+
+/// The length of a longest common subsequence, in two rows of memory.
+fn lcs_len(old: &[char], new: &[char]) -> usize {
+    let mut prev = vec![0usize; new.len() + 1];
+    let mut row = vec![0usize; new.len() + 1];
+    for a in old {
+        for (j, b) in new.iter().enumerate() {
+            row[j + 1] = match a == b {
+                true => prev[j] + 1,
+                false => prev[j + 1].max(row[j]),
+            };
+        }
+        std::mem::swap(&mut prev, &mut row);
     }
+    prev[new.len()]
+}
+
+/// Indices of the old lines a longest common subsequence keeps in the new text; `None` when the
+/// region is too large to compare. Lines common to both ends are kept outright.
+fn kept_old_lines(old: &[&str], new: &[&str]) -> Option<BTreeSet<usize>> {
+    let (prefix, old_mid, new_mid) = trim_common(old, new);
+    if old_mid.len().saturating_mul(new_mid.len()) > MAX_DIFF_CELLS {
+        return None;
+    }
+    let suffix_start = prefix + old_mid.len();
+    let mut kept: BTreeSet<usize> = (0..prefix).chain(suffix_start..old.len()).collect();
     kept.extend(lcs_kept(old_mid, new_mid).into_iter().map(|i| i + prefix));
     Some(kept)
 }
@@ -539,7 +705,6 @@ fn lcs_kept(old: &[&str], new: &[&str]) -> BTreeSet<usize> {
     }
     kept
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -548,6 +713,12 @@ mod tests {
 
     fn lines(n: usize) -> String {
         (0..n).map(|i| format!("line {i}\n")).collect()
+    }
+
+    /// One line of `chars` scalars, its newline included, all `c` but a leading `tag`.
+    fn line(tag: usize, c: char, chars: usize) -> String {
+        let tag = tag.to_string();
+        format!("{tag}{}\n", c.to_string().repeat(chars - tag.len() - 1))
     }
 
     fn replace(anchor: &str, with: &str) -> Edit {
@@ -567,22 +738,39 @@ mod tests {
         b: u32,
         edits: &[Edit],
     ) -> Result<FitOutcome, FitRejection> {
-        TargetLedger::new(base.into(), &[], cap, LineBudget(b)).fit(LineBudget(b), edits)
+        TargetLedger::new(base.into(), &[], cap, TokenBudget(b)).fit(TokenBudget(b), edits)
     }
 
     fn counts(r: Result<FitOutcome, FitRejection>) -> Result<(u32, i32), FitRejection> {
-        r.map(|o| (o.changed_lines, o.net_lines))
+        r.map(|o| (o.changed_tokens, o.net_tokens))
+    }
+
+    #[test]
+    fn every_scalar_counts_and_more_text_never_costs_less() {
+        assert_eq!(estimate_tokens(""), 0);
+        for blank in [" ", "\n", "\r\n", "\t\t\t\t"] {
+            assert_eq!(estimate_tokens(blank), 1, "{blank:?}");
+        }
+        assert_eq!(estimate_tokens("abcd"), 1);
+        assert_eq!(estimate_tokens("abcde"), 2);
+        // Scalars, not bytes.
+        assert_eq!(estimate_tokens("żółw"), 1);
+        let text = "Run `pnpm test` from platform/, not the root.\r\n\n  ";
+        let costs: Vec<u32> = (0..=text.chars().count())
+            .map(|n| estimate_tokens(&text.chars().take(n).collect::<String>()))
+            .collect();
+        assert!(costs.windows(2).all(|w| w[0] <= w[1]), "{costs:?}");
     }
 
     #[test]
     fn allowed_growth_never_overshoots_the_ceiling() {
         let e = |x| ContextCap(Some(x));
-        assert_eq!(allowed_growth(120, 0, e(100)), 100, "L = 0: min(E, B)");
+        assert_eq!(allowed_growth(120, 0, e(100)), 100, "T = 0: min(E, B)");
         assert_eq!(allowed_growth(60, 0, e(100)), 60);
-        assert_eq!(allowed_growth(120, 99, e(100)), 1, "L = E - 1");
-        assert_eq!(allowed_growth(120, 100, e(100)), 0, "L = E");
-        assert_eq!(allowed_growth(120, 101, e(100)), 0, "L = E + 1");
-        // B * (E - L) / E = 60 would overshoot E by 10: clamped to E - L.
+        assert_eq!(allowed_growth(120, 99, e(100)), 1, "T = E - 1");
+        assert_eq!(allowed_growth(120, 100, e(100)), 0, "T = E");
+        assert_eq!(allowed_growth(120, 101, e(100)), 0, "T = E + 1");
+        // B * (E - T) / E = 60 would overshoot E by 10: clamped to E - T.
         assert_eq!(allowed_growth(120, 50, e(100)), 50);
         assert_eq!(allowed_growth(40, 50, e(100)), 20, "multiply first");
         assert_eq!(allowed_growth(120, 1000, NONE), 120, "no ceiling: B");
@@ -593,7 +781,7 @@ mod tests {
     fn apply_lands_every_edit_on_the_file_as_it_was() {
         let file = "Alpha one\nBeta two\n";
         let edits = [replace("Alpha one", "Alpha Beta"), replace("Beta", "Gamma")];
-        assert!(fit_one(file, ContextCap(None), 120, &edits).is_ok());
+        assert!(fit_one(file, NONE, 120, &edits).is_ok());
         let applied = Applied {
             text: "Alpha Beta\nGamma two\n".into(),
             stale: vec![],
@@ -650,6 +838,55 @@ mod tests {
     }
 
     #[test]
+    fn a_stale_edit_added_at_the_end_answers_to_the_growth_its_fit_allowed() {
+        // The fit counted a one-word rewrite; on the live file its anchor is gone, so the whole
+        // new line would go at the end.
+        let base = "- Run the tests.\n";
+        let edits = [replace(
+            "- Run the tests.",
+            "- Run the tests from platform/ with pnpm, never from the repository root.",
+        )];
+        let fit = fit_one(base, ContextCap(Some(100)), 40, &edits).unwrap();
+        let live = "- Run all the tests.\n";
+        let limit = |allowed_growth_tokens, context_cap_tokens| GrowthLimit {
+            allowed_growth_tokens,
+            context_cap_tokens,
+        };
+        let added = apply(live, &edits).unwrap();
+        assert_eq!(added.stale, vec![0]);
+        let net = estimate_tokens(&added.text) - estimate_tokens(live);
+        assert_eq!(
+            apply_within(
+                live,
+                &edits,
+                limit(fit.allowed_growth_tokens, fit.context_cap_tokens)
+            ),
+            Ok(added.clone())
+        );
+        assert_eq!(
+            apply_within(live, &edits, limit(net - 1, None)),
+            Err(FitRejection::StaleOverCap {
+                edit: 0,
+                net,
+                allowed: net - 1
+            })
+        );
+        // A ceilinged file is not pushed past its ceiling either.
+        let cap = estimate_tokens(live) + net - 1;
+        assert_eq!(
+            apply_within(live, &edits, limit(net, Some(cap))),
+            Err(FitRejection::StaleOverCap {
+                edit: 0,
+                net,
+                allowed: net - 1
+            })
+        );
+        // Edits that all land, or a stale one the file has already, are not held to it.
+        assert!(apply_within(base, &edits, limit(0, Some(0))).is_ok());
+        assert!(apply_within(&added.text, &edits, limit(0, Some(0))).is_ok());
+    }
+
+    #[test]
     fn apply_refuses_edits_on_the_same_lines_as_fit_does() {
         let file = "one two\nthree\n";
         for edits in [
@@ -661,50 +898,104 @@ mod tests {
                 first: 0,
                 second: 1,
             };
-            assert_eq!(
-                fit_one(file, ContextCap(None), 120, &edits).map(|_| ()),
-                Err(refused)
-            );
+            assert_eq!(fit_one(file, NONE, 120, &edits).map(|_| ()), Err(refused));
             assert_eq!(apply(file, &edits).map(|_| ()), Err(refused));
         }
     }
 
     #[test]
-    fn counts_inserted_and_replaced_lines_not_deletions() {
+    fn counts_inserted_scalars_not_deletions() {
+        // 6 scalars: 2 tokens.
         let base = "a\nb\nc\n";
         let fit = |edits: &[Edit]| counts(fit_one(base, NONE, 120, edits));
         assert_eq!(fit(&[replace("b\n", "B\n")]), Ok((1, 0)));
         assert_eq!(fit(&[replace("b", "B")]), Ok((1, 0)), "mid-line");
+        assert_eq!(fit(&[replace("b\nc\n", "")]), Ok((0, -1)), "pure deletion");
         assert_eq!(
-            fit(&[replace("b\n", "b\n\nnew\n")]),
-            Ok((2, 2)),
-            "blank counts"
+            counts(fit_one("abcde\n", NONE, 120, &[replace("abcde", "ace")])),
+            Ok((0, -1)),
+            "interior deletion"
         );
-        assert_eq!(fit(&[replace("b\nc\n", "")]), Ok((0, -2)), "pure deletion");
-        assert_eq!(fit(&[replace("b\n", "")]), Ok((0, -1)));
-        assert_eq!(fit(&[replace("b\n", "B")]), Ok((1, -1)), "joins next line");
-        assert_eq!(fit(&[append("d\ne\n")]), Ok((2, 2)));
-        assert_eq!(
-            counts(fit_one("", NONE, 120, &[append("x\ny")])),
-            Ok((2, 2))
-        );
+        assert_eq!(fit(&[append("d\ne\n")]), Ok((1, 1)));
         assert_eq!(
             fit(&[replace("a\n", "A\n"), replace("c\n", "")]),
             Ok((1, -1)),
             "net is over the whole proposal"
         );
-        let out = fit_one(&lines(10), ContextCap(Some(150)), 30, &[append("x\n")]).unwrap();
+        let out = fit_one(&lines(10), ContextCap(Some(2_000)), 300, &[append("x\n")]).unwrap();
         assert_eq!(
             out,
             FitOutcome {
-                changed_lines: 1,
-                positive_net: 1,
-                net_lines: 1,
-                allowed_growth: 28,
-                base_lines: 10,
-                context_cap: Some(150),
+                changed_tokens: 1,
+                net_tokens: 0,
+                // min(E - T, B * (E - T) / E) = min(1982, 297).
+                allowed_growth_tokens: 297,
+                base_tokens: 18,
+                context_cap_tokens: Some(2_000),
             }
         );
+    }
+
+    #[test]
+    fn appends_pay_for_the_text_the_file_gets() {
+        // The separator before an unterminated last line and the newline after the text count.
+        assert_eq!(
+            counts(fit_one("a\nb", NONE, 120, &[append("xyz")])),
+            Ok((2, 1))
+        );
+        assert_eq!(
+            counts(fit_one("", NONE, 120, &[append("x\ny")])),
+            Ok((1, 1))
+        );
+        // "a\n" + "bb\n" + "cc\n": 6 appended scalars.
+        assert_eq!(
+            counts(fit_one("a\n", NONE, 120, &[append("bb"), append("cc\n")])),
+            Ok((2, 1))
+        );
+        // CRLF scalars count; a replace and an append of 1 + 3 scalars round once, to 1.
+        assert_eq!(
+            counts(fit_one(
+                "a\r\nb\r\n",
+                NONE,
+                120,
+                &[replace("b", "B"), append("c\r\n")]
+            )),
+            Ok((1, 1))
+        );
+    }
+
+    #[test]
+    fn punctuation_costs_what_it_inserts() {
+        let base = "Use the tool.\n";
+        assert_eq!(
+            counts(fit_one(base, NONE, 120, &[replace("tool.", "tool!")])),
+            Ok((1, 0))
+        );
+        assert_eq!(
+            counts(fit_one(base, NONE, 120, &[replace("tool.", "tool;.")])),
+            Ok((1, 0))
+        );
+    }
+
+    #[test]
+    fn a_paragraph_stuffed_into_one_line_pays_its_tokens() {
+        // Four 100-scalar lines: T = 100 = E.
+        let base: String = (0..4).map(|i| line(i, 'a', 100)).collect();
+        let first = line(0, 'a', 100);
+        let first = first.trim_end_matches('\n');
+        let paragraph: String = "Keep it short. ".repeat(25).chars().take(370).collect();
+        assert_eq!(paragraph.chars().count(), 370);
+        assert_eq!(estimate_tokens(&paragraph), 93);
+        let stuffed = [replace(first, &format!("{first}{paragraph}"))];
+        assert_eq!(
+            fit_one(&base, ContextCap(Some(100)), 120, &stuffed),
+            Err(FitRejection::GrowthOverCap {
+                net: 93,
+                allowed: 0
+            })
+        );
+        // A file no agent loads takes it within B.
+        assert_eq!(counts(fit_one(&base, NONE, 120, &stuffed)), Ok((93, 93)));
     }
 
     #[test]
@@ -762,48 +1053,48 @@ mod tests {
     #[test]
     fn a_ceilinged_file_grows_only_toward_its_ceiling() {
         let e = ContextCap(Some(100));
-        // L = 50, B = 120: 50 lines of room, not 60.
-        let base = lines(50);
+        // T = 50, B = 120: 50 tokens of room, not 60.
+        let base = line(0, 'a', 200);
         assert_eq!(
-            fit_one(&base, e, 120, &[append(&lines(50))]).map(|o| o.positive_net),
-            Ok(50)
+            counts(fit_one(&base, e, 120, &[append(&line(1, 'b', 200))])),
+            Ok((50, 50))
         );
         assert_eq!(
-            fit_one(&base, e, 120, &[append(&lines(51))]),
+            fit_one(&base, e, 120, &[append(&line(1, 'b', 201))]),
             Err(FitRejection::GrowthOverCap {
                 net: 51,
                 allowed: 50
             })
         );
         // At the ceiling only a net-zero or shrinking edit fits, held by B alone.
-        let full = lines(100);
+        let full: String = (0..4).map(|i| line(i, 'a', 100)).collect();
         assert_eq!(
             fit_one(&full, e, 120, &[append("x\n")]),
             Err(FitRejection::GrowthOverCap { net: 1, allowed: 0 })
         );
-        let rewrite: String = (0..5).map(|i| format!("new {i}\n")).collect();
         assert_eq!(
             counts(fit_one(
                 &full,
                 e,
                 120,
-                &[replace(&lines(5), ""), append(&rewrite)]
+                &[replace(&line(0, 'a', 100), ""), append(&line(9, 'b', 100))]
             )),
-            Ok((5, 0)),
-            "-5 and +5 in one proposal cancel"
+            Ok((25, 0)),
+            "-25 and +25 in one proposal cancel"
         );
         assert_eq!(
-            counts(fit_one(&full, e, 120, &[replace("line 7\n", "")])),
-            Ok((0, -1)),
+            counts(fit_one(&full, e, 120, &[replace(&line(1, 'a', 100), "")])),
+            Ok((0, -25)),
             "trimming"
         );
-        // A file no agent loads grows by B whatever its length.
+        // A file no agent loads grows by B whatever its size.
+        let big = line(0, 'a', 40_000);
         assert_eq!(
-            fit_one(&lines(1000), NONE, 120, &[append(&lines(120))]).map(|o| o.positive_net),
-            Ok(120)
+            counts(fit_one(&big, NONE, 120, &[append(&line(1, 'b', 480))])),
+            Ok((120, 120))
         );
         assert_eq!(
-            fit_one(&lines(1000), NONE, 120, &[append(&lines(121))]),
+            fit_one(&big, NONE, 120, &[append(&line(1, 'b', 481))]),
             Err(FitRejection::ChangedOverCap {
                 changed: 121,
                 cap: 120
@@ -813,78 +1104,163 @@ mod tests {
 
     #[test]
     fn no_deletion_credit_across_proposals() {
-        let e = ContextCap(Some(100));
-        let mut ledger = TargetLedger::new(lines(100), &[], e, LineBudget(30));
+        let full: String = (0..4).map(|i| line(i, 'a', 100)).collect();
+        let mut ledger = TargetLedger::new(full, &[], ContextCap(Some(100)), TokenBudget(30));
         assert_eq!(
-            ledger
-                .fit(LineBudget(30), &[replace(&lines(5), "")])
-                .map(|o| o.net_lines),
-            Ok(-5)
+            counts(ledger.fit(TokenBudget(30), &[replace(&line(0, 'a', 100), "")])),
+            Ok((0, -25))
         );
         // Another proposal is another pull request: the first one's deletion does not pay for it.
         assert_eq!(
-            ledger.fit(LineBudget(30), &[append("x\n")]),
+            ledger.fit(TokenBudget(30), &[append("x\n")]),
             Err(FitRejection::GrowthOverCap { net: 1, allowed: 0 })
         );
-        assert_eq!(ledger.remaining(), (30, 0));
+        assert_eq!(
+            ledger.remaining(TokenBudget(30)),
+            Remaining {
+                budget_tokens: 30,
+                growth_tokens: 0
+            }
+        );
     }
 
     #[test]
     fn the_batch_shares_max_b_per_target() {
-        let mut ledger = TargetLedger::new(lines(20), &[], NONE, LineBudget(15));
-        assert!(ledger.fit(LineBudget(10), &[append(&lines(8))]).is_ok());
+        let mut ledger = TargetLedger::new(line(0, 'a', 80), &[], NONE, TokenBudget(15));
+        assert!(
+            ledger
+                .fit(TokenBudget(10), &[append(&line(1, 'b', 32))])
+                .is_ok()
+        );
         assert_eq!(
-            ledger.fit(LineBudget(10), &[append(&lines(8))]),
+            ledger.fit(TokenBudget(10), &[append(&line(2, 'c', 32))]),
             Err(FitRejection::BatchChangedOverCap {
                 changed: 16,
                 cap: 15
             })
         );
         // A rejected proposal spends nothing.
-        assert!(ledger.fit(LineBudget(10), &[append(&lines(7))]).is_ok());
-        assert_eq!(ledger.remaining(), (0, 0));
-        // Edits of the batch are anchored to the frozen base and may not touch the same lines.
-        let mut ledger = TargetLedger::new(lines(20), &[], NONE, LineBudget(15));
         assert!(
             ledger
-                .fit(LineBudget(10), &[replace("line 3\n", "x\n")])
+                .fit(TokenBudget(10), &[append(&line(3, 'd', 28))])
                 .is_ok()
         );
         assert_eq!(
-            ledger.fit(LineBudget(10), &[replace("line 3\n", "y\n")]),
+            ledger.remaining(TokenBudget(10)),
+            Remaining {
+                budget_tokens: 0,
+                growth_tokens: 0
+            }
+        );
+        // Edits of the batch are anchored to the frozen base and may not touch the same lines.
+        let mut ledger = TargetLedger::new(lines(20), &[], NONE, TokenBudget(15));
+        assert!(
+            ledger
+                .fit(TokenBudget(10), &[replace("line 3\n", "x\n")])
+                .is_ok()
+        );
+        assert_eq!(
+            ledger.fit(TokenBudget(10), &[replace("line 3\n", "y\n")]),
             Err(FitRejection::OverlapsAccepted { edit: 0 })
         );
     }
 
     #[test]
     fn the_batch_growth_also_answers_to_the_ceiling() {
-        // L = 100, E = 150: the batch cap 59 may grow it by min(50, 59 * 50 / 150) = 19.
-        let mut ledger = TargetLedger::new(lines(100), &[], ContextCap(Some(150)), LineBudget(59));
-        assert!(ledger.fit(LineBudget(59), &[append(&lines(15))]).is_ok());
+        // T = 50, E = 100: the batch cap 60 may grow it by min(50, 60 * 50 / 100) = 30.
+        let mut ledger = TargetLedger::new(
+            line(0, 'a', 200),
+            &[],
+            ContextCap(Some(100)),
+            TokenBudget(60),
+        );
+        assert!(
+            ledger
+                .fit(TokenBudget(60), &[append(&line(1, 'b', 100))])
+                .is_ok()
+        );
         assert_eq!(
-            ledger.fit(LineBudget(59), &[append(&lines(5))]),
+            ledger.fit(TokenBudget(60), &[append(&line(2, 'c', 24))]),
             Err(FitRejection::BatchGrowthOverCap {
-                net: 20,
-                allowed: 19
+                net: 31,
+                allowed: 30
             })
         );
-        assert_eq!(ledger.remaining(), (44, 4));
+        assert_eq!(
+            ledger.remaining(TokenBudget(60)),
+            Remaining {
+                budget_tokens: 35,
+                growth_tokens: 5
+            }
+        );
+    }
+
+    #[test]
+    fn growth_that_rounds_to_nothing_still_adds_up_in_the_batch() {
+        // 401 scalars: T = 101, E = 102, so the batch may grow it by 1 token.
+        let mut ledger = TargetLedger::new(
+            line(0, 'a', 401),
+            &[],
+            ContextCap(Some(102)),
+            TokenBudget(1_000),
+        );
+        for tag in 1..=3 {
+            // 2 more scalars round to no token on their own, against the frozen base.
+            assert_eq!(
+                counts(ledger.fit(TokenBudget(1_000), &[append(&format!("{tag}\n"))])),
+                Ok((1, 0)),
+                "{tag}"
+            );
+        }
+        // 401 + 8 scalars: 103 tokens, 2 over the base.
+        assert_eq!(
+            ledger.fit(TokenBudget(1_000), &[append("4\n")]),
+            Err(FitRejection::BatchGrowthOverCap { net: 2, allowed: 1 })
+        );
+    }
+
+    #[test]
+    fn what_is_left_to_change_and_to_grow_are_separate() {
+        // T = 50, E = 100, batch B = 50.
+        let base = format!("{}{}", line(0, 'a', 100), line(1, 'a', 100));
+        let mut ledger = TargetLedger::new(base, &[], ContextCap(Some(100)), TokenBudget(50));
+        assert_eq!(
+            ledger.remaining(TokenBudget(40)),
+            Remaining {
+                budget_tokens: 40,
+                growth_tokens: 20
+            }
+        );
+        // Rewriting 80 scalars in place spends 20 tokens of change and none of growth.
+        let old = line(0, 'a', 100);
+        let new = format!("0{}{}\n", "b".repeat(80), "a".repeat(18));
+        assert_eq!(
+            counts(ledger.fit(TokenBudget(40), &[replace(&old, &new)])),
+            Ok((20, 0))
+        );
+        assert_eq!(
+            ledger.remaining(TokenBudget(40)),
+            Remaining {
+                budget_tokens: 30,
+                growth_tokens: 20
+            }
+        );
     }
 
     #[test]
     fn a_large_rewrite_with_a_small_change_is_cheap_and_a_huge_one_fails_fast() {
         let base = lines(5000);
-        let with = base.replace("line 2500\n", "changed\n");
+        let with = base.replace("line 2500\n", "XYZ\n");
         assert_eq!(
-            counts(fit_one(&base, NONE, 120, &[replace(&base, &with)])),
-            Ok((1, 0))
+            fit_one(&base, NONE, 120, &[replace(&base, &with)]).map(|o| o.changed_tokens),
+            Ok(1)
         );
         let rewritten: String = (0..5000).map(|i| format!("new {i}\n")).collect();
         assert_eq!(
             fit_one(&base, NONE, 120, &[replace(&base, &rewritten)]),
             Err(FitRejection::EditTooLarge { edit: 0 })
         );
-        // Far more new lines than any budget: rejected on the cap, without a diff.
+        // Far more new text than any budget: rejected on the cap, without a diff.
         let grown: String = (0..50_000).map(|i| format!("new {i}\n")).collect();
         assert!(matches!(
             fit_one(&lines(3000), NONE, 120, &[replace(&lines(3000), &grown)]),
@@ -897,8 +1273,8 @@ mod tests {
         let base = "intro\n## Release\nstep 1\nstep 2\noutro\n";
         let protected = ["## Release\nstep 1\nstep 2\n".to_owned()];
         let try_edit = |edit: Edit| {
-            TargetLedger::new(base.into(), &protected, NONE, LineBudget(120))
-                .fit(LineBudget(120), &[edit])
+            TargetLedger::new(base.into(), &protected, NONE, TokenBudget(120))
+                .fit(TokenBudget(120), &[edit])
         };
         assert_eq!(
             try_edit(replace("step 2\n", "")),
@@ -908,17 +1284,18 @@ mod tests {
             try_edit(replace("step 1", "step one")),
             Err(FitRejection::DeletesProtected { edit: 0 })
         );
+        // 9 inserted scalars; 37 + 9 scalars is 12 tokens, 2 over the base.
         assert_eq!(
             counts(try_edit(replace("step 1\n", "step 1\nstep 1.5\n"))),
-            Ok((1, 1))
+            Ok((3, 2))
         );
         assert!(try_edit(replace("intro\n", "")).is_ok());
         // A passage that is no longer in the base protects nothing.
         let mut ledger =
-            TargetLedger::new(base.into(), &["gone".to_owned()], NONE, LineBudget(120));
+            TargetLedger::new(base.into(), &["gone".to_owned()], NONE, TokenBudget(120));
         assert!(
             ledger
-                .fit(LineBudget(120), &[replace("step 2\n", "")])
+                .fit(TokenBudget(120), &[replace("step 2\n", "")])
                 .is_ok()
         );
     }

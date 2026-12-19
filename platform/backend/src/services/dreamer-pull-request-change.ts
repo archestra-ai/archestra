@@ -1,4 +1,7 @@
-import type { DreamerProposalEdit } from "@archestra/shared/dreamer";
+import type {
+  DreamerProposalEdit,
+  DreamerProposalFit,
+} from "@archestra/shared/dreamer";
 import { dreamerCore, wireEdit } from "./dreamer-pipeline/core";
 import { DreamerSinkError, type DreamerSinkProposal } from "./dreamer-sink";
 
@@ -67,7 +70,9 @@ export interface DreamerChangedFile extends DreamerBaseFile {
  * wrote, and replaced with its `new` one; an empty `old` adds `new` at the
  * end. An edit whose `old` text is no longer exactly once in the file adds
  * what is new in it at the end, unless the file has that already; those
- * edits are returned by number, from 1.
+ * edits are returned by number, from 1. What goes at the end may grow the
+ * file no more than its `fit` allowed (null for edits fit before budgets
+ * were in tokens): more fails the file.
  *
  * @internal exported for tests
  */
@@ -75,18 +80,28 @@ export function applyEdits(params: {
   path: string;
   file: string;
   edits: DreamerProposalEdit[];
+  fit: DreamerProposalFit | null;
 }): { text: string; atEnd: number[] } {
-  const { path, file, edits } = params;
+  const { path, file, edits, fit } = params;
   if (edits.length === 0) {
     throw new DreamerSinkError(`The proposal has no edits for ${path}.`);
   }
-  const outcome = dreamerCore.applyEdits({ file, edits: edits.map(wireEdit) });
+  const outcome = dreamerCore.applyEdits({
+    file,
+    edits: edits.map(wireEdit),
+    limit: fit && {
+      allowed_growth_tokens: fit.allowed_growth_tokens,
+      context_cap_tokens: fit.context_cap_tokens,
+    },
+  });
   if ("rejected" in outcome) {
     const { rejected } = outcome;
     throw new DreamerSinkError(
       typeof rejected === "object" && "overlapping_edits" in rejected
         ? `Edits ${rejected.overlapping_edits.first + 1} and ${rejected.overlapping_edits.second + 1} of ${path} change the same lines.`
-        : `The proposal's edits of ${path} cannot be applied (${JSON.stringify(rejected)}).`,
+        : typeof rejected === "object" && "stale_over_cap" in rejected
+          ? `The text edit ${rejected.stale_over_cap.edit + 1} of ${path} replaces is no longer in the file, and adding it at the end would grow the file by ${rejected.stale_over_cap.net} tokens, more than the ${rejected.stale_over_cap.allowed} the proposal may add. Make the change by hand.`
+          : `The proposal's edits of ${path} cannot be applied (${JSON.stringify(rejected)}).`,
     );
   }
   return {
@@ -137,13 +152,13 @@ export async function changedFiles(params: {
     );
   }
   const edited = [
-    { path: target, edits: change.edits },
+    { path: target, edits: change.edits, fit: change.fit },
     ...change.additional_files.map((file) => {
       const path = dreamerCore.sinkPath(file.path, false);
       if (!path) {
         throw new DreamerSinkError(`${file.path} is not a file in the repo.`);
       }
-      return { path, edits: file.edits };
+      return { path, edits: file.edits, fit: file.fit };
     }),
   ];
   const paths = new Set<string>();
@@ -155,7 +170,7 @@ export async function changedFiles(params: {
   }
 
   const files = await Promise.all(
-    edited.map(async ({ path, edits }): Promise<DreamerChangedFile> => {
+    edited.map(async ({ path, edits, fit }): Promise<DreamerChangedFile> => {
       const base = await params.readBase(path);
       switch (proposal.changeKind) {
         case "new_skill":
@@ -183,6 +198,7 @@ export async function changedFiles(params: {
         path,
         file: base?.text ?? "",
         edits,
+        fit,
       });
       return { path, text, atEnd, mode: base?.mode ?? "100644" };
     }),

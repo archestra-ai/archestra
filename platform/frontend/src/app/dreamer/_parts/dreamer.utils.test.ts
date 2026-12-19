@@ -16,8 +16,11 @@ import {
   runQuery,
   runStatusLabel,
   serializeOwnerFilter,
+  budgetLabel,
+  changeLabel,
   serializeRunFilter,
   sizeLabel,
+  withTokenBudget,
 } from "./dreamer.utils";
 
 describe("proposalDiff", () => {
@@ -176,21 +179,88 @@ describe("listProposals", () => {
   const listed = (kind?: DreamerProposal["changeKind"]) =>
     listProposals(proposals, kind).map((item) => item.id);
 
-  it("puts the heaviest first, keeping equal weights in the server's order", () => {
-    expect(listed()).toEqual(["heavy-a", "heavy-b", "mid", "light"]);
+  it("keeps the server's order", () => {
+    expect(listed()).toEqual(["light", "heavy-a", "mid", "heavy-b"]);
   });
 
   it("keeps only the proposals of the kind picked", () => {
-    expect(listed("rule")).toEqual(["mid", "light"]);
+    expect(listed("rule")).toEqual(["light", "mid"]);
+  });
+});
+
+describe("withTokenBudget", () => {
+  it("keeps a body counted in tokens as it is", () => {
+    const counted = proposal({
+      changeKind: "setup",
+      body: body({
+        additional_files: [
+          { path: "docs/setup.md", destination: "d", edits: [], fit: FIT },
+        ],
+      }),
+    });
+    expect(withTokenBudget(counted)).toEqual(counted);
+  });
+
+  it("reads a body the local app stored in lines as having no budget and no fit", () => {
+    const lineFit = {
+      changed_lines: 3,
+      positive_net: 2,
+      net_lines: 2,
+      allowed_growth: 10,
+      base_lines: 40,
+      context_cap: 200,
+    };
+    const { budget_tokens: _, ...current } = body({});
+    const stored = {
+      ...current,
+      budget: 12,
+      fit: lineFit,
+      additional_files: [
+        { path: "docs/setup.md", destination: "d", edits: [], fit: lineFit },
+      ],
+    } as unknown as DreamerProposalBody;
+
+    const { body: read } = withTokenBudget(
+      proposal({ changeKind: "setup", body: stored }),
+    );
+
+    expect(read.budget_tokens).toBeNull();
+    expect(read.fit).toBeNull();
+    expect(read.additional_files.map((file) => file.fit)).toEqual([null]);
+    expect(read.weight).toBe(1);
+  });
+
+  it("reads a fit not in tokens as unknown even beside a token budget", () => {
+    const stored = body({
+      fit: { changed_lines: 3 } as unknown as DreamerProposalFit,
+    });
+    const { body: read } = withTokenBudget(
+      proposal({ changeKind: "rule", body: stored }),
+    );
+    expect(read.budget_tokens).toBe(250);
+    expect(read.fit).toBeNull();
   });
 });
 
 describe("sizeLabel", () => {
-  it("shows the file's lines against its context cap, or unbounded", () => {
-    expect(sizeLabel({ ...FIT, base_lines: 120, context_cap: 200 })).toBe(
-      "120 / 200",
-    );
-    expect(sizeLabel({ ...FIT, context_cap: null })).toBe("unbounded");
+  it("shows the file's tokens against its context cap, or unbounded", () => {
+    expect(
+      sizeLabel({ ...FIT, base_tokens: 120, context_cap_tokens: 2000 }),
+    ).toBe("120 / 2000");
+    expect(sizeLabel({ ...FIT, context_cap_tokens: null })).toBe("unbounded");
+  });
+});
+
+describe("budgetLabel and changeLabel", () => {
+  it("show tokens, and a dash where a proposal made before tokens has none", () => {
+    expect(budgetLabel(576)).toBe("576 tokens");
+    expect(budgetLabel(null)).toBe("—");
+    expect(
+      changeLabel({ ...FIT, changed_tokens: 12, net_tokens: 4 }, 576),
+    ).toBe("12/576 · +4 tok");
+    expect(
+      changeLabel({ ...FIT, changed_tokens: 0, net_tokens: -9 }, 576),
+    ).toBe("0/576 · -9 tok");
   });
 });
 
@@ -322,12 +392,11 @@ describe("run filter", () => {
 // === internal ===
 
 const FIT: DreamerProposalFit = {
-  changed_lines: 1,
-  positive_net: 1,
-  net_lines: 1,
-  allowed_growth: 5,
-  base_lines: 40,
-  context_cap: 200,
+  changed_tokens: 1,
+  net_tokens: 1,
+  allowed_growth_tokens: 60,
+  base_tokens: 400,
+  context_cap_tokens: 2000,
 };
 
 function handoffProposal(): DreamerProposal {
@@ -346,6 +415,7 @@ function handoffProposal(): DreamerProposal {
           owner: "coding_agent",
           problem: "It fails one run in five.\nOnly on CI.",
           recommended_action: "Wait for the session cookie.",
+          done_condition: "The login test passes ten runs in a row.",
         },
       }),
     }),
@@ -361,7 +431,7 @@ function body(fields: Partial<DreamerProposalBody>): DreamerProposalBody {
     edits: [],
     grounding: [],
     weight: 1,
-    budget: 20,
+    budget_tokens: 250,
     fit: FIT,
     additional_files: [],
     handoff: null,

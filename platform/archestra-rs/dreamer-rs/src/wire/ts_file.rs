@@ -82,7 +82,7 @@ fn generate() -> String {
     d.visit::<MinerPlan>();
     d.visit::<MinerOutcome>();
     d.visit::<EntryOrigin>();
-    d.visit::<LanesInput>();
+    d.visit::<LanesRequest>();
     d.visit::<LanesOutcome>();
     d.visit::<GrouperLaneOutput>();
     d.visit::<GrouperLaneInput>();

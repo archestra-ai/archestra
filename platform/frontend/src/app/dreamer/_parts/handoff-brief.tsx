@@ -9,8 +9,9 @@ import { DreamerCard } from "./dreamer-ui";
 import { HANDOFF_OWNER_LABELS, handoffPrompt } from "./dreamer.utils";
 
 /**
- * A handoff's brief in place of a diff: whom it is for, the problem and what
- * to do, with a button that copies it as a prompt for a coding agent.
+ * A handoff's brief in place of a diff: whom it is for, the problem, what to
+ * do and when it is done (a brief made before handoffs had a done condition
+ * shows none), with a button that copies it as a prompt for a coding agent.
  */
 export function HandoffBrief({ handoff }: { handoff: DreamerHandoff }) {
   const copyPrompt = async () => {
@@ -36,6 +37,9 @@ export function HandoffBrief({ handoff }: { handoff: DreamerHandoff }) {
       <BriefField label="Recommended action">
         {handoff.recommended_action}
       </BriefField>
+      {handoff.done_condition && (
+        <BriefField label="Done when">{handoff.done_condition}</BriefField>
+      )}
     </DreamerCard>
   );
 }

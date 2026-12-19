@@ -18,8 +18,8 @@ import {
 import {
   budgetLabel,
   CHANGE_KIND_LABELS,
+  changeLabel,
   listProposals,
-  netLinesLabel,
   parseKindFilter,
   proposalTitle,
   sizeLabel,
@@ -116,7 +116,7 @@ export function ProposalPage({ id }: { id: string }) {
 
 /** How much the proposal may change, and how its file fits that. */
 function BudgetFacts({ proposal }: { proposal: DreamerProposalDetail }) {
-  const { weight, budget, fit } = proposal.body;
+  const { weight, budget_tokens: budget, fit } = proposal.body;
   return (
     <>
       <Fact
@@ -125,20 +125,23 @@ function BudgetFacts({ proposal }: { proposal: DreamerProposalDetail }) {
       >
         {weightLabel(weight)}
       </Fact>
-      <Fact label="Budget" hint="How many lines it may change.">
+      <Fact
+        label="Budget"
+        hint="How many tokens it may change: a token is about four characters."
+      >
         {budgetLabel(budget)}
       </Fact>
       {fit ? (
         <>
           <Fact
-            label="Net lines"
-            hint="How many lines the file grows by; negative when it shrinks."
+            label="Change"
+            hint="Tokens it changes of its budget, and how many tokens the file grows by; negative when it shrinks."
           >
-            {netLinesLabel(fit)}
+            {changeLabel(fit, budget)}
           </Fact>
           <Fact
             label="Size"
-            hint="The file's lines before the change, of the most an agent loads into its context."
+            hint="The file's tokens before the change, of the most an agent loads into its context."
           >
             {sizeLabel(fit)}
           </Fact>

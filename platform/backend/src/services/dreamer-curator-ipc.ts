@@ -99,7 +99,6 @@ const TargetRefSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("personal_skill"), name: SelectorSchema }),
   z.strictObject({ kind: z.literal("personal_rule") }),
   z.strictObject({ kind: z.literal("repo_handoff") }),
-  z.strictObject({ kind: z.literal("personal_handoff") }),
 ]);
 export const ResolveTargetArgsSchema: z.ZodType<Wire.ResolveTargetArgs> =
   z.strictObject({
@@ -127,7 +126,13 @@ export const SubmitProposalArgsSchema: z.ZodType<Wire.SubmitProposalArgs> =
       )
       .optional(),
     /** Only for a handoff: its brief. */
-    handoff: z.strictObject(DreamerHandoffSchema.shape).nullable().optional(),
+    handoff: z
+      .strictObject({
+        ...DreamerHandoffSchema.shape,
+        done_condition: z.string(),
+      })
+      .nullable()
+      .optional(),
     citations: z.array(z.string()),
     grounding: z.array(z.strictObject(DreamerGroundingSchema.shape)),
     rationale: z.string(),
@@ -182,6 +187,12 @@ export type CompactionFailure = DreamerCuratorCompactionFailure;
  */
 export interface CuratorTurnStore {
   replay(ordinal: number, request: string): ReplayedTurn | undefined;
+  /**
+   * Whether a turn the store does not hold may go to the model: false when
+   * what the brief quotes no longer stands. Then nothing is sent or kept,
+   * and the scope starts over without it.
+   */
+  admit(): Promise<boolean>;
   /** Resolves once the turn is kept; the agent gets it only then. */
   record(
     ordinal: number,

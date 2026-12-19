@@ -18,11 +18,19 @@ import {
   UnusableEmbeddingResponseError,
 } from "../errors";
 import { AzureEmbeddingError } from "./azure";
-import { BedrockEmbeddingError, BedrockPartialEmbeddingError } from "./bedrock";
+import {
+  BedrockEmbeddingError,
+  BedrockPartialEmbeddingError,
+  bedrockTextsPerWave,
+} from "./bedrock";
 import { findBedrockEmbeddingModel } from "./bedrock-models";
 import { CohereEmbeddingError, CoherePartialEmbeddingError } from "./cohere";
 import { findCohereEmbeddingModel } from "./cohere-models";
-import { GeminiEmbeddingError, GeminiPartialEmbeddingError } from "./gemini";
+import {
+  GeminiEmbeddingError,
+  GeminiPartialEmbeddingError,
+  geminiTextsPerWave,
+} from "./gemini";
 import { OpenAIEmbeddingError } from "./openai";
 import { EMBEDDING_ADAPTERS } from "./registry";
 import { PartialEmbeddingError } from "./shared";
@@ -291,6 +299,26 @@ export function getEmbeddingClientAcceptedImageMimeTypes(
     }
   }
   return null;
+}
+
+/**
+ * How many texts one wave of provider requests carries for `model`: for a
+ * client that sends one request per text, how many it sends at once; null
+ * when one request takes a whole batch. A caller that checks something
+ * between waves sends no more than this at a time.
+ */
+export function getEmbeddingClientTextsPerWave(
+  provider: SupportedProvider,
+  model: string,
+): number | null {
+  switch (provider) {
+    case "bedrock":
+      return bedrockTextsPerWave(model);
+    case "gemini":
+      return geminiTextsPerWave(model);
+    default:
+      return null;
+  }
 }
 
 /**

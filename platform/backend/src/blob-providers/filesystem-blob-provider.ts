@@ -62,7 +62,7 @@ export class FilesystemBlobProvider extends BlobProvider {
       case "EACCES":
       case "EPERM":
       case "EROFS":
-        return `${e.code}: the Archestra process can't write to "${this.root}". Check the volume's permissions and that it is not mounted read-only.`;
+        return `${e.code}: the server process can't write to "${this.root}". Check the volume's permissions and that it is not mounted read-only.`;
       case "ENOSPC":
         return `ENOSPC: the volume at "${this.root}" is full.`;
     }

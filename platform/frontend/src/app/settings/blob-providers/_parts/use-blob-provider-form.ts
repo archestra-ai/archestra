@@ -150,7 +150,7 @@ export const BLOB_PROVIDER_TYPE_HINTS: Record<BlobProviderType, string> = {
   s3: "Also MinIO, Cloudflare R2, Ceph and other S3-compatible stores.",
   gcs: "A Cloud Storage bucket.",
   azure_blob: "A container in a storage account.",
-  filesystem: `A folder for this organization on the volume every Archestra pod mounts at ${FILESYSTEM_BLOB_PROVIDER_VOLUME}.`,
+  filesystem: `A folder for this organization on the volume every pod mounts at ${FILESYSTEM_BLOB_PROVIDER_VOLUME}.`,
 };
 
 /** Auth method labels per provider type, in display order. */

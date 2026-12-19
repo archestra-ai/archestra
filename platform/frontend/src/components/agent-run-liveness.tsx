@@ -1,11 +1,7 @@
 "use client";
 
 import { AlertTriangle, Clock3, MessageCircleQuestion } from "lucide-react";
-import {
-  InlineNotice,
-  InlineNoticeBody,
-  InlineNoticeText,
-} from "@/components/ui/inline-notice";
+import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { NO_MODEL_ACTIVITY_WARNING_MS } from "@/lib/agent-run-activity";
 import type { AgentRun } from "@/lib/agent-runtime.query";
 import {
@@ -43,28 +39,27 @@ export function AgentRunLiveness({
       className={cn("shrink-0", className)}
     >
       <Icon aria-hidden />
-      {/* Title over detail as one block, so the icon and the deadline centre
-          on the pair rather than the detail wrapping the deadline onto a row
-          of its own. */}
-      <InlineNoticeBody>
-        <span className="font-medium">{presentation.title}</span>
-        <InlineNoticeText className="hidden @3xl:block">
+      {/* One row: the icon, title, explanation and deadline all sit on the
+          same line, so the deadline lines up with the rest instead of
+          hanging off the first of two lines. On a narrow strip the
+          explanation drops out rather than wrapping. */}
+      <div className="flex min-w-0 flex-1 items-center gap-x-3">
+        <span className="shrink-0 font-medium">{presentation.title}</span>
+        <InlineNoticeText className="hidden min-w-0 flex-1 truncate @3xl:block">
           {presentation.detail}
         </InlineNoticeText>
-      </InlineNoticeBody>
-      <span data-slot="inline-notice-action" className="ml-auto tabular-nums">
         {Number.isNaN(deadline.getTime()) ? (
-          <span>{presentation.deadlineLabel}</span>
+          <span className="ml-auto shrink-0">{presentation.deadlineLabel}</span>
         ) : (
           <time
             dateTime={deadline.toISOString()}
             title={`Hard deadline: ${deadline.toLocaleString()}`}
-            className="shrink-0 tabular-nums"
+            className="ml-auto shrink-0 tabular-nums"
           >
             {presentation.deadlineLabel}
           </time>
         )}
-      </span>
+      </div>
     </InlineNotice>
   );
 }

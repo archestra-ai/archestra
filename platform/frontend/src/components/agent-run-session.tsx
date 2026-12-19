@@ -319,7 +319,10 @@ export function AgentRunChatSession({
               <Copy />
               <span>Copy run ID</span>
             </DropdownMenuItem>
-            <DropdownMenuLabel className="text-xs font-normal text-muted-foreground sm:hidden">
+            <DropdownMenuLabel
+              className="text-xs font-normal text-muted-foreground"
+              title={new Date(run.startedAt).toLocaleString()}
+            >
               Started{" "}
               {formatDistance(new Date(run.startedAt), now, {
                 addSuffix: true,
@@ -471,8 +474,6 @@ export function AgentRunChatSession({
               agentName={run.agent.name}
               agentHref={`/agents/${run.agent.id}?section=runs`}
               agentImage={<AgentIcon icon={run.agent.icon} size={20} />}
-              started={`Started ${formatDistance(new Date(run.startedAt), now, { addSuffix: true })}`}
-              startedTitle={new Date(run.startedAt).toLocaleString()}
               actions={headerActions}
             />
           )

@@ -17,11 +17,13 @@ import { cn } from "@/lib/utils/tailwind";
 export function AgentRunState({
   compact = false,
   iconOnly = false,
+  detailsInteractive = true,
   statusReason,
   ...run
 }: RunStatusInput & {
   compact?: boolean;
   iconOnly?: boolean;
+  detailsInteractive?: boolean;
   statusReason?: string | null;
 }) {
   const marks = runStatusMarks(run);
@@ -56,7 +58,7 @@ export function AgentRunState({
   );
   const chipLabel = marks.chip.label;
 
-  if (marks.chip.tone !== "failed" || !statusReason) {
+  if (marks.chip.tone !== "failed" || !statusReason || !detailsInteractive) {
     return (
       <span className="inline-flex shrink-0 items-center gap-1.5">
         {pill}
@@ -91,21 +93,39 @@ export function AgentRunState({
           <ChevronRight className="size-2.5 text-muted-foreground/70" />
         </UnstyledButton>
       </Badge>
-      <StandardDialog
+      <AgentRunStatusDetailsDialog
         open={detailsOpen}
         onOpenChange={setDetailsOpen}
-        title={`Run ${chipLabel.toLowerCase()}`}
-        description="The run reported this reason when it stopped."
-        size="medium"
-      >
-        <LogConsole
-          content={formatRunStatusReason(statusReason)}
-          contentTone="error"
-          copySuccessMessage="Run details copied to clipboard"
-          className="h-64"
-        />
-      </StandardDialog>
+        statusReason={statusReason}
+      />
     </span>
+  );
+}
+
+export function AgentRunStatusDetailsDialog({
+  open,
+  onOpenChange,
+  statusReason,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  statusReason: string;
+}) {
+  return (
+    <StandardDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Run failed"
+      description="The run reported this reason when it stopped."
+      size="medium"
+    >
+      <LogConsole
+        content={formatRunStatusReason(statusReason)}
+        contentTone="error"
+        copySuccessMessage="Run details copied to clipboard"
+        className="h-64"
+      />
+    </StandardDialog>
   );
 }
 

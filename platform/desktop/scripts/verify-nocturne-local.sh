@@ -23,6 +23,12 @@
 #
 # NOCTURNE_VERIFY_SKIP_CHECKS=1 skips step 2 (for a quick rerun of the
 # browser steps); the summary says it was skipped and the script fails.
+#
+# The release program's size is compared with the program before the local
+# app (BASELINE_* below, or NOCTURNE_VERIFY_BASELINE_BYTES on another
+# system). Notes a person wrote about the rounds go in
+# target/nocturne-verify-notes.md; summary.md quotes them under their own
+# heading, apart from what this script found.
 
 set -uo pipefail
 
@@ -35,6 +41,14 @@ PROJECT="${ARCHESTRA_NOCTURNE_VERIFY_PROJECT:-archestra}"
 UI="$PLATFORM/frontend/dist-local"
 RELEASE_BIN="$DESKTOP/target/release/archestra"
 DEV_BIN="$DESKTOP/target/debug/archestra"
+HAND_NOTES="$DESKTOP/target/nocturne-verify-notes.md"
+# The release program before the local app: origin/main 93a97f9d5a on
+# Darwin arm64. Growth past GROWTH_WARN_PERCENT is raised in summary.md.
+BASELINE_COMMIT=93a97f9d5a
+BASELINE_SYSTEM="Darwin arm64"
+BASELINE_BYTES="${NOCTURNE_VERIFY_BASELINE_BYTES:-}"
+[ -z "$BASELINE_BYTES" ] && [ "$(uname -sm)" = "$BASELINE_SYSTEM" ] && BASELINE_BYTES=10991504
+GROWTH_WARN_PERCENT=25
 
 # Evidence of the last round goes; the count of real runs stays.
 mkdir -p "$OUT"
@@ -136,7 +150,20 @@ step1() {
   gzip=$(find "$UI" -type f -exec sh -c 'gzip -9 -c "$1" | wc -c' _ {} \; | awk '{s+=$1} END {print s}')
   files=$(find "$UI" -type f | wc -l | tr -d ' ')
   MEASURES+=("- dist-local: $files files, $raw bytes raw ($(mib "$raw")), $gzip bytes gzip -9 per file ($(mib "$gzip"))")
-  MEASURES+=("- release \`archestra\` ($(uname -sm)), UI embedded: $(bytes "$RELEASE_BIN") bytes ($(mib "$(bytes "$RELEASE_BIN")")); built in $((SECONDS - started)) s")
+  local size
+  size=$(bytes "$RELEASE_BIN")
+  MEASURES+=("- release \`archestra\` ($(uname -sm)), UI embedded: $size bytes ($(mib "$size")); built in $((SECONDS - started)) s")
+  if [ -n "$BASELINE_BYTES" ]; then
+    local grown percent
+    grown=$((size - BASELINE_BYTES))
+    percent=$((grown * 100 / BASELINE_BYTES))
+    MEASURES+=("- before the local app (origin/main $BASELINE_COMMIT): $BASELINE_BYTES bytes ($(mib "$BASELINE_BYTES")); growth $grown bytes ($(mib "$grown")), +$percent%")
+    if [ "$percent" -gt "$GROWTH_WARN_PERCENT" ]; then
+      NOTES+=("**Binary size: raise before release.** The release program grew $percent% ($(mib "$grown")), past the $GROWTH_WARN_PERCENT% this script flags. The plan asks that large growth be raised before anything is released: every desktop install downloads it on its next update. The local app (SQLite, the curator agent with nitpicker and rig, the embedded pages) is on every install, used or not.")
+    fi
+  else
+    MEASURES+=("- no size before the local app is known for $(uname -sm)")
+  fi
   if ! LC_ALL=C grep -a -q 'id="root"' "$RELEASE_BIN"; then
     failed "1. Build" "the release program does not embed index.html"
     return 1
@@ -175,7 +202,7 @@ step2() {
   fi
   pass "2. Checks" "fmt, clippy and tests of archestra-rs and desktop (with and without dev-commands); frontend and shared type-check, lint, Nocturne and local tests; the zod contract test"
 }
-step2
+step2 || STEP2_FAILED=1
 
 # --- 3. Browser, scripted model ---------------------------------------------
 log "3. Browser, scripted model"
@@ -232,8 +259,8 @@ log "4. Real run"
 step4() {
   # A real run costs money: none while the build or the scripted browser
   # run fails, as its result would not count.
-  if [ -n "${STEP1_FAILED:-}" ] || [ -n "${STEP3_FAILED:-}" ]; then
-    failed "4. Real run" "not attempted: step 1 or 3 failed"
+  if [ -n "${STEP1_FAILED:-}" ] || [ -n "${STEP2_FAILED:-}" ] || [ -n "${STEP3_FAILED:-}" ]; then
+    failed "4. Real run" "not attempted: step 1, 2 or 3 failed"
     return 1
   fi
   if [ -z "${ARCHESTRA_NOCTURNE_VERIFY_KEY_FILE:-}" ] || [ -z "${ARCHESTRA_NOCTURNE_VERIFY_MODELS:-}" ]; then
@@ -289,7 +316,9 @@ step4
 {
   echo "# Local Archestra app: verify"
   echo
-  echo "$(date -u +%Y-%m-%dT%H:%MZ) · $(git -C "$PLATFORM" rev-parse --short HEAD) · $(uname -sm)"
+  dirty=""
+  [ -n "$(git -C "$PLATFORM" status --porcelain -- . 2>/dev/null)" ] && dirty=" (with changes not committed)"
+  echo "$(date -u +%Y-%m-%dT%H:%MZ) · $(git -C "$PLATFORM" rev-parse --short HEAD)$dirty · $(uname -sm)"
   echo
   echo "| Step | Result | Detail |"
   echo "| --- | --- | --- |"
@@ -312,6 +341,12 @@ step4
   echo "- The tray's Archestra line clicked in the macOS menu bar (its menu model has unit tests)."
   echo "- Linux, and the Windows build (\`cargo clippy --target x86_64-pc-windows-gnu\`): CI only."
   echo "- The side-by-side comparison with the cloud page (skipped by plan)."
+  if [ -f "$HAND_NOTES" ]; then
+    echo
+    echo "## Notes written by hand (quoted from target/nocturne-verify-notes.md, not checked by this script)"
+    echo
+    cat "$HAND_NOTES"
+  fi
 } >"$SUMMARY"
 cat "$SUMMARY"
 exit "$FAILED"

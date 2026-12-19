@@ -1,6 +1,6 @@
 import type { ResourcePermissionGrant } from "@archestra/shared";
 import { defaultCredentialGrants } from "@archestra/shared";
-import { and, asc, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import db, { schema, withDbTransaction } from "@/database";
 import type {
   InsertRuntimeCredentialDefinition,
@@ -343,6 +343,55 @@ export default class RuntimeCredentialDefinitionModel {
       )
       .limit(1);
     return Boolean(row);
+  }
+
+  /**
+   * The agents that ask each person for their own value of one of these
+   * credentials: a `per_user` declaration naming it. Gateways are left out;
+   * they have no runtime.
+   */
+  static async listAgentsAskingEachPerson(params: {
+    organizationId: string;
+    keys: string[];
+  }): Promise<Array<{ agentId: string; key: string }>> {
+    if (params.keys.length === 0) return [];
+    const rows = await db
+      .select({
+        agentId: schema.agentsTable.id,
+        credentials: sql<
+          Array<{ credentialId?: string; scope?: string }>
+        >`${schema.agentsTable.runtime}->'credentials'`,
+      })
+      .from(schema.agentsTable)
+      .where(
+        and(
+          eq(schema.agentsTable.organizationId, params.organizationId),
+          isNull(schema.agentsTable.deletedAt),
+          ne(schema.agentsTable.agentType, "mcp_gateway"),
+          or(
+            ...params.keys.map(
+              (key) =>
+                sql`${schema.agentsTable.runtime}->'credentials' @> ${JSON.stringify(
+                  [{ credentialId: key, scope: "per_user" }],
+                )}::jsonb`,
+            ),
+          ),
+        ),
+      );
+    const wanted = new Set(params.keys);
+    return rows.flatMap((row) =>
+      [
+        ...new Set(
+          (row.credentials ?? []).flatMap((declaration) =>
+            declaration.scope === "per_user" &&
+            declaration.credentialId &&
+            wanted.has(declaration.credentialId)
+              ? [declaration.credentialId]
+              : [],
+          ),
+        ),
+      ].map((key) => ({ agentId: row.agentId, key })),
+    );
   }
 
   static async listAgentsUsing(params: {

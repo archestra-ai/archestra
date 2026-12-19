@@ -168,6 +168,75 @@ export class CredentialAccess {
   }
 
   /**
+   * The keys, of those given, the caller may connect a value of their own for:
+   * those they may `use`, and those an agent they may use asks each person for.
+   *
+   * Sharing an agent is what lets its users run it, so it also lets them supply
+   * the personal values it asks for, without a second grant on each credential
+   * to keep in step with the agent's. A personal value is the caller's own and
+   * reveals nothing of anyone else's; an organization value still takes
+   * `update` on the credential.
+   */
+  static async personallyConnectableKeys(params: {
+    organizationId: string;
+    userId: string;
+    keys: string[];
+  }): Promise<Set<string>> {
+    const connectable = await CredentialAccess.usableKeys(params);
+    const rest = [...new Set(params.keys)].filter(
+      (key) => !connectable.has(key),
+    );
+    if (rest.length === 0) return connectable;
+    const asking =
+      await RuntimeCredentialDefinitionModel.listAgentsAskingEachPerson({
+        organizationId: params.organizationId,
+        keys: rest,
+      });
+    if (asking.length === 0) return connectable;
+    const usableAgents = await ResourcePermissions.getPermittedIds({
+      organizationId: params.organizationId,
+      userId: params.userId,
+      resource: "agent",
+      scopes: [...new Set(asking.map((entry) => entry.agentId))],
+      action: "use",
+    });
+    for (const entry of asking)
+      if (usableAgents.has(entry.agentId)) connectable.add(entry.key);
+    return connectable;
+  }
+
+  /**
+   * Require that the caller may connect their own value of the credential a
+   * key names ({@link CredentialAccess.personallyConnectableKeys}). Refused
+   * with `message` when given, otherwise as {@link CredentialAccess.require}
+   * answers for `use`.
+   */
+  static async requirePersonalConnect(params: {
+    organizationId: string;
+    userId: string;
+    key: string;
+    message?: string;
+  }): Promise<RuntimeCredentialDefinition> {
+    const definition = await RuntimeCredentialDefinitionModel.find({
+      organizationId: params.organizationId,
+      key: params.key,
+    });
+    if (!definition) throw new ApiError(404, "Credential not found");
+    const connectable = await CredentialAccess.personallyConnectableKeys({
+      ...params,
+      keys: [params.key],
+    });
+    if (connectable.has(params.key)) return definition;
+    if (params.message) throw new ApiError(403, params.message);
+    await CredentialAccess.require({
+      ...params,
+      id: definition.id,
+      action: "use",
+    });
+    return definition;
+  }
+
+  /**
    * Require `action` on one credential by id.
    *
    * A credential the caller cannot even see answers as missing, so its

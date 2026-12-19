@@ -829,6 +829,69 @@ describe("ConnectPage (the app's sign-in request)", () => {
   });
 });
 
+describe("ConnectPage (back from the app after a sign-in)", () => {
+  beforeEach(() => {
+    sessionStorage.clear();
+    mockOrganization({});
+    mockApp({ manifest: appManifest() });
+    mockConnected({ appSignedIn: false, clients: [] });
+  });
+
+  function landOn(result: string) {
+    vi.mocked(useSearchParams).mockReturnValue(
+      new URLSearchParams(`signIn=${result}`) as ReturnType<
+        typeof useSearchParams
+      >,
+    );
+    render(<ConnectionPage />);
+  }
+
+  it("says the computer this tab approved is connected, and its address loses the result", () => {
+    sessionStorage.setItem(
+      "connect:approved-computer",
+      JSON.stringify({ name: "work-laptop", platform: "macos" }),
+    );
+
+    landOn("approved");
+
+    expect(
+      screen.getByRole("heading", {
+        name: "work-laptop is connected to Example Platform",
+      }),
+    ).toBeVisible();
+    expect(routerReplace).toHaveBeenCalledWith("/connection");
+    expect(sessionStorage.getItem("connect:approved-computer")).toBeNull();
+  });
+
+  it("names no computer when this tab approved none", () => {
+    landOn("approved");
+
+    expect(
+      screen.getByRole("heading", {
+        name: "Your computer is connected to Example Platform",
+      }),
+    ).toBeVisible();
+  });
+
+  it("says the sign-in was denied", () => {
+    landOn("denied");
+
+    expect(
+      screen.getByRole("heading", { name: "Sign-in denied" }),
+    ).toBeVisible();
+    expectNoSignedInState();
+  });
+
+  it("ignores a result it does not know", () => {
+    landOn("anything");
+
+    expect(
+      screen.queryByRole("heading", { name: /is connected to/ }),
+    ).toBeNull();
+    expect(routerReplace).not.toHaveBeenCalled();
+  });
+});
+
 /** No agents, and tiles that say what is ready, not what is connected. */
 function expectNoSignedInState() {
   expect(

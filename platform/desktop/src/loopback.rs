@@ -35,6 +35,41 @@ pub struct Loopback {
     state: String,
     verifier: String,
     challenge: String,
+    landing: Option<Landing>,
+}
+
+/// The pages of Archestra the browser goes on to once it brought the
+/// answer: the deployment's own page of the result, in its look, instead of
+/// a bare page of this program. The code leaves the address bar with it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Landing {
+    /// After an approval.
+    pub approved: String,
+    /// After a denial.
+    pub denied: String,
+}
+
+impl Landing {
+    /// The Connect page of `base_url`, which shows the computer that signed
+    /// in while it connects its agents (`archestra login`, `connect`, the
+    /// tray icon).
+    pub fn connect(base_url: &str) -> Self {
+        let base = base_url.trim_end_matches('/');
+        Self {
+            approved: format!("{base}/connection?signIn=approved"),
+            denied: format!("{base}/connection?signIn=denied"),
+        }
+    }
+
+    /// The device page of `base_url`, which shows the linked device and its
+    /// MCP servers (the MCP bridge).
+    pub fn device(base_url: &str) -> Self {
+        let base = base_url.trim_end_matches('/');
+        Self {
+            approved: format!("{base}/devices/approve?result=approved"),
+            denied: format!("{base}/devices/approve?result=denied"),
+        }
+    }
 }
 
 /// What came back from the browser.
@@ -70,7 +105,16 @@ impl Loopback {
             state: random_text(16)?,
             verifier,
             challenge,
+            landing: None,
         })
+    }
+
+    /// Sends the browser on to `landing` once it brought the answer. With
+    /// none, the browser gets a short page of this program.
+    #[must_use]
+    pub fn landing(mut self, landing: Landing) -> Self {
+        self.landing = Some(landing);
+        self
     }
 
     pub fn redirect_uri(&self) -> &str {
@@ -164,11 +208,17 @@ impl Loopback {
             return None;
         }
         if let Some(code) = field("code").filter(|code| !code.is_empty()) {
-            respond(&mut stream, 200, "Approved. You can close this tab.").await;
+            match &self.landing {
+                Some(landing) => redirect(&mut stream, &landing.approved).await,
+                None => respond(&mut stream, 200, "Approved. You can close this tab.").await,
+            }
             return Some(Answer::Code(code));
         }
         if field("error").is_some() {
-            respond(&mut stream, 200, "Not approved. You can close this tab.").await;
+            match &self.landing {
+                Some(landing) => redirect(&mut stream, &landing.denied).await,
+                None => respond(&mut stream, 200, "Not approved. You can close this tab.").await,
+            }
             return Some(Answer::Denied);
         }
         respond(
@@ -255,6 +305,16 @@ fn callback_query(target: &str) -> Option<Vec<(String, String)>> {
     (url.path() == CALLBACK_PATH).then(|| url.query_pairs().into_owned().collect())
 }
 
+/// Sends the browser on to `location` (303: a GET of it, whatever came).
+async fn redirect(stream: &mut TcpStream, location: &str) {
+    let response = format!(
+        "HTTP/1.1 303 See Other\r\nLocation: {location}\r\nContent-Length: 0\r\n\
+         Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n"
+    );
+    let _ = stream.write_all(response.as_bytes()).await;
+    let _ = stream.shutdown().await;
+}
+
 async fn respond(stream: &mut TcpStream, status: u16, text: &str) {
     let reason = match status {
         200 => "OK",
@@ -318,6 +378,47 @@ mod tests {
         let (status, page) = browser.await.expect("the browser");
         assert_eq!(status, 200);
         assert!(page.contains("You can close this tab"));
+    }
+
+    #[tokio::test]
+    async fn the_browser_goes_on_to_the_page_of_archestra() {
+        let no_follow = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .expect("a client");
+        for (query, location) in [
+            (
+                "code=c1",
+                "https://archestra.example/connection?signIn=approved",
+            ),
+            (
+                "error=access_denied",
+                "https://archestra.example/connection?signIn=denied",
+            ),
+        ] {
+            let loopback = Loopback::bind()
+                .await
+                .expect("binds")
+                .landing(Landing::connect("https://archestra.example/"));
+            let url = format!(
+                "{}?{query}&state={}",
+                loopback.redirect_uri(),
+                loopback.state()
+            );
+            let client = no_follow.clone();
+            let browser = tokio::spawn(async move { client.get(url).send().await });
+            loopback
+                .wait(Instant::now() + Duration::from_secs(10), &|| false)
+                .await
+                .expect("waits");
+            let response = browser.await.expect("the browser").expect("an answer");
+            assert_eq!(response.status().as_u16(), 303);
+            assert_eq!(response.headers()["location"], location);
+        }
+        assert_eq!(
+            Landing::device("https://archestra.example").approved,
+            "https://archestra.example/devices/approve?result=approved"
+        );
     }
 
     #[tokio::test]

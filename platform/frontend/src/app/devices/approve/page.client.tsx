@@ -23,15 +23,27 @@ import { useSearchParams } from "@/lib/navigation";
 import { followLoopbackRedirect } from "@/lib/utils/loopback-redirect";
 
 export default function DeviceApprovalPage() {
-  const requestId = useSearchParams().get("request") ?? "";
+  const searchParams = useSearchParams();
+  const requestId = searchParams.get("request") ?? "";
+  // The program that asked sends the browser back here with how it ended.
+  const result = searchParams.get("result");
   const request = useDesktopDeviceSignIn(requestId);
   const decision = useDecideDesktopDeviceSignIn(requestId);
   const decide = (choice: "approve" | "deny") =>
     decision.mutate(
       { decision: choice },
-      // The program that asked finishes the sign-in, or stops waiting.
-      { onSuccess: (result) => followLoopbackRedirect(result?.redirectTo) },
+      {
+        onSuccess: (answer) => {
+          // For the page the program sends this tab back to.
+          rememberDeviceName(request.data?.deviceName ?? null);
+          // The program that asked finishes the sign-in, or stops waiting.
+          followLoopbackRedirect(answer?.redirectTo);
+        },
+      },
     );
+  const status =
+    decision.data?.status ??
+    (result === "approved" || result === "denied" ? result : null);
 
   return (
     <PageLayout
@@ -40,11 +52,11 @@ export default function DeviceApprovalPage() {
       description="The MCP bridge on a device asks to be linked to your account."
     >
       <div className="max-w-xl rounded-lg border">
-        {decision.data ? (
+        {status ? (
           <output className="block space-y-3 p-5 text-sm">
-            {decision.data.status === "approved" ? (
+            {status === "approved" ? (
               <ConnectedNextSteps
-                deviceName={request.data?.deviceName ?? null}
+                deviceName={request.data?.deviceName ?? rememberedDeviceName()}
               />
             ) : (
               <InlineNotice variant="neutral">
@@ -180,3 +192,22 @@ function ConnectedNextSteps({ deviceName }: { deviceName: string | null }) {
     </>
   );
 }
+
+/** The device this tab linked, kept for the page the program sends it back to. */
+function rememberDeviceName(name: string | null): void {
+  try {
+    if (name) sessionStorage.setItem(LINKED_DEVICE_KEY, name);
+  } catch {
+    // The page then says "your device".
+  }
+}
+
+function rememberedDeviceName(): string | null {
+  try {
+    return sessionStorage.getItem(LINKED_DEVICE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+const LINKED_DEVICE_KEY = "devices:linked-device";

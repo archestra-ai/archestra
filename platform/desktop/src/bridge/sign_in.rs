@@ -8,7 +8,7 @@ use tracing::warn;
 use crate::bridge::config::{ControlPlaneConfig, is_valid_tunnel_id};
 use crate::bridge::control_plane::{self, ControlPlaneError, DEVICE_KEY_PREFIX, GrantDevice};
 use crate::bridge::open_url::open_url;
-use crate::loopback::{Answer, Loopback, deadline_of};
+use crate::loopback::{Answer, Landing, Loopback, deadline_of};
 
 #[derive(Debug, thiserror::Error)]
 pub enum SignInError {
@@ -52,7 +52,7 @@ pub(crate) async fn sign_in(
     {
         return Ok(config);
     }
-    let loopback = Loopback::bind().await?;
+    let loopback = Loopback::bind().await?.landing(Landing::device(base_url));
     let start = control_plane::start_sign_in(
         http,
         base_url,

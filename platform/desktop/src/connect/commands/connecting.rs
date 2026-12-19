@@ -547,6 +547,9 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
                     && crate::grant::signed_in(&home, remote.base_url()).is_none();
                 let loopback = runtime
                     .block_on(crate::loopback::Loopback::bind())
+                    .map(|loopback| {
+                        loopback.landing(crate::loopback::Landing::connect(remote.base_url()))
+                    })
                     .map_err(|error| {
                         failed(format!(
                             "archestra could not listen for the browser on this computer: {error}. {nothing_else}"

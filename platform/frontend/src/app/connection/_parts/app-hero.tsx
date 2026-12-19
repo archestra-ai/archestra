@@ -42,12 +42,15 @@ export function AppHero({
   overview,
   appName,
   signInRequest,
+  denied: deniedInBrowser = false,
   onApproved,
 }: {
   overview: ConnectOverview;
   appName: string;
   /** The app's sign-in request that the page was opened for, if any. */
   signInRequest: string | null;
+  /** The person denied a sign-in, and the app sent the browser back here. */
+  denied?: boolean;
   /** The person approved the request: the app signs in a moment later. */
   onApproved: (computer: ApprovedComputer) => void;
 }) {
@@ -56,7 +59,7 @@ export function AppHero({
   const unanswerable = useSignInRequestProblem(signInRequest);
   // What the headline says of a request the card cannot approve, or that
   // was denied. The rest of the card stays as it is.
-  const problem = denied ? "Sign-in denied" : unanswerable;
+  const problem = denied || deniedInBrowser ? "Sign-in denied" : unanswerable;
   // A request waits for its answer.
   const approving = signInRequest !== null && !problem;
   // The card shows the CLI's install command in place of the download.

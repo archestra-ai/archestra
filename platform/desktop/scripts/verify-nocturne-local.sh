@@ -9,9 +9,10 @@
 #   platform/desktop/scripts/verify-nocturne-local.sh
 #
 # Needs: pnpm (with platform/ installed), cargo, git, python3, node, and the
-# Chromium of Playwright (`pnpm --dir e2e-tests exec playwright install
-# chromium`). Not in a sandbox: the curator agent binds a Unix socket and the
-# real run reaches openrouter.ai.
+# Chromium and WebKit of Playwright (`pnpm --dir e2e-tests exec playwright
+# install chromium webkit`). Not in a sandbox: the curator agent binds a Unix
+# socket, the real run reaches openrouter.ai, and on macOS step 3 opens the
+# app's window (`archestra app`) on the screen for a few seconds.
 #
 # The real run (step 4) needs ARCHESTRA_NOCTURNE_VERIFY_KEY_FILE (a file with
 # the OpenRouter key) and ARCHESTRA_NOCTURNE_VERIFY_MODELS (miner, grouper,
@@ -49,6 +50,11 @@ BASELINE_SYSTEM="Darwin arm64"
 BASELINE_BYTES="${NOCTURNE_VERIFY_BASELINE_BYTES:-}"
 [ -z "$BASELINE_BYTES" ] && [ "$(uname -sm)" = "$BASELINE_SYSTEM" ] && BASELINE_BYTES=10991504
 GROWTH_WARN_PERCENT=25
+# The release program before the app's window (wry + tao): fdb30bfc30 on
+# Darwin arm64.
+BEFORE_WINDOW_COMMIT=fdb30bfc30
+BEFORE_WINDOW_BYTES=""
+[ "$(uname -sm)" = "$BASELINE_SYSTEM" ] && BEFORE_WINDOW_BYTES=25950960
 
 # Evidence of the last round goes; the count of real runs stays.
 mkdir -p "$OUT"
@@ -59,6 +65,7 @@ RESULTS=()
 MEASURES=()
 NOTES=()
 SERVER_PIDS=()
+EXTRA_ROOTS=()
 
 cleanup() {
   for pid in "${SERVER_PIDS[@]:-}"; do
@@ -66,6 +73,9 @@ cleanup() {
   done
   [ -n "${FAKE_HOME_ROOT:-}" ] && rm -rf "$FAKE_HOME_ROOT"
   [ -n "${REAL_HOME_ROOT:-}" ] && rm -rf "$REAL_HOME_ROOT"
+  for root in "${EXTRA_ROOTS[@]:-}"; do
+    [ -n "$root" ] && rm -rf "$root"
+  done
 }
 trap cleanup EXIT
 
@@ -95,7 +105,7 @@ start_server() {
   shift 3
   local started
   started=$(python3 -c 'import time; print(int(time.time()*1000))')
-  HOME="$home" RUST_LOG=warn GIT_AUTHOR_NAME=verify GIT_AUTHOR_EMAIL=verify@example.com \
+  HOME="$home" RUST_LOG="${SERVE_RUST_LOG:-warn}" GIT_AUTHOR_NAME=verify GIT_AUTHOR_EMAIL=verify@example.com \
     GIT_COMMITTER_NAME=verify GIT_COMMITTER_EMAIL=verify@example.com \
     "$bin" dreamer serve --no-open "$@" >"$log_file" 2>&1 &
   SERVE_PID=$!
@@ -164,6 +174,10 @@ step1() {
   else
     MEASURES+=("- no size before the local app is known for $(uname -sm)")
   fi
+  if [ -n "$BEFORE_WINDOW_BYTES" ]; then
+    local window_grown=$((size - BEFORE_WINDOW_BYTES))
+    MEASURES+=("- before the app's window ($BEFORE_WINDOW_COMMIT): $BEFORE_WINDOW_BYTES bytes ($(mib "$BEFORE_WINDOW_BYTES")); the window adds $window_grown bytes ($(mib "$window_grown")), +$((window_grown * 100 / BEFORE_WINDOW_BYTES))%")
+  fi
   if ! LC_ALL=C grep -a -q 'id="root"' "$RELEASE_BIN"; then
     failed "1. Build" "the release program does not embed index.html"
     return 1
@@ -196,11 +210,15 @@ step2() {
   run_logged shared-lint pnpm --dir shared lint
   run_logged frontend-tests pnpm --dir frontend exec vitest run src/app/dreamer src/local src/page-routes.test.tsx
   run_logged contract-test pnpm --dir shared exec vitest run dreamer-local-server-contract
+  # rustls only: no native-tls or OpenSSL in the program (the window's
+  # crates included).
+  RUN_IN=desktop run_logged desktop-no-native-tls bash -c \
+    'for crate in native-tls openssl-sys; do cargo tree -i "$crate" 2>&1 | grep -q "did not match any packages" || { echo "$crate is in the tree"; exit 1; }; done'
   if [ ${#CHECK_FAILURES[@]} -gt 0 ]; then
     failed "2. Checks" "failed: ${CHECK_FAILURES[*]} (logs/<name>.log)"
     return 1
   fi
-  pass "2. Checks" "fmt, clippy and tests of archestra-rs and desktop (with and without dev-commands); frontend and shared type-check, lint, Nocturne and local tests; the zod contract test"
+  pass "2. Checks" "fmt, clippy and tests of archestra-rs and desktop (with and without dev-commands); frontend and shared type-check, lint, Nocturne and local tests; the zod contract test; no native-tls or openssl-sys in the program"
 }
 step2 || STEP2_FAILED=1
 
@@ -242,7 +260,108 @@ step3() {
     failed "3. Browser, scripted model" "the server logged an /api path with no route (logs/server-fake.log)"
     return 1
   fi
-  pass "3. Browser, scripted model" "$(grep -c '^ok' "$OUT/logs/browser-fake.log") checks; $(find "$OUT/screenshots" -name '*.png' | wc -l | tr -d ' ') screenshots; no /api 404 in the server log"
+  # The same checks once with WebKit, the engine of the app's window on
+  # macOS, over a home and a server of their own.
+  if ! webkit_checks; then
+    return 1
+  fi
+  local window_note="the app's window not checked on $(uname -s)"
+  if [ "$(uname -s)" = Darwin ]; then
+    window_check || return 1
+    window_note="the window: up, signed in, one per user, closed with its server"
+  fi
+  pass "3. Browser, scripted model" "Chromium $(grep -c '^ok' "$OUT/logs/browser-fake.log") checks, WebKit $(grep -c '^ok' "$OUT/logs/browser-fake-webkit.log") checks; $(find "$OUT/screenshots" -name '*.png' | wc -l | tr -d ' ') screenshots; no /api 404 in the server logs; $window_note"
+}
+
+# A fresh fake home and server: sets FAKE_HOME and starts it (SERVE_URL,
+# SERVE_PID), its raw log at $1.
+fresh_fake_server() {
+  local root
+  root=$(mktemp -d)
+  EXTRA_ROOTS+=("$root")
+  FAKE_HOME="$(cd "$root" && pwd -P)/home"
+  mkdir -p "$FAKE_HOME"
+  start_server "$DEV_BIN" "$FAKE_HOME" "$1" --fake-model --fake-seed --fake-delay-ms 400
+}
+
+webkit_checks() {
+  local raw="$OUT/logs/server-fake-webkit.raw"
+  if ! fresh_fake_server "$raw"; then
+    cp "$raw" "$OUT/logs/server-fake-webkit.log"
+    failed "3. Browser, scripted model" "the server for WebKit did not start (logs/server-fake-webkit.log)"
+    return 1
+  fi
+  local pid=$SERVE_PID browser_ok=0
+  mkdir -p "$OUT/screenshots/webkit"
+  (cd "$PLATFORM" && NOCTURNE_BROWSER=webkit node desktop/scripts/nocturne-browser.mjs fake "$SERVE_URL" "$OUT/screenshots/webkit" "$FAKE_HOME") \
+    >"$OUT/logs/browser-fake-webkit.log" 2>&1 || browser_ok=1
+  stop_server "$pid"
+  local log_ok=0
+  server_log_ok "$raw" "$OUT/logs/server-fake-webkit.log" || log_ok=1
+  rm -f "$raw"
+  if [ "$browser_ok" -ne 0 ]; then
+    failed "3. Browser, scripted model" "WebKit: $(grep '^FAIL' "$OUT/logs/browser-fake-webkit.log" | head -5 | sed 's/^FAIL //' | tr '\n' ';' | cut -c1-600) (logs/browser-fake-webkit.log)"
+    return 1
+  fi
+  if [ "$log_ok" -ne 0 ]; then
+    failed "3. Browser, scripted model" "WebKit: the server logged an /api path with no route (logs/server-fake-webkit.log)"
+    return 1
+  fi
+}
+
+# `archestra app` against a fake server (macOS): the window stays up and
+# its page trades a launch token; a second start brings it to the front and
+# ends; the window closes when its server stops. No screenshot: the window
+# is native, and a screenshot of it needs the screen-recording permission.
+window_check() {
+  local raw="$OUT/logs/server-window.raw" app_log="$OUT/logs/app-window.log"
+  local signed="a launch link signed a page in"
+  if ! SERVE_RUST_LOG="warn,local_server=info" fresh_fake_server "$raw"; then
+    cp "$raw" "$OUT/logs/server-window.log"
+    failed "3. Browser, scripted model" "the server for the window did not start (logs/server-window.log)"
+    return 1
+  fi
+  local server=$SERVE_PID problem=""
+  HOME="$FAKE_HOME" RUST_LOG=info "$DEV_BIN" app >"$app_log" 2>&1 &
+  local app=$!
+  SERVER_PIDS+=("$app")
+  local seen=0
+  for _ in $(seq 1 200); do
+    seen=$(grep -c "$signed" "$raw" 2>/dev/null || true)
+    [ "$seen" -ge 1 ] && break
+    kill -0 "$app" 2>/dev/null || break
+    sleep 0.1
+  done
+  if [ "$seen" -lt 1 ]; then
+    problem="the window's page traded no launch token"
+  else
+    # Up a while after its page signed in.
+    sleep 3
+    kill -0 "$app" 2>/dev/null || problem="archestra app ended while its server ran"
+  fi
+  if [ -z "$problem" ]; then
+    local second
+    second=$(HOME="$FAKE_HOME" "$DEV_BIN" app 2>&1) || problem="a second archestra app failed: $second"
+    [ -z "$problem" ] && ! grep -q "open already" <<<"$second" && problem="a second archestra app opened another window"
+    [ -z "$problem" ] && [ "$(grep -c "$signed" "$raw")" -ne 1 ] && problem="a second archestra app signed another page in"
+  fi
+  stop_server "$server"
+  if [ -z "$problem" ]; then
+    local closed=0
+    for _ in $(seq 1 60); do
+      kill -0 "$app" 2>/dev/null || { closed=1; break; }
+      sleep 0.1
+    done
+    [ "$closed" -eq 1 ] || problem="the window stayed open after its server stopped"
+  fi
+  kill "$app" 2>/dev/null
+  wait "$app" 2>/dev/null
+  server_log_ok "$raw" "$OUT/logs/server-window.log" || problem="${problem:-the server logged an /api path with no route}"
+  rm -f "$raw"
+  if [ -n "$problem" ]; then
+    failed "3. Browser, scripted model" "the window: $problem (logs/app-window.log, logs/server-window.log)"
+    return 1
+  fi
 }
 step3 || STEP3_FAILED=1
 
@@ -338,8 +457,9 @@ step4
   echo
   echo "## Not checked here"
   echo
-  echo "- The tray's Archestra line clicked in the macOS menu bar (its menu model has unit tests)."
-  echo "- Linux, and the Windows build (\`cargo clippy --target x86_64-pc-windows-gnu\`): CI only."
+  echo "- The tray's Archestra line clicked in the macOS menu bar (its menu model has unit tests; the window it starts is checked through \`archestra app\` in step 3)."
+  echo "- A screenshot of the native window: the page inside it is WebKit's, which step 3 drives and shoots with Playwright's WebKit; a capture of the window itself needs the screen-recording permission."
+  echo "- Linux, and the Windows build (\`cargo clippy --target x86_64-pc-windows-gnu\`): CI only. On Linux the app opens in the browser, not a window."
   echo "- The side-by-side comparison with the cloud page (skipped by plan)."
   if [ -f "$HAND_NOTES" ]; then
     echo

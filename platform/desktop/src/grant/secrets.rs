@@ -57,11 +57,14 @@ pub fn settle() {
     let _ = os::knows_this_program();
 }
 
+/// `ARCHESTRA_CLI_CREDENTIAL_STORE=file`: the person chose the file.
+pub fn file_chosen() -> bool {
+    std::env::var("ARCHESTRA_CLI_CREDENTIAL_STORE").is_ok_and(|value| value == "file")
+}
+
 /// The store this computer uses for a new sign-in.
 pub fn preferred() -> Store {
-    if cfg!(test)
-        || std::env::var("ARCHESTRA_CLI_CREDENTIAL_STORE").is_ok_and(|value| value == "file")
-    {
+    if cfg!(test) || file_chosen() {
         return Store::File;
     }
     if os::knows_this_program() && os::available() {

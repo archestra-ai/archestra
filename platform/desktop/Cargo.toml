@@ -195,6 +195,13 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
     "NSURL",
     "NSValue",
 ] }
+# The window of the local app (`archestra app`): the system's WebView
+# (WKWebView) in a window of its own, on the main thread of its own process,
+# as the tray icon's AppKit loop has the main thread of the tray. macOS
+# only: on Linux, WebKitGTK would be a library the whole program needs to
+# start, so the local app opens in the browser there.
+tao = { version = "0.38", default-features = false, features = ["rwh_06"] }
+wry = { version = "0.58", default-features = false }
 
 # Windows: the Run key, the `Path` value of the user, the job object that ends
 # the process tree of an MCP server, the stop request to the MCP bridge, the

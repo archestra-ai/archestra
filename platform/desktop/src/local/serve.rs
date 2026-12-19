@@ -84,9 +84,7 @@ pub(crate) fn serve(options: &ServeOptions) -> Result<ExitCode, LocalError> {
         println!("Archestra runs on this computer. Open it with this link, once:");
         println!("{url}");
         println!("Press Ctrl-C to stop it.");
-        if options.open && !crate::bridge::open_url::open_url(&url) {
-            println!("The browser did not open: open the link above by hand.");
-        }
+        open(options.open, &url);
         server
             .run(stopped())
             .await
@@ -94,6 +92,29 @@ pub(crate) fn serve(options: &ServeOptions) -> Result<ExitCode, LocalError> {
         println!("Stopped.");
         Ok(ExitCode::SUCCESS)
     })
+}
+
+/// Opens the page: in the window of `archestra app` on macOS, which gets
+/// a launch link of its own; in the browser elsewhere, with `--browser`, or
+/// when the window's process does not start.
+fn open(how: super::Open, url: &str) {
+    let browser = match how {
+        super::Open::Nowhere => return,
+        super::Open::Browser => true,
+        #[cfg(target_os = "macos")]
+        super::Open::Window => match super::start_window(std::process::Stdio::inherit()) {
+            Ok(()) => false,
+            Err(error) => {
+                tracing::warn!(%error, "the Archestra window did not start: the browser opens the app");
+                true
+            }
+        },
+        #[cfg(not(target_os = "macos"))]
+        super::Open::Window => true,
+    };
+    if browser && !crate::bridge::open_url::open_url(url) {
+        println!("The browser did not open: open the link above by hand.");
+    }
 }
 
 /// Ctrl-C, or the end that a process manager asks for (SIGTERM).

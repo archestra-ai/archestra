@@ -26,7 +26,7 @@ use archestra_desktop::connect::plan::Part;
 use archestra_desktop::contexts::commands::ContextCommand;
 use archestra_desktop::dreamer::DreamerCommand;
 use archestra_desktop::install::InstallArgs;
-use archestra_desktop::local::{DevOptions, RunOptions, ServeOptions};
+use archestra_desktop::local::{DevOptions, Open, RunOptions, ServeOptions};
 use archestra_desktop::rooms::{Harness, RoomsArgs, RoomsCommand};
 use archestra_desktop::sessions::SessionsCommand;
 use archestra_desktop::tray::TrayArgs;
@@ -620,6 +620,24 @@ const MAIN_HELP_SESSIONS: &str =
     "  sessions <action> Upload your new Claude Code sessions to Archestra.
                     Run `archestra sessions --help`.";
 
+/// The line of the main help for `archestra app`, where the local app is:
+/// macOS and Linux.
+const MAIN_HELP_APP: &str = "  app               Open the Archestra app that runs on this computer:
+                    in its own window on macOS, in the browser on Linux.";
+
+const APP_HELP: &str = "\
+Usage: archestra app
+
+Opens the Archestra app that runs on this computer, the one that the tray
+icon serves or `archestra dreamer serve`: on macOS in a window of its own,
+titled Archestra; on Linux in the browser. With the window open already,
+that window comes to the front. It closes when the app stops.
+
+Links to other sites open in the browser.
+
+Options:
+  -h, --help        Show this text.";
+
 /// The line of the main help for `archestra dreamer`.
 const MAIN_HELP_DREAMER: &str =
     "  dreamer <action>  Dreamer proposals: list yours or the team's, show one,
@@ -655,14 +673,16 @@ it at once, while the tray icon runs. Its Undo button has the tray icon undo
 it, on the computer that applied it, unless you changed the same lines since.
 
 On this computer, with no Archestra (macOS and Linux):
-  serve             Serve the Archestra app on 127.0.0.1 and open it in the
-                    browser, until Ctrl-C. Nocturne runs there over your own
-                    Claude Code sessions with your OpenRouter key, which you
-                    save in its Settings, and applies your personal proposals
-                    to your files here. The tray icon serves the same app:
-                    its Archestra line opens it.
+  serve             Serve the Archestra app on 127.0.0.1 until Ctrl-C, and
+                    open it: in its own window on macOS (`archestra app`),
+                    in the browser on Linux. Nocturne runs there over your
+                    own Claude Code sessions with your OpenRouter key, which
+                    you save in its Settings, and applies your personal
+                    proposals to your files here. The tray icon serves the
+                    same app: its Archestra line opens it.
     --port <n>      Listen on this port instead of one the system picks.
-    --no-open       Print the link and open no browser.
+    --browser       Open it in the browser instead of its window.
+    --no-open       Print the link and open nothing.
     --project <s>   Read only the sessions of project folders whose name
                     has this text.
   run --local       One run from the terminal, with the settings saved in
@@ -792,6 +812,8 @@ pub enum Command {
     Rooms(RoomsArgs),
     Sessions(SessionsCommand),
     Dreamer(DreamerCommand),
+    /// `archestra app`: the local app in its window.
+    App,
     /// `archestra dev apply-plan <plan.json>`.
     #[cfg(feature = "dev-commands")]
     DevApplyPlan(PathBuf),
@@ -829,6 +851,7 @@ pub enum Help {
     Rooms,
     Sessions,
     Dreamer,
+    App,
     #[cfg(feature = "dev-commands")]
     Dev,
 }
@@ -857,6 +880,7 @@ impl Help {
             Self::Rooms => ROOMS_HELP,
             Self::Sessions => SESSIONS_HELP,
             Self::Dreamer => DREAMER_HELP,
+            Self::App => APP_HELP,
             #[cfg(feature = "dev-commands")]
             Self::Dev => DEV_HELP,
         }
@@ -882,6 +906,9 @@ impl Help {
         }
         lines += &format!("{MAIN_HELP_SESSIONS}\n");
         lines += &format!("{MAIN_HELP_DREAMER}\n");
+        if cfg!(unix) {
+            lines += &format!("{MAIN_HELP_APP}\n");
+        }
         let mut text = MAIN_HELP.to_owned();
         if archestra_desktop::tray::offered() {
             text = text.replacen("  setup ", &format!("{}\n  setup ", main_help_tray()), 1);
@@ -959,6 +986,7 @@ impl std::fmt::Display for Help {
             Self::Rooms => ROOMS,
             Self::Sessions => SESSIONS,
             Self::Dreamer => DREAMER,
+            Self::App => APP,
             #[cfg(feature = "dev-commands")]
             Self::Dev => DEV,
         })
@@ -985,6 +1013,7 @@ const LINK: &str = "link";
 const ROOMS: &str = "rooms";
 const SESSIONS: &str = "sessions";
 const DREAMER: &str = "dreamer";
+const APP: &str = "app";
 #[cfg(feature = "dev-commands")]
 const DEV: &str = "dev";
 
@@ -1025,6 +1054,7 @@ pub fn parse(
         ROOMS if enabled.rooms => parse_rooms(arguments),
         SESSIONS => parse_sessions(arguments),
         DREAMER => parse_dreamer(arguments),
+        APP => no_more_arguments(Help::App, Command::App, arguments),
         #[cfg(feature = "dev-commands")]
         DEV => parse_dev(arguments),
         _ => Err(CliError::UnknownCommand(command)),
@@ -1166,7 +1196,7 @@ fn parse_dreamer(mut arguments: impl Iterator<Item = String>) -> Result<Invocati
         return parse_local(&rest, true).map(|local| {
             Invocation::Run(Command::Dreamer(DreamerCommand::Serve(ServeOptions {
                 port: local.port,
-                open: !local.no_open,
+                open: local.open,
                 project: local.project,
                 dev: local.dev,
             })))
@@ -1215,7 +1245,7 @@ fn parse_dreamer(mut arguments: impl Iterator<Item = String>) -> Result<Invocati
 #[derive(Default)]
 struct LocalFlags {
     port: Option<u16>,
-    no_open: bool,
+    open: Open,
     sessions: Option<usize>,
     project: Option<String>,
     dev: DevOptions,
@@ -1256,7 +1286,8 @@ fn parse_local(arguments: &[String], serve: bool) -> Result<LocalFlags, CliError
                 Ok(port) if port > 0 => flags.port = Some(port),
                 _ => return error("--port needs a number from 1 to 65535".to_owned()),
             },
-            "--no-open" if serve && inline.is_none() => flags.no_open = true,
+            "--no-open" if serve && inline.is_none() => flags.open = Open::Nowhere,
+            "--browser" if serve && inline.is_none() => flags.open = Open::Browser,
             "--sessions" if !serve => match value("a number")?.parse::<usize>() {
                 Ok(n) if n > 0 => flags.sessions = Some(n),
                 _ => return error("--sessions needs a number above 0".to_owned()),
@@ -3991,7 +4022,7 @@ mod tests {
             parse_strs(&["dreamer", "serve"]),
             Ok(Invocation::Run(Command::Dreamer(DreamerCommand::Serve(
                 ServeOptions {
-                    open: true,
+                    open: Open::Window,
                     ..ServeOptions::default()
                 }
             ))))
@@ -4008,7 +4039,7 @@ mod tests {
             Ok(Invocation::Run(Command::Dreamer(DreamerCommand::Serve(
                 ServeOptions {
                     port: Some(8123),
-                    open: false,
+                    open: Open::Nowhere,
                     project: Some("archestra".to_owned()),
                     dev: DevOptions::default(),
                 }
@@ -4035,9 +4066,34 @@ mod tests {
             assert!(matches!(error, CliError::Dreamer(_)), "{wrong:?}");
         }
         assert_eq!(
+            parse_strs(&["dreamer", "serve", "--browser"]),
+            Ok(Invocation::Run(Command::Dreamer(DreamerCommand::Serve(
+                ServeOptions {
+                    open: Open::Browser,
+                    ..ServeOptions::default()
+                }
+            ))))
+        );
+        assert_eq!(
             parse_strs(&["dreamer", "serve", "--help"]),
             Ok(Invocation::Help(Help::Dreamer))
         );
+    }
+
+    #[test]
+    fn app_opens_the_local_app_and_takes_no_arguments() {
+        assert_eq!(parse_strs(&["app"]), Ok(Invocation::Run(Command::App)));
+        assert_eq!(
+            parse_strs(&["app", "--help"]),
+            Ok(Invocation::Help(Help::App))
+        );
+        assert!(matches!(
+            parse_strs(&["app", "--browser"]),
+            Err(CliError::UnknownArgument {
+                command: Help::App,
+                ..
+            })
+        ));
     }
 
     #[test]

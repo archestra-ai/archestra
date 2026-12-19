@@ -262,6 +262,13 @@ pub trait Program {
         None
     }
 
+    /// Starts the window of the local app (`archestra app`) on its own,
+    /// without waiting for it. An error: it did not start.
+    #[cfg(target_os = "macos")]
+    fn start_app_window(&self) -> std::io::Result<()> {
+        Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
+    }
+
     /// The program that this tray icon runs, as it was at its start. A
     /// newer one in `~/.archestra/bin` is an update that it has not
     /// started from yet.
@@ -1066,11 +1073,21 @@ pub fn perform(action: &Action, seams: &Seams<'_>) -> After {
     After::Nothing
 }
 
-/// "Archestra": the local app that this tray icon serves, in the browser,
-/// with a new launch link (which signs one tab in, once). The link is not
-/// shown when the browser does not open: a click on the line again makes
+/// "Archestra": the local app that this tray icon serves. On macOS in its
+/// window: the program starts `archestra app`, which gets a launch link of
+/// its own from `server.json`, or brings the open window to the front.
+/// Elsewhere, and when that process does not start, in the browser, with a
+/// new launch link (which signs one tab in, once). The link is not shown
+/// when the browser does not open: a click on the line again makes
 /// another.
 fn open_local_app(seams: &Seams<'_>) {
+    #[cfg(target_os = "macos")]
+    match seams.program.start_app_window() {
+        Ok(()) => return,
+        Err(error) => {
+            tracing::warn!(%error, "the Archestra window did not start: the browser opens the app");
+        }
+    }
     #[cfg(unix)]
     let opened = crate::local::tray::launch_url();
     #[cfg(not(unix))]

@@ -4,16 +4,20 @@
 //! with their OpenRouter key, and personal proposals applied to their files.
 //!
 //! - `archestra dreamer serve`: the server in this process until Ctrl-C.
+//! - `archestra app` ([`app`]): the page of the server that runs, in a
+//!   window of its own on macOS ([`window`]), in the browser on Linux.
 //! - `archestra dreamer run --local`: one run from the terminal, into the
 //!   same database, for scripts.
 //! - [`tray`]: the tray icon starts the server when it starts (macOS and
-//!   Linux) and opens it from its "Archestra" line.
+//!   Linux) and opens it from its "Archestra" line: in the window on macOS.
 //!
 //! The server itself is `archestra-rs/local-server`; this module supplies
 //! what only this program has: the home folder, the skip list of the
 //! sessions, and the apply and undo of a proposal with the Dreamer history
 //! ([`applier`]). Unix only: on Windows each command says it is not there.
 
+#[cfg(unix)]
+mod app;
 #[cfg(unix)]
 mod applier;
 #[cfg(unix)]
@@ -24,6 +28,8 @@ mod serve;
 mod sessions;
 #[cfg(unix)]
 pub mod tray;
+#[cfg(target_os = "macos")]
+mod window;
 
 use std::process::ExitCode;
 
@@ -36,12 +42,24 @@ pub const NOT_HERE: &str =
 pub struct ServeOptions {
     /// The port on 127.0.0.1; one the system picks when none.
     pub port: Option<u16>,
-    /// Open the page in the browser once the server listens.
-    pub open: bool,
+    /// Where the page opens once the server listens.
+    pub open: Open,
     /// Only the sessions of project folders whose name has this text.
     pub project: Option<String>,
     /// The test switches of a build with `dev-commands`.
     pub dev: DevOptions,
+}
+
+/// Where `archestra dreamer serve` opens its page.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Open {
+    /// In the window of `archestra app` on macOS; in the browser elsewhere.
+    #[default]
+    Window,
+    /// In the default browser (`--browser`).
+    Browser,
+    /// Nowhere: the link is printed (`--no-open`).
+    Nowhere,
 }
 
 /// `archestra dreamer run --local`.
@@ -76,6 +94,8 @@ pub enum LocalError {
     NotHere(&'static str),
     #[error("The local app did not start: {0}")]
     Start(String),
+    #[error("{0}")]
+    App(String),
     #[error("The run did not start: {0}")]
     Run(String),
     #[error("archestra could not start: {0}")]
@@ -93,6 +113,42 @@ pub fn serve(options: &ServeOptions) -> Result<ExitCode, LocalError> {
         let _ = options;
         Err(LocalError::NotHere(NOT_HERE))
     }
+}
+
+/// `archestra app`: the local app in its window (macOS) or the browser.
+pub fn app() -> Result<ExitCode, LocalError> {
+    #[cfg(unix)]
+    {
+        app::run()
+    }
+    #[cfg(not(unix))]
+    {
+        Err(LocalError::NotHere(NOT_HERE))
+    }
+}
+
+/// Starts `archestra app` from this program, on its own: the window of the
+/// local app. The process is not waited for here.
+#[cfg(target_os = "macos")]
+pub fn start_window(stderr: std::process::Stdio) -> std::io::Result<()> {
+    start_window_of(&std::env::current_exe()?, stderr)
+}
+
+/// [`start_window`] with `program`.
+#[cfg(target_os = "macos")]
+pub(crate) fn start_window_of(
+    program: &std::path::Path,
+    stderr: std::process::Stdio,
+) -> std::io::Result<()> {
+    let mut child = std::process::Command::new(program)
+        .arg("app")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(stderr)
+        .spawn()?;
+    // Reaped when it ends, so that it leaves no zombie.
+    std::thread::spawn(move || child.wait());
+    Ok(())
 }
 
 /// One run from the terminal, into the local app's database.

@@ -206,7 +206,10 @@ pub(crate) async fn start_session(
     Json(body): Json<SessionBody>,
 ) -> Result<Json<Session>, ApiError> {
     match auth.trade(&body.launch) {
-        Ok(Some(token)) => Ok(Json(Session { token })),
+        Ok(Some(token)) => {
+            tracing::info!("a launch link signed a page in");
+            Ok(Json(Session { token }))
+        }
         Ok(None) => Err(ApiError::new(
             StatusCode::UNAUTHORIZED,
             "This link was used already: open the page from the archestra program again",

@@ -403,7 +403,7 @@ fn to_value(value: &Json) -> Option<Value> {
 /// every system and as before.
 fn by_key(object: &Map<String, Json>) -> Vec<(&String, &Json)> {
     let mut members: Vec<_> = object.iter().collect();
-    members.sort_by(|(a, _), (b, _)| a.cmp(b));
+    members.sort_by_key(|(key, _)| *key);
     members
 }
 

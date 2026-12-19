@@ -841,9 +841,6 @@ describe("archestra connect: one approval for several apps", () => {
         clientId: "codex",
         deviceName: "work-laptop",
       });
-      expect(
-        await cliSetupCodeService.linkedDevice({ setupCode, userId: user.id }),
-      ).toEqual({ deviceName: "work-laptop", platform: "linux" });
     });
 
     test("works once, for whichever start comes first", async () => {
@@ -859,13 +856,9 @@ describe("archestra connect: one approval for several apps", () => {
       expect(again.json().error.message).toBe(
         "This login command expired. Copy a new one from Archestra.",
       );
-      // Nor does the MCP bridge get a second use of it.
+      // Nor does any other start get a second use of it.
       await expect(
-        cliSetupCodeService.use({
-          setupCode,
-          device: { deviceName: "other", platform: "linux" },
-          expired: "expired",
-        }),
+        cliSetupCodeService.use({ setupCode, expired: "expired" }),
       ).rejects.toMatchObject({ statusCode: 410 });
     });
 

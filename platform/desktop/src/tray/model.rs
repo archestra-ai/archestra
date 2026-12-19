@@ -1086,8 +1086,8 @@ fn host_entry(context: &ContextLine, state: &State) -> Entry {
     if let Some(cancel) = host_cancel(context, state) {
         let connecting = host_run(context, state) == Some(HostRun::Connecting)
             || matches!(state.account, Account::LoggingIn { .. });
-        let waiting = matches!(state.account, Account::LoggingIn { waiting: true })
-            || state.approval_waiting;
+        let waiting =
+            matches!(state.account, Account::LoggingIn { waiting: true }) || state.approval_waiting;
         let mut entries: Vec<Entry> = (connecting && waiting)
             .then(|| Entry::Item {
                 label: APPROVE_CONNECTION.to_owned(),

@@ -60,16 +60,6 @@ impl Landing {
             denied: format!("{base}/connection?signIn=denied"),
         }
     }
-
-    /// The device page of `base_url`, which shows the linked device and its
-    /// MCP servers (the MCP bridge).
-    pub fn device(base_url: &str) -> Self {
-        let base = base_url.trim_end_matches('/');
-        Self {
-            approved: format!("{base}/devices/approve?result=approved"),
-            denied: format!("{base}/devices/approve?result=denied"),
-        }
-    }
 }
 
 /// What came back from the browser.
@@ -415,10 +405,6 @@ mod tests {
             assert_eq!(response.status().as_u16(), 303);
             assert_eq!(response.headers()["location"], location);
         }
-        assert_eq!(
-            Landing::device("https://archestra.example").approved,
-            "https://archestra.example/devices/approve?result=approved"
-        );
     }
 
     #[tokio::test]

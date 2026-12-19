@@ -27,7 +27,6 @@ import {
   CONNECTION_SETUP_SCRIPT_PREFIX,
   CONNECTION_STARTUP_GUARD_PATH,
   DESKTOP_DEVICE_GRANT_PATH,
-  DESKTOP_DEVICE_SIGN_IN_PATH,
   DESKTOP_TUNNEL_PREFIX,
   GITHUB_ACTIONS_TOKEN_PATH,
   GUARDRAILS_NOOP_ANNOTATOR_PATH,
@@ -245,14 +244,10 @@ export class Authnz {
       ((isGetOrHead || method === "PUT") &&
         url.startsWith("/api/dreamer-device/")) ||
       // Tunnel client of a desktop device: the tunnel endpoints check the
-      // device key in-route, and the sign-in's token exchange carries the
-      // authorization code and its PKCE verifier.
+      // device key or the CLI grant's connect token in-route.
       url.startsWith(`${DESKTOP_TUNNEL_PREFIX}/`) ||
-      (method === "POST" &&
-        (url === DESKTOP_DEVICE_SIGN_IN_PATH ||
-          url === `${DESKTOP_DEVICE_SIGN_IN_PATH}/token` ||
-          // The CLI grant's connect token in the body: checked in-route.
-          url === DESKTOP_DEVICE_GRANT_PATH)) ||
+      // The CLI grant's connect token in the body: checked in-route.
+      (method === "POST" && url === DESKTOP_DEVICE_GRANT_PATH) ||
       // The download of the `archestra` program is not secret.
       (isGetOrHead && url.startsWith(`${ARCHESTRA_CLI_DOWNLOAD_PREFIX}/`)) ||
       // Public connection-setup script endpoint: one-time token in URL, no session

@@ -428,10 +428,6 @@ class ClientConnectionService {
     const owner = params.setupCode
       ? await cliSetupCodeService.use({
           setupCode: params.setupCode,
-          device: {
-            deviceName: params.deviceName ?? "unknown-device",
-            platform: params.platform,
-          },
           expired: SETUP_CODE_EXPIRED,
         })
       : null;

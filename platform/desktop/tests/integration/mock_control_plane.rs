@@ -16,8 +16,10 @@ use serde_json::{Value, json};
 
 pub const TUNNEL_ID: &str = "tunnel_0123456789abcdef0123456789abcdef";
 /// 43 base64url characters, as Archestra makes them.
-pub const DEVICE_CODE: &str = "dGVzdC1kZXZpY2UtY29kZS0wMTIzNDU2Nzg5YWJjZGU";
 pub const DEVICE_KEY: &str = "archestra_dev_dGVzdC1kZXZpY2UtY29kZS0wMTIzNDU2Nzg5YWJjZGU";
+/// The `connect` token that a refresh of the grant gives: a device of the
+/// grant authenticates with it.
+pub const CONNECT_TOKEN: &str = "cli_at_mock_connect_token";
 /// The reserved channel: its messages are for the tunnel client itself.
 pub const BRIDGE_CHANNEL: &str = "archestra-bridge";
 
@@ -68,9 +70,11 @@ struct Inner {
     device_removals: u32,
     /// The removal of the device answers with this status.
     device_removal_failure: Option<StatusCode>,
-    sign_in_starts: Vec<Value>,
-    /// The PKCE challenge of the last sign-in.
-    sign_in_challenge: Option<String>,
+    /// The bodies of the links of the device with the grant
+    /// (`POST /api/desktop-devices/grant`).
+    device_links: Vec<Value>,
+    /// The deployment ended the grant: a refresh of it is refused.
+    grant_ended: bool,
     /// The connect manifest says that the deployment signs this computer
     /// in (`archestra login`). Else it has no manifest, as an Archestra
     /// from before `archestra connect`.
@@ -100,8 +104,8 @@ impl MockControlPlane {
             .route("/api/archestra-cli/connect-manifest", get(connect_manifest))
             .route("/api/archestra-cli/{target}", get(download_program))
             .route("/api/archestra-cli/{target}/info", get(program_info))
-            .route("/api/desktop-devices/sign-in", post(sign_in_start))
-            .route("/api/desktop-devices/sign-in/token", post(sign_in_token))
+            .route("/api/auth/oauth2/token", post(grant_token))
+            .route("/api/desktop-devices/grant", post(link_device))
             .with_state(Arc::clone(&inner));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
@@ -349,8 +353,17 @@ impl MockControlPlane {
         self.lock().metadata_calls
     }
 
-    pub fn sign_in_starts(&self) -> Vec<Value> {
-        self.lock().sign_in_starts.clone()
+    /// The links of the device with the grant, by their bodies.
+    pub fn device_links(&self) -> Vec<Value> {
+        self.lock().device_links.clone()
+    }
+
+    /// The deployment ended the grant (the person revoked this computer):
+    /// a refresh of it is refused, and so is its `connect` token.
+    pub fn end_the_grant(&self) {
+        let mut inner = self.lock();
+        inner.grant_ended = true;
+        inner.accepted_key = "no key is valid".to_owned();
     }
 
     async fn wait_for<T>(&self, what: &str, mut check: impl FnMut(&Inner) -> Option<T>) -> T {
@@ -539,62 +552,59 @@ async fn connect_manifest(State(inner): State<Shared>) -> Response {
         "appName": "Archestra",
         "minProgramVersion": "0.0.1",
         "cliGrant": true,
+        "grantDevice": true,
     }))
     .into_response()
 }
 
-/// The program's half of the sign-in's secret.
-const EXCHANGE_KEY: &str = "KKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKK";
-/// The one-time code the browser brings back.
-const AUTH_CODE: &str = "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC";
-
-/// A setup code that the mock knows (one of the right shape) links the
-/// device at once. With none, the person approves in the browser, which
-/// comes back to the program's loopback address.
-async fn sign_in_start(State(inner): State<Shared>, Json(body): Json<Value>) -> Response {
-    let mut inner = inner.lock().expect("the mock state");
-    let setup_code = body["setupCode"].as_str().map(str::len);
-    let redirect_uri = body["redirectUri"].as_str().map(str::to_owned);
-    let state = body["state"].as_str().map(str::to_owned);
-    inner.sign_in_challenge = body["codeChallenge"].as_str().map(str::to_owned);
-    inner.sign_in_starts.push(body);
-    match setup_code {
-        Some(22) => {
-            inner.accepted_key = DEVICE_KEY.to_owned();
-            return Json(json!({
-                "approved": { "deviceKey": DEVICE_KEY, "tunnelId": TUNNEL_ID },
-            }))
-            .into_response();
-        }
-        Some(_) => return StatusCode::GONE.into_response(),
-        None => {}
-    }
-    let (Some(redirect_uri), Some(state)) = (redirect_uri, state) else {
-        return StatusCode::BAD_REQUEST.into_response();
-    };
-    tokio::spawn(async move {
-        let _ = reqwest::get(format!("{redirect_uri}?code={AUTH_CODE}&state={state}")).await;
-    });
-    Json(json!({
-        "id": "signin-1",
-        "exchangeKey": EXCHANGE_KEY,
-        "verificationPath": "/devices/approve?request=signin-1",
-        "expiresAt": "2099-01-01T00:00:00.000Z",
-    }))
-    .into_response()
-}
-
-/// The exchange of the code: from then on the tunnel endpoints accept the
-/// key of this sign-in.
-async fn sign_in_token(State(inner): State<Shared>, Json(body): Json<Value>) -> Response {
-    let mut inner = inner.lock().expect("the mock state");
-    let verifier = body["codeVerifier"].as_str().unwrap_or_default();
-    let challenge = archestra_desktop::loopback::challenge_of(verifier);
-    if body["code"] != json!(AUTH_CODE)
-        || body["exchangeKey"] != json!(EXCHANGE_KEY)
-        || inner.sign_in_challenge.as_deref() != Some(challenge.as_str())
+/// A refresh of the grant: a new `connect` token, and the refresh token
+/// rotates. One that the deployment ended is refused, as Archestra does.
+async fn grant_token(State(inner): State<Shared>, body: String) -> Response {
+    // The values the program sends need no decoding.
+    let form: HashMap<String, String> = body
+        .split('&')
+        .filter_map(|pair| pair.split_once('='))
+        .map(|(key, value)| (key.to_owned(), value.to_owned()))
+        .collect();
+    let inner = inner.lock().expect("the mock state");
+    let refresh = form
+        .get("refresh_token")
+        .map(String::as_str)
+        .unwrap_or_default();
+    if form.get("grant_type").map(String::as_str) != Some("refresh_token")
+        || !refresh.starts_with("cli_rt_")
+        || inner.grant_ended
     {
-        return StatusCode::BAD_REQUEST.into_response();
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(
+                json!({ "error": "invalid_grant", "error_description": "Invalid refresh token." }),
+            ),
+        )
+            .into_response();
+    }
+    Json(json!({
+        "access_token": CONNECT_TOKEN,
+        "token_type": "Bearer",
+        "expires_in": 900,
+        "refresh_token": "cli_rt_mock_next",
+        "scope": "connect mcp llm:proxy offline_access",
+    }))
+    .into_response()
+}
+
+/// The link of the device with the grant: with no key, the tunnel endpoints
+/// accept the grant's `connect` token from then on.
+async fn link_device(State(inner): State<Shared>, Json(body): Json<Value>) -> Response {
+    let mut inner = inner.lock().expect("the mock state");
+    if body["token"] != json!(CONNECT_TOKEN) || inner.grant_ended {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let without_key = body["withoutKey"] == json!(true);
+    inner.device_links.push(body);
+    if without_key {
+        inner.accepted_key = CONNECT_TOKEN.to_owned();
+        return Json(json!({ "tunnelId": TUNNEL_ID })).into_response();
     }
     inner.accepted_key = DEVICE_KEY.to_owned();
     Json(json!({ "deviceKey": DEVICE_KEY, "tunnelId": TUNNEL_ID })).into_response()

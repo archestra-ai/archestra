@@ -310,12 +310,17 @@ Options:
                     context.
   --config <path>   The config file. Default: the current context's.
   --foreground      Run in this terminal, not in the background.
-  --no-open         Print the approval URL; do not open the browser.
-                    Open it in a browser on this computer.
+  --no-open         Print the approval URL of the sign-in; do not open the
+                    browser. Open it in a browser on this computer.
   --setup-code <code>
                     From the command of the setup dialog in Archestra: it
-                    links this device with no browser. It works one time.
+                    signs this computer in with no browser. It works one
+                    time.
   -h, --help        Show this text.
+
+The MCP bridge has no sign-in of its own: it uses the sign-in of this
+computer (`archestra login`). With none, the command signs in first, in the
+same way, which also connects the apps it finds.
 
 The program signs in, installs itself as `archestra install` does, and turns
 the MCP bridge on: archestra in the background runs it. The command in the

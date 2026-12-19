@@ -424,6 +424,33 @@ pub async fn token_for(
     }
 }
 
+/// Signs this computer in to `base_url` with `archestra login`, in this
+/// terminal: the one sign-in of the computer, which also connects the apps
+/// it finds. With a setup code it needs no browser. `true`: the computer
+/// holds the sign-in now (an app whose step failed is no reason to stop).
+pub(crate) fn sign_in_with_login(
+    home: &Path,
+    base_url: &str,
+    setup_code: Option<&str>,
+    open_browser: bool,
+) -> bool {
+    let Ok(program) = std::env::current_exe() else {
+        return false;
+    };
+    let mut command = std::process::Command::new(program);
+    command.args(["login", "--url", base_url]);
+    if let Some(code) = setup_code {
+        command.args(["--setup-code", code]);
+    }
+    if !open_browser {
+        command.arg("--no-open");
+    }
+    if command.status().is_err() {
+        return false;
+    }
+    signed_in(home, &crate::connect::remote::origin_of(base_url)).is_some()
+}
+
 /// The person and organization of the grant, as the deployment says now.
 pub async fn whoami(home: &Path, remote: &Remote) -> Result<Account, GrantError> {
     let token = connect_token(home, remote).await?;
@@ -805,9 +832,9 @@ fn lock(home: &Path, origin: &str) -> Result<OwnedLock, LockError> {
 }
 
 /// Writes a sign-in of `email` to `origin`, as an approval would, for the
-/// tests of what reads it.
-#[cfg(test)]
-pub(crate) fn sign_in_for_tests(home: &Path, origin: &str, email: &str) {
+/// tests of what reads it (the integration tests too).
+#[doc(hidden)]
+pub fn sign_in_for_tests(home: &Path, origin: &str, email: &str) {
     GrantFile {
         format: FORMAT,
         origin: origin.to_owned(),

@@ -626,6 +626,7 @@ async fn bridge_start_with_no_address_links_the_current_context() {
         open_browser: false,
         setup_code: None,
         background: false,
+        home: None,
     })
     .await
     .expect("signed in");

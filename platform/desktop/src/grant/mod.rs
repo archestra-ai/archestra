@@ -213,7 +213,11 @@ pub async fn redeem(
             // Keychain stays there, so that no item is left with no file;
             // any other goes where this build puts a new sign-in.
             let store = match (held.as_ref().map(|file| file.store), secrets::preferred()) {
-                (Some(Store::System), Store::File) if !secrets::file_chosen() => Store::System,
+                (Some(Store::System), Store::File)
+                    if !secrets::file_chosen() && !secrets::signed_by_a_team() =>
+                {
+                    Store::System
+                }
                 (_, preferred) => preferred,
             };
             let mut file = GrantFile {
@@ -488,13 +492,6 @@ impl GrantFile {
                 }
                 Err(error) => {
                     tracing::warn!(%error, "the refresh token goes into the grant's file");
-                    // No Keychain item stays with no file that names it. Not
-                    // on Linux, where the call could ask to unlock again.
-                    if cfg!(target_os = "macos")
-                        && let Err(error) = secrets::delete(&self.origin)
-                    {
-                        tracing::warn!(%error, "the old refresh token stays in the store");
-                    }
                     self.store = Store::File;
                 }
             }

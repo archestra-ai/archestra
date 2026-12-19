@@ -71,6 +71,7 @@ import { reportAuditWriteFailure } from "@/observability/metrics/audit";
 import { openappaBatteriesService } from "@/openappa/batteries";
 import { purgePersonalAppsForUser } from "@/services/apps/app-mcp-backing";
 import { cleanupAfterMembershipRemoval } from "@/services/member-removal";
+import { purgeOrganizationBlobProviderFiles } from "@/services/organization-stored-files";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import { ApiError } from "@/types";
 import type { AuditEventName } from "@/types/audit-log";
@@ -273,6 +274,9 @@ export const auth = betterAuth({
               resourceType: "invitation",
             });
           }
+        },
+        beforeDeleteOrganization: async ({ organization }) => {
+          await purgeOrganizationBlobProviderFiles(organization.id);
         },
         // Once the row is gone, concurrent template saves cannot recreate its settings.
         afterDeleteOrganization: async ({ organization }) => {

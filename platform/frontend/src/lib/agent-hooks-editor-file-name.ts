@@ -7,6 +7,7 @@
 
 export type HookLanguage = "python" | "shell";
 
+/** A `.py` file name runs as Python; anything else runs as shell. */
 export function languageFromFileName(fileName: string): HookLanguage {
   return fileName.trim().toLowerCase().endsWith(".py") ? "python" : "shell";
 }

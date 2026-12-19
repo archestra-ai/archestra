@@ -4,7 +4,7 @@ import { makeOrganization } from "../src/mocks/data/organization";
 import { expect, test } from "./fixtures";
 import { makeConversation } from "./helpers/chat-conversation";
 
-test("upload and browser switches save and cancel, with the upload warning above its description on desktop and mobile", async ({
+test("the upload switch saves and cancels, with its warning above its description on desktop and mobile", async ({
   page,
   mswControl,
 }, testInfo) => {
@@ -14,18 +14,12 @@ test("upload and browser switches save and cancel, with the upload warning above
     url: "/api/organization",
     body: organization,
   });
-  await page.goto("/settings/agents");
+  await page.goto("/settings/files");
   const uploads = page.getByRole("switch", {
     name: "Chat File Uploads",
     exact: true,
   });
-  const browser = page.getByRole("switch", {
-    name: "Built-in Browser (Playwright MCP)",
-    exact: true,
-  });
   await expect(uploads).toBeChecked();
-  await expect(browser).toBeChecked();
-  await expect(browser).toBeEnabled();
   for (const width of [1440, 390, 320]) {
     await page.setViewportSize({ width, height: 1000 });
     await uploads.scrollIntoViewIfNeeded();
@@ -50,6 +44,50 @@ test("upload and browser switches save and cancel, with the upload warning above
       ),
     ).toBeLessThan(2);
     expect(toggle.x + toggle.width).toBeLessThanOrEqual(width);
+    await page.screenshot({
+      path: testInfo.outputPath(`file-settings-${width}.png`),
+    });
+  }
+  await uploads.click();
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(uploads).toBeChecked();
+  await uploads.click();
+  await mswControl.use({
+    method: "patch",
+    url: "/api/organization/security-settings",
+    body: { ...organization, allowChatFileUploads: false },
+  });
+  const request = page.waitForRequest(
+    (r) =>
+      r.method() === "PATCH" &&
+      r.url().endsWith("/api/organization/security-settings"),
+  );
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  expect((await request).postDataJSON()).toEqual({
+    allowChatFileUploads: false,
+  });
+  await expect(uploads).not.toBeChecked();
+});
+
+test("the browser switch saves and cancels beside its description on desktop and mobile", async ({
+  page,
+  mswControl,
+}, testInfo) => {
+  const organization = makeOrganization();
+  await mswControl.use({
+    method: "get",
+    url: "/api/organization",
+    body: organization,
+  });
+  await page.goto("/settings/agents");
+  const browser = page.getByRole("switch", {
+    name: "Built-in Browser (Playwright MCP)",
+    exact: true,
+  });
+  await expect(browser).toBeChecked();
+  await expect(browser).toBeEnabled();
+  for (const width of [1440, 390, 320]) {
+    await page.setViewportSize({ width, height: 1000 });
     await browser.scrollIntoViewIfNeeded();
     const browserDescription = await page
       .getByText(/Allow agents to use the built-in browser\./)
@@ -70,24 +108,17 @@ test("upload and browser switches save and cancel, with the upload warning above
     ).toBeLessThan(2);
     expect(browserToggle.x + browserToggle.width).toBeLessThanOrEqual(width);
     await page.screenshot({
-      path: testInfo.outputPath(`settings-${width}.png`),
+      path: testInfo.outputPath(`agent-settings-${width}.png`),
     });
   }
-  await uploads.click();
   await browser.click();
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
-  await expect(uploads).toBeChecked();
   await expect(browser).toBeChecked();
-  await uploads.click();
   await browser.click();
   await mswControl.use({
     method: "patch",
     url: "/api/organization/security-settings",
-    body: {
-      ...organization,
-      allowChatFileUploads: false,
-      playwrightMcpEnabled: false,
-    },
+    body: { ...organization, playwrightMcpEnabled: false },
   });
   const request = page.waitForRequest(
     (r) =>
@@ -96,10 +127,8 @@ test("upload and browser switches save and cancel, with the upload warning above
   );
   await page.getByRole("button", { name: "Save", exact: true }).click();
   expect((await request).postDataJSON()).toEqual({
-    allowChatFileUploads: false,
     playwrightMcpEnabled: false,
   });
-  await expect(uploads).not.toBeChecked();
   await expect(browser).not.toBeChecked();
 });
 
@@ -118,10 +147,11 @@ test("a settings editor without an administrator role can change uploads but can
       },
     ],
   });
-  await page.goto("/settings/agents");
+  await page.goto("/settings/files");
   await expect(
     page.getByRole("switch", { name: "Chat File Uploads", exact: true }),
   ).toBeEnabled();
+  await page.goto("/settings/agents");
   await expect(
     page.getByRole("switch", {
       name: "Built-in Browser (Playwright MCP)",

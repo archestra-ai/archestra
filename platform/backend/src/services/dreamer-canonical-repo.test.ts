@@ -1,11 +1,11 @@
 import { sql } from "drizzle-orm";
 import { describe, expect, test } from "vitest";
 import db from "@/database";
-import { canonicalRepoSql } from "./dreamer-canonical-repo";
+import { canonicalRepoSql } from "@/models/dreamer-canonical-repo";
 import { canonicalRepoCases } from "./dreamer-canonical-repo.test-cases";
 
 describe("canonicalRepoSql", () => {
-  test("normalizes a column as canonicalRepoOf does", async () => {
+  test("normalizes a column as dreamer-core does", async () => {
     const result = await db.execute<{ raw: string; canonical: string | null }>(
       sql`select x.raw, ${canonicalRepoSql(sql`x.raw`)} as canonical
           from jsonb_to_recordset(${JSON.stringify(canonicalRepoCases)}::jsonb) as x(raw text)`,

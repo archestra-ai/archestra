@@ -259,7 +259,7 @@ const registry = defineArchestraTools([
     shortName: TOOL_CREATE_SCHEDULE_TRIGGER_SHORT_NAME,
     title: "Create Scheduled Task",
     description:
-      "Schedule an agent from chat, Slack, or Teams. Omit project_id to create a private project named after the task, with message_template as its instructions; name is then required and agent_id defaults to the current agent. Retry with the same name and task arguments to reuse the schedule. For an existing project, pass its id from list_projects; agent_id defaults to that project's agent, then the organization default, and name may be left out. Runs as you. Requires project:create.",
+      "Schedule an agent from chat, Slack, or Teams. Omit project_id to create a private project named after the task, with message_template as its instructions; name is then required and agent_id defaults to the current agent. Retry with the same name and task arguments to reuse the schedule. For an existing project, pass its id from list_projects; agent_id defaults to that project's agent, then the organization default, and name may be left out. Runs as you, or as service_account_id. Requires project:create.",
     schema: ScheduleFieldsSchema.extend({
       name: z.string().optional().describe("Name of the scheduled task."),
       project_id: ScheduleFieldsSchema.shape.project_id
@@ -270,6 +270,13 @@ const registry = defineArchestraTools([
       agent_id: ScheduleFieldsSchema.shape.agent_id.describe(
         "Agent to run. For a new project, defaults to the current agent; for an existing project, its agent then the organization default.",
       ),
+      service_account_id: z
+        .string()
+        .uuid()
+        .optional()
+        .describe(
+          "Run as this service account instead of you. Takes what issuing the account a credential takes. Cannot be changed later.",
+        ),
     }).strict(),
     outputSchema: GetScheduleTriggerOutputSchema.extend({
       created: z
@@ -297,14 +304,16 @@ const registry = defineArchestraTools([
                   timezone: args.timezone,
                   messageTemplate: args.message_template,
                   enabled: args.enabled ?? true,
+                  serviceAccountId: args.service_account_id,
                 },
               })
             : {
                 trigger: await createScheduleTrigger({
                   ...identity,
-                  body: CreateScheduleTriggerBodySchema.parse(
-                    toScheduleBody(args),
-                  ),
+                  body: CreateScheduleTriggerBodySchema.parse({
+                    ...toScheduleBody(args),
+                    serviceAccountId: args.service_account_id,
+                  }),
                 }),
                 created: true,
               };

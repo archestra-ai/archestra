@@ -11,7 +11,7 @@ import { useSetSettingsAction } from "@/app/settings/layout";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 import { ExternalDocsLink } from "@/components/external-docs-link";
 import { FormDialog } from "@/components/form-dialog";
-import Link from "@/components/link";
+import { LinkedItemList } from "@/components/linked-item-list";
 import { QueryLoadError } from "@/components/query-load-error";
 import { TableRowActions } from "@/components/table-row-actions";
 import { Button } from "@/components/ui/button";
@@ -235,25 +235,18 @@ function TrustedByCell({ provider }: { provider: WorkloadIdentityProvider }) {
     return <span className="text-muted-foreground">Nothing yet</span>;
   }
   return (
-    <div className="flex min-w-0 flex-wrap gap-x-3 gap-y-1">
-      {provider.trustedBy.map((owner) => {
-        const Icon = owner.kind === "serviceAccount" ? Bot : ShieldUser;
-        const base =
+    <LinkedItemList
+      items={provider.trustedBy.map((owner) => ({
+        id: `${owner.kind}:${owner.id}`,
+        label: owner.name,
+        icon: owner.kind === "serviceAccount" ? Bot : ShieldUser,
+        href: `${
           owner.kind === "serviceAccount"
             ? "/settings/service-accounts"
-            : "/settings/oauth-clients";
-        return (
-          <Link
-            key={`${owner.kind}:${owner.id}`}
-            href={`${base}/${owner.id}?tab=federated-credentials`}
-            className="inline-flex min-w-0 items-center gap-1 text-sm hover:underline"
-          >
-            <Icon className="size-3.5 shrink-0 text-muted-foreground" />
-            <span className="truncate">{owner.name}</span>
-          </Link>
-        );
-      })}
-    </div>
+            : "/settings/oauth-clients"
+        }/${owner.id}?tab=federated-credentials`,
+      }))}
+    />
   );
 }
 

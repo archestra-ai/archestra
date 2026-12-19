@@ -3,10 +3,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use dreamer_core::corpus::{Corpus, Day, PieceFacts, PieceKey, Scope, UserId, Window};
+use dreamer_core::eligibility::TeamFloor;
 use dreamer_core::evidence::{
     EvidenceEntry, EvidenceFile, EvidenceInput, InsightEvidence, InsightIndexFacts, InsightQuote,
     PieceEvidence, base_session, evidence,
@@ -15,8 +16,7 @@ use dreamer_core::grouper::{GrouperLaneOutput, InsightKey, merge};
 use dreamer_core::lanes::{EntryKey, LaneConfig, UnseenEntry, plan_lanes};
 use dreamer_core::partition::InsightId;
 use dreamer_core::sink::{
-    BatchContext, ContentHash, CorpusStats, FrozenTarget, LivePiece, OrgId, OwnerId,
-    PersonalInventory,
+    BatchContext, CorpusStats, FrozenTarget, LivePiece, OrgId, OwnerId, PersonalInventory,
 };
 use dreamer_core::weight::{LineBudget, PieceFriction, WeightConfig, WeightInputs, weight};
 use dreamer_core::{
@@ -29,16 +29,20 @@ use serde::Serialize;
 use serde_json::json;
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
+use tokio_util::sync::CancellationToken;
 
 use crate::artifacts::{Artifacts, slug, write_atomic};
 use crate::host::{Relay, ScopeHost, ScopeLog};
 use crate::llm::{ChatRequest, Llm, Metered, Stage};
 use crate::local::{
     InputError, OWNER, Pin, RepoMap, RepoRef, SessionQuery, Snapshot, personal_setup,
-    read_sessions, today,
+    read_sessions_where, today,
 };
+use crate::store::StoreError;
+use crate::store::types::NoChange;
+use crate::writer::{MinedRecord, RunInsight, RunStore, Writer, scope_key};
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Models {
     pub miner: String,
     pub grouper: String,
@@ -75,6 +79,27 @@ pub enum RunError {
     Lanes(#[from] dreamer_core::lanes::LaneError),
     #[error("corpus: {0}")]
     Corpus(#[from] dreamer_core::corpus::CorpusError),
+    #[error("cannot keep the run's results: {0}")]
+    Store(#[from] StoreError),
+    #[error("stopped")]
+    Stopped,
+}
+
+/// Which session files a run reads: a skip list the embedding program keeps.
+pub type SessionFilter = Arc<dyn Fn(&Path) -> bool + Send + Sync>;
+
+/// What a caller adds to a run beyond `Config`: where its results are kept as each stage ends,
+/// when to stop, the thresholds, and which session files to leave out.
+#[derive(Clone, Default)]
+pub struct Hooks {
+    /// Written as each stage ends; the run folder is written either way.
+    pub store: Option<RunStore>,
+    /// Cancelled: the run stops at its next await and returns `Stopped`; what was stored stays.
+    pub cancel: CancellationToken,
+    /// The steps' thresholds; the pipeline's own when none.
+    pub thresholds: Option<Thresholds>,
+    /// Session files this keeps are read; all when none.
+    pub sessions: Option<SessionFilter>,
 }
 
 /// Counts of the run, by stage.
@@ -113,8 +138,7 @@ pub struct Counts {
 #[derive(Clone, Debug, Serialize)]
 pub struct InsightSummary {
     pub id: String,
-    /// `None` only for an insight stored before kinds existed.
-    pub kind: Option<InsightKind>,
+    pub kind: InsightKind,
     pub what: String,
     pub description: String,
     pub weight: f64,
@@ -167,9 +191,10 @@ struct Mined {
     day: Day,
     remote: String,
     canonical: Option<CanonicalRepo>,
-    hash: ContentHash,
     friction: PieceFriction,
     recovered: u32,
+    title: String,
+    prompts_reviewed: u32,
     outcome: PieceOutcome,
 }
 
@@ -181,8 +206,35 @@ enum PieceOutcome {
 }
 
 pub async fn run<L: Llm>(config: &Config, llm: Arc<Metered<L>>) -> Result<RunResult, RunError> {
+    run_with(config, llm, Hooks::default()).await
+}
+
+/// `run`, writing to the hooks' store as each stage ends and stopping when they cancel.
+pub async fn run_with<L: Llm>(
+    config: &Config,
+    llm: Arc<Metered<L>>,
+    hooks: Hooks,
+) -> Result<RunResult, RunError> {
+    let cancel = hooks.cancel.clone();
+    tokio::select! {
+        biased;
+        () = cancel.cancelled() => Err(RunError::Stopped),
+        result = run_stages(config, llm, hooks) => result,
+    }
+}
+
+async fn run_stages<L: Llm>(
+    config: &Config,
+    llm: Arc<Metered<L>>,
+    hooks: Hooks,
+) -> Result<RunResult, RunError> {
     let now = today();
-    let thresholds = Thresholds::default();
+    let thresholds = hooks.thresholds.unwrap_or_default();
+    let mut writer = hooks.store.map(Writer::new);
+    let withdrawn = match &writer {
+        Some(w) => w.store().withdrawn_pieces()?,
+        None => BTreeSet::new(),
+    };
     let repos = RepoMap::open(&config.repos)?;
     // Before any paid call: a checkout that cannot be cloned fails the run for free.
     let mut snapshots: BTreeMap<CanonicalRepo, Arc<Snapshot>> = BTreeMap::new();
@@ -201,7 +253,10 @@ pub async fn run<L: Llm>(config: &Config, llm: Arc<Metered<L>>) -> Result<RunRes
         });
         snapshots.insert(local.canonical.clone(), Arc::new(snapshot));
     }
-    let set = read_sessions(&config.sessions, &repos)?;
+    let keep = |path: &Path| hooks.sessions.as_ref().is_none_or(|keep| keep(path));
+    let mut set = read_sessions_where(&config.sessions, &repos, &keep)?;
+    // A deleted record's piece, or one the Miner found private, is never read again.
+    set.pieces.retain(|p| !withdrawn.contains(&p.session.id));
     let mut counts = Counts {
         session_files: set.files,
         pieces: set.pieces.len(),
@@ -220,33 +275,35 @@ pub async fn run<L: Llm>(config: &Config, llm: Arc<Metered<L>>) -> Result<RunRes
     let mut prompts = Vec::new();
     for piece in &set.pieces {
         let plan = plan_review(&piece.session, &thresholds, None);
-        let (outcome, hash) = match plan {
-            MinerPlan::Fresh { part, checkpoint } | MinerPlan::Continue { part, checkpoint } => {
+        let mut prompts_reviewed = 0;
+        let outcome = match plan {
+            MinerPlan::Fresh { part, .. } | MinerPlan::Continue { part, .. } => {
                 let prompt = miner_prompt(&piece.session, part, None);
                 counts.miner_prompt_chars += prompt.system.len() + prompt.user.len();
+                let labels = PromptLabels::of(&piece.session, part);
+                prompts_reviewed = labels.to.saturating_sub(labels.from);
                 prompts.push(MinerJob {
                     index: mined.len(),
                     piece: piece.session.id.clone(),
                     prompt,
-                    labels: PromptLabels::of(&piece.session, part),
+                    labels,
                 });
-                (PieceOutcome::Failed, checkpoint.hash)
+                PieceOutcome::Failed
             }
-            MinerPlan::TooShort | MinerPlan::UpToDate => {
-                (PieceOutcome::TooShort, ContentHash::default())
-            }
+            MinerPlan::TooShort | MinerPlan::UpToDate => PieceOutcome::TooShort,
         };
         mined.push(Mined {
             key: PieceKey(piece.session.id.clone()),
             day: piece.day,
             remote: piece.remote.clone(),
             canonical: piece.canonical.clone(),
-            hash,
             friction: PieceFriction {
                 tool_errors: piece.count(Role::Error),
                 user_interruptions: piece.count(Role::Interrupted),
             },
             recovered: piece.count(Role::Recovered),
+            title: piece.session.title.clone(),
+            prompts_reviewed,
             outcome,
         });
     }
@@ -270,6 +327,9 @@ pub async fn run<L: Llm>(config: &Config, llm: Arc<Metered<L>>) -> Result<RunRes
             PieceOutcome::Failed => counts.miner_failures += 1,
             PieceOutcome::TooShort => {}
         }
+    }
+    if let Some(w) = &mut writer {
+        store_records(w, &mined)?;
     }
 
     // Entries, keyed per piece: the core's `<session prefix>:<id>` repeats across the
@@ -424,12 +484,28 @@ pub async fn run<L: Llm>(config: &Config, llm: Arc<Metered<L>>) -> Result<RunRes
     counts.insights = insights.len();
     for i in &insights {
         match i.kind {
-            Some(InsightKind::Problem) => counts.insights_problem += 1,
-            Some(InsightKind::Chore) => counts.insights_chore += 1,
-            None => {}
+            InsightKind::Problem => counts.insights_problem += 1,
+            InsightKind::Chore => counts.insights_chore += 1,
         }
     }
     config.artifacts.write("insights.json", &insights);
+    if let Some(w) = &mut writer {
+        let kinds: Vec<&str> = grouped.iter().map(|g| kind_name(g.kind)).collect();
+        let stored: Vec<RunInsight<'_>> = prepared
+            .iter()
+            .zip(&grouped)
+            .zip(&kinds)
+            .map(|((p, g), kind)| RunInsight {
+                id: &p.evidence.id.0,
+                kind,
+                what: &g.what,
+                description: &g.description,
+                quotes: &g.quotes,
+                entries: &g.entries,
+            })
+            .collect();
+        w.insights(&stored)?;
+    }
 
     // Personal grounding is checked against what the evidence files show of a piece: its whole
     // record, which holds every entry's text.
@@ -445,9 +521,7 @@ pub async fn run<L: Llm>(config: &Config, llm: Arc<Metered<L>>) -> Result<RunRes
                     day: m.day,
                     repo: m.remote.clone(),
                     canonical_repo: m.canonical.clone(),
-                    content_hash: m.hash.clone(),
                     friction: m.friction,
-                    severities: Vec::new(),
                     evidence: match (cited.contains(&m.key), &m.outcome) {
                         (true, PieceOutcome::Record(record)) => record_texts(record),
                         _ => String::new(),
@@ -456,7 +530,7 @@ pub async fn run<L: Llm>(config: &Config, llm: Arc<Metered<L>>) -> Result<RunRes
             )
         })
         .collect();
-    let (inventory, personal_frozen) = personal_setup(&config.home, dreamer_core::sha256_hex);
+    let (inventory, personal_frozen) = personal_setup(&config.home);
     let curation = Curation {
         llm: &llm,
         config,
@@ -467,9 +541,13 @@ pub async fn run<L: Llm>(config: &Config, llm: Arc<Metered<L>>) -> Result<RunRes
         snapshots: &snapshots,
         inventory: &inventory,
         frozen: &personal_frozen,
-        team_people: u32::try_from(thresholds.team_people).unwrap_or(u32::MAX),
+        floor: match config.min_people {
+            Some(people) => TeamFloor::local(people),
+            None => TeamFloor::hosted(u32::try_from(thresholds.team_people).unwrap_or(u32::MAX)),
+        },
         now,
         owner: owner.clone(),
+        writer: writer.as_ref(),
     };
 
     // A repo's insights go to its checkout's scope; the rest to the person's own setup.
@@ -490,10 +568,10 @@ pub async fn run<L: Llm>(config: &Config, llm: Arc<Metered<L>>) -> Result<RunRes
     );
     let mut outcomes = Vec::new();
     if !leftovers_go_personal && !personal.is_empty() {
-        outcomes.push(curation.scope(None, &personal, Vec::new()).await);
+        outcomes.push(curation.scope(None, &personal, Vec::new()).await?);
     }
     for (repo, members) in &by_repo {
-        outcomes.push(curation.scope(repo.as_ref(), members, Vec::new()).await);
+        outcomes.push(curation.scope(repo.as_ref(), members, Vec::new()).await?);
     }
     if leftovers_go_personal {
         let carried: BTreeSet<String> = outcomes.iter().flat_map(leftovers).collect();
@@ -505,14 +583,20 @@ pub async fn run<L: Llm>(config: &Config, llm: Arc<Metered<L>>) -> Result<RunRes
         );
         members.sort_by(|a, b| a.evidence.id.cmp(&b.evidence.id));
         match members.is_empty() {
-            true => llm.advance(),
+            true => {
+                llm.note("no insights left for personal: not curated");
+                llm.advance();
+            }
             false => {
                 let carried = carried.into_iter().collect();
-                outcomes.push(curation.scope(None, &members, carried).await);
+                outcomes.push(curation.scope(None, &members, carried).await?);
             }
         }
     }
 
+    if let Some(w) = &writer {
+        store_no_change(w, &outcomes)?;
+    }
     counts.scopes = outcomes.len();
     let routed_ids: BTreeSet<&str> = outcomes
         .iter()
@@ -540,6 +624,80 @@ pub async fn run<L: Llm>(config: &Config, llm: Arc<Metered<L>>) -> Result<RunRes
         insights,
         scopes: outcomes,
     })
+}
+
+fn kind_name(kind: InsightKind) -> &'static str {
+    match kind {
+        InsightKind::Problem => "problem",
+        InsightKind::Chore => "chore",
+    }
+}
+
+/// The mined pieces' records, and the private ones withdrawn.
+fn store_records(w: &mut Writer, mined: &[Mined]) -> Result<(), StoreError> {
+    let mut records = Vec::new();
+    for (index, m) in mined.iter().enumerate() {
+        match &m.outcome {
+            PieceOutcome::Record(record) => records.push(MinedRecord {
+                index,
+                key: &m.key.0,
+                record,
+                remote: &m.remote,
+                canonical: m.canonical.as_ref().map(CanonicalRepo::as_str),
+                day: m.day.to_string(),
+                title: &m.title,
+                prompts_reviewed: m.prompts_reviewed,
+                friction: m.friction.tool_errors + 2 * m.friction.user_interruptions,
+            }),
+            PieceOutcome::Private => w.withdraw_private(&m.key.0)?,
+            PieceOutcome::Failed | PieceOutcome::TooShort => {}
+        }
+    }
+    w.records(&records)
+}
+
+/// Why each insight a scope curated got no change, from the last scope that curated it; none
+/// for an insight some scope routed a proposal for.
+fn store_no_change(w: &Writer, outcomes: &[ScopeOutcome]) -> Result<(), StoreError> {
+    let routed: BTreeSet<&str> = outcomes
+        .iter()
+        .flat_map(|o| &o.log.routed)
+        .flat_map(|r| r.insight_ids.iter().map(|i| i.0.as_str()))
+        .collect();
+    let mut why: BTreeMap<&str, NoChange> = BTreeMap::new();
+    for o in outcomes {
+        for id in o.insights.iter().filter(|id| !routed.contains(id.as_str())) {
+            let reason = match &o.failure {
+                Some(failure) => NoChange {
+                    reason: format!("The curator stopped before proposing a change ({failure})"),
+                    category: None,
+                },
+                None => match o.skipped.iter().find(|s| s.insight_id.0 == *id) {
+                    Some(s) => NoChange {
+                        reason: s.detail.clone(),
+                        category: Some(skip_name(s.category).to_owned()),
+                    },
+                    None => NoChange {
+                        reason: "The curator proposed no change for it".to_owned(),
+                        category: None,
+                    },
+                },
+            };
+            why.insert(id, reason);
+        }
+    }
+    why.iter()
+        .try_for_each(|(id, reason)| w.no_change(id, reason))
+}
+
+fn skip_name(reason: SkipReason) -> &'static str {
+    match reason {
+        SkipReason::AlreadyCovered => "already_covered",
+        SkipReason::NoMatchingSink => "no_matching_sink",
+        SkipReason::NotActionable => "not_actionable",
+        SkipReason::InsufficientAudience => "insufficient_audience",
+        SkipReason::Dismissed => "dismissed",
+    }
 }
 
 /// What `--min-people 1` sends on to the personal scope, as the report states it.
@@ -590,7 +748,6 @@ impl Weigher<'_> {
                 distinct_days: u32::try_from(p.days.len()).unwrap_or(u32::MAX),
                 age_days: self.now.days_since(newest) as f64,
                 frictions: self.corpus.frictions(scope, &p.cited),
-                severities: Vec::new(),
             },
             &self.config,
         )
@@ -625,9 +782,10 @@ struct Curation<'a, L> {
     snapshots: &'a BTreeMap<CanonicalRepo, Arc<Snapshot>>,
     inventory: &'a PersonalInventory,
     frozen: &'a [FrozenTarget],
-    team_people: u32,
+    floor: TeamFloor,
     now: Day,
     owner: UserId,
+    writer: Option<&'a Writer>,
 }
 
 impl<L: Llm> Curation<'_, L> {
@@ -638,7 +796,7 @@ impl<L: Llm> Curation<'_, L> {
         repo: Option<&CanonicalRepo>,
         members: &[&Prepared],
         carried: Vec<String>,
-    ) -> ScopeOutcome {
+    ) -> Result<ScopeOutcome, StoreError> {
         let scope = repo
             .cloned()
             .map_or_else(|| Scope::Personal(self.owner.clone()), Scope::Repo);
@@ -693,8 +851,6 @@ impl<L: Llm> Curation<'_, L> {
                 uploaders: stats.users,
             },
             weight: self.weigher.config,
-            team_people: self.team_people,
-            local_team_floor: self.config.min_people,
             batch_budget: budgets
                 .values()
                 .map(|(_, b)| *b)
@@ -707,16 +863,20 @@ impl<L: Llm> Curation<'_, L> {
             frozen: self.frozen.to_vec(),
         };
         let name = scope_name(repo);
-        match carried.is_empty() {
-            true => self
-                .llm
-                .note(&format!("curating {} insights for {name}", briefs.len())),
-            false => self.llm.note(&format!(
-                "curating {} insights for {name}, {} left over by repository scopes",
-                briefs.len(),
-                carried.len()
-            )),
-        }
+        let leftover = match carried.is_empty() {
+            true => String::new(),
+            false => format!(", {} left over by repository scopes", carried.len()),
+        };
+        let count = briefs.len();
+        self.llm
+            .note(&format!("curating {count} insights for {name}{leftover}"));
+        let trajectory = match self.writer {
+            Some(w) => Some(Trajectory {
+                id: w.store().open_trajectory(w.run_id(), &scope_key(repo))?,
+                writer: w,
+            }),
+            None => None,
+        };
         let outcome = curate(
             self.llm,
             self.config,
@@ -727,11 +887,28 @@ impl<L: Llm> Curation<'_, L> {
                 insights: briefs,
                 evidence: rendered.files,
                 carried,
+                floor: self.floor,
             },
+            trajectory.as_ref(),
         )
         .await;
+        if let Some(t) = &trajectory {
+            t.writer.proposals(&outcome.log.routed)?;
+            let ended = match &outcome.failure {
+                Some(reason) => json!({"kind": "failed", "reason": reason}),
+                None => json!({
+                    "kind": "done",
+                    "skipped": outcome.skipped.iter().map(|s| json!({
+                        "insight_id": t.writer.insight_id(&s.insight_id.0),
+                        "category": skip_name(s.category),
+                        "detail": s.detail,
+                    })).collect::<Vec<_>>(),
+                }),
+            };
+            t.writer.store().close_trajectory(&t.id, &ended)?;
+        }
         self.llm.advance();
-        outcome
+        Ok(outcome)
     }
 }
 
@@ -879,7 +1056,6 @@ async fn group<L: Llm>(
                 output: None,
             };
             while let Some(call) = state.next_call() {
-                let mut applied = false;
                 let mut entry = GrouperCallArtifact {
                     call: call.id.clone(),
                     answers: Vec::new(),
@@ -899,20 +1075,19 @@ async fn group<L: Llm>(
                     entry.answers.push(reply.content);
                     match result {
                         Ok(()) => {
-                            applied = true;
+                            entry.applied = true;
                             break;
                         }
                         Err(e) => entry.errors.push(e.to_string()),
                     }
                 }
-                if !applied {
+                if !entry.applied {
                     // An empty answer groups nothing: the lane goes on without this call.
                     *dropped.lock().unwrap_or_else(|p| p.into_inner()) += 1;
                     state
                         .apply(&call.id, "{}")
                         .expect("an empty answer applies to the waiting call");
                 }
-                entry.applied = applied;
                 log.calls.push(entry);
                 artifacts.write(&file, &log);
                 llm.advance();
@@ -948,12 +1123,19 @@ struct GrouperCallArtifact {
     applied: bool,
 }
 
+/// A scope's stored trajectory, which its turns are written to as they come.
+pub(crate) struct Trajectory<'a> {
+    pub id: String,
+    pub writer: &'a Writer,
+}
+
 /// What a scope's agent is given besides its context: the index and the files it points into.
 struct ScopeWork {
     insights: Vec<InsightBrief>,
     evidence: Vec<EvidenceFile>,
     /// The insights a repository scope left over for this one.
     carried: Vec<String>,
+    floor: TeamFloor,
 }
 
 async fn curate<L: Llm>(
@@ -963,11 +1145,13 @@ async fn curate<L: Llm>(
     ctx: BatchContext,
     snapshot: Option<Arc<Snapshot>>,
     work: ScopeWork,
+    trajectory: Option<&Trajectory<'_>>,
 ) -> ScopeOutcome {
     let ScopeWork {
         insights,
         evidence,
         carried,
+        floor,
     } = work;
     let ids: Vec<String> = insights.iter().map(|b| b.insight_id.0.clone()).collect();
     let corpus_stats = json!({
@@ -976,11 +1160,12 @@ async fn curate<L: Llm>(
     });
     let budgets = json!({
         "batch_lines": ctx.batch_budget.0,
-        "rule_max_lines": ctx.weight.rule_max_lines,
-        "setup_max_lines": ctx.weight.setup_max_lines,
+        "max_lines": ctx.weight.max_lines,
+        "context_cap": ctx.weight.context_cap,
     });
     let host = Arc::new(Mutex::new(ScopeHost::new(
         ctx,
+        floor,
         OwnerId(OWNER.to_owned()),
         snapshot.clone(),
     )));
@@ -1045,14 +1230,13 @@ async fn curate<L: Llm>(
         model: config.models.curator.clone(),
         token: token.clone(),
         host: Arc::clone(&host),
-        log: crate::host::TurnLog::new(config.artifacts.clone(), dir.clone()),
+        log: crate::host::TurnLog::new(config.artifacts.clone(), dir.clone())
+            .storing(trajectory.map(|t| (Arc::clone(t.writer.store()), t.id.clone()))),
     });
-    let server = tokio::spawn(relay.serve(listener));
+    // Stopped with the scope, also when a stopped run drops this future.
+    let server = AbortOnDrop(tokio::spawn(relay.serve(listener)));
 
-    let scope = match repo {
-        Some(_) => AgentScope::Repo,
-        None => AgentScope::Personal,
-    };
+    let scope = repo.map_or(AgentScope::Personal, |_| AgentScope::Repo);
     let into_object = |v: serde_json::Value| match v {
         serde_json::Value::Object(o) => o,
         _ => JsonObject::new(),
@@ -1077,7 +1261,7 @@ async fn curate<L: Llm>(
     };
     // The agent runs in this process: the binary's main only adds the stdin/stdout shell.
     let result = dreamer_curator_agent::run(input).await;
-    server.abort();
+    drop(server);
     match result {
         Ok(output) => finish(None, output.skipped),
         Err(e) => finish(Some(e.to_string()), Vec::new()),
@@ -1097,6 +1281,15 @@ fn write_evidence(
         write_atomic(&evidence_dir.join(&file.path), file.text.as_bytes())?;
     }
     evidence_dir.canonicalize()
+}
+
+/// A task that stops when its handle is dropped.
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 fn random_token() -> Result<BearerToken, String> {

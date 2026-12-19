@@ -2,7 +2,6 @@
 
 import { Lightbulb } from "lucide-react";
 import { LoadingState } from "@/components/loading";
-import { PageLayout } from "@/components/page-layout";
 import { QueryLoadError } from "@/components/query-load-error";
 import { Badge } from "@/components/ui/badge";
 import { DataTable } from "@/components/ui/data-table";
@@ -20,12 +19,12 @@ import {
   SKIP_REASON_LABELS,
 } from "../../_parts/dreamer.utils";
 import { EntriesTable } from "../../_parts/entries-table";
-import { itemHeader } from "../../_parts/item-header";
+import { ItemPageLayout } from "../../_parts/item-page-layout";
 import {
   goesToColumn,
   proposalColumn,
   ratingColumn,
-} from "../../_parts/proposals-tab";
+} from "../../_parts/proposal-columns";
 import { RatingCard } from "../../_parts/rating-card";
 
 export function InsightPage({ id }: { id: string }) {
@@ -56,36 +55,28 @@ export function InsightPage({ id }: { id: string }) {
   const sources = entrySources(data.entries);
 
   return (
-    <PageLayout
-      {...itemHeader({
-        kind: "insight",
-        scope: data.scope,
-        people: sources.people,
-        repos: sources.repos,
-        run: runs.data?.find((item) => item.id === data.updatedRunId),
-        runHint:
-          "The Dreamer run that last changed this insight: its number, its day and the version of Dreamer it ran.",
-        admin: people.data?.admin === true,
-        repo: data.repo,
-        sessions: data.sessions,
-        pieces: data.pieces,
-        corpusPieces: data.corpusPieces,
-        ids: list.data?.map((item) => item.id) ?? [],
-        currentId: data.id,
-        basePath: "/dreamer/insights",
-      })}
+    <ItemPageLayout
+      kind="insight"
+      scope={data.scope}
+      people={sources.people}
+      repos={sources.repos}
+      run={runs.data?.find((item) => item.id === data.updatedRunId)}
+      runHint="The Dreamer run that last changed this insight: its number, its day and the version of Dreamer it ran."
+      admin={people.data?.admin === true}
+      repo={data.repo}
+      sessions={data.sessions}
+      pieces={data.pieces}
+      corpusPieces={data.corpusPieces}
+      ids={list.data?.map((item) => item.id) ?? []}
+      currentId={data.id}
+      basePath="/dreamer/insights"
       documentTitle={data.what}
-      stackHeaderOnMobile
     >
       <div className="flex flex-col gap-6">
         <DreamerSection label="Insight">
           <DreamerCard className="flex flex-col gap-2 p-4">
             <p className="flex flex-wrap items-center gap-2">
-              {data.kind ? (
-                <Badge variant="outline">
-                  {INSIGHT_KIND_LABELS[data.kind]}
-                </Badge>
-              ) : null}
+              <Badge variant="outline">{INSIGHT_KIND_LABELS[data.kind]}</Badge>
               <span>{data.what}</span>
             </p>
             {data.description ? (
@@ -142,10 +133,10 @@ export function InsightPage({ id }: { id: string }) {
           />
         </DreamerSection>
         <DreamerSection label="Tasks and problems">
-          <EntriesTable entries={data.entries} showAll />
+          <EntriesTable entries={data.entries} />
         </DreamerSection>
       </div>
-    </PageLayout>
+    </ItemPageLayout>
   );
 }
 

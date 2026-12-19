@@ -1,41 +1,70 @@
 "use client";
 
 import { providerSupportsChat } from "@archestra/shared";
-import { Info } from "lucide-react";
+import {
+  type DreamerRepoAccess,
+  type DreamerThresholds,
+  MIN_TEAM_PEOPLE,
+  type PutDreamerSettingsBody,
+  PutDreamerSettingsBodySchema,
+} from "@archestra/shared/dreamer";
 import { useEffect, useMemo, useState } from "react";
+import { Controller, type UseFormReturn, useForm } from "react-hook-form";
+import Link from "@/components/link";
 import { LlmModelSearchableSelect } from "@/components/llm-model-select";
 import { LlmProviderApiKeyDropdown } from "@/components/llm-provider-api-key-dropdown";
 import { QueryLoadError } from "@/components/query-load-error";
 import { Button } from "@/components/ui/button";
-import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Switch } from "@/components/ui/switch";
-import { Textarea } from "@/components/ui/textarea";
-import { useHasPermissions } from "@/lib/auth/auth.query";
-import { useLlmModels } from "@/lib/llm-models.query";
-import { useAvailableLlmProviderApiKeys } from "@/lib/llm-provider-api-keys.query";
-import { useOrganization } from "@/lib/organization.query";
 import {
-  type DreamerRepoAccess,
-  type DreamerSettings,
-  type DreamerSettingsInput,
-  type DreamerThresholds,
-  useDreamerRepoAccess,
-  useDreamerSettings,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { Textarea } from "@/components/ui/textarea";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
+import { useHasPermissions } from "@/lib/auth/auth.query";
+import {
   useGithubAppConfigs,
   useGithubPats,
+} from "@/lib/github/github-credentials.query";
+import { useLlmModels } from "@/lib/llm-models.query";
+import { useAvailableLlmProviderApiKeys } from "@/lib/llm-provider-api-keys.query";
+import { useLocalMode } from "@/lib/local-mode.context";
+import { useOrganization } from "@/lib/organization.query";
+import {
+  type DreamerSettings,
+  useDreamerRepoAccess,
+  useDreamerSettings,
   useSaveDreamerRepoAccess,
   useSaveDreamerSettings,
 } from "./dreamer.query";
+import { LocalSettingsTab } from "./local-settings-tab";
 
 /**
  * The organization's dreamer settings: the LLM key and the model of the
- * Miner and of the run, the Grouper's model, the Miner's batching, and the
- * thresholds of the steps; for admins, the repository access too.
+ * Miner and of the Curator (the run's), the Grouper's model, the Miner's
+ * batching, and the thresholds of the steps; for admins, the repository
+ * access too. The embedding model is the knowledge base's, shown only.
  */
 export function SettingsTab() {
+  // The local app has no organization, LLM keys or GitHub: its own form.
+  return useLocalMode() ? <LocalSettingsTab /> : <OrganizationSettingsTab />;
+}
+
+// === internal ===
+
+function OrganizationSettingsTab() {
   const settings = useDreamerSettings();
   const { data: admin } = useHasPermissions({
     organizationSettings: ["update"],
@@ -57,25 +86,27 @@ export function SettingsTab() {
   );
 }
 
-// === internal ===
-
-const STEPS: {
-  key: "miner" | "run";
+/** A stage that has its own LLM key and model; the Curator's are the run's. */
+type StageFields = {
   label: string;
   description: string;
-}[] = [
-  {
-    key: "miner",
-    label: "Miner",
-    description: "Reviews each uploaded session and writes its record.",
-  },
-  {
-    key: "run",
-    label: "Run",
-    description:
-      "Groups the records into insights and writes the proposals (the Grouper and the Curator).",
-  },
-];
+  keyField: "minerLlmApiKeyId" | "runLlmApiKeyId";
+  modelField: "minerModelId" | "runModelId";
+};
+
+const MINER: StageFields = {
+  label: "Miner",
+  description: "Reads each uploaded session.",
+  keyField: "minerLlmApiKeyId",
+  modelField: "minerModelId",
+};
+
+const CURATOR: StageFields = {
+  label: "Curator",
+  description: "Writes proposals from insights.",
+  keyField: "runLlmApiKeyId",
+  modelField: "runModelId",
+};
 
 const THRESHOLDS: {
   key: keyof DreamerThresholds;
@@ -85,76 +116,46 @@ const THRESHOLDS: {
   { key: "minPrompts", label: "Prompts a session needs for a record", min: 0 },
   { key: "minMinutes", label: "Minutes a session needs for a record", min: 0 },
   { key: "insightSessions", label: "Sessions a new insight needs", min: 0 },
-  // One person is never a team.
-  { key: "teamPeople", label: "People a team change needs", min: 2 },
+  {
+    key: "teamPeople",
+    label: "People a team change needs",
+    min: MIN_TEAM_PEOPLE,
+  },
 ];
+
+type DreamerSettingsForm = UseFormReturn<PutDreamerSettingsBody>;
 
 function SettingsForm({ settings }: { settings: DreamerSettings }) {
   const save = useSaveDreamerSettings();
-  const [form, setForm] = useState<DreamerSettingsInput>(() =>
-    inputOf(settings),
-  );
-  useEffect(() => setForm(inputOf(settings)), [settings]);
-
-  const valid =
-    THRESHOLDS.every(
-      ({ key, min }) =>
-        Number.isInteger(form.thresholds[key]) && form.thresholds[key] >= min,
-    ) &&
-    !!form.minerLlmApiKeyId === !!form.minerModelId &&
-    !!form.runLlmApiKeyId === !!form.runModelId;
+  const form = useForm<PutDreamerSettingsBody>({
+    defaultValues: inputOf(settings),
+  });
+  const { reset } = form;
+  useEffect(() => reset(inputOf(settings)), [settings, reset]);
+  const valid = PutDreamerSettingsBodySchema.safeParse(form.watch()).success;
 
   return (
     <form
       className="flex max-w-2xl flex-col gap-8"
-      onSubmit={(event) => {
-        event.preventDefault();
-        save.mutate(form);
-      }}
+      onSubmit={form.handleSubmit((values) => save.mutate(values))}
     >
       <section className="flex flex-col gap-4">
         <h2 className="text-base font-semibold">Models</h2>
-        {STEPS.map(({ key, label, description }) => (
-          <StepModel
-            key={key}
-            label={label}
-            description={description}
-            keyId={form[`${key}LlmApiKeyId`]}
-            modelId={form[`${key}ModelId`]}
-            onChange={(keyId, modelId) =>
-              setForm({
-                ...form,
-                [`${key}LlmApiKeyId`]: keyId,
-                [`${key}ModelId`]: modelId,
-                // The Grouper's model is one of the run's key.
-                ...(key === "run" &&
-                  keyId !== form.runLlmApiKeyId && { grouperModelId: null }),
-              })
-            }
-          />
-        ))}
-        <GrouperModel
-          runKeyId={form.runLlmApiKeyId}
-          modelId={form.grouperModelId}
-          onChange={(grouperModelId) => setForm({ ...form, grouperModelId })}
-        />
-        <div className="flex flex-col gap-2">
-          <div className="flex items-center gap-2">
-            <Switch
-              id="dreamer-miner-batch"
-              checked={form.minerBatch}
-              onCheckedChange={(minerBatch) => setForm({ ...form, minerBatch })}
-            />
-            <Label htmlFor="dreamer-miner-batch">Batch the Miner</Label>
-          </div>
-          <InlineNotice variant="info">
-            <Info />
-            <InlineNoticeText>
-              Only when the Miner's model is served by OpenRouter. OpenRouter
-              keeps batch inputs for up to 30 days.
-            </InlineNoticeText>
-          </InlineNotice>
-        </div>
+        <Table>
+          <TableHeader>
+            <TableRow className="hover:bg-transparent">
+              <TableHead className="w-1/4">Stage</TableHead>
+              <TableHead>Key</TableHead>
+              <TableHead>Model</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            <StageRow form={form} stage={MINER} />
+            <StageRow form={form} stage={CURATOR} />
+            <GrouperRow form={form} />
+            <EmbeddingsRow />
+          </TableBody>
+        </Table>
       </section>
 
       <section className="flex flex-col gap-4">
@@ -172,18 +173,7 @@ function SettingsForm({ settings }: { settings: DreamerSettings }) {
                 type="number"
                 min={min}
                 step={1}
-                value={
-                  Number.isNaN(form.thresholds[key]) ? "" : form.thresholds[key]
-                }
-                onChange={(event) =>
-                  setForm({
-                    ...form,
-                    thresholds: {
-                      ...form.thresholds,
-                      [key]: event.target.valueAsNumber,
-                    },
-                  })
-                }
+                {...form.register(`thresholds.${key}`, { valueAsNumber: true })}
               />
               <p className="text-xs text-muted-foreground">
                 Default: {settings.defaultThresholds[key]}
@@ -202,29 +192,34 @@ function SettingsForm({ settings }: { settings: DreamerSettings }) {
   );
 }
 
-/** A step's LLM key and model; "Organization default" clears both. */
-function StepModel(props: {
-  label: string;
-  description: string;
-  keyId: string | null;
-  modelId: string | null;
-  onChange: (keyId: string | null, modelId: string | null) => void;
+/** A stage's LLM key and model; "Organization default" clears both. */
+function StageRow({
+  form,
+  stage,
+}: {
+  form: DreamerSettingsForm;
+  stage: StageFields;
 }) {
-  const { keyId } = props;
+  const keyId = form.watch(stage.keyField);
+  const modelId = form.watch(stage.modelField);
   const [open, setOpen] = useState(false);
-  const { data: apiKeys } = useAvailableLlmProviderApiKeys({
-    includeKeyId: keyId ?? undefined,
-    toastOnError: false,
-  });
-  const keys = useMemo(
-    () => (apiKeys ?? []).filter((key) => providerSupportsChat(key.provider)),
-    [apiKeys],
-  );
+  const keys = useChatKeys(keyId);
   const { options, loading } = useKeyModelOptions(keyId);
+  const set = (nextKeyId: string | null, nextModelId: string | null) => {
+    form.setValue(stage.keyField, nextKeyId, { shouldDirty: true });
+    form.setValue(stage.modelField, nextModelId, { shouldDirty: true });
+    // The Grouper's model is one of the run's key.
+    if (stage.keyField === "runLlmApiKeyId" && nextKeyId !== keyId) {
+      form.setValue("grouperModelId", null, { shouldDirty: true });
+    }
+  };
   return (
-    <div className="flex flex-col gap-1.5">
-      <Label>{props.label}</Label>
-      <div className="flex flex-col gap-2 sm:flex-row">
+    <TableRow className="hover:bg-transparent">
+      <TableCell>
+        <div className="font-medium">{stage.label}</div>
+        <div className="text-xs text-muted-foreground">{stage.description}</div>
+      </TableCell>
+      <TableCell>
         <LlmProviderApiKeyDropdown
           availableKeys={keys}
           selectedApiKeyId={keyId}
@@ -232,71 +227,204 @@ function StepModel(props: {
           onOpenChange={setOpen}
           onSelectKey={(value) => {
             setOpen(false);
-            if (value !== keyId) props.onChange(value, null);
+            if (value !== keyId) set(value, null);
           }}
           allowOrganizationDefault
           organizationDefaultSelected={!keyId}
           onSelectOrganizationDefault={() => {
             setOpen(false);
-            props.onChange(null, null);
+            set(null, null);
           }}
           triggerVariant="select"
-          triggerAriaLabel={`${props.label} LLM API key`}
-          triggerClassName="w-full sm:w-80"
+          triggerAriaLabel={`${stage.label} key`}
+          triggerClassName="w-full"
           popoverClassName="w-80"
         />
+      </TableCell>
+      <TableCell className="space-y-2">
         {keyId ? (
           <LlmModelSearchableSelect
-            value={props.modelId ?? ""}
-            onValueChange={(value) => props.onChange(keyId, value)}
+            ariaLabel={`${stage.label} model`}
+            value={modelId ?? ""}
+            onValueChange={(value) => set(keyId, value)}
             options={options}
             placeholder={loading ? "Loading models..." : "Select model..."}
-            className="w-full sm:w-80"
             disabled={loading}
           />
         ) : null}
-      </div>
-      <p className="text-xs text-muted-foreground">{props.description}</p>
-    </div>
+        {stage.keyField === "minerLlmApiKeyId" && (
+          <MinerBatch form={form} keys={keys} />
+        )}
+      </TableCell>
+    </TableRow>
   );
 }
 
 /**
- * The Grouper's model: one of the run's key, or of the organization's
- * default key when the run has none; "Same as the run model" clears it.
+ * The Grouper's model: one of the Curator's key, or of the organization's
+ * default key when the Curator has none; "Same as Curator" clears it.
  */
-function GrouperModel(props: {
-  runKeyId: string | null;
-  modelId: string | null;
-  onChange: (modelId: string | null) => void;
+function GrouperRow({ form }: { form: DreamerSettingsForm }) {
+  const { data: organization } = useOrganization();
+  const runKeyId = form.watch("runLlmApiKeyId");
+  const modelId = form.watch("grouperModelId");
+  const keyId = runKeyId ?? organization?.defaultLlmApiKeyId ?? null;
+  const keys = useChatKeys(runKeyId);
+  const { options, loading } = useKeyModelOptions(keyId);
+  const keyName = runKeyId
+    ? (keys.find((key) => key.id === runKeyId)?.name ?? "")
+    : "Organization default";
+  return (
+    <TableRow className="hover:bg-transparent">
+      <TableCell>
+        <div className="font-medium">Grouper</div>
+        <div className="text-xs text-muted-foreground">
+          Groups records into insights.
+        </div>
+      </TableCell>
+      <TableCell className="truncate text-sm text-muted-foreground">
+        {keyName}
+      </TableCell>
+      <TableCell>
+        <LlmModelSearchableSelect
+          ariaLabel="Grouper model"
+          value={modelId ?? SAME_AS_CURATOR}
+          onValueChange={(value) =>
+            form.setValue(
+              "grouperModelId",
+              value === SAME_AS_CURATOR ? null : value,
+              { shouldDirty: true },
+            )
+          }
+          options={options}
+          includeAllOption
+          allLabel="Same as Curator"
+          placeholder={loading ? "Loading models..." : "Select model..."}
+          disabled={!keyId || loading}
+        />
+      </TableCell>
+    </TableRow>
+  );
+}
+
+/**
+ * The knowledge base's embedding model, read-only: the Grouper embeds
+ * insights with it when a repository has too many for one prompt.
+ */
+function EmbeddingsRow() {
+  const { data: organization } = useOrganization();
+  const { data: canOpenSettings } = useHasPermissions({
+    organizationSettings: ["read"],
+  });
+  const keyId = organization?.embeddingChatApiKeyId ?? null;
+  const model = organization?.embeddingModel ?? null;
+  const { data: apiKeys } = useAvailableLlmProviderApiKeys({
+    includeKeyId: keyId ?? undefined,
+    toastOnError: false,
+  });
+  const keyName = apiKeys?.find((key) => key.id === keyId)?.name;
+  return (
+    <TableRow className="hover:bg-transparent">
+      <TableCell>
+        <div className="font-medium">Embeddings</div>
+        <div className="text-xs text-muted-foreground">
+          Used when a repository has too many insights for one prompt.
+        </div>
+      </TableCell>
+      <TableCell className="truncate text-sm text-muted-foreground">
+        {keyName ?? "—"}
+      </TableCell>
+      <TableCell className="space-y-1 text-sm">
+        {organization && (
+          <div>
+            {keyId && model ? (
+              <span className="text-muted-foreground">{model}</span>
+            ) : (
+              <span className="text-amber-600 dark:text-amber-400">
+                Not set
+              </span>
+            )}
+          </div>
+        )}
+        {canOpenSettings && (
+          <Link
+            href="/settings/knowledge"
+            className="text-xs underline underline-offset-2"
+          >
+            Change in knowledge base settings
+          </Link>
+        )}
+      </TableCell>
+    </TableRow>
+  );
+}
+
+/**
+ * The Miner's batching. Only an OpenRouter key sends batches, so another
+ * key cannot switch it on; one already on can still be switched off. A key
+ * not listed (or not loaded yet) is not held against it.
+ */
+function MinerBatch({
+  form,
+  keys,
+}: {
+  form: DreamerSettingsForm;
+  keys: { id: string; provider: string }[];
 }) {
   const { data: organization } = useOrganization();
-  const keyId = props.runKeyId ?? organization?.defaultLlmApiKeyId ?? null;
-  const { options, loading } = useKeyModelOptions(keyId);
+  const keyId =
+    form.watch("minerLlmApiKeyId") ?? organization?.defaultLlmApiKeyId;
+  const batch = form.watch("minerBatch");
+  const provider = keys.find((key) => key.id === keyId)?.provider;
+  const unsupported =
+    !batch && provider !== undefined && provider !== "openrouter";
   return (
-    <div className="flex flex-col gap-1.5">
-      <Label>Grouper</Label>
-      <LlmModelSearchableSelect
-        value={props.modelId ?? SAME_AS_RUN}
-        onValueChange={(value) =>
-          props.onChange(value === SAME_AS_RUN ? null : value)
-        }
-        options={options}
-        includeAllOption
-        allLabel="Same as the run model"
-        placeholder={loading ? "Loading models..." : "Select model..."}
-        className="w-full sm:w-80"
-        disabled={!keyId || loading}
-      />
-      <p className="text-xs text-muted-foreground">
-        Groups the records into insights. A model of the run's key.
-      </p>
-    </div>
+    <>
+      <div className="flex items-center gap-2">
+        <Tooltip>
+          <TooltipTrigger asChild>
+            {/* Hover reaches the wrapper of a disabled switch. */}
+            <span className="inline-flex">
+              <Switch
+                id="dreamer-miner-batch"
+                checked={batch}
+                onCheckedChange={(value) =>
+                  form.setValue("minerBatch", value, { shouldDirty: true })
+                }
+                disabled={unsupported}
+                className="disabled:pointer-events-none"
+              />
+            </span>
+          </TooltipTrigger>
+          {unsupported && (
+            <TooltipContent>Needs an OpenRouter key</TooltipContent>
+          )}
+        </Tooltip>
+        <Label htmlFor="dreamer-miner-batch">Batch</Label>
+      </div>
+      {batch && (
+        <p role="note" className="text-xs text-muted-foreground">
+          OpenRouter keeps batch inputs for up to 30 days.
+        </p>
+      )}
+    </>
+  );
+}
+
+/** The keys a chat can run on, `keyId` among them even when not shared. */
+function useChatKeys(keyId: string | null) {
+  const { data: apiKeys } = useAvailableLlmProviderApiKeys({
+    includeKeyId: keyId ?? undefined,
+    toastOnError: false,
+  });
+  return useMemo(
+    () => (apiKeys ?? []).filter((key) => providerSupportsChat(key.provider)),
+    [apiKeys],
   );
 }
 
 /** `LlmModelSearchableSelect`'s value for its "all" option. */
-const SAME_AS_RUN = "all";
+const SAME_AS_CURATOR = "all";
 
 /** The models of a key, as the model select lists them. */
 function useKeyModelOptions(keyId: string | null) {
@@ -328,7 +456,7 @@ function useKeyModelOptions(keyId: string | null) {
  * repositories. Saved apart from the settings above.
  */
 function RepoAccessSection() {
-  const access = useDreamerRepoAccess(true);
+  const access = useDreamerRepoAccess();
   if (access.isLoadingError) {
     return (
       <QueryLoadError
@@ -341,33 +469,37 @@ function RepoAccessSection() {
   return <RepoAccessForm access={access.data} />;
 }
 
+type RepoAccessValues = { appId: string | null; allowlist: string };
+
 function RepoAccessForm({ access }: { access: DreamerRepoAccess }) {
   const save = useSaveDreamerRepoAccess();
-  const apps = useGithubAppConfigs(true);
-  const tokens = useGithubPats(true);
-  const [appId, setAppId] = useState(access.githubAppConfigId);
-  const [allowlist, setAllowlist] = useState(
-    (access.repoAllowlist ?? []).join("\n"),
-  );
-  useEffect(() => {
-    setAppId(access.githubAppConfigId);
-    setAllowlist((access.repoAllowlist ?? []).join("\n"));
-  }, [access]);
+  const apps = useGithubAppConfigs();
+  const tokens = useGithubPats();
+  const form = useForm<RepoAccessValues>({
+    defaultValues: repoAccessValuesOf(access),
+  });
+  const { reset } = form;
+  useEffect(() => reset(repoAccessValuesOf(access)), [access, reset]);
 
   return (
     <form
       className="flex max-w-2xl flex-col gap-4"
-      onSubmit={(event) => {
-        event.preventDefault();
+      onSubmit={form.handleSubmit(({ appId, allowlist }) => {
         const repos = allowlist
           .split("\n")
           .map((line) => line.trim())
           .filter(Boolean);
+        // An untouched list keeps the stored one: a migrated `[]` denies all.
+        const unchanged = allowlist === repoAccessValuesOf(access).allowlist;
         save.mutate({
           githubAppConfigId: appId,
-          repoAllowlist: repos.length > 0 ? repos : null,
+          repoAllowlist: unchanged
+            ? access.repoAllowlist
+            : repos.length > 0
+              ? repos
+              : null,
         });
-      }}
+      })}
     >
       <h2 className="text-base font-semibold">Repository access</h2>
       <p className="text-sm text-muted-foreground">
@@ -381,29 +513,37 @@ function RepoAccessForm({ access }: { access: DreamerRepoAccess }) {
       </p>
       <div className="flex flex-col gap-1.5">
         <Label htmlFor="dreamer-github-app">GitHub App or token</Label>
-        <SearchableSelect
-          id="dreamer-github-app"
-          value={appId ?? NO_APP}
-          onValueChange={(value) => setAppId(value === NO_APP ? null : value)}
-          items={[
-            ...(apps.data ?? []).map((app) => ({
-              value: app.id,
-              label: app.name,
-              description: "GitHub App",
-            })),
-            ...(tokens.data ?? []).map((token) => ({
-              value: token.id,
-              label: token.name,
-              description: "GitHub token",
-            })),
-          ]}
-          pinnedItems={[{ value: NO_APP, label: "None" }]}
-          placeholder={
-            apps.isPending || tokens.isPending
-              ? "Loading..."
-              : "Select a GitHub App or token"
-          }
-          className="w-full sm:w-80"
+        <Controller
+          control={form.control}
+          name="appId"
+          render={({ field }) => (
+            <SearchableSelect
+              id="dreamer-github-app"
+              value={field.value ?? NO_APP}
+              onValueChange={(value) =>
+                field.onChange(value === NO_APP ? null : value)
+              }
+              items={[
+                ...(apps.data ?? []).map((app) => ({
+                  value: app.id,
+                  label: app.name,
+                  description: "GitHub App",
+                })),
+                ...(tokens.data ?? []).map((token) => ({
+                  value: token.id,
+                  label: token.name,
+                  description: "GitHub token",
+                })),
+              ]}
+              pinnedItems={[{ value: NO_APP, label: "None" }]}
+              placeholder={
+                apps.isPending || tokens.isPending
+                  ? "Loading..."
+                  : "Select a GitHub App or token"
+              }
+              className="w-full sm:w-80"
+            />
+          )}
         />
       </div>
       <div className="flex flex-col gap-1.5">
@@ -411,8 +551,7 @@ function RepoAccessForm({ access }: { access: DreamerRepoAccess }) {
         <Textarea
           id="dreamer-repo-allowlist"
           rows={4}
-          value={allowlist}
-          onChange={(event) => setAllowlist(event.target.value)}
+          {...form.register("allowlist")}
           placeholder="github.com/owner/repo"
         />
         <p className="text-xs text-muted-foreground">
@@ -432,7 +571,14 @@ function RepoAccessForm({ access }: { access: DreamerRepoAccess }) {
 
 const NO_APP = "none";
 
-function inputOf(settings: DreamerSettings): DreamerSettingsInput {
+function repoAccessValuesOf(access: DreamerRepoAccess): RepoAccessValues {
+  return {
+    appId: access.githubAppConfigId,
+    allowlist: (access.repoAllowlist ?? []).join("\n"),
+  };
+}
+
+function inputOf(settings: DreamerSettings): PutDreamerSettingsBody {
   return {
     minerLlmApiKeyId: settings.minerLlmApiKeyId,
     minerModelId: settings.minerModelId,

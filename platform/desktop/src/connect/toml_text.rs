@@ -362,7 +362,7 @@ fn to_item(value: &Json) -> Option<Item> {
             let mut table = Table::new();
             // A table of tables only: no header of its own.
             table.set_implicit(!object.is_empty() && object.values().all(Json::is_object));
-            for (key, member) in object {
+            for (key, member) in by_key(object) {
                 table.insert(key, to_item(member)?);
             }
             Some(Item::Table(table))
@@ -389,12 +389,22 @@ fn to_value(value: &Json) -> Option<Value> {
         }
         Json::Object(object) => {
             let mut table = InlineTable::new();
-            for (key, member) in object {
+            for (key, member) in by_key(object) {
                 table.insert(key, to_value(member)?);
             }
             Value::InlineTable(table)
         }
     })
+}
+
+/// The members of a JSON object in the order of their keys. A crate of the
+/// local app turns on serde_json's `preserve_order` on Unix, which keeps the
+/// order they came in: the TOML that the program writes stays the same on
+/// every system and as before.
+fn by_key(object: &Map<String, Json>) -> Vec<(&String, &Json)> {
+    let mut members: Vec<_> = object.iter().collect();
+    members.sort_by_key(|(key, _)| *key);
+    members
 }
 
 /// `true` when a file is edited as TOML: its name ends in `.toml`.

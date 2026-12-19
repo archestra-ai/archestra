@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.5.6](https://github.com/archestra-ai/archestra/compare/archestra-desktop-v0.5.5...archestra-desktop-v0.5.6) (2026-12-19)
+
+
+### Features
+
+* **desktop:** polish the tray login flow and keep one credential in the system store ([#12587](https://github.com/archestra-ai/archestra/issues/12587)) ([93a97f9](https://github.com/archestra-ai/archestra/commit/93a97f9d5a3161201d5f53891dcfb4793aa19f8f))
+* **desktop:** run Nocturne locally inside the archestra app ([#12616](https://github.com/archestra-ai/archestra/issues/12616)) ([0cfeab0](https://github.com/archestra-ai/archestra/commit/0cfeab005fa4687ddcb1dd793e4345cdff861cdc))
+* **desktop:** show local MCP servers in the tray and link the bridge with the sign-in ([#12586](https://github.com/archestra-ai/archestra/issues/12586)) ([ecee5c1](https://github.com/archestra-ai/archestra/commit/ecee5c17892c8b2f7030b232eabc0bf1d162fe1d))
+* **desktop:** show when each host was last used and revoke its sign-in in the hosts window ([#12589](https://github.com/archestra-ai/archestra/issues/12589)) ([1303c39](https://github.com/archestra-ai/archestra/commit/1303c395189880be860788be7b1d44d7a3468b80))
+* **dreamer:** keep Mine to your own proposals, and list and apply team ones in the CLI ([#12569](https://github.com/archestra-ai/archestra/issues/12569)) ([0b17932](https://github.com/archestra-ai/archestra/commit/0b1793201ab0be59b577ef73ed1246b0639786c6))
+
+
+### Bug Fixes
+
+* **desktop:** apply a Dreamer rule when its file or replaced text is not there ([#12557](https://github.com/archestra-ai/archestra/issues/12557)) ([c660c98](https://github.com/archestra-ai/archestra/commit/c660c98428046521d54002be038f9a47f2be3095))
+* **desktop:** turn off every part an earlier setup left behind ([#12553](https://github.com/archestra-ai/archestra/issues/12553)) ([ef4aebc](https://github.com/archestra-ai/archestra/commit/ef4aebc475a8817db045c25830591531255f6b3b))
+
 ## [0.5.5](https://github.com/archestra-ai/archestra/compare/archestra-desktop-v0.5.4...archestra-desktop-v0.5.5) (2026-12-18)
 
 

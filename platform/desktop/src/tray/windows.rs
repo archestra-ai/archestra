@@ -122,6 +122,8 @@ const REFRESH_MESSAGE: u32 = WM_APP + 7;
 /// The id of the icon of the window, and of its timer.
 const ICON_ID: u32 = 1;
 const TIMER_ID: usize = 1;
+/// The timer of the beat of a pulse ([`super::pulse`]).
+const PULSE_TIMER_ID: usize = 2;
 /// How often the tooltip is brought up to date, and a switch of the
 /// context in a terminal is seen.
 const REFRESH_INTERVAL: Duration = Duration::from_secs(3);
@@ -224,8 +226,8 @@ struct TrayIcons {
     revision: u64,
     dark: bool,
     /// The one in the notification area, with the badge of each state of
-    /// the connection, in the order of [`HEALTHS`].
-    tray: [usize; HEALTHS.len()],
+    /// the connection, in the order of [`FACES`].
+    tray: [usize; FACES.len()],
 }
 
 impl TrayIcons {
@@ -240,13 +242,16 @@ impl TrayIcons {
             dpi,
             revision,
             dark,
-            tray: HEALTHS.map(|health| badged_icon(&ico, small, health) as usize),
+            tray: FACES.map(|(health, faded)| badged_icon(&ico, small, health, faded) as usize),
         }
     }
 
     /// The icon that shows `health`.
-    fn tray(&self, health: Health) -> usize {
-        let index = HEALTHS.iter().position(|of| *of == health);
+    /// The icon that shows `health`, in the faded frame of its pulse or
+    /// not. Only connecting pulses.
+    fn tray(&self, health: Health, faded: bool) -> usize {
+        let face = (health, faded && health == Health::Connecting);
+        let index = FACES.iter().position(|of| *of == face);
         self.tray[index.unwrap_or_default()]
     }
 
@@ -261,11 +266,14 @@ impl TrayIcons {
 }
 
 /// The states of the connection that the icon shows.
-const HEALTHS: [Health; 4] = [
-    Health::NotConnected,
-    Health::Connecting,
-    Health::Connected,
-    Health::Failed,
+/// The faces of the icon: each state of the connection, and the faded
+/// frame of the pulse of connecting ([`super::pulse`]).
+const FACES: [(Health, bool); 5] = [
+    (Health::NotConnected, false),
+    (Health::Connecting, false),
+    (Health::Connected, false),
+    (Health::Failed, false),
+    (Health::Connecting, true),
 ];
 
 /// The scale of the notification area: that of the screen of the hidden
@@ -387,6 +395,15 @@ fn show(home: &Path) -> io::Result<()> {
     super::dreamer_watch::start(home, move || proposals.ask_again());
     // SAFETY: the window is ours; no timer procedure: WM_TIMER comes to it.
     unsafe { SetTimer(window, TIMER_ID, REFRESH_INTERVAL.as_millis() as u32, None) };
+    // SAFETY: as above, with the beat of a pulse.
+    unsafe {
+        SetTimer(
+            window,
+            PULSE_TIMER_ID,
+            super::pulse::BEAT.as_millis() as u32,
+            None,
+        )
+    };
     info!("the tray icon runs");
 
     let mut message = MSG::default();
@@ -439,10 +456,31 @@ fn check_now_and_then(shared: Arc<Shared>, woken: Receiver<()>) {
             let check = current_base_url(&shared.home)
                 .map(|base_url| snapshot::check(&shared.home, &base_url));
             let wait = snapshot::check_wait(check.as_ref(), fastrand::f64());
-            // A new app on this computer, signed in: it connects on its own.
-            if let Some(due) =
+            // A computer connected and signed in before a connect linked
+            // the MCP bridge: it links itself with the sign-in. First, so
+            // that an app that waits for its connect does not hold it back;
+            // it waits between its tries, and the connect comes then.
+            if let Some(due) = super::auto_link_due(
+                &shared.home,
+                check.as_ref(),
+                shared.runs.quiet(),
+                &shared.auto,
+            ) {
+                let worker = Arc::clone(&shared);
+                work(Arc::clone(&shared), move |seams| {
+                    actions::auto_link_bridge(
+                        &due,
+                        &worker.auto,
+                        seams,
+                        &crate::contexts::OsBridge,
+                    );
+                    After::Nothing
+                });
+            } else if let Some(due) =
                 super::auto_connect_due(&shared.home, check.as_ref(), shared.runs.quiet())
             {
+                // A new app on this computer, signed in: it connects on its
+                // own.
                 let worker = Arc::clone(&shared);
                 work(Arc::clone(&shared), move |seams| {
                     actions::auto_connect(&due, &worker.auto, seams);
@@ -554,7 +592,13 @@ unsafe extern "system" fn window_procedure(
         // The timer of the tooltip of a line of the menu, else the one
         // that brings the icon up to date.
         WM_TIMER => {
-            if !menu_tip::timer(wparam) {
+            // The beat of a pulse: the next frame of the badge, while a run
+            // that the menu shows is in work. Nothing pulses otherwise.
+            if wparam == PULSE_TIMER_ID {
+                if with_shared(|shared| shared.runs.busy()) == Some(true) {
+                    refresh();
+                }
+            } else if !menu_tip::timer(wparam) {
                 refresh();
                 menu_changed(window);
             }
@@ -684,8 +728,14 @@ fn face_now(shared: &Shared) -> Face {
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .clone();
-    let leaving = shared.runs.leaving();
-    snapshot::face(&shared.home, check.as_ref(), leaving.as_deref())
+    let host_run = shared.runs.host();
+    snapshot::face(
+        &shared.home,
+        check.as_ref(),
+        host_run
+            .as_ref()
+            .map(|(base_url, run)| (base_url.as_str(), *run)),
+    )
 }
 
 /// The messages that other runs sent.
@@ -803,9 +853,12 @@ fn menu_entries(shared: &Shared) -> Vec<Entry> {
 
 /// Runs `job` on a worker thread, with the seams of this computer.
 fn work(shared: Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'static) {
+    // Counted before the thread starts: the check that dispatched it sees
+    // it at once, and no restart or update comes in between.
+    shared.runs.reserve();
     std::thread::spawn(move || {
         // The restart after an update waits for it ([`Runs::quiet`]).
-        let _working = shared.runs.work();
+        let _working = shared.runs.adopt();
         let env = Environment::of_this_process(&shared.home);
         let program = ChildProgram::new(shared.program.clone());
         let desktop = WinDesktop {
@@ -1075,6 +1128,7 @@ fn quit() {
     let gone = Face {
         tooltip: String::new(),
         health: Health::NotConnected,
+        faded: false,
     };
     let _ = notify_icon(&shared, NIM_DELETE, &gone);
     info!("the tray icon ends");
@@ -1086,7 +1140,7 @@ fn quit() {
 /// `face`.
 fn notify_icon(shared: &Shared, action: u32, face: &Face) -> io::Result<()> {
     let icons = shared.icons();
-    let mut data = icon_data(shared, &icons, face.health);
+    let mut data = icon_data(shared, &icons, face.health, face.faded);
     data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     copy_text(&mut data.szTip, &face.tooltip);
     // SAFETY: `data` is filled in and lives for the call; the taskbar
@@ -1097,13 +1151,13 @@ fn notify_icon(shared: &Shared, action: u32, face: &Face) -> io::Result<()> {
     Ok(())
 }
 
-fn icon_data(shared: &Shared, icons: &TrayIcons, health: Health) -> NOTIFYICONDATAW {
+fn icon_data(shared: &Shared, icons: &TrayIcons, health: Health, faded: bool) -> NOTIFYICONDATAW {
     NOTIFYICONDATAW {
         cbSize: size_of::<NOTIFYICONDATAW>() as u32,
         hWnd: shared.window.handle(),
         uID: ICON_ID,
         uCallbackMessage: ICON_MESSAGE,
-        hIcon: or_stock_icon(icons.tray(health) as HICON),
+        hIcon: or_stock_icon(icons.tray(health, faded) as HICON),
         ..NOTIFYICONDATAW::default()
     }
 }
@@ -2199,10 +2253,10 @@ fn icon_of(ico: &[u8], size: i32) -> HICON {
 /// The icon of the file `ico` at `size` pixels with the badge of `health`:
 /// its image of that size with the badge drawn on it. Without such an
 /// image, the icon alone.
-fn badged_icon(ico: &[u8], size: i32, health: Health) -> HICON {
+fn badged_icon(ico: &[u8], size: i32, health: Health, faded: bool) -> HICON {
     let size = size.max(1);
-    let image =
-        super::icon_dib(ico, size as u32).and_then(|(_, image)| badge::badged_dib(image, health));
+    let image = super::icon_dib(ico, size as u32)
+        .and_then(|(_, image)| badge::badged_dib(image, health, faded));
     let Some(image) = image else {
         return icon_of(ico, size);
     };

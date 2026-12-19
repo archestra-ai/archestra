@@ -22,7 +22,7 @@ describe("AgentRunState", () => {
       />,
     );
 
-    expect(screen.getByText("Details")).toBeVisible();
+    expect(screen.getByText("Failed")).toBeVisible();
     await user.click(
       screen.getByRole("button", { name: "View failed details" }),
     );
@@ -34,6 +34,23 @@ describe("AgentRunState", () => {
       /"kind": "Status"[\s\S]*"code": 403/,
     );
     expect(screen.getByRole("button", { name: /^copy$/i })).toBeEnabled();
+  });
+
+  it("can render the failure chip without nesting a details button", () => {
+    render(
+      <AgentRunState
+        state="TASK_STATE_FAILED"
+        statusReason="Synthetic failure details"
+        detailsInteractive={false}
+        compact
+      />,
+    );
+
+    expect(screen.getByText("Failed")).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "View failed details" }),
+    ).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("renders a non-interactive failure chip when no details were recorded", () => {
@@ -79,7 +96,7 @@ describe("AgentRunState", () => {
     expect(screen.queryByText("Waiting for input")).not.toBeInTheDocument();
   });
 
-  it("renders the waiting-for-input badge in blue and sign-in warnings in amber", () => {
+  it("renders waiting for input in blue and sign-in warnings in amber", () => {
     const { rerender } = render(
       <AgentRunState
         state="TASK_STATE_INPUT_REQUIRED"
@@ -87,10 +104,11 @@ describe("AgentRunState", () => {
         endedAt={null}
       />,
     );
-    expect(screen.getByText("Waiting for input")).toHaveClass(
+    expect(screen.getByText("Waiting for input").parentElement).toHaveClass(
       "text-blue-700",
-      "bg-blue-500/10",
     );
+    // One status: the plain "Running" label is for screen readers only.
+    expect(screen.getByText("Running")).toHaveClass("sr-only");
 
     rerender(
       <AgentRunState
@@ -99,9 +117,8 @@ describe("AgentRunState", () => {
         endedAt={null}
       />,
     );
-    expect(screen.getByText("Needs sign-in")).toHaveClass(
+    expect(screen.getByText("Needs sign-in").parentElement).toHaveClass(
       "text-amber-700",
-      "bg-amber-500/10",
     );
   });
 

@@ -6,6 +6,10 @@ staging platform image and an ephemeral Postgres sidecar; its code sandboxes are
 It never mutates the live staging Deployment, its DB, or its data. Trigger manually from the Actions
 tab (`workflow_dispatch`) or wait for the daily cron.
 
+The workflow resolves the deployed `platform-slim` commit tag on GHCR, verifies its signed
+provenance and pins the runner base by digest. The runner adds BusyBox and `kubectl` for
+its entrypoint and permissions check. Staging needs no separate quickstart image.
+
 The k8s Job owns the run end to end: the pod runs the benchmark, exports TensorBoard scalars, uploads
 artifacts to GCS, and posts the Slack summary. CI only builds the image, applies the Job, and watches a
 short fail-fast window (a boot/infra failure terminates the pod fast and reds CI with its logs; a pod

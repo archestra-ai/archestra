@@ -76,6 +76,22 @@ fn recorded(codex_home: &Path, name: &str) -> Option<Option<String>> {
     )
 }
 
+/// An earlier setup recorded the marketplace, and no entry of the old
+/// receipt keeps it: its source is the plan's own, or names an address of
+/// the setup (a fresh plan gives the marketplace a new credential).
+pub(crate) fn unkept_earlier(marketplace: &Marketplace, cx: &StepCx<'_>) -> bool {
+    let Ok(home) = codex_home(cx) else {
+        return false;
+    };
+    cx.old_entry(&Target::Marketplace(format!("codex:{}", marketplace.name)))
+        .is_none()
+        && match decide(&home, &marketplace.name, &marketplace.clone_url) {
+            State::Matching => true,
+            State::Replace(Some(source)) => cx.earlier.names_setup(&Value::String(source)),
+            State::Add | State::Replace(None) => false,
+        }
+}
+
 pub(crate) fn decide(codex_home: &Path, name: &str, clone_url: &str) -> State {
     match recorded(codex_home, name) {
         None => State::Add,
@@ -118,7 +134,11 @@ pub(crate) fn apply(
         restore,
     };
     let entry = CodexMarketplaceEntry {
-        was_present: old.map_or(state == State::Matching, |old| old.was_present),
+        // Registered by an earlier setup that no receipt keeps: the setup's.
+        was_present: old.map_or(
+            state == State::Matching && !cx.earlier.found(step.part),
+            |old| old.was_present,
+        ),
         restore: None,
         ..before.clone()
     };

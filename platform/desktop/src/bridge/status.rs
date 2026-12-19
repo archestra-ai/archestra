@@ -13,7 +13,7 @@ use std::process::ExitCode;
 
 use super::autostart::{self, AutostartError, Status};
 use super::config::Config;
-use super::state_file::{self, ServerLine, StateFile};
+use super::state_file::{self, StateFile};
 use crate::layout;
 
 /// Runs `archestra bridge status`.
@@ -95,17 +95,20 @@ fn servers_report(file: Option<&StateFile>) -> String {
         text.push_str(&format!(
             "\n  {:width$}  {}",
             server.name,
-            server_state(server)
+            server_state(&server.state, server.error.as_deref())
         ));
     }
     text
 }
 
-fn server_state(server: &ServerLine) -> String {
-    match server.state.as_str() {
+/// The state of an MCP server in words, from the name of its state in the
+/// state file, with why it failed. The tray icon and `archestra status` say
+/// it in the same words.
+pub fn server_state(state: &str, error: Option<&str>) -> String {
+    match state {
         "running" => "running".to_owned(),
         "starting" => "starting".to_owned(),
-        "failed" => match &server.error {
+        "failed" => match error {
             Some(error) => format!("failed: {error}"),
             None => "failed".to_owned(),
         },
@@ -148,6 +151,7 @@ fn report(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bridge::state_file::ServerLine;
 
     #[test]
     fn report_says_what_runs_and_what_to_do_when_nothing_does() {
@@ -212,6 +216,7 @@ mod tests {
             name: name.to_owned(),
             state: state.to_owned(),
             error: error.map(str::to_owned),
+            channel: None,
         }
     }
 

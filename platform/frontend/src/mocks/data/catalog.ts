@@ -39,6 +39,7 @@ export function makeCatalogItem(
     organizationId: null,
     authorId: null,
     createdByServiceAccountId: null,
+    sharedEnvironmentIds: [],
     scope: "org",
     environmentId: null,
     clonedFrom: null,

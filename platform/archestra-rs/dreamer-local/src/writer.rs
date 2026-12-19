@@ -1,0 +1,320 @@
+//! What a run writes to its store as each stage ends: the records after mining, the insights
+//! after grouping, each scope's proposals and trajectory as the scope ends. A run cut short keeps
+//! what it finished. The run's own ids (`s0:p0`, `I001`) become the stored rows' ids here.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use dreamer_core::Audience;
+use dreamer_core::fit::Edit;
+use dreamer_core::sink::{ChangeKind, Destination, Routed};
+use serde_json::{Value, json};
+
+use crate::local::OWNER;
+use crate::store::types::{
+    Citation, EntryRef, InsightQuote, NewInsight, NewProposal, NewRecord, NoChange, StoredProblem,
+    StoredTask,
+};
+use crate::store::{Store, StoreError};
+
+/// The store a run writes to, and the run's row in it.
+#[derive(Clone)]
+pub struct RunStore {
+    pub store: Arc<dyn Store>,
+    pub run_id: String,
+}
+
+/// A run's writes, with the stored ids of what it wrote so far.
+pub(crate) struct Writer {
+    target: RunStore,
+    /// A mined piece's record, by the piece's index in the run.
+    records: BTreeMap<usize, String>,
+    /// A cited piece's record, by its key (the session id).
+    pieces: BTreeMap<String, String>,
+    /// A stored insight's id, by the run's id (`I001`).
+    insights: BTreeMap<String, String>,
+}
+
+/// One mined piece as the writer stores it.
+pub(crate) struct MinedRecord<'a> {
+    pub index: usize,
+    pub key: &'a str,
+    pub record: &'a dreamer_core::Record,
+    pub remote: &'a str,
+    pub canonical: Option<&'a str>,
+    pub day: String,
+    pub title: &'a str,
+    pub prompts_reviewed: u32,
+    pub friction: u32,
+}
+
+/// One insight of the run as the writer stores it: its entries by the run's entry ids.
+pub(crate) struct RunInsight<'a> {
+    pub id: &'a str,
+    pub kind: &'a str,
+    pub what: &'a str,
+    pub description: &'a str,
+    pub quotes: &'a [dreamer_core::InsightQuote],
+    /// `s<piece index>:<entry id>`.
+    pub entries: &'a [String],
+}
+
+fn optional(text: &str) -> Option<String> {
+    (!text.trim().is_empty()).then(|| text.to_owned())
+}
+
+/// `s3:p0` as the piece index and the entry's id in its record.
+fn split_entry(id: &str) -> Option<(usize, &str)> {
+    let (piece, entry) = id.split_once(':')?;
+    Some((piece.strip_prefix('s')?.parse().ok()?, entry))
+}
+
+impl Writer {
+    pub fn new(target: RunStore) -> Self {
+        Self {
+            target,
+            records: BTreeMap::new(),
+            pieces: BTreeMap::new(),
+            insights: BTreeMap::new(),
+        }
+    }
+
+    pub fn store(&self) -> &Arc<dyn Store> {
+        &self.target.store
+    }
+
+    pub fn run_id(&self) -> &str {
+        &self.target.run_id
+    }
+
+    pub fn records(&mut self, mined: &[MinedRecord<'_>]) -> Result<(), StoreError> {
+        let rows: Vec<NewRecord> = mined
+            .iter()
+            .map(|m| NewRecord {
+                session_id: m.key.to_owned(),
+                repo: m.canonical.unwrap_or(m.remote).to_owned(),
+                project: dreamer_core::project(m.remote),
+                day: m.day.clone(),
+                title: m.title.to_owned(),
+                prompts_reviewed: i64::from(m.prompts_reviewed),
+                miner_version: dreamer_core::MINER_VERSION.to_owned(),
+                tasks: m
+                    .record
+                    .tasks
+                    .iter()
+                    .map(|t| StoredTask {
+                        id: t.id.clone(),
+                        did: t.did.clone(),
+                        skill: optional(&t.skill),
+                        steps: t.steps.clone(),
+                    })
+                    .collect(),
+                problems: m
+                    .record
+                    .problems
+                    .iter()
+                    .map(|p| StoredProblem {
+                        id: p.id.clone(),
+                        what: p.what.clone(),
+                        quote: optional(&p.quote),
+                        skill: optional(&p.skill),
+                        needed: optional(&p.needed),
+                    })
+                    .collect(),
+                friction: i64::from(m.friction),
+            })
+            .collect();
+        let ids = self.target.store.put_records(&rows)?;
+        for (m, id) in mined.iter().zip(ids) {
+            self.records.insert(m.index, id.clone());
+            self.pieces.insert(m.key.to_owned(), id);
+        }
+        Ok(())
+    }
+
+    pub fn withdraw_private(&self, piece_key: &str) -> Result<(), StoreError> {
+        self.target.store.withdraw_piece(piece_key, "skipped")
+    }
+
+    fn entry_ref(&self, id: &str) -> Option<EntryRef> {
+        let (piece, entry) = split_entry(id)?;
+        Some(EntryRef {
+            record_id: self.records.get(&piece)?.clone(),
+            entry_id: entry.to_owned(),
+        })
+    }
+
+    pub fn insights(&mut self, insights: &[RunInsight<'_>]) -> Result<(), StoreError> {
+        let rows: Vec<NewInsight> = insights
+            .iter()
+            .map(|i| NewInsight {
+                what: i.what.to_owned(),
+                kind: i.kind.to_owned(),
+                description: i.description.to_owned(),
+                quotes: i
+                    .quotes
+                    .iter()
+                    .filter_map(|q| {
+                        let at = self.entry_ref(&q.entry)?;
+                        Some(InsightQuote {
+                            record_id: at.record_id,
+                            entry_id: at.entry_id,
+                            text: q.text.clone(),
+                        })
+                    })
+                    .collect(),
+                entries: i.entries.iter().filter_map(|e| self.entry_ref(e)).collect(),
+            })
+            .collect();
+        let ids = self.target.store.put_insights(&self.target.run_id, &rows)?;
+        for (i, id) in insights.iter().zip(ids) {
+            self.insights.insert(i.id.to_owned(), id);
+        }
+        Ok(())
+    }
+
+    /// The stored id of a run's insight, or the run's id when it was not stored.
+    pub fn insight_id(&self, run_id: &str) -> String {
+        self.insights
+            .get(run_id)
+            .cloned()
+            .unwrap_or_else(|| run_id.to_owned())
+    }
+
+    pub fn proposals(&self, routed: &[Routed]) -> Result<(), StoreError> {
+        let rows: Vec<NewProposal> = routed.iter().map(|r| self.proposal(r)).collect();
+        self.target
+            .store
+            .put_proposals(&self.target.run_id, &rows)
+            .map(drop)
+    }
+
+    fn proposal(&self, r: &Routed) -> NewProposal {
+        NewProposal {
+            change_kind: change_name(r.change).to_owned(),
+            scope: audience_name(r.audience).to_owned(),
+            repo: r.canonical_repo.as_ref().map(|c| c.as_str().to_owned()),
+            target: target_of(&r.destination),
+            body: body_of(r),
+            sessions_n: i64::try_from(r.support.supporting).unwrap_or(i64::MAX),
+            sessions_m: i64::try_from(r.support.eligible).unwrap_or(i64::MAX),
+            citations: r
+                .citations
+                .iter()
+                .map(|c| Citation {
+                    piece_key: c.piece_key.0.clone(),
+                    user_id: c.owner.0.clone(),
+                    canonical_repo: c.canonical_repo.as_ref().map(|r| r.as_str().to_owned()),
+                    day: c.day.to_string(),
+                    record_id: self.pieces.get(&c.piece_key.0).cloned(),
+                })
+                .collect(),
+            fingerprint: r.fingerprint.0.clone(),
+            intent_key: r.intent_key.0.clone(),
+            insight_ids: r
+                .insight_ids
+                .iter()
+                .filter_map(|i| self.insights.get(&i.0).cloned())
+                .collect(),
+        }
+    }
+
+    pub fn no_change(&self, run_insight: &str, why: &NoChange) -> Result<(), StoreError> {
+        match self.insights.get(run_insight) {
+            Some(id) => self.target.store.set_no_change(id, why),
+            None => Ok(()),
+        }
+    }
+}
+
+/// The scope key a trajectory is stored under: `repo:<host/owner/repo>` or `personal:<owner>`.
+pub(crate) fn scope_key(repo: Option<&dreamer_core::CanonicalRepo>) -> String {
+    repo.map_or_else(
+        || format!("personal:{OWNER}"),
+        |r| format!("repo:{}", r.as_str()),
+    )
+}
+
+fn change_name(change: ChangeKind) -> &'static str {
+    match change {
+        ChangeKind::Rule => "rule",
+        ChangeKind::SkillEdit => "skill_edit",
+        ChangeKind::NewSkill => "new_skill",
+        ChangeKind::Setup => "setup",
+        ChangeKind::Handoff => "handoff",
+    }
+}
+
+fn audience_name(audience: Audience) -> &'static str {
+    match audience {
+        Audience::Personal => "personal",
+        Audience::Team => "team",
+    }
+}
+
+/// What a proposal names as its target: its file, or a handoff's repo or `personal`.
+fn target_of(destination: &Destination) -> String {
+    match destination {
+        Destination::Repo { path, .. } => path.as_str().to_owned(),
+        Destination::Personal { path, .. } => path.as_str().to_owned(),
+        Destination::RepoScope { repo } => repo.as_str().to_owned(),
+        Destination::PersonalScope { .. } => "personal".to_owned(),
+    }
+}
+
+/// The file a destination is; none for a handoff's scope.
+fn path_of(destination: &Destination) -> Option<String> {
+    match destination {
+        Destination::Repo { path, .. } => Some(path.as_str().to_owned()),
+        Destination::Personal { path, .. } => Some(path.as_str().to_owned()),
+        Destination::RepoScope { .. } | Destination::PersonalScope { .. } => None,
+    }
+}
+
+fn edit_of(edit: &Edit) -> Value {
+    match edit {
+        Edit::Append { text } => json!({"old": "", "new": text}),
+        Edit::Replace { anchor, with } => json!({"old": anchor, "new": with}),
+    }
+}
+
+/// `DreamerProposalBodySchema`, as the cloud's publish step writes it.
+fn body_of(r: &Routed) -> Value {
+    json!({
+        "rationale": r.rationale,
+        "to": {
+            "scope": audience_name(r.audience),
+            "path": path_of(&r.destination),
+            "destination": r.destination.to_string(),
+        },
+        "edits": r.edits.iter().map(edit_of).collect::<Vec<_>>(),
+        "additional_files": r.additional_files.iter().map(|f| json!({
+            "path": target_of(&f.destination),
+            "destination": f.destination.to_string(),
+            "edits": f.edits.iter().map(edit_of).collect::<Vec<_>>(),
+            "fit": f.fit,
+        })).collect::<Vec<_>>(),
+        "grounding": r.grounding,
+        "weight": r.weight.value(),
+        "budget": r.budget.0,
+        "fit": r.fit,
+        "handoff": r.handoff,
+        "new_skill": (r.change == ChangeKind::NewSkill).then(|| json!({
+            "name": r.skill,
+            "references": r.references,
+        })),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_entry_id_names_its_piece_and_its_id_in_the_record() {
+        assert_eq!(split_entry("s12:p3"), Some((12, "p3")));
+        for bad in ["12:p3", "s:p3", "sx:p3", "p3"] {
+            assert_eq!(split_entry(bad), None, "{bad}");
+        }
+    }
+}

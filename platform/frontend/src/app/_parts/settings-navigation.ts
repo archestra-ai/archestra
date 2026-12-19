@@ -22,6 +22,7 @@ export const SETTINGS_TAB_HREFS = [
   "/settings/apps",
   "/settings/skills",
   "/settings/knowledge",
+  "/settings/files",
   "/settings/environments",
   "/settings/users",
   "/settings/teams",

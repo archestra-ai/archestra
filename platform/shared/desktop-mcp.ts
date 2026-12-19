@@ -41,6 +41,28 @@ export function programUpdatesByItself(device: {
   );
 }
 
+/**
+ * Whether the program Archestra serves is an update of the one a device
+ * runs, by the rule of the program itself (`update::update_of` in
+ * `platform/desktop`): another file, of the same version or a newer one.
+ * Never an older one, and never one whose version is unknown: the device
+ * would not install it, so a page must not offer it. A device that reported
+ * no version (or one that is not a version) runs a program from before the
+ * versions were reported, and any version is newer.
+ */
+export function isProgramUpdate(params: {
+  served: { version: string | null; sha256: string };
+  device: { version: string | null | undefined; sha256: string };
+}): boolean {
+  const { served, device } = params;
+  if (served.sha256.toLowerCase() === device.sha256.toLowerCase()) {
+    return false;
+  }
+  if (!parseProgramVersion(served.version)) return false;
+  if (!parseProgramVersion(device.version)) return true;
+  return isAtLeast(served.version, device.version as string);
+}
+
 // === Internal helpers
 
 /**

@@ -4,7 +4,7 @@ name: Docs
 # request, and the screenshot capture that re-renders every docs screenshot of
 # the app in light and dark mode.
 #
-# Merge groups validate every screenshot without publication. Screenshots are
+# Platform release groups validate every screenshot without publication. Screenshots are
 # published by Release PR Generation in one combined commit, or by a manual
 # run here (which opens a pull request with the changes). Locally the
 # same capture runs with `pnpm docs:screenshots` (see
@@ -90,9 +90,6 @@ jobs:
       - name: Check metric mentions link to the metrics reference
         run: python3 .github/scripts/check-docs-metric-links.py
 
-      - name: Run docs check regression tests
-        run: python3 -m unittest discover -s .github/scripts -p 'test_docs_*.py'
-
   # Standalone manual validation retains the local build fallback. Queue/PR
   # validation is owned by platform-e2e-tests.yml, where capture can depend
   # directly on the exact image build. Manual check names stay distinct so a
@@ -131,7 +128,7 @@ jobs:
           # Standalone validation checks the selected manual ref.
           fetch-depth: 1
       - uses: $/.github/actions/capture-docs-screenshots
-        # No filter: every queue commit must exercise the entire manifest.
+        # Manual validation captures the entire manifest.
 
   docs-screenshots:
     name: Docs Screenshots

@@ -6,7 +6,7 @@
 
 [package]
 name = "archestra_desktop"
-version = "0.5.5"
+version = "0.5.6"
 edition = "2024"
 publish = false
 
@@ -19,7 +19,7 @@ path = "src/main.rs"
 # folder with no deployment, for the tests that compare the program with the
 # installer scripts. Release builds leave it off: the program then has no such
 # command.
-dev-commands = []
+dev-commands = ["local-server/fake-model", "dreamer-local/fake-model"]
 
 [dependencies]
 # The SHA-256 of the program file, for the update of the program. reqwest
@@ -82,6 +82,13 @@ rustix = { version = "1", features = [
 # fcntl and close on a number of a file that another program handed on
 # (the lock of the update): asked of the OS before anything owns it.
 libc = "0.2.186"
+# The local app (`archestra dreamer serve`, the tray's "Archestra" line): the
+# Nocturne pages served on 127.0.0.1, its SQLite store and its runs. Unix
+# only: the curator agent talks to its host over a Unix socket.
+local-server = { path = "../archestra-rs/local-server" }
+dreamer-local = { path = "../archestra-rs/dreamer-local" }
+# The stop of a run of `archestra dreamer run --local`; dreamer-local has it.
+tokio-util = "0.7"
 
 # Linux: the tray icon on the session bus (a StatusNotifierItem with a
 # `com.canonical.dbusmenu` menu) and the notifications of the desktop
@@ -188,6 +195,13 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
     "NSURL",
     "NSValue",
 ] }
+# The window of the local app (`archestra app`): the system's WebView
+# (WKWebView) in a window of its own, on the main thread of its own process,
+# as the tray icon's AppKit loop has the main thread of the tray. macOS
+# only: on Linux, WebKitGTK would be a library the whole program needs to
+# start, so the local app opens in the browser there.
+tao = { version = "0.38", default-features = false, features = ["rwh_06"] }
+wry = { version = "0.58", default-features = false }
 
 # Windows: the Run key, the `Path` value of the user, the job object that ends
 # the process tree of an MCP server, the stop request to the MCP bridge, the
@@ -235,6 +249,8 @@ windows-sys = { version = "0.61", features = [
 [build-dependencies]
 winresource = { version = "0.1.34", default-features = false }
 
+# The mock Archestras of the tests, on every system. The local app brings
+# its own on Unix, through `local-server`.
 [dev-dependencies]
 axum = { version = "0.8", default-features = false, features = [
     "http1",
@@ -244,6 +260,11 @@ axum = { version = "0.8", default-features = false, features = [
 ] }
 tempfile = "3"
 tokio = { version = "1", features = ["net"] }
+
+# The frozen database of the local app (tests/fixtures/compatibility), loaded
+# from its SQL text. dreamer-local has the same crate.
+[target.'cfg(unix)'.dev-dependencies]
+rusqlite = { version = "0.43", default-features = false, features = ["bundled"] }
 
 # A small program matters here: it sits on every user's computer.
 [profile.release]

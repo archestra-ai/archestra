@@ -171,14 +171,15 @@ fn the_real_program_sets_the_computer_up_and_uninstall_takes_it_away() {
         .expect("PATH")
         .to_owned();
     let run = |program: &Path, args: &[&str]| {
-        let output = Command::new(program)
-            .args(args)
-            .env_clear()
-            .env("HOME", &home)
-            .env("PATH", &path)
-            .stdin(Stdio::null())
-            .output()
-            .expect("the program runs");
+        let output = crate::harness::output_of(
+            Command::new(program)
+                .args(args)
+                .env_clear()
+                .env("ARCHESTRA_CLI_CREDENTIAL_STORE", "file")
+                .env("HOME", &home)
+                .env("PATH", &path)
+                .stdin(Stdio::null()),
+        );
         (
             output.status.code(),
             String::from_utf8_lossy(&output.stdout).into_owned(),

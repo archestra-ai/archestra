@@ -277,6 +277,7 @@ fn main() -> ExitCode {
             }
             result => or_report(result),
         },
+        Command::App => or_report(archestra_desktop::local::app()),
         Command::Dreamer(command) => match dreamer::run(&command) {
             Err(dreamer::DreamerError::Context(error)) => {
                 eprintln!("{error}");

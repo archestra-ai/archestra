@@ -48,6 +48,7 @@ jobs:
       contents: read # Check out this workflow's own script from the default branch.
       actions: read # Read the run's and the group's jobs.
       checks: read # Read the jobs' annotations, which say when a runner was lost.
+      id-token: write # Mint the App token through workload federation.
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -63,10 +64,11 @@ jobs:
       # would leave that one out.
       - name: Generate a re-queue token
         id: token
-        uses: actions/create-github-app-token@v3.4.0 # zizmor: ignore[github-app] the App holds only contents, pull requests and merge queues (write); the action cannot name merge queues.
+        uses: actions/create-github-app-token@v3.5.0 # zizmor: ignore[github-app] the App holds only contents, pull requests and merge queues (write); the action cannot name merge queues.
         with:
-          app-id: ${{ vars.MERGE_QUEUE_APP_ID }}
-          private-key: ${{ secrets.MERGE_QUEUE_APP_PRIVATE_KEY }}
+          # No stored key: the App's workload federation policy trusts only
+          # this workflow file on main, so the job trades its OIDC token.
+          client-id: ${{ vars.MERGE_QUEUE_APP_CLIENT_ID }}
 
       - name: Re-queue the PR if its group lost a runner
         env:

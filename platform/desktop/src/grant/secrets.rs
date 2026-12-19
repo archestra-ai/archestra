@@ -73,9 +73,17 @@ pub fn signed_by_a_team() -> bool {
 
 /// The store this computer uses for a new sign-in.
 pub fn preferred() -> Store {
-    if cfg!(test) || file_chosen() {
+    #[cfg(test)]
+    return if memory::system_store_in_this_thread() {
+        Store::System
+    } else {
+        Store::File
+    };
+    #[cfg(not(test))]
+    if file_chosen() {
         return Store::File;
     }
+    #[cfg(not(test))]
     if os::knows_this_program() && os::available() {
         Store::System
     } else {
@@ -83,21 +91,91 @@ pub fn preferred() -> Store {
     }
 }
 
+/// This process does not use the system store from now on: each read, write
+/// and delete fails. The tray icon calls it at its start: on macOS its app is
+/// another program than `archestra`, which made the items, and the Keychain
+/// would ask the person for their password. What needs a secret there runs
+/// `archestra`.
+pub fn forbid_in_this_process() {
+    FORBIDDEN.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+static FORBIDDEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The error of a use of the store in a process that does not use it.
+fn forbidden() -> Result<(), SecretError> {
+    if FORBIDDEN.load(std::sync::atomic::Ordering::SeqCst) {
+        return Err(SecretError(
+            "the tray icon does not use it: `archestra` does".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
 /// The secret of `account` in the system store. `None`: there is none.
 pub fn read(account: &str) -> Result<Option<String>, SecretError> {
+    forbidden()?;
+    #[cfg(test)]
+    return Ok(memory::items().get(account).cloned());
+    #[cfg(not(test))]
     os::read(account)
 }
 
 /// Keeps `secret` for `account` in the system store, in place of the one
 /// before.
 pub fn write(account: &str, secret: &str) -> Result<(), SecretError> {
+    forbidden()?;
+    #[cfg(test)]
+    {
+        memory::items().insert(account.to_owned(), secret.to_owned());
+        Ok(())
+    }
+    #[cfg(not(test))]
     os::write(account, secret)
 }
 
 /// Removes the secret of `account` from the system store. One that is not
 /// there is removed already.
 pub fn delete(account: &str) -> Result<(), SecretError> {
+    forbidden()?;
+    #[cfg(test)]
+    {
+        memory::items().remove(account);
+        Ok(())
+    }
+    #[cfg(not(test))]
     os::delete(account)
+}
+
+/// The system store of the unit tests: in memory, so that no test reads or
+/// writes the store of the computer it runs on. Each test uses accounts of
+/// its own.
+#[cfg(test)]
+pub(crate) mod memory {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+
+    thread_local! {
+        static SYSTEM: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    /// The test of this thread has a system store, the one in memory: what
+    /// keeps a secret keeps it there. The other tests use their files.
+    pub(crate) fn use_system_store_in_this_thread() {
+        SYSTEM.with(|system| system.set(true));
+    }
+
+    pub(super) fn system_store_in_this_thread() -> bool {
+        SYSTEM.with(std::cell::Cell::get)
+    }
+
+    pub(crate) fn items() -> MutexGuard<'static, HashMap<String, String>> {
+        static ITEMS: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+        ITEMS
+            .get_or_init(Mutex::default)
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -108,6 +186,8 @@ const SYSTEM_LABEL: &str = "Windows Credential Manager";
 const SYSTEM_LABEL: &str = "Secret Service of the desktop";
 
 #[cfg(target_os = "macos")]
+// The unit tests use the store in memory ([`memory`]).
+#[cfg_attr(test, allow(dead_code))]
 mod os {
     use security_framework::passwords::{
         delete_generic_password, get_generic_password, set_generic_password,
@@ -178,6 +258,8 @@ mod os {
 }
 
 #[cfg(windows)]
+// The unit tests use the store in memory ([`memory`]).
+#[cfg_attr(test, allow(dead_code))]
 mod os {
     use std::ptr;
 
@@ -274,6 +356,8 @@ mod os {
 }
 
 #[cfg(target_os = "linux")]
+// The unit tests use the store in memory ([`memory`]).
+#[cfg_attr(test, allow(dead_code))]
 mod os {
     //! The Secret Service (`org.freedesktop.secrets`) over the session bus,
     //! with the `plain` algorithm: the bus is the user's own. Each call runs
@@ -536,6 +620,8 @@ mod os {
 
 /// A system with no store this program knows: the file only.
 #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
+// The unit tests use the store in memory ([`memory`]).
+#[cfg_attr(test, allow(dead_code))]
 mod os {
     use super::SecretError;
 

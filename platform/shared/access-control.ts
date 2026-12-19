@@ -2257,7 +2257,6 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.GetRoomFile]: {},
   // Dreamer: open to every member, where the deployment turns it on; the
   // models decide which items a caller sees.
-  [RouteId.PostDreamerRecords]: {},
   [RouteId.GetDreamerRecords]: {},
   [RouteId.GetDreamerRecord]: {},
   [RouteId.StartDreamerRun]: {},
@@ -2487,6 +2486,7 @@ export const requiredPagePermissionsMap: Record<string, Permissions> = {
   "/settings/apps": { organizationSettings: ["read"] },
   "/settings/environments": { environment: ["update"] },
   "/settings/knowledge": { organizationSettings: ["read"] },
+  "/settings/files": { organizationSettings: ["read"] },
   "/settings/users": { member: ["read"] },
   "/settings/teams": { team: ["read"] },
   "/settings/roles": { ac: ["read"] },

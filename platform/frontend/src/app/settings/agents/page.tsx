@@ -8,7 +8,6 @@ import {
   providerSupportsChat,
   type SupportedProvider,
 } from "@archestra/shared";
-import { AlertTriangle } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AgentSelector } from "@/components/agent-selector";
 import { ChannelIcon } from "@/components/channel-icon";
@@ -30,7 +29,6 @@ import {
 } from "@/components/settings/settings-block";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { Switch } from "@/components/ui/switch";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { useOrganizationDefaultModel } from "@/lib/hooks/use-organization-default-model";
@@ -74,7 +72,6 @@ export default function AgentSettingsPage() {
     null,
   );
   const [defaultAgentId, setDefaultAgentId] = useState<string>("");
-  const [fileUploads, setFileUploads] = useState(true);
   const [playwrightEnabled, setPlaywrightEnabled] = useState(true);
   const savedPlaywrightRef = useRef(true);
   const { isGlobalAdmin } = useIsGlobalAdmin();
@@ -86,7 +83,6 @@ export default function AgentSettingsPage() {
     defaultAutoRouterId: null,
     defaultAgentId: "",
   });
-  const savedFileUploadsRef = useRef(true);
 
   const {
     data: allModels,
@@ -125,12 +121,9 @@ export default function AgentSettingsPage() {
     setTiers(state.tiers);
     setDefaultAutoRouterId(state.defaultAutoRouterId);
     setDefaultAgentId(state.defaultAgentId);
-    const savedFileUploads = organization.allowChatFileUploads ?? true;
     setPlaywrightEnabled(organization.playwrightMcpEnabled);
     savedPlaywrightRef.current = organization.playwrightMcpEnabled;
-    setFileUploads(savedFileUploads);
     savedStateRef.current = state;
-    savedFileUploadsRef.current = savedFileUploads;
     initializedRef.current = true;
   }, [organization, apiKeys]);
 
@@ -150,9 +143,7 @@ export default function AgentSettingsPage() {
   };
 
   const changes = detectChanges(localState, savedStateRef.current);
-  const securityHasChanges =
-    fileUploads !== savedFileUploadsRef.current ||
-    playwrightEnabled !== savedPlaywrightRef.current;
+  const securityHasChanges = playwrightEnabled !== savedPlaywrightRef.current;
 
   const handleSave = async () => {
     if (!apiKeys) return;
@@ -166,13 +157,11 @@ export default function AgentSettingsPage() {
     }
 
     if (securityHasChanges) {
-      await updateSecurityMutation.mutateAsync({
-        allowChatFileUploads: fileUploads,
-        ...(isGlobalAdmin && playwrightEnabled !== savedPlaywrightRef.current
-          ? { playwrightMcpEnabled: playwrightEnabled }
-          : {}),
-      });
-      savedFileUploadsRef.current = fileUploads;
+      if (isGlobalAdmin) {
+        await updateSecurityMutation.mutateAsync({
+          playwrightMcpEnabled: playwrightEnabled,
+        });
+      }
       savedPlaywrightRef.current = playwrightEnabled;
     }
 
@@ -186,7 +175,6 @@ export default function AgentSettingsPage() {
     setTiers(saved.tiers);
     setDefaultAutoRouterId(saved.defaultAutoRouterId);
     setDefaultAgentId(saved.defaultAgentId);
-    setFileUploads(savedFileUploadsRef.current);
     setPlaywrightEnabled(savedPlaywrightRef.current);
   };
 
@@ -489,44 +477,6 @@ export default function AgentSettingsPage() {
           </WithPermissions>
         }
       />
-      <section className="space-y-3" aria-labelledby="chat-file-uploads-title">
-        <h2
-          id="chat-file-uploads-title"
-          className="text-sm font-medium leading-5"
-        >
-          Chat File Uploads
-        </h2>
-        <InlineNotice variant="warning">
-          <AlertTriangle />
-          <span className="font-medium">
-            Uploads may contain sensitive information.
-          </span>
-          <InlineNoticeText>
-            Files and extracted content may be sent to the chat's AI provider.
-            Enable uploads only if your organization's data policies allow it.
-          </InlineNoticeText>
-        </InlineNotice>
-        <div className="flex items-center justify-between gap-4">
-          <p
-            id="chat-file-uploads-description"
-            className="text-sm leading-5 text-muted-foreground"
-          >{`Allow users to upload files in the ${appName} chat UI.`}</p>
-          <WithPermissions
-            permissions={{ organizationSettings: ["update"] }}
-            noPermissionHandle="tooltip"
-          >
-            {({ hasPermission }) => (
-              <Switch
-                aria-label="Chat File Uploads"
-                aria-describedby="chat-file-uploads-description"
-                checked={fileUploads}
-                onCheckedChange={setFileUploads}
-                disabled={isSaving || !hasPermission}
-              />
-            )}
-          </WithPermissions>
-        </div>
-      </section>
       <section className="space-y-3" aria-labelledby="built-in-browser-title">
         <h2
           id="built-in-browser-title"

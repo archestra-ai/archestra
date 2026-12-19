@@ -20,6 +20,9 @@ const infallible = {
   pipelineVersion: [],
   minerVersion: [],
   curatorAgentSystemPrompt: ["repo"],
+  frozenTargetHash: ["text"],
+  sinkPath: ["a", false],
+  personAlias: ["user"],
   readClaudeCodeSession: ["s1", Buffer.from("")],
   parseMinerAnswer: [
     '{"tasks": []}',

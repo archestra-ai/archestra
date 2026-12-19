@@ -34999,6 +34999,7 @@ export type GetArchestraCliConnectManifestResponses = {
         startFields: Array<'exclude'>;
         setupRefresh: boolean;
         cliGrant?: boolean;
+        grantDevice?: boolean;
         icon: {
             sha256: string;
             darkSha256: string | null;
@@ -47697,7 +47698,7 @@ export type ListBlobProvidersResponses = {
         id: string;
         organizationId: string;
         name: string;
-        type: 's3' | 'gcs' | 'azure_blob';
+        type: 's3' | 'gcs' | 'azure_blob' | 'filesystem';
         config: {
             type: 's3';
             bucket: string;
@@ -47722,6 +47723,10 @@ export type ListBlobProvidersResponses = {
             authMethod: 'default_credential' | 'service_principal' | 'account_key' | 'sas_token';
             tenantId: string | null;
             clientId: string | null;
+        } | {
+            type: 'filesystem';
+            keyPrefix: string;
+            scope: 'organization' | 'volume';
         };
         createdAt: string;
         updatedAt: string;
@@ -47748,6 +47753,14 @@ export type ListBlobProvidersResponses = {
                 interactions: number;
                 mcpToolCalls: number;
             };
+            /**
+             * Whether new uploaded files are written here.
+             */
+            fileStorage: boolean;
+            /**
+             * Uploaded files whose contents are stored here. A provider that holds files cannot be deleted or pointed at another destination.
+             */
+            storedFiles: number;
         };
     }>;
 };
@@ -47781,6 +47794,9 @@ export type CreateBlobProviderData = {
             authMethod: 'default_credential' | 'service_principal' | 'account_key' | 'sas_token';
             tenantId?: string | null;
             clientId?: string | null;
+        } | {
+            type: 'filesystem';
+            keyPrefix?: string;
         };
         /**
          * Write-only secrets for the auth method: `accessKeyId`, `secretAccessKey`, `sessionToken` (S3); `serviceAccountKey` (GCS); `clientSecret`, `accountKey` or `sasToken` (Azure).
@@ -47874,7 +47890,7 @@ export type CreateBlobProviderResponses = {
         id: string;
         organizationId: string;
         name: string;
-        type: 's3' | 'gcs' | 'azure_blob';
+        type: 's3' | 'gcs' | 'azure_blob' | 'filesystem';
         config: {
             type: 's3';
             bucket: string;
@@ -47899,6 +47915,10 @@ export type CreateBlobProviderResponses = {
             authMethod: 'default_credential' | 'service_principal' | 'account_key' | 'sas_token';
             tenantId: string | null;
             clientId: string | null;
+        } | {
+            type: 'filesystem';
+            keyPrefix: string;
+            scope: 'organization' | 'volume';
         };
         createdAt: string;
         updatedAt: string;
@@ -47925,6 +47945,14 @@ export type CreateBlobProviderResponses = {
                 interactions: number;
                 mcpToolCalls: number;
             };
+            /**
+             * Whether new uploaded files are written here.
+             */
+            fileStorage: boolean;
+            /**
+             * Uploaded files whose contents are stored here. A provider that holds files cannot be deleted or pointed at another destination.
+             */
+            storedFiles: number;
         };
     };
 };
@@ -48051,6 +48079,9 @@ export type UpdateBlobProviderData = {
             authMethod: 'default_credential' | 'service_principal' | 'account_key' | 'sas_token';
             tenantId?: string | null;
             clientId?: string | null;
+        } | {
+            type: 'filesystem';
+            keyPrefix?: string;
         };
         /**
          * Write-only. Send only to replace the stored credentials.
@@ -48150,7 +48181,7 @@ export type UpdateBlobProviderResponses = {
         id: string;
         organizationId: string;
         name: string;
-        type: 's3' | 'gcs' | 'azure_blob';
+        type: 's3' | 'gcs' | 'azure_blob' | 'filesystem';
         config: {
             type: 's3';
             bucket: string;
@@ -48175,6 +48206,10 @@ export type UpdateBlobProviderResponses = {
             authMethod: 'default_credential' | 'service_principal' | 'account_key' | 'sas_token';
             tenantId: string | null;
             clientId: string | null;
+        } | {
+            type: 'filesystem';
+            keyPrefix: string;
+            scope: 'organization' | 'volume';
         };
         createdAt: string;
         updatedAt: string;
@@ -48201,6 +48236,14 @@ export type UpdateBlobProviderResponses = {
                 interactions: number;
                 mcpToolCalls: number;
             };
+            /**
+             * Whether new uploaded files are written here.
+             */
+            fileStorage: boolean;
+            /**
+             * Uploaded files whose contents are stored here. A provider that holds files cannot be deleted or pointed at another destination.
+             */
+            storedFiles: number;
         };
     };
 };
@@ -48406,6 +48449,7 @@ export type GetBootstrapResponses = {
             skillMarketplaceAnonymousAccess: boolean;
             playwrightMcpEnabled: boolean;
             allowChatFileUploads: boolean;
+            fileStorageBlobProviderId: string | null;
             allowUnauthenticatedLlmProxyRequests: boolean;
             keepMediaInLogs: boolean;
             blockUnpricedModels: boolean;
@@ -62557,6 +62601,7 @@ export type RegisterDesktopDeviceWithGrantData = {
         token: string;
         deviceName: string;
         platform: 'macos' | 'linux' | 'windows';
+        withoutKey?: boolean;
     };
     path?: never;
     query?: never;
@@ -62636,7 +62681,7 @@ export type RegisterDesktopDeviceWithGrantResponses = {
      * Default Response
      */
     200: {
-        deviceKey: string;
+        deviceKey?: string;
         tunnelId: string;
     };
 };
@@ -98518,6 +98563,7 @@ export type GetInternalMcpCatalogResponses = {
             name: string;
             level: 'use' | 'write';
         }>;
+        sharedEnvironmentIds: Array<string>;
         authorName?: string | null;
         createdBy?: {
             id: string;
@@ -98691,6 +98737,10 @@ export type CreateInternalMcpCatalogItemData = {
             key: string;
             value: string;
         }>;
+        /**
+         * Additional environments whose agents, MCP gateways and apps may use this server's tools. The server keeps running under its own environment's rules. Omit to leave the current set unchanged; pass [] to stop sharing. The Default environment and the server's own environment cannot be listed.
+         */
+        sharedEnvironmentIds?: Array<string>;
         scope?: unknown;
         teams?: unknown;
         initialGrants?: Array<{
@@ -98953,6 +99003,7 @@ export type CreateInternalMcpCatalogItemResponses = {
             name: string;
             level: 'use' | 'write';
         }>;
+        sharedEnvironmentIds: Array<string>;
         authorName?: string | null;
         createdBy?: {
             id: string;
@@ -99122,6 +99173,7 @@ export type SearchMcpRegistryResponses = {
                 level: 'use' | 'write';
             }>;
             environmentId: string | null;
+            sharedEnvironmentIds: Array<string>;
             toolCount: number;
             skillCount: number;
             providesUi?: boolean;
@@ -99173,6 +99225,7 @@ export type SearchMcpRegistryResponses = {
             name: string;
             deploymentName: string | null;
             catalogId: string;
+            replicaOfId: string | null;
             serverType: 'local' | 'remote' | 'builtin' | 'app' | 'desktop_mcp';
             secretId: string | null;
             environmentValues: string | number | boolean | null | {
@@ -99475,6 +99528,7 @@ export type GetMcpRegistryIssueIndexResponses = {
             toolPrefix?: string;
             dynamicConnectionMcpServerId?: string;
             environmentId?: string;
+            sharedEnvironmentIds?: Array<string>;
             authorId?: string;
             createdByServiceAccountId?: string;
             authorName?: string;
@@ -100062,6 +100116,7 @@ export type GetInternalMcpCatalogItemResponses = {
             name: string;
             level: 'use' | 'write';
         }>;
+        sharedEnvironmentIds: Array<string>;
         authorName?: string | null;
         createdBy?: {
             id: string;
@@ -100223,6 +100278,10 @@ export type UpdateInternalMcpCatalogItemData = {
             key: string;
             value: string;
         }>;
+        /**
+         * Additional environments whose agents, MCP gateways and apps may use this server's tools. The server keeps running under its own environment's rules. Omit to leave the current set unchanged; pass [] to stop sharing. The Default environment and the server's own environment cannot be listed.
+         */
+        sharedEnvironmentIds?: Array<string>;
         scope?: unknown;
         teams?: unknown;
         multitenant?: boolean;
@@ -100466,6 +100525,7 @@ export type UpdateInternalMcpCatalogItemResponses = {
             name: string;
             level: 'use' | 'write';
         }>;
+        sharedEnvironmentIds: Array<string>;
         authorName?: string | null;
         createdBy?: {
             id: string;
@@ -101187,6 +101247,7 @@ export type ListPendingImageApprovalCatalogItemsResponses = {
             name: string;
             level: 'use' | 'write';
         }>;
+        sharedEnvironmentIds: Array<string>;
         authorName?: string | null;
         createdBy?: {
             id: string;
@@ -101440,6 +101501,7 @@ export type ApproveCatalogItemImageResponses = {
             name: string;
             level: 'use' | 'write';
         }>;
+        sharedEnvironmentIds: Array<string>;
         authorName?: string | null;
         createdBy?: {
             id: string;
@@ -117220,6 +117282,7 @@ export type GetMcpServersResponses = {
         name: string;
         deploymentName: string | null;
         catalogId: string;
+        replicaOfId: string | null;
         serverType: 'local' | 'remote' | 'builtin' | 'app' | 'desktop_mcp';
         secretId: string | null;
         environmentValues: string | number | boolean | null | {
@@ -117289,6 +117352,7 @@ export type InstallMcpServerData = {
     body: {
         name: string;
         catalogId: string;
+        replicaOfId?: string | null;
         secretId?: string;
         environmentValues?: {
             [key: string]: string;
@@ -117390,6 +117454,7 @@ export type InstallMcpServerResponses = {
         name: string;
         deploymentName: string | null;
         catalogId: string;
+        replicaOfId: string | null;
         serverType: 'local' | 'remote' | 'builtin' | 'app' | 'desktop_mcp';
         secretId: string | null;
         environmentValues: string | number | boolean | null | {
@@ -117617,6 +117682,7 @@ export type GetMcpServerResponses = {
         name: string;
         deploymentName: string | null;
         catalogId: string;
+        replicaOfId: string | null;
         serverType: 'local' | 'remote' | 'builtin' | 'app' | 'desktop_mcp';
         secretId: string | null;
         environmentValues: string | number | boolean | null | {
@@ -117765,6 +117831,7 @@ export type ReauthenticateMcpServerResponses = {
         name: string;
         deploymentName: string | null;
         catalogId: string;
+        replicaOfId: string | null;
         serverType: 'local' | 'remote' | 'builtin' | 'app' | 'desktop_mcp';
         secretId: string | null;
         environmentValues: string | number | boolean | null | {
@@ -118004,6 +118071,7 @@ export type RestoreMcpServerResponses = {
         name: string;
         deploymentName: string | null;
         catalogId: string;
+        replicaOfId: string | null;
         serverType: 'local' | 'remote' | 'builtin' | 'app' | 'desktop_mcp';
         secretId: string | null;
         environmentValues: string | number | boolean | null | {
@@ -118145,6 +118213,7 @@ export type UpdateMcpServerDesktopArgumentsResponses = {
         name: string;
         deploymentName: string | null;
         catalogId: string;
+        replicaOfId: string | null;
         serverType: 'local' | 'remote' | 'builtin' | 'app' | 'desktop_mcp';
         secretId: string | null;
         environmentValues: string | number | boolean | null | {
@@ -118763,6 +118832,7 @@ export type ReinstallMcpServerResponses = {
         name: string;
         deploymentName: string | null;
         catalogId: string;
+        replicaOfId: string | null;
         serverType: 'local' | 'remote' | 'builtin' | 'app' | 'desktop_mcp';
         secretId: string | null;
         environmentValues: string | number | boolean | null | {
@@ -137273,6 +137343,7 @@ export type GetOrganizationResponses = {
         skillMarketplaceAnonymousAccess: boolean;
         playwrightMcpEnabled: boolean;
         allowChatFileUploads: boolean;
+        fileStorageBlobProviderId: string | null;
         allowUnauthenticatedLlmProxyRequests: boolean;
         keepMediaInLogs: boolean;
         blockUnpricedModels: boolean;
@@ -137767,6 +137838,7 @@ export type UpdateAppearanceSettingsResponses = {
         skillMarketplaceAnonymousAccess: boolean;
         playwrightMcpEnabled: boolean;
         allowChatFileUploads: boolean;
+        fileStorageBlobProviderId: string | null;
         allowUnauthenticatedLlmProxyRequests: boolean;
         keepMediaInLogs: boolean;
         blockUnpricedModels: boolean;
@@ -137921,6 +137993,10 @@ export type UpdateSecuritySettingsData = {
     body: {
         playwrightMcpEnabled?: boolean;
         allowChatFileUploads?: boolean;
+        /**
+         * The blob provider new uploaded files are written to. `null` stores them in the database. Files already stored stay where they are.
+         */
+        fileStorageBlobProviderId?: string | null;
         allowUnauthenticatedLlmProxyRequests?: boolean;
         keepMediaInLogs?: boolean;
         /**
@@ -138029,6 +138105,7 @@ export type UpdateSecuritySettingsResponses = {
         skillMarketplaceAnonymousAccess: boolean;
         playwrightMcpEnabled: boolean;
         allowChatFileUploads: boolean;
+        fileStorageBlobProviderId: string | null;
         allowUnauthenticatedLlmProxyRequests: boolean;
         keepMediaInLogs: boolean;
         blockUnpricedModels: boolean;
@@ -138283,6 +138360,7 @@ export type UpdateMcpSettingsResponses = {
         skillMarketplaceAnonymousAccess: boolean;
         playwrightMcpEnabled: boolean;
         allowChatFileUploads: boolean;
+        fileStorageBlobProviderId: string | null;
         allowUnauthenticatedLlmProxyRequests: boolean;
         keepMediaInLogs: boolean;
         blockUnpricedModels: boolean;
@@ -138536,6 +138614,7 @@ export type UpdateSkillsSettingsResponses = {
         skillMarketplaceAnonymousAccess: boolean;
         playwrightMcpEnabled: boolean;
         allowChatFileUploads: boolean;
+        fileStorageBlobProviderId: string | null;
         allowUnauthenticatedLlmProxyRequests: boolean;
         keepMediaInLogs: boolean;
         blockUnpricedModels: boolean;
@@ -139213,6 +139292,7 @@ export type UpdateAgentSettingsResponses = {
         skillMarketplaceAnonymousAccess: boolean;
         playwrightMcpEnabled: boolean;
         allowChatFileUploads: boolean;
+        fileStorageBlobProviderId: string | null;
         allowUnauthenticatedLlmProxyRequests: boolean;
         keepMediaInLogs: boolean;
         blockUnpricedModels: boolean;
@@ -139490,6 +139570,7 @@ export type UpdateConnectionSettingsResponses = {
         skillMarketplaceAnonymousAccess: boolean;
         playwrightMcpEnabled: boolean;
         allowChatFileUploads: boolean;
+        fileStorageBlobProviderId: string | null;
         allowUnauthenticatedLlmProxyRequests: boolean;
         keepMediaInLogs: boolean;
         blockUnpricedModels: boolean;
@@ -139807,6 +139888,7 @@ export type UpdateIntegrationSettingsResponses = {
         skillMarketplaceAnonymousAccess: boolean;
         playwrightMcpEnabled: boolean;
         allowChatFileUploads: boolean;
+        fileStorageBlobProviderId: string | null;
         allowUnauthenticatedLlmProxyRequests: boolean;
         keepMediaInLogs: boolean;
         blockUnpricedModels: boolean;
@@ -140070,6 +140152,7 @@ export type UpdateDefaultEnvironmentResponses = {
         skillMarketplaceAnonymousAccess: boolean;
         playwrightMcpEnabled: boolean;
         allowChatFileUploads: boolean;
+        fileStorageBlobProviderId: string | null;
         allowUnauthenticatedLlmProxyRequests: boolean;
         keepMediaInLogs: boolean;
         blockUnpricedModels: boolean;
@@ -140333,6 +140416,7 @@ export type UpdateAuthSettingsResponses = {
         skillMarketplaceAnonymousAccess: boolean;
         playwrightMcpEnabled: boolean;
         allowChatFileUploads: boolean;
+        fileStorageBlobProviderId: string | null;
         allowUnauthenticatedLlmProxyRequests: boolean;
         keepMediaInLogs: boolean;
         blockUnpricedModels: boolean;
@@ -140593,6 +140677,7 @@ export type UpdateKnowledgeSettingsResponses = {
         skillMarketplaceAnonymousAccess: boolean;
         playwrightMcpEnabled: boolean;
         allowChatFileUploads: boolean;
+        fileStorageBlobProviderId: string | null;
         allowUnauthenticatedLlmProxyRequests: boolean;
         keepMediaInLogs: boolean;
         blockUnpricedModels: boolean;
@@ -140843,6 +140928,7 @@ export type DropEmbeddingConfigResponses = {
         skillMarketplaceAnonymousAccess: boolean;
         playwrightMcpEnabled: boolean;
         allowChatFileUploads: boolean;
+        fileStorageBlobProviderId: string | null;
         allowUnauthenticatedLlmProxyRequests: boolean;
         keepMediaInLogs: boolean;
         blockUnpricedModels: boolean;
@@ -141455,6 +141541,7 @@ export type CompleteOnboardingResponses = {
         skillMarketplaceAnonymousAccess: boolean;
         playwrightMcpEnabled: boolean;
         allowChatFileUploads: boolean;
+        fileStorageBlobProviderId: string | null;
         allowUnauthenticatedLlmProxyRequests: boolean;
         keepMediaInLogs: boolean;
         blockUnpricedModels: boolean;
@@ -149223,6 +149310,10 @@ export type CreateScheduleTriggerData = {
         cronExpression: string;
         timezone: string;
         messageTemplate: string;
+        /**
+         * Run as this service account instead of the caller. Takes what issuing the account a credential takes.
+         */
+        serviceAccountId?: string;
     };
     path?: never;
     query?: never;
@@ -151014,7 +151105,7 @@ export type CreateServiceAccountResponses = {
             userName: string | null;
             agentIds: Array<string>;
             status: 'pending_approval' | 'active' | 'paused';
-            pausedReasons: Array<'agent_changed' | 'federated_credentials_changed' | 'service_account_has_api_keys' | 'user_lost_agent_access' | 'user_inactive'>;
+            pausedReasons: Array<'agent_changed' | 'federated_credentials_changed' | 'schedules_changed' | 'service_account_has_api_keys' | 'user_lost_agent_access' | 'user_inactive'>;
             approvedAt: string | null;
         } | null;
     };
@@ -151233,7 +151324,7 @@ export type GetServiceAccountResponses = {
             userName: string | null;
             agentIds: Array<string>;
             status: 'pending_approval' | 'active' | 'paused';
-            pausedReasons: Array<'agent_changed' | 'federated_credentials_changed' | 'service_account_has_api_keys' | 'user_lost_agent_access' | 'user_inactive'>;
+            pausedReasons: Array<'agent_changed' | 'federated_credentials_changed' | 'schedules_changed' | 'service_account_has_api_keys' | 'user_lost_agent_access' | 'user_inactive'>;
             approvedAt: string | null;
         } | null;
     };
@@ -151387,7 +151478,7 @@ export type UpdateServiceAccountResponses = {
             userName: string | null;
             agentIds: Array<string>;
             status: 'pending_approval' | 'active' | 'paused';
-            pausedReasons: Array<'agent_changed' | 'federated_credentials_changed' | 'service_account_has_api_keys' | 'user_lost_agent_access' | 'user_inactive'>;
+            pausedReasons: Array<'agent_changed' | 'federated_credentials_changed' | 'schedules_changed' | 'service_account_has_api_keys' | 'user_lost_agent_access' | 'user_inactive'>;
             approvedAt: string | null;
         } | null;
     };
@@ -168902,7 +168993,7 @@ export type GetMyServiceAccountDelegationsResponses = {
         userName: string | null;
         agentIds: Array<string>;
         status: 'pending_approval' | 'active' | 'paused';
-        pausedReasons: Array<'agent_changed' | 'federated_credentials_changed' | 'service_account_has_api_keys' | 'user_lost_agent_access' | 'user_inactive'>;
+        pausedReasons: Array<'agent_changed' | 'federated_credentials_changed' | 'schedules_changed' | 'service_account_has_api_keys' | 'user_lost_agent_access' | 'user_inactive'>;
         approvedAt: string | null;
         serviceAccount: {
             id: string;
@@ -168919,6 +169010,13 @@ export type GetMyServiceAccountDelegationsResponses = {
             issuer: string;
             audience: string;
             subject: string;
+        }>;
+        schedules: Array<{
+            id: string;
+            name: string;
+            projectId: string | null;
+            cronExpression: string;
+            timezone: string;
         }>;
     }>;
 };
@@ -169011,7 +169109,7 @@ export type ApproveServiceAccountDelegationResponses = {
         userName: string | null;
         agentIds: Array<string>;
         status: 'pending_approval' | 'active' | 'paused';
-        pausedReasons: Array<'agent_changed' | 'federated_credentials_changed' | 'service_account_has_api_keys' | 'user_lost_agent_access' | 'user_inactive'>;
+        pausedReasons: Array<'agent_changed' | 'federated_credentials_changed' | 'schedules_changed' | 'service_account_has_api_keys' | 'user_lost_agent_access' | 'user_inactive'>;
         approvedAt: string | null;
     };
 };
@@ -169104,7 +169202,7 @@ export type RevokeServiceAccountDelegationResponses = {
         userName: string | null;
         agentIds: Array<string>;
         status: 'pending_approval' | 'active' | 'paused';
-        pausedReasons: Array<'agent_changed' | 'federated_credentials_changed' | 'service_account_has_api_keys' | 'user_lost_agent_access' | 'user_inactive'>;
+        pausedReasons: Array<'agent_changed' | 'federated_credentials_changed' | 'schedules_changed' | 'service_account_has_api_keys' | 'user_lost_agent_access' | 'user_inactive'>;
         approvedAt: string | null;
     };
 };

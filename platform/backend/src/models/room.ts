@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { and, asc, eq, inArray, or, sql } from "drizzle-orm";
 import db, { schema } from "@/database";
+import RoomFileModel from "./room-file";
 
 /**
  * Who is in a room, as a condition on the rooms table: every person of its
@@ -109,25 +110,33 @@ class RoomModel {
   }
 
   /**
-   * Delete a room the user made, with its messages and files. False when
-   * the room is not theirs or does not exist.
+   * Delete a room the user made, with its messages and files. Returns where
+   * the files stored outside Postgres were, for the caller to remove once this
+   * is committed, or null when the room is not theirs or does not exist.
    */
   static async deleteByCreator(params: {
     roomId: string;
     organizationId: string;
     userId: string;
-  }): Promise<boolean> {
-    const deleted = await db
-      .delete(schema.roomsTable)
-      .where(
-        and(
-          eq(schema.roomsTable.id, params.roomId),
-          eq(schema.roomsTable.organizationId, params.organizationId),
-          eq(schema.roomsTable.createdBy, params.userId),
-        ),
-      )
-      .returning({ id: schema.roomsTable.id });
-    return deleted.length > 0;
+  }) {
+    const ofCreator = and(
+      eq(schema.roomsTable.id, params.roomId),
+      eq(schema.roomsTable.organizationId, params.organizationId),
+      eq(schema.roomsTable.createdBy, params.userId),
+    );
+    return db.transaction(async (tx) => {
+      // Locked first: an upload into the room waits for the delete and then
+      // fails, so no file is added after its bytes are listed.
+      const [room] = await tx
+        .select({ id: schema.roomsTable.id })
+        .from(schema.roomsTable)
+        .where(ofCreator)
+        .for("update");
+      if (!room) return null;
+      const files = await RoomFileModel.findExternalBytesByRoom(room.id, tx);
+      await tx.delete(schema.roomsTable).where(ofCreator);
+      return files;
+    });
   }
 
   /**

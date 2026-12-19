@@ -16,9 +16,12 @@ const EXIT_MS = 260;
  */
 export function OnboardingDot({
   visible = true,
+  label = "(new items available)",
   className,
 }: {
   visible?: boolean;
+  /** What screen readers hear while the dot shows. */
+  label?: string;
   className?: string;
 }) {
   // Keep the dot mounted while it animates out; drop it once EXIT_MS elapses.
@@ -37,7 +40,7 @@ export function OnboardingDot({
 
   return (
     <>
-      {visible && <span className="sr-only">(new items available)</span>}
+      {visible && <span className="sr-only">{label}</span>}
       <span
         aria-hidden
         data-testid="onboarding-dot"

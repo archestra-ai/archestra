@@ -433,6 +433,14 @@ export const ConnectManifestSchema = z.object({
    */
   cliGrant: z.boolean().optional(),
   /**
+   * The MCP bridge, the session uploads and the Dreamer polls of the program
+   * authenticate with the `connect` tokens of its CLI grant, and its device
+   * has no key of its own (`POST /api/desktop-devices/grant` with
+   * `withoutKey`): one credential for everything. Optional: a deployment of
+   * before has no such field, and its program keeps a device key.
+   */
+  grantDevice: z.boolean().optional(),
+  /**
    * The brand icon of this deployment, which the tray icon shows in place
    * of the program's own: the SHA-256, in hex, of the file that
    * `GET /api/archestra-cli/icon` serves, and of the file for a dark

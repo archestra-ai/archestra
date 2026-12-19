@@ -78,18 +78,23 @@ export function EnvironmentSelector(props: EnvironmentSelectorProps) {
             deployable: true,
           },
         ];
+  // An environment the caller rules out, such as the one a shared MCP server
+  // already lives in.
+  const excludedValues = multiple ? (props.excludedValues ?? []) : [];
   const options = [
     ...fallbackOptions,
-    ...environments.map((environment) => ({
-      value: environment.id,
-      label: environment.name,
-      description: environment.description ?? "",
-      // Answered per environment by the API, so one restricted environment can
-      // be offered while its neighbour stays disabled.
-      deployable: deployKind
-        ? environment.deployKinds.includes(deployKind)
-        : environment.canDeploy,
-    })),
+    ...environments
+      .filter((environment) => !excludedValues.includes(environment.id))
+      .map((environment) => ({
+        value: environment.id,
+        label: environment.name,
+        description: environment.description ?? "",
+        // Answered per environment by the API, so one restricted environment
+        // can be offered while its neighbour stays disabled.
+        deployable: deployKind
+          ? environment.deployKinds.includes(deployKind)
+          : environment.canDeploy,
+      })),
   ].map((option) => {
     const requiresPermission = !!resource && !option.deployable;
     const taken = scope && props.takenValues?.has(option.value);
@@ -190,7 +195,7 @@ export function EnvironmentSelector(props: EnvironmentSelectorProps) {
           }))}
           value={props.value}
           onValueChange={props.onChange}
-          placeholder="All environments"
+          placeholder={props.placeholder ?? "All environments"}
           emptyMessage="No environments found."
           disabled={props.disabled}
         />
@@ -283,6 +288,10 @@ type EnvironmentSelectorProps = CommonProps &
         resource: Resource;
         value: string[];
         onChange: (value: string[]) => void;
+        /** Environment ids left out of the options. */
+        excludedValues?: string[];
+        /** Shown while nothing is selected. Defaults to "All environments". */
+        placeholder?: string;
       }
     | {
         mode: "default";

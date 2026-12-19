@@ -1,7 +1,6 @@
 import * as fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import config from "@/config";
 import ConversationModel from "@/models/conversation";
 import ConversationAttachmentModel from "@/models/conversation-attachment";
 import ProjectModel from "@/models/project";
@@ -10,6 +9,10 @@ import { conversationFilesService } from "@/services/conversation-files";
 import { projectService } from "@/services/project";
 import { fileStore } from "@/skills-sandbox/file-store";
 import { expect, test } from "@/test";
+import {
+  useFilesystemVolume,
+  storeFilesOnFilesystem,
+} from "@/test/file-storage";
 import { shareForTest } from "@/test/sharing";
 
 test("conversationFilesService.list groups generated + attachments with basenamed names and content URLs", async ({
@@ -478,12 +481,10 @@ test("project chat: projectFiles includes the project's hand-placed files", asyn
   makeAgent,
 }) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "files-panel-overlay-"));
-  const savedProvider = config.fileStorage.provider;
-  const savedRoot = config.fileStorage.filesystemRoot;
-  config.fileStorage.provider = "filesystem";
-  config.fileStorage.filesystemRoot = root;
+  const restoreVolume = useFilesystemVolume(root);
   try {
     const org = await makeOrganization();
+    await storeFilesOnFilesystem({ organizationId: org.id });
     const owner = await makeUser({});
     await makeMember(owner.id, org.id);
     const agent = await makeAgent({ organizationId: org.id });
@@ -511,7 +512,7 @@ test("project chat: projectFiles includes the project's hand-placed files", asyn
     });
     // copied straight into the project folder: no files row
     const stored = await ProjectModel.findById(project.id);
-    const folder = path.join(root, stored?.slug ?? "");
+    const folder = path.join(root, org.id, stored?.slug ?? "");
     await fs.mkdir(folder, { recursive: true });
     await fs.writeFile(path.join(folder, "dropped.md"), "by hand");
 
@@ -539,8 +540,7 @@ test("project chat: projectFiles includes the project's hand-placed files", asyn
     });
     expect(bytes?.data.toString()).toBe("by hand");
   } finally {
-    config.fileStorage.provider = savedProvider;
-    config.fileStorage.filesystemRoot = savedRoot;
+    restoreVolume();
     await fs.rm(root, { recursive: true, force: true });
   }
 });

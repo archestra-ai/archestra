@@ -31,6 +31,23 @@ export function useMyDelegations() {
   });
 }
 
+/**
+ * How many service accounts wait on the signed-in person: proposed and not yet
+ * approved, or paused because something they were approved for changed.
+ */
+export function useDelegationsAwaitingYou(): number {
+  const { data } = useMyDelegations();
+  return data?.filter(needsYou).length ?? 0;
+}
+
+/** Proposed, or paused by a change: either way it waits on the person. */
+export function needsYou(delegation: Pick<MyDelegation, "status">): boolean {
+  return delegation.status !== "active";
+}
+
+/** Where the account page lists them; the user menu links here. */
+export const DELEGATIONS_SECTION_ID = "acting-on-your-behalf";
+
 export function useApproveDelegation() {
   return useDelegationDecision({
     call: (id) => approveServiceAccountDelegation({ path: { id } }),

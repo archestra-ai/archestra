@@ -61,6 +61,8 @@ def pages(path, key, request=api):
     result = []
     for page in range(1, 101):
         rows = request(f"{path}{'&' if '?' in path else '?'}per_page=100&page={page}")[key]
+        if not isinstance(rows, list):
+            raise ValueError(f"Invalid GitHub listing for {key}")
         result.extend(rows)
         if len(rows) < 100:
             return result

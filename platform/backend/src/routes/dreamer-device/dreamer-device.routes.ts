@@ -1,15 +1,15 @@
 import { RouteId } from "@archestra/shared";
-import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
-import { z } from "zod";
-import { dreamerService } from "@/services/dreamer";
-import { sessionUploadService } from "@/services/session-upload";
-import { constructResponseSchema } from "@/types";
 import {
   DreamerApplySchema,
   DreamerDeviceProposalSchema,
   DreamerDeviceTeamProposalSchema,
   PutDreamerDeviceApplyBodySchema,
-} from "@/types/dreamer";
+} from "@archestra/shared/dreamer";
+import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
+import { z } from "zod";
+import { dreamerService } from "@/services/dreamer";
+import { sessionUploadService } from "@/services/session-upload";
+import { constructResponseSchema } from "@/types";
 import { clientDisconnectSignal } from "@/utils/client-disconnect-signal";
 
 /**

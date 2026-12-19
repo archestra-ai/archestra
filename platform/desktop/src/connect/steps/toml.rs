@@ -85,6 +85,18 @@ pub(super) fn set(
                     created_dirs: old.created_dirs.clone(),
                     ..before.clone()
                 },
+                // An earlier setup's value that no receipt keeps: a
+                // disconnect removes it (a rollback still puts it back).
+                None if current.as_ref().is_some_and(|current| {
+                    cx.earlier
+                        .owns(step.part, current, current_hash.as_ref() == Some(&wrote))
+                }) =>
+                {
+                    JsonKey {
+                        replaced: Prior::of(None),
+                        ..before.clone()
+                    }
+                }
                 None => before.clone(),
             };
             // With no change, a rollback has nothing to put back, and the
@@ -394,6 +406,18 @@ pub(crate) fn read_file(file: &Path) -> Option<TomlDoc> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(TomlDoc::empty()),
         Err(_) => None,
     }
+}
+
+/// The value at `at`, when no entry of the old receipt keeps the key.
+pub(super) fn unkept_value(cx: &StepCx<'_>, file: &PathRef, at: &[String]) -> Option<Value> {
+    let path = cx.path(file).ok()?;
+    if cx
+        .old_entry(&Target::Json("tomlKey", path.clone(), at.to_vec()))
+        .is_some()
+    {
+        return None;
+    }
+    read_file(&path)?.get(at)
 }
 
 fn read(cx: &StepCx<'_>, file: &PathRef) -> Option<TomlDoc> {

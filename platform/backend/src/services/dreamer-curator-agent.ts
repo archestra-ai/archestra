@@ -7,7 +7,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import type * as Wire from "@archestra/dreamer-rs/wire";
+import type {
+  DreamerCuratorFailedTurn,
+  DreamerCuratorTurnInput,
+} from "@archestra/shared/dreamer";
 import {
+  type JSONSchema7,
   jsonSchema,
   type ModelMessage,
   type ToolChoice,
@@ -15,27 +21,19 @@ import {
   tool,
 } from "ai";
 import logger from "@/logging";
-import type { DreamerCuratorTurnInput } from "@/types/dreamer";
+import { DreamerLostClaim } from "@/models/dreamer-write";
 import { holdsLoneSurrogate } from "@/utils/lone-surrogates";
 import {
   type AskedTurn,
-  type ChatTurnReply,
-  type ChatTurnRequest,
   ChatTurnRequestSchema,
-  type CompactionFailure,
   type CuratorHostTools,
-  type CuratorOutput,
   CuratorOutputSchema,
-  type CuratorScopeInput,
   type CuratorTurnRecord,
   type CuratorTurnStore,
   HostToolRequestSchema,
-  type ProviderMeta,
+  type ProviderTurn,
   ResolveTargetArgsSchema,
   SubmitProposalArgsSchema,
-  type WireMessage,
-  type WireTool,
-  type WireToolChoice,
 } from "./dreamer-curator-ipc";
 import {
   type DreamerModelParams,
@@ -43,6 +41,11 @@ import {
   dreamerChatTurn,
 } from "./dreamer-llm";
 import { DreamerRunError } from "./dreamer-run-support";
+
+/** What the host decides per scope; the relay adds the socket and the token. */
+export type CuratorScopeInput = Required<
+  Omit<Wire.CuratorInput, "socket_path" | "token">
+>;
 
 /** `config.dreamer.curatorIsolation`. */
 export type CuratorIsolation = "process" | "sandbox";
@@ -68,7 +71,7 @@ export type CuratorRunFailure =
   | { kind: "spawn_failed"; cause: unknown };
 
 export type CuratorRunResult =
-  | { ok: true; output: CuratorOutput }
+  | { ok: true; output: Wire.CuratorOutput }
   | { ok: false; failure: CuratorRunFailure };
 
 /** The model of the scope; the relay serves the agent's turns with it. */
@@ -162,15 +165,9 @@ export async function runCuratorAgent(params: {
         return failed({ kind: "spawn_failed", cause: exit.cause });
       case "relay_failed":
         return failed({ kind: "protocol", detail: "relay failed" });
-      case "exited":
-        break;
     }
     if (exit.code !== 0) {
-      return failed({
-        kind: "exited",
-        code: exit.code,
-        signal: exit.signal,
-      });
+      return failed({ kind: "exited", code: exit.code, signal: exit.signal });
     }
     const output = parseOutput(exit.stdout);
     return output ? { ok: true, output } : failed({ kind: "invalid_output" });
@@ -278,7 +275,7 @@ export async function startCuratorRelay(params: {
   // sent them. Keyed by content, since compaction drops earlier answers from
   // the conversation. They never leave the host; an agent started again
   // rebuilds them turn by turn from the store.
-  const providerTurns = new Map<string, ProviderMeta["turns"][number]>();
+  const providerTurns = new Map<string, ProviderTurn>();
 
   const fail = (reason: CuratorRunFailure) => {
     // Once the run is ending, a call cut short is a consequence, not a cause.
@@ -329,32 +326,29 @@ export async function startCuratorRelay(params: {
         break;
     }
     const asked = askedOf(request);
-    try {
-      await params.turns?.admit();
-    } catch (error) {
-      fail({ kind: "store_failed", cause: error });
-      return errorReply("the turn was not kept");
-    }
     // A failed summary is kept, so an agent started again goes on uncompacted
     // from the same turn; the scope goes on either way.
-    const compactionFailed = async (
-      reason: CompactionFailure,
-      usage: CuratorTurnRecord["usage"] | null,
-    ) => {
+    const compactionFailed = async (failed: DreamerCuratorFailedTurn) => {
       // A call cut short by the run ending is not the model's failure.
       if (params.abortSignal.aborted) return errorReply("the run has ended");
       try {
-        await params.turns?.record(
-          ordinal,
-          hash,
-          { kind: "failed", reason, usage },
-          asked,
-        );
+        await params.turns?.record(ordinal, hash, failed, asked);
       } catch (error) {
         fail({ kind: "store_failed", cause: error });
         return errorReply("the turn was not kept");
       }
       return errorReply(COMPACTION_FAILED);
+    };
+    // A billed answer that ends an agent turn goes to the trajectory alone.
+    const billedFailure = async (
+      failed: DreamerCuratorFailedTurn,
+      failure: CuratorRunFailure,
+      message: string,
+    ) => {
+      if (compaction) return compactionFailed(failed);
+      await params.turns?.logFailed(ordinal, failed, asked);
+      fail(failure);
+      return errorReply(message);
     };
     let turn: CuratorTurnRecord;
     try {
@@ -365,8 +359,12 @@ export async function startCuratorRelay(params: {
         params.abortSignal,
       );
     } catch (error) {
-      // A call the run could not log is the run's failure, whatever the model did.
-      if (error instanceof DreamerStoreFailed) {
+      // A call the run could not account for, or one it no longer holds the
+      // run for, is the run's failure, whatever the model did.
+      if (
+        error instanceof DreamerStoreFailed ||
+        error instanceof DreamerLostClaim
+      ) {
         fail({ kind: "store_failed", cause: error });
         return errorReply("the turn was not kept");
       }
@@ -375,23 +373,27 @@ export async function startCuratorRelay(params: {
         return errorReply(error.message);
       }
       if (error instanceof TruncatedTurn) {
-        if (compaction) return compactionFailed("truncated", error.usage);
-        fail({ kind: "truncated" });
-        return errorReply("the model's answer was cut short");
+        return billedFailure(
+          { kind: "failed", reason: "truncated", usage: error.usage },
+          { kind: "truncated" },
+          "the model's answer was cut short",
+        );
       }
-      if (compaction) return compactionFailed("model_failed", null);
+      if (compaction) {
+        return compactionFailed({ kind: "failed", reason: "model_failed" });
+      }
       fail({ kind: "model_failed", cause: error });
       return errorReply("the model call failed");
     }
     // The run keeps every turn, and no store takes a NUL or half a
     // surrogate pair: such an answer ends this scope, not the run.
     if (holdsUnstorable(turn)) {
-      if (compaction) return compactionFailed("unstorable", turn.usage);
-      fail({
-        kind: "protocol",
-        detail: "the model's turn holds a NUL or a lone surrogate",
-      });
-      return errorReply(
+      return billedFailure(
+        { kind: "failed", reason: "unstorable", usage: turn.usage },
+        {
+          kind: "protocol",
+          detail: "the model's turn holds a NUL or a lone surrogate",
+        },
         "the model's answer holds a character that cannot be kept",
       );
     }
@@ -503,13 +505,12 @@ const MAX_STDOUT_BYTES = 1024 * 1024;
 
 class ProtocolError extends Error {}
 
-/** Whether any string in `value`, a key or a value, is no text `jsonb` keeps. */
 /**
  * The turn's purpose, and the messages it added after the agent's last
  * answer: a summary's too, since the tool results of the turn before it may
  * reach no later turn once the summary replaces the history.
  */
-function askedOf(request: ChatTurnRequest): AskedTurn {
+function askedOf(request: Wire.ChatTurnRequest): AskedTurn {
   const lastAnswer = request.messages.findLastIndex(
     (message) => message.role === "assistant",
   );
@@ -525,6 +526,7 @@ function askedOf(request: ChatTurnRequest): AskedTurn {
   };
 }
 
+/** Whether any string in `value`, a key or a value, is no text `jsonb` keeps. */
 function holdsUnstorable(value: unknown): boolean {
   if (typeof value === "string")
     return value.includes("\0") || holdsLoneSurrogate(value);
@@ -553,7 +555,7 @@ function errorReply(message: string) {
 }
 
 /** The conversation of a turn as the store keys it. */
-function requestHash(request: ChatTurnRequest): string {
+function requestHash(request: Wire.ChatTurnRequest): string {
   const { messages, tools, toolChoice } = request;
   return createHash("sha256")
     .update(
@@ -580,7 +582,7 @@ export function sortedKeys<T>(value: T): T {
 }
 
 /** The reply with each tool call's arguments in sorted key order. */
-function sortedReply(reply: ChatTurnReply): ChatTurnReply {
+function sortedReply(reply: Wire.ChatTurnReply): Wire.ChatTurnReply {
   return {
     ...reply,
     toolCalls: reply.toolCalls.map((call) => ({
@@ -591,7 +593,7 @@ function sortedReply(reply: ChatTurnReply): ChatTurnReply {
 }
 
 /** An answer as the agent sends it back in a later turn's conversation. */
-function answerKey(answer: Pick<ChatTurnReply, "content" | "toolCalls">) {
+function answerKey(answer: Pick<Wire.ChatTurnReply, "content" | "toolCalls">) {
   const { content, toolCalls } = answer;
   return createHash("sha256")
     .update(JSON.stringify(sortedKeys({ content, toolCalls })))
@@ -601,7 +603,7 @@ function answerKey(answer: Pick<ChatTurnReply, "content" | "toolCalls">) {
 const COMPACTION_FAILED = "the summary failed; go on without it";
 
 /** A kept turn as the agent reads it: the provider's own messages stay here. */
-export function replyOf(turn: CuratorTurnRecord): ChatTurnReply {
+export function replyOf(turn: CuratorTurnRecord): Wire.ChatTurnReply {
   return {
     content: turn.content,
     toolCalls: turn.toolCalls,
@@ -655,19 +657,23 @@ async function serveConnection(
 
 /** An answer that hit the output limit: its tool calls are never run. */
 class TruncatedTurn extends Error {
+  /** What the provider billed for the cut answer. */
   constructor(readonly usage: CuratorTurnRecord["usage"]) {
     super("the model's answer was cut short");
   }
 }
 
 async function relayChatTurn(
-  request: ChatTurnRequest,
-  earlier: ReadonlyMap<string, ProviderMeta["turns"][number]>,
+  request: Wire.ChatTurnRequest,
+  earlier: ReadonlyMap<string, ProviderTurn>,
   chat: CuratorChatParams,
   abortSignal: AbortSignal,
 ): Promise<CuratorTurnRecord> {
   const { system, messages } = toModelMessages(request.messages, earlier);
-  const { tools, toolChoice } = toToolSet(request.tools, request.toolChoice);
+  const { tools, toolChoice } = toToolSet(
+    request.tools,
+    request.toolChoice ?? undefined,
+  );
   const turn = await dreamerChatTurn({
     ...chat,
     system,
@@ -685,14 +691,15 @@ async function relayChatTurn(
     return {
       id: toolCallId,
       name: toolName,
-      arguments: input as Record<string, unknown>,
+      // The provider SDK parsed it from JSON.
+      arguments: input as Record<string, Wire.JsonValue>,
     };
   });
   return {
     content: turn.content,
     toolCalls,
     usage: turn.usage,
-    providerTurn: turn.providerMeta as ProviderMeta["turns"][number],
+    providerTurn: turn.providerMeta as ProviderTurn,
   };
 }
 
@@ -702,8 +709,8 @@ async function relayChatTurn(
  * it answered, reasoning included.
  */
 function toModelMessages(
-  wire: WireMessage[],
-  earlier: ReadonlyMap<string, ProviderMeta["turns"][number]>,
+  wire: Wire.WireMessage[],
+  earlier: ReadonlyMap<string, ProviderTurn>,
 ): { system: string; messages: ModelMessage[] } {
   const systemParts: string[] = [];
   const messages: ModelMessage[] = [];
@@ -746,8 +753,8 @@ function toModelMessages(
 }
 
 function toToolSet(
-  wire: WireTool[],
-  choice: WireToolChoice | undefined,
+  wire: Wire.WireTool[],
+  choice: Wire.WireToolChoice | undefined,
 ): { tools: ToolSet; toolChoice: ToolChoice<ToolSet> | undefined } {
   const only =
     choice?.type === "tools" && choice.names.length > 1
@@ -758,7 +765,7 @@ function toToolSet(
     if (only && !only.has(definition.name)) continue;
     tools[definition.name] = tool({
       description: definition.description,
-      inputSchema: jsonSchema(definition.parameters),
+      inputSchema: jsonSchema(definition.parameters as JSONSchema7),
     });
   }
   switch (choice?.type) {
@@ -856,15 +863,14 @@ async function runChild(params: {
     child.once("error", (cause) => finish({ kind: "spawn_failed", cause }));
     child.once("close", (code, signal) => {
       if (killedFor) return finish({ kind: killedFor });
-      if (stdoutBytes > MAX_STDOUT_BYTES) {
-        return finish({ kind: "exited", code, signal, stdout: "" });
-      }
-      finish({ kind: "exited", code, signal, stdout });
+      // An oversized output is no answer.
+      const output = stdoutBytes > MAX_STDOUT_BYTES ? "" : stdout;
+      finish({ kind: "exited", code, signal, stdout: output });
     });
   });
 }
 
-function parseOutput(stdout: string): CuratorOutput | undefined {
+function parseOutput(stdout: string): Wire.CuratorOutput | undefined {
   try {
     const parsed = CuratorOutputSchema.safeParse(JSON.parse(stdout));
     return parsed.success ? parsed.data : undefined;

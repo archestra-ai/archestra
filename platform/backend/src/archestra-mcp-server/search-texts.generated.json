@@ -104,8 +104,8 @@
     "searchText": "create new MCP gateway, set up Model Context Protocol server endpoint, assign knowledge bases and connectors, key-value labels, subagent delegation, progressive subagent loading, tool exposure mode, search and run tools, initial access grants permissions for users, teams, roles, service accounts, OAuth clients, organization"
   },
   "create_mcp_server": {
-    "definitionHash": "3ea672ed3cd7a9534a3703bb05aa81e0ef8130605ce3ad8dd408649708f5fed0",
-    "searchText": "create register add MCP server private registry catalog, local Kubernetes pod or remote HTTP URL, command arguments environment variables secrets, Docker image, image pull policy, OAuth authentication headers, streamable-http stdio transport, share grants users teams roles permissions, labels, deploy custom tool server"
+    "definitionHash": "eb9cec89e4858e0762934603e8d97bdafcbd6c0680da244484fda3fe98f5a12a",
+    "searchText": "create register add MCP server private registry catalog, local Kubernetes pod or remote HTTP URL, command arguments environment variables secrets, Docker image, OAuth authentication headers, streamable-http stdio transport, share grants users teams roles, labels, environment, share with additional environments"
   },
   "create_model_pool": {
     "definitionHash": "616df4863a0f0e4bfb34e69d3fd17e345f963d8defdb618fbfa807f4d2374257",
@@ -128,8 +128,8 @@
     "searchText": "create credential definition metadata, storage key, personal credential just for me, organization or shared credential, GitHub App, token, API key placeholder, initial grants"
   },
   "create_schedule_trigger": {
-    "definitionHash": "30abc1bcefb1f14a0420fce8f1fd7a2a87c1b225ca16132bd19bd72305d96831",
-    "searchText": "create scheduled task, recurring agent run, cron job schedule, timezone, prompt message template, automate daily weekly report, remind agent periodically, enable schedule, project agent automation trigger, timer, auto-named schedule"
+    "definitionHash": "5c3dd91120666c8fb3342d5881e7a2c95afffa95032a3cc4275a42fcbb6a20e8",
+    "searchText": "create scheduled task, recurring agent run, cron job schedule, timezone, prompt message template, automate daily weekly report, remind agent periodically, enable schedule, project agent automation trigger, timer, auto-named schedule, run as service account, unattended automation"
   },
   "create_service_account": {
     "definitionHash": "d664963796c23ae6ab8710e06e344391977e5d0cf37c5fccd45e5219b108d1c4",

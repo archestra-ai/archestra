@@ -63,6 +63,7 @@ Load these project skills when the task matches their domain:
 - `archestra-dev-testing` - use to choose the test level, avoid "fluff tests", and write backend unit tests. Read its `references/backend-tests.md` for backend mocking, fixtures, Vitest projects, and performance rules.
 - `archestra-dev-e2e` - use for Playwright e2e tests, API/UI fixtures, WireMock setup, local/CI e2e behavior, and locator guidance.
 - `archestra-dev-chatops-parity` - use when adding or changing a Slack or MS Teams ChatOps feature: the other provider ships in the same PR.
+- `archestra-dev-blob-storage` - use when a feature stores, reads, exports, or archives bytes outside Postgres: reuse blob providers, never a new storage env var or SDK client.
 - `archestra-dev-observability` - use for tracing, metrics, OpenTelemetry, Tempo, Grafana, Prometheus, LLM/MCP spans, or observability label changes.
 - `archestra-dev-rust-napi` - use for Rust core code, NAPI bindings, generated TypeScript bindings, Rust telemetry, and Rust checks.
 - `archestra-dev-override-sweep` - use for sweeping pnpm `overrides` and `minimumReleaseAge` exclusions in `pnpm-workspace.yaml` — unwinding matured CVE pins and removing overrides the dependency graph has made redundant.

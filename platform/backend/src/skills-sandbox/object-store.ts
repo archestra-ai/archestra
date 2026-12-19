@@ -3,7 +3,8 @@ import { safeSegment } from "./file-path";
 /**
  * Provider-agnostic byte-storage seam. An `ObjectStore` holds bytes addressed by
  * an opaque `key`; an `EnumerableObjectStore` can also list objects placed out of
- * band (no `files` row). Concrete backends (filesystem, s3) implement these.
+ * band (no `files` row). `BlobProviderObjectStore` implements these on top of
+ * an organization's blob provider.
  */
 
 /**
@@ -38,7 +39,7 @@ export type StoredObject = {
 
 /**
  * A backend that stores bytes under opaque, provider-owned keys.
- * @public — implemented by concrete backends (FilesystemObjectStore, S3ObjectStore) in sibling files.
+ * @public — implemented by BlobProviderObjectStore in a sibling file.
  */
 export interface ObjectStore {
   /**

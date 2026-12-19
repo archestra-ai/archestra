@@ -1,6 +1,6 @@
+import type { DreamerThresholds } from "@archestra/shared/dreamer";
 import { eq } from "drizzle-orm";
 import db, { schema } from "@/database";
-import type { DreamerThresholds } from "@/types/dreamer";
 
 /**
  * The organization's settings of the dreamer: one row. Any member writes the
@@ -27,17 +27,7 @@ class DreamerSettingsModel {
     minerBatch: boolean;
     thresholds: DreamerThresholds;
   }) {
-    const table = schema.dreamerSettingsTable;
-    const { organizationId, ...fields } = params;
-    const [row] = await db
-      .insert(table)
-      .values(params)
-      .onConflictDoUpdate({
-        target: table.organizationId,
-        set: { ...fields, updatedAt: new Date() },
-      })
-      .returning();
-    return row;
+    return upsert(params);
   }
 
   static async findRepoAccessForAudit(organizationId: string) {
@@ -53,18 +43,25 @@ class DreamerSettingsModel {
     githubAppConfigId: string | null;
     repoAllowlist: string[] | null;
   }) {
-    const table = schema.dreamerSettingsTable;
-    const { organizationId, ...fields } = params;
-    const [row] = await db
-      .insert(table)
-      .values(params)
-      .onConflictDoUpdate({
-        target: table.organizationId,
-        set: { ...fields, updatedAt: new Date() },
-      })
-      .returning();
-    return row;
+    return upsert(params);
   }
 }
 
 export default DreamerSettingsModel;
+
+// === internal ===
+
+/** Insert the row, or set only the given columns of the existing one. */
+async function upsert(params: typeof schema.dreamerSettingsTable.$inferInsert) {
+  const table = schema.dreamerSettingsTable;
+  const { organizationId: _, ...fields } = params;
+  const [row] = await db
+    .insert(table)
+    .values(params)
+    .onConflictDoUpdate({
+      target: table.organizationId,
+      set: { ...fields, updatedAt: new Date() },
+    })
+    .returning();
+  return row;
+}

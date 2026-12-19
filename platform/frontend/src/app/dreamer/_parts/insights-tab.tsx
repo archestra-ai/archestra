@@ -6,6 +6,7 @@ import { useMemo } from "react";
 import { QueryLoadError } from "@/components/query-load-error";
 import { Badge } from "@/components/ui/badge";
 import { DataTable } from "@/components/ui/data-table";
+import { useLocalMode } from "@/lib/local-mode.context";
 import { useRouter } from "@/lib/navigation";
 import { RatingCell, TitleCell } from "./dreamer-ui";
 import {
@@ -16,9 +17,10 @@ import {
   entryCountsLabel,
   formatDay,
   INSIGHT_KIND_LABELS,
+  listQuery,
   ofLabel,
 } from "./dreamer.utils";
-import { listQuery } from "./item-stepper";
+import type { RunListProps } from "./proposals-tab";
 
 export function InsightsTab({
   runId,
@@ -26,18 +28,16 @@ export function InsightsTab({
   ready,
   hasActiveFilters,
   onClearFilters,
-}: {
-  runId: string | undefined;
-  /** The owner filter as the server takes it; undefined for all. */
-  owner: string | undefined;
-  /** False until the run to show is known. */
-  ready: boolean;
-  hasActiveFilters: boolean;
-  onClearFilters: () => void;
-}) {
+}: RunListProps) {
   const router = useRouter();
+  const local = useLocalMode();
   const query = listQuery({ runId, owner });
-  const columns = useMemo(() => columnsFor(query), [query]);
+  // The local app has one person: a people count says nothing there.
+  const columns = useMemo(
+    () =>
+      columnsFor(query).filter((column) => !local || column.id !== "people"),
+    [query, local],
+  );
   const insights = useDreamerInsights({
     runId,
     owner,
@@ -65,7 +65,11 @@ export function InsightsTab({
       onClearFilters={onClearFilters}
       emptyIcon={Lightbulb}
       emptyMessage="No insights yet"
-      emptyDescription="A run finds them in the sessions people sent."
+      emptyDescription={
+        local
+          ? "A run finds them in your Claude Code sessions."
+          : "A run finds them in the sessions people sent."
+      }
       filteredEmptyMessage="No insights match your filters"
       onRowClick={(insight) =>
         router.push(`/dreamer/insights/${insight.id}${query}`)
@@ -85,11 +89,9 @@ const columnsFor = (query: string): ColumnDef<DreamerInsightSummary>[] => [
       <TitleCell
         title={
           <span className="flex min-w-0 items-center gap-2">
-            {row.original.kind ? (
-              <Badge variant="outline" className="shrink-0">
-                {INSIGHT_KIND_LABELS[row.original.kind]}
-              </Badge>
-            ) : null}
+            <Badge variant="outline" className="shrink-0">
+              {INSIGHT_KIND_LABELS[row.original.kind]}
+            </Badge>
             <span className="truncate">{row.original.what}</span>
           </span>
         }

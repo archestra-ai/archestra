@@ -36,6 +36,32 @@ Two release tracks: **RCs** publish from `main` (`1.5.0-rc.N`), **stable** relea
 
 ## How Releases Work
 
+**When tests run**
+
+GitHub Actions compares the merge group's base and head. A change to the platform version in `.github/release-please/.release-please-manifest.json` runs the full suite before the release PR merges, including RCs on `main` and stable versions on `release/X.Y`. A desktop-only package version bump in `platform/desktop/Cargo.toml` on `main` runs the desktop and CI script suites. Scheduled image builds still supply security scans.
+
+Ordinary PR pushes skip the full application suite and platform production build. Changes to CI, container recipes or `platform/archestra-rs/Cargo.toml` run focused policy tests, including a check that both Docker build stages include every Rust workspace member.
+
+The queue runs static checks, policy checks, code generation and affected backend unit tests. Vitest traces imports from changed backend TypeScript files. Shared packages, native code, migrations, test setup, deleted modules or an empty selection trigger the full backend unit suite. Unrelated groups skip it. Import tracing can miss dynamic dependencies and files read at runtime.
+
+**On Pull Requests** also runs on the default branch nightly at 02:23 UTC. It runs full backend and frontend unit tests, PostgreSQL and native runtime tests, and Rust tests for the platform, desktop and AI Labs. A failure can surface after staging deployment. Each stable branch uses its own copy of the workflows for merge groups.
+
+For earlier feedback, run focused tests locally or add `run-e2e` to the PR. Remove and re-add the label to test a new commit. **Platform E2E Tests** runs nightly and on manual dispatch with additional Firefox, WebKit, SAML, recovery and musl coverage. Migration PRs trigger upgrade simulations. Changes to the proxy benchmarks, timing instrumentation, benchmark workflow or docs updater trigger **LLM Proxy Benchmark**. The daily AI agent benchmark uses the signed staging slim image by digest.
+
+**How changes reach staging**
+
+For deployable changes the `main` merge queue builds the `linux/amd64` `platform-slim` image in parallel with static checks. It reuses unchanged companion images only after verifying their signed provenance. Automatic staging builds have no source-map upload credentials. Manual development builds and releases still produce both platform variants. The last layer of the slim image holds the current frontend. The next build can fetch that layer by digest from a verified image so tabs opened before the rollout can still load their files.
+
+The required **Merge E2E Test Reports** check verifies the build result and saves every staging image digest in `staging-images-<attempt>`. Missing images or a failed upload block the merge. Retry the entire queue run because the tags and receipt are specific to the attempt. Changes confined to excluded tests, desktop sources, screenshot tooling or unrelated CI files skip staging. The desktop release lock, Helm chart and image recipes still trigger it.
+
+For a deployable push, **On commits to main** checks the exact SHA and the latest queue attempt.
+
+- With a valid receipt, it verifies every signed image against the workflow, SHA and run attempt before tagging any image for deployment.
+- With no queue run (for example, an admin bypass) or no staging receipt after a successful gate, it rebuilds on `main` using **Deploy Dev Platform Images**. This recovery builds images only. It does not run the release test suite.
+- A failed gate, mismatched attempt, expired or invalid receipt, failed verification or API error stops deployment. Investigate the failure before using manual recovery.
+
+Both paths serialize publication per SHA and skip the staging and demo rollout if a newer deployable change has landed. A manual dispatch of **On commits to main** on `main` rebuilds and deploys the current revision.
+
 - **RC:** merging the release PR on `main` publishes `X.Y.0-rc.N`.
 - **Stable:** merging the release PR on `release/X.Y` publishes `X.Y.Z`.
 - [Release Please](https://github.com/googleapis/release-please-action#supporting-multiple-release-branches) manages versions and changelogs. It counts only commits under `platform/`. GitHub Actions builds, scans, and publishes every artifact; never push images, publish charts, or move tags by hand.
@@ -169,8 +195,8 @@ Workflow changes reach a release branch only through its own PR; changing `main`
 
 ## Image CVE Gate
 
-- **Release PRs** (on `main` and `release/X.Y`) must pass image scanning before queue entry: Platform full/slim, MCP Server Base, and p4 Shim, built from that event's synthetic merge commit. A pass applies only to that head, base, and merge candidate. Any API, build, or scanner error, cancellation, or missing result blocks. Policy: fixable critical/high CVEs.
-- **Ordinary PRs and merge groups** report an explicit no-scan decision; their other checks are unchanged. For an ad hoc scan, dispatch **Docker Image Scanning** with the exact E2E image SHA.
+- **Platform release groups** on `main` and `release/X.Y` build and scan both architectures of every release image before merge. A pass applies to the combined candidate. An API, build or scanner error, cancellation or missing result blocks the release.
+- **PR pushes and ordinary merge groups** report an explicit no-scan decision. The staging build runs independently. For an ad hoc scan, dispatch **Docker Image Scanning** with the exact E2E image SHA.
 - **Release builds** scan the exact per-architecture digests of every published image (Platform, MCP, p4, Sandbox Base, Agent Catalog) before tagging. Digests must come from the same run and source revision with the full architecture set; nothing reuses earlier images or scans. A failure blocks that image's tag and the GitHub release; sibling images and the prerelease chart may already exist, so recover in the same run (see **Troubleshooting**).
 
 ### Catch Findings Before A Release
@@ -191,7 +217,7 @@ Every deployed stable version must upgrade cleanly to the next patch, to any lat
 
 - **Pre-1.3 lines (`release/1.2` and earlier) and un-injected branches:** must remain a timestamp-ordered prefix of `main`'s migration history; stable fixes there ship without schema migrations.
 - **`release/1.3+` occasional migration backports (including different backports across `1.3`, `release/1.4`, `release/1.5`):** allowed once the migration-backport infrastructure PR has been backported onto the target `release/X.Y` branch, when the migration landed on `main` first, is strictly expand-only (never `allow-breaking`) and commutes with skipped `main` migrations, keeps byte-identical SQL (same SHA-256 hash as `main`), and regenerates branch-local Drizzle snapshots + compact fork-gap timestamps (`maxPriorWhen + 1`) on the stable branch via `pnpm --dir backend db:backport-migration`. Adding `backport release/X.Y` requires no additional label: when a PR touches database schemas or migrations, **Open Backport PRs** automatically hands it to the Backport Fixer agent, which runs `db:backport-migration` instead of pushing a raw cherry-pick.
-- **Checks:** `.github/workflows/database-migration-checks.yml` (**Database Migration & Backport Checks**) runs on `pull_request` (including `labeled`/`unlabeled`) and `merge_group` before merging: it enforces the `release/1.3+` floor on `main` PRs touching database schemas/migrations, runs static cross-track upgrade & fork-gap checks (`check-migration-upgrades.py`), Drizzle journal/SQL lint (`check:migrations`), PGlite released-tag upgrade replays (`test:migration-upgrades`), and real PostgreSQL 18 (`pgvector/pgvector:pg18`) `migrate-with-lock.mjs` verification plus pre-merge backport simulation (`check:migration-backports:postgres`) onto every `backport release/X.Y` target, requiring 100% `pg_catalog` convergence (tables, columns, constraints, indexes, enums, views, triggers, functions), zero invalid concurrent indexes, zero duplicate migration hashes, and surviving data. Release creation repeats the upgrade check.
+- **Checks** in `.github/workflows/database-migration-checks.yml` enforce the `release/1.3+` floor for backport labels on `main` PRs that touch database schemas or migrations. PRs that change schemas, migrations or migration tooling and every platform release group run PGlite released-tag replays (`test:migration-upgrades`) and PostgreSQL 18 verification (`check:migration-backports:postgres`). Each labeled target gets a backport simulation. Ordinary queue groups check labels, static upgrade paths, the Drizzle journal and SQL without repeating the database replays.
 - **Repairing a shipped gap or non-commuting SQL:** add a new idempotent repair migration on `main`, newer than both histories, covering every skipped or diverged change and preserving values on already-migrated databases. Register its SQL hashes in `backend/src/database/migrations/upgrade-repairs.json`, test it with `test:migration-upgrades`, and land it on `main` before merging the affected stable change.
 - Never edit shipped migration SQL, renumber shipped timestamps, or rewind a database's migration ledger.
 

@@ -31,6 +31,7 @@ import {
   AppToolModel,
   EnvironmentModel,
   InternalMcpCatalogModel,
+  InternalMcpCatalogSharedEnvironmentModel,
   McpHttpSessionModel,
   McpServerAlertMuteModel,
   McpServerModel,
@@ -11408,6 +11409,77 @@ describe("connectAndGetTools network egress enforcement", () => {
     expect(result.isError).toBe(true);
     expect(result.error).toContain('not permitted by the "locked" environment');
     expect(mockConnect).not.toHaveBeenCalled();
+  });
+});
+
+describe("a remote server shared with another environment", () => {
+  test("a call from the shared environment is held to that environment's network policy", async ({
+    makeOrganization,
+    makeAgent,
+    makeInternalMcpCatalog,
+    makeMcpServer,
+  }) => {
+    const org = await makeOrganization();
+    const home = await EnvironmentModel.create({
+      organizationId: org.id,
+      name: "home",
+    });
+    // Seeded through the models, as if the policy was tightened after the
+    // server was shared: the share-time check never ran against it.
+    const sealed = await EnvironmentModel.create({
+      organizationId: org.id,
+      name: "sealed",
+      networkPolicy: {
+        egressMode: "restricted",
+        domainPreset: "none",
+        allowedDomains: ["allowed.example.com"],
+        allowedCidrs: [],
+      },
+    });
+    const catalogItem = await makeInternalMcpCatalog({
+      organizationId: org.id,
+      environmentId: home.id,
+      serverType: "remote",
+      serverUrl: "https://blocked.example.com/mcp",
+    });
+    await InternalMcpCatalogSharedEnvironmentModel.replace({
+      catalogId: catalogItem.id,
+      environmentIds: [sealed.id],
+    });
+    const mcpServer = await makeMcpServer({
+      catalogId: catalogItem.id,
+      scope: "org",
+    });
+    const tool = await ToolModel.createToolIfNotExists({
+      name: "shared-remote__do_thing",
+      description: "do thing",
+      parameters: {},
+      catalogId: catalogItem.id,
+    });
+    const callFrom = async (environmentId: string) => {
+      const agent = await makeAgent({ organizationId: org.id, environmentId });
+      await AgentToolModel.create(agent.id, tool.id, {
+        mcpServerId: mcpServer.id,
+      });
+      mockConnect.mockClear();
+      return mcpClient.executeToolCallForOwner(
+        { id: `call_${environmentId}`, name: tool.name, arguments: {} },
+        agentOwner(agent.id),
+      );
+    };
+
+    const fromSealed = await callFrom(sealed.id);
+    expect(fromSealed.isError).toBe(true);
+    expect(fromSealed.error).toContain(
+      'not permitted by the "sealed" environment',
+    );
+    expect(mockConnect).not.toHaveBeenCalled();
+
+    // The home environment allows the host, so its callers get through to
+    // the server.
+    const fromHome = await callFrom(home.id);
+    expect(fromHome.error ?? "").not.toContain("not permitted");
+    expect(mockConnect).toHaveBeenCalled();
   });
 });
 

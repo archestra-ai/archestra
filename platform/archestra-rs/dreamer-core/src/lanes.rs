@@ -20,9 +20,11 @@ use crate::repo::CanonicalRepo;
 
 /// An entry the Grouper has not seen yet, by the host's `done.seen` key.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct EntryKey(pub String);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct UnseenEntry {
     pub key: EntryKey,
     pub day: Day,
@@ -30,6 +32,7 @@ pub struct UnseenEntry {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct InsightFacts {
     pub id: InsightId,
     pub canonical_repo: Option<CanonicalRepo>,
@@ -43,6 +46,7 @@ pub struct InsightFacts {
 
 /// The repository a lane groups: one canonical repository, or every entry without one.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum LaneRepo {
     Repo(CanonicalRepo),
@@ -56,11 +60,14 @@ impl LaneRepo {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(default)]
 pub struct LaneConfig {
     /// `INSIGHTS_BUDGET_TOKENS`: a lane's insights fit in this many prompt tokens.
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub insights_budget: Tokens,
     /// Insights without an entry in the window are archived.
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub archive_window: Window,
 }
 
@@ -74,6 +81,7 @@ impl Default for LaneConfig {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Lane {
     /// `<repo>#<leaf>`, stable for the same input.
     pub id: LaneId,
@@ -86,6 +94,7 @@ pub struct Lane {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct LanePlan {
     /// Sorted by id.
     pub lanes: Vec<Lane>,

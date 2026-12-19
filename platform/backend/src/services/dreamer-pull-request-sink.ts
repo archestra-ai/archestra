@@ -1,26 +1,24 @@
-import { z } from "zod";
-import config from "@/config";
-import {
-  type GitAccess,
-  gitClient,
-  resolveGitCredentialAccess,
-} from "@/git-hosts/git-access";
-import { GitHostError, type GitHostClient } from "@/git-hosts/git-host-client";
-import DreamerSettingsModel from "@/models/dreamer-settings";
 import {
   type DreamerPullRequestState,
   DreamerPullRequestStateSchema,
-} from "@/types/dreamer";
+} from "@archestra/shared/dreamer";
+import { z } from "zod";
+import config from "@/config";
+import { gitClient, resolveGitCredentialAccess } from "@/git-hosts/git-access";
+import { GitHostError, type GitHostClient } from "@/git-hosts/git-host-client";
+import DreamerSettingsModel from "@/models/dreamer-settings";
 import {
   acceptsPullRequest,
-  applyEdits,
   canonicalOf,
+  changedFiles,
+  type DreamerBaseFile,
+  type DreamerFileMode,
   hostRepoOf,
   pullRequestText,
-  referencePath,
-  repoPathOf,
+  utf8TextOf,
 } from "./dreamer-pull-request-change";
 import {
+  type DreamerDoneApply,
   type DreamerSink,
   DreamerSinkError,
   type DreamerSinkProposal,
@@ -32,42 +30,41 @@ import {
  * the file the Curator chose, with the GitHub App or GitHub token the
  * Dreamer settings name for repository access, and only in a repo they
  * list: a repo name comes from sessions, so an unlisted one never gets the
- * credential. The edits are applied to the file on the default branch (an
- * edit whose text is no longer there adds its new text at the end, named in
- * the description). It finishes once the pull request is open: reviewing
+ * credential. The edits are applied to the files on the default branch, all
+ * in one commit, each keeping its git mode (an edit whose text is no longer
+ * there adds its new text at the end, named in the description). It finishes once the pull request is open: reviewing
  * and merging it is the repo's, and `check` reads how that went.
  */
 export const dreamerPullRequestSink: DreamerSink = {
   id: "pull_request",
 
+  staleAfterMs: 10 * 60_000,
+
   accepts: acceptsPullRequest,
 
+  refusal: ({ superseded }) =>
+    superseded ? "A newer proposal supersedes this one." : null,
+
   async apply({ organizationId, proposal }) {
-    const access = await githubAccess({ organizationId, repo: proposal.repo });
-    return openPullRequest({
-      client: gitClient(access),
-      repo: hostRepoOf({
-        repo: proposal.repo,
-        hostname: new URL(access.host.webUrl).hostname,
-      }),
-      proposal,
+    const { client, repo } = await githubAccess({
+      organizationId,
+      repo: proposal.repo,
     });
+    return openPullRequest({ client, repo, proposal });
   },
 
   async check({ organizationId, url, ref }) {
     const { repo: path, number } = PullRequestRefSchema.parse(ref);
     const hostRepo = `${new URL(url).hostname}/${path}`;
-    const access = await githubAccess({ organizationId, repo: hostRepo });
-    const client = gitClient(access);
-    const repo = hostRepoOf({
+    const { client, repo } = await githubAccess({
+      organizationId,
       repo: hostRepo,
-      hostname: new URL(access.host.webUrl).hostname,
     });
     const pull = await client.json<{ state: string; merged: boolean }>(
       `${client.repoApi(repo)}/pulls/${number}`,
       { signal: AbortSignal.timeout(CHECK_TIMEOUT_MS) },
     );
-    const state = pull.merged
+    const state: DreamerPullRequestState = pull.merged
       ? "merged"
       : pull.state === "closed"
         ? "closed"
@@ -80,7 +77,10 @@ export const dreamerPullRequestSink: DreamerSink = {
   },
 };
 
-/** Where the pull request of an apply was when last checked, from its `ref`. */
+/**
+ * Where the pull request of a done apply was when last checked, from its
+ * `ref`; null when the `ref` is not one the Sink keeps.
+ */
 export function pullRequestStateOf(
   ref: Record<string, unknown> | null,
 ): DreamerPullRequestState | null {
@@ -89,12 +89,12 @@ export function pullRequestStateOf(
 
 // === internal ===
 
-/** What the Sink keeps of a pull request. One kept without a state was just opened. */
+/** What the Sink keeps of a pull request. */
 const PullRequestRefSchema = z.object({
   /** `owner/repo` on the host. */
   repo: z.string(),
   number: z.number().int(),
-  state: DreamerPullRequestStateSchema.default("open"),
+  state: DreamerPullRequestStateSchema,
 });
 type PullRequestRef = z.infer<typeof PullRequestRefSchema>;
 
@@ -111,7 +111,7 @@ const MAX_FILE_BYTES = 1024 * 1024;
 async function githubAccess(params: {
   organizationId: string;
   repo: string | null;
-}): Promise<GitAccess> {
+}): Promise<{ client: GitHostClient; repo: string }> {
   const { organizationId } = params;
   const settings = await DreamerSettingsModel.find(organizationId);
   if (!settings?.githubAppConfigId) {
@@ -134,15 +134,24 @@ async function githubAccess(params: {
       "The credential under Repository access is not a GitHub one.",
     );
   }
-  return access;
+  return {
+    client: gitClient(access),
+    // `owner/repo` on the credential's host.
+    repo: hostRepoOf({
+      repo: params.repo,
+      hostname: new URL(access.host.webUrl).hostname,
+    }),
+  };
 }
 
 /**
  * One commit on `dreamer/<proposal id>` from the default branch, and a pull
  * request from it. Tried again after a failure, it reuses the branch, and an
  * open pull request from it is the result.
+ *
+ * @internal exported for tests
  */
-async function openPullRequest(params: {
+export async function openPullRequest(params: {
   client: GitHostClient;
   /** `owner/repo` on the host. */
   repo: string;
@@ -161,24 +170,30 @@ async function openPullRequest(params: {
   const baseCommit = await client.json<{ tree: { sha: string } }>(
     `${api}/git/commits/${baseSha}`,
   );
-  const readFile = async (path: string) => {
+  const modeOf = fileModes({ client, api, rootTree: baseCommit.tree.sha });
+  const readBase = async (path: string): Promise<DreamerBaseFile | null> => {
     const bytes = await client.readFile({
       repo,
       ref: baseSha,
       path,
       maxBytes: MAX_FILE_BYTES,
     });
-    if (bytes) return bytes.toString("utf8");
+    if (bytes) {
+      const text = utf8TextOf(bytes);
+      if (text === null) {
+        throw new DreamerSinkError(`${path} is not UTF-8 text.`);
+      }
+      return { text, mode: await modeOf(path) };
+    }
     if (await client.pathExists({ repo, ref: baseSha, path })) {
       throw new DreamerSinkError(`${path} is too large to change.`);
     }
     return null;
   };
-  const change = await changedFiles({ proposal, readFile, branch });
+  const files = await changedFiles({ proposal, readBase, branch });
   const text = pullRequestText({
     proposal,
-    path: change.path,
-    atEnd: change.atEnd,
+    files,
     proposalUrl: new URL(
       `/dreamer/proposals/${proposal.id}`,
       config.frontendBaseUrl,
@@ -189,9 +204,9 @@ async function openPullRequest(params: {
     const tree = await client.json<{ sha: string }>(`${api}/git/trees`, {
       body: {
         base_tree: baseCommit.tree.sha,
-        tree: change.files.map((file) => ({
+        tree: files.map((file) => ({
           path: file.path,
-          mode: "100644",
+          mode: file.mode,
           type: "blob",
           content: file.text,
         })),
@@ -229,52 +244,67 @@ async function openPullRequest(params: {
 }
 
 /**
- * The files the proposal writes: its target with the edits applied, and a
- * new skill's reference files. A skill edit needs its file; a new skill
- * must not be there yet.
+ * The git mode of a file at the base commit, so a change keeps an
+ * executable script executable. The contents API does not give it, and a
+ * whole recursive tree can be truncated in a large repo, so this walks one
+ * tree per folder on the way to the file, each fetched once per apply. A
+ * link or a submodule is refused: the Sink writes the text of regular files
+ * only.
  */
-async function changedFiles(params: {
-  proposal: DreamerSinkProposal;
-  readFile: (path: string) => Promise<string | null>;
-  branch: string;
-}): Promise<{
-  path: string;
-  files: Array<{ path: string; text: string }>;
-  atEnd: number[];
-}> {
-  const { proposal } = params;
-  const path = repoPathOf(proposal.target);
-  if (!path) {
+function fileModes(params: {
+  client: GitHostClient;
+  api: string;
+  rootTree: string;
+}): (path: string) => Promise<DreamerFileMode> {
+  const { client, api } = params;
+  const trees = new Map<string, Promise<GitTree>>();
+  const treeOf = (sha: string) => {
+    const tree =
+      trees.get(sha) ?? client.json<GitTree>(`${api}/git/trees/${sha}`);
+    trees.set(sha, tree);
+    return tree;
+  };
+  return async (path) => {
+    const parts = path.split("/");
+    let tree = await treeOf(params.rootTree);
+    for (const [index, name] of parts.entries()) {
+      const entry = tree.tree.find((item) => item.path === name);
+      if (!entry && tree.truncated) {
+        throw new DreamerSinkError(
+          `The folder of ${path} is too large to read its file mode.`,
+        );
+      }
+      if (index < parts.length - 1) {
+        if (entry?.type !== "tree") {
+          throw new DreamerSinkError(`${path} is not a file in the repo.`);
+        }
+        tree = await treeOf(entry.sha);
+        continue;
+      }
+      switch (entry?.mode) {
+        case "100644":
+        case "100755":
+          return entry.mode;
+        default:
+          throw new DreamerSinkError(
+            `${path} is not a regular file in the repo, such as a link, so it is not changed.`,
+          );
+      }
+    }
     throw new DreamerSinkError("The proposal names no file in the repo.");
-  }
-  const file = await params.readFile(path);
-  if (proposal.changeKind === "skill_edit" && file === null) {
-    throw new DreamerSinkError(
-      `The skill's file ${path} is not on ${params.branch}.`,
-    );
-  }
-  // A setup change edits a file of the repo; it never makes one.
-  if (proposal.changeKind === "setup" && file === null) {
-    throw new DreamerSinkError(`${path} is not on ${params.branch}.`);
-  }
-  if (proposal.changeKind === "new_skill" && file !== null) {
-    throw new DreamerSinkError(`${path} is already on ${params.branch}.`);
-  }
-  const { text, atEnd } = applyEdits(file ?? "", proposal.body.edits);
-  const references =
-    proposal.changeKind === "new_skill"
-      ? (proposal.body.new_skill?.references ?? []).map((reference) => ({
-          path: referencePath(path, reference.file),
-          text: reference.text,
-        }))
-      : [];
-  return { path, files: [{ path, text }, ...references], atEnd };
+  };
+}
+
+/** A folder as the git trees API gives it, without `recursive`. */
+interface GitTree {
+  tree: Array<{ path: string; mode: string; type: string; sha: string }>;
+  truncated?: boolean;
 }
 
 function opened(params: {
   repo: string;
   pull: { number: number; html_url: string };
-}): DreamerSinkResult {
+}): DreamerDoneApply {
   return {
     state: "done",
     url: params.pull.html_url,

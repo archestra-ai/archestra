@@ -150,6 +150,10 @@ import {
   waitForMcpServerWake,
 } from "@/services/mcp-server-wake.ee";
 // SPDX-SnippetEnd
+import {
+  resolveCallerReplicaId,
+  SharedEnvironmentReplicaUnavailableError,
+} from "@/services/mcp-shared-environment-replicas";
 import { mcpToolListChangedSync } from "@/services/mcp-tools-list-changed";
 import {
   classifyThrownRefreshError,
@@ -507,7 +511,8 @@ export type TargetInstallRefusal =
   | "missing_token_auth"
   | "missing_catalog_id"
   | "organization_token"
-  | "no_install";
+  | "no_install"
+  | "environment_replica_unavailable";
 
 /**
  * Identity fields attached to every persisted tool call and returned result:
@@ -574,9 +579,14 @@ export type UpstreamHttpCall = (params: {
   toolName: string;
   /** Stable for one installation of one catalog item. */
   installKey: string;
-  /** Which environment's egress policy governs addresses the server names. */
+  /**
+   * Whose egress policies govern addresses the server names: the server's own
+   * environment and, for a caller that reaches it through a share, the
+   * caller's environment as well.
+   */
   networkPolicyScope: {
     environmentId: string | null;
+    callerEnvironmentId: string | null;
     organizationId: string | null | undefined;
   };
   /** Bounded by the tool-call timeout and the caller's abort signal. */
@@ -761,6 +771,68 @@ class McpClient {
     Promise<Record<string, unknown>>
   >();
 
+  /**
+   * The caller's environment when it reaches this remote server through a
+   * share, and null when it is in the server's own environment or the server
+   * is not a shared remote one. Costs nothing for a server that is not shared.
+   */
+  private async sharedCallerEnvironmentId(params: {
+    catalogItem: Pick<
+      InternalMcpCatalog,
+      "serverType" | "sharedEnvironmentIds"
+    >;
+    owner: ToolOwner;
+  }): Promise<string | null> {
+    const { catalogItem, owner } = params;
+    if (
+      catalogItem.serverType !== "remote" ||
+      catalogItem.sharedEnvironmentIds.length === 0
+    )
+      return null;
+    const callerEnvironmentId = await this.ownerEnvironmentId(owner);
+    return callerEnvironmentId !== null &&
+      catalogItem.sharedEnvironmentIds.includes(callerEnvironmentId)
+      ? callerEnvironmentId
+      : null;
+  }
+
+  /**
+   * Network-policy gate for a remote server reached from an environment it is
+   * shared with. The transport check holds every connection to the server's
+   * home environment's policy; a caller in a shared environment is held to
+   * its own environment's policy as well, each time the backend connects for
+   * it (a tool call, a resource read, a resource or prompt listing), so
+   * sharing a server never opens a host that environment blocks, also when
+   * the policy is tightened after the server was shared. Returns the refusal,
+   * or null.
+   *
+   * A self-hosted server's egress is its home namespace's NetworkPolicy and
+   * nothing here: the pod, not the backend, makes its outbound connections.
+   */
+  private async sharedEnvironmentEgressRefusal(params: {
+    catalogItem: Pick<
+      InternalMcpCatalog,
+      "serverType" | "serverUrl" | "sharedEnvironmentIds"
+    >;
+    owner: ToolOwner;
+    organizationId: string | null | undefined;
+  }): Promise<string | null> {
+    const { catalogItem, owner, organizationId } = params;
+    if (!organizationId) return null;
+    const callerEnvironmentId = await this.sharedCallerEnvironmentId({
+      catalogItem,
+      owner,
+    });
+    if (callerEnvironmentId === null) return null;
+    const verdict = await evaluateRemoteServerUrlAgainstNetworkPolicy({
+      serverType: "remote",
+      serverUrl: catalogItem.serverUrl,
+      environmentId: callerEnvironmentId,
+      organizationId,
+    });
+    return verdict.allowed ? null : verdict.message;
+  }
+
   /** Close an agent's Environment-bound Playwright session. */
   async closeAgentSession(params: {
     catalogId: string;
@@ -897,6 +969,23 @@ class McpClient {
         owner,
         error: "Playwright requires an authenticated caller identity",
         mcpServerName: catalogItem.name,
+        authInfo,
+        encryptedChatContent,
+        startedAt,
+      });
+    }
+
+    const sharedEnvironmentRefusal = await this.sharedEnvironmentEgressRefusal({
+      catalogItem,
+      owner,
+      organizationId: catalogItem.organizationId ?? tokenAuth?.organizationId,
+    });
+    if (sharedEnvironmentRefusal) {
+      return this.createErrorResult({
+        toolCall,
+        owner,
+        error: sharedEnvironmentRefusal,
+        mcpServerName: tool.catalogName || catalogItem.name,
         authInfo,
         encryptedChatContent,
         startedAt,
@@ -1398,6 +1487,10 @@ class McpClient {
               installKey: `${catalogItem.id}:${targetMcpServerId}`,
               networkPolicyScope: {
                 environmentId: catalogItem.environmentId,
+                callerEnvironmentId: await this.sharedCallerEnvironmentId({
+                  catalogItem,
+                  owner,
+                }),
                 organizationId:
                   catalogItem.organizationId ?? tokenAuth?.organizationId,
               },
@@ -2877,6 +2970,12 @@ class McpClient {
       }).then((error) => ({ error }));
 
     switch (resolution.refusal) {
+      case "environment_replica_unavailable":
+        return refuse(
+          new SharedEnvironmentReplicaUnavailableError(
+            tool.catalogName || catalogItem.name,
+          ).message,
+        );
       case "browser_runtime_unavailable":
         return refuse(
           "The browser runtime is not available for this Environment.",
@@ -2939,7 +3038,42 @@ class McpClient {
    * installation qualifies; {@link determineTargetMcpServerIdForCatalogItem}
    * turns it into the recorded error result.
    */
-  private async resolveTargetInstall({
+  private async resolveTargetInstall(
+    params: Parameters<McpClient["resolveHomeTargetInstall"]>[0],
+  ): Promise<TargetInstall | { refusal: TargetInstallRefusal }> {
+    const resolution = await this.resolveHomeTargetInstall(params);
+    if ("refusal" in resolution) return resolution;
+    // A self-hosted server shared into the caller's environment runs a copy
+    // there: the call goes to that copy, under that environment's rules. The
+    // install stays the identity the call ran as.
+    try {
+      const replicaId = await resolveCallerReplicaId({
+        catalogItem: params.catalogItem,
+        mcpServerId: resolution.targetMcpServerId,
+        callerEnvironmentId: await this.ownerEnvironmentId(params.owner),
+      });
+      return replicaId
+        ? { ...resolution, targetMcpServerId: replicaId }
+        : resolution;
+    } catch (error) {
+      if (error instanceof SharedEnvironmentReplicaUnavailableError) {
+        return { refusal: "environment_replica_unavailable" };
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * The environment of the agent or app a call is made for. Null for the
+   * Default environment.
+   */
+  private async ownerEnvironmentId(owner: ToolOwner): Promise<string | null> {
+    return owner.type === "agent"
+      ? await AgentModel.findEnvironmentId(owner.id)
+      : await AppModel.findEnvironmentId(owner.id);
+  }
+
+  private async resolveHomeTargetInstall({
     tool,
     toolName,
     owner,
@@ -6242,7 +6376,13 @@ class McpClient {
       const installs = await McpServerModel.findByCatalogId(catalogItem.id);
       // A valid service-account pin routes every caller through one install.
       if (pinnedId && installs.some((server) => server.id === pinnedId)) {
-        return pinnedId;
+        return (
+          (await resolveCallerReplicaId({
+            catalogItem,
+            mcpServerId: pinnedId,
+            callerEnvironmentId: await AgentModel.findEnvironmentId(agentId),
+          })) ?? pinnedId
+        );
       }
       // Enterprise-managed credentials resolve the runtime install by their own
       // mechanism (an explicit pin or the first install), which can diverge from
@@ -6317,7 +6457,19 @@ class McpClient {
         // personal install of a shared catalog, whose secrets this read would
         // otherwise connect with. Fail closed when the caller has no accessible
         // install rather than falling back to an arbitrary one.
-        const server = await this.pickInstallForCaller(servers, tokenAuth);
+        const install = await this.pickInstallForCaller(servers, tokenAuth);
+        // In an environment the server is shared with, read from the copy
+        // running there, as a tool call does.
+        const replicaId = install
+          ? await resolveCallerReplicaId({
+              catalogItem,
+              mcpServerId: install.id,
+              callerEnvironmentId: await AgentModel.findEnvironmentId(agentId),
+            })
+          : null;
+        const server = replicaId
+          ? await McpServerModel.findById(replicaId)
+          : install;
         if (server) {
           logger.info(
             { uri, agentId, serverId: server.id, serverName: catalogItem.name },
@@ -6352,6 +6504,13 @@ class McpClient {
     // SPDX-SnippetEnd
   ): Promise<ResourceContents> {
     const { server, catalogItem } = mcpServer;
+
+    const sharedEnvironmentRefusal = await this.sharedEnvironmentEgressRefusal({
+      catalogItem,
+      owner: agentOwner(agentId),
+      organizationId: catalogItem.organizationId ?? tokenAuth?.organizationId,
+    });
+    if (sharedEnvironmentRefusal) throw new Error(sharedEnvironmentRefusal);
 
     const readFromServer = async (): Promise<ResourceContents> => {
       const secretResult = await this.getSecretsForMcpServer({
@@ -6606,6 +6765,17 @@ class McpClient {
         // Hosted apps serve their launch tools and UI resources in-process.
         // They have no upstream transport or deployment to list.
         if (!catalogItem || catalogItem.serverType === "app") continue;
+        // A listing connects to the server as a call does, so it is held to
+        // the same policy.
+        if (
+          await this.sharedEnvironmentEgressRefusal({
+            catalogItem,
+            owner: agentOwner(agentId),
+            organizationId:
+              catalogItem.organizationId ?? tokenAuth?.organizationId,
+          })
+        )
+          continue;
 
         const targetResult =
           await this.determineTargetMcpServerIdForCatalogItem({

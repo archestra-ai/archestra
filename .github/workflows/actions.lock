@@ -230,7 +230,7 @@ workflows:
         - 'archestra-ai/.github@4bdcab608c379908ba10ad970a9b4c4ad73be342'
     '.github/workflows/trigger-website-deploy.yml':
         - 'actions/checkout@v7.0.1'
-        - 'archestra-ai/.github@v1.50.0'
+        - 'archestra-ai/.github@v1.54.0'
     '.github/workflows/update-client-versions.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce'

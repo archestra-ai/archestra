@@ -124,6 +124,43 @@ const finalPass = JSON.parse(
 );
 assert.equal(finalPass.plan.lanes.length, 2);
 assert.equal(finalPass.plan.lanes.flatMap((lane) => lane.unseen).length, 61);
+// The final pass's vectors travel packed beside the JSON, here from a view into a larger
+// buffer: two topics by parity of the entry, so each lane is one topic.
+const backing = new Float32Array(1 + 61 * 2);
+const packed = backing.subarray(1);
+many.forEach((_, k) => packed.set(k % 2 === 0 ? [1, 0] : [0, 1], k * 2));
+const embedded = JSON.parse(
+  dreamer.lanesPlan(
+    JSON.stringify({
+      unseen: many,
+      earlier: [],
+      insights: [],
+      now: "2026-01-03",
+      embeddings: { final: many.map(({ id }) => ({ id: { unseen: id }, len: 2 })) },
+    }),
+    packed,
+  ),
+);
+const topicOf = (id) => Number(id.split(":t")[1]) % 2;
+assert.equal(embedded.plan.lanes.length, 2);
+for (const lane of embedded.plan.lanes) {
+  assert.equal(new Set(lane.unseen.map(topicOf)).size, 1);
+}
+// Values that do not match the items they name are refused.
+assert.throws(
+  () =>
+    dreamer.lanesPlan(
+      JSON.stringify({
+        unseen: many,
+        earlier: [],
+        insights: [],
+        now: "2026-01-03",
+        embeddings: { final: [{ id: { unseen: many[0].id }, len: 2 }] },
+      }),
+      new Float32Array(3),
+    ),
+  { code: "ARCHESTRA_DREAMER_INVALID_INPUT" },
+);
 
 // An insight too large for a call on its own fails the plan with its own code.
 assert.throws(

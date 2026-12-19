@@ -51,17 +51,14 @@ pub struct InsightFacts {
 }
 
 /// The vector of one pool item, as the host's embedding model gave it; `None` when it gave none.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ItemVector {
     pub id: PoolId,
     pub vector: Option<Vec<f64>>,
 }
 
 /// Which planning pass this is.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub enum Embeddings {
     /// The first pass: no item is embedded yet.
     #[default]
@@ -89,8 +86,10 @@ pub struct LanesInput {
     pub insights: Vec<InsightFacts>,
     /// The run start's UTC day, frozen for the whole run.
     pub now: Day,
-    #[serde(default)]
-    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    /// Never in JSON: a run's vectors as a JSON array outgrow the longest string a JS host can
+    /// build, so a host binding passes them packed and sets this. JSON reads the first pass.
+    #[serde(skip)]
+    #[cfg_attr(feature = "ts", ts(skip))]
     pub embeddings: Embeddings,
     /// Left out: the pipeline's own.
     #[serde(default)]

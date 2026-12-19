@@ -7,7 +7,7 @@ import DreamerInsightModel from "@/models/dreamer-insight";
 import DreamerRecordModel from "@/models/dreamer-record";
 import DreamerRunModel from "@/models/dreamer-run";
 import { DreamerRunError, errorCode } from "../../dreamer-run-support";
-import { dreamerCore } from "../core";
+import { dreamerCore, type ItemVector } from "../core";
 import type { RunContext } from "../run/context";
 import {
   type EntryRef,
@@ -287,23 +287,25 @@ async function planLanes(params: {
   located: Awaited<ReturnType<typeof locate>>;
 }): Promise<Wire.LanePlan> {
   const { run, unseen, earlier, located } = params;
-  const plan = (embeddings: Wire.Embeddings) => {
+  const plan = (embeddings: "pending" | ItemVector[]) => {
     try {
-      return dreamerCore.lanesPlan({
-        unseen,
-        earlier,
-        insights: located.map(({ insight, canonical_repo, newest_day }) => ({
-          id: insight.id,
-          canonical_repo,
-          newest_day,
-          kind: insight.kind,
-          what: insight.what,
-          description: insight.description,
-          entries: insight.entries.length,
-        })),
-        now: run.now,
+      return dreamerCore.lanesPlan(
+        {
+          unseen,
+          earlier,
+          insights: located.map(({ insight, canonical_repo, newest_day }) => ({
+            id: insight.id,
+            canonical_repo,
+            newest_day,
+            kind: insight.kind,
+            what: insight.what,
+            description: insight.description,
+            entries: insight.entries.length,
+          })),
+          now: run.now,
+        },
         embeddings,
-      });
+      );
     } catch (error) {
       throw errorCode(error) === LANE_TOO_LARGE
         ? new DreamerLaneTooLargeError(LANE_TOO_LARGE_MESSAGE)
@@ -312,21 +314,20 @@ async function planLanes(params: {
   };
   const first = plan("pending");
   if ("plan" in first) return first.plan;
-  const final = plan({
-    final: await embed(run, first.embeddings_required),
-  });
+  const final = plan(await embed(run, first.embeddings_required));
   if ("plan" in final) return final.plan;
   throw new Error("The final lane plan asked for embeddings again");
 }
 
 /**
- * The vectors of the items to embed, null where the model gave none; none
- * at all when the organization has no embedding model.
+ * The vectors of the items to embed, but those the model gave none; none
+ * at all when the organization has no embedding model. Each is kept as
+ * float32, as the plan reads it: a resumed run replans from none of them.
  */
 async function embed(
   run: RunContext,
   requests: Wire.EmbeddingRequest[],
-): Promise<Wire.ItemVector[]> {
+): Promise<ItemVector[]> {
   await DreamerRunModel.admit(run.lease);
   try {
     const vectors = await embedBatchRaw(
@@ -334,7 +335,10 @@ async function embed(
       requests.map(({ text }) => text),
       { source: "dreamer:embed" },
     );
-    return requests.map(({ id }, k) => ({ id, vector: vectors[k] ?? null }));
+    return requests.flatMap(({ id }, k) => {
+      const vector = vectors[k];
+      return vector ? [{ id, vector: Float32Array.from(vector) }] : [];
+    });
   } catch (error) {
     if (!(error instanceof EmbeddingModelNotConfigured)) throw error;
     logger.info(

@@ -191,6 +191,14 @@ jobs:
         working-directory: platform
         run: node --test docker/scripts/*.test.mjs
 
+      # The declaration cache test builds with the backend's own compiler,
+      # so it needs the platform's dependencies.
+      - name: Setup environment
+        if: needs.changed-inputs.outputs.platform == 'true'
+        uses: $/.github/actions/setup-env
+        with:
+          working-directory: ./platform
+
       - name: Test declaration cache and benchmark scripts
         if: needs.changed-inputs.outputs.platform == 'true'
         working-directory: platform

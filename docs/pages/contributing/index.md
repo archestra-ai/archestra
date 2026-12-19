@@ -33,13 +33,17 @@ To discuss an idea before you file it, ask in the [Slack community](https://arch
 
 ## Report a Vulnerability
 
-Send security issues to [security@archestra.ai](mailto:security@archestra.ai), not to public issues, pull requests, or Slack. We keep reports private and never publish them.
+Given the tense situation across the industry caused by AI-driven cybersecurity threats, we revised our policies on December 16, 2026.
 
-Include:
+Unfortunately, like any other IT company right now, we receive a huge number of meaningless AI-generated reports about vulnerabilities that do not exist. We have decided to remove the main incentive behind them: we will not publish security advisories based on external reports, even after the vulnerabilities have been fixed. We know this is an unusual step, and we hope for your understanding. We reserve the right to pay bounties. We continue to fix vulnerabilities as before, proactively run regular penetration tests, and ship patched versions to our users immediately.
+
+If you have a security report, please send it to [security@archestra.ai](mailto:security@archestra.ai). Include:
 
 - The affected Archestra version, and whether you run Docker or Helm.
 - Steps to reproduce, or a minimal proof of concept.
 - The impact, such as unauthorized data access, privilege escalation, or code execution.
+
+If you are evaluating Archestra as a customer and are concerned about security (as we are), please write to [sales@archestra.ai](mailto:sales@archestra.ai). We will gladly provide evidence and information.
 
 ## Bug Bounty
 

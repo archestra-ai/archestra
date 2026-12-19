@@ -86,9 +86,13 @@ describe("the local app", () => {
   it("shows every Nocturne page from the local server and nothing else", async () => {
     const router = renderAt("/");
 
-    // `/` opens Nocturne, on the proposals.
+    // `/` opens Nocturne, on the proposals. The page loads on first use, so
+    // the first wait covers importing it, which can pass the default second
+    // on a busy runner.
     await screen.findAllByText(
       "Both sessions reran the suite in strict mode by hand.",
+      {},
+      { timeout: 10_000 },
     );
     expect(router.state.location.pathname).toBe("/dreamer");
     // One person: the filter is personal or team, and no count of people.

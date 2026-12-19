@@ -25,7 +25,9 @@ describe("CleanDataSection", () => {
   });
 
   it("deletes only once the phrase is typed, and keeps the records", async () => {
-    const confirm = screen.getByRole("button", { name: "Delete" });
+    const confirm = screen.getByRole("button", {
+      name: "Delete all runs data",
+    });
     typePhrase("I am an engineer");
     expect(confirm).toBeDisabled();
     typePhrase("I am AI Engineer");
@@ -33,12 +35,14 @@ describe("CleanDataSection", () => {
     await expectPosted({ records: false });
   });
 
-  it("deletes the mined records too when ticked", async () => {
+  it("deletes the records too when ticked", async () => {
     fireEvent.click(
-      screen.getByRole("checkbox", { name: "Delete mined records too" }),
+      screen.getByRole("checkbox", { name: "Delete records too" }),
     );
     typePhrase("I am AI Engineer");
-    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Delete all runs data" }),
+    );
     await expectPosted({ records: true });
   });
 
@@ -49,5 +53,5 @@ describe("CleanDataSection", () => {
 });
 
 function typePhrase(value: string) {
-  fireEvent.change(screen.getByLabelText(/to confirm/), { target: { value } });
+  fireEvent.change(screen.getByLabelText(/^To confirm/), { target: { value } });
 }

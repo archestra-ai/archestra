@@ -23,6 +23,7 @@ class DreamerSettingsModel {
     minerModelId: string | null;
     runLlmApiKeyId: string | null;
     runModelId: string | null;
+    grouperLlmApiKeyId: string | null;
     grouperModelId: string | null;
     minerBatch: boolean;
     thresholds: DreamerThresholds;

@@ -228,7 +228,12 @@ const DreamerSettingsFieldsSchema = z.object({
   minerModelId: z.string().uuid().nullable(),
   runLlmApiKeyId: z.string().uuid().nullable(),
   runModelId: z.string().uuid().nullable(),
-  /** One of the run's key's models; null for the run's model. */
+  /** Null: the Grouper uses the run's key. */
+  grouperLlmApiKeyId: z.string().uuid().nullable(),
+  /**
+   * A model of the Grouper's key or, when that is null, of the run's key; null
+   * with a null key is the run's model.
+   */
   grouperModelId: z.string().uuid().nullable(),
   /** Mine through OpenRouter's Batch API, where OpenRouter serves the Miner's model. */
   minerBatch: z.boolean(),
@@ -238,7 +243,8 @@ const DreamerSettingsFieldsSchema = z.object({
 export const PutDreamerSettingsBodySchema = DreamerSettingsFieldsSchema.refine(
   (body) =>
     !!body.minerLlmApiKeyId === !!body.minerModelId &&
-    !!body.runLlmApiKeyId === !!body.runModelId,
+    !!body.runLlmApiKeyId === !!body.runModelId &&
+    (!body.grouperLlmApiKeyId || !!body.grouperModelId),
   "Choose a model with each LLM API key",
 );
 export type PutDreamerSettingsBody = z.infer<

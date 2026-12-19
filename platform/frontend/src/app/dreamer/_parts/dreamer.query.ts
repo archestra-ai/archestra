@@ -366,15 +366,37 @@ export function useDreamerSettings() {
   });
 }
 
+/**
+ * Saves the parts of the settings page that are given. Each is cached once
+ * stored, so when the second fails only that one is left to save.
+ */
 export function useSaveDreamerSettings() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (body: shared.PutDreamerSettingsBody) =>
-      put<DreamerSettings>("/api/dreamer/settings", body),
-    onSuccess: (data) => {
-      toast.success("Settings saved");
-      queryClient.setQueryData(dreamerKeys.settings, data);
+    mutationFn: async ({
+      settings,
+      repoAccess,
+    }: {
+      settings?: shared.PutDreamerSettingsBody;
+      repoAccess?: shared.DreamerRepoAccess;
+    }) => {
+      if (settings) {
+        queryClient.setQueryData(
+          dreamerKeys.settings,
+          await put<DreamerSettings>("/api/dreamer/settings", settings),
+        );
+      }
+      if (repoAccess) {
+        queryClient.setQueryData(
+          dreamerKeys.repoAccess,
+          await put<shared.DreamerRepoAccess>(
+            "/api/dreamer/settings/repo-access",
+            repoAccess,
+          ),
+        );
+      }
     },
+    onSuccess: () => toast.success("Settings saved"),
   });
 }
 
@@ -417,25 +439,14 @@ export function useSaveDreamerLocalSettings() {
   });
 }
 
-export function useDreamerRepoAccess() {
+export function useDreamerRepoAccess({ enabled }: { enabled: boolean }) {
   return useQuery({
+    enabled,
     queryKey: dreamerKeys.repoAccess,
     queryFn: async () =>
       (await read<shared.DreamerRepoAccess>({
         url: "/api/dreamer/settings/repo-access",
       })) ?? null,
-  });
-}
-
-export function useSaveDreamerRepoAccess() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (body: shared.DreamerRepoAccess) =>
-      put<shared.DreamerRepoAccess>("/api/dreamer/settings/repo-access", body),
-    onSuccess: (data) => {
-      toast.success("Repository access saved");
-      queryClient.setQueryData(dreamerKeys.repoAccess, data);
-    },
   });
 }
 

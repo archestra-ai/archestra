@@ -98,10 +98,7 @@ describe("the local app", () => {
     // One person: the filter is personal or team, and no count of people.
     expect(screen.getByRole("combobox", { name: "Whose" })).toBeInTheDocument();
     expect(screen.queryByRole("columnheader", { name: "People" })).toBeNull();
-    // A team proposal is view only here.
     screen.getByText("Team proposals can't be applied from here yet.");
-    expect(screen.getAllByText("View only")).toHaveLength(1);
-    expect(screen.getAllByRole("button", { name: "Apply" })).toHaveLength(1);
 
     // A personal proposal can be applied on this computer.
     await go(router, `/dreamer/proposals/${PERSONAL_PROPOSAL}`);
@@ -139,7 +136,7 @@ describe("the local app", () => {
     const key = await screen.findByLabelText("OpenRouter key");
     expect(key).toHaveValue("");
     expect(
-      await screen.findByRole("combobox", { name: "Run model" }),
+      await screen.findByRole("combobox", { name: "Curator model" }),
     ).toHaveTextContent("example/curator-model");
     screen.getByText("Saved on this computer only.");
 

@@ -17,7 +17,7 @@ export function CleanDataSection() {
   const [records, setRecords] = useState(false);
   const clean = useCleanDreamerData();
   return (
-    <section className="flex max-w-2xl flex-col gap-4">
+    <section className="flex max-w-3xl flex-col gap-4">
       <h2 className="text-base font-semibold text-destructive">Danger zone</h2>
       <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-destructive/40 p-4">
         <p className="text-sm text-muted-foreground">
@@ -37,8 +37,8 @@ export function CleanDataSection() {
       <DeleteConfirmDialog
         open={open}
         onOpenChange={setOpen}
-        title="Delete all runs data?"
-        description="Insights and proposals are deleted for everyone. This can't be undone."
+        title="Delete all runs data"
+        confirmLabel="Delete all runs data"
         confirmationPhrase="I am AI Engineer"
         isPending={clean.isPending}
         onConfirm={() =>
@@ -51,7 +51,7 @@ export function CleanDataSection() {
             checked={records}
             onCheckedChange={(next) => setRecords(next === true)}
           />
-          <Label htmlFor={recordsId}>Delete mined records too</Label>
+          <Label htmlFor={recordsId}>Delete records too</Label>
         </div>
       </DeleteConfirmDialog>
     </section>

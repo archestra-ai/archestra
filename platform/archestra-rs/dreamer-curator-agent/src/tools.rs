@@ -986,7 +986,7 @@ impl Tool for SubmitProposalTool {
                     "citations": {"type": "array", "items": {"type": "string"}},
                     "grounding": {
                         "type": "array",
-                        "description": "Concrete facts of this repo or tool the change rests on. evidence: a fact the cited sessions show, only for a handoff.",
+                        "description": "Concrete facts of this repo or tool the change rests on, one fact per entry, each value exactly as the source has it. evidence: a fact the cited sessions show, only for a handoff; its value is a short phrase copied verbatim from the evidence file, not a paraphrase.",
                         "items": {
                             "type": "object",
                             "properties": {

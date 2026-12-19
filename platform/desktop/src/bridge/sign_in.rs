@@ -26,6 +26,10 @@ pub enum SignInError {
     NoTunnelId,
     #[error("Archestra sent a sign-in answer that this program cannot read")]
     Unreadable,
+    #[error(
+        "the device signs in with the sign-in of archestra, which this computer does not have: connect the host from the tray icon, or run `archestra login`"
+    )]
+    AwaitsLogin,
 }
 
 /// How the sign-in asks for the approval.
@@ -35,6 +39,15 @@ pub(crate) struct SignInOptions<'a> {
     pub open_browser: bool,
     /// From the command of a setup dialog in Archestra.
     pub setup_code: Option<&'a str>,
+    /// `archestra` in the background asks, and no person did: at a
+    /// deployment that signs this computer in (`archestra login`), the
+    /// device signs in with that sign-in only, and opens no approval page of
+    /// its own. Its key is rejected when the person revoked this computer,
+    /// and the connect that follows opens the one approval that signs it in
+    /// again; a page of the device beside it would be a second one, with
+    /// another code. The background tries again a minute later, with the
+    /// sign-in of that approval.
+    pub background: bool,
 }
 
 /// Runs the sign-in at `base_url`. With a setup code that Archestra knows,
@@ -50,7 +63,11 @@ pub(crate) async fn sign_in(
     if let Some(home) = std::env::home_dir()
         && let Some(config) = with_grant(&home, http, base_url).await
     {
+        println!("This device is signed in with the sign-in of archestra.");
         return Ok(config);
+    }
+    if options.background && offers_login(base_url).await {
+        return Err(SignInError::AwaitsLogin);
     }
     let loopback = Loopback::bind().await?.landing(Landing::device(base_url));
     let start = control_plane::start_sign_in(
@@ -104,24 +121,48 @@ pub(crate) async fn sign_in(
 
 /// The config of a device that Archestra registered.
 fn config_of(base_url: &str, device: GrantDevice) -> Result<ControlPlaneConfig, SignInError> {
-    if !is_valid_tunnel_id(&device.tunnel_id) || !device.device_key.starts_with(DEVICE_KEY_PREFIX) {
+    let Some(api_key) = device
+        .device_key
+        .filter(|key| key.starts_with(DEVICE_KEY_PREFIX))
+    else {
+        return Err(SignInError::NoTunnelId);
+    };
+    if !is_valid_tunnel_id(&device.tunnel_id) {
         return Err(SignInError::NoTunnelId);
     }
     Ok(ControlPlaneConfig {
         base_url: base_url.to_owned(),
         tunnel_id: device.tunnel_id,
-        api_key: device.device_key,
+        api_key,
+        grant: false,
     })
 }
 
 /// The device signed in with the sign-in of `archestra login`, when this
-/// computer holds one for the deployment: no approval in the browser. None
-/// with no sign-in, or a deployment that does not register a device for it
-/// (from before the route): the approval runs then.
+/// computer holds one for the deployment: no approval in the browser. At a
+/// deployment that takes the grant's tokens for the device ([`grant_device`])
+/// the device gets no key: it authenticates with the `connect` tokens of the
+/// grant, the one credential of the program. None with no sign-in, or a
+/// deployment that does not register a device for it (from before the
+/// route): the approval runs then.
 pub(crate) async fn with_grant(
     home: &std::path::Path,
     http: &reqwest::Client,
     base_url: &str,
+) -> Option<ControlPlaneConfig> {
+    crate::grant::signed_in(home, &crate::connect::remote::origin_of(base_url))?;
+    let without_key = grant_device(base_url).await;
+    with_grant_as(home, http, base_url, without_key).await
+}
+
+/// [`with_grant`], with or without a key as the caller found the deployment
+/// offers ([`grant_device`]): the registration replaces the device, so what
+/// it gives is the device from then on.
+pub(crate) async fn with_grant_as(
+    home: &std::path::Path,
+    http: &reqwest::Client,
+    base_url: &str,
+    without_key: bool,
 ) -> Option<ControlPlaneConfig> {
     crate::grant::signed_in(home, &crate::connect::remote::origin_of(base_url))?;
     let remote = crate::connect::remote::Remote::new(base_url)
@@ -137,20 +178,55 @@ pub(crate) async fn with_grant(
         &token,
         &device_name(),
         std::env::consts::OS,
+        without_key,
     )
     .await
     .inspect_err(|error| warn!(%error, "the device was not registered with the sign-in"))
     .ok()?;
-    if !is_valid_tunnel_id(&device.tunnel_id) || !device.device_key.starts_with(DEVICE_KEY_PREFIX) {
-        warn!("the deployment registered the device with no valid tunnel id or key");
+    let key = match (without_key, device.device_key) {
+        (true, _) => String::new(),
+        (false, Some(key)) if key.starts_with(DEVICE_KEY_PREFIX) => key,
+        (false, _) => {
+            warn!("the deployment registered the device with no valid key");
+            return None;
+        }
+    };
+    if !is_valid_tunnel_id(&device.tunnel_id) {
+        warn!("the deployment registered the device with no valid tunnel id");
         return None;
     }
-    println!("This device is signed in with the sign-in of archestra.");
+    // No line here: a connect with `--events` links the bridge too, and
+    // its stdout is JSON only. The caller says it.
     Some(ControlPlaneConfig {
         base_url: base_url.to_owned(),
         tunnel_id: device.tunnel_id,
-        api_key: device.device_key,
+        api_key: key,
+        grant: without_key,
     })
+}
+
+/// The deployment takes the `connect` tokens of the CLI grant for the
+/// device, which then has no key of its own, as its manifest says. One that
+/// does not answer, or that is from before, does not.
+pub(crate) async fn grant_device(base_url: &str) -> bool {
+    let Ok(remote) = crate::connect::remote::Remote::new(base_url) else {
+        return false;
+    };
+    crate::connect::manifest::fetch(&remote)
+        .await
+        .is_ok_and(|manifest| manifest.cli_grant && manifest.grant_device)
+}
+
+/// The deployment signs this computer in with `archestra login`, as its
+/// manifest says. One that does not answer, or that is from before the
+/// sign-in, does not.
+async fn offers_login(base_url: &str) -> bool {
+    let Ok(remote) = crate::connect::remote::Remote::new(base_url) else {
+        return false;
+    };
+    crate::connect::manifest::fetch(&remote)
+        .await
+        .is_ok_and(|manifest| manifest.cli_grant)
 }
 
 /// What the terminal says while the sign-in waits for the user.
@@ -205,7 +281,7 @@ mod tests {
     #[test]
     fn a_device_needs_a_tunnel_id_and_a_device_key() {
         let device = |device_key: &str, tunnel_id: &str| GrantDevice {
-            device_key: device_key.to_owned(),
+            device_key: Some(device_key.to_owned()),
             tunnel_id: tunnel_id.to_owned(),
         };
         let base = "https://archestra.example.com";

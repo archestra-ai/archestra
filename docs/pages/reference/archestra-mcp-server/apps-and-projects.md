@@ -713,6 +713,7 @@ Additional access requirement: Requires an acting user. Omitting `project_id` cr
 | `timezone` | `string` | Yes | IANA timezone, for example America/Toronto. |
 | `message_template` | `string` | Yes | Prompt sent to the agent on each run. |
 | `enabled` | `boolean` | No | Whether the schedule is enabled. Defaults to true on creation. |
+| `service_account_id` | `string` | No | Run as this service account instead of you. Takes what issuing the account a credential takes. Cannot be changed later. |
 
 #### Output
 

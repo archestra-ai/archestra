@@ -775,8 +775,13 @@ class AgentRuntimeManager {
     // has not been told yet.
     const reconnect: Array<{ key: string; credentialId: string }> = [];
     for (const [key, current] of Object.entries(bundle.credentials)) {
-      if (current.expiresAt - Date.now() > 15 * 60_000) continue;
       const personal = current.scope === "personal";
+      const expiring = current.expiresAt - Date.now() <= 15 * 60_000;
+      // GitHub revokes a user token as soon as anything refreshes the
+      // connection it came from: another run, an MCP install. The run's copy
+      // then fails long before its expiry, so every pass picks up the
+      // connection's current personal value, refreshing only when it expires.
+      if (!expiring && !personal) continue;
       let next: Awaited<ReturnType<typeof resolveCredential>>;
       try {
         next = await resolveCredential({
@@ -784,7 +789,7 @@ class AgentRuntimeManager {
           credentialId: current.credentialId,
           scope: current.scope ?? "organization",
           userId: session.actorUserId,
-          minimumValidityMs: 55 * 60_000,
+          minimumValidityMs: expiring ? 55 * 60_000 : 0,
         });
       } catch (error) {
         if (!(error instanceof GitHubReconnectRequiredError)) throw error;
@@ -796,6 +801,13 @@ class AgentRuntimeManager {
         }
         continue;
       }
+      if (
+        next?.value &&
+        next.value === current.value &&
+        next.expiresAt === current.expiresAt &&
+        !current.reconnectNotified
+      )
+        continue;
       const lost = personal && !next?.value;
       if (lost && !current.reconnectNotified)
         reconnect.push({ key, credentialId: current.credentialId });

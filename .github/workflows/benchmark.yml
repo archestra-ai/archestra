@@ -43,6 +43,7 @@ jobs:
     runs-on: ${{ vars.GCE_RUNNERS == 'on' && 'archestra-gce-16core-spot' || 'ubuntu-24.04-16core' }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch; never for fork PRs.
     permissions:
       contents: read # checkout
+      attestations: read # Verify the deployed slim image before using it as a base.
       packages: write # Publish the benchmark image and cache to the CI registry.
       id-token: write # Workload Identity Federation + GKE credentials
     steps:
@@ -125,18 +126,14 @@ jobs:
 
       - name: Resolve staging deployment facts
         id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           get() { kubectl get deployment archestra-platform -n archestra -o jsonpath="$1"; }
           PLATFORM_IMAGE=$(get '{.spec.template.spec.containers[0].image}')
-          # Staging runs the Kubernetes image (platform-slim), which has no
-          # shell or apk for the runner's RUN steps; the docker run image of
-          # the same tag holds the same code.
-          PLATFORM_IMAGE="${PLATFORM_IMAGE/platform-slim:/platform:}"
-          # Staging pulls through the cluster's Artifact Registry cache of GHCR
-          # (<region>-docker.pkg.dev/<project>/ghcr/<path on ghcr.io>), which
-          # only its nodes may read. The build pulls the same image from GHCR.
-          PLATFORM_IMAGE=$(sed -E 's#^[a-z0-9-]+-docker\.pkg\.dev/[^/]+/ghcr/#ghcr.io/#' <<<"${PLATFORM_IMAGE}")
+          # Staging publishes only the slim variant. The runner adds its own tools.
+          PLATFORM_IMAGE=$(PLATFORM_IMAGE="$PLATFORM_IMAGE" python3 .github/scripts/staging-images.py benchmark)
           PLATFORM_SA=$(get '{.spec.template.spec.serviceAccountName}')
           # The sandbox image staging runs, so sandboxes match the platform build.
           SANDBOX_IMAGE=$(get '{.spec.template.spec.containers[0].env[?(@.name=="ARCHESTRA_CODE_RUNTIME_IMAGE")].value}')

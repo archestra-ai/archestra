@@ -36,6 +36,8 @@ describe("GET /api/connected-clients: Last active", () => {
 
   afterEach(async () => {
     vi.useRealTimers();
+    // A spy left on the model would count the next test's first load.
+    vi.restoreAllMocks();
     await app.close();
   });
 

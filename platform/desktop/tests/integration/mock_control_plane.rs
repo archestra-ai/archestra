@@ -71,6 +71,10 @@ struct Inner {
     sign_in_starts: Vec<Value>,
     /// The PKCE challenge of the last sign-in.
     sign_in_challenge: Option<String>,
+    /// The connect manifest says that the deployment signs this computer
+    /// in (`archestra login`). Else it has no manifest, as an Archestra
+    /// from before `archestra connect`.
+    offers_login: bool,
 }
 
 type Shared = Arc<Mutex<Inner>>;
@@ -93,6 +97,7 @@ impl MockControlPlane {
             )
             .route("/v1/tunnels/{tunnel_id}/poll", get(poll))
             .route("/v1/tunnels/{tunnel_id}/response", post(response))
+            .route("/api/archestra-cli/connect-manifest", get(connect_manifest))
             .route("/api/archestra-cli/{target}", get(download_program))
             .route("/api/archestra-cli/{target}/info", get(program_info))
             .route("/api/desktop-devices/sign-in", post(sign_in_start))
@@ -120,6 +125,7 @@ impl MockControlPlane {
             base_url: self.base_url.clone(),
             tunnel_id: TUNNEL_ID.to_owned(),
             api_key: DEVICE_KEY.to_owned(),
+            grant: false,
         }
     }
 
@@ -176,6 +182,12 @@ impl MockControlPlane {
     /// How many times Archestra removed the device.
     pub fn device_removals(&self) -> u32 {
         self.lock().device_removals
+    }
+
+    /// The deployment signs this computer in with `archestra login`, as its
+    /// connect manifest says.
+    pub fn offer_login(&self) {
+        self.lock().offers_login = true;
     }
 
     /// From now on, the tunnel endpoints answer `401`.
@@ -516,6 +528,19 @@ async fn response(
     }
     inner.responses.insert(request_id, body);
     Json(json!({"status": "ok"})).into_response()
+}
+
+async fn connect_manifest(State(inner): State<Shared>) -> Response {
+    if !inner.lock().expect("the mock state").offers_login {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    Json(json!({
+        "format": 1,
+        "appName": "Archestra",
+        "minProgramVersion": "0.0.1",
+        "cliGrant": true,
+    }))
+    .into_response()
 }
 
 /// The program's half of the sign-in's secret.

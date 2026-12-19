@@ -149,15 +149,11 @@ export { default as dreamerInsightsTable } from "./dreamer-insight";
 export { default as dreamerInsightEntriesTable } from "./dreamer-insight-entry";
 export { default as dreamerLabelsTable } from "./dreamer-label";
 export { default as dreamerMinerBatchesTable } from "./dreamer-miner-batch";
-export { default as dreamerLessonsTable } from "./dreamer-lesson";
-export { default as dreamerLessonEntriesTable } from "./dreamer-lesson-entry";
-export { default as dreamerLessonInsightsTable } from "./dreamer-lesson-insight";
 export { default as dreamerProposalsTable } from "./dreamer-proposal";
-export { default as dreamerProposalLessonsTable } from "./dreamer-proposal-lesson";
+export { default as dreamerProposalInsightsTable } from "./dreamer-proposal-insight";
 export { default as dreamerRecordsTable } from "./dreamer-record";
 export { default as dreamerRunsTable } from "./dreamer-run";
 export { default as dreamerSettingsTable } from "./dreamer-settings";
-export { default as dreamerSetupsTable } from "./dreamer-setup";
 export { default as dreamerTombstonesTable } from "./dreamer-tombstone";
 export { default as encryptionKeyCanariesTable } from "./encryption-key-canary";
 export { default as environmentsTable } from "./environment";
@@ -186,6 +182,7 @@ export {
   interactionUserActivityUsersTable,
 } from "./interaction-user-activity";
 export { default as internalMcpCatalogTable } from "./internal-mcp-catalog";
+export { default as internalMcpCatalogSharedEnvironmentsTable } from "./internal-mcp-catalog-shared-environment";
 export { default as invitationsTable } from "./invitation";
 export {
   jiraChatOpsDeliveriesTable,

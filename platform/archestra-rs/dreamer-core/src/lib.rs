@@ -31,6 +31,7 @@ pub mod fit;
 pub mod grouper;
 pub mod lanes;
 pub mod partition;
+pub mod person;
 pub mod sink;
 pub mod weight;
 
@@ -45,12 +46,13 @@ pub use miner::{
 pub use prompts::{AgentScope, Prompt, curator_agent_system_prompt};
 pub use render::RENDERER_VERSION;
 pub use repo::{CanonicalRepo, NotCanonical, canonical_repo};
-pub use session::{ClaudeCode, Compaction, Event, Role, Session, SessionSource};
+pub use session::{Compaction, Event, Role, Session};
 
 use serde::{Deserialize, Serialize};
 
 /// Who a proposal is for: its one person, or the team of its repository.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum Audience {
     Personal,
@@ -64,6 +66,7 @@ const TEAM_PEOPLE: usize = 2;
 /// A field the host leaves out keeps its default, the numbers of the pipeline; one it no longer
 /// knows (settings stored by an older version) is ignored.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(default)]
 pub struct Thresholds {
     /// A session gets a record from this many typed prompts,
@@ -89,7 +92,7 @@ impl Default for Thresholds {
 
 /// A short hash of the prompt texts and the numbers of the steps: runs with the same version
 /// ran the same pipeline. A test fails when it is out of date.
-pub const PIPELINE_VERSION: &str = "b3d2696c105e";
+pub const PIPELINE_VERSION: &str = "ac146ccab078";
 
 /// The Miner's part of `PIPELINE_VERSION`: a record or checkpoint of another `MINER_VERSION`
 /// is reviewed again from scratch, so changing any other step keeps the Miner's cache.
@@ -98,6 +101,7 @@ pub const MINER_VERSION: &str = "8b8d5794a4f2";
 /// A model call for the host to make: send `prompt`, then pass the answer's text to `apply`
 /// with `id`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Call {
     pub id: String,
     pub prompt: Prompt,

@@ -35,6 +35,10 @@ pub struct ServerLine {
     pub state: String,
     /// Why the MCP server failed.
     pub error: Option<String>,
+    /// The id of its catalog item: the tray icon opens its page. `None` in
+    /// the file of an older program.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel: Option<String>,
 }
 
 /// The program that Archestra serves, when it is not the one that runs.
@@ -56,6 +60,7 @@ impl StateFile {
                     name: server.name.clone(),
                     state: server.state.wire_name().to_owned(),
                     error: server.state.error().map(str::to_owned),
+                    channel: Some(server.channel.clone()).filter(|channel| !channel.is_empty()),
                 })
                 .collect()
         });
@@ -173,11 +178,13 @@ mod tests {
                         name: "local-chrome".to_owned(),
                         state: "running".to_owned(),
                         error: None,
+                        channel: Some("7c1e".to_owned()),
                     },
                     ServerLine {
                         name: "matlab".to_owned(),
                         state: "failed".to_owned(),
                         error: Some("cannot start the program: file not found".to_owned()),
+                        channel: Some("3f02".to_owned()),
                     },
                 ]),
             },

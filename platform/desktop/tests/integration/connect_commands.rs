@@ -880,6 +880,7 @@ fn a_computer_from_before_contexts_uses_the_archestra_of_its_bridge() {
         base_url: world.mock.base_url.clone(),
         tunnel_id: "tunnel_abc".to_owned(),
         api_key: "archestra_dev_key".to_owned(),
+        grant: false,
     })
     .save(&layout::bridge_config_path(&world.computer.home()))
     .expect("bridge config");
@@ -1867,12 +1868,16 @@ fn an_app_that_was_removed_shows_its_setup_left_behind_and_a_disconnect_removes_
         json!({})
     );
     let installed = world.computer.json(&plugins.join("installed_plugins.json"));
+    // By name: on Unix serde_json keeps the order of the file (a crate of the
+    // local app turns on its `preserve_order`), elsewhere it sorts.
+    let mut names: Vec<&String> = installed["plugins"]
+        .as_object()
+        .expect("plugins")
+        .keys()
+        .collect();
+    names.sort();
     assert_eq!(
-        installed["plugins"]
-            .as_object()
-            .expect("plugins")
-            .keys()
-            .collect::<Vec<_>>(),
+        names,
         [
             "Acme Review@acme-skills",
             "acme-skills@acme-skills",
@@ -1936,6 +1941,7 @@ fn the_real_program_installs_itself_connects_and_disconnects() {
         let output = Command::new(program)
             .args(args)
             .env_clear()
+            .env("ARCHESTRA_CLI_CREDENTIAL_STORE", "file")
             .env("HOME", &home)
             .env("PATH", &path)
             .stdin(Stdio::null())

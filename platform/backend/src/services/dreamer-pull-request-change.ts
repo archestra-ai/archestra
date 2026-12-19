@@ -1,4 +1,5 @@
-import { canonicalRepoOf } from "./dreamer-canonical-repo";
+import type { DreamerProposalEdit } from "@archestra/shared/dreamer";
+import { dreamerCore, wireEdit } from "./dreamer-pipeline/core";
 import { DreamerSinkError, type DreamerSinkProposal } from "./dreamer-sink";
 
 /**
@@ -14,7 +15,7 @@ import { DreamerSinkError, type DreamerSinkProposal } from "./dreamer-sink";
 /**
  * Whether the pull request Sink applies the proposal: a shared rule, skill
  * edit, new skill or setup change, with edits, for one repo and a file in
- * it. A personal one is not.
+ * it. A personal one is not, nor a handoff, which edits no file.
  */
 export function acceptsPullRequest(proposal: DreamerSinkProposal): boolean {
   return (
@@ -24,7 +25,7 @@ export function acceptsPullRequest(proposal: DreamerSinkProposal): boolean {
       proposal.changeKind === "new_skill" ||
       proposal.changeKind === "setup") &&
     canonicalOf(proposal.repo) !== null &&
-    repoPathOf(proposal.target) !== null &&
+    dreamerCore.sinkPath(proposal.target, false) !== null &&
     proposal.body.edits.length > 0
   );
 }
@@ -44,102 +45,250 @@ export function hostRepoOf(params: {
   return path.join("/");
 }
 
-/**
- * A path relative to the repo's root, as dreamer-core's `RepoPath` takes it:
- * no leading `/` or `~`, no `.`, `..` or empty parts, no backslash or drive
- * letter. Null for anything else.
- */
-export function repoPathOf(raw: string): string | null {
-  const trimmed = raw.trim();
-  const path = trimmed.startsWith("./") ? trimmed.slice(2) : trimmed;
-  const parts = path.split("/");
-  const bad =
-    !path ||
-    path.startsWith("/") ||
-    path.startsWith("~") ||
-    parts[0].includes(":") ||
-    parts.some((part) => part === "" || part === "." || part === "..") ||
-    /[\\\0]/.test(path);
-  return bad ? null : path;
+/** The git mode of a regular file the Sink writes. */
+export type DreamerFileMode = "100644" | "100755";
+
+/** A file on the branch the pull request starts from. */
+export interface DreamerBaseFile {
+  text: string;
+  mode: DreamerFileMode;
+}
+
+/** A file the pull request writes. */
+export interface DreamerChangedFile extends DreamerBaseFile {
+  path: string;
+  /** Its edits whose text was not in the file and went at its end, from 1. */
+  atEnd: number[];
 }
 
 /**
- * The file with each edit applied in order: an edit's `old` text replaced
- * with its `new` one, and an empty `old` adding `new` at the end. An edit
- * whose `old` text is no longer in the file adds its `new` text at the end
- * too; those edits are returned by number, from 1.
+ * The file at `path` with the edits applied as their fit counted them: each
+ * edit's `old` text found in the file as it is, never in text another edit
+ * wrote, and replaced with its `new` one; an empty `old` adds `new` at the
+ * end. An edit whose `old` text is no longer exactly once in the file adds
+ * what is new in it at the end, unless the file has that already; those
+ * edits are returned by number, from 1.
+ *
+ * @internal exported for tests
  */
-export function applyEdits(
-  file: string,
-  edits: Array<{ old: string; new: string }>,
-): { text: string; atEnd: number[] } {
+export function applyEdits(params: {
+  path: string;
+  file: string;
+  edits: DreamerProposalEdit[];
+}): { text: string; atEnd: number[] } {
+  const { path, file, edits } = params;
   if (edits.length === 0) {
-    throw new DreamerSinkError("The proposal has no edits.");
+    throw new DreamerSinkError(`The proposal has no edits for ${path}.`);
   }
-  let text = file;
-  const atEnd: number[] = [];
-  edits.forEach((edit, index) => {
-    if (edit.old !== "" && text.includes(edit.old)) {
-      text = text.replace(edit.old, () => edit.new);
-      return;
+  const outcome = dreamerCore.applyEdits({ file, edits: edits.map(wireEdit) });
+  if ("rejected" in outcome) {
+    const { rejected } = outcome;
+    throw new DreamerSinkError(
+      typeof rejected === "object" && "overlapping_edits" in rejected
+        ? `Edits ${rejected.overlapping_edits.first + 1} and ${rejected.overlapping_edits.second + 1} of ${path} change the same lines.`
+        : `The proposal's edits of ${path} cannot be applied (${JSON.stringify(rejected)}).`,
+    );
+  }
+  return {
+    text: outcome.applied.text,
+    atEnd: outcome.applied.stale.map((index) => index + 1),
+  };
+}
+
+/**
+ * The text of a file's bytes, or null when they are not UTF-8 text: a
+ * lossy decode would rewrite every byte it could not read.
+ */
+export function utf8TextOf(bytes: Uint8Array): string | null {
+  if (bytes.includes(0)) return null;
+  try {
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
+      bytes,
+    );
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The files the proposal writes, its target first, from the files on the
+ * branch at one commit (`readBase`, null for a file not there). A setup
+ * change edits its target and its `additional_files`, all already on the
+ * branch; a skill edit needs its file; a new skill must not be there yet and
+ * brings its reference files, none of them there yet either. Every file is
+ * read and edited before anything is written, so one that fails fails the
+ * whole change.
+ */
+export async function changedFiles(params: {
+  proposal: DreamerSinkProposal;
+  readBase: (path: string) => Promise<DreamerBaseFile | null>;
+  branch: string;
+}): Promise<DreamerChangedFile[]> {
+  const { proposal, branch } = params;
+  const change = proposal.body;
+  if (proposal.changeKind === "handoff") throw handoffRefusal();
+  const target = dreamerCore.sinkPath(proposal.target, false);
+  if (!target) {
+    throw new DreamerSinkError("The proposal names no file in the repo.");
+  }
+  if (proposal.changeKind !== "setup" && change.additional_files.length > 0) {
+    throw new DreamerSinkError(
+      "Only a setup change edits more than one file of the repo.",
+    );
+  }
+  const edited = [
+    { path: target, edits: change.edits },
+    ...change.additional_files.map((file) => {
+      const path = dreamerCore.sinkPath(file.path, false);
+      if (!path) {
+        throw new DreamerSinkError(`${file.path} is not a file in the repo.`);
+      }
+      return { path, edits: file.edits };
+    }),
+  ];
+  const paths = new Set<string>();
+  for (const { path } of edited) {
+    if (paths.has(path)) {
+      throw new DreamerSinkError(`The proposal edits ${path} more than once.`);
     }
-    text = withAtEnd(text, edit.new);
-    if (edit.old !== "") atEnd.push(index + 1);
-  });
-  return { text, atEnd };
+    paths.add(path);
+  }
+
+  const files = await Promise.all(
+    edited.map(async ({ path, edits }): Promise<DreamerChangedFile> => {
+      const base = await params.readBase(path);
+      switch (proposal.changeKind) {
+        case "new_skill":
+          if (base !== null) {
+            throw new DreamerSinkError(`${path} is already on ${branch}.`);
+          }
+          break;
+        case "skill_edit":
+          if (base === null) {
+            throw new DreamerSinkError(
+              `The skill's file ${path} is not on ${branch}.`,
+            );
+          }
+          break;
+        // A setup change edits files of the repo; it never makes one.
+        case "setup":
+          if (base === null) {
+            throw new DreamerSinkError(`${path} is not on ${branch}.`);
+          }
+          break;
+        case "rule":
+          break;
+      }
+      const { text, atEnd } = applyEdits({
+        path,
+        file: base?.text ?? "",
+        edits,
+      });
+      return { path, text, atEnd, mode: base?.mode ?? "100644" };
+    }),
+  );
+
+  const references =
+    proposal.changeKind === "new_skill"
+      ? (change.new_skill?.references ?? []).map(
+          (reference): DreamerChangedFile => ({
+            path: referencePath(target, reference.file),
+            text: reference.text,
+            mode: "100644",
+            atEnd: [],
+          }),
+        )
+      : [];
+  // A new skill's files are all new: none replaces one already there.
+  for (const { path } of references) {
+    if (paths.has(path)) {
+      throw new DreamerSinkError(
+        `The new skill writes ${path} more than once.`,
+      );
+    }
+    paths.add(path);
+  }
+  await Promise.all(
+    references.map(async ({ path }) => {
+      if ((await params.readBase(path)) !== null) {
+        throw new DreamerSinkError(`${path} is already on ${branch}.`);
+      }
+    }),
+  );
+  return [...files, ...references];
 }
 
 /**
  * Where a new skill's reference files go: `references/<file>` beside its
  * SKILL.md. A file name with a folder in it is refused.
+ *
+ * @internal exported for tests
  */
 export function referencePath(skillFile: string, file: string): string {
   const name = file.trim();
-  if (!name || name.includes("/") || repoPathOf(name) === null) {
+  if (
+    !name ||
+    name.includes("/") ||
+    dreamerCore.sinkPath(name, false) === null
+  ) {
     throw new DreamerSinkError(`${file} is not a reference file name.`);
   }
   return `${parentOf(skillFile)}/references/${name}`;
 }
 
 /**
- * The pull request's title and description: the change, why, how many
- * sessions and people it comes from, and the proposal's page. No cases,
- * quotes from sessions or names: the repo may be public.
+ * The pull request's title and description: the change and every file it
+ * writes, why, how many sessions and people it comes from, the edits to
+ * move by hand, and the proposal's page. No cases, quotes from sessions or
+ * names: the repo may be public.
  */
 export function pullRequestText(params: {
   proposal: DreamerSinkProposal;
-  /** The file the change is in. */
-  path: string;
-  /** The edits whose text was not in the file and went at its end. */
-  atEnd?: number[];
+  /** The files the change writes, its target first, as `changedFiles` gives them. */
+  files: Array<Pick<DreamerChangedFile, "path" | "atEnd">>;
   proposalUrl: string;
 }): { title: string; body: string } {
-  const { proposal, path } = params;
+  const { proposal, files } = params;
+  const [path = proposal.target, ...others] = files.map((file) => file.path);
   const change = proposal.body;
   const skill =
     change.new_skill?.name?.trim() || parentOf(path).split("/").pop() || path;
-  const title =
-    proposal.changeKind === "rule"
-      ? `chore: add a rule to ${path}`
-      : proposal.changeKind === "setup"
-        ? `chore: update ${path}`
-        : proposal.changeKind === "skill_edit"
-          ? `chore: update the ${skill} skill`
-          : `chore: add the ${skill} skill`;
-  const references = change.new_skill?.references.length ?? 0;
-  const what =
-    proposal.changeKind === "rule"
-      ? `Adds this rule to \`${path}\`:\n\n${quote(change.text.trim())}`
-      : proposal.changeKind === "setup"
-        ? `Changes the setup in \`${path}\`.`
-        : proposal.changeKind === "skill_edit"
-          ? `Edits the skill in \`${path}\`.`
-          : `Adds the \`${skill}\` skill in \`${parentOf(path)}\`${references > 0 ? `, with ${countOf(references, "reference file", "reference files")}` : ""}.`;
+  const { title, what } = ((): { title: string; what: string } => {
+    switch (proposal.changeKind) {
+      case "rule":
+        return {
+          title: `chore: add a rule to ${path}`,
+          what: `Adds this rule to \`${path}\`:\n\n${quote(
+            change.edits
+              .map((edit) => edit.new)
+              .join("\n")
+              .trim(),
+          )}`,
+        };
+      case "setup":
+        return {
+          title: `chore: update ${path}${others.length > 0 ? ` and ${countOf(others.length, "other file", "other files")}` : ""}`,
+          what: `Changes the setup in ${listOf([path, ...others])}.`,
+        };
+      case "skill_edit":
+        return {
+          title: `chore: update the ${skill} skill`,
+          what: `Edits the skill in \`${path}\`.`,
+        };
+      case "new_skill":
+        return {
+          title: `chore: add the ${skill} skill`,
+          what: `Adds the \`${skill}\` skill in \`${parentOf(path)}\`${others.length > 0 ? `, with ${countOf(others.length, "reference file", "reference files")}` : ""}.`,
+        };
+      case "handoff":
+        throw handoffRefusal();
+    }
+  })();
   const sections = [
     `**Change.** ${what}`,
-    change.lesson.trim() && `**Why.** ${change.lesson.trim()}`,
+    change.rationale.trim() && `**Why.** ${change.rationale.trim()}`,
     `Seen in ${proposal.supportPieces} of the ${countOf(proposal.corpusPieces, "piece", "pieces")} the run looked at, by ${countOf(proposal.peopleCount, "person", "people")}.`,
-    atEndNote(params.atEnd ?? []),
+    ...files.map(atEndNote),
     `[The proposal in Dreamer](${params.proposalUrl})`,
   ];
   return { title, body: sections.filter(Boolean).join("\n\n") };
@@ -147,30 +296,13 @@ export function pullRequestText(params: {
 
 // === internal ===
 
-/**
- * The repo as `host/owner/repo`: the Curator stores it so; a git remote
- * (a proposal from before) is read the same way.
- */
-/** The canonical `host/owner/repo` of a proposal's repo, or null. */
+/** The proposal's repo as the Curator stored it, `host/owner/repo`, or null. */
 export function canonicalOf(repo: string | null): string | null {
-  if (repo === null) return null;
-  return (
-    canonicalRepoOf(repo) ??
-    (CANONICAL_REPO.test(repo) ? repo.toLowerCase() : null)
-  );
+  return repo === null ? null : dreamerCore.canonicalRepo({ canonical: repo });
 }
-
-const CANONICAL_REPO = /^[^\s/:@]+(\/[^\s/:]+){2,}$/;
 
 function parentOf(path: string): string {
   return path.split("/").slice(0, -1).join("/");
-}
-
-/** `added` after the text, on a line of its own. */
-function withAtEnd(text: string, added: string): string {
-  if (!added.trim()) return text;
-  const head = text === "" || text.endsWith("\n") ? text : `${text}\n`;
-  return added.endsWith("\n") ? `${head}${added}` : `${head}${added}\n`;
 }
 
 function quote(text: string): string {
@@ -184,12 +316,25 @@ function countOf(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`;
 }
 
-/** Which edits went at the end of the file, to move by hand. */
-function atEndNote(atEnd: number[]): string {
+/** Which edits of a file went at its end, to move by hand. */
+function atEndNote(file: Pick<DreamerChangedFile, "path" | "atEnd">): string {
+  const { path, atEnd } = file;
   if (atEnd.length === 0) return "";
   const which =
     atEnd.length === 1
       ? `Edit ${atEnd[0]}`
       : `Edits ${atEnd.slice(0, -1).join(", ")} and ${atEnd[atEnd.length - 1]}`;
-  return `**To move by hand.** ${which}: the text to replace is no longer in the file, so the new text is added at its end. Move it to where it belongs.`;
+  return `**To move by hand.** ${which} of \`${path}\`: the text to replace is no longer in the file, so the new text is added at its end. Move it to where it belongs.`;
+}
+
+/** The paths in code, as `a`, `a` and `b`, or `a`, `b` and `c`. */
+function listOf(paths: string[]): string {
+  const quoted = paths.map((path) => `\`${path}\``);
+  return quoted.length <= 1
+    ? (quoted[0] ?? "")
+    : `${quoted.slice(0, -1).join(", ")} and ${quoted[quoted.length - 1]}`;
+}
+
+function handoffRefusal(): DreamerSinkError {
+  return new DreamerSinkError("A handoff is not opened as a pull request.");
 }

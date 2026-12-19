@@ -11,6 +11,7 @@ import {
   type LoopbackRedirect,
   newRequestSecret,
 } from "@/services/loopback-sign-in";
+import { grantDeviceKeyHash } from "@/services/desktop-mcp/desktop-device-grant-auth";
 import { ApiError, type ConnectionSetupPlatform } from "@/types";
 import {
   DESKTOP_DEVICE_KEY_PREFIX,
@@ -50,25 +51,32 @@ class DesktopDeviceSignInService {
    * Registers the device of the `archestra` program that holds a CLI grant,
    * with no approval: the grant is the person's approval. As an approved
    * sign-in, it replaces an earlier device of the same user.
+   *
+   * `withoutKey`: the program authenticates its device with the `connect`
+   * tokens of its grant (`grantId`), and gets no device key: the device is
+   * bound to that grant ({@link grantDeviceKeyHash}), and no key of it
+   * exists.
    */
   async registerForGrant(params: {
     userId: string;
     organizationId: string;
+    grantId: string;
     deviceName: string;
     platform: ConnectionSetupPlatform;
-  }) {
+    withoutKey?: boolean;
+  }): Promise<{ deviceKey?: string; tunnelId: string }> {
     const deviceKey = `${DESKTOP_DEVICE_KEY_PREFIX}${randomBytes(32).toString("base64url")}`;
     const device = await DesktopDeviceModel.replaceForUser({
       organizationId: params.organizationId,
       userId: params.userId,
       name: params.deviceName,
       platform: params.platform,
-      keyHash: desktopTunnelService.hashDeviceKey(deviceKey),
+      keyHash: params.withoutKey
+        ? grantDeviceKeyHash(params.grantId)
+        : desktopTunnelService.hashDeviceKey(deviceKey),
     });
-    return {
-      deviceKey,
-      tunnelId: desktopTunnelService.tunnelIdForDevice(device.id),
-    };
+    const tunnelId = desktopTunnelService.tunnelIdForDevice(device.id);
+    return params.withoutKey ? { tunnelId } : { deviceKey, tunnelId };
   }
 
   /**
@@ -98,12 +106,19 @@ class DesktopDeviceSignInService {
         device: { deviceName: params.deviceName, platform: params.platform },
         expired: SETUP_CODE_EXPIRED,
       });
+      const deviceKey = `${DESKTOP_DEVICE_KEY_PREFIX}${randomBytes(32).toString("base64url")}`;
+      const device = await DesktopDeviceModel.replaceForUser({
+        organizationId: owner.organizationId,
+        userId: owner.userId,
+        name: params.deviceName,
+        platform: params.platform,
+        keyHash: desktopTunnelService.hashDeviceKey(deviceKey),
+      });
       return {
-        approved: await this.registerForGrant({
-          ...owner,
-          deviceName: params.deviceName,
-          platform: params.platform,
-        }),
+        approved: {
+          deviceKey,
+          tunnelId: desktopTunnelService.tunnelIdForDevice(device.id),
+        },
       };
     }
     const id = randomBytes(24).toString("hex");

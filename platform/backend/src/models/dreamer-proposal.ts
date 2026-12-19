@@ -1,19 +1,20 @@
-import { and, asc, eq, sql } from "drizzle-orm";
+import {
+  type DreamerChangeKind,
+  type DreamerHandoffOwner,
+  type DreamerProposalBody,
+  DreamerProposalBodySchema,
+  type DreamerScope,
+} from "@archestra/shared/dreamer";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import db, { schema } from "@/database";
-import type {
-  DreamerChangeKind,
-  DreamerPieceSnapshot,
-  DreamerProposalBody,
-  DreamerScope,
-} from "@/types/dreamer";
+import type { DreamerPieceSnapshot } from "@/types/dreamer";
 import {
   type DreamerOwnerFilter,
   type DreamerViewer,
   dreamerVisibility,
   proposalCanonicalRepo,
-  proposalOneRepo,
+  proposalCitesPiece,
   proposalPeople,
-  proposalPeopleCount,
   proposalPieces,
   qualified,
 } from "./dreamer-visibility";
@@ -21,12 +22,13 @@ import {
 class DreamerProposalModel {
   /**
    * The proposals of the run (or of every run). With an insight, those made
-   * from it: a lesson of theirs came from it.
+   * from it; with ids, those of them.
    */
   static async findAll(params: {
     viewer: DreamerViewer;
     runId?: string;
     insightId?: string;
+    ids?: string[];
     owner?: DreamerOwnerFilter;
   }) {
     const rows = await db
@@ -39,13 +41,15 @@ class DreamerProposalModel {
           params.runId === undefined
             ? undefined
             : eq(schema.dreamerProposalsTable.runId, params.runId),
+          params.ids === undefined
+            ? undefined
+            : inArray(schema.dreamerProposalsTable.id, params.ids),
           params.insightId === undefined
             ? undefined
             : sql`exists (
-                select 1 from ${schema.dreamerProposalLessonsTable} fpl
-                join ${schema.dreamerLessonInsightsTable} fli on fli.lesson_id = fpl.lesson_id
-                where fpl.proposal_id = ${qualified(schema.dreamerProposalsTable.id)}
-                  and fli.insight_id = ${params.insightId}
+                select 1 from ${schema.dreamerProposalInsightsTable} fpi
+                where fpi.proposal_id = ${qualified(schema.dreamerProposalsTable.id)}
+                  and fpi.insight_id = ${params.insightId}
               )`,
         ),
       )
@@ -53,15 +57,15 @@ class DreamerProposalModel {
         asc(schema.dreamerProposalsTable.createdAt),
         asc(schema.dreamerProposalsTable.id),
       );
-    return rows.map(asRead);
+    return rows.map((row) => asRead(params.viewer, row));
   }
 
   /**
-   * Every proposal of the organization's finished runs, with what tells whether a newer one supersedes it: its run's number, its
-   * intent and fingerprint, and its live citations' one canonical repo,
-   * pieces and people. The owner filter does not narrow the rows (a proposal
-   * the filter leaves out still supersedes); `ownerKept` says whether it
-   * keeps each.
+   * Every proposal of the organization's finished runs, as only what tells
+   * whether a newer one supersedes it: its run's number, its intent and
+   * fingerprint, and its live citations' one canonical repo, pieces and
+   * people. The owner filter does not narrow the rows (a proposal the filter
+   * leaves out still supersedes); `ownerKept` says whether it keeps each.
    */
   static async findOfFinishedRuns(params: {
     viewer: DreamerViewer;
@@ -71,13 +75,17 @@ class DreamerProposalModel {
     const runs = schema.dreamerRunsTable;
     const rows = await db
       .select({
-        ...proposalColumns(),
+        id: table.id,
+        runId: table.runId,
         runSeq: runs.seq,
+        changeKind: table.changeKind,
+        recipient: sql<DreamerHandoffOwner | null>`${table.body} -> 'handoff' ->> 'owner'`,
+        scope: table.scope,
+        canonicalRepo: proposalCanonicalRepo(),
+        citedPeople: proposalPeople(),
         intentKey: table.intentKey,
         fingerprint: table.fingerprint,
-        canonicalRepo: proposalCanonicalRepo(),
         pieces: proposalPieces({ intentPrompts: true }),
-        citedPeople: proposalPeople(),
         ownerKept: sql<boolean>`coalesce(${
           dreamerVisibility.proposalOwner(params.viewer, params.owner) ??
           sql`true`
@@ -89,31 +97,12 @@ class DreamerProposalModel {
         and(dreamerVisibility.proposal(params.viewer), eq(runs.status, "done")),
       )
       .orderBy(asc(table.createdAt), asc(table.id));
-    return rows.map(
-      ({
-        runSeq,
-        intentKey,
-        fingerprint,
-        canonicalRepo,
-        pieces,
-        citedPeople,
-        ownerKept,
-        ...row
-      }) => {
-        const proposal = asRead(row);
-        const identity: DreamerProposalIdentity = {
-          runSeq,
-          changeKind: proposal.changeKind,
-          scope: proposal.scope,
-          canonicalRepo,
-          citedPeople,
-          intentKey,
-          fingerprint,
-          pieces,
-        };
-        return { proposal, identity, ownerKept };
-      },
-    );
+    return rows.map(({ id, runId, ownerKept, ...identity }) => ({
+      id,
+      runId,
+      ownerKept,
+      identity: identity satisfies DreamerProposalIdentity,
+    }));
   }
 
   /** The proposal, when it is of the viewer's organization. */
@@ -128,7 +117,54 @@ class DreamerProposalModel {
         ),
       )
       .limit(1);
-    return proposal ? asRead(proposal) : null;
+    return proposal ? asRead(params.viewer, proposal) : null;
+  }
+
+  /**
+   * The entries of the insights the proposal was made from whose pieces its
+   * live citations name, each with its insight; the proposal is one the
+   * viewer may see.
+   */
+  static async findCitedInsightEntries(proposalId: string) {
+    const proposals = schema.dreamerProposalsTable;
+    const links = schema.dreamerProposalInsightsTable;
+    const entries = schema.dreamerInsightEntriesTable;
+    const records = schema.dreamerRecordsTable;
+    return db
+      .select({
+        insightId: entries.insightId,
+        recordId: entries.recordId,
+        entryId: entries.entryId,
+      })
+      .from(proposals)
+      .innerJoin(links, eq(links.proposalId, proposals.id))
+      .innerJoin(entries, eq(entries.insightId, links.insightId))
+      .innerJoin(records, eq(records.id, entries.recordId))
+      .where(
+        and(
+          eq(proposals.id, proposalId),
+          eq(records.organizationId, proposals.organizationId),
+          proposalCitesPiece({
+            userId: records.userId,
+            pieceKey: records.sessionId,
+          }),
+        ),
+      )
+      .orderBy(
+        asc(entries.createdAt),
+        asc(entries.recordId),
+        asc(entries.entryId),
+      );
+  }
+
+  /** The insights the proposal was made from. */
+  static async findInsightIds(proposalId: string): Promise<string[]> {
+    const links = schema.dreamerProposalInsightsTable;
+    const rows = await db
+      .select({ insightId: links.insightId })
+      .from(links)
+      .where(eq(links.proposalId, proposalId));
+    return rows.map((row) => row.insightId);
   }
 }
 
@@ -138,6 +174,8 @@ export default DreamerProposalModel;
 export type DreamerProposalIdentity = {
   runSeq: number;
   changeKind: DreamerChangeKind;
+  /** Whom a handoff is for: a handoff for someone else is another intent. */
+  recipient: DreamerHandoffOwner | null;
   scope: DreamerScope;
   /** The one canonical repo its live citations bind to, or null. */
   canonicalRepo: string | null;
@@ -152,27 +190,30 @@ export type DreamerProposalIdentity = {
 // === internal ===
 
 /**
- * A proposal as it is read: its repo only when all its live citations bind
- * to one, and its body says its scope and holds no entry ids of the people
- * it cites.
+ * A proposal as the viewer reads it: its body checked, its repo only when
+ * all its live citations bind to one, and how many people they come from
+ * and whether the viewer is one.
  */
 function asRead<
   T extends {
-    scope: DreamerScope;
     repo: string | null;
-    oneRepo: boolean;
+    canonicalRepo: string | null;
+    citedPeople: string[];
     body: DreamerProposalBody;
   },
->({ oneRepo, ...row }: T): Omit<T, "oneRepo"> {
-  const { cases: _, ...body } = row.body;
-  const to = body.to;
+>(
+  viewer: DreamerViewer,
+  { canonicalRepo, citedPeople, ...row }: T,
+): Omit<T, "canonicalRepo" | "citedPeople"> & {
+  peopleCount: number;
+  fromViewer: boolean;
+} {
   return {
     ...row,
-    repo: oneRepo ? row.repo : null,
-    body:
-      typeof to === "object" && to !== null && !Array.isArray(to)
-        ? { ...body, to: { ...to, scope: row.scope } }
-        : body,
+    repo: canonicalRepo === null ? null : row.repo,
+    body: DreamerProposalBodySchema.parse(row.body),
+    peopleCount: citedPeople.length,
+    fromViewer: citedPeople.includes(viewer.userId),
   };
 }
 
@@ -184,16 +225,11 @@ function proposalColumns() {
     changeKind: table.changeKind,
     scope: table.scope,
     repo: table.repo,
-    oneRepo: proposalOneRepo(),
+    canonicalRepo: proposalCanonicalRepo(),
+    citedPeople: proposalPeople(),
     target: table.target,
     body: table.body,
     supportPieces: table.sessionsN,
     corpusPieces: table.sessionsM,
-    peopleCount: proposalPeopleCount(),
-    lessonIds: sql<string[]>`coalesce((
-      select json_agg(pl.lesson_id order by pl.lesson_id)
-      from ${schema.dreamerProposalLessonsTable} pl
-      where pl.proposal_id = ${qualified(table.id)}
-    ), '[]'::json)`,
   };
 }

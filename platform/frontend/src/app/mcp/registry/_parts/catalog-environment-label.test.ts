@@ -1,6 +1,9 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { resolveCatalogEnvironmentLabel } from "./catalog-environment-label";
+import {
+  resolveCatalogEnvironmentLabel,
+  resolveSharedEnvironmentNames,
+} from "./catalog-environment-label";
 
 const envs = [
   { id: "prod", name: "Production" },
@@ -57,5 +60,40 @@ describe("resolveCatalogEnvironmentLabel", () => {
         environments: envs,
       }),
     ).toBeNull();
+  });
+});
+
+describe("resolveSharedEnvironmentNames", () => {
+  it("names the environments a server is shared with", () => {
+    expect(
+      resolveSharedEnvironmentNames({
+        sharedEnvironmentIds: ["staging", "prod"],
+        environments: envs,
+      }),
+    ).toEqual(["Production", "Staging"]);
+  });
+
+  it("is empty for a server that is not shared", () => {
+    expect(
+      resolveSharedEnvironmentNames({
+        sharedEnvironmentIds: [],
+        environments: envs,
+      }),
+    ).toEqual([]);
+    expect(
+      resolveSharedEnvironmentNames({
+        sharedEnvironmentIds: undefined,
+        environments: envs,
+      }),
+    ).toEqual([]);
+  });
+
+  it("leaves out an environment that is no longer in the list", () => {
+    expect(
+      resolveSharedEnvironmentNames({
+        sharedEnvironmentIds: ["deleted", "prod"],
+        environments: envs,
+      }),
+    ).toEqual(["Production"]);
   });
 });

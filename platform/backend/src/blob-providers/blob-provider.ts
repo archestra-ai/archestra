@@ -1,12 +1,12 @@
 import { randomUUID } from "node:crypto";
-import type { BlobProviderType } from "@archestra/shared";
+import { type BlobProviderType, trimTrailingSlashes } from "@archestra/shared";
 
 /**
- * A configured object storage destination that features write files to and,
- * for the log archive, read them back from.
+ * A configured object storage destination that features write files to and
+ * read them back from.
  *
- * Each provider type implements {@link putObject}, {@link getObject} and
- * {@link deleteObject};
+ * Each provider type implements {@link putObject}, {@link getObject},
+ * {@link deleteObject} and {@link listObjects};
  * everything else (key layout, connection tests) is shared here, so a new
  * provider type is one small subclass plus a registry entry
  * (`./registry.ts`). Keys passed in are relative: the provider adds its own
@@ -18,15 +18,38 @@ export abstract class BlobProvider {
 
   constructor(protected readonly keyPrefix: string) {}
 
-  /** Write (or overwrite) one object; returns its full key and a URI for it. */
+  /**
+   * Write one object; returns its full key and a URI for it. An existing
+   * object is overwritten unless `ifAbsent` is set, in which case the write
+   * fails with {@link BlobAlreadyExistsError} and leaves the object untouched.
+   */
   async put(params: {
     key: string;
     body: Buffer | string;
     contentType: string;
+    ifAbsent?: boolean;
   }): Promise<{ key: string; location: string }> {
-    const key = this.fullKey(params.key);
-    await this.putObject({ ...params, key });
+    const key = this.keyFor(params.key);
+    try {
+      await this.putObject({
+        key,
+        body: params.body,
+        contentType: params.contentType,
+        ifAbsent: params.ifAbsent ?? false,
+      });
+    } catch (error) {
+      if (params.ifAbsent && this.isAlreadyExists(error)) {
+        throw new BlobAlreadyExistsError(key);
+      }
+      throw error;
+    }
     return { key, location: this.locationOf(key) };
+  }
+
+  /** The full key of a relative one: the provider's prefix applied. */
+  keyFor(key: string): string {
+    const relative = key.replace(/^\/+/, "");
+    return this.keyPrefix ? `${this.keyPrefix}/${relative}` : relative;
   }
 
   /**
@@ -38,16 +61,39 @@ export abstract class BlobProvider {
     return this.getObject(fullKey);
   }
 
+  /** Delete one object by its full key. A missing object is not an error. */
+  async delete(fullKey: string): Promise<void> {
+    try {
+      await this.deleteObject(fullKey);
+    } catch (error) {
+      if (!this.isObjectMissing(error)) throw error;
+    }
+  }
+
+  /**
+   * The objects directly inside a folder (a relative key prefix), not those
+   * of its subfolders. `name` is the object's key within the folder.
+   */
+  async list(folder: string): Promise<BlobListing[]> {
+    const prefix = `${trimTrailingSlashes(this.keyFor(folder))}/`;
+    const objects = await this.listObjects(prefix);
+    return objects.map((object) => ({
+      ...object,
+      name: object.key.slice(prefix.length),
+    }));
+  }
+
   /**
    * Prove the configuration works the way features use it: write a small
    * object under the provider's prefix and delete it again.
    */
   async testConnection(): Promise<void> {
-    const key = this.fullKey(`.archestra-connection-test/${randomUUID()}.txt`);
+    const key = this.keyFor(`.archestra-connection-test/${randomUUID()}.txt`);
     await this.putObject({
       key,
       body: "Blob provider connection test. Safe to delete.\n",
       contentType: "text/plain",
+      ifAbsent: false,
     });
     await this.deleteObject(key);
   }
@@ -67,11 +113,22 @@ export abstract class BlobProvider {
    */
   abstract isObjectMissing(error: unknown): boolean;
 
-  /** Write one object at a full key (prefix already applied). */
+  /**
+   * Whether a write with `ifAbsent` failed because the object already
+   * exists.
+   */
+  protected abstract isAlreadyExists(error: unknown): boolean;
+
+  /**
+   * Write one object at a full key (prefix already applied). With `ifAbsent`
+   * the store itself must refuse to replace an existing object, so that two
+   * concurrent writers cannot both succeed.
+   */
   protected abstract putObject(params: {
     key: string;
     body: Buffer | string;
     contentType: string;
+    ifAbsent: boolean;
   }): Promise<void>;
 
   /** Read one object at a full key (prefix already applied). */
@@ -80,12 +137,27 @@ export abstract class BlobProvider {
   /** Delete one object at a full key (prefix already applied). */
   protected abstract deleteObject(key: string): Promise<void>;
 
+  /**
+   * Every object whose full key is `prefix` plus a name without a `/`, read
+   * to the last page.
+   */
+  protected abstract listObjects(prefix: string): Promise<BlobObject[]>;
+
   /** A human-readable URI of an object, e.g. `s3://bucket/key`. */
   protected abstract locationOf(key: string): string;
+}
 
-  private fullKey(key: string): string {
-    const relative = key.replace(/^\/+/, "");
-    return this.keyPrefix ? `${this.keyPrefix}/${relative}` : relative;
+/** One stored object, by its full key. */
+export type BlobObject = { key: string; size: number; modifiedAt: Date };
+
+/** A listed object with its name inside the listed folder. */
+export type BlobListing = BlobObject & { name: string };
+
+/** A write with `ifAbsent` found an object already at the key. */
+export class BlobAlreadyExistsError extends Error {
+  constructor(key: string) {
+    super(`An object already exists at "${key}"`);
+    this.name = "BlobAlreadyExistsError";
   }
 }
 

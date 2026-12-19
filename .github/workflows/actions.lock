@@ -27,10 +27,12 @@ workflows:
         - 'actions/attest-build-provenance@v4.2.2'
         - 'actions/checkout@v7.0.1'
         - 'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333'
+        - 'actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce'
         - 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9'
         - 'archestra-ai/.github@v1.50.0'
         - 'azure/artifact-signing-action@v2.0.0'
         - 'azure/login@v3.1.0'
+        - 'pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115'
         - 'swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0'
     '.github/workflows/build-m-files-vaf-add-on.yml':
         - 'actions/attest-build-provenance@v4.2.2'
@@ -118,7 +120,7 @@ workflows:
         - 'swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0'
     '.github/workflows/merge-queue-flaky-tests.yml':
         - 'actions/checkout@v7.0.1'
-        - 'actions/create-github-app-token@v3.4.0'
+        - 'actions/create-github-app-token@v3.5.0'
     '.github/workflows/model-catalog-check.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce'
@@ -146,7 +148,7 @@ workflows:
         - 'actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9'
         - 'actions/checkout@v7.0.1'
         - 'actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce'
-        - 'archestra-ai/.github@v1.50.0'
+        - 'archestra-ai/.github@v1.54.0'
         - 'docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550'
         - 'pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115'
         - 'swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0'
@@ -190,7 +192,7 @@ workflows:
         - 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9'
     '.github/workflows/queue-flaky-test-fixes.yml':
         - 'actions/checkout@v7.0.1'
-        - 'actions/create-github-app-token@v3.4.0'
+        - 'actions/create-github-app-token@v3.5.0'
     '.github/workflows/random-issue-pr-assignee.yml':
         - 'actions/github-script@v9.0.0'
     '.github/workflows/refresh-os-packages.yml':
@@ -207,7 +209,7 @@ workflows:
         - 'archestra-ai/.github@v1.50.0'
     '.github/workflows/requeue-after-runner-loss.yml':
         - 'actions/checkout@v7.0.1'
-        - 'actions/create-github-app-token@v3.4.0'
+        - 'actions/create-github-app-token@v3.5.0'
     '.github/workflows/retry-nightly-platform-e2e.yml':
         - 'archestra-ai/.github@v1.53.1'
     '.github/workflows/stale-dependabot-prs.yml':
@@ -228,7 +230,7 @@ workflows:
         - 'archestra-ai/.github@4bdcab608c379908ba10ad970a9b4c4ad73be342'
     '.github/workflows/trigger-website-deploy.yml':
         - 'actions/checkout@v7.0.1'
-        - 'archestra-ai/.github@v1.50.0'
+        - 'archestra-ai/.github@v1.54.0'
     '.github/workflows/update-client-versions.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce'
@@ -287,6 +289,11 @@ dependencies:
         commit: 'sha1-3d3c42e5aac5ba805825da76410c181273ba90b1'
         owner_id: 44036562
         repo_id: 197814629
+    'actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e':
+        ref: 'v3.5.0'
+        commit: 'sha1-acaece7d8da19e4b5d04e168913c70a76932682e'
+        owner_id: 44036562
+        repo_id: 642580244
     'actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc':
         ref: 'v3.4.0'
         commit: 'sha1-f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc'
@@ -295,6 +302,11 @@ dependencies:
     'actions/create-github-app-token@v3.4.0':
         ref: 'v3.4.0'
         commit: 'sha1-f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc'
+        owner_id: 44036562
+        repo_id: 642580244
+    'actions/create-github-app-token@v3.5.0':
+        ref: 'v3.5.0'
+        commit: 'sha1-acaece7d8da19e4b5d04e168913c70a76932682e'
         owner_id: 44036562
         repo_id: 642580244
     'actions/dependency-review-action@v5.0.1':
@@ -408,6 +420,13 @@ dependencies:
         commit: 'sha1-8a50e04a391b58b54f5e3c896efb56e9b0d69d3d'
         owner_id: 216022683
         repo_id: 1192166927
+    'archestra-ai/.github@v1.54.0':
+        ref: 'v1.54.0'
+        commit: 'sha1-a91c5000fe788baa09b4f7761d275f21841e5faf'
+        owner_id: 216022683
+        repo_id: 1192166927
+        uses:
+            - 'actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e'
     'astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951':
         ref: 'v10.4.2'
         commit: 'sha1-36300bab3f61b84e19f32b6bd26b7897f3c7e951'

@@ -1,3 +1,7 @@
+import type {
+  DreamerApplyState,
+  DreamerSinkId,
+} from "@archestra/shared/dreamer";
 import {
   index,
   jsonb,
@@ -7,7 +11,6 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
-import type { DreamerApplyState, DreamerSinkId } from "@/types/dreamer";
 import dreamerProposalsTable from "./dreamer-proposal";
 import organizationsTable from "./organization";
 import usersTable from "./user";
@@ -32,7 +35,7 @@ const dreamerAppliesTable = pgTable(
     /** What the Sink made, such as the pull request. */
     url: text("url"),
     error: text("error"),
-    /** The Sink's own data, to read the state later: a pull request's number. */
+    /** The Sink's own data for checking later where its apply is. */
     ref: jsonb("ref").$type<Record<string, unknown>>(),
     /** Who applied it last. Nulled rather than cascaded. */
     userId: text("user_id").references(() => usersTable.id, {

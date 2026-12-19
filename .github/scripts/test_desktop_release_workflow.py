@@ -172,7 +172,7 @@ class ReleaseStepTests(unittest.TestCase):
             "release list --repo archestra-ai/archestra --json tagName,isDraft "
             f'--jq .[] | select(.isDraft and .tagName == "{TAG}") | .tagName',
             f"release create {TAG} --repo archestra-ai/archestra --target {SHA} "
-            f"--title Archestra Desktop v{VERSION} --notes-file {notes} --draft",
+            f"--title desktop: v{VERSION} --notes-file {notes} --draft",
             f"release upload {TAG} " + " ".join(f"dist/{name}" for name in RELEASE_FILES)
             + " dist/SHA256SUMS --repo archestra-ai/archestra",
             f"release edit {TAG} --repo archestra-ai/archestra --draft=false --latest=false",
@@ -626,10 +626,10 @@ class WorkflowPolicyTests(unittest.TestCase):
         build = JOBS["build"]
         rows = re.findall(r"- target: (\S+)\n\s+runner: (\S+)\n\s+file: (\S+)\n", build)
         self.assertEqual(sorted(rows), sorted([
-            ("aarch64-apple-darwin", "macos-latest", "archestra-darwin-arm64"),
-            ("x86_64-apple-darwin", "macos-latest", "archestra-darwin-x86_64"),
+            ("aarch64-apple-darwin", "macos-latest-xlarge", "archestra-darwin-arm64"),
+            ("x86_64-apple-darwin", "macos-latest-xlarge", "archestra-darwin-x86_64"),
             ("aarch64-unknown-linux-musl", "ubuntu-24.04-arm-32core", "archestra-linux-arm64"),
-            ("x86_64-unknown-linux-musl", "ubuntu-24.04", "archestra-linux-x86_64"),
+            ("x86_64-unknown-linux-musl", "ubuntu-24.04-16core", "archestra-linux-x86_64"),
             ("aarch64-pc-windows-msvc", "windows-latest", "archestra-windows-arm64.exe"),
             ("x86_64-pc-windows-msvc", "windows-latest", "archestra-windows-x86_64.exe"),
         ]))

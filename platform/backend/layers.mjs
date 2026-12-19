@@ -151,8 +151,6 @@ const layerTable = [
       "src/agents/incoming-email/constants.ts",
       // The run link the app MCP backing resync (models-upper) reads.
       "src/services/apps/app-run-link.ts",
-      // The canonical repo identity the dreamer evidence model matches on.
-      "src/services/dreamer-canonical-repo.ts",
     ],
   },
   {
@@ -305,6 +303,8 @@ const layerTable = [
       "src/task-queue/periodic-tasks.ts",
       "src/task-queue/task-interrupted-error.ts",
       "src/task-queue/task-reschedule.ts",
+      // Building a blob provider from its row and secret, for the file store.
+      "src/blob-providers/resolve.ts",
       // Active-use tracking belongs with the MCP runtime that owns hibernation.
       "src/services/mcp-active-use.ee.ts",
     ],
@@ -801,6 +801,7 @@ const layerTable = [
       "src/services/jira-chatops-outbound.ts",
       "src/services/jwks-validator.ts",
       "src/services/knowledge-base-access.ts",
+      "src/services/knowledge-file-bytes.ts",
       "src/services/knowledge-file-ingestion.ts",
       "src/services/knowledge-settings.ts",
       "src/services/limit-access.ts",
@@ -830,6 +831,7 @@ const layerTable = [
       "src/services/oauth-revocation-rate-limit.ts",
       "src/services/oauth-service-account.ts",
       "src/services/oauth-token-rate-limit.ts",
+      "src/services/organization-stored-files.ts",
       "src/services/project.ts",
       "src/services/request-attribution-labels.ts",
       "src/services/resource-ownership.ts",
@@ -837,7 +839,6 @@ const layerTable = [
       "src/services/role-assignment.ts",
       "src/services/routing-plan-cache.ts",
       "src/services/schedule-trigger-access.ts",
-      "src/services/schedule-trigger-management.ts",
       "src/services/scheduled-run-conversation.ts",
       "src/services/skill-publication-backfill.ts",
       "src/services/skill-publication.ts",

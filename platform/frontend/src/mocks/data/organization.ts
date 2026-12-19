@@ -34,6 +34,7 @@ export function makeOrganization(
     iacManagedLabel: null,
     playwrightMcpEnabled: true,
     allowChatFileUploads: true,
+    fileStorageBlobProviderId: null,
     allowUnauthenticatedLlmProxyRequests: false,
     keepMediaInLogs: false,
     blockUnpricedModels: false,

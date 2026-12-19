@@ -16,6 +16,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve as resolvePath } from "node:path";
 import { getGithubWebOrigin } from "@archestra/shared";
+import type { DreamerRepoAccess } from "@archestra/shared/dreamer";
 import config from "@/config";
 import {
   createRepositoryInstallationToken,
@@ -23,12 +24,9 @@ import {
   resolveInstallationToken,
 } from "@/integrations/github/app-auth";
 import logger from "@/logging";
+import type { CanonicalRepo } from "@/models/dreamer-canonical-repo";
 import RuntimeCredentialConnectionModel from "@/models/runtime-credential-connection";
 import RuntimeCredentialDefinitionModel from "@/models/runtime-credential-definition";
-import {
-  type CanonicalRepo,
-  canonicalRepoOf,
-} from "@/services/dreamer-canonical-repo";
 import { ApiError } from "@/types";
 
 /**
@@ -55,17 +53,6 @@ type RepoAbstainReason =
 
 export type RepoAbstain = { kind: "abstain"; reason: RepoAbstainReason };
 
-/** The dreamer settings that decide which repositories may be read, and how. */
-export type RepoAccessSettings = {
-  githubAppConfigId: string | null;
-  /**
-   * The only repos read with the App. A session can name any repo, so
-   * without an entry here the App's token is never used for it; null reads
-   * public github.com repos anonymously only.
-   */
-  repoAllowlist: readonly string[] | null;
-};
-
 /** Where a repository is cloned from: an https remote on its GitHub host. */
 export type RepoRemote = { webOrigin: string; owner: string; name: string };
 
@@ -91,7 +78,7 @@ export async function materializeRepoCheckout(
   params: {
     organizationId: string;
     repo: CanonicalRepo;
-    settings: RepoAccessSettings;
+    settings: DreamerRepoAccess;
     commitSha?: string;
   },
   options: {
@@ -104,10 +91,8 @@ export async function materializeRepoCheckout(
   } = {},
 ): Promise<RepoCheckout | RepoAbstain> {
   const { organizationId, repo, settings } = params;
-  // Entries are canonical `host/owner/repo`, or any remote spelling of one.
-  const allowlist = settings.repoAllowlist?.map(
-    (entry) => canonicalRepoOf(entry) ?? entry.trim().toLowerCase(),
-  );
+  // Entries are stored canonical (`host/owner/repo`).
+  const allowlist = settings.repoAllowlist ?? undefined;
   if (allowlist && !allowlist.includes(repo)) return abstain("not_allowlisted");
   // A forged session can name any repo: only an admin's entry lends it the App.
   const appMayRead = allowlist !== undefined && allowlist.length > 0;

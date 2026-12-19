@@ -164,6 +164,14 @@ const INTERNAL_DISCOVERY_COLUMNS_OMIT = {
   skillsRefreshGeneration: true,
 } as const;
 
+// Synced separately via InternalMcpCatalogSharedEnvironmentModel.
+const SharedEnvironmentIdsInputSchema = z
+  .array(z.string().uuid())
+  .optional()
+  .describe(
+    "Additional environments whose agents, MCP gateways and apps may use this server's tools. The server keeps running under its own environment's rules. Omit to leave the current set unchanged; pass [] to stop sharing. The Default environment and the server's own environment cannot be listed.",
+  );
+
 export const SelectInternalMcpCatalogSchema = createSelectSchema(
   schema.internalMcpCatalogTable,
 )
@@ -197,6 +205,9 @@ export const SelectInternalMcpCatalogSchema = createSelectSchema(
         }),
       )
       .default([]),
+    // The additional environments the server is shared with, loaded from the
+    // junction table. Never holds the home environment (`environmentId`).
+    sharedEnvironmentIds: z.array(z.string().uuid()),
     authorName: z.string().nullable().optional(),
     /** The author, in the shape shared by every major object. */
     createdBy: CreatedByNullableSchema.optional(),
@@ -257,6 +268,7 @@ const InsertInternalMcpCatalogSchemaBase = createInsertSchema(
     // Teams for team scope (synced separately). A bare id keeps whatever level
     // is already stored for that team; an object sets it explicitly.
     teams: z.array(CatalogTeamInputSchema).optional(),
+    sharedEnvironmentIds: SharedEnvironmentIdsInputSchema,
   })
   .omit({
     createdAt: true,
@@ -329,6 +341,7 @@ const UpdateInternalMcpCatalogSchemaBase = createUpdateSchema(
     desktopConfig: DesktopMcpConfigSchema.nullable().optional(),
     // Labels are synced separately via McpCatalogLabelModel
     labels: z.array(CatalogLabelSchema).optional(),
+    sharedEnvironmentIds: SharedEnvironmentIdsInputSchema,
   })
   .omit({
     id: true,

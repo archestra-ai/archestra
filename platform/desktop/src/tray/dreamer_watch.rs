@@ -2,80 +2,61 @@
 //! long poll that Archestra answers as soon as one waits for this computer,
 //! as the MCP bridge waits for its MCP messages. Each is written to the
 //! files here at once ([`crate::dreamer::apply_waiting`]), and then
-//! `changed` brings the menu up to date. It runs on a thread of its own for
-//! as long as the tray icon runs, with the current context of each turn.
+//! `changed` brings the menu up to date.
+//!
+//! The polls carry the device key, which is in the credential store of the
+//! system: the tray icon does not read it (on macOS its app is another
+//! program than `archestra` for the Keychain, which would ask the person for
+//! their password). So `archestra dreamer watch` polls, as a child of the
+//! tray icon for as long as the tray icon runs, and prints a line for each
+//! apply. Its stdin is a pipe that ends with the tray icon, and so does it.
 
+use std::io::{BufRead, BufReader};
 use std::path::Path;
+use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use crate::contexts;
-use crate::dreamer::Handled;
-use crate::sessions::api::Api;
+/// The pause before the watch starts again after it ended.
+const RESTART: Duration = Duration::from_secs(15);
 
-/// The wait each poll asks for; Archestra holds it for less, below the
-/// timeout of its load balancer.
-const WAIT: Duration = Duration::from_secs(30);
-/// The pause before the next poll when there is nothing to poll, or the
-/// poll or a report failed.
-const PAUSE: Duration = Duration::from_secs(15);
-
-/// Starts the polls.
+/// Starts the watch, and starts it again whenever it ends.
 pub fn start(home: &Path, changed: impl Fn() + Send + 'static) {
     let home = home.to_owned();
     std::thread::spawn(move || {
-        let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-        else {
-            tracing::warn!("the tray icon cannot wait for Dreamer proposals");
-            return;
-        };
-        let mut handled = Handled::default();
         loop {
-            match runtime.block_on(poll_once(&home, &mut handled)) {
-                Polled::Applied => changed(),
-                Polled::Nothing => {}
-                Polled::Pause => std::thread::sleep(PAUSE),
+            if let Err(error) = watch(&home, &changed) {
+                tracing::warn!(%error, "the tray icon cannot wait for Dreamer proposals");
             }
+            std::thread::sleep(RESTART);
         }
     });
 }
 
-enum Polled {
-    /// Proposals came and were applied (or failed), and reported.
-    Applied,
-    /// The wait ended with none.
-    Nothing,
-    /// No signed-in context, or the poll or a report failed.
-    Pause,
-}
-
-async fn poll_once(home: &Path, handled: &mut Handled) -> Polled {
-    let Some(context) = contexts::load(home)
-        .ready()
-        .ok()
-        .and_then(|contexts| contexts.current().cloned())
-    else {
-        return Polled::Pause;
-    };
-    let Ok(api) = Api::new(home, &context) else {
-        return Polled::Pause;
-    };
-    if !api.is_signed_in() {
-        return Polled::Pause;
+/// One run of `archestra dreamer watch`, until it ends.
+fn watch(home: &Path, changed: &impl Fn()) -> std::io::Result<()> {
+    let mut command = Command::new(super::program_to_start(home));
+    command
+        .args(["dreamer", "watch"])
+        // Held until the watch ends: the pipe ends with the tray icon.
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // A run from the tray icon never opens a console window.
+        command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
     }
-    match api.dreamer_waiting(WAIT).await {
-        Ok(proposals) if proposals.is_empty() => Polled::Nothing,
-        Ok(proposals) => {
-            if crate::dreamer::apply_waiting(home, &api, &proposals, handled).await {
-                Polled::Applied
-            } else {
-                Polled::Pause
+    let mut child = command.spawn()?;
+    let _stdin = child.stdin.take();
+    if let Some(stdout) = child.stdout.take() {
+        for line in BufReader::new(stdout).lines() {
+            if line?.trim() == "applied" {
+                changed();
             }
         }
-        Err(error) => {
-            tracing::debug!(%error, "the tray icon could not wait for Dreamer proposals");
-            Polled::Pause
-        }
     }
+    let status = child.wait()?;
+    tracing::debug!(%status, "the watch of the Dreamer proposals ended");
+    Ok(())
 }

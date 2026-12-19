@@ -3,30 +3,12 @@
 
 use serde::{Deserialize, Serialize};
 
-/// How bad a problem was. Records mined before severities existed read as `Minor`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Severity {
-    Nit,
-    #[default]
-    Minor,
-    Major,
-    Blocker,
-}
-
-impl Severity {
-    fn score(self) -> f64 {
-        match self {
-            Self::Nit => 0.15,
-            Self::Minor => 0.40,
-            Self::Major => 0.75,
-            Self::Blocker => 1.00,
-        }
-    }
-}
+/// The severity feature: problems are not graded, so every insight scores as a minor one.
+const SEVERITY: f64 = 0.40;
 
 /// `N` supporting pieces out of `M` eligible pieces in the same repository and window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Support {
     pub supporting: u64,
     pub eligible: u64,
@@ -43,6 +25,7 @@ impl Support {
 
 /// The friction counters of one supporting piece.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct PieceFriction {
     pub tool_errors: u32,
     pub user_interruptions: u32,
@@ -55,6 +38,7 @@ impl PieceFriction {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct WeightInputs {
     pub support: Support,
     pub distinct_users: u32,
@@ -63,18 +47,22 @@ pub struct WeightInputs {
     pub age_days: f64,
     /// One per supporting piece; none means no friction.
     pub frictions: Vec<PieceFriction>,
-    /// One per supporting problem; none reads as `Minor`.
-    pub severities: Vec<Severity>,
 }
 
 /// The linear combination of the features.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(default)]
 pub struct Coefficients {
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub support: f64,
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub severity: f64,
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub spread: f64,
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub friction: f64,
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub recency: f64,
 }
 
@@ -92,22 +80,24 @@ impl Default for Coefficients {
 
 /// A field the host leaves out keeps its default.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(default)]
 pub struct WeightConfig {
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub coefficients: Coefficients,
     /// An insight below this weight gets no proposal.
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub w_min: f64,
-    /// A new skill needs at least this weight.
-    pub new_skill_w_min: f64,
-    pub min_lines: u32,
+    /// The budget at `w = 1`.
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub max_lines: u32,
+    /// Convexity of `B(w)`: low weights buy disproportionately few lines.
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub gamma: f64,
-    /// Files longer than this many lines may grow only proportionally less.
-    pub target_soft_cap: u32,
-    /// A rule changes at most this many lines, whatever its budget.
-    pub rule_max_lines: u32,
-    /// A setup fix changes at most this many lines, whatever its budget.
-    pub setup_max_lines: u32,
+    /// `E`: the hard ceiling in lines of a file an agent loads into its context (a rule file, a
+    /// skill). No edit may grow such a file past it.
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub context_cap: u32,
 }
 
 impl Default for WeightConfig {
@@ -115,13 +105,9 @@ impl Default for WeightConfig {
         Self {
             coefficients: Coefficients::default(),
             w_min: 0.20,
-            new_skill_w_min: 0.45,
-            min_lines: 2,
             max_lines: 120,
             gamma: 1.5,
-            target_soft_cap: 150,
-            rule_max_lines: 10,
-            setup_max_lines: 15,
+            context_cap: 150,
         }
     }
 }
@@ -146,38 +132,34 @@ impl WeightConfig {
                 "coefficients must be finite and >= 0",
             ));
         }
-        if ![self.w_min, self.new_skill_w_min]
-            .iter()
-            .all(|x| (0.0..=1.0).contains(x))
-        {
-            return Err(WeightError::InvalidConfig(
-                "w_min and new_skill_w_min must be in [0, 1]",
-            ));
+        if !(0.0..=1.0).contains(&self.w_min) {
+            return Err(WeightError::InvalidConfig("w_min must be in [0, 1]"));
         }
-        if self.min_lines > self.max_lines {
-            return Err(WeightError::InvalidConfig("min_lines > max_lines"));
+        if self.max_lines == 0 {
+            return Err(WeightError::InvalidConfig("max_lines must be >= 1"));
         }
-        if !self.gamma.is_finite() || self.gamma <= 0.0 {
-            return Err(WeightError::InvalidConfig("gamma must be finite and > 0"));
+        if !self.gamma.is_finite() || self.gamma < 1.0 {
+            return Err(WeightError::InvalidConfig("gamma must be finite and >= 1"));
         }
-        if self.target_soft_cap == 0 {
-            return Err(WeightError::InvalidConfig("target_soft_cap must be >= 1"));
+        if self.context_cap == 0 {
+            return Err(WeightError::InvalidConfig("context_cap must be >= 1"));
         }
         Ok(())
     }
 
-    /// `B = round(MIN + (MAX - MIN) * w^gamma)`.
+    /// `B = max(1, round(max_lines * w^gamma))`.
     pub fn budget(&self, w: Weight) -> LineBudget {
-        let span = f64::from(self.max_lines.saturating_sub(self.min_lines));
-        let b = f64::from(self.min_lines) + span * w.0.powf(self.gamma);
-        // `as` saturates; b is within [min_lines, max_lines] for a valid config.
-        LineBudget(b.round() as u32)
+        let b = f64::from(self.max_lines) * w.0.powf(self.gamma);
+        // `as` saturates; b is within [0, max_lines] for a valid config.
+        LineBudget((b.round() as u32).max(1))
     }
 }
 
 /// `w(I)`, always within [0, 1].
 #[derive(Clone, Copy, Debug, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(try_from = "f64", into = "f64")]
+#[cfg_attr(feature = "ts", ts(as = "f64"))]
 pub struct Weight(f64);
 
 impl Weight {
@@ -208,6 +190,7 @@ impl From<Weight> for f64 {
 
 /// How many lines a proposal may change.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct LineBudget(pub u32);
 
 pub fn weight(inputs: &WeightInputs, config: &WeightConfig) -> Result<Weight, WeightError> {
@@ -220,11 +203,9 @@ pub fn weight(inputs: &WeightInputs, config: &WeightConfig) -> Result<Weight, We
     let f_recency = 0.5_f64.powf(inputs.age_days.max(0.0) / 30.0);
     let f_friction =
         (mean(inputs.frictions.iter().map(|f| f.value())).unwrap_or(0.0) / 5.0).min(1.0);
-    let f_severity =
-        mean(inputs.severities.iter().map(|s| s.score())).unwrap_or(Severity::default().score());
     let c = config.coefficients;
     let w = c.support * f_support
-        + c.severity * f_severity
+        + c.severity * SEVERITY
         + c.spread * f_spread
         + c.friction * f_friction
         + c.recency * f_recency;
@@ -249,7 +230,6 @@ mod tests {
         days: u32,
         age_days: f64,
         frictions: Vec<PieceFriction>,
-        severity: Severity,
     ) -> WeightInputs {
         WeightInputs {
             support,
@@ -257,7 +237,6 @@ mod tests {
             distinct_days: days,
             age_days,
             frictions,
-            severities: vec![severity],
         }
     }
 
@@ -273,7 +252,7 @@ mod tests {
     }
 
     #[test]
-    fn golden_low_noise_nit_is_rejected() {
+    fn golden_low_noise_is_rejected() {
         let config = WeightConfig::default();
         let i = inputs(
             Support {
@@ -284,10 +263,9 @@ mod tests {
             1,
             60.0,
             vec![],
-            Severity::Nit,
         );
         let w = weight(&i, &config).unwrap();
-        assert_weight(w, 0.1335);
+        assert_weight(w, 0.196);
         assert!(w.value() < config.w_min);
     }
 
@@ -304,15 +282,14 @@ mod tests {
             4,
             5.0,
             vec![friction(1, 0), friction(2, 1)],
-            Severity::Major,
         );
         let w = weight(&i, &config).unwrap();
-        assert_weight(w, 0.61559);
-        assert_eq!(config.budget(w), LineBudget(59));
+        assert_weight(w, 0.52809);
+        assert_eq!(config.budget(w), LineBudget(46));
     }
 
     #[test]
-    fn golden_high_fatal_repo_blocker() {
+    fn golden_high_repo_issue() {
         let config = WeightConfig::default();
         let i = inputs(
             Support {
@@ -323,40 +300,10 @@ mod tests {
             10,
             1.0,
             vec![friction(6, 0)],
-            Severity::Blocker,
         );
         let w = weight(&i, &config).unwrap();
-        assert_weight(w, 0.997716);
-        assert_eq!(config.budget(w), LineBudget(120));
-    }
-
-    #[test]
-    fn missing_severity_reads_as_minor() {
-        #[derive(Deserialize)]
-        struct Problem {
-            #[serde(default)]
-            severity: Severity,
-        }
-        let legacy: Problem = serde_json::from_str("{}").unwrap();
-        assert_eq!(legacy.severity, Severity::Minor);
-        let tagged: Problem = serde_json::from_str(r#"{"severity":"blocker"}"#).unwrap();
-        assert_eq!(tagged.severity, Severity::Blocker);
-
-        let config = WeightConfig::default();
-        let mut i = inputs(
-            Support {
-                supporting: 0,
-                eligible: 0,
-            },
-            0,
-            0,
-            0.0,
-            vec![],
-            Severity::Minor,
-        );
-        let explicit = weight(&i, &config).unwrap();
-        i.severities.clear();
-        assert_eq!(weight(&i, &config).unwrap(), explicit);
+        assert_weight(w, 0.847716);
+        assert_eq!(config.budget(w), LineBudget(94));
     }
 
     #[test]
@@ -371,7 +318,6 @@ mod tests {
             1,
             f64::NAN,
             vec![],
-            Severity::Nit,
         );
         assert!(matches!(
             weight(&i, &config),
@@ -379,18 +325,39 @@ mod tests {
         ));
         assert!(Weight::new(1.5).is_err());
         assert!(serde_json::from_str::<Weight>("-0.1").is_err());
-        let bad = WeightConfig {
-            target_soft_cap: 0,
-            ..WeightConfig::default()
-        };
-        assert!(bad.validate().is_err());
+        let invalid = [
+            WeightConfig {
+                max_lines: 0,
+                ..WeightConfig::default()
+            },
+            WeightConfig {
+                gamma: 0.99,
+                ..WeightConfig::default()
+            },
+            WeightConfig {
+                gamma: f64::INFINITY,
+                ..WeightConfig::default()
+            },
+            WeightConfig {
+                context_cap: 0,
+                ..WeightConfig::default()
+            },
+            WeightConfig {
+                w_min: 1.1,
+                ..WeightConfig::default()
+            },
+        ];
+        for bad in invalid {
+            assert!(bad.validate().is_err(), "{bad:?}");
+        }
         assert!(WeightConfig::default().validate().is_ok());
     }
 
     #[test]
-    fn budget_spans_min_to_max() {
+    fn budget_spans_one_to_max() {
         let config = WeightConfig::default();
-        assert_eq!(config.budget(Weight::new(0.0).unwrap()), LineBudget(2));
+        assert_eq!(config.budget(Weight::new(0.0).unwrap()), LineBudget(1));
+        assert_eq!(config.budget(Weight::new(0.5).unwrap()), LineBudget(42));
         assert_eq!(config.budget(Weight::new(1.0).unwrap()), LineBudget(120));
     }
 }

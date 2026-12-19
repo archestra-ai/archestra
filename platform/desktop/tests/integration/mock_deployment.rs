@@ -254,6 +254,11 @@ impl MockDeployment {
         self.lock().plans.insert(client_id.to_owned(), plan);
     }
 
+    /// The plan an approval of the app gives now.
+    pub fn plan(&self, client_id: &str) -> Option<Value> {
+        self.lock().plans.get(client_id).cloned()
+    }
+
     /// What the person decides in the browser: `approved`, `denied` or
     /// `expired` (no answer comes, and the request has expired), after
     /// `steps` short waits.

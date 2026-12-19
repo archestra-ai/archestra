@@ -11,35 +11,48 @@ import {
   OrganizationModel,
 } from "@/models";
 import CodingSessionModel from "@/models/coding-session";
+import { dreamerPromptHash } from "@/models/dreamer-evidence";
 import DreamerRunModel from "@/models/dreamer-run";
 import {
   signedInDevice,
   sha256,
 } from "@/routes/session-upload/session-upload.test-helpers";
 import { encodeOpenAiCodexCredential } from "@/services/openai-codex-credentials";
-import { describe, expect, test } from "@/test";
+import { test as baseTest, describe, expect } from "@/test";
+import { publishOver } from "@/test/dreamer-evidence";
+import { dreamerProposalBody } from "@/test/dreamer-proposal-body";
 import { useMswServer } from "@/test/msw";
 import type { DreamerCitation } from "@/types/dreamer";
 import { dreamerService } from "./dreamer";
-import { mineSession, resolveMiner } from "./session-upload-dreamer";
+import { askOf, resolveModel } from "./dreamer-pipeline/run/calls";
+import { mineSession } from "./session-upload-dreamer";
 
 const BASE_URL = "https://llm.test/v1";
 const MODEL = "dreamer-model";
 const server = useMswServer();
 
+/** `owner`: what `setup` makes on its default route. */
+const test = baseTest.extend<{ owner: Awaited<ReturnType<typeof setup>> }>({
+  owner: async (
+    { makeOrganization, makeUser, makeSecret, makeLlmProviderApiKey },
+    use,
+  ) => {
+    await use(
+      await setup({
+        makeOrganization,
+        makeUser,
+        makeSecret,
+        makeLlmProviderApiKey,
+      }),
+    );
+  },
+});
+
 describe("mineSession", () => {
   test("reviews an uploaded session into a dreamer record, and an unchanged piece costs no call again", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    owner,
   }) => {
-    const { organizationId, userId, deviceId } = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
+    const { organizationId, userId, deviceId } = owner;
     const model = serveModel(
       '{"tasks": [{"id": "", "did": "built the page", "steps": "ran the tests"}]}',
     );
@@ -127,17 +140,8 @@ describe("mineSession", () => {
   });
 
   test("a piece that grew is reviewed on from its last review, and keeps the ids it gave", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    owner,
   }) => {
-    const owner = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     let answer = '{"tasks": [{"id": "", "did": "built the page"}]}';
     const model = serveModelBy(() => answer);
     const id = await upload({ ...owner, prompts: 3 });
@@ -164,17 +168,8 @@ describe("mineSession", () => {
   });
 
   test("a piece whose start changed is reviewed again from scratch, under ids its record never gave", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    owner,
   }) => {
-    const owner = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     let answer = '{"tasks": [{"id": "", "did": "built the page"}]}';
     const model = serveModelBy(() => answer);
     const id = await upload({ ...owner, prompts: 3 });
@@ -203,17 +198,8 @@ describe("mineSession", () => {
   });
 
   test("a piece another Miner reviewed is reviewed again from scratch", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    owner,
   }) => {
-    const owner = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     const model = serveModel(
       '{"tasks": [{"id": "", "did": "built the page"}]}',
     );
@@ -240,17 +226,8 @@ describe("mineSession", () => {
   });
 
   test("a piece that fell below the Miner's thresholds loses the Miner's record, with no call and no tombstone", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    owner,
   }) => {
-    const owner = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     const model = serveModel(
       '{"tasks": [{"id": "", "did": "built the page"}]}',
     );
@@ -266,17 +243,8 @@ describe("mineSession", () => {
   });
 
   test("keeps no record of a session the Miner finds private, and never reviews it again", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    owner,
   }) => {
-    const owner = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     const model = serveModel('{"skip": "medical"}');
     const id = await upload({ ...owner, prompts: 3 });
 
@@ -296,17 +264,8 @@ describe("mineSession", () => {
   });
 
   test("reviews each piece between two compactions as a session of its own", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    owner,
   }) => {
-    const owner = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     // Prompts are labeled by their place in the whole session: U4 is the
     // second prompt of the second piece, U0 the first of the first.
     const model = serveModel(
@@ -346,17 +305,9 @@ describe("mineSession", () => {
   });
 
   test("a piece the Miner finds private after it had a record is retracted: the proposals citing it lose it, and one citing only it goes", async ({
-    makeOrganization,
+    owner,
     makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
   }) => {
-    const owner = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     let answer = '{"tasks": [{"id": "", "did": "built the page"}]}';
     const model = serveModelBy(() => answer);
     const id = await upload({ ...owner, prompts: 3 });
@@ -367,7 +318,6 @@ describe("mineSession", () => {
       userId,
       canonicalRepo: "example.com/org/demo",
       day: "2026-12-01",
-      contentHash: null,
     });
     const onlyHers = await proposal(owner.organizationId, [
       cite(owner.userId, "s1"),
@@ -381,6 +331,7 @@ describe("mineSession", () => {
       targetType: "proposal",
       targetId: onlyHers,
       label: "good",
+      pieces: [{ userId: owner.userId, pieceKey: "s1" }],
     });
 
     answer = '{"skip": "medical"}';
@@ -411,17 +362,8 @@ describe("mineSession", () => {
   });
 
   test("a session its person deleted is never published again, nor sent to the model", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    owner,
   }) => {
-    const owner = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     const model = serveModel(
       '{"tasks": [{"id": "", "did": "built the page"}]}',
     );
@@ -429,8 +371,8 @@ describe("mineSession", () => {
       organizationId: owner.organizationId,
       userId: owner.userId,
     };
-    const sent = {
-      sessionId: "s1",
+    const piece = { ...caller, pieceKey: "s1" };
+    const record = {
       repo: "git@example.com:org/demo.git",
       project: "demo",
       day: "2026-12-01",
@@ -439,16 +381,20 @@ describe("mineSession", () => {
       minerVersion: "cli",
       tasks: [{ id: "t0", did: "built the page", skill: null, steps: "" }],
       problems: [],
+      friction: 0,
+      promptHashes: [0, 1, 2].map((position) =>
+        dreamerPromptHash({
+          sessionId: "s1",
+          position,
+          text: `prompt ${position}`,
+        }),
+      ),
     };
-    expect(
-      await dreamerService.saveRecords({ caller, records: [sent] }),
-    ).toEqual({ created: 1, updated: 0 });
-    const [record] = await db.select().from(schema.dreamerRecordsTable);
-    await dreamerService.deleteRecord({ caller, id: record.id });
+    expect(await publishOver({ piece, record })).toBe("created");
+    const [stored] = await db.select().from(schema.dreamerRecordsTable);
+    await dreamerService.deleteRecord({ caller, id: stored.id });
 
-    expect(
-      await dreamerService.saveRecords({ caller, records: [sent] }),
-    ).toEqual({ created: 0, updated: 0 });
+    expect(await publishOver({ piece, record })).toBe("tombstoned");
     const id = await upload({ ...owner, prompts: 3 });
     await mine(id);
 
@@ -457,17 +403,8 @@ describe("mineSession", () => {
   });
 
   test("a piece no longer in the session loses its record, and leaves no tombstone", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    owner,
   }) => {
-    const owner = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     serveModel('{"tasks": [{"id": "", "did": "built the page"}]}');
     const id = await upload({ ...owner, prompts: 6, compactAfter: 3 });
     await mine(id);
@@ -493,17 +430,8 @@ describe("mineSession", () => {
   });
 
   test("prompts of a retracted piece never reach the Miner again, however the session is cut anew", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    owner,
   }) => {
-    const owner = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     const model = serveModel(
       '{"tasks": [{"id": "", "did": "built the page"}]}',
     );
@@ -539,17 +467,8 @@ describe("mineSession", () => {
   });
 
   test("prompts a piece withdrew as it grew never reach the Miner, though its record knew fewer", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    owner,
   }) => {
-    const owner = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     let answer = '{"tasks": [{"id": "", "did": "built the page"}]}';
     const model = serveModelBy(() => answer);
     const id = await upload({ ...owner, prompts: 3 });
@@ -571,17 +490,8 @@ describe("mineSession", () => {
   });
 
   test("a prompt typed again in another piece is not withdrawn with the first", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    owner,
   }) => {
-    const owner = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     const answers = [
       '{"skip": "medical"}',
       '{"tasks": [{"id": "", "did": "built the page"}]}',
@@ -605,17 +515,8 @@ describe("mineSession", () => {
   });
 
   test("a session with a tombstone whose prompts are unknown is not reviewed, however it is cut", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    owner,
   }) => {
-    const owner = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     const model = serveModel(
       '{"tasks": [{"id": "", "did": "built the page"}]}',
     );
@@ -642,17 +543,8 @@ describe("mineSession", () => {
   });
 
   test("a piece whose day is not a date is never sent to the model", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    owner,
   }) => {
-    const owner = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     const model = serveModel(
       '{"tasks": [{"id": "", "did": "built the page"}]}',
     );
@@ -738,7 +630,11 @@ async function mine(codingSessionId: string) {
   if (!claimed) throw new Error("the run was not claimed");
   await mineSession({
     codingSessionId,
-    ask: await resolveMiner(session.organizationId),
+    ask: askOf(
+      await resolveModel(session.organizationId, "miner"),
+      "dreamer:miner",
+      { id: run.id, claim: claimed.claim, stage: "miner" },
+    ),
     signal: new AbortController().signal,
     lease: { id: run.id, claim: claimed.claim },
   });
@@ -763,7 +659,7 @@ async function proposal(
       scope: "personal",
       repo: null,
       target: "CLAUDE.md",
-      body: { text: "Run the page tests first." },
+      body: dreamerProposalBody(),
       sessionsN: 1,
       sessionsM: 1,
       citations,

@@ -239,6 +239,27 @@ impl Drop for HttpFixture {
     }
 }
 
+/// Runs `command` to its end, as [`Command::output`] does. A program this
+/// test has just copied can be "Text file busy" for a moment: the tests of
+/// this binary share one process, and a test that starts a child at that
+/// moment hands it the descriptor of the copy until the child execs. Start
+/// it again then, for up to 5 s. Only Unix has the error.
+#[cfg(unix)]
+pub fn output_of(command: &mut Command) -> std::process::Output {
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        match command.output() {
+            Err(error)
+                if error.kind() == std::io::ErrorKind::ExecutableFileBusy
+                    && std::time::Instant::now() < deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            result => return result.expect("the program runs"),
+        }
+    }
+}
+
 pub fn free_port() -> u16 {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
     listener.local_addr().expect("address").port()

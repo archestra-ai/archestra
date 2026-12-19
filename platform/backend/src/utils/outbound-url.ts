@@ -10,6 +10,10 @@ import {
   isLoopbackAddress,
   isPrivateOrLoopbackHostname,
 } from "@/utils/network";
+import {
+  isAllowlistedPrivateDestination,
+  type PrivateDestinationAllowlist,
+} from "@/utils/private-destination-allowlist";
 
 /**
  * Why an outbound URL was refused.
@@ -68,7 +72,13 @@ type PinnedOutboundDispatcher =
  * resolves to a private address still passes. Egress policy is the backstop
  * for that; this stops the obvious and much more common cases.
  */
-export function validateOutboundUrl(rawUrl: string): OutboundUrlValidation {
+export function validateOutboundUrl(
+  rawUrl: string,
+  options: {
+    /** Private destinations the operator approved for this caller. */
+    privateAllowlist?: PrivateDestinationAllowlist;
+  } = {},
+): OutboundUrlValidation {
   let url: URL;
   try {
     url = new URL(rawUrl);
@@ -92,7 +102,15 @@ export function validateOutboundUrl(rawUrl: string): OutboundUrlValidation {
 
   if (
     isPrivateOrLoopbackHostname(url.hostname) &&
-    !(allowLocalTargets && isLoopbackHost(url.hostname))
+    !(allowLocalTargets && isLoopbackHost(url.hostname)) &&
+    !(
+      options.privateAllowlist &&
+      isAllowlistedPrivateDestination({
+        hostname: url.hostname,
+        address: url.hostname.replace(/^\[(.*)\]$/, "$1"),
+        allowlist: options.privateAllowlist,
+      })
+    )
   ) {
     return { ok: false, reason: "private_or_loopback_host" };
   }
@@ -119,6 +137,8 @@ export async function createPinnedOutboundDispatcher(params: {
   hostname: string;
   /** Defaults to the dev-only loopback relaxation; pass false to always refuse loopback. */
   allowLoopback?: boolean;
+  /** Private destinations the operator approved for this caller. */
+  privateAllowlist?: PrivateDestinationAllowlist;
 }): Promise<PinnedOutboundDispatcher> {
   const normalizedHostname = params.hostname.replace(/^\[(.*)\]$/, "$1");
   let addresses: { address: string; family: number }[];
@@ -133,8 +153,18 @@ export async function createPinnedOutboundDispatcher(params: {
   if (addresses.length === 0) {
     return { ok: false, reason: "unresolved_host" };
   }
-  const allowed = addresses.every(({ address }) =>
-    isAllowedOutboundAddress(address, { allowLoopback: params.allowLoopback }),
+  const { privateAllowlist } = params;
+  const allowed = addresses.every(
+    ({ address }) =>
+      isAllowedOutboundAddress(address, {
+        allowLoopback: params.allowLoopback,
+      }) ||
+      (privateAllowlist !== undefined &&
+        isAllowlistedPrivateDestination({
+          hostname: normalizedHostname,
+          address,
+          allowlist: privateAllowlist,
+        })),
   );
   if (!allowed) {
     return { ok: false, reason: "private_or_loopback_host" };

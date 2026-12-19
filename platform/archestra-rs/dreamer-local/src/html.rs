@@ -278,6 +278,7 @@ struct Skip<'a> {
     detail: &'a str,
 }
 
+#[derive(Default)]
 struct Gathered<'a> {
     routed: Vec<&'a Value>,
     rejected: Vec<&'a Value>,
@@ -289,15 +290,7 @@ struct Gathered<'a> {
 }
 
 fn gather(scopes: &[Value]) -> Gathered<'_> {
-    let mut g = Gathered {
-        routed: Vec::new(),
-        rejected: Vec::new(),
-        abstained: Vec::new(),
-        routed_insights: HashSet::new(),
-        skipped_by_insight: HashMap::new(),
-        skip_counts: BTreeMap::new(),
-        failures: Vec::new(),
-    };
+    let mut g = Gathered::default();
     for sc in scopes {
         for p in list(sc, "routed") {
             g.routed.push(p);
@@ -526,16 +519,41 @@ fn write_routed(out: &mut String, g: &Gathered, insights: &Insights) -> fmt::Res
             write!(out, "<p class=\"rationale\">{}</p>", esc(rationale))?;
         }
 
-        write_diff(out, list(p, "edits"))?;
+        match p.get("handoff").filter(|h| !h.is_null()) {
+            Some(h) => write!(
+                out,
+                "<div class=\"handoff\"><p><strong>Handoff to {}: {}</strong></p>\
+                 <p>{}</p><p>Recommended action: {}</p></div>",
+                esc(&display(h.get("owner").unwrap_or(&Value::Null))),
+                esc(text(h, "title")),
+                esc(text(h, "problem")),
+                esc(text(h, "recommended_action")),
+            )?,
+            None => {
+                write_diff(out, list(p, "edits"))?;
+                for f in list(p, "additional_files") {
+                    let path = f.get("destination").map_or_else(String::new, target_path);
+                    write!(out, "<p><code class=\"path\">{}</code></p>", esc(&path))?;
+                    write_diff(out, list(f, "edits"))?;
+                }
+            }
+        }
 
         let cites = list(p, "citations");
         let piece_keys: Vec<&str> = cites.iter().map(|c| text(c, "piece_key")).collect();
         let sessions: BTreeSet<&str> = piece_keys.iter().map(|k| base_session(k)).collect();
         let days: BTreeSet<&str> = cites.iter().map(|c| text(c, "day")).collect();
         let support = p.get("support").unwrap_or(&Value::Null);
-        let changed = p.get("fit").map_or(String::new(), |f| {
-            format!(" · {} lines changed", fmt_int(num(f, "changed_lines")))
-        });
+        let changed = p
+            .get("fit")
+            .filter(|f| !f.is_null())
+            .map_or(String::new(), |f| {
+                format!(
+                    " · {} lines changed, net {}",
+                    fmt_int(num(f, "changed_lines")),
+                    fmt_int(num(f, "net_lines"))
+                )
+            });
         write!(
             out,
             "<p class=\"evidence\">{} sessions · {} pieces · {} days · weight {:.3} · \

@@ -96,7 +96,9 @@
     "src/skills-sandbox/object-store.ts",
     "src/skills-sandbox/project-file-scope.ts",
     "src/skills-sandbox/project-name.ts",
-    "src/skills-sandbox/s3-storage.ts",
+    "src/skills-sandbox/blob-provider-object-store.ts",
+    "src/skills-sandbox/file-storage-env.ts",
+    "src/blob-providers/resolve.ts",
     "src/skills-sandbox/skill-sandbox-runtime-service.ts",
     "src/skills-sandbox/types.ts",
     "src/skills-sandbox/upload-spool.ts"

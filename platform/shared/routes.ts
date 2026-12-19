@@ -174,7 +174,6 @@ export const RouteId = {
   GetRoomFile: "getRoomFile",
 
   // Dreamer Routes
-  PostDreamerRecords: "postDreamerRecords",
   GetDreamerRecords: "getDreamerRecords",
   GetDreamerRecord: "getDreamerRecord",
   StartDreamerRun: "startDreamerRun",

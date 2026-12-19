@@ -1,3 +1,8 @@
+import type {
+  DreamerLabelTarget,
+  DreamerLabelValue,
+  DreamerScope,
+} from "@archestra/shared/dreamer";
 import {
   jsonb,
   pgTable,
@@ -6,12 +11,7 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
-import type {
-  DreamerLabelTarget,
-  DreamerLabelValue,
-  DreamerPieceSnapshot,
-  DreamerScope,
-} from "@/types/dreamer";
+import type { DreamerPieceSnapshot } from "@/types/dreamer";
 import organizationsTable from "./organization";
 import usersTable from "./user";
 
@@ -36,17 +36,16 @@ const dreamerLabelsTable = pgTable(
     userId: text("user_id").references(() => usersTable.id, {
       onDelete: "set null",
     }),
-    /** The item's scope when labeled; null for labels from before it was kept. */
+    /** @deprecated Neither read nor written; kept as dropping a column is never rollout-safe. */
     scope: text("scope").$type<DreamerScope>(),
     /** The item's canonical repo when labeled; null for none or unknown. */
     canonicalRepo: text("canonical_repo"),
     /**
      * The item's cited pieces when labeled: an insight's entries' records, a
      * proposal's live citations. The dismissal carries over to a regrouped
-     * insight or a re-proposed change by them; null for labels from before
-     * they were kept.
+     * insight or a re-proposed change by them.
      */
-    pieces: jsonb("pieces").$type<DreamerPieceSnapshot[]>(),
+    pieces: jsonb("pieces").$type<DreamerPieceSnapshot[]>().notNull(),
     createdAt: timestamp("created_at", { mode: "date" }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { mode: "date" })
       .notNull()

@@ -262,6 +262,13 @@ pub trait Program {
         None
     }
 
+    /// Starts the window of the local app (`archestra app`) on its own,
+    /// without waiting for it. An error: it did not start.
+    #[cfg(target_os = "macos")]
+    fn start_app_window(&self) -> std::io::Result<()> {
+        Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
+    }
+
     /// The program that this tray icon runs, as it was at its start. A
     /// newer one in `~/.archestra/bin` is an update that it has not
     /// started from yet.
@@ -384,6 +391,10 @@ enum Job {
     Login,
     /// A change of the contexts themselves: a rename, a removal.
     Contexts,
+    /// "Revoke" of a host: `archestra logout`. No Cancel stops it: one
+    /// stopped half way would leave apps disconnected and the sign-in
+    /// alive.
+    SignOut,
     /// The update of the program, which the tray icon starts by itself.
     Update,
     /// The upload of the Claude Code sessions.
@@ -392,19 +403,22 @@ enum Job {
 
 impl Job {
     /// Two runs that must not run at the same time: two of one app, two
-    /// that move the MCP bridge, and an update, a change of the contexts
-    /// or a run over the clients of a deployment with any other.
+    /// that move the MCP bridge, and an update, a change of the contexts,
+    /// a sign-out or a run over the clients of a deployment with any other.
     fn conflicts(self, other: Self) -> bool {
         // An upload goes on beside the clients and the MCP bridge: only a
-        // second one, an update of the program and a removal of its
-        // context stop it.
+        // second one, an update of the program, a removal of its context
+        // and a sign-out, which ends the device it uploads with, stop it.
         if self == Self::Sessions || other == Self::Sessions {
             return matches!(
                 (self, other),
                 (
                     Self::Sessions,
-                    Self::Sessions | Self::Update | Self::Contexts
-                ) | (Self::Update | Self::Contexts, Self::Sessions)
+                    Self::Sessions | Self::Update | Self::Contexts | Self::SignOut
+                ) | (
+                    Self::Update | Self::Contexts | Self::SignOut,
+                    Self::Sessions
+                )
             );
         }
         let app = |job: Self| match job {
@@ -416,7 +430,12 @@ impl Job {
         let alone = |job: Self| {
             matches!(
                 job,
-                Self::Update | Self::Contexts | Self::Switch | Self::Clients | Self::Login
+                Self::Update
+                    | Self::Contexts
+                    | Self::Switch
+                    | Self::Clients
+                    | Self::Login
+                    | Self::SignOut
             )
         };
         if alone(self) || alone(other) {
@@ -471,6 +490,10 @@ pub struct Runs {
     /// own, so this keeps the time: a failure of one client before it is
     /// old news ([`super::snapshot`]).
     shared_success_at: Mutex<Option<std::time::SystemTime>>,
+    /// The host whose last connect failed, and why, as the run said it:
+    /// the line of the host shows it until the next run of a host, or a
+    /// run of all clients that goes well ([`Runs::host_failure`]).
+    host_failure: Mutex<Option<(String, String)>>,
 }
 
 /// The longest an open menu holds the start again. A desktop that never
@@ -628,6 +651,24 @@ impl Runs {
             .shared_success_at
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Some(at);
+        self.set_host_failure(None);
+    }
+
+    /// The host whose last connect failed: its address, and why. The
+    /// person clicked the host, so its line says why, and not a
+    /// notification that the menu bar does not show.
+    pub fn host_failure(&self) -> Option<(String, String)> {
+        self.host_failure
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn set_host_failure(&self, failure: Option<(String, String)>) {
+        *self
+            .host_failure
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = failure;
     }
 
     /// A run of all clients ended well after `at`.
@@ -701,7 +742,19 @@ impl Runs {
     /// A piece of work of the menu, on a worker, until the guard is
     /// dropped. Its dialogs (a question, a message) are open in it.
     pub fn work(&self) -> Working<'_> {
+        self.reserve();
+        self.adopt()
+    }
+
+    /// Counts a work in before its thread starts, so that a check right
+    /// after the dispatch sees it ([`Runs::quiet`]): the thread takes it
+    /// over with [`Runs::adopt`].
+    pub fn reserve(&self) {
         self.working.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// The work that [`Runs::reserve`] counted in, until it is dropped.
+    pub fn adopt(&self) -> Working<'_> {
         Working { runs: self }
     }
 
@@ -748,6 +801,8 @@ impl Runs {
     }
 
     fn mark_host(&self, base_url: &str, run: HostRun) -> Marked<'_> {
+        // A new run of a host: the failure of the last one is old news.
+        self.set_host_failure(None);
         let number = self.next_mark.fetch_add(1, Ordering::SeqCst);
         self.hosts
             .lock()
@@ -961,6 +1016,11 @@ pub fn perform(action: &Action, seams: &Seams<'_>) -> After {
         Action::AddContext => add_from_file(seams),
         Action::RenameContext { name } => rename(name, seams),
         Action::RemoveContext { name } => remove(name, seams),
+        Action::RevokeContext { name } => {
+            if let Some(context) = known(home, name) {
+                revoke(&context, seams);
+            }
+        }
         Action::StartBridge => bridge(
             Job::BridgeStart,
             "The MCP bridge did not start.",
@@ -973,6 +1033,14 @@ pub fn perform(action: &Action, seams: &Seams<'_>) -> After {
             }
         }
         Action::Open { app } => open_client(app, seams),
+        Action::OpenMcpServer { channel, .. } => {
+            if let Some(context) = current(home) {
+                open_page(
+                    &mcp_server_page(&context.base_url, channel.as_deref()),
+                    seams,
+                );
+            }
+        }
         Action::OpenConnectPage => {
             if let Some(context) = current(home) {
                 let base_url = context.base_url.trim_end_matches('/');
@@ -999,9 +1067,43 @@ pub fn perform(action: &Action, seams: &Seams<'_>) -> After {
                 open_page(&page, seams);
             }
         }
+        Action::OpenLocalApp => open_local_app(seams),
         Action::Quit => return After::Quit,
     }
     After::Nothing
+}
+
+/// "Archestra": the local app that this tray icon serves. On macOS in its
+/// window: the program starts `archestra app`, which gets a launch link of
+/// its own from `server.json`, or brings the open window to the front.
+/// Elsewhere, and when that process does not start, in the browser, with a
+/// new launch link (which signs one tab in, once). The link is not shown
+/// when the browser does not open: a click on the line again makes
+/// another.
+fn open_local_app(seams: &Seams<'_>) {
+    #[cfg(target_os = "macos")]
+    match seams.program.start_app_window() {
+        Ok(()) => return,
+        Err(error) => {
+            tracing::warn!(%error, "the Archestra window did not start: the browser opens the app");
+        }
+    }
+    #[cfg(unix)]
+    let opened = crate::local::tray::launch_url();
+    #[cfg(not(unix))]
+    let opened: Result<String, String> = Err(crate::local::NOT_HERE.to_owned());
+    match opened {
+        Ok(url) => {
+            if !seams.desktop.open(&url) {
+                seams.desktop.notify(Notice::warning(
+                    "The browser did not open. Click Archestra in the menu again.".to_owned(),
+                ));
+            }
+        }
+        Err(reason) => seams
+            .desktop
+            .notify(Notice::warning(format!("Archestra did not open: {reason}"))),
+    }
 }
 
 /// "Choose what to connect": the part on or off for every app, now and at
@@ -1039,6 +1141,9 @@ fn choose_part(part: crate::connect::plan::Part, on: bool, seams: &Seams<'_>) {
 #[derive(Debug, Default)]
 pub struct AutoConnect {
     tried: Mutex<Option<(Vec<&'static str>, Instant)>>,
+    /// The deployment whose MCP bridge the tray icon last tried to link
+    /// ([`auto_link_bridge`]), and when.
+    bridge_tried: Mutex<Option<(String, Instant)>>,
 }
 
 /// How long a set of apps whose connect did not finish waits before the
@@ -1173,6 +1278,100 @@ pub fn auto_connect(check: &Check, memory: &AutoConnect, seams: &Seams<'_>) -> b
             &ran,
             &format!("A new client did not connect to {product}."),
         ));
+    }
+    true
+}
+
+impl AutoConnect {
+    /// The link of the MCP bridge of `base_url` may be tried now: no try
+    /// of it in the last [`AUTO_LINK_RETRY`].
+    pub fn link_due(&self, base_url: &str) -> bool {
+        self.bridge_tried
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .is_none_or(|(url, at)| url != base_url || at.elapsed() >= AUTO_LINK_RETRY)
+    }
+}
+
+/// How long a link of the MCP bridge that did not happen (no answer, a
+/// deployment that registers no device with the sign-in) waits before the
+/// tray icon tries it again.
+const AUTO_LINK_RETRY: Duration = Duration::from_secs(15 * 60);
+
+/// The address of the connected deployment whose MCP bridge links itself
+/// now, with the sign-in of this computer: it answered the check and offers
+/// the sign-in, this computer is signed in to it, and its MCP bridge was
+/// never set up here, or a logout turned it off. A bridge that the person
+/// stopped keeps its state. Only a removal of the context deletes the
+/// config file of a bridge, so a connected deployment with none never had
+/// one.
+pub fn bridge_to_link(home: &Path, check: &Check) -> Option<String> {
+    if !check.reachable || !check.sign_in {
+        return None;
+    }
+    let contexts = contexts::load(home).ready().ok()?;
+    let connected = contexts.connected()?;
+    if !same_address(&connected.base_url, &check.base_url)
+        || !crate::bridge::link::needs_link(home, connected)
+    {
+        return None;
+    }
+    crate::grant::signed_in(
+        home,
+        &crate::connect::remote::origin_of(&connected.base_url),
+    )?;
+    Some(connected.base_url.clone())
+}
+
+/// Links the MCP bridge of the connected deployment with the sign-in of
+/// this computer, and starts it ([`crate::bridge::link::with_login`]), when
+/// it is [`bridge_to_link`] and no run is in work: a computer that was
+/// connected and signed in before the program linked the bridge on a
+/// connect gets its local MCP servers with no click. Never the approval in
+/// the browser: with no link, the line stays "Set up local MCPs".
+/// `true`: it tried.
+pub fn auto_link_bridge(
+    check: &Check,
+    memory: &AutoConnect,
+    seams: &Seams<'_>,
+    bridge: &dyn contexts::BridgeControl,
+) -> bool {
+    let home = seams.env.home();
+    let Some(base_url) = bridge_to_link(home, check) else {
+        return false;
+    };
+    if !seams.runs.idle() || !memory.link_due(&base_url) {
+        return false;
+    }
+    *memory
+        .bridge_tried
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = Some((base_url.clone(), Instant::now()));
+    // The line of the MCP bridge says that it works meanwhile, and its
+    // start waits.
+    let Some(_running) = seams.runs.begin(Job::Bridge, Cancel::default()) else {
+        return false;
+    };
+    let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    else {
+        return false;
+    };
+    tracing::info!("the tray icon links the MCP bridge with the sign-in");
+    match runtime.block_on(crate::bridge::link::with_login(home, &base_url, bridge)) {
+        crate::bridge::link::Linked::Started => {
+            tracing::info!("the MCP bridge is linked with the sign-in and runs");
+        }
+        crate::bridge::link::Linked::NotStarted(why) => {
+            tracing::warn!(%why, "the MCP bridge is linked with the sign-in, but did not start");
+        }
+        crate::bridge::link::Linked::Nothing => {
+            tracing::info!(
+                "the MCP bridge was not linked with the sign-in: it waits for its setup"
+            );
+        }
     }
     true
 }
@@ -1812,6 +2011,22 @@ fn operate(operation: &Operation<'_>, said: Option<Said>, seams: &Seams<'_>) -> 
             status.operation_failure().map(|text| plain(&text)),
         )
     };
+    // A connect of the host that failed: its line says why.
+    if matches!(operation, Operation::Connect(_) | Operation::SignIn(_))
+        && !ran.succeeded()
+        && !ran.cancelled
+    {
+        // The warning of the run says it in one sentence; the last
+        // paragraph has what the run printed before it too.
+        let why = status
+            .failure()
+            .or_else(|| status.operation_failure())
+            .map(|text| plain(&text))
+            .unwrap_or_else(|| outcome.text.clone());
+        seams
+            .runs
+            .set_host_failure(Some((context.base_url.clone(), why)));
+    }
     end(seams, &tracked, outcome, ran.cancelled);
     ran.succeeded()
 }
@@ -2176,7 +2391,13 @@ fn manage_hosts(seams: &Seams<'_>) -> After {
         let mut rows: Vec<String> = view
             .hosts
             .iter()
-            .map(|host| format!("{} · {} · {}", host.shown, host.state, host.address))
+            .map(|host| {
+                let mut row = format!("{} · {} · {}", host.shown, host.state, host.address);
+                if let Some(last_used) = &host.last_used {
+                    row = format!("{row} · {last_used}");
+                }
+                row
+            })
             .collect();
         rows.push(model::ADD_FROM_PROFILE.to_owned());
         let question = ListQuestion {
@@ -2195,11 +2416,11 @@ fn manage_hosts(seams: &Seams<'_>) -> After {
         };
         let action = match view.hosts.get(chosen) {
             Some(host) => {
-                let choices = [
-                    host.toggle.clone(),
-                    ("Rename", host.rename.clone()),
-                    ("Remove", host.remove.clone()),
-                ];
+                let mut choices = vec![host.toggle.clone(), ("Rename", host.rename.clone())];
+                if let Some(revoke) = &host.revoke {
+                    choices.push((model::REVOKE, revoke.clone()));
+                }
+                choices.push(("Remove", host.remove.clone()));
                 let question = ListQuestion {
                     title: model::HOSTS_TITLE.to_owned(),
                     text: format!("{} ({})", host.shown, host.address),
@@ -2496,6 +2717,46 @@ fn renamed(context: &Context, typed: &str, seams: &Seams<'_>) -> Renamed {
     }
 }
 
+/// "Revoke" of a host: `archestra logout --context <name>`, the Revoke of
+/// this device on the host's Connect page from this side. The apps of the
+/// sign-in come off, the refresh token ends in the deployment, and so does
+/// the device of the MCP bridge and the session uploads. The host stays:
+/// a connect of it signs in again, with one approval in the browser.
+fn revoke(context: &Context, seams: &Seams<'_>) {
+    let shown = shown(context);
+    let cancel = Cancel::default();
+    let Some(_running) = seams.runs.begin(Job::SignOut, cancel.clone()) else {
+        return busy(seams);
+    };
+    // The run takes off the apps of the sign-in, and the host with them:
+    // each line says so until the run ends.
+    let _leaving = seams.runs.leave(&context.base_url);
+    let _apps: Vec<Marked<'_>> = crate::connect::commands::apps_of_grant(
+        seams.env.home(),
+        &crate::connect::remote::origin_of(&context.base_url),
+    )
+    .iter()
+    .filter_map(|id| apps::find(id))
+    .map(|app| seams.runs.mark_app(app.id, AppStatus::Disconnecting))
+    .collect();
+    let ran = run_of(
+        seams,
+        &["logout", "--context", &context.name],
+        &cancel,
+        context.app_name.clone(),
+    );
+    if ran.succeeded() {
+        seams.desktop.notify(Notice::plain(format!(
+            "This computer is signed out of {shown}."
+        )));
+    } else {
+        seams.desktop.tell(
+            &ran.failure()
+                .unwrap_or_else(|| format!("This computer could not be signed out of {shown}.")),
+        );
+    }
+}
+
 /// "Remove", with no question: every app that is connected to the context is
 /// disconnected for good, as `archestra disconnect <app> --forget` does;
 /// then `archestra context remove <name>`, which ends the setups that the
@@ -2607,6 +2868,24 @@ fn open_client(id: &str, seams: &Seams<'_>) {
 
 /// Opens `address` in the browser, and says the address when it did not
 /// open.
+/// The page of a local MCP server in Archestra: the page of its catalog
+/// item, or the MCP registry when the config file does not name the item.
+/// An id is a UUID: one with other characters than those of a path segment
+/// opens the registry too.
+fn mcp_server_page(base_url: &str, channel: Option<&str>) -> String {
+    let base_url = base_url.trim_end_matches('/');
+    let segment = |channel: &&str| {
+        !channel.is_empty()
+            && channel
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    };
+    match channel.filter(segment) {
+        Some(channel) => format!("{base_url}/mcp/registry/{channel}"),
+        None => format!("{base_url}/mcp/registry"),
+    }
+}
+
 fn open_page(address: &str, seams: &Seams<'_>) {
     if !seams.desktop.open(address) {
         seams.desktop.notify(Notice::warning(format!(
@@ -2697,6 +2976,23 @@ mod tests {
     use crate::contexts::Contexts;
     use crate::tray::status::View;
 
+    /// A local MCP server opens the page of its catalog item, else the
+    /// registry: an id that is not one segment of a path opens no other
+    /// page.
+    #[test]
+    fn a_local_mcp_server_opens_the_page_of_its_catalog_item() {
+        let id = "0b6f6b1e-6c1d-4f3a-9b1a-2f5e8c7d9a10";
+        assert_eq!(
+            mcp_server_page("https://acme.example.com/", Some(id)),
+            format!("https://acme.example.com/mcp/registry/{id}")
+        );
+        for channel in [None, Some(""), Some("../settings"), Some("a?b")] {
+            assert_eq!(
+                mcp_server_page("https://acme.example.com", channel),
+                "https://acme.example.com/mcp/registry"
+            );
+        }
+    }
     #[test]
     fn an_upload_of_the_sessions_goes_on_beside_the_clients_and_the_mcp_bridge() {
         let sessions = Job::Sessions;
@@ -3095,6 +3391,124 @@ mod tests {
             outdated: Vec::new(),
             proposals: Vec::new(),
         }
+    }
+
+    /// A computer connected and signed in before a connect linked the MCP
+    /// bridge: a check links it with the sign-in and starts it, with no
+    /// click and no approval in the browser. Then it is set up, and later
+    /// checks leave it as it is.
+    #[test]
+    fn a_check_links_the_bridge_of_a_signed_in_computer_with_no_click() {
+        use crate::grant::tests::{Started, connected_to, signed_in_home};
+        let (home, remote, fake) = signed_in_home();
+        connected_to(home.path(), remote.base_url());
+        let check = Check {
+            base_url: remote.base_url().to_owned(),
+            ..signing_in_check()
+        };
+        // No answer, or no sign-in offered: nothing to link with.
+        for unusable in [
+            Check {
+                reachable: false,
+                ..check.clone()
+            },
+            Check {
+                sign_in: false,
+                ..check.clone()
+            },
+        ] {
+            assert_eq!(bridge_to_link(home.path(), &unusable), None);
+        }
+        assert_eq!(
+            bridge_to_link(home.path(), &check).as_deref(),
+            Some(remote.base_url())
+        );
+
+        let test = Test::new(home.path());
+        let program = Scripted::new(home.path());
+        let person = Person::default();
+        let memory = AutoConnect::default();
+        let started = Started::default();
+        // A run in work: the link waits for the next check.
+        {
+            let _running = test.runs.begin(Job::Clients, Cancel::default());
+            assert!(!auto_link_bridge(
+                &check,
+                &memory,
+                &test.seams(&program, &person),
+                &started
+            ));
+        }
+        assert!(auto_link_bridge(
+            &check,
+            &memory,
+            &test.seams(&program, &person),
+            &started
+        ));
+        let contexts = contexts::load(home.path()).ready().expect("contexts");
+        let context = contexts.connected().expect("connected");
+        assert!(context.is_linked(home.path()));
+        assert_eq!(
+            *started.0.lock().unwrap(),
+            [context.bridge_config_path(home.path()).expect("config")]
+        );
+        assert_eq!(fake.lock().unwrap().devices.len(), 1);
+        assert!(test.runs.idle());
+        assert!(program.runs().is_empty());
+        assert!(person.notices().is_empty());
+
+        // Set up: the next checks leave it as it is, also once the person
+        // stopped it.
+        assert_eq!(bridge_to_link(home.path(), &check), None);
+        assert!(!auto_link_bridge(
+            &check,
+            &memory,
+            &test.seams(&program, &person),
+            &started
+        ));
+        assert_eq!(fake.lock().unwrap().devices.len(), 1);
+        let config = context.bridge_config_path(home.path()).expect("config");
+        crate::bridge::turn_off(&config).expect("off");
+        assert_eq!(bridge_to_link(home.path(), &check), None);
+
+        // Turned off by a logout, and signed in again: it links again.
+        crate::bridge::turn_on(&config).expect("on");
+        assert!(crate::bridge::turn_off_for_sign_out(&config).expect("off"));
+        assert_eq!(
+            bridge_to_link(home.path(), &check).as_deref(),
+            Some(remote.base_url())
+        );
+    }
+
+    /// With no sign-in, nothing links; a link that did not happen is not
+    /// tried again at every check.
+    #[test]
+    fn with_no_sign_in_or_a_recent_try_the_bridge_is_not_linked() {
+        use crate::grant::tests::{Started, connected_to, signed_in_home};
+        let (signed_in, remote, fake) = signed_in_home();
+        let check = Check {
+            base_url: remote.base_url().to_owned(),
+            ..signing_in_check()
+        };
+        let home = tempfile::tempdir().expect("home");
+        connected_to(home.path(), remote.base_url());
+        assert_eq!(bridge_to_link(home.path(), &check), None);
+
+        connected_to(signed_in.path(), remote.base_url());
+        let test = Test::new(signed_in.path());
+        let program = Scripted::new(signed_in.path());
+        let person = Person::default();
+        let memory = AutoConnect::default();
+        *memory.bridge_tried.lock().unwrap() = Some((remote.base_url().to_owned(), Instant::now()));
+        let started = Started::default();
+        assert!(!auto_link_bridge(
+            &check,
+            &memory,
+            &test.seams(&program, &person),
+            &started
+        ));
+        assert!(started.0.lock().unwrap().is_empty());
+        assert!(fake.lock().unwrap().devices.is_empty());
     }
 
     /// Claude Code is on the computer of `home`.
@@ -4331,6 +4745,92 @@ mod tests {
         assert_eq!(last.title, "Connected to staging");
     }
 
+    /// "Revoke" of a host: `archestra logout --context <name>`. While it
+    /// runs, the host and the apps of its sign-in say they disconnect; an
+    /// app with a setup token of its own is not the sign-in's.
+    #[test]
+    fn revoke_signs_this_computer_out_of_the_host() {
+        let home = home();
+        write_receipt(home.path(), "codex", "https://acme.example.com", "setup-1");
+        let mut of_sign_in = receipt::load(home.path(), "codex")
+            .expect("a receipt")
+            .expect("a receipt");
+        of_sign_in.revoke_token = crate::grant::marker("setup-1");
+        of_sign_in.save(home.path()).expect("a receipt");
+        write_receipt(
+            home.path(),
+            "claude-code",
+            "https://acme.example.com",
+            "setup-2",
+        );
+        let test = Test::new(home.path());
+        let (started, wait) = std::sync::mpsc::channel();
+        let (go_on, held) = std::sync::mpsc::channel::<()>();
+        let program = Scripted::new(home.path()).then(move |_, cancel| {
+            started.send(()).expect("started");
+            held.recv().expect("the test goes on");
+            assert!(!cancel.is_cancelled(), "no Cancel stops a sign-out");
+            said(0, &["archestra is signed out of acme.example.com."])
+        });
+        let person = Person::default();
+        let revoke = Action::RevokeContext {
+            name: "acme".to_owned(),
+        };
+        std::thread::scope(|scope| {
+            let worker = scope.spawn(|| perform(&revoke, &test.seams(&program, &person)));
+            wait.recv().expect("the run started");
+            assert_eq!(test.runs.app("codex"), Some(AppStatus::Disconnecting));
+            assert_eq!(test.runs.app("claude-code"), None);
+            assert_eq!(
+                test.runs.host(),
+                Some((
+                    "https://acme.example.com".to_owned(),
+                    HostRun::Disconnecting
+                ))
+            );
+            // A Cancel of a client, from a menu that still shows one, does
+            // not stop the sign-out half way.
+            test.runs.cancel("codex");
+            go_on.send(()).expect("the run ends");
+            worker.join().expect("the worker");
+        });
+        assert_eq!(program.runs(), ["logout --context acme"]);
+        assert_eq!(test.runs.app("codex"), None);
+        assert_eq!(test.runs.host(), None);
+        assert!(test.runs.idle());
+        assert_eq!(person.texts(), ["This computer is signed out of acme."]);
+        assert!(person.told().is_empty());
+    }
+
+    /// A revoke that does not go through says why, in a window: the row
+    /// keeps its "Revoke" for another try.
+    #[test]
+    fn a_revoke_that_fails_says_why() {
+        let home = home();
+        let test = Test::new(home.path());
+        let program = Scripted::new(home.path()).then(|_, _| {
+            said(
+                1,
+                &["!archestra could not sign out of acme.example.com: no answer."],
+            )
+        });
+        let person = Person::default();
+        let revoke = Action::RevokeContext {
+            name: "acme".to_owned(),
+        };
+        perform(&revoke, &test.seams(&program, &person));
+        assert_eq!(
+            person.told(),
+            ["archestra could not sign out of acme.example.com: no answer."]
+        );
+        // An unknown host: nothing runs.
+        let unknown = Action::RevokeContext {
+            name: "nowhere".to_owned(),
+        };
+        perform(&unknown, &test.seams(&program, &person));
+        assert_eq!(program.runs(), ["logout --context acme"]);
+    }
+
     #[test]
     fn the_list_of_the_hosts_opens_once() {
         let runs = Runs::default();
@@ -4718,6 +5218,41 @@ mod tests {
                 assert_eq!(view.title, "Connected to staging");
             }
         }
+    }
+
+    /// A connect of a host that fails: the line of the host says why, as the
+    /// run said it, until the next run of a host. A cancel is no failure.
+    #[test]
+    fn a_failed_host_connect_leaves_its_reason_on_the_host() {
+        let use_staging = Action::UseContext {
+            name: "staging".to_owned(),
+        };
+        let home = home();
+        let test = Test::new(home.path());
+        let program = Scripted::new(home.path())
+            .offering_credential(true)
+            .then(|_, _| {
+                said(
+                    1,
+                    &[
+                        r#"{"event":"line","level":"say","text":"Looking for apps on this computer that connect to staging..."}"#,
+                        r#"{"event":"line","level":"warn","text":"https://staging.example.com answered with an error (400): body/programVersion Invalid string. Nothing was changed."}"#,
+                    ],
+                )
+            })
+            .then(|_, _| said(0, &[]));
+        let person = Person::default();
+        perform(&use_staging, &test.seams(&program, &person));
+        assert_eq!(
+            test.runs.host_failure(),
+            Some((
+                "https://staging.example.com".to_owned(),
+                "https://staging.example.com answered with an error (400): body/programVersion Invalid string. Nothing was changed.".to_owned()
+            ))
+        );
+        // The next connect of the host goes well: the failure is gone.
+        perform(&use_staging, &test.seams(&program, &person));
+        assert_eq!(test.runs.host_failure(), None);
     }
 
     /// "Connect all" is one run for the current deployment, with no
@@ -6389,6 +6924,13 @@ mod tests {
         assert!(Job::SignIn("codex").conflicts(connect("codex")));
         assert!(Job::SignIn("codex").conflicts(Job::Disconnect("codex")));
         assert!(!Job::SignIn("codex").conflicts(Job::SignIn("cursor")));
+        // A sign-out runs alone, also beside an upload, whose device it
+        // ends; and no Cancel of a client stops it.
+        for other in [connect("codex"), Job::Bridge, Job::Clients, Job::Sessions] {
+            assert!(Job::SignOut.conflicts(other) && other.conflicts(Job::SignOut));
+        }
+        assert_eq!(cancel_key(Job::SignOut, "codex"), None);
+        assert_eq!(cancel_key(Job::Clients, "codex"), Some(NO_APP));
     }
 
     /// A receipt with the tools set up and the sign-in in `sign_in`.

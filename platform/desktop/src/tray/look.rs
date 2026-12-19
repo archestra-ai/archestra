@@ -368,13 +368,15 @@ fn footer(dpi: u32, width: i32, footer_top: i32, texts: &[i32], inset: i32) -> (
 const PADDING: i32 = 24;
 
 /// Where the parts of one host go in the hosts window: its name over its
-/// address on the left, its state, then its three buttons on the right.
+/// address on the left, its state over when its sign-in was last used,
+/// then its four buttons on the right.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostRowLayout {
     pub name: Area,
     pub address: Area,
     pub state: Area,
-    pub buttons: [Area; 3],
+    pub last_used: Area,
+    pub buttons: [Area; 4],
 }
 
 /// Where everything of the hosts window goes: a text over the rows when
@@ -391,13 +393,14 @@ pub struct HostsLayout {
     pub close: Area,
 }
 
-/// The width of the state of a host, at 100%.
-const HOST_STATE_WIDTH: i32 = 96;
+/// The width of the state of a host and of the last use of its sign-in
+/// under it ("Last used 59 minutes ago"), at 100%.
+const HOST_STATE_WIDTH: i32 = 150;
 
 /// The layout of the hosts window at `dpi`. `line`: the height of a line
 /// of the font. `note_height`: the height of the note broken into lines of
 /// the width it gets, when there is a note. `row_buttons`: the width of the widest text of each
-/// of the three buttons of a row; `add` and `close`: of the buttons of the
+/// of the four buttons of a row; `add` and `close`: of the buttons of the
 /// strip. The buttons of every row have the same widths, so that they
 /// stand in columns.
 pub fn hosts_layout(
@@ -405,11 +408,11 @@ pub fn hosts_layout(
     rows: usize,
     line: i32,
     note_height: Option<&dyn Fn(i32) -> i32>,
-    row_buttons: [i32; 3],
+    row_buttons: [i32; 4],
     (add, close): (i32, i32),
 ) -> HostsLayout {
     let px = |value: i32| scaled(value, dpi);
-    let width = px(640);
+    let width = px(760);
     let padding = px(PADDING);
     let right = width - padding;
     let button_height = px(26);
@@ -426,7 +429,7 @@ pub fn hosts_layout(
         area
     });
     let widths = row_buttons.map(button_width);
-    let buttons_left = right - widths.iter().sum::<i32>() - 2 * px(8);
+    let buttons_left = right - widths.iter().sum::<i32>() - 3 * px(8);
     let state_left = buttons_left - px(12) - px(HOST_STATE_WIDTH);
     let rows: Vec<HostRowLayout> = (0..rows)
         .map(|_| {
@@ -443,11 +446,16 @@ pub fn hosts_layout(
                 ..name
             };
             let middle = y + (height - button_height) / 2;
+            // The state stands by the name, the last use by the address.
             let state = Area {
                 left: state_left,
-                top: y + (height - line) / 2,
                 right: buttons_left - px(12),
-                bottom: y + (height - line) / 2 + line,
+                ..name
+            };
+            let last_used = Area {
+                left: state_left,
+                right: buttons_left - px(12),
+                ..address
             };
             let mut left = buttons_left;
             let buttons = widths.map(|width| {
@@ -465,6 +473,7 @@ pub fn hosts_layout(
                 name,
                 address,
                 state,
+                last_used,
                 buttons,
             }
         })
@@ -521,8 +530,8 @@ mod tests {
     /// the right. At 200% everything is twice as large.
     #[test]
     fn the_hosts_window_has_its_buttons_in_columns() {
-        let layout = hosts_layout(96, 2, 16, None, [60, 50, 55], (110, 40));
-        assert_eq!(layout.width, 640);
+        let layout = hosts_layout(96, 2, 16, None, [60, 50, 50, 55], (110, 40));
+        assert_eq!(layout.width, 760);
         assert_eq!(layout.note, None);
         let [first, second] = [&layout.rows[0], &layout.rows[1]];
         assert_eq!(first.name.left, 24);
@@ -531,10 +540,17 @@ mod tests {
         for (one, other) in first.buttons.iter().zip(&second.buttons) {
             assert_eq!((one.left, one.right), (other.left, other.right));
         }
-        assert_eq!(first.buttons[2].right, 640 - 24);
+        assert_eq!(first.buttons[3].right, 760 - 24);
         assert!(first.state.right < first.buttons[0].left);
         assert!(first.name.right < first.state.left);
-        assert_eq!((layout.add.left, layout.close.right), (24, 616));
+        // The last use stands under the state, by the address.
+        assert_eq!(
+            (first.last_used.left, first.last_used.right),
+            (first.state.left, first.state.right)
+        );
+        assert_eq!(first.last_used.top, first.address.top);
+        assert_eq!(first.state.top, first.name.top);
+        assert_eq!((layout.add.left, layout.close.right), (24, 736));
         assert_eq!(layout.add.top, layout.footer_top + 12);
         assert_eq!(layout.height, layout.add.bottom + 12);
         // A note over the rows pushes them down.
@@ -542,17 +558,17 @@ mod tests {
             96,
             1,
             16,
-            Some(&|width| if width == 592 { 40 } else { 0 }),
-            [60, 50, 55],
+            Some(&|width| if width == 712 { 40 } else { 0 }),
+            [60, 50, 50, 55],
             (110, 40),
         );
         let note = noted.note.expect("the note");
         assert_eq!(note.bottom - note.top, 40);
         assert!(noted.rows[0].name.top > note.bottom);
         // No host and no note: only the strip.
-        let empty = hosts_layout(96, 0, 16, None, [60, 50, 55], (110, 40));
+        let empty = hosts_layout(96, 0, 16, None, [60, 50, 50, 55], (110, 40));
         assert_eq!(empty.footer_top, 48);
-        let double = hosts_layout(192, 2, 32, None, [120, 100, 110], (220, 80));
+        let double = hosts_layout(192, 2, 32, None, [120, 100, 100, 110], (220, 80));
         assert_eq!(double.width, 2 * layout.width);
         assert_eq!(double.height, 2 * layout.height);
     }

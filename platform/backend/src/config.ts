@@ -39,6 +39,7 @@ import {
   type ReleaseImageDigests,
   type SupportedProvider,
   SupportedProviders,
+  FILESYSTEM_BLOB_PROVIDER_VOLUME,
 } from "@archestra/shared";
 import {
   isAnalyticsEnabled,
@@ -56,6 +57,10 @@ import {
   EmailProviderTypeSchema,
 } from "@/types/email-provider-type";
 import { isValidCidr } from "@/utils/network";
+import {
+  type PrivateDestinationAllowlist,
+  parsePrivateDestinationAllowlist,
+} from "@/utils/private-destination-allowlist";
 
 type ProcessType = "web" | "worker" | "all";
 type FileStorageProviderType = "db" | "filesystem" | "s3";
@@ -1549,13 +1554,20 @@ export function parseFileStorageProvider(
   return "db";
 }
 
-/** @public — exported for testability */
-export function parseFileStorageFilesystemRoot(params: {
+/**
+ * The directory filesystem blob providers store files in: the fixed volume
+ * path, or the deprecated ARCHESTRA_FILE_STORAGE_FILESYSTEM_ROOT while
+ * ARCHESTRA_FILE_STORAGE_PROVIDER=filesystem, validated (required + absolute)
+ * so a misconfigured deployment fails boot loudly.
+ *
+ * @public — exported for testability
+ */
+export function parseFilesystemBlobProviderVolume(params: {
   provider: FileStorageProviderType;
   value: string | undefined;
 }): string {
+  if (params.provider !== "filesystem") return FILESYSTEM_BLOB_PROVIDER_VOLUME;
   const root = params.value?.trim() ?? "";
-  if (params.provider !== "filesystem") return root;
   if (!root) {
     throw new Error(
       "ARCHESTRA_FILE_STORAGE_FILESYSTEM_ROOT is required when ARCHESTRA_FILE_STORAGE_PROVIDER=filesystem",
@@ -1566,7 +1578,7 @@ export function parseFileStorageFilesystemRoot(params: {
       "ARCHESTRA_FILE_STORAGE_FILESYSTEM_ROOT must be an absolute path",
     );
   }
-  return root;
+  return path.resolve(root);
 }
 
 /** @public — exported for testability */
@@ -2064,6 +2076,27 @@ export const parseOptionalNamespace = (
 };
 
 /**
+ * Private hosts and CIDRs that MCP OAuth may reach while
+ * ARCHESTRA_MCP_OAUTH_ENFORCE_OUTBOUND_VALIDATION is on. Bad entries are
+ * dropped loudly; the rest still apply.
+ *
+ * @public — exported for testability
+ */
+export const parseMcpOAuthAllowedPrivateDestinations = (
+  envValue: string | undefined,
+): PrivateDestinationAllowlist => {
+  const { allowlist, invalid } = parsePrivateDestinationAllowlist(
+    parseCommaSeparatedList(envValue ?? ""),
+  );
+  if (invalid.length > 0) {
+    logger.error(
+      `ARCHESTRA_MCP_OAUTH_ALLOWED_PRIVATE_DESTINATIONS ignoring entries that are not a hostname, *.domain or CIDR: ${invalid.join(", ")}`,
+    );
+  }
+  return allowlist;
+};
+
+/**
  * Extra IPv4 CIDRs an unrestricted code sandbox may not reach. A malformed
  * entry would be rejected by the Kubernetes API when the egress NetworkPolicy
  * is applied, so drop the bad entries loudly instead: the sandbox still gets its
@@ -2516,15 +2549,11 @@ const codeRuntimeEnabled = isCodeRuntimeEnabled({
   orchestratorEnabledEnv: process.env.ARCHESTRA_ORCHESTRATOR_ENABLED,
 });
 
-// persistent "My Files" byte storage backend; the root is validated (required +
-// absolute) eagerly so a misconfigured filesystem provider fails boot loudly.
+// Deprecated ARCHESTRA_FILE_STORAGE_* selection, read only to create a blob
+// provider from it at startup.
 const fileStorageProvider = parseFileStorageProvider(
   process.env.ARCHESTRA_FILE_STORAGE_PROVIDER,
 );
-const fileStorageFilesystemRoot = parseFileStorageFilesystemRoot({
-  provider: fileStorageProvider,
-  value: process.env.ARCHESTRA_FILE_STORAGE_FILESYSTEM_ROOT,
-});
 const fileStorageS3Config = parseFileStorageS3Config({
   provider: fileStorageProvider,
   env: {
@@ -2676,6 +2705,10 @@ const config = {
     // Deployment-operator opt-in; compatibility must remain the default.
     enforceOutboundValidation:
       process.env.ARCHESTRA_MCP_OAUTH_ENFORCE_OUTBOUND_VALIDATION === "true",
+    // Private destinations the enforced mode may still reach; unused without it.
+    allowedPrivateDestinations: parseMcpOAuthAllowedPrivateDestinations(
+      process.env.ARCHESTRA_MCP_OAUTH_ALLOWED_PRIVATE_DESTINATIONS,
+    ),
   },
   mcpGateway: {
     endpoint: "/v1/mcp",
@@ -3893,16 +3926,27 @@ const config = {
       "ARCHESTRA_CODE_RUNTIME_NODE_SELECTOR",
     ),
   },
+  blobProviders: {
+    /**
+     * The directory filesystem blob providers store files in: where the
+     * deployment mounts a volume. Fixed, so no admin can point Archestra at
+     * other files on the pod. While the deprecated
+     * ARCHESTRA_FILE_STORAGE_FILESYSTEM_ROOT is set it takes its place, so a
+     * volume mounted elsewhere keeps working until it is removed in 1.7.0.
+     */
+    filesystemVolume: parseFilesystemBlobProviderVolume({
+      provider: fileStorageProvider,
+      value: process.env.ARCHESTRA_FILE_STORAGE_FILESYSTEM_ROOT,
+    }),
+  },
   /**
-   * Persistent "My Files" byte storage backend. `db` (Postgres bytea, the
-   * default) and `filesystem` (a mounted volume / PVC) are co-equal: the active
-   * provider is used for new writes while reads dispatch per row, so a
-   * deployment can hold a mix. `filesystemRoot` is the absolute mount path,
-   * required + validated when `provider === "filesystem"`.
+   * @deprecated Removed in 1.7.0. Uploaded files are stored in the blob
+   * provider an organization picks in its settings. At startup a deployment
+   * that sets these variables gets a blob provider created from them
+   * (`migrateFileStorageEnvToBlobProvider`); nothing else reads them.
    */
   fileStorage: {
     provider: fileStorageProvider,
-    filesystemRoot: fileStorageFilesystemRoot,
     s3: fileStorageS3Config,
   },
   vault: {

@@ -1,0 +1,98 @@
+[
+  {
+    "id": "00000000-0000-4000-8000-000000000007",
+    "runId": "00000000-0000-4000-8000-000000000001",
+    "changeKind": "rule",
+    "scope": "team",
+    "repo": "github.com/acme/nocturne-demo",
+    "target": "AGENTS.md",
+    "body": {
+      "rationale": "Both sessions reran the suite in strict mode by hand.",
+      "to": {
+        "scope": "team",
+        "path": "AGENTS.md",
+        "destination": "repo:github.com/acme/nocturne-demo:AGENTS.md"
+      },
+      "edits": [
+        {
+          "old": "",
+          "new": "- Run the suite with `DEMO_STRICT_MODE=1`: it fails fast on flaky mocks.\n"
+        }
+      ],
+      "additional_files": [],
+      "grounding": [
+        {
+          "kind": "env",
+          "value": "DEMO_STRICT_MODE"
+        }
+      ],
+      "weight": 0.5697159968434247,
+      "budget": 52,
+      "fit": {
+        "changed_lines": 1,
+        "positive_net": 1,
+        "net_lines": 1,
+        "allowed_growth": 50,
+        "base_lines": 3,
+        "context_cap": 150
+      },
+      "handoff": null,
+      "new_skill": null
+    },
+    "supportPieces": 2,
+    "corpusPieces": 2,
+    "peopleCount": 1,
+    "fromViewer": true,
+    "label": null,
+    "sink": null,
+    "apply": null
+  },
+  {
+    "id": "00000000-0000-4000-8000-000000000006",
+    "runId": "00000000-0000-4000-8000-000000000001",
+    "changeKind": "rule",
+    "scope": "personal",
+    "repo": "github.com/acme/nocturne-demo",
+    "target": "~/.claude/CLAUDE.md",
+    "body": {
+      "rationale": "Both sessions reran the suite in strict mode by hand.",
+      "to": {
+        "scope": "personal",
+        "path": "~/.claude/CLAUDE.md",
+        "destination": "personal:me:~/.claude/CLAUDE.md"
+      },
+      "edits": [
+        {
+          "old": "",
+          "new": "- Before a rerun, set `DEMO_STRICT_MODE=1` in your shell.\n"
+        }
+      ],
+      "additional_files": [],
+      "grounding": [
+        {
+          "kind": "env",
+          "value": "DEMO_STRICT_MODE"
+        }
+      ],
+      "weight": 0.5697159968434247,
+      "budget": 52,
+      "fit": {
+        "changed_lines": 1,
+        "positive_net": 1,
+        "net_lines": 1,
+        "allowed_growth": 51,
+        "base_lines": 1,
+        "context_cap": 150
+      },
+      "handoff": null,
+      "new_skill": null
+    },
+    "supportPieces": 2,
+    "corpusPieces": 2,
+    "peopleCount": 1,
+    "fromViewer": true,
+    "label": null,
+    "sink": "archestra_cli",
+    "apply": null
+  }
+]

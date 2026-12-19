@@ -5720,7 +5720,7 @@ export const testDesktopDeviceServer = <ThrowOnError extends boolean = false>(op
 export const getDesktopDeviceServerLog = <ThrowOnError extends boolean = false>(options: Options<GetDesktopDeviceServerLogData, ThrowOnError>) => (options.client ?? client).get<GetDesktopDeviceServerLogResponses, GetDesktopDeviceServerLogErrors, ThrowOnError>({ url: '/api/desktop-devices/{id}/servers/{catalogId}/log', ...options });
 
 /**
- * Called by the archestra program that holds a CLI grant: registers its device with no approval, for the MCP bridge and the session uploads. Replaces an earlier device of the same user.
+ * Called by the archestra program that holds a CLI grant: registers its device with no approval, for the MCP bridge and the session uploads. Replaces an earlier device of the same user. With `withoutKey`, the program authenticates the device with the `connect` tokens of its grant, and gets no device key.
  *
  * Authentication:
  *

@@ -44,11 +44,10 @@ const runtimeCredentialRoutes: FastifyPluginAsyncZod = async (fastify) => {
     },
     async (request) => {
       request.auditSkip = true;
-      await CredentialAccess.requireByKey({
+      await CredentialAccess.requirePersonalConnect({
         organizationId: request.organizationId,
         userId: request.user.id,
         key: request.params.key,
-        action: "use",
       });
       return githubUserConnectionManager.start({
         organizationId: request.organizationId,
@@ -256,11 +255,10 @@ const runtimeCredentialRoutes: FastifyPluginAsyncZod = async (fastify) => {
     },
     async (request, reply) => {
       request.auditSkip = true;
-      await CredentialAccess.requireByKey({
+      await CredentialAccess.requirePersonalConnect({
         organizationId: request.organizationId,
         userId: request.user.id,
         key: request.params.key,
-        action: "use",
       });
       await setRuntimeCredentialConnection({
         organizationId: request.organizationId,

@@ -15,6 +15,11 @@ import {
   useCreateScheduleTrigger,
   useUpdateScheduleTrigger,
 } from "@/lib/schedule-trigger.query";
+import {
+  RunAsField,
+  RunAsSummary,
+  scheduleServiceAccountId,
+} from "./run-as-field";
 import { ScheduleTriggerPicker } from "./schedule-trigger-picker";
 import {
   DEFAULT_FORM_STATE,
@@ -67,6 +72,11 @@ export function ScheduleDialog({
   const updateSchedule = useUpdateScheduleTrigger();
   // New schedules start active; only an edit can pause or resume one.
   const [enabled, setEnabled] = useState(schedule?.enabled ?? true);
+  // Who a new schedule runs as; an existing one keeps its actor.
+  const [serviceAccountId, setServiceAccountId] = useState<string | null>(null);
+  const actingServiceAccountId = schedule
+    ? scheduleServiceAccountId(schedule.actorUserId)
+    : null;
   const [form, setForm] = useState<ScheduleTriggerFormState>(() =>
     schedule
       ? {
@@ -136,6 +146,7 @@ export function ScheduleDialog({
         result = await createSchedule.mutateAsync({
           ...fields,
           projectId: targetProjectId,
+          ...(serviceAccountId ? { serviceAccountId } : {}),
         });
       }
       if (!result)
@@ -226,6 +237,18 @@ export function ScheduleDialog({
             className="w-full"
           />
         </div>
+      )}
+
+      {actingServiceAccountId ? (
+        <RunAsSummary serviceAccountId={actingServiceAccountId} />
+      ) : (
+        !isEditing && (
+          <RunAsField
+            value={serviceAccountId}
+            onValueChange={setServiceAccountId}
+            open={open}
+          />
+        )
       )}
 
       <div className="space-y-2">

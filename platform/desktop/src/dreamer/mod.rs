@@ -26,8 +26,26 @@ use crate::sessions::device::{self, DeviceError};
 pub enum DreamerCommand {
     List,
     ListTeam,
-    Show { id: String },
-    Apply { id: String },
+    Show {
+        id: String,
+    },
+    Apply {
+        id: String,
+    },
+    /// `archestra dreamer tray-list`, for the tray icon: the proposals not
+    /// applied yet as one line of JSON, `[{"label": …, "url": …}]`. It never
+    /// signs in: with no device key, or when the ask fails, the list is
+    /// empty. The device key is in the credential store of the system, which
+    /// the tray icon does not read: it runs this.
+    TrayList,
+    /// `archestra dreamer watch`, for the tray icon: the long poll of the
+    /// proposals whose Apply or Undo button was clicked, for as long as its
+    /// stdin is open. Each that it applied prints a line `applied`.
+    Watch,
+    /// `archestra dreamer serve`: the local app, with no deployment.
+    Serve(crate::local::ServeOptions),
+    /// `archestra dreamer run --local`: one run of the local app.
+    RunLocal(crate::local::RunOptions),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -54,10 +72,21 @@ pub enum DreamerError {
     Ambiguous(String),
     #[error("{0}")]
     Change(String),
+    #[error(transparent)]
+    Local(#[from] crate::local::LocalError),
 }
 
 pub fn run(command: &DreamerCommand) -> Result<ExitCode, DreamerError> {
+    // The local app needs no context: it reaches no deployment.
+    match command {
+        DreamerCommand::Serve(options) => return Ok(crate::local::serve(options)?),
+        DreamerCommand::RunLocal(options) => return Ok(crate::local::run(options)?),
+        _ => {}
+    }
     let home = std::env::home_dir().ok_or(DreamerError::NoHome)?;
+    if *command == DreamerCommand::Watch {
+        watch(&home);
+    }
     let contexts = contexts::load(&home).ready()?;
     let context = contexts::current_of(&contexts)?.clone();
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -72,6 +101,17 @@ async fn run_in(
     command: &DreamerCommand,
 ) -> Result<ExitCode, DreamerError> {
     let api = Api::new(home, context)?;
+    if *command == DreamerCommand::TrayList {
+        let lines: Vec<serde_json::Value> = match api.is_signed_in() {
+            true => api.dreamer_proposals().await.unwrap_or_default(),
+            false => Vec::new(),
+        }
+        .iter()
+        .map(|proposal| serde_json::json!({ "label": menu_label(proposal), "url": proposal.url }))
+        .collect();
+        println!("{}", serde_json::Value::Array(lines));
+        return Ok(ExitCode::SUCCESS);
+    }
     match command {
         DreamerCommand::List => {
             print!("{}", list_text(&proposals(home, &api, Whose::Mine).await?));
@@ -99,6 +139,86 @@ async fn run_in(
                 }
             }
         }
+        DreamerCommand::TrayList
+        | DreamerCommand::Watch
+        | DreamerCommand::Serve(_)
+        | DreamerCommand::RunLocal(_) => Ok(ExitCode::SUCCESS),
+    }
+}
+
+/// The wait each poll of [`watch`] asks for; Archestra holds it for less,
+/// below the timeout of its load balancer.
+const WATCH_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+/// The pause before the next poll when there is nothing to poll, or the poll
+/// or a report failed.
+const WATCH_PAUSE: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// `archestra dreamer watch`: polls, with the current context of each turn,
+/// until its stdin ends (the tray icon that started it ended). It does not
+/// return. What it applied stays known between the polls ([`Handled`]), so
+/// a report that did not reach Archestra never writes a change twice.
+fn watch(home: &Path) -> ! {
+    std::thread::spawn(|| {
+        let mut sink = Vec::new();
+        let _ = std::io::Read::read_to_end(&mut std::io::stdin(), &mut sink);
+        std::process::exit(0);
+    });
+    let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    else {
+        tracing::warn!("archestra cannot wait for Dreamer proposals");
+        std::process::exit(1);
+    };
+    let mut handled = Handled::default();
+    loop {
+        match runtime.block_on(watch_once(home, &mut handled)) {
+            Watched::Applied => {
+                println!("applied");
+                let _ = std::io::Write::flush(&mut std::io::stdout());
+            }
+            Watched::Nothing => {}
+            Watched::Pause => std::thread::sleep(WATCH_PAUSE),
+        }
+    }
+}
+
+enum Watched {
+    /// Proposals came and were applied (or failed), and reported.
+    Applied,
+    /// The wait ended with none.
+    Nothing,
+    /// No signed-in context, or the poll or a report failed.
+    Pause,
+}
+
+async fn watch_once(home: &Path, handled: &mut Handled) -> Watched {
+    let Some(context) = contexts::load(home)
+        .ready()
+        .ok()
+        .and_then(|contexts| contexts.current().cloned())
+    else {
+        return Watched::Pause;
+    };
+    let Ok(api) = Api::new(home, &context) else {
+        return Watched::Pause;
+    };
+    if !api.is_signed_in() {
+        return Watched::Pause;
+    }
+    match api.dreamer_waiting(WATCH_WAIT).await {
+        Ok(proposals) if proposals.is_empty() => Watched::Nothing,
+        Ok(proposals) => {
+            if apply_waiting(home, &api, &proposals, handled).await {
+                Watched::Applied
+            } else {
+                Watched::Pause
+            }
+        }
+        Err(error) => {
+            tracing::debug!(%error, "archestra could not wait for Dreamer proposals");
+            Watched::Pause
+        }
     }
 }
 
@@ -112,17 +232,14 @@ enum Whose {
 /// The proposals, signing this computer in first when it has no device
 /// key, or when Archestra refuses the one it has.
 async fn proposals(home: &Path, api: &Api, whose: Whose) -> Result<Vec<Proposal>, DreamerError> {
-    if !api.is_signed_in() {
-        sign_in(home, api).await?;
-        return read(api, whose).await;
-    }
-    match read(api, whose).await {
-        Err(DreamerError::Api(ApiError::Refused(_))) => {
-            sign_in(home, api).await?;
-            read(api, whose).await
+    if api.is_signed_in() {
+        match read(api, whose).await {
+            Err(DreamerError::Api(ApiError::Refused(_))) => {}
+            other => return other,
         }
-        other => other,
     }
+    sign_in(home, api).await?;
+    read(api, whose).await
 }
 
 async fn read(api: &Api, whose: Whose) -> Result<Vec<Proposal>, DreamerError> {
@@ -235,7 +352,7 @@ async fn apply_and_report(home: &Path, api: &Api, proposal: &Proposal) -> Result
 
 /// Writes the files, between the two commits of the history: the person's
 /// own edits before, the proposal after. Returns the proposal's commit.
-fn write_with_history(
+pub(crate) fn write_with_history(
     home: &Path,
     proposal: &Proposal,
     writes: &[change::Write],
@@ -335,7 +452,7 @@ pub(crate) async fn apply_waiting(
 }
 
 /// Undoes the proposal's last apply here, from the Dreamer history.
-fn undo_with_history(home: &Path, proposal: &Proposal) -> Result<(), String> {
+pub(crate) fn undo_with_history(home: &Path, proposal: &Proposal) -> Result<(), String> {
     let message = format!(
         "Undo {} to {}\n\nProposal: {}",
         kind(proposal),
@@ -365,7 +482,6 @@ fn find<'a>(proposals: &'a [Proposal], id: &str) -> Result<&'a Proposal, Dreamer
 /// The words for the kind of change, as the Dreamer page says them.
 fn kind(proposal: &Proposal) -> &str {
     match proposal.change_kind.as_str() {
-        "rule" => "rule",
         "skill_edit" => "skill edit",
         "new_skill" => "new skill",
         "setup" => "setup change",
@@ -798,6 +914,7 @@ mod tests {
             base_url: url,
             tunnel_id: "tunnel_t0".to_owned(),
             api_key: "key".to_owned(),
+            grant: false,
         });
         let path = context.bridge_config_path(dir.path()).unwrap();
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();

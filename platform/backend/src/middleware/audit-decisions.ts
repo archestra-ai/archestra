@@ -217,25 +217,13 @@ export const AUDIT_DECISIONS = {
     audited: false,
     reason: "join: dreamer insight × record entry; dreamer is not audited",
   },
-  dreamerLessonsTable: {
-    audited: false,
-    reason: "dreamer job output; written by its runs, not by people",
-  },
-  dreamerLessonInsightsTable: {
-    audited: false,
-    reason: "join: dreamer lesson × insight; dreamer is not audited",
-  },
-  dreamerLessonEntriesTable: {
-    audited: false,
-    reason: "join: dreamer lesson × record entry; dreamer is not audited",
-  },
   dreamerProposalsTable: {
     audited: false,
     reason: "dreamer job output; written by its runs, not by people",
   },
-  dreamerProposalLessonsTable: {
+  dreamerProposalInsightsTable: {
     audited: false,
-    reason: "join: dreamer proposal × lesson; dreamer is not audited",
+    reason: "join: dreamer proposal × insight; dreamer is not audited",
   },
   dreamerTombstonesTable: {
     audited: false,
@@ -256,11 +244,6 @@ export const AUDIT_DECISIONS = {
     audited: false,
     reason:
       "internal dreamer, off unless the deployment turns it on; where each proposal's apply is (a pull request's link and state), not configuration",
-  },
-  dreamerSetupsTable: {
-    audited: false,
-    reason:
-      "internal dreamer, no longer written; kept until a later release drops it",
   },
   runtimeCredentialDefinitionsTable: {
     audited: true,
@@ -726,6 +709,11 @@ export const AUDIT_DECISIONS = {
   mcpCatalogTeamsTable: {
     audited: false,
     reason: "join: catalog × team; parent (catalog) audited",
+  },
+  internalMcpCatalogSharedEnvironmentsTable: {
+    audited: false,
+    reason:
+      "join: catalog × environment; parent (catalog) audited, and the catalog audit snapshot includes sharedEnvironmentIds",
   },
   agentUsersTable: {
     audited: false,

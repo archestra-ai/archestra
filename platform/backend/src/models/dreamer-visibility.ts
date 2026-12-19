@@ -1,15 +1,10 @@
 import { defaultThresholds } from "@archestra/dreamer-rs";
+import { MIN_TEAM_PEOPLE } from "@archestra/shared/dreamer";
 import { and, eq, getTableName, not, type SQL, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { schema } from "@/database";
-import { canonicalRepoSql } from "@/services/dreamer-canonical-repo";
-import { type DreamerPieceSnapshot, MIN_TEAM_PEOPLE } from "@/types/dreamer";
-import {
-  dreamerSnapshotHashesSql,
-  dreamerWithdrawnSql,
-  pieceRefsOf,
-  proposalRecordIds,
-} from "./dreamer-evidence";
+import { type DreamerPieceSnapshot } from "@/types/dreamer";
+import { dreamerSnapshotWithdrawnSql, pieceRefsOf } from "./dreamer-evidence";
 
 /**
  * Which items a list keeps: the team's ("shared"), the viewer's own
@@ -39,12 +34,11 @@ export type DreamerViewer = {
  * - A record is visible to the person whose session it is, and to a dreamer
  *   admin (`ARCHESTRA_DREAMER_ADMIN`); the service anonymizes other people's
  *   names for the admin.
- * - Every insight, proposal and lesson of the organization, with all its
- *   entries, is visible to everyone in it. Lessons are read only inside a
- *   proposal.
+ * - Every insight and proposal of the organization, with all its entries,
+ *   is visible to everyone in it, but for a personal handoff: a brief about
+ *   one person's own work (their reviews, their permissions) is theirs alone.
  * - A proposal's citations are read as written (the snapshot), less the
- *   pieces withdrawn since; one not snapshotted yet reads them from its
- *   links, as the snapshot would.
+ *   pieces withdrawn since.
  */
 export const dreamerVisibility = {
   /** A row of the records table the viewer may read as a record. */
@@ -110,10 +104,13 @@ export const dreamerVisibility = {
 
   /** A row of the proposals table the viewer may see. */
   proposal(viewer: DreamerViewer): SQL {
-    return eq(
-      schema.dreamerProposalsTable.organizationId,
-      viewer.organizationId,
-    );
+    const proposals = schema.dreamerProposalsTable;
+    return sql`(${eq(proposals.organizationId, viewer.organizationId)} and (
+      ${proposals.changeKind} <> 'handoff' or ${proposals.scope} <> 'personal'
+      or exists (
+        select 1 from (${proposalCitations()}) pc where pc.user_id = ${viewer.userId}
+      )
+    ))`;
   },
 };
 
@@ -140,17 +137,23 @@ function insightCites(userId: string): SQL<boolean> {
 /** Whether one of the proposals row's live citations is the person's. */
 function proposalCites(userId: string): SQL<boolean> {
   return sql<boolean>`exists (
-    select 1 from (${proposalCitations()}) pc where pc.user_id = ${userId}
+    select 1 from (${proposalCitations()}) pc
+    where pc.user_id = ${userId}
   )`;
 }
 
-/** Whether the proposals row's live citations all bind to one known canonical repo. */
-export function proposalOneRepo(): SQL<boolean> {
-  return sql<boolean>`coalesce((
-    select count(distinct pc.canonical_repo) = 1
-      and bool_and(pc.canonical_repo is not null)
-    from (${proposalCitations()}) pc
-  ), false)`;
+/**
+ * Whether one of the proposals row's live citations is the piece: of its
+ * person, by its key.
+ */
+export function proposalCitesPiece(piece: {
+  userId: SQL | AnyPgColumn;
+  pieceKey: SQL | AnyPgColumn;
+}): SQL<boolean> {
+  return sql<boolean>`exists (
+    select 1 from (${proposalCitations()}) pcp
+    where pcp.user_id = ${piece.userId} and pcp.piece_key = ${piece.pieceKey}
+  )`;
 }
 
 /**
@@ -206,15 +209,9 @@ export function insightRepo(): SQL<string | null> {
 
 /** How many people the entries of the insights row come from. */
 export function insightPeopleCount(): SQL<number> {
-  return peopleCount(
-    insightRecordIds(qualified(schema.dreamerInsightsTable.id)),
-  );
-}
-
-/** How many people the proposals row's live citations come from. */
-export function proposalPeopleCount(): SQL<number> {
   return sql<number>`(
-    select count(distinct pc.user_id)::int from (${proposalCitations()}) pc
+    select count(distinct pr.user_id)::int from ${schema.dreamerRecordsTable} pr
+    where pr.id in (${insightRecordIds(qualified(schema.dreamerInsightsTable.id))})
   )`.mapWith(Number);
 }
 
@@ -245,10 +242,9 @@ function teamPeople(organizationId: SQL): SQL<number> {
 
 /**
  * The proposals row's live citations, as rows `(user_id, canonical_repo,
- * piece_key, prompt_hashes)`, the last a jsonb array or null:
- * its snapshot less the pieces a tombstone withdraws (`dreamerWithdrawnSql`);
- * for a row not snapshotted yet, the records its links reach (what
- * `snapshotCitations` would write), less the withdrawn ones.
+ * piece_key, prompt_hashes, intent_prompts)`, the last two jsonb arrays or
+ * null: its snapshot less the pieces a tombstone withdraws
+ * (`dreamerWithdrawnSql`).
  */
 function proposalCitations(): SQL {
   const proposals = schema.dreamerProposalsTable;
@@ -258,35 +254,8 @@ function proposalCitations(): SQL {
     select pce.e ->> 'userId' as user_id, pce.e ->> 'canonicalRepo' as canonical_repo,
       pce.e ->> 'pieceKey' as piece_key, pce.e -> 'promptHashes' as prompt_hashes,
       pce.e -> 'intentPrompts' as intent_prompts
-    from jsonb_array_elements(
-      case when jsonb_typeof(${citations}) = 'array' then ${citations} else '[]'::jsonb end
-    ) as pce(e)
-    where not ${dreamerWithdrawnSql({
-      organizationId,
-      userId: sql`pce.e ->> 'userId'`,
-      pieceKey: sql`pce.e ->> 'pieceKey'`,
-      promptHashes: dreamerSnapshotHashesSql(sql`pce.e -> 'promptHashes'`),
-    })}
-    union all
-    select plr.user_id, ${canonicalRepoSql(sql`plr.repo`)}, plr.session_id,
-      to_jsonb(plr.prompt_hashes), null::jsonb
-    from ${schema.dreamerRecordsTable} plr
-    where ${citations} is null
-      and plr.id in (${proposalRecordIds(qualified(proposals.id))})
-      and not ${dreamerWithdrawnSql({
-        organizationId: sql`plr.organization_id`,
-        userId: sql`plr.user_id`,
-        pieceKey: sql`plr.session_id`,
-        promptHashes: sql`plr.prompt_hashes`,
-      })}`;
-}
-
-/** How many people the records among `recordIds` belong to. */
-function peopleCount(recordIds: SQL): SQL<number> {
-  return sql<number>`(
-    select count(distinct pr.user_id)::int from ${schema.dreamerRecordsTable} pr
-    where pr.id in (${recordIds})
-  )`.mapWith(Number);
+    from jsonb_array_elements(${citations}) as pce(e)
+    where not ${dreamerSnapshotWithdrawnSql(organizationId, sql`pce.e`)}`;
 }
 
 /** The records an insight's entries come from. */

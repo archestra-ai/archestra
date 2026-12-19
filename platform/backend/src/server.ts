@@ -134,6 +134,10 @@ import { mcpActiveUseTracker } from "@/services/mcp-active-use.ee";
 // SPDX-SnippetEnd
 import { mcpGatewayTaskReaper } from "@/services/mcp-gateway-task-reaper";
 import { mcpImageUpdateChecker } from "@/services/mcp-image-update-checker";
+import {
+  startSharedEnvironmentReplicaSweep,
+  stopSharedEnvironmentReplicaSweep,
+} from "@/services/mcp-shared-environment-replicas";
 import { reconcileCatalogToolPrefixes } from "@/services/mcp-tool-names";
 import { mcpToolsRefreshManager } from "@/services/mcp-tools-refresh";
 import { initializeManagedPlaywrightRuntime } from "@/services/playwright-runtime";
@@ -797,6 +801,10 @@ const startMcpServerRuntime = async (
       // Set up callbacks for runtime initialization
       McpServerRuntimeManager.onRuntimeStartupSuccess = () => {
         fastify.log.info("MCP Server Runtime initialized successfully");
+        // Copies of shared self-hosted servers in their shared environments:
+        // created or removed now for shares changed while this was down, and
+        // swept periodically after.
+        startSharedEnvironmentReplicaSweep();
         void initializeManagedPlaywrightRuntime().catch((error) =>
           fastify.log.error(
             { err: error },
@@ -1433,6 +1441,8 @@ function registerWebServerShutdown(
       await skillSandboxRuntimeService.shutdown();
 
       mcpToolsRefreshManager.stop();
+
+      stopSharedEnvironmentReplicaSweep();
 
       mcpImageUpdateChecker.stop();
 

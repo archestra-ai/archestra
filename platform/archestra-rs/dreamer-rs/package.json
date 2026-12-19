@@ -13,7 +13,7 @@
     "lint": "cargo fmt --check --all",
     "smoke": "node smoke.test.cjs",
     "smoke:esm": "node smoke.esm.test.mjs",
-    "test": "cargo test -p dreamer_core --locked",
+    "test": "cargo test -p dreamer_core -p dreamer_rs --locked",
     "type-check": "cargo check -p dreamer_core -p dreamer_rs --locked"
   },
   "dependencies": {
@@ -25,6 +25,7 @@
   "files": [
     "index.cjs",
     "index.d.ts",
+    "wire.d.ts",
     "*.node"
   ]
 }

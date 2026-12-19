@@ -79,18 +79,7 @@ def desktop(path):
     """
     if path == "platform/desktop/release.lock.json":
         return False
-    return path.startswith((
-        "platform/desktop/",
-        # The crates the program builds against, the local app's among them.
-        "platform/archestra-rs/dreamer-core/",
-        "platform/archestra-rs/dreamer-local/",
-        "platform/archestra-rs/dreamer-curator-agent/",
-        "platform/archestra-rs/local-server/",
-        # The local app's own entry, which the program embeds.
-        "platform/frontend/src/local/",
-        "platform/frontend/vite.local.config.ts",
-        "platform/frontend/local.html",
-    ) + CI_INPUTS) or path == "platform/rust-toolchain.toml"
+    return path.startswith(("platform/desktop/", "platform/archestra-rs/dreamer-core/") + CI_INPUTS) or path == "platform/rust-toolchain.toml"
 
 
 FAMILIES = {

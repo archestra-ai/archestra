@@ -52,6 +52,17 @@ export interface CredentialBindingOption {
   allowedScopes: readonly FieldScopeValue[];
   /** False when the caller may not use it, so it cannot be newly attached. */
   canAttach?: boolean;
+  /**
+   * False when an organization credential has no value connected yet, so a
+   * run using it would fail. Undefined when each person connects their own.
+   */
+  connected?: boolean;
+  /** True when the caller may connect that missing value. */
+  canConnect?: boolean;
+  /** Each person signs in with GitHub for their own value. */
+  githubSignIn?: boolean;
+  /** The caller has connected their own value. */
+  personallyConnected?: boolean;
 }
 
 export type EnvironmentVariableDialogMode = "add" | "edit";

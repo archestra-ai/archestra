@@ -64,7 +64,7 @@ An agent or gateway sees resources from its own environment, with two shared-res
 
 | Resource | Available to an agent or gateway |
 | --- | --- |
-| MCP tools and registry entries | Servers in the same environment, plus servers [shared with it](#sharing-an-mcp-server-with-more-environments). Two environments can each hold a server of the same name, and each agent's calls reach the server in its own environment. |
+| MCP tools and registry entries | Servers in the same environment, plus servers shared with it. Two environments can each hold a server of the same name, and each agent's calls reach the server in its own environment. |
 | Knowledge connectors | Only connectors in the same environment. |
 | Subagents | Only delegation targets in the same environment. |
 | [Skills](/docs/agents/skills) | Skills restricted to that environment, or to no environments. A skill naming a subagent also needs that agent in the same environment. |
@@ -72,23 +72,7 @@ An agent or gateway sees resources from its own environment, with two shared-res
 
 These rules apply to both manual assignments and execution. An app created from a chat uses its agent's environment.
 
-### Sharing an MCP Server With More Environments
-
-Sometimes two environments need the same server: one Google Drive connection that both the support team's agents and the engineering agents use. Without sharing you would add the server twice and keep the two copies in step by hand.
-
-Instead, open the server in the MCP registry, expand **Advanced**, and pick the extra environments under **Also available in**. Agents, MCP gateways, and apps in those environments can then use the server's tools. Nothing is shared until you pick an environment, so an environment you never pick stays sealed.
-
-What a caller reaches depends on where the server runs:
-
-- A self-hosted server runs a copy in every environment it is shared with, started and kept in step for you. Each copy runs in that environment's namespace, under its network egress policy, and an agent reaches the copy in its own environment. Each install of the server has a copy everywhere, with the install's configuration and credentials, and editing, restarting or uninstalling the install does the same to its copies. Stop sharing with an environment and its copies are removed.
-- A remote server must be allowed by the network egress policy of every environment it is shared with. A call from a shared environment is checked against that environment's policy each time, so tightening the policy later takes effect at once.
-
-Either way:
-
-- Its name must be free in every environment it is shared with, because its tools carry the same names there.
-- Sharing covers using the server's tools. An agent can change, deploy, or read the logs of the server only from the server's own environment.
-
-Sharing with an environment takes the same permission as adding a server to it. The Default environment cannot be picked: a server that Default and another environment both need belongs in Default, shared with the other. Deleting an environment removes the shares with it and the copies running there, and leaves the servers where they are.
+To use one MCP server in more environments, pick them under **Advanced → Also available in** on the server. A self-hosted server then runs a copy in each, in that environment's namespace and under its egress policy, and agents reach the copy in their own environment. A remote server must pass each environment's egress policy. Default can't be picked, and the server's name must be free in each environment.
 
 ## Network Egress Policies
 

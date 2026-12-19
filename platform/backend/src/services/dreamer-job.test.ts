@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { gzipSync } from "node:zlib";
+import { EMBEDDING_BATCH_SIZE } from "@archestra/shared";
 import { DreamerProposalBodySchema } from "@archestra/shared/dreamer";
 import { eq, sql } from "drizzle-orm";
 import { HttpResponse, http } from "msw";
@@ -891,6 +892,58 @@ async function threeSessions(world: World) {
 
 const MANY_QUOTE = "my own words about the flaky step";
 
+/** What the entry of the `k`th of {@link manySessions} says it is. */
+function stepOf(k: number): string {
+  return `flaky step ${k} failed`;
+}
+
+/**
+ * The organization's embedding model, which places the even sessions'
+ * entries and the odd ones' on two topics. The inputs of each provider
+ * batch, in order; `arrived` runs as a batch arrives, before it is answered.
+ */
+async function embeddingTopics(
+  world: World,
+  fixtures: Pick<Fixtures, "makeSecret" | "makeLlmProviderApiKey">,
+  arrived?: (inputs: string[]) => Promise<void>,
+): Promise<string[][]> {
+  const secret = await fixtures.makeSecret({ secret: { apiKey: "test-key" } });
+  const key = await fixtures.makeLlmProviderApiKey(
+    world.organization.id,
+    secret.id,
+    { provider: "openai", baseUrl: BASE_URL },
+  );
+  await OrganizationModel.patch(world.organization.id, {
+    embeddingChatApiKeyId: key.id,
+    embeddingModel: "text-embedding-3-small",
+    embeddingDimensions: 2,
+  });
+  const embedded: string[][] = [];
+  server.use(
+    http.post(`${BASE_URL}/embeddings`, async ({ request }) => {
+      const body = (await request.json()) as { input: string[] };
+      embedded.push(body.input);
+      await arrived?.(body.input);
+      const floats = new Float32Array(
+        body.input.flatMap((text) => (/even/.test(text) ? [1, 0] : [0, 1])),
+      );
+      return HttpResponse.json({
+        object: "list",
+        data: body.input.map((_, index) => ({
+          object: "embedding",
+          embedding: Buffer.from(floats.buffer, index * 8, 8).toString(
+            "base64",
+          ),
+          index,
+        })),
+        model: "text-embedding-3-small",
+        usage: { prompt_tokens: 10, total_tokens: 10 },
+      });
+    }),
+  );
+  return embedded;
+}
+
 /** `n` sessions of Alice's in one repository, each with its record of one problem. */
 async function manySessions(world: World, n: number) {
   for (let k = 0; k < n; k++) {
@@ -898,7 +951,7 @@ async function manySessions(world: World, n: number) {
       user: world.alice,
       sessionId: `m${String(k).padStart(7, "0")}-${k}`,
       day: daysAgo(10 + (k % 5)),
-      what: `The ${k % 2 === 0 ? "even" : "odd"} flaky step ${k} failed`,
+      what: `The ${k % 2 === 0 ? "even" : "odd"} ${stepOf(k)}`,
       quote: MANY_QUOTE,
     });
   }
@@ -2117,39 +2170,10 @@ describe("handleDreamerRun", () => {
     makeLlmProviderApiKey,
   }) => {
     await manySessions(world, 61);
-    const secret = await makeSecret({ secret: { apiKey: "test-key" } });
-    const key = await makeLlmProviderApiKey(world.organization.id, secret.id, {
-      provider: "openai",
-      baseUrl: BASE_URL,
+    const embedded = await embeddingTopics(world, {
+      makeSecret,
+      makeLlmProviderApiKey,
     });
-    await OrganizationModel.patch(world.organization.id, {
-      embeddingChatApiKeyId: key.id,
-      embeddingModel: "text-embedding-3-small",
-      embeddingDimensions: 2,
-    });
-    const embedded: string[][] = [];
-    server.use(
-      http.post(`${BASE_URL}/embeddings`, async ({ request }) => {
-        const body = (await request.json()) as { input: string[] };
-        embedded.push(body.input);
-        // Two topics: the even sessions' entries and the odd ones'.
-        const floats = new Float32Array(
-          body.input.flatMap((text) => (/even/.test(text) ? [1, 0] : [0, 1])),
-        );
-        return HttpResponse.json({
-          object: "list",
-          data: body.input.map((_, index) => ({
-            object: "embedding",
-            embedding: Buffer.from(floats.buffer, index * 8, 8).toString(
-              "base64",
-            ),
-            index,
-          })),
-          model: "text-embedding-3-small",
-          usage: { prompt_tokens: 10, total_tokens: 10 },
-        });
-      }),
-    );
     const model = serveModel((_, model) =>
       model === GROUPER_MODEL ? "{}" : undefined,
     );
@@ -2164,6 +2188,77 @@ describe("handleDreamerRun", () => {
     );
     // One lane, one call, per topic: 31 even entries and 30 odd ones.
     expect(model.grouper()).toHaveLength(2);
+  });
+
+  test("an entry whose record is taken back while an earlier batch is embedded is not sent to embed", async ({
+    world,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const sessions = EMBEDDING_BATCH_SIZE + 1;
+    await manySessions(world, sessions);
+    const records = await db.select().from(schema.dreamerRecordsTable);
+    let withdrawn: string | null = null;
+    const embedded = await embeddingTopics(
+      world,
+      { makeSecret, makeLlmProviderApiKey },
+      async (inputs) => {
+        if (withdrawn !== null) return;
+        // Alice deletes the one entry the first batch leaves for the next.
+        const k = [...Array(sessions).keys()].find(
+          (k) => !inputs.some((text) => text.includes(stepOf(k))),
+        );
+        if (k === undefined) throw new Error("every entry is in one batch");
+        withdrawn = stepOf(k);
+        const record = records.find(({ title }) => title.includes(stepOf(k)));
+        if (!record) throw new Error("no record of the entry");
+        await dreamerService.deleteRecord({
+          caller: {
+            organizationId: world.organization.id,
+            userId: world.alice.id,
+          },
+          id: record.id,
+        });
+      },
+    );
+    serveModel((_, model) => (model === GROUPER_MODEL ? "{}" : undefined));
+
+    const id = await world.run();
+
+    expect(await runRow(id)).toMatchObject({ status: "done" });
+    expect(withdrawn).not.toBeNull();
+    const sent = embedded.flat();
+    expect(sent.length).toBeGreaterThan(EMBEDDING_BATCH_SIZE);
+    expect(sent.filter((text) => text.includes(withdrawn ?? ""))).toEqual([]);
+  });
+
+  test("a worker that loses the run while a batch is embedded sends no further batch", async ({
+    world,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    await manySessions(world, EMBEDDING_BATCH_SIZE + 1);
+    const id = await world.create();
+    let other: string | null = null;
+    const embedded = await embeddingTopics(
+      world,
+      { makeSecret, makeLlmProviderApiKey },
+      async () => {
+        other ??= (await DreamerRunModel.claim(id))?.claim ?? null;
+      },
+    );
+    const model = serveModel((_, model) =>
+      model === GROUPER_MODEL ? "{}" : undefined,
+    );
+
+    await handleDreamerRun({ runId: id }, { taskId: "task" });
+
+    expect(embedded).toHaveLength(1);
+    expect(model.grouper()).toEqual([]);
+    expect(await runRow(id)).toMatchObject({
+      status: "running",
+      claimToken: other,
+    });
   });
 
   test("a worker whose run went stale while it waited writes nothing more: the run stays failed", async ({

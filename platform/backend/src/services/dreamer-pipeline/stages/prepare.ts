@@ -1,4 +1,5 @@
 import type * as Wire from "@archestra/dreamer-rs/wire";
+import { EMBEDDING_BATCH_SIZE } from "@archestra/shared";
 import { embedBatchRaw } from "@/knowledge-base/embedder";
 import { EmbeddingModelNotConfigured } from "@/knowledge-base/errors";
 import logger from "@/logging";
@@ -60,7 +61,13 @@ export async function prepare(params: {
   const unseen = ungrouped.filter(isUnseen);
   const earlier = ungrouped.filter((entry) => !isUnseen(entry));
 
-  const plan = await planLanes({ run, unseen, earlier, located });
+  const plan = await planLanes({
+    run,
+    unseen,
+    earlier,
+    located,
+    refs: table.refs,
+  });
   const archived = new Set(plan.archived);
   const active = located
     .map(({ insight }) => insight)
@@ -285,8 +292,9 @@ async function planLanes(params: {
   unseen: RunEntry[];
   earlier: RunEntry[];
   located: Awaited<ReturnType<typeof locate>>;
+  refs: Record<string, EntryRef>;
 }): Promise<Wire.LanePlan> {
-  const { run, unseen, earlier, located } = params;
+  const { run, unseen, earlier, located, refs } = params;
   const plan = (embeddings: "pending" | ItemVector[]) => {
     try {
       return dreamerCore.lanesPlan(
@@ -314,7 +322,13 @@ async function planLanes(params: {
   };
   const first = plan("pending");
   if ("plan" in first) return first.plan;
-  const final = plan(await embed(run, first.embeddings_required));
+  // An insight's text is the run's own summary, which a retraction leaves
+  // in place; an entry's is its record's.
+  const recordOf = (id: Wire.PoolId) =>
+    "insight" in id
+      ? null
+      : refs["unseen" in id ? id.unseen : id.earlier].recordId;
+  const final = plan(await embed(run, first.embeddings_required, recordOf));
   if ("plan" in final) return final.plan;
   throw new Error("The final lane plan asked for embeddings again");
 }
@@ -323,30 +337,49 @@ async function planLanes(params: {
  * The vectors of the items to embed, but those the model gave none; none
  * at all when the organization has no embedding model. Each is kept as
  * float32, as the plan reads it: a resumed run replans from none of them.
+ *
+ * Each provider batch is admitted on its own, right before it is sent: a
+ * worker that lost the run sends no more (`DreamerLostClaim`), and an entry
+ * whose record (`recordOf`) was taken back meanwhile is left out, so a
+ * withdrawal during one batch reaches the next.
  */
 async function embed(
   run: RunContext,
   requests: Wire.EmbeddingRequest[],
+  recordOf: (id: Wire.PoolId) => string | null,
 ): Promise<ItemVector[]> {
-  await DreamerRunModel.admit(run.lease);
+  const vectors: ItemVector[] = [];
   try {
-    const vectors = await embedBatchRaw(
-      run.organizationId,
-      requests.map(({ text }) => text),
-      { source: "dreamer:embed" },
-    );
-    return requests.flatMap(({ id }, k) => {
-      const vector = vectors[k];
-      return vector ? [{ id, vector: Float32Array.from(vector) }] : [];
-    });
+    for (let at = 0; at < requests.length; at += EMBEDDING_BATCH_SIZE) {
+      const batch = requests.slice(at, at + EMBEDDING_BATCH_SIZE);
+      const standing = await DreamerRunModel.admitRecords(
+        run.lease,
+        batch.flatMap(({ id }) => recordOf(id) ?? []),
+      );
+      const admitted = batch.filter(({ id }) => {
+        const record = recordOf(id);
+        return record === null || standing.has(record);
+      });
+      if (admitted.length === 0) continue;
+      // Within the embedder's batch size, this is one provider call.
+      const answered = await embedBatchRaw(
+        run.organizationId,
+        admitted.map(({ text }) => text),
+        { source: "dreamer:embed" },
+      );
+      admitted.forEach(({ id }, k) => {
+        const vector = answered[k];
+        if (vector) vectors.push({ id, vector: Float32Array.from(vector) });
+      });
+    }
   } catch (error) {
     if (!(error instanceof EmbeddingModelNotConfigured)) throw error;
     logger.info(
       { runId: run.runId, items: requests.length },
       "[Dreamer] No embedding model: the Grouper's lanes split by id",
     );
-    return [];
   }
+  return vectors;
 }
 
 const LANE_TOO_LARGE = "ARCHESTRA_DREAMER_LANE_TOO_LARGE";

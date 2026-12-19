@@ -491,6 +491,18 @@ mod tests {
             Window::Ours(_) => panic!("a second window got the lock"),
         }
         drop(first);
-        assert!(matches!(take_window(home.path()).unwrap(), Window::Ours(_)));
+        // The tests share one process: a child that another test starts
+        // at this moment holds the lock's descriptor until it execs, so the
+        // lock can stay taken for a moment after it is let go.
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            match take_window(home.path()).unwrap() {
+                Window::Ours(_) => break,
+                Window::Open(_) if std::time::Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                Window::Open(pid) => panic!("the lock stayed taken after it was let go: {pid:?}"),
+            }
+        }
     }
 }

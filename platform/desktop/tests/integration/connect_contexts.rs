@@ -1419,15 +1419,15 @@ fn the_real_program_takes_the_context_file_beside_it() {
         .expect("PATH")
         .to_owned();
     let run = |args: &[&str]| {
-        let output = Command::new(&program)
-            .args(args)
-            .env_clear()
-            .env("ARCHESTRA_CLI_CREDENTIAL_STORE", "file")
-            .env("HOME", &home)
-            .env("PATH", &path)
-            .stdin(Stdio::null())
-            .output()
-            .expect("the program runs");
+        let output = crate::harness::output_of(
+            Command::new(&program)
+                .args(args)
+                .env_clear()
+                .env("ARCHESTRA_CLI_CREDENTIAL_STORE", "file")
+                .env("HOME", &home)
+                .env("PATH", &path)
+                .stdin(Stdio::null()),
+        );
         (
             output.status.code(),
             String::from_utf8_lossy(&output.stdout).into_owned(),

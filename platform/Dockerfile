@@ -289,12 +289,13 @@ COPY archestra-rs/dreamer-local/Cargo.toml ./archestra-rs/dreamer-local/
 COPY archestra-rs/dreamer-rs/Cargo.toml archestra-rs/dreamer-rs/build.rs ./archestra-rs/dreamer-rs/
 COPY archestra-rs/image-core/Cargo.toml ./archestra-rs/image-core/
 COPY archestra-rs/image-rs/Cargo.toml archestra-rs/image-rs/build.rs ./archestra-rs/image-rs/
+COPY archestra-rs/local-server/Cargo.toml ./archestra-rs/local-server/
 COPY archestra-rs/openappa-rs/Cargo.toml archestra-rs/openappa-rs/build.rs ./archestra-rs/openappa-rs/
 COPY archestra-rs/router-core/Cargo.toml ./archestra-rs/router-core/
 COPY archestra-rs/router-rs/Cargo.toml archestra-rs/router-rs/build.rs ./archestra-rs/router-rs/
 RUN --mount=type=cache,target=/root/.cargo/registry \
     --mount=type=cache,target=/root/.cargo/git \
-    for crate in app-runtime-core app-runtime-rs dreamer-core dreamer-curator-agent dreamer-local dreamer-rs image-core image-rs openappa-rs router-core router-rs; do \
+    for crate in app-runtime-core app-runtime-rs dreamer-core dreamer-curator-agent dreamer-local dreamer-rs image-core image-rs local-server openappa-rs router-core router-rs; do \
       mkdir -p "archestra-rs/${crate}/src"; \
       printf 'pub fn dependency_cache_placeholder() {}\n' > "archestra-rs/${crate}/src/lib.rs"; \
     done && \
@@ -334,6 +335,8 @@ COPY archestra-rs/dreamer-local ./archestra-rs/dreamer-local
 COPY archestra-rs/dreamer-rs ./archestra-rs/dreamer-rs
 COPY archestra-rs/image-core ./archestra-rs/image-core
 COPY archestra-rs/image-rs ./archestra-rs/image-rs
+# The desktop app's local server; the image does not build it, but the workspace lists it.
+COPY archestra-rs/local-server ./archestra-rs/local-server
 COPY archestra-rs/openappa-rs ./archestra-rs/openappa-rs
 COPY archestra-rs/router-core ./archestra-rs/router-core
 COPY archestra-rs/router-rs ./archestra-rs/router-rs

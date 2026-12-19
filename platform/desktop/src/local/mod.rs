@@ -21,6 +21,8 @@ mod app;
 #[cfg(unix)]
 mod applier;
 #[cfg(unix)]
+mod clients;
+#[cfg(unix)]
 mod run;
 #[cfg(unix)]
 mod serve;

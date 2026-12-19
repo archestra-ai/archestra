@@ -9,6 +9,7 @@ use std::sync::Arc;
 use local_server::{Options, Server, ServerInfo};
 
 use super::applier::HomeApplier;
+use super::clients::HomeClients;
 use super::{LocalError, ServeOptions};
 
 /// What to start a server with.
@@ -28,6 +29,9 @@ pub(crate) async fn bind(start: &Start<'_>) -> Result<Server, LocalError> {
         data_dir,
         home: start.home.to_path_buf(),
         applier: Arc::new(HomeApplier {
+            home: start.home.to_path_buf(),
+        }),
+        clients: Arc::new(HomeClients {
             home: start.home.to_path_buf(),
         }),
         sessions,

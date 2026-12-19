@@ -150,11 +150,80 @@ describe("the local app", () => {
     expect(requests).not.toContain(`GET /api/dreamer/settings/repo-access`);
   });
 
-  it("says in its header that it runs on this computer, for one person", async () => {
+  it("has the app's sidebar with its own pages, and says it runs on this computer", async () => {
     renderAt("/dreamer");
-    const header = await screen.findByRole("banner");
-    expect(header).toHaveTextContent("Local computer · single-user");
-    expect(within(header).queryByRole("link")).toBeNull();
+    const note = await screen.findByText("Local computer · single-user");
+    const sidebar = note.closest("[data-sidebar=sidebar]");
+    if (!(sidebar instanceof HTMLElement)) throw new Error("no sidebar");
+    const pages = within(sidebar)
+      .getAllByRole("link")
+      .filter((link) => link.closest("[data-sidebar=menu-button]"))
+      .map((link) => [link.textContent, link.getAttribute("data-active")]);
+    expect(pages).toEqual([
+      ["Nocturne", "true"],
+      ["Connect", "false"],
+    ]);
+    // Its address, which opens it in the browser with a sign-in of its own.
+    server.use(
+      http.post(`${API_ORIGIN}/api/local/browser-link`, () =>
+        HttpResponse.json({ url: "http://127.0.0.1:4000/?launch=once" }),
+      ),
+    );
+    const opened: unknown[][] = [];
+    const open = window.open;
+    window.open = (...args: unknown[]) => {
+      opened.push(args);
+      return null;
+    };
+    try {
+      within(sidebar).getByTitle("Open in the browser").click();
+      await waitFor(() =>
+        expect(opened).toEqual([
+          ["http://127.0.0.1:4000/?launch=once", "_blank", "noopener"],
+        ]),
+      );
+    } finally {
+      window.open = open;
+    }
+  });
+
+  it("lists this computer's agents on Connect, and nothing that needs the organization", async () => {
+    server.use(
+      http.get(`${API_ORIGIN}/api/connected-clients`, () =>
+        HttpResponse.json({
+          appSignedIn: true,
+          clients: [
+            {
+              clientId: "claude-code",
+              name: "Claude Code",
+              lastConnectedAt: "2026-12-19T10:00:00Z",
+              deviceNames: [],
+              lastSeenAt: null,
+              signIn: { state: "needed", howTo: "Run /mcp in Claude Code." },
+            },
+            {
+              clientId: "codex",
+              name: "Codex",
+              lastConnectedAt: "2026-12-18T10:00:00Z",
+              deviceNames: [],
+              lastSeenAt: null,
+            },
+          ],
+        }),
+      ),
+    );
+    renderAt("/connection");
+    const table = await screen.findByRole("table");
+    expect(within(table).getByText("Claude Code")).toBeInTheDocument();
+    expect(within(table).getByText("Sign-in needed")).toBeInTheDocument();
+    expect(within(table).getByText("Codex CLI")).toBeInTheDocument();
+    expect(within(table).queryByText("Last active")).toBeNull();
+    expect(screen.queryByText(/download/i)).toBeNull();
+    expect(screen.getByRole("link", { name: "Connect" })).toHaveAttribute(
+      "data-active",
+      "true",
+    );
+    expect(requests).toEqual(["GET /api/connected-clients"]);
   });
 
   it("signs out when the server refuses the session", async () => {

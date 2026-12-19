@@ -20,7 +20,8 @@ use serde::{Deserialize, Serialize};
 use tokio::net::TcpListener;
 
 use crate::assets;
-use crate::auth::{self, Auth, LAUNCH_PATH, SESSION_PATH};
+use crate::auth::{self, Auth, BROWSER_LINK_PATH, LAUNCH_PATH, SESSION_PATH};
+use crate::connect::{self, Clients};
 use crate::error::ApiError;
 use crate::nocturne::{self, Applier, Nocturne, Runner};
 
@@ -34,6 +35,8 @@ pub struct Options {
     /// `data_dir` (`LocalPaths::key_file`) in a release build.
     pub model: ModelAccess,
     pub applier: Arc<dyn Applier>,
+    /// The agents this computer connected, for the Connect page.
+    pub clients: Arc<dyn Clients>,
     /// Session files a run may read (the program's skip list); all when none.
     pub sessions: Option<SessionFilter>,
 }
@@ -80,9 +83,11 @@ impl App {
         let local = Router::new()
             .route(SESSION_PATH, post(auth::start_session))
             .route(LAUNCH_PATH, post(auth::mint_launch))
+            .route(BROWSER_LINK_PATH, post(auth::browser_link))
             .with_state(Arc::clone(&auth));
         let router = Router::new()
             .nest("/api/dreamer", nocturne::routes(nocturne))
+            .nest("/api", connect::routes(options.clients))
             .merge(local)
             .route("/api", any(no_route))
             .route("/api/{*rest}", any(no_route))

@@ -162,7 +162,12 @@ pub fn run(home: &Path, args: TrayArgs) -> ExitCode {
     };
     super::list_among_the_apps(home);
     super::start_the_bridge(home);
-    match show(home) {
+    // The local app: its line opens it. One that does not start greys
+    // its line; the tray icon goes on.
+    crate::local::tray::start(home);
+    let shown = show(home);
+    crate::local::tray::forget();
+    match shown {
         Ok(()) => {
             drop(lock);
             ExitCode::SUCCESS

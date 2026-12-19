@@ -1060,9 +1060,33 @@ pub fn perform(action: &Action, seams: &Seams<'_>) -> After {
                 open_page(&page, seams);
             }
         }
+        Action::OpenLocalApp => open_local_app(seams),
         Action::Quit => return After::Quit,
     }
     After::Nothing
+}
+
+/// "Archestra": the local app that this tray icon serves, in the browser,
+/// with a new launch link (which signs one tab in, once). The link is not
+/// shown when the browser does not open: a click on the line again makes
+/// another.
+fn open_local_app(seams: &Seams<'_>) {
+    #[cfg(unix)]
+    let opened = crate::local::tray::launch_url();
+    #[cfg(not(unix))]
+    let opened: Result<String, String> = Err(crate::local::NOT_HERE.to_owned());
+    match opened {
+        Ok(url) => {
+            if !seams.desktop.open(&url) {
+                seams.desktop.notify(Notice::warning(
+                    "The browser did not open. Click Archestra in the menu again.".to_owned(),
+                ));
+            }
+        }
+        Err(reason) => seams
+            .desktop
+            .notify(Notice::warning(format!("Archestra did not open: {reason}"))),
+    }
 }
 
 /// "Choose what to connect": the part on or off for every app, now and at

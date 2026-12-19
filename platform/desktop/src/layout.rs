@@ -30,6 +30,10 @@
 //! ~/.archestra/tray/tray.address           where it takes links (Windows: the name of its pipe)
 //! ~/.archestra/tray/tray.sock              where it takes links (other systems)
 //! ~/.archestra/tray/tray.log               the log file of the tray icon
+//! ~/.archestra/local/archestra.db          the local app (macOS, Linux): its one SQLite database (runs, insights, proposals, settings)
+//! ~/.archestra/local/nocturne/openrouter.key  its model key; mode 0600, never in the database
+//! ~/.archestra/local/nocturne/runs/run-<UTC>-<id>/  the debug output of one local run
+//! ~/.archestra/local/server.json           the port of the running local server and what makes its launch links; mode 0600, removed when it stops
 //! ```
 //!
 //! On Windows the home folder is `%USERPROFILE%` and the program is
@@ -162,6 +166,18 @@ pub fn dreamer_history_dir(home: &Path) -> PathBuf {
     archestra_dir(home).join("dreamer").join("history")
 }
 
+/// The folder of the local app: its database, its model key and the debug
+/// output of its runs (`dreamer_local::job::LocalPaths`).
+pub fn local_dir(home: &Path) -> PathBuf {
+    archestra_dir(home).join("local")
+}
+
+/// The port of the local server that runs, and the secret that makes a
+/// launch link for it (`local_server::ServerInfo`). Mode 0600.
+pub fn local_server_path(home: &Path) -> PathBuf {
+    local_dir(home).join("server.json")
+}
+
 /// The folder of all the files above. Other Archestra tools can keep files
 /// in it too, so `archestra uninstall` removes it only when it is empty.
 pub fn archestra_dir(home: &Path) -> PathBuf {
@@ -213,6 +229,14 @@ mod tests {
         assert_eq!(
             tray_address_path(home),
             PathBuf::from("/Users/someone/.archestra/tray/tray.address")
+        );
+        assert_eq!(
+            local_dir(home),
+            PathBuf::from("/Users/someone/.archestra/local")
+        );
+        assert_eq!(
+            local_server_path(home),
+            PathBuf::from("/Users/someone/.archestra/local/server.json")
         );
     }
 }

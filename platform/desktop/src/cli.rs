@@ -26,6 +26,7 @@ use archestra_desktop::connect::plan::Part;
 use archestra_desktop::contexts::commands::ContextCommand;
 use archestra_desktop::dreamer::DreamerCommand;
 use archestra_desktop::install::InstallArgs;
+use archestra_desktop::local::{DevOptions, RunOptions, ServeOptions};
 use archestra_desktop::rooms::{Harness, RoomsArgs, RoomsCommand};
 use archestra_desktop::sessions::SessionsCommand;
 use archestra_desktop::tray::TrayArgs;
@@ -623,7 +624,7 @@ const MAIN_HELP_SESSIONS: &str =
 const MAIN_HELP_DREAMER: &str =
     "  dreamer <action>  Dreamer proposals: list yours or the team's, show one,
                     or apply one: yours to your files here, the team's as
-                    a pull request.
+                    a pull request. `serve` opens Nocturne on this computer.
                     Run `archestra dreamer --help`.";
 
 const DREAMER_HELP: &str = "\
@@ -648,6 +649,25 @@ Actions:
                     the link.
 
 An id may be its first characters, as `list` shows them: 3f2a9c1e.
+
+On this computer, with no Archestra (macOS and Linux):
+  serve             Serve the Archestra app on 127.0.0.1 and open it in the
+                    browser, until Ctrl-C. Nocturne runs there over your own
+                    Claude Code sessions with your OpenRouter key, which you
+                    save in its Settings, and applies your personal proposals
+                    to your files here. The tray icon serves the same app:
+                    its Archestra line opens it.
+    --port <n>      Listen on this port instead of one the system picks.
+    --no-open       Print the link and open no browser.
+    --project <s>   Read only the sessions of project folders whose name
+                    has this text.
+  run --local       One run from the terminal, with the settings saved in
+                    the app, into the same database; the app shows it.
+    --sessions <n>  Read only your newest n sessions.
+    --project <s>   As above.
+
+  Its files are in ~/.archestra/local. Sessions your skip list in
+  ~/.archestra/config.yaml leaves out stay out of these runs too.
 
 The Apply button on a proposal's page has the tray icon apply it at once,
 while the tray icon runs. Its Undo button has the tray icon undo it, on the
@@ -1139,6 +1159,32 @@ fn parse_dreamer(mut arguments: impl Iterator<Item = String>) -> Result<Invocati
     {
         return Ok(Invocation::Help(Help::Dreamer));
     }
+    if action == "serve" {
+        return parse_local(&rest, true).map(|local| {
+            Invocation::Run(Command::Dreamer(DreamerCommand::Serve(ServeOptions {
+                port: local.port,
+                open: !local.no_open,
+                project: local.project,
+                dev: local.dev,
+            })))
+        });
+    }
+    if action == "run" {
+        if !rest.iter().any(|argument| argument == "--local") {
+            return error(
+                "`archestra dreamer run` needs --local: it runs on this computer, into the local app"
+                    .to_owned(),
+            );
+        }
+        let rest: Vec<String> = rest.into_iter().filter(|a| a != "--local").collect();
+        return parse_local(&rest, false).map(|local| {
+            Invocation::Run(Command::Dreamer(DreamerCommand::RunLocal(RunOptions {
+                sessions: local.sessions,
+                project: local.project,
+                dev: local.dev,
+            })))
+        });
+    }
     let command = match (action.as_str(), rest.as_slice()) {
         ("list", []) => DreamerCommand::List,
         ("list", [flag]) if flag == "--team" => DreamerCommand::ListTeam,
@@ -1160,6 +1206,82 @@ fn parse_dreamer(mut arguments: impl Iterator<Item = String>) -> Result<Invocati
         _ => return error(format!("unknown action of `archestra dreamer`: {action}")),
     };
     Ok(Invocation::Run(Command::Dreamer(command)))
+}
+
+/// The flags of `archestra dreamer serve` (`serve`) and `run --local`.
+#[derive(Default)]
+struct LocalFlags {
+    port: Option<u16>,
+    no_open: bool,
+    sessions: Option<usize>,
+    project: Option<String>,
+    dev: DevOptions,
+}
+
+fn parse_local(arguments: &[String], serve: bool) -> Result<LocalFlags, CliError> {
+    let action = if serve { "serve" } else { "run --local" };
+    let error = |text: String| Err(CliError::Dreamer(text));
+    let mut flags = LocalFlags::default();
+    let mut arguments = arguments.iter();
+    while let Some(argument) = arguments.next() {
+        let (name, inline) = match argument.split_once('=') {
+            Some((name, value)) if name.starts_with("--") => (name, Some(value.to_owned())),
+            _ => (argument.as_str(), None),
+        };
+        let mut value = |what: &str| {
+            inline
+                .clone()
+                .or_else(|| arguments.next().cloned())
+                .ok_or_else(|| {
+                    CliError::Dreamer(format!(
+                        "`archestra dreamer {action}` needs {what} after {name}"
+                    ))
+                })
+        };
+        let dev_only = |flags: &LocalFlags| {
+            if cfg!(feature = "dev-commands") {
+                Ok(())
+            } else {
+                let _ = flags;
+                Err(CliError::Dreamer(format!(
+                    "`archestra dreamer {action}` does not take {name}"
+                )))
+            }
+        };
+        match name {
+            "--port" if serve => match value("a port")?.parse::<u16>() {
+                Ok(port) if port > 0 => flags.port = Some(port),
+                _ => return error("--port needs a number from 1 to 65535".to_owned()),
+            },
+            "--no-open" if serve && inline.is_none() => flags.no_open = true,
+            "--sessions" if !serve => match value("a number")?.parse::<usize>() {
+                Ok(n) if n > 0 => flags.sessions = Some(n),
+                _ => return error("--sessions needs a number above 0".to_owned()),
+            },
+            "--project" => flags.project = Some(value("a part of a project folder's name")?),
+            "--fake-model" if inline.is_none() => {
+                dev_only(&flags)?;
+                flags.dev.fake_model = true;
+            }
+            "--fake-seed" if inline.is_none() => {
+                dev_only(&flags)?;
+                flags.dev.fake_seed = true;
+            }
+            "--fake-delay-ms" => {
+                dev_only(&flags)?;
+                match value("a number")?.parse::<u64>() {
+                    Ok(ms) => flags.dev.fake_delay_ms = ms,
+                    _ => return error("--fake-delay-ms needs a number".to_owned()),
+                }
+            }
+            _ => {
+                return error(format!(
+                    "`archestra dreamer {action}` does not take {argument}"
+                ));
+            }
+        }
+    }
+    Ok(flags)
 }
 
 fn parse_bridge(mut arguments: impl Iterator<Item = String>) -> Result<Invocation, CliError> {
@@ -3858,6 +3980,70 @@ mod tests {
             let error = parse_strs(wrong).expect_err("not a command");
             assert!(matches!(error, CliError::Dreamer(_)), "{wrong:?}");
             assert_eq!(error.help(), Help::Dreamer);
+        }
+    }
+    #[test]
+    fn serve_and_run_local_parse_their_flags() {
+        assert_eq!(
+            parse_strs(&["dreamer", "serve"]),
+            Ok(Invocation::Run(Command::Dreamer(DreamerCommand::Serve(
+                ServeOptions {
+                    open: true,
+                    ..ServeOptions::default()
+                }
+            ))))
+        );
+        assert_eq!(
+            parse_strs(&[
+                "dreamer",
+                "serve",
+                "--port",
+                "8123",
+                "--no-open",
+                "--project=archestra"
+            ]),
+            Ok(Invocation::Run(Command::Dreamer(DreamerCommand::Serve(
+                ServeOptions {
+                    port: Some(8123),
+                    open: false,
+                    project: Some("archestra".to_owned()),
+                    dev: DevOptions::default(),
+                }
+            ))))
+        );
+        assert_eq!(
+            parse_strs(&["dreamer", "run", "--local", "--sessions", "5"]),
+            Ok(Invocation::Run(Command::Dreamer(DreamerCommand::RunLocal(
+                RunOptions {
+                    sessions: Some(5),
+                    ..RunOptions::default()
+                }
+            ))))
+        );
+        for wrong in [
+            &["dreamer", "run", "--sessions", "5"][..],
+            &["dreamer", "serve", "--port", "0"],
+            &["dreamer", "serve", "--port"],
+            &["dreamer", "serve", "--sessions", "5"],
+            &["dreamer", "run", "--local", "--no-open"],
+            &["dreamer", "run", "--local", "--sessions", "0"],
+        ] {
+            let error = parse_strs(wrong).expect_err("not a command");
+            assert!(matches!(error, CliError::Dreamer(_)), "{wrong:?}");
+        }
+        assert_eq!(
+            parse_strs(&["dreamer", "serve", "--help"]),
+            Ok(Invocation::Help(Help::Dreamer))
+        );
+    }
+
+    #[test]
+    fn the_scripted_model_is_only_in_a_test_build() {
+        let parsed = parse_strs(&["dreamer", "serve", "--fake-model", "--fake-seed"]);
+        if cfg!(feature = "dev-commands") {
+            assert!(parsed.is_ok(), "{parsed:?}");
+        } else {
+            assert!(matches!(parsed, Err(CliError::Dreamer(_))), "{parsed:?}");
         }
     }
 }

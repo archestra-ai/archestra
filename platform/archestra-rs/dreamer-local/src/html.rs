@@ -210,6 +210,26 @@ fn text<'a>(v: &'a Value, key: &str) -> &'a str {
     v.get(key).and_then(Value::as_str).unwrap_or("")
 }
 
+/// A proposal's token budget, and what its edits changed and grew by against it.
+#[derive(Debug, PartialEq)]
+struct TokenBudget {
+    budget: f64,
+    fit: Option<(f64, f64)>,
+}
+
+/// `None` for a proposal of a report written before budgets were in tokens, which has none to
+/// show: not a budget of zero.
+fn token_budget(p: &Value) -> Option<TokenBudget> {
+    let budget = p.get("budget_tokens")?.as_f64()?;
+    let fit = p.get("fit").and_then(|f| {
+        Some((
+            f.get("changed_tokens")?.as_f64()?,
+            f.get("net_tokens")?.as_f64()?,
+        ))
+    });
+    Some(TokenBudget { budget, fit })
+}
+
 fn num(v: &Value, key: &str) -> f64 {
     v.get(key).and_then(Value::as_f64).unwrap_or(0.0)
 }
@@ -545,25 +565,24 @@ fn write_routed(out: &mut String, g: &Gathered, insights: &Insights) -> fmt::Res
         let sessions: BTreeSet<&str> = piece_keys.iter().map(|k| base_session(k)).collect();
         let days: BTreeSet<&str> = cites.iter().map(|c| text(c, "day")).collect();
         let support = p.get("support").unwrap_or(&Value::Null);
-        let changed = p
-            .get("fit")
-            .filter(|f| !f.is_null())
-            .map_or(String::new(), |f| {
+        let budget = token_budget(p).map_or(String::new(), |b| {
+            let changed = b.fit.map_or(String::new(), |(changed, net)| {
                 format!(
-                    " · {} tokens changed, net {}",
-                    fmt_int(num(f, "changed_tokens")),
-                    fmt_int(num(f, "net_tokens"))
+                    ", {} tokens changed, net {}",
+                    fmt_int(changed),
+                    fmt_int(net)
                 )
             });
+            format!(" · budget {} tokens{changed}", fmt_int(b.budget))
+        });
         write!(
             out,
-            "<p class=\"evidence\">{} sessions · {} pieces · {} days · weight {:.3} · \
-             budget {} tokens{changed} · support {}/{}</p>",
+            "<p class=\"evidence\">{} sessions · {} pieces · {} days · weight {:.3}{budget} · \
+             support {}/{}</p>",
             sessions.len(),
             cites.len(),
             days.len(),
             num(p, "weight"),
-            fmt_int(num(p, "budget_tokens")),
             fmt_int(num(support, "supporting")),
             fmt_int(num(support, "eligible")),
         )?;
@@ -899,6 +918,28 @@ mod tests {
     use super::*;
 
     const EVIL: &str = "<script>alert(1)</script>\"&'";
+
+    #[test]
+    fn a_report_from_before_token_budgets_shows_none() {
+        let older = json!({"budget": 12, "fit": {"changed_lines": 3, "net_lines": 2}});
+        assert_eq!(token_budget(&older), None);
+        let unfit = json!({"budget_tokens": 120, "fit": {"changed_lines": 3, "net_lines": 2}});
+        assert_eq!(
+            token_budget(&unfit),
+            Some(TokenBudget {
+                budget: 120.0,
+                fit: None
+            })
+        );
+        let current = json!({"budget_tokens": 120, "fit": {"changed_tokens": 9, "net_tokens": -2}});
+        assert_eq!(
+            token_budget(&current),
+            Some(TokenBudget {
+                budget: 120.0,
+                fit: Some((9.0, -2.0))
+            })
+        );
+    }
 
     #[test]
     fn report_text_is_escaped_everywhere() {

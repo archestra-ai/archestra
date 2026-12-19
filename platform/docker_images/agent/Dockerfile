@@ -380,7 +380,12 @@ USER root
 COPY docker_images/agent/openclaw /opt/agent-openclaw
 # The image pins OpenClaw; skip its startup update checks and notices.
 ENV OPENCLAW_NO_AUTO_UPDATE=1
+# Beam (receiving shared sessions on a Gateway) is off by default and never
+# enabled here. Its native helper, beam-clean, is built with a Go whose stdlib
+# has known vulnerabilities, so the image does not ship it; Beam looks for it
+# only when it is enabled.
 RUN pnpm --dir /opt/agent-openclaw install --frozen-lockfile \
+ && rm -r /opt/agent-openclaw/node_modules/openclaw/dist/extensions/beam/native \
  && ln -s /opt/agent-openclaw/node_modules/.bin/openclaw /usr/local/bin/openclaw \
  && openclaw --version \
  && chown -R 1000:1000 /home/node

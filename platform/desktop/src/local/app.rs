@@ -166,6 +166,7 @@ pub(crate) async fn launch_url(home: &Path) -> Result<(String, ServerInfo), AppE
 }
 
 /// What the window does with an address the page goes to.
+#[cfg(any(target_os = "macos", test))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Navigation {
     /// The server's own page: the window shows it.
@@ -179,6 +180,7 @@ pub(crate) enum Navigation {
 
 /// The rule of the window: it never leaves its server's origin,
 /// `http://127.0.0.1:<port>`.
+#[cfg(any(target_os = "macos", test))]
 pub(crate) fn navigation(url: &str, port: u16) -> Navigation {
     let own = format!("http://127.0.0.1:{port}");
     if let Some(rest) = url.strip_prefix(own.as_str())

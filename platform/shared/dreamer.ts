@@ -292,8 +292,19 @@ export const DreamerLocalSettingsSchema =
   DreamerLocalSettingsFieldsSchema.extend({
     /** Whether a model key is saved. */
     hasKey: z.boolean(),
+    /** The thresholds when nothing is saved. */
+    defaultThresholds: DreamerLocalThresholdsSchema,
+    /** `windowDays` when nothing is saved. */
+    defaultWindowDays: z.number().int().min(1),
   });
 export type DreamerLocalSettings = z.infer<typeof DreamerLocalSettingsSchema>;
+
+/** A model a step of a local run can run on: what OpenRouter lists. */
+export const DreamerLocalModelSchema = z.object({
+  id: z.string().min(1),
+  name: z.string(),
+});
+export type DreamerLocalModel = z.infer<typeof DreamerLocalModelSchema>;
 
 /** The local settings to save; `key`, when given, replaces the saved key. */
 export const PutDreamerLocalSettingsBodySchema =

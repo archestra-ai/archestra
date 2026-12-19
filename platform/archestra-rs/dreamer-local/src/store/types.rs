@@ -701,6 +701,8 @@ pub struct Settings {
     #[serde(flatten)]
     pub fields: SettingsFields,
     pub default_thresholds: Thresholds,
+    /// What `window_days` is when nothing is saved.
+    pub default_window_days: u32,
     pub has_key: bool,
     pub updated_at: Option<String>,
 }

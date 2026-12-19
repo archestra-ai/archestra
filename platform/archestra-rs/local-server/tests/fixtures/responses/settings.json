@@ -19,6 +19,7 @@
     "insightSessions": 2,
     "teamPeople": 2
   },
+  "defaultWindowDays": 90,
   "hasKey": true,
   "updatedAt": "2026-12-18T09:00:00.000Z"
 }

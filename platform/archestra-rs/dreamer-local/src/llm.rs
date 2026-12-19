@@ -175,10 +175,52 @@ pub struct ModelInfo {
 struct Listed {
     id: String,
     #[serde(default)]
+    name: String,
+    #[serde(default)]
     pricing: BTreeMap<String, Value>,
     /// Kept loose: one odd entry must not fail the whole listing.
     #[serde(default)]
     context_length: Value,
+}
+
+/// A model a step can run on, for the model selects of the local app's settings.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ListedModel {
+    pub id: String,
+    /// Its name as OpenRouter shows it; the id where it has none.
+    pub name: String,
+}
+
+/// Every model OpenRouter lists, by id. The listing needs no key.
+async fn listed_models() -> Result<Vec<ListedModel>, String> {
+    #[derive(Deserialize)]
+    struct Listing {
+        data: Vec<Listed>,
+    }
+    let listing: Listing = reqwest::Client::new()
+        .get(MODELS_URL)
+        .timeout(Duration::from_secs(30))
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(|e| format!("cannot list OpenRouter's models: {}", e.without_url()))?
+        .json()
+        .await
+        .map_err(|e| format!("cannot read OpenRouter's model list: {}", e.without_url()))?;
+    let mut models: Vec<ListedModel> = listing
+        .data
+        .into_iter()
+        .map(|listed| ListedModel {
+            name: if listed.name.trim().is_empty() {
+                listed.id.clone()
+            } else {
+                listed.name
+            },
+            id: listed.id,
+        })
+        .collect();
+    models.sort_by(|a, b| a.id.cmp(&b.id));
+    Ok(models)
 }
 
 /// What OpenRouter lists for each of `models`, by id. Fetched before any paid call: an id it does
@@ -501,6 +543,21 @@ impl ModelAccess {
             Self::OpenRouter { key_file } => Some(key_file),
             #[cfg(feature = "fake-model")]
             Self::Fake { key_file, .. } => key_file.as_deref(),
+        }
+    }
+
+    /// The models a step can run on: OpenRouter's list, or the scripted model's ids.
+    pub async fn models(&self) -> Result<Vec<ListedModel>, String> {
+        match self {
+            Self::OpenRouter { .. } => listed_models().await,
+            #[cfg(feature = "fake-model")]
+            Self::Fake { .. } => Ok(crate::fake::MODELS
+                .iter()
+                .map(|id| ListedModel {
+                    id: (*id).to_owned(),
+                    name: (*id).to_owned(),
+                })
+                .collect()),
         }
     }
 

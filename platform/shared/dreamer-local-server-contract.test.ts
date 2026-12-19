@@ -7,6 +7,7 @@ import {
   DreamerInsightDetailSchema,
   DreamerInsightSummarySchema,
   DreamerLabelWithTargetSchema,
+  DreamerLocalModelSchema,
   DreamerLocalSettingsSchema,
   DreamerPeopleSchema,
   DreamerProposalDetailSchema,
@@ -52,6 +53,7 @@ const SCHEMAS: Record<string, z.ZodType> = {
   "run-trajectories": DreamerTrajectorySummarySchema.array(),
   trajectory: DreamerTrajectorySchema,
   settings: DreamerLocalSettingsSchema,
+  models: DreamerLocalModelSchema.array(),
   label: DreamerLabelWithTargetSchema,
   "delete-label": DeletedSchema,
 };

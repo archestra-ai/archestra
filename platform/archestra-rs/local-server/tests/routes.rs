@@ -57,6 +57,9 @@ async fn every_route_answers_from_a_fake_run() {
     kept.add("run", run);
     kept.add("runs", client.ok("/api/dreamer/runs").await);
     kept.add("people", client.ok("/api/dreamer/people").await);
+    let models = client.ok("/api/dreamer/models").await;
+    assert_eq!(models[2]["id"], "example/miner-model", "{models}");
+    kept.add("models", models);
 
     // Records: one per seeded session.
     let records = client

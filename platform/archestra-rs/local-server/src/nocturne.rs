@@ -14,7 +14,7 @@ use axum::Router;
 use axum::extract::{Path, Query, State};
 use axum::routing::{delete, get, post, put};
 use dreamer_local::job::{self, Job, PIPELINE_VERSION, STOPPED};
-use dreamer_local::llm::ModelAccess;
+use dreamer_local::llm::{ListedModel, ModelAccess};
 use dreamer_local::pipeline::SessionFilter;
 use dreamer_local::store::Store;
 use dreamer_local::store::types::{
@@ -66,6 +66,7 @@ pub(crate) fn routes(nocturne: Arc<Nocturne>) -> Router {
         .route("/records", get(records))
         .route("/records/{id}", get(record).delete(delete_record))
         .route("/settings", get(settings).put(put_settings))
+        .route("/models", get(models))
         .route("/labels", put(put_label))
         .route("/labels/{target_type}/{target_id}", delete(delete_label))
         .with_state(nocturne)
@@ -362,10 +363,20 @@ async fn settings(State(n): Shared) -> ApiResult<Settings> {
     Ok(Json(view(&n, stored.fields, stored.updated_at)))
 }
 
+/// The models a step can run on, for the selects of the settings: what OpenRouter lists.
+async fn models(State(n): Shared) -> ApiResult<Vec<ListedModel>> {
+    n.model
+        .models()
+        .await
+        .map(Json)
+        .map_err(|e| ApiError::new(axum::http::StatusCode::BAD_GATEWAY, e))
+}
+
 fn view(n: &Nocturne, fields: SettingsFields, updated_at: Option<String>) -> Settings {
     Settings {
         fields,
         default_thresholds: SettingsFields::default().thresholds,
+        default_window_days: SettingsFields::default().window_days,
         has_key: n.model.has_key(),
         updated_at,
     }

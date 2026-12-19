@@ -20,6 +20,14 @@ use crate::local::today;
 
 /// The sessions `seed` writes, which the script cites.
 pub const SESSIONS: [&str; 2] = ["nocturne-demo-a", "nocturne-demo-b"];
+
+/// The models the scripted model lists, for the model selects of the settings: any id runs.
+pub const MODELS: [&str; 4] = [
+    "example/curator-model",
+    "example/grouper-model",
+    "example/miner-model",
+    "example/other-model",
+];
 /// The line the repository proposal adds to AGENTS.md.
 pub const REPO_LINE: &str =
     "- Run the suite with `DEMO_STRICT_MODE=1`: it fails fast on flaky mocks.";

@@ -42,12 +42,16 @@ allow queue entry but do not validate the combined merge-group commit.
    report, not a bypass.
 5. For platform work, run `pnpm enqueue <PR-number> --repo <repository>` from
    `platform/` in a clean checkout of the exact PR head. This runs preflight
-   (types, lint, unused exports, white-label copy, frontend/shared unit tests),
+   (types, lint, unused exports, white-label copy),
    refreshes the remote PR head and live queue rule, and uses GitHub's queue-only
    operation with `expectedHeadOid` to queue only that revision. Do not run preflight
-   separately before enqueue: the wrapper already runs it once. Builds, backend
-   suites, Rust checks, browser suites and codegen stay in queue CI. Use the
-   wrapper once on the finished revision, not on intermediate commits or pushes.
+   separately before enqueue. The wrapper already runs it once. For deployable
+   changes the `main` queue builds staging images alongside static checks
+   and codegen. Missing or failed builds block the merge. CI and image recipe
+   changes run security policy tests. Ordinary groups run affected backend
+   tests. Shared inputs can trigger the full backend suite. Full unit and Rust
+   suites run nightly and on platform releases. Migration PRs run upgrade
+   simulations before entry. Use the wrapper once on the finished revision.
    With the dev VM (`IS_DEV_VM_USED` set), run
    `platform/scripts/dev-vm-enqueue.sh <PR-number> --repo <repository>` from
    the checkout instead: the same guards, with the preflight run in the dev VM

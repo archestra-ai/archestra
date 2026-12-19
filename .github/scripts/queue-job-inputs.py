@@ -1,108 +1,107 @@
-"""Decide which merge-queue jobs a merge group's diff can affect.
+"""Select release suites, affected backend tests and static checks for GitHub Actions."""
 
-Prints one `name=true|false` line per job family for $GITHUB_OUTPUT. A family
-is skipped only when every changed path is known not to reach it; an empty
-diff, an unknown path, or a failed diff runs it.
-"""
-
+import json
+import os
+from pathlib import Path
+import runpy
 import subprocess
 import sys
 
-# Shared CI plumbing that can change how any job family behaves.
+
+# Use the same validation and combined candidate as release image scanning.
+queue_candidate = runpy.run_path(str(Path(__file__).with_name("release-image-policy.py")))["queue_candidate"]
 CI_INPUTS = (
     ".github/workflows/on-pull-requests.yml",
     ".github/actions/",
     ".github/scripts/queue-job-inputs.py",
+    ".github/scripts/release-image-policy.py",
 )
 
-# Agent instructions and other repository prose no build or test reads.
-PROSE = (".agents/", ".claude/", ".codex/")
 
-
-def backend(path):
-    """Backend unit tests and the real-PostgreSQL OpenAPPA suite.
-
-    A skip list: frontend, docs prose, e2e specs, the MCP catalog, ai-labs,
-    agent instructions and top-level Markdown are never read. The e2e
-    fixtures the backend tests import, and docs/openapi.json (which codegen
-    writes), still run them.
-    """
-    if path == "docs/openapi.json" or path.startswith("platform/e2e-tests/fixtures/"):
-        return True
-    if "/" not in path and path.endswith(".md"):
+def desktop_candidate(group):
+    if group["base_ref"] != "refs/heads/main":
         return False
-    return not path.startswith((
-        "platform/frontend/", "platform/e2e-tests/", "docs/", "mcp-catalog/", "ai-labs/",
-        ".github/release-please/desktop/",
-    ) + PROSE)
+    # build-desktop.yml publishes by Cargo package version, independently of
+    # the platform manifest. Use its reader so the two workflows cannot drift.
+    reader = Path(__file__).with_name("desktop-version.py")
+    versions = [subprocess.check_output([sys.executable, str(reader), group[key]], text=True).strip()
+                for key in ("base_sha", "head_sha")]
+    return versions[0] != versions[1]
 
 
-def frontend(path):
-    """Frontend MSW integration tests.
-
-    They run the frontend dev server against MSW mocks and import only
-    platform/frontend and @archestra/shared, never the backend, the Rust
-    crates, the desktop app, or a running stack. docs/openapi.json feeds the shared client
-    codegen, so it still runs them.
-    """
-    if path == "docs/openapi.json":
-        return True
-    if "/" not in path and path.endswith(".md"):
-        return False
-    return not path.startswith((
-        "platform/backend/", "platform/archestra-rs/", "platform/e2e-tests/",
-        "platform/helm/", "platform/desktop/", "docs/", "mcp-catalog/", "ai-labs/",
-        ".github/release-please/desktop/",
-    ) + PROSE)
+def classify(event_name, event, sha):
+    if event_name == "pull_request":
+        return {"platform": False, "desktop": False}
+    if event_name != "merge_group":
+        raise ValueError(f"Unexpected event: {event_name}")
+    group = event["merge_group"]
+    if group["head_sha"] != sha:
+        raise ValueError("Workflow revision differs from the merge group")
+    platform = queue_candidate(event)
+    desktop = desktop_candidate(group)
+    return {"platform": platform, "desktop": platform or desktop}
 
 
-def platform_rust(path):
-    """Platform Rust checks: a run list over the Rust workspace and its toolchain.
-
-    Mirrors the inputs that warm-rust-check-caches.yml publishes caches for.
-    """
-    return path.startswith(("platform/archestra-rs/",) + CI_INPUTS) or path == "platform/rust-toolchain.toml"
-
-
-def ai_labs(path):
-    """AI Labs Rust checks: the ai-labs workspace and its triage parity fixture."""
-    return path.startswith((
-        "ai-labs/", ".agents/skills/archestra-dev-bench-analysis/",
-    ) + CI_INPUTS)
-
-
-def desktop(path):
-    """Desktop checks: the archestra program workspace and the toolchain it pins.
-
-    The release lock in that directory pins published binaries for the
-    platform image; Cargo never reads it.
-    """
-    if path == "platform/desktop/release.lock.json":
-        return False
-    return path.startswith(("platform/desktop/", "platform/archestra-rs/dreamer-core/") + CI_INPUTS) or path == "platform/rust-toolchain.toml"
-
-
-FAMILIES = {
-    "backend": backend,
-    "frontend": frontend,
-    "platform_rust": platform_rust,
-    "ai_labs": ai_labs,
-    "desktop": desktop,
+BACKEND_INPUTS = CI_INPUTS + (
+    "platform/backend/", "platform/shared/", "platform/archestra-rs/", "platform/patches/",
+    "platform/scripts/", "platform/desktop/tests/fixtures/", "platform/e2e-tests/fixtures/",
+    "platform/pnpm-", "platform/vitest.", ".github/scripts/verify-backend-napi.cjs",
+)
+BACKEND_FILES = {
+    "docs/openapi.json", "platform/package.json", "platform/.npmrc", "platform/.env.example",
+    "platform/rust-toolchain.toml", "platform/turbo.json",
 }
 
 
-def classify(paths):
-    if not paths:
-        return {name: True for name in FAMILIES}
-    return {name: any(test(path) for path in paths) for name, test in FAMILIES.items()}
+def backend_scope(changed):
+    # Vitest can trace imports of existing TypeScript modules. Shared packages,
+    # native code, fixtures, setup, migrations and deleted modules can affect
+    # tests without appearing in the head's import graph.
+    scope = "skip"
+    for path in changed:
+        if not path.startswith(BACKEND_INPUTS) and path not in BACKEND_FILES:
+            continue
+        if (not path.startswith("platform/backend/src/") or not path.endswith(".ts")
+                or path.startswith(("platform/backend/src/test/", "platform/backend/src/database/migrations/"))
+                or not Path(path).is_file()):
+            return "full"
+        scope = "related"
+    return scope
+
+
+def changed_checks(base, head, event_name, platform):
+    # Include both names of renames so moving out of a workspace still checks it.
+    changed = subprocess.check_output(
+        ["git", "diff", "--no-renames", "--name-only", "-z", base, head]
+    ).decode("utf-8", errors="surrogateescape").split("\0")
+    common = any(path.startswith(CI_INPUTS) for path in changed)
+    toolchain = "platform/rust-toolchain.toml" in changed
+    backend = "skip"
+    if event_name == "merge_group":
+        backend = "full" if platform else backend_scope(changed)
+    return {
+        "backend": backend,
+        "ci_security": any(
+            path == "platform/archestra-rs/Cargo.toml"
+            or path.startswith((".github/", "platform/docker/"))
+            or Path(path).name.startswith("Dockerfile") or path.endswith((".Dockerfile", ".dockerignore"))
+            for path in changed
+        ),
+        "platform_rust": common or toolchain or any(path.startswith("platform/archestra-rs/") for path in changed),
+        "ai_labs": common or any(path.startswith(("ai-labs/", ".agents/skills/archestra-dev-bench-analysis/"))
+                                 for path in changed),
+        "desktop_static": common or toolchain or any(
+            path.startswith(("platform/desktop/", "platform/archestra-rs/dreamer-core/"))
+            and path != "platform/desktop/release.lock.json" for path in changed
+        ),
+    }
 
 
 if __name__ == "__main__":
-    # Include both names of renames: moving a file out of a job's inputs must
-    # not hide its deletion. A diff failure exits nonzero, and the consumers
-    # then run rather than skip.
-    changed = subprocess.check_output(
-        ["git", "diff", "--no-renames", "--name-only", "-z", sys.argv[1], sys.argv[2]]
-    ).decode("utf-8", errors="surrogateescape").split("\0")
-    for name, run in classify([path for path in changed if path]).items():
-        print(f"{name}={'true' if run else 'false'}")
+    event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
+    decisions = classify(os.environ["GITHUB_EVENT_NAME"], event, os.environ["GITHUB_SHA"])
+    if os.environ.get("CHECK_STATIC_INPUTS") == "true":
+        decisions.update(changed_checks(os.environ["BASE_SHA"], os.environ["GITHUB_SHA"],
+                                        os.environ["GITHUB_EVENT_NAME"], decisions["platform"]))
+    for name, run in decisions.items():
+        print(f"{name}={str(run).lower()}")

@@ -230,12 +230,14 @@ function staticChecks(workspace: string, tests: boolean): WorkspaceCheck[] {
     { label: `oxfmt (${workspace})`, command: "oxfmt", args: ["--check"] },
   ];
   if (workspace === "backend") {
-    checks.push(
-      {
+    if (tests) {
+      checks.push({
         label: "declaration cache (backend)",
         command: process.execPath,
         args: ["--test", "../scripts/backend-types-prebuilt.test.mjs"],
-      },
+      });
+    }
+    checks.push(
       nodeCheck(
         workspace,
         "migration journal",

@@ -87,6 +87,7 @@ class DreamerProposalModel {
         citedPeople: proposalPeople(),
         intentKey: table.intentKey,
         fingerprint: table.fingerprint,
+        issueKeyed: sql<boolean>`(${table.body} -> 'handoff' ->> 'done_condition') is not null`,
         pieces: proposalPieces({ intentPrompts: true }),
         ownerKept: sql<boolean>`coalesce(${
           dreamerVisibility.proposalOwner(params.viewer, params.owner) ??
@@ -185,6 +186,11 @@ export type DreamerProposalIdentity = {
   citedPeople: string[];
   intentKey: string | null;
   fingerprint: string | null;
+  /**
+   * A handoff whose intent key is its issue: one with a done condition. One
+   * stored before has a topic key only.
+   */
+  issueKeyed: boolean;
   /** Its live citations' pieces, sorted, with the prompts behind them. */
   pieces: DreamerPieceSnapshot[];
 };

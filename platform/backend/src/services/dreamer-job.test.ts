@@ -2914,6 +2914,8 @@ describe("the Curator stage", () => {
     // The repository's brief is shared: no person's skill names are in it.
     expect(model.turns[0]?.brief.canonical_repo).toBe(CANONICAL);
     expect(model.turns[0]?.brief).not.toHaveProperty("repo_skill_names");
+    // A name the agent never typed reaches the model in no request.
+    expect(JSON.stringify(model.bodies)).not.toContain("release-notes");
     // Yet her own new skill of such a name is turned away from it.
     const [resolved] = model.turns[1]?.results ?? [];
     expect(resolved).toMatchObject({ status: "abstain" });
@@ -2960,6 +2962,85 @@ describe("the Curator stage", () => {
     expect(model.turns[0]?.brief).toMatchObject({
       repo_skill_names: ["deploy"],
     });
+  });
+
+  test("a dismissed handoff holds back its own problem only, and a run hands each problem off once", async ({
+    world,
+  }) => {
+    await threeSessions(world);
+    const target = { kind: "repo_handoff" };
+    const handOff = (
+      brief: AgentBrief,
+      problem: string,
+      recommended_action = "Renew the login in `make deploy-login` before every release.",
+    ) =>
+      submit(brief, {
+        change: "handoff",
+        target,
+        edits: [],
+        handoff: {
+          title: problem,
+          owner: "coding_agent",
+          problem,
+          recommended_action,
+          done_condition: "A release finishes without a login prompt.",
+        },
+      });
+    const LOGIN = "The deploy login expires during releases.";
+    serveModel(
+      undefined,
+      ({ n, brief }) =>
+        [[resolve(brief, target)], [handOff(brief, LOGIN)]][n] ?? [FINISH],
+    );
+    await world.run();
+    const [first] = await db.select().from(schema.dreamerProposalsTable);
+    await DreamerLabelModel.upsert({
+      organizationId: world.organization.id,
+      targetType: "proposal",
+      targetId: first.id,
+      label: "bad",
+      feedback: "Not this",
+      userId: world.alice.id,
+    });
+    await fourthSession(world);
+    const OTHER = "The release script leaves the old build running.";
+    const model = serveModel(
+      undefined,
+      ({ n, brief }) =>
+        [
+          [resolve(brief, target)],
+          // The dismissed problem in other words.
+          [
+            handOff(
+              brief,
+              "the deploy login expires during releases!",
+              "Refresh the login token first.",
+            ),
+          ],
+          [handOff(brief, OTHER)],
+          [handOff(brief, OTHER, "Stop the old build before deploying.")],
+        ][n] ?? [FINISH],
+    );
+
+    const second = await world.run();
+
+    const [, reworded, other, again] = model.turns.at(-1)?.results ?? [];
+    expect(reworded).toMatchObject({ status: "rejected" });
+    expect(String(reworded.reason)).toMatch(/^handoff_dismissed\b/);
+    expect(other).toMatchObject({ status: "accepted" });
+    expect(again).toMatchObject({ status: "rejected" });
+    expect(
+      await db
+        .select({ body: schema.dreamerProposalsTable.body })
+        .from(schema.dreamerProposalsTable)
+        .where(eq(schema.dreamerProposalsTable.runId, second)),
+    ).toEqual([
+      {
+        body: expect.objectContaining({
+          handoff: expect.objectContaining({ problem: OTHER }),
+        }),
+      },
+    ]);
   });
 
   test("two people's finding in a repository goes to the repository, and one agent reads a repository's insights whatever their people", async ({

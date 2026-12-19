@@ -1081,7 +1081,8 @@ const RUN_STALE_AFTER_MS = 60 * 60_000;
  * or resting mostly on the same prompts, else pieces (`sameIntent`, which
  * catches a change re-proposed under another name). A handoff is one
  * problem: only its issue (its intent key) or its very brief supersedes it,
- * never a sibling handoff of another problem on the same sessions. Indexed
+ * never a sibling handoff of another problem on the same sessions; one
+ * stored before handoffs had an issue still goes by its evidence. Indexed
  * by group, intent, fingerprint, piece and prompt, so only proposals that
  * share one are compared.
  */
@@ -1134,7 +1135,7 @@ function supersededAmong(
     ) {
       return true;
     }
-    if (identity.changeKind === "handoff") return false;
+    if (identity.issueKeyed) return false;
     const sharing = new Set(
       [...keysOf(evidence[index])].flatMap(
         (piece) => citing.get(`${group}\n${piece}`) ?? [],

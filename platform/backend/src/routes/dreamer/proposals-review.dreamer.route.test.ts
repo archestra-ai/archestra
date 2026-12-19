@@ -26,6 +26,20 @@ import type {
 const REPO = "github.com/archestra-ai/archestra";
 const OTHER_REPO = "github.com/acme/other";
 
+/**
+ * A handoff's body as a run stored it before budgets were in tokens and
+ * briefs had a done condition: neither field is in it.
+ */
+function legacyHandoffBody(
+  brief: Omit<DreamerHandoff, "done_condition">,
+): DreamerProposalBody {
+  const { budget_tokens: _, ...body } = dreamerProposalBody({
+    edits: [],
+    fit: null,
+  });
+  return { ...body, handoff: brief } as DreamerProposalBody;
+}
+
 describe("proposals up for review, and what their labels feed back", () => {
   const ctx = useDreamerTestApp();
 
@@ -286,15 +300,6 @@ describe("proposals up for review, and what their labels feed back", () => {
     test("a stored personal handoff stays its owner's alone, its brief without a done condition; a team handoff is everyone's", async () => {
       await sendSessions();
       const runId = await run();
-      // Stored before handoffs were bound to a repository and had a done
-      // condition: its brief has no such field.
-      const { done_condition: _, ...legacyBrief } = {
-        title: "Reviews block merges",
-        owner: "human" as const,
-        problem: "PRs wait two days for a review.",
-        recommended_action: "Add a second reviewer.",
-        done_condition: null,
-      };
       const personal = await propose({
         runId,
         scope: "personal",
@@ -303,11 +308,11 @@ describe("proposals up for review, and what their labels feed back", () => {
         citations: [cite(ctx.alice, "s1"), cite(ctx.alice, "s2")],
         intentKey: "topic:reviews",
         fingerprint: "brief:reviews",
-        body: dreamerProposalBody({
-          to: { scope: "personal", path: null, destination: "personal" },
-          edits: [],
-          fit: null,
-          handoff: legacyBrief as DreamerHandoff,
+        body: legacyHandoffBody({
+          title: "Reviews block merges",
+          owner: "human",
+          problem: "PRs wait two days for a review.",
+          recommended_action: "Add a second reviewer.",
         }),
       });
       const team = await propose({
@@ -334,9 +339,15 @@ describe("proposals up for review, and what their labels feed back", () => {
       expect(await ids(ctx.alice)).toEqual([personal, team].sort());
       const mine = await get(ctx.alice, `/api/dreamer/proposals/${personal}`);
       expect(mine.statusCode, mine.body).toBe(200);
-      expect(mine.json().body.handoff).toEqual({
-        ...legacyBrief,
-        done_condition: null,
+      expect(mine.json().body).toMatchObject({
+        budget_tokens: null,
+        handoff: {
+          title: "Reviews block merges",
+          owner: "human",
+          problem: "PRs wait two days for a review.",
+          recommended_action: "Add a second reviewer.",
+          done_condition: null,
+        },
       });
       const shared = await get(ctx.bob, `/api/dreamer/proposals/${team}`);
       expect(shared.json().body.handoff.done_condition).toBe(
@@ -425,6 +436,49 @@ describe("proposals up for review, and what their labels feed back", () => {
         [forPerson, sibling, newerForAgent].sort(),
       );
       expect(await ids(ctx.carol)).not.toContain(forAgent);
+    });
+
+    test("a stored handoff without an issue is still hidden by a newer handoff on its sessions", async () => {
+      await sendSessions();
+      const citations = [cite(ctx.alice, "s1"), cite(ctx.bob, "b1")];
+      const first = await run();
+      const stored = await propose({
+        runId: first,
+        changeKind: "handoff",
+        target: REPO,
+        citations,
+        intentKey: "topic:e2e-and-lint",
+        fingerprint: "brief:e2e-and-lint",
+        body: legacyHandoffBody({
+          title: "CI is flaky",
+          owner: "coding_agent",
+          problem: "The e2e job and the lint job fail at random.",
+          recommended_action: "Fix both jobs.",
+        }),
+      });
+      const second = await run();
+      const focused = await propose({
+        runId: second,
+        changeKind: "handoff",
+        target: REPO,
+        citations,
+        intentKey: "issue:e2e",
+        fingerprint: "brief:e2e",
+        body: dreamerProposalBody({
+          edits: [],
+          fit: null,
+          handoff: {
+            title: "Flaky e2e",
+            owner: "coding_agent",
+            problem: "The e2e job fails one run in three.",
+            recommended_action: "Quarantine and fix the test.",
+            done_condition: "The e2e job passes ten runs in a row.",
+          },
+        }),
+      });
+
+      expect(await ids(ctx.carol)).toEqual([focused]);
+      expect(await ids(ctx.carol)).not.toContain(stored);
     });
   });
 

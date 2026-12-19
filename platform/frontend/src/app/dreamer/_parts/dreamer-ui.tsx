@@ -74,11 +74,7 @@ export function SourceChips({
   );
 }
 
-/**
- * A detail page's facts, one per row: a label with a hint, then its value.
- * Labels share one width, so a fact in the title row (HeaderFact) lines up
- * with these.
- */
+/** A detail page's facts, one per row: a label with a hint, then its value. */
 export function FactList({ children }: { children: ReactNode }) {
   return (
     <dl className="grid grid-cols-[5rem_minmax(0,1fr)] items-baseline gap-y-2 text-sm text-foreground">
@@ -106,32 +102,6 @@ export function Fact({
     </>
   );
 }
-
-/**
- * The first fact, in the page's title row beside the back arrow. The rest go
- * in a FactList in the description, indented to line up under it.
- */
-export function HeaderFact({
-  label,
-  hint,
-  children,
-}: {
-  label: string;
-  hint: ReactNode;
-  children: ReactNode;
-}) {
-  return (
-    <span className="flex min-h-7 items-center text-sm font-normal tracking-normal sm:min-h-8">
-      <span className="w-20 shrink-0">
-        <FactLabel label={label} hint={hint} />
-      </span>
-      <span>{children}</span>
-    </span>
-  );
-}
-
-/** How far a FactList under a HeaderFact is indented: the back arrow's width. */
-export const FACTS_UNDER_BACK_LINK = "pl-9 sm:pl-10";
 
 /**
  * Two lines in a table cell: the name in bold, a muted line below it. With

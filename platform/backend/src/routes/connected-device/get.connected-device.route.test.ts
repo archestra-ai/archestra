@@ -1,3 +1,4 @@
+import { vi } from "vitest";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import DesktopDeviceModel from "@/models/desktop-device";
 import { revokeArchestraCliGrant } from "@/services/archestra-cli-grant";
@@ -55,7 +56,9 @@ describe("GET /api/connected-devices", () => {
           id: laptop.grantId,
           name: "work-laptop",
           platform: "macos",
-          online: false,
+          // Just signed in: it holds a live token of its sign-in, with no
+          // MCP bridge.
+          online: true,
           agents: [
             { clientId: "claude-code", name: "Claude Code" },
             { clientId: "codex", name: "Codex" },
@@ -77,6 +80,25 @@ describe("GET /api/connected-devices", () => {
       // What a revocation ends is not the reader's to see.
       expect(device).not.toHaveProperty("grantId");
       expect(device).not.toHaveProperty("desktopDeviceId");
+    }
+  });
+
+  test("shows a computer online while it holds a live token of its sign-in, with no MCP bridge", async () => {
+    await signInTestApp({
+      organizationId,
+      userId: user.id,
+      deviceName: "work-laptop",
+    });
+    expect((await read())[0]).toMatchObject({ online: true });
+
+    // Its newest token has expired: nothing on it used the sign-in since.
+    vi.useFakeTimers({ now: Date.now() + 16 * 60_000, toFake: ["Date"] });
+    try {
+      const [device] = await read();
+      expect(device).toMatchObject({ online: false });
+      expect(device.lastActiveAt).toEqual(expect.any(String));
+    } finally {
+      vi.useRealTimers();
     }
   });
 

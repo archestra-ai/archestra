@@ -7,7 +7,10 @@ import {
   OAuthRefreshTokenModel,
 } from "@/models";
 import DesktopDeviceModel from "@/models/desktop-device";
-import { revokeArchestraCliGrant } from "@/services/archestra-cli-grant";
+import {
+  ARCHESTRA_CLI_ACCESS_TOKEN_TTL_SECONDS,
+  revokeArchestraCliGrant,
+} from "@/services/archestra-cli-grant";
 import {
   type DesktopDeviceView,
   listDesktopDevicesForUser,
@@ -82,6 +85,7 @@ export async function listConnectedDevices(params: {
       lastActiveAt: latest(grant.lastIssuedAt, paired?.lastPolledAt ?? null),
       agents: connectedAgents(own),
       ...reported(paired),
+      online: (paired?.online ?? false) || holdsLiveToken(grant.lastIssuedAt),
     });
   }
   if (unpaired) {
@@ -177,6 +181,20 @@ function sameComputer(
   return (
     a.platform === b.platform &&
     a.name.trim().toLowerCase() === b.name.trim().toLowerCase()
+  );
+}
+
+/**
+ * A signed-in computer is online while its MCP bridge polls, or while it
+ * holds a token of its sign-in that has not expired: its apps and the
+ * program get a fresh one at least that often while they are in use. A
+ * computer whose bridge is off is not shown offline next to a "Last active"
+ * of seconds ago.
+ */
+function holdsLiveToken(lastIssuedAt: Date): boolean {
+  return (
+    Date.now() - lastIssuedAt.getTime() <=
+    ARCHESTRA_CLI_ACCESS_TOKEN_TTL_SECONDS * 1000
   );
 }
 

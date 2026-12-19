@@ -624,7 +624,7 @@ jobs:
           gh release create "${TAG}" \
             --repo "${GITHUB_REPOSITORY}" \
             --target "${GITHUB_SHA}" \
-            --title "Archestra Desktop v${VERSION}" \
+            --title "desktop: v${VERSION}" \
             --notes-file "${RUNNER_TEMP}/notes.md" \
             --draft
           gh release upload "${TAG}" dist/archestra-* dist/Archestra-* dist/SHA256SUMS --repo "${GITHUB_REPOSITORY}"

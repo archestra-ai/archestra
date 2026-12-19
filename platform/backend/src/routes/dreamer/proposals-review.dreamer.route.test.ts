@@ -107,6 +107,7 @@ describe("proposals up for review, and what their labels feed back", () => {
     intentKey?: string;
     fingerprint?: string;
     body?: DreamerProposalBody;
+    supportPieces?: number;
   }) {
     const scope = params.scope ?? "team";
     return ctx.makeProposal({
@@ -479,6 +480,94 @@ describe("proposals up for review, and what their labels feed back", () => {
 
       expect(await ids(ctx.carol)).toEqual([focused]);
       expect(await ids(ctx.carol)).not.toContain(stored);
+    });
+  });
+
+  describe("the order proposals are listed in", () => {
+    /** The ids in the order the list returns them: what the page steps through too. */
+    const order = async (user: { id: string }, url: string) => {
+      const response = await get(user, url);
+      expect(response.statusCode, response.body).toBe(200);
+      return response.json().map((item: { id: string }) => item.id);
+    };
+
+    test("the heaviest first, then the one more pieces support, then by id; with a run or without, after filtering", async () => {
+      await sendSessions();
+      const first = await run();
+      const superseded = await propose({
+        runId: first,
+        citations: [cite(ctx.alice, "s1"), cite(ctx.bob, "b1")],
+        body: dreamerProposalBody({ weight: 0.99 }),
+      });
+      const carried = await propose({
+        runId: first,
+        changeKind: "skill_edit",
+        target: ".claude/skills/preview/SKILL.md",
+        citations: [cite(ctx.alice, "s2")],
+        body: dreamerProposalBody({ weight: 0.3 }),
+      });
+      const second = await run();
+      const newer = await propose({
+        runId: second,
+        citations: [cite(ctx.alice, "s1"), cite(ctx.bob, "b1")],
+        body: dreamerProposalBody({ weight: 0.5 }),
+      });
+      const mine = await propose({
+        runId: second,
+        scope: "personal",
+        citations: [cite(ctx.alice, "s3")],
+        body: dreamerProposalBody({ weight: 0.5 }),
+        supportPieces: 4,
+      });
+      const legacy = await propose({
+        runId: second,
+        changeKind: "handoff",
+        target: REPO,
+        citations: [cite(ctx.bob, "b2")],
+        body: {
+          ...legacyHandoffBody({
+            title: "Flaky preview stack",
+            owner: "coding_agent",
+            problem: "The preview stack fails to start.",
+            recommended_action: "Pin the chart version.",
+          }),
+          weight: 0.7,
+        },
+      });
+      const weightless = [
+        await propose({
+          runId: second,
+          changeKind: "skill_edit",
+          target: ".claude/skills/a/SKILL.md",
+          citations: [cite(ctx.bob, "b2")],
+          body: dreamerProposalBody({ weight: 0 }),
+        }),
+        await propose({
+          runId: second,
+          changeKind: "skill_edit",
+          target: ".claude/skills/b/SKILL.md",
+          citations: [cite(ctx.bob, "b2")],
+          body: dreamerProposalBody({ weight: 0 }),
+        }),
+      ].sort();
+
+      expect(await order(ctx.alice, "/api/dreamer/proposals")).toEqual([
+        legacy,
+        mine,
+        newer,
+        carried,
+        ...weightless,
+      ]);
+      expect(
+        await order(ctx.alice, "/api/dreamer/proposals?owner=shared"),
+      ).toEqual([legacy, newer, carried, ...weightless]);
+      expect(
+        await order(ctx.alice, `/api/dreamer/proposals?runId=${second}`),
+      ).toEqual([legacy, mine, newer, ...weightless]);
+      // A run's own list keeps what a newer run supersedes, in the same order.
+      expect(
+        await order(ctx.alice, `/api/dreamer/proposals?runId=${first}`),
+      ).toEqual([superseded, carried]);
     });
   });
 

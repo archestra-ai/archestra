@@ -83,6 +83,8 @@ export interface DreamerTestApp {
     fingerprint?: string;
     /** The change, as the Curator writes it; a rule by default. */
     body?: DreamerProposalBody;
+    /** How many pieces support it; 2 by default. */
+    supportPieces?: number;
   }): Promise<string>;
 }
 
@@ -257,7 +259,7 @@ export function useDreamerTestApp(): DreamerTestApp {
               : null,
           target: params.target ?? "CLAUDE.md",
           body: params.body ?? dreamerProposalBody(),
-          sessionsN: 2,
+          sessionsN: params.supportPieces ?? 2,
           sessionsM: 5,
           citations: params.citations ?? (await citationsOf(params.insightIds)),
           intentKey: params.intentKey,

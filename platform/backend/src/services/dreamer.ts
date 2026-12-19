@@ -339,7 +339,8 @@ class DreamerService {
   /**
    * With a run, its proposals. Without, what is up for review: the last
    * finished run's proposals, and the proposals of earlier runs nobody has
-   * labeled yet that no newer proposal supersedes.
+   * labeled yet that no newer proposal supersedes. Either way in review
+   * order (see `inReviewOrder`).
    */
   async listProposals(params: {
     caller: DreamerViewer;
@@ -353,7 +354,7 @@ class DreamerService {
         runId: params.runId,
         owner: params.owner,
       });
-      return presentProposals(viewer, rows);
+      return inReviewOrder(await presentProposals(viewer, rows));
     }
     const lastRun = await DreamerRunModel.findLastDone(viewer.organizationId);
     if (!lastRun) return [];
@@ -365,8 +366,10 @@ class DreamerService {
           : [],
       ),
     );
-    return proposals.filter(
-      (proposal) => proposal.runId === lastRun.id || proposal.label === null,
+    return inReviewOrder(
+      proposals.filter(
+        (proposal) => proposal.runId === lastRun.id || proposal.label === null,
+      ),
     );
   }
 
@@ -952,6 +955,21 @@ async function presentProposals(
       apply: apply ? toDreamerApply(apply) : null,
     };
   });
+}
+
+/**
+ * The order proposals are listed and stepped through: the heaviest first,
+ * then the one more pieces support, then by id so the order is the same on
+ * every read. Sorted only once presented: the helpers before pair rows with
+ * what they decided by index.
+ */
+function inReviewOrder(proposals: DreamerProposal[]): DreamerProposal[] {
+  return proposals.toSorted(
+    (a, b) =>
+      b.body.weight - a.body.weight ||
+      b.supportPieces - a.supportPieces ||
+      (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+  );
 }
 
 /** The caller's personal proposal the `archestra` program applies, when `id` is one. */

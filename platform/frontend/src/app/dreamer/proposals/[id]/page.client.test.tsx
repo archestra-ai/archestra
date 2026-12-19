@@ -40,7 +40,7 @@ describe("ProposalPage", () => {
     );
     const type = screen.getByText("Type").closest("dl");
     expect(type).not.toBeNull();
-    for (const label of ["Pieces", "Weight", "Budget", "Net lines", "Size"]) {
+    for (const label of ["Pieces", "Weight", "Budget", "Size"]) {
       expect(screen.getByText(label).closest("dl")).toBe(type);
     }
   });
@@ -71,14 +71,13 @@ const PROPOSAL: DreamerProposalDetail = {
     edits: [{ old: "", new: "Ask before a push." }],
     grounding: [],
     weight: 0.52,
-    budget: 45,
+    budget_tokens: 576,
     fit: {
-      changed_lines: 4,
-      positive_net: 4,
-      net_lines: 4,
-      allowed_growth: 45,
-      base_lines: 49,
-      context_cap: 150,
+      changed_tokens: 5,
+      net_tokens: 5,
+      allowed_growth_tokens: 200,
+      base_tokens: 490,
+      context_cap_tokens: 2000,
     },
     additional_files: [],
     handoff: null,

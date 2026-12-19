@@ -7,6 +7,7 @@ import {
   type DreamerInsightKind,
   type DreamerProposalBody,
   type DreamerProposalFit,
+  DreamerProposalFitSchema,
   type DreamerScope,
   type DreamerSkipReason,
 } from "@archestra/shared/dreamer";
@@ -189,16 +190,15 @@ export function proposalDiff(proposal: DreamerProposal): DiffFile[] {
 }
 
 /**
- * The proposals as they are listed and stepped through: those of the kind
- * (undefined for all), the heaviest first; equal weights keep the server's
- * order (the sort is stable).
+ * The proposals of the kind (undefined for all), in the server's order:
+ * the heaviest first, as a proposal's page steps through them.
  */
 export function listProposals<
   T extends Pick<DreamerProposal, "body" | "changeKind">,
 >(proposals: T[], kind: DreamerChangeKind | undefined): T[] {
-  return proposals
-    .filter((proposal) => kind === undefined || proposal.changeKind === kind)
-    .sort((a, b) => b.body.weight - a.body.weight);
+  return proposals.filter(
+    (proposal) => kind === undefined || proposal.changeKind === kind,
+  );
 }
 
 /**
@@ -216,6 +216,34 @@ export function proposalStatusLabel({
       : "Applied";
   }
   return label?.label === "bad" ? "Dismissed" : "New";
+}
+
+/**
+ * The proposal with its budget and fits read as the server reads a stored
+ * body: without `budget_tokens` it was made before budgets were in tokens, so
+ * its budget and every fit are unknown; a fit not in tokens is unknown too.
+ * The local app's server passes stored bodies through as they are, so one
+ * stored there before keeps its line counts.
+ */
+export function withTokenBudget<T extends Pick<DreamerProposal, "body">>(
+  proposal: T,
+): T {
+  const { body } = proposal;
+  const inTokens = typeof body.budget_tokens === "number";
+  const fitOf = (fit: unknown): DreamerProposalFit | null =>
+    (inTokens && DreamerProposalFitSchema.safeParse(fit).data) || null;
+  return {
+    ...proposal,
+    body: {
+      ...body,
+      budget_tokens: inTokens ? body.budget_tokens : null,
+      fit: fitOf(body.fit),
+      additional_files: body.additional_files.map((file) => ({
+        ...file,
+        fit: fitOf(file.fit),
+      })),
+    },
+  };
 }
 
 /** "0.42" */

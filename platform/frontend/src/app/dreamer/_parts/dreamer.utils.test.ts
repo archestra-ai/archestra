@@ -20,6 +20,7 @@ import {
   changeLabel,
   serializeRunFilter,
   sizeLabel,
+  withTokenBudget,
 } from "./dreamer.utils";
 
 describe("proposalDiff", () => {
@@ -178,12 +179,66 @@ describe("listProposals", () => {
   const listed = (kind?: DreamerProposal["changeKind"]) =>
     listProposals(proposals, kind).map((item) => item.id);
 
-  it("puts the heaviest first, keeping equal weights in the server's order", () => {
-    expect(listed()).toEqual(["heavy-a", "heavy-b", "mid", "light"]);
+  it("keeps the server's order", () => {
+    expect(listed()).toEqual(["light", "heavy-a", "mid", "heavy-b"]);
   });
 
   it("keeps only the proposals of the kind picked", () => {
-    expect(listed("rule")).toEqual(["mid", "light"]);
+    expect(listed("rule")).toEqual(["light", "mid"]);
+  });
+});
+
+describe("withTokenBudget", () => {
+  it("keeps a body counted in tokens as it is", () => {
+    const counted = proposal({
+      changeKind: "setup",
+      body: body({
+        additional_files: [
+          { path: "docs/setup.md", destination: "d", edits: [], fit: FIT },
+        ],
+      }),
+    });
+    expect(withTokenBudget(counted)).toEqual(counted);
+  });
+
+  it("reads a body the local app stored in lines as having no budget and no fit", () => {
+    const lineFit = {
+      changed_lines: 3,
+      positive_net: 2,
+      net_lines: 2,
+      allowed_growth: 10,
+      base_lines: 40,
+      context_cap: 200,
+    };
+    const { budget_tokens: _, ...current } = body({});
+    const stored = {
+      ...current,
+      budget: 12,
+      fit: lineFit,
+      additional_files: [
+        { path: "docs/setup.md", destination: "d", edits: [], fit: lineFit },
+      ],
+    } as unknown as DreamerProposalBody;
+
+    const { body: read } = withTokenBudget(
+      proposal({ changeKind: "setup", body: stored }),
+    );
+
+    expect(read.budget_tokens).toBeNull();
+    expect(read.fit).toBeNull();
+    expect(read.additional_files.map((file) => file.fit)).toEqual([null]);
+    expect(read.weight).toBe(1);
+  });
+
+  it("reads a fit not in tokens as unknown even beside a token budget", () => {
+    const stored = body({
+      fit: { changed_lines: 3 } as unknown as DreamerProposalFit,
+    });
+    const { body: read } = withTokenBudget(
+      proposal({ changeKind: "rule", body: stored }),
+    );
+    expect(read.budget_tokens).toBe(250);
+    expect(read.fit).toBeNull();
   });
 });
 

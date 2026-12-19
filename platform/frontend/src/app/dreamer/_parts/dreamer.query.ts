@@ -5,6 +5,7 @@ import { useEffect, useRef } from "react";
 import { toast } from "sonner";
 import type { z } from "zod";
 import { throwOnApiError } from "@/lib/utils/api";
+import { withTokenBudget } from "./dreamer.utils";
 
 // The dreamer endpoints are not in the API reference, so the generated client
 // has no functions or types for them: the types are those of their schemas,
@@ -74,10 +75,12 @@ export function useDreamerProposals(params: {
   return useQuery({
     queryKey: [...dreamerKeys.proposals, params.runId, params.owner],
     queryFn: async () =>
-      (await read<DreamerProposal[]>({
-        url: "/api/dreamer/proposals",
-        query: runItemsQuery(params),
-      })) ?? [],
+      (
+        (await read<DreamerProposal[]>({
+          url: "/api/dreamer/proposals",
+          query: runItemsQuery(params),
+        })) ?? []
+      ).map(withTokenBudget),
     enabled: params.enabled,
     refetchInterval: (query) =>
       query.state.data?.some(waitsForComputer) ? WAIT_CHECK_MS : false,
@@ -106,11 +109,13 @@ export function waitsForComputer({
 export function useDreamerProposal(id: string) {
   return useQuery({
     queryKey: [...dreamerKeys.proposals, "detail", id],
-    queryFn: async () =>
-      (await read<DreamerProposalDetail>({
+    queryFn: async () => {
+      const proposal = await read<DreamerProposalDetail>({
         url: `/api/dreamer/proposals/${id}`,
         allowNotFound: true,
-      })) ?? null,
+      });
+      return proposal ? withTokenBudget(proposal) : null;
+    },
     refetchInterval: (query) =>
       query.state.data && waitsForComputer(query.state.data)
         ? WAIT_CHECK_MS

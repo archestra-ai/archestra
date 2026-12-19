@@ -33,8 +33,7 @@
 //! ```
 //!
 //! On Windows the home folder is `%USERPROFILE%` and the program is
-//! `archestra.exe`. A macOS dev build signed with an Apple Development
-//! certificate has the same files in `~/.archestra-dev` ([`crate::variant`]).
+//! `archestra.exe`.
 //!
 //! Each function takes the home folder, so that a test never uses the real
 //! one.
@@ -164,11 +163,9 @@ pub fn dreamer_history_dir(home: &Path) -> PathBuf {
 }
 
 /// The folder of all the files above. Other Archestra tools can keep files
-/// in it too, so `archestra uninstall` removes it only when it is empty. A
-/// macOS dev build signed with an Apple Development certificate keeps its
-/// own, `~/.archestra-dev` ([`crate::variant`]).
+/// in it too, so `archestra uninstall` removes it only when it is empty.
 pub fn archestra_dir(home: &Path) -> PathBuf {
-    home.join(crate::variant::names().folder)
+    home.join(".archestra")
 }
 
 #[cfg(test)]

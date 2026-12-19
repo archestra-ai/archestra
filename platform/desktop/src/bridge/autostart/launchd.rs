@@ -30,11 +30,8 @@ use crate::bridge::files;
 use crate::bridge::wait::wait_until;
 use crate::layout;
 
-/// The name of the launchd job. It names the service, not the program: a
-/// macOS dev build has its own ([`crate::variant`]).
-fn label() -> &'static str {
-    crate::variant::names().bridge_label
-}
+/// The name of the launchd job. It names the service, not the program.
+const LABEL: &str = "ai.archestra.mcp-bridge";
 /// What holds the paths, for the error of a path that is not UTF-8.
 const ENTRY: &str = "a LaunchAgent";
 
@@ -176,7 +173,7 @@ fn remove_agent(agent_path: &Path) -> Result<bool, AutostartError> {
 /// bridge that an earlier LaunchAgent started is stopped first.
 fn start_now(launchctl: &mut impl Launchctl, agent_path: &Path) -> Result<(), AutostartError> {
     let domain = launchctl.domain();
-    let service = format!("{domain}/{}", label());
+    let service = format!("{domain}/{LABEL}");
     // No such job is the usual case; the result does not matter.
     launchctl
         .run(&[OsStr::new("bootout"), OsStr::new(&service)])
@@ -210,7 +207,7 @@ fn start_now(launchctl: &mut impl Launchctl, agent_path: &Path) -> Result<(), Au
 /// Makes launchd stop the MCP bridge. The LaunchAgent file stays.
 /// `false`: launchd did not have the job.
 fn stop_job(launchctl: &mut impl Launchctl) -> Result<bool, AutostartError> {
-    let service = format!("{}/{}", launchctl.domain(), label());
+    let service = format!("{}/{LABEL}", launchctl.domain());
     let is_loaded = |launchctl: &mut _| -> Result<bool, AutostartError> {
         Ok(run(launchctl, &["print", &service])?.success)
     };
@@ -232,7 +229,7 @@ fn stop_job(launchctl: &mut impl Launchctl) -> Result<bool, AutostartError> {
 /// Reads what launchd says of the job. launchd keeps a job that ended, so
 /// that it knows the job is not enough: `launchctl print` names its state.
 fn job_status(launchctl: &mut impl Launchctl) -> Result<Status, AutostartError> {
-    let service = format!("{}/{}", launchctl.domain(), label());
+    let service = format!("{}/{LABEL}", launchctl.domain());
     let printed = run(launchctl, &["print", &service])?;
     let running = printed.success
         && printed
@@ -266,13 +263,13 @@ fn run(
 fn login_agent_path(home: &Path) -> PathBuf {
     home.join("Library")
         .join("LaunchAgents")
-        .join(format!("{}.plist", label()))
+        .join(format!("{LABEL}.plist"))
 }
 
 /// The LaunchAgent of the MCP bridge: launchd does not read this folder at
 /// login.
 fn session_agent_path(home: &Path) -> PathBuf {
-    layout::bridge_dir(home).join(format!("{}.plist", label()))
+    layout::bridge_dir(home).join(format!("{LABEL}.plist"))
 }
 
 struct LaunchAgent<'a> {
@@ -301,7 +298,7 @@ fn launch_agent_plist(agent: &LaunchAgent<'_>) -> String {
 <plist version="1.0">
 <dict>
   <key>Label</key>
-  <string>{label}</string>
+  <string>{LABEL}</string>
   <key>ProgramArguments</key>
   <array>
 {arguments}  </array>
@@ -315,7 +312,6 @@ fn launch_agent_plist(agent: &LaunchAgent<'_>) -> String {
 </plist>
 "#,
         log_path = xml_escape(agent.log_path),
-        label = label(),
     )
 }
 

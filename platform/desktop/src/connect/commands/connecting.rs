@@ -136,6 +136,15 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
             ))),
         };
     }
+    // A build that no team signed does not replace the sign-in that the
+    // release keeps in the Keychain: it says so before any approval.
+    if !args.list
+        && manifest.cli_grant
+        && crate::grant::kept_by_the_release(&home, remote.base_url())
+    {
+        let kept = crate::grant::GrantError::KeptByTheRelease(remote.base_url().to_owned());
+        return Err(failed(format!("{kept} {NOTHING_CHANGED}")));
+    }
     if args.login {
         if !manifest.cli_grant {
             return Err(failed(format!(

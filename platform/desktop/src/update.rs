@@ -433,9 +433,6 @@ pub fn goes_forward(home: &Path, downloaded: &Path) -> Result<(u64, u64, u64), S
     // that does not start is replaced, and one that did not answer in time
     // may be newer than the download, so the update waits.
     let target = layout::program_path(home);
-    if let Some(refusal) = crate::grant::secrets::refusal_to_install(&target, downloaded) {
-        return Err(refusal.to_owned());
-    }
     let own = program::own_sha256();
     let installed = if !target.is_file() {
         None

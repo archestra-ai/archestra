@@ -8,53 +8,20 @@
 //! - On macOS, a program that no team signed: a plain `cargo build`, a
 //!   test, a CI runner. The Keychain knows such a program by the bytes of
 //!   one build, so it would ask the person again after each build, or find
-//!   no keychain under the home folder of a test. It never calls the
-//!   Keychain.
+//!   no keychain under the home folder of a test. The release (Developer
+//!   ID) and a dev build signed with an Apple Development certificate use
+//!   the Keychain. A program that no team signed never calls it: to such a
+//!   program a sign-in that a signed one kept there does not exist, and
+//!   `archestra login` keeps a sign-in of its own in the file.
 //! - A computer where `ARCHESTRA_CLI_CREDENTIAL_STORE=file`.
 //!
-//! A macOS dev build signed with an Apple Development certificate is a
-//! variant of its own, with its own folder and Keychain service
-//! ([`crate::variant`]). A build that no team signed shares the release's
-//! folder: to it a sign-in that the release kept in the Keychain does not
-//! exist, so it never reads, revokes or removes one. The Credential
-//! Manager and the Secret Service know no program, so on Windows and Linux
-//! every build is the release's.
+//! The Credential Manager and the Secret Service know no program, so every
+//! build uses them alike.
 
 use thiserror::Error;
 
-/// The service name of the items of the release, on every system.
+/// The service name of every item.
 pub const SERVICE: &str = "ai.archestra.cli";
-
-/// Who signed this program. On macOS the Keychain keeps a program's items
-/// in the partition of its team. On Windows and Linux every program is
-/// [`Signer::Release`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Signer {
-    /// The release, signed with a Developer ID: the service
-    /// `ai.archestra.cli`.
-    Release,
-    /// A local build signed with an Apple Development certificate: the dev
-    /// variant ([`crate::variant`]), with the service `ai.archestra.cli.dev`.
-    Developer,
-    /// A local build that no team signed: never the Keychain.
-    Nobody,
-}
-
-impl Signer {
-    /// The service of its items in the system store.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    fn service(self) -> &'static str {
-        match self {
-            Self::Developer => "ai.archestra.cli.dev",
-            Self::Release | Self::Nobody => SERVICE,
-        }
-    }
-}
-
-/// Who signed this program ([`Signer`]).
-pub fn signer() -> Signer {
-    os::signer()
-}
 
 /// Where a refresh token is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -81,50 +48,19 @@ impl Store {
 #[error("the {SYSTEM_LABEL} did not answer: {0}")]
 pub struct SecretError(pub String);
 
-/// Settles [`signer`] at the start of the process, while the program on
-/// disk is still the one that runs: an update that replaces it later would
-/// fail the check of the signature.
-pub fn settle() {
-    let _ = os::signer();
-    let _ = crate::variant::is_dev();
-}
-
-/// Why `new` may not take the place of `installed`, the program of this
-/// program's variant ([`crate::variant`]), on macOS: a dev build signed with
-/// an Apple Development certificate has its own folder, and a program that
-/// is not the release never replaces the release, so that a Mac linked to a
-/// local Archestra keeps its release. Install and update refuse with it.
-pub fn refusal_to_install(
-    installed: &std::path::Path,
-    new: &std::path::Path,
-) -> Option<&'static str> {
-    let new_signer = os::signer_of(new);
-    let new_is_dev = new_signer == Signer::Developer;
-    if new_is_dev && !crate::variant::is_dev() {
-        return Some(
-            "this program is a dev build signed with an Apple Development certificate: it installs in ~/.archestra-dev with its own install command, not in place of this one",
-        );
-    }
-    if !new_is_dev && crate::variant::is_dev() {
-        return Some(
-            "this program is not a dev build signed with an Apple Development certificate, so it does not take the place of the one in ~/.archestra-dev",
-        );
-    }
-    if installed.is_file()
-        && os::signer_of(installed) == Signer::Release
-        && new_signer != Signer::Release
-    {
-        return Some(
-            "the release of Archestra is installed and this program is not a release, so the release stays: sign dev builds with an Apple Development certificate to install them next to it (platform/desktop/README.md)",
-        );
-    }
-    None
-}
-
-/// Whether this program calls the system store: every one but a macOS build
-/// that no team signed.
+/// Whether this program uses the system store: on macOS only a program
+/// signed by a team, on Windows and Linux every program. A sign-in that a
+/// signed program kept in the Keychain is that program's: one that does
+/// not use the store does not see it ([`super`]).
 pub fn used_by_this_program() -> bool {
-    signer() != Signer::Nobody
+    os::knows_this_program()
+}
+
+/// Settles [`used_by_this_program`] at the start of the process, while the
+/// program on disk is still the one that runs: an update that replaces it
+/// later would fail the check of the signature.
+pub fn settle() {
+    let _ = os::knows_this_program();
 }
 
 /// The store this computer uses for a new sign-in.
@@ -134,7 +70,7 @@ pub fn preferred() -> Store {
     {
         return Store::File;
     }
-    if used_by_this_program() && os::available() {
+    if os::knows_this_program() && os::available() {
         Store::System
     } else {
         Store::File
@@ -142,7 +78,8 @@ pub fn preferred() -> Store {
 }
 
 /// The secret of `account` in the system store. `None`: there is none, or
-/// this program does not use the system store.
+/// this program does not use the system store (the grant does not see
+/// such a sign-in, so it does not get here).
 pub fn read(account: &str) -> Result<Option<String>, SecretError> {
     if !used_by_this_program() {
         return Ok(None);
@@ -162,8 +99,8 @@ pub fn write(account: &str, secret: &str) -> Result<(), SecretError> {
 }
 
 /// Removes the secret of `account` from the system store. One that is not
-/// there is removed already, and so is every one of a program that does not
-/// use the system store.
+/// there is removed already. A program that does not use the system store
+/// leaves it as it is: it is a signed program's.
 pub fn delete(account: &str) -> Result<(), SecretError> {
     if !used_by_this_program() {
         return Ok(());
@@ -191,101 +128,57 @@ mod os {
         delete_generic_password, get_generic_password, set_generic_password,
     };
 
-    use super::{SecretError, Signer};
+    use super::{SERVICE, SecretError};
 
     /// `errSecItemNotFound`.
     const NOT_FOUND: i32 = -25300;
-    /// Signed with a certificate that Apple issued to a team. An ad-hoc or
-    /// self-signed signature has no team.
-    pub(super) const TEAM: &str = "anchor apple generic";
-    /// The release: a Developer ID Application certificate. Not pinned to
-    /// the release's team or identifier, which are settings of its signing
-    /// job: a value there that the program did not know would make every
-    /// release a dev build, with no sign-in. A Developer ID is for programs
-    /// that are given out, so a local build has none.
-    pub(super) const RELEASE: &str =
-        "anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists";
+    /// A signature with a certificate that Apple issued to a team: the
+    /// Developer ID of the release, or an Apple Development certificate.
+    /// An ad-hoc or self-signed signature has no team.
+    const SIGNED_BY_A_TEAM: &str = "anchor apple generic";
 
     pub fn available() -> bool {
         true
     }
 
-    /// The Keychain lets a program read an item without asking only from
-    /// the partition that the item was kept in: `teamid:<team>` for a
-    /// program signed by a team, the same after each build and update;
-    /// `cdhash:<hash>` for any other, the bytes of that one build.
-    pub fn signer() -> Signer {
-        static SIGNER: OnceLock<Signer> = OnceLock::new();
-        *SIGNER.get_or_init(|| {
+    /// Whether this program is signed by a team. The Keychain lets a program
+    /// read an item without asking only from the partition that the item
+    /// was kept in: `teamid:<team>` for a program signed by a team, the same
+    /// after each build and update; `cdhash:<hash>` for any other, the
+    /// bytes of that one build.
+    pub fn knows_this_program() -> bool {
+        static SIGNED: OnceLock<bool> = OnceLock::new();
+        *SIGNED.get_or_init(|| {
+            let Ok(requirement) = SIGNED_BY_A_TEAM.parse::<SecRequirement>() else {
+                return false;
+            };
             let own = SecCode::for_self(Flags::NONE)
-                .map(|code| judge(|requirement| code.check_validity(Flags::NONE, requirement)))
-                .unwrap_or(Signer::Nobody);
-            if own != Signer::Nobody {
-                return own;
-            }
-            program_of_the_app()
-                .and_then(|program| CFURL::from_path(&program, false))
-                .and_then(|url| SecStaticCode::from_path(&url, Flags::NONE).ok())
-                .map_or(Signer::Nobody, |code| {
-                    judge(|requirement| code.check_validity(Flags::NONE, requirement))
-                })
+                .and_then(|code| code.check_validity(Flags::NONE, &requirement))
+                .is_ok();
+            own || program_of_the_app().is_some_and(|program| {
+                CFURL::from_path(&program, false)
+                    .and_then(|url| SecStaticCode::from_path(&url, Flags::NONE).ok())
+                    .is_some_and(|code| code.check_validity(Flags::NONE, &requirement).is_ok())
+            })
         })
     }
 
-    /// The signer that a check of the signature against a requirement
-    /// finds: no team first, the common case of a local build, with one
-    /// check.
-    fn judge(check: impl Fn(&SecRequirement) -> security_framework::base::Result<()>) -> Signer {
-        let meets = |text: &str| {
-            text.parse::<SecRequirement>()
-                .is_ok_and(|requirement| check(&requirement).is_ok())
-        };
-        if !meets(TEAM) {
-            Signer::Nobody
-        } else if meets(RELEASE) {
-            Signer::Release
-        } else {
-            Signer::Developer
-        }
-    }
-
-    /// Who signed the program file at `path`.
-    pub fn signer_of(path: &std::path::Path) -> Signer {
-        CFURL::from_path(path, false)
-            .and_then(|url| SecStaticCode::from_path(&url, Flags::NONE).ok())
-            .map_or(Signer::Nobody, |code| {
-                judge(|requirement| code.check_validity(Flags::NONE, requirement))
-            })
-    }
-
-    /// The tray icon runs as the app in `~/Applications`, which the program
-    /// writes from the installed program of its variant and signs ad hoc
+    /// The tray icon runs as `~/Applications/Archestra.app`, which the
+    /// program writes from the installed program and signs ad hoc
     /// (`tray::launcher`): it is that program's, so when the app that runs
     /// is not signed by a team, the installed program's signature counts.
-    /// The app of the release on its disk image is signed itself.
+    /// The tray reads the sign-in only from its file; the commands it runs
+    /// are the installed program's.
     fn program_of_the_app() -> Option<PathBuf> {
-        // Not through `layout` or `variant`, which ask who signed this
-        // program: the name of the app says the variant.
-        let running = std::env::current_exe().ok()?;
-        let app = crate::tray::launcher::app_of_program(&running)?;
-        let names = if app.file_name()? == crate::variant::DEV.app {
-            crate::variant::DEV
-        } else {
-            crate::variant::RELEASE
-        };
-        let program = std::env::home_dir()?
-            .join(names.folder)
-            .join("bin")
-            .join("archestra");
+        if !crate::tray::opened_as_app() {
+            return None;
+        }
+        let program = crate::layout::program_path(&std::env::home_dir()?);
         program.is_file().then_some(program)
     }
 
-    fn service() -> &'static str {
-        super::signer().service()
-    }
-
     pub fn read(account: &str) -> Result<Option<String>, SecretError> {
-        match get_generic_password(service(), account) {
+        match get_generic_password(SERVICE, account) {
             Ok(bytes) => String::from_utf8(bytes)
                 .map(Some)
                 .map_err(|_| SecretError("the item is not text".to_owned())),
@@ -295,12 +188,12 @@ mod os {
     }
 
     pub fn write(account: &str, secret: &str) -> Result<(), SecretError> {
-        set_generic_password(service(), account, secret.as_bytes())
+        set_generic_password(SERVICE, account, secret.as_bytes())
             .map_err(|error| SecretError(error.to_string()))
     }
 
     pub fn delete(account: &str) -> Result<(), SecretError> {
-        match delete_generic_password(service(), account) {
+        match delete_generic_password(SERVICE, account) {
             Ok(()) => Ok(()),
             Err(error) if error.code() == NOT_FOUND => Ok(()),
             Err(error) => Err(SecretError(error.to_string())),
@@ -325,13 +218,8 @@ mod os {
     }
 
     /// The Credential Manager gives every program of the user its items.
-    pub fn signer() -> super::Signer {
-        super::Signer::Release
-    }
-
-    /// No code signature decides a variant here.
-    pub fn signer_of(_: &std::path::Path) -> super::Signer {
-        super::Signer::Release
+    pub fn knows_this_program() -> bool {
+        true
     }
 
     /// `ai.archestra.cli:<origin>`, as UTF-16 with its end.
@@ -444,13 +332,8 @@ mod os {
     type Secret = (OwnedObjectPath, Vec<u8>, Vec<u8>, String);
 
     /// The Secret Service gives every program of the user its items.
-    pub fn signer() -> super::Signer {
-        super::Signer::Release
-    }
-
-    /// No code signature decides a variant here.
-    pub fn signer_of(_: &std::path::Path) -> super::Signer {
-        super::Signer::Release
+    pub fn knows_this_program() -> bool {
+        true
     }
 
     pub fn available() -> bool {
@@ -684,12 +567,8 @@ mod os {
         false
     }
 
-    pub fn signer() -> super::Signer {
-        super::Signer::Release
-    }
-
-    pub fn signer_of(_: &std::path::Path) -> super::Signer {
-        super::Signer::Release
+    pub fn knows_this_program() -> bool {
+        false
     }
 
     pub fn read(_: &str) -> Result<Option<String>, SecretError> {
@@ -707,31 +586,10 @@ mod os {
 
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
-    use super::{Signer, signer};
-
-    /// A requirement that did not parse would make the release a dev build.
-    #[test]
-    fn the_requirements_of_each_signer_are_valid() {
-        use security_framework::os::macos::code_signing::SecRequirement;
-        for text in [super::os::TEAM, super::os::RELEASE] {
-            assert!(text.parse::<SecRequirement>().is_ok(), "{text}");
-        }
-    }
-
     /// A test binary is signed ad hoc, as a plain `cargo build` is: it
-    /// keeps its sign-ins in the file and never calls the Keychain.
+    /// keeps sign-ins in the file and never calls the Keychain.
     #[test]
-    fn a_build_no_team_signed_uses_no_keychain() {
-        assert_eq!(signer(), Signer::Nobody);
-        assert!(!super::used_by_this_program());
-    }
-
-    /// The test binary is no release and no dev build: it may replace
-    /// another such program of the release's variant.
-    #[test]
-    fn a_build_no_team_signed_installs_over_another() {
-        let own = std::env::current_exe().unwrap();
-        assert_eq!(super::os::signer_of(&own), Signer::Nobody);
-        assert_eq!(super::refusal_to_install(&own, &own), None);
+    fn a_build_no_team_signed_is_not_known_to_the_keychain() {
+        assert!(!super::os::knows_this_program());
     }
 }

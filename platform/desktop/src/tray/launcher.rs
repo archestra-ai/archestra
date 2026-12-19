@@ -307,12 +307,9 @@ fn write_if_other(path: &Path, content: &[u8]) -> io::Result<bool> {
 // ---- macOS -----------------------------------------------------------------
 
 /// The folder of the app in `~/Applications`. Its name stays:
-/// LaunchServices knows the app by its path. A macOS dev build has its own
-/// ([`crate::variant`]).
+/// LaunchServices knows the app by its path.
 #[cfg(any(target_os = "macos", test))]
-pub(crate) fn app_name() -> &'static str {
-    crate::variant::names().app
-}
+pub(crate) const APP: &str = "Archestra.app";
 
 /// The `Info.plist` of the app, with `{{VERSION}}` in place of the version:
 /// the file that the release's own app has too.
@@ -326,7 +323,7 @@ const ICNS: &[u8] = include_bytes!("../../assets/archestra.icns");
 /// The app of this user: `~/Applications/Archestra.app`.
 #[cfg(any(target_os = "macos", test))]
 pub(crate) fn app_path(home: &Path) -> PathBuf {
-    home.join("Applications").join(app_name())
+    home.join("Applications").join(APP)
 }
 
 /// The program in an app.
@@ -453,44 +450,11 @@ impl LaunchServices for SystemLaunchServices {
     }
 
     fn register(&self, app: &Path) -> io::Result<()> {
-        Self::run("-f", app)?;
-        if Self::in_the_users_home(app) {
-            Self::take_the_links();
-        }
-        Ok(())
+        Self::run("-f", app)
     }
 
     fn unregister(&self, app: &Path) -> io::Result<()> {
         Self::run("-u", app)
-    }
-}
-
-#[cfg(target_os = "macos")]
-impl SystemLaunchServices {
-    /// Makes the app of this variant the one that `archestra://` links open:
-    /// the release's app and a dev build's app both name the scheme, and
-    /// the one set up last takes the links ([`crate::variant`]). A failure is
-    /// a line in the log.
-    fn take_the_links() {
-        use core_foundation::base::TCFType;
-        use core_foundation::string::{CFString, CFStringRef};
-
-        #[link(name = "CoreServices", kind = "framework")]
-        unsafe extern "C" {
-            fn LSSetDefaultHandlerForURLScheme(scheme: CFStringRef, handler: CFStringRef) -> i32;
-        }
-        let scheme = CFString::new(crate::links::SCHEME);
-        let handler = CFString::new(crate::variant::names().bundle_id);
-        // SAFETY: two valid CFStrings, which the call only reads.
-        let status = unsafe {
-            LSSetDefaultHandlerForURLScheme(
-                scheme.as_concrete_TypeRef(),
-                handler.as_concrete_TypeRef(),
-            )
-        };
-        if status != 0 {
-            tracing::warn!(status, "the app does not take the archestra:// links");
-        }
     }
 }
 
@@ -534,10 +498,7 @@ impl<L: LaunchServices> AppBundle<L> {
     fn info_plist(&self) -> String {
         let name = xml_text(&self.shown.name());
         let version = xml_text(crate::connect::plan::PROGRAM_VERSION);
-        let mut text = INFO_PLIST.replace("{{VERSION}}", &version).replace(
-            &format!("<string>{BUNDLE_ID}</string>"),
-            &format!("<string>{}</string>", crate::variant::names().bundle_id),
-        );
+        let mut text = INFO_PLIST.replace("{{VERSION}}", &version);
         for key in ["CFBundleName", "CFBundleDisplayName"] {
             text = text.replace(
                 &format!(
@@ -664,9 +625,9 @@ pub(crate) fn move_to_trash(app: &Path) -> io::Result<()> {
 }
 
 /// The id of the app, in the release's app and in the app of this user
-/// (`assets/macos/Info.plist`); a macOS dev build has its own.
+/// (`assets/macos/Info.plist`).
 #[cfg(any(target_os = "macos", test))]
-const BUNDLE_ID: &str = crate::variant::RELEASE.bundle_id;
+const BUNDLE_ID: &str = "ai.archestra.connect";
 
 /// Where a person puts a downloaded app: the apps of the computer.
 #[cfg(target_os = "macos")]
@@ -687,7 +648,7 @@ pub(crate) fn is_installed_download(info_plist: &str, own_version: &str) -> bool
         let text = after.split("<string>").nth(1)?;
         text.split("</string>").next()
     };
-    if value("CFBundleIdentifier") != Some(crate::variant::names().bundle_id) {
+    if value("CFBundleIdentifier") != Some(BUNDLE_ID) {
         return false;
     }
     match (
@@ -716,7 +677,7 @@ pub(crate) fn trash_installed_download(home: &Path) {
     if !runs_from_own {
         return;
     }
-    let download = Path::new(SHARED_APPS).join(app_name());
+    let download = Path::new(SHARED_APPS).join(APP);
     // A link to the app of this user is that app under another path.
     let same = match (
         std::fs::canonicalize(&download),

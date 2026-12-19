@@ -488,6 +488,13 @@ impl GrantFile {
                 }
                 Err(error) => {
                     tracing::warn!(%error, "the refresh token goes into the grant's file");
+                    // No Keychain item stays with no file that names it. Not
+                    // on Linux, where the call could ask to unlock again.
+                    if cfg!(target_os = "macos")
+                        && let Err(error) = secrets::delete(&self.origin)
+                    {
+                        tracing::warn!(%error, "the old refresh token stays in the store");
+                    }
                     self.store = Store::File;
                 }
             }

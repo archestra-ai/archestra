@@ -13,10 +13,9 @@
 //!   keychain under the home folder of a test. The release (Developer ID)
 //!   and a dev build signed with an Apple Development certificate use the
 //!   Keychain.
-//!   So does `~/Applications/Archestra.app`, which the program writes and
-//!   signs ad hoc, when it follows a link itself because the tray did not
-//!   take it: a Keychain item it made would be in its own `cdhash:`
-//!   partition, and the installed program would ask after each update.
+//!   `~/Applications/Archestra.app`, which the program writes and signs ad
+//!   hoc, follows a link through the installed program for that
+//!   (`links::commands`).
 //! - On a computer where `ARCHESTRA_CLI_CREDENTIAL_STORE=file`.
 //!
 //! A sign-in is read where its file says it is, by every build: a program
@@ -64,6 +63,12 @@ pub fn settle() {
 /// `ARCHESTRA_CLI_CREDENTIAL_STORE=file`: the person chose the file.
 pub fn file_chosen() -> bool {
     std::env::var("ARCHESTRA_CLI_CREDENTIAL_STORE").is_ok_and(|value| value == "file")
+}
+
+/// This program is signed by a team (on macOS: the release, or a dev build
+/// signed with an Apple Development certificate; elsewhere every program).
+pub fn signed_by_a_team() -> bool {
+    os::knows_this_program()
 }
 
 /// The store this computer uses for a new sign-in.

@@ -13,6 +13,10 @@
 //!   keychain under the home folder of a test. The release (Developer ID)
 //!   and a dev build signed with an Apple Development certificate use the
 //!   Keychain.
+//!   So does `~/Applications/Archestra.app`, which the program writes and
+//!   signs ad hoc, when it follows a link itself because the tray did not
+//!   take it: a Keychain item it made would be in its own `cdhash:`
+//!   partition, and the installed program would ask after each update.
 //! - On a computer where `ARCHESTRA_CLI_CREDENTIAL_STORE=file`.
 //!
 //! A sign-in is read where its file says it is, by every build: a program

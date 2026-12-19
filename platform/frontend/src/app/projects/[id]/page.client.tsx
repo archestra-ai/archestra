@@ -39,7 +39,7 @@ import {
 import { ResizableRightPanel } from "@/components/chat/resizable-right-panel";
 import { RunStateIcon } from "@/components/chat/run-state-icon";
 import { SelectableFileList } from "@/components/chat/selectable-file-list";
-import { CreatedByCell } from "@/components/created-by-cell";
+import { CreatedByCell, creatorLabel } from "@/components/created-by-cell";
 import { FileDropZone } from "@/components/files/file-drop-zone";
 import { FormDialog } from "@/components/form-dialog";
 import Link from "@/components/link";
@@ -55,6 +55,11 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
 import { useStartAgentRun } from "@/lib/agent-runtime.query";
 import { useHasPermissions } from "@/lib/auth/auth.query";
@@ -164,12 +169,16 @@ function ProjectDetail() {
   // schedules. A project merely shared with the admin keeps its chats.
   const isAdminView = project.viewerRole === "admin";
   const canChat = !isAdminView;
+  const adminViewLabel = `Viewing as administrator${project.ownerName ? ` · ${project.ownerName}` : ""}`;
+  const creatorMenuLabel = project.createdBy
+    ? `Created by ${creatorLabel(project.createdBy)}${project.createdBy.email ? ` · ${project.createdBy.email}` : ""}${project.createdBy.type === "service_account" ? " · Service account" : ""}`
+    : null;
 
   return (
     // The same two-column shell as /chat: the page content scrolls in the left
     // column while the Files panel takes the full height of the right side.
     <div className="flex h-full w-full min-h-0">
-      <div className="min-w-0 flex-1 overflow-y-auto">
+      <div className="@container min-w-0 flex-1 overflow-y-auto">
         <PageLayout
           icon={
             <AgentIcon icon={project.icon} fallbackType="project" size={24} />
@@ -179,18 +188,28 @@ function ProjectDetail() {
           actionButton={
             <div className="flex items-center gap-2">
               {isAdminView && (
-                <Badge variant="secondary">
-                  Viewing as administrator
-                  {project.ownerName ? ` · ${project.ownerName}` : ""}
-                </Badge>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Badge
+                      variant="secondary"
+                      className="@max-2xl:hidden min-w-0 max-w-64"
+                    >
+                      <span className="min-w-0 truncate">{adminViewLabel}</span>
+                    </Badge>
+                  </TooltipTrigger>
+                  <TooltipContent className="max-w-64 break-words">
+                    {adminViewLabel}
+                  </TooltipContent>
+                </Tooltip>
               )}
               {/* The project has no facts row of its own, so its creator sits
-                  in the header. Hidden in the admin view,
-                  where the badge above already names the owner. */}
+                  in the header. Hidden in the admin view, where the badge above
+                  already names the owner, and on narrow panes, where the title
+                  and description need the room. */}
               {!isAdminView && (
                 <CreatedByCell
                   createdBy={project.createdBy}
-                  className="text-xs text-muted-foreground"
+                  className="@max-2xl:hidden max-w-48 text-xs text-muted-foreground"
                 />
               )}
               <DropdownMenu>
@@ -204,6 +223,30 @@ function ProjectDetail() {
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
+                  {isAdminView && (
+                    <DropdownMenuItem
+                      aria-label={adminViewLabel}
+                      onSelect={(event) => event.preventDefault()}
+                      className="max-w-64 cursor-default whitespace-normal break-words text-xs font-normal text-muted-foreground"
+                    >
+                      <span className="min-w-0 break-words">
+                        {adminViewLabel}
+                      </span>
+                    </DropdownMenuItem>
+                  )}
+                  {!isAdminView && project.createdBy && (
+                    <DropdownMenuItem
+                      aria-label={creatorMenuLabel ?? undefined}
+                      onSelect={(event) => event.preventDefault()}
+                      className="max-w-64 cursor-default whitespace-normal break-words text-xs font-normal text-muted-foreground"
+                    >
+                      <CreatedByCell
+                        createdBy={project.createdBy}
+                        secondaryText={project.createdBy.email}
+                        className="max-w-full whitespace-normal [&_.truncate]:whitespace-normal [&_.truncate]:break-words"
+                      />
+                    </DropdownMenuItem>
+                  )}
                   {!isAdminView && (
                     <DropdownMenuItem
                       onSelect={() =>

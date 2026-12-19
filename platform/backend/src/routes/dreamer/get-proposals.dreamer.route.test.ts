@@ -223,7 +223,7 @@ describe("GET /api/dreamer/proposals", () => {
     },
   );
 
-  test("mine keeps the caller's own proposals, shared the team's, a person's filter those that cite them", async () => {
+  test("mine keeps the caller's own proposals, shared the team's, a person's filter only their own", async () => {
     await ctx.publish(ctx.alice, [{ sessionId: "s1" }]);
     await ctx.publish(ctx.bob, [{ sessionId: "s2" }]);
     const runId = await ctx.makeRun();
@@ -237,7 +237,8 @@ describe("GET /api/dreamer/proposals", () => {
     for (const [user, query, expected] of [
       [ctx.alice, "mine", [alone]],
       [ctx.bob, "mine", []],
-      [ctx.carol, ctx.bob.id, [together]],
+      [ctx.carol, ctx.alice.id, [alone]],
+      [ctx.carol, ctx.bob.id, []],
       [ctx.carol, "mine", []],
       [ctx.alice, "shared", [together]],
     ] as const) {
@@ -275,11 +276,12 @@ describe("GET /api/dreamer/proposals", () => {
     const id = await propose(await ctx.makeRun(), "team", [], {
       citations: [cite(ctx.alice, "s1"), cite(ctx.bob, "b1")],
     });
-    expect(ids(await list(ctx.carol, `?owner=${ctx.bob.id}`))).toEqual([id]);
+    expect(await list(ctx.carol)).toEqual([
+      expect.objectContaining({ id, scope: "team", peopleCount: 2 }),
+    ]);
 
     await tombstone(ctx.bob, "b1");
 
-    expect(ids(await list(ctx.carol, `?owner=${ctx.bob.id}`))).toEqual([]);
     expect(await list(ctx.carol)).toEqual([
       expect.objectContaining({ id, scope: "team", peopleCount: 1 }),
     ]);

@@ -129,12 +129,12 @@ async function runJob(params: {
 
 /**
  * Delete the Miner batches no run waits on (`deleteOrphanMinerBatches`).
- * After an ended run, while some are left, its task comes back later to
- * try again. A run another worker still holds is left alone: its task
+ * After an ended run, or with `retry`, while some are left, the task comes
+ * back later to try again. A run another worker still holds is left alone: its task
  * taking it again would take it from that worker.
  */
 async function deleteOrphanBatches(
-  target: { endedRunId: string } | { organizationId: string },
+  target: { endedRunId: string } | { organizationId: string; retry?: boolean },
 ): Promise<void> {
   let organizationId: string;
   if ("endedRunId" in target) {
@@ -154,7 +154,7 @@ async function deleteOrphanBatches(
     );
     left = 1;
   }
-  if (left > 0 && "endedRunId" in target) {
+  if (left > 0 && ("endedRunId" in target || target.retry)) {
     throw new TaskReschedule(new Date(Date.now() + ORPHAN_SWEEP_MS));
   }
 }
@@ -253,12 +253,19 @@ async function attempt(params: {
 /**
  * The `dreamer_run_v2` task: run, or resume, one run. The run reports its
  * own failure; a shutdown hands the task back, and the next attempt resumes
- * the run from the state it saved.
+ * the run from the state it saved. With an organization in place of a run,
+ * only delete the Miner batches its deleted runs left (`dreamerEvidence.clean`).
  */
 export async function handleDreamerRun(
   payload: Record<string, unknown>,
   context: TaskHandlerContext,
 ): Promise<void> {
+  if (typeof payload.organizationId === "string") {
+    return deleteOrphanBatches({
+      organizationId: payload.organizationId,
+      retry: true,
+    });
+  }
   if (typeof payload.runId !== "string") throw new Error("Missing runId");
   try {
     await runJob({

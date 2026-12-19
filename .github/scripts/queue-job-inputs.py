@@ -54,14 +54,15 @@ BACKEND_FILES = {
 
 
 def backend_scope(changed):
-    # Vitest can trace imports of existing TypeScript modules. Shared packages,
-    # native code, fixtures, setup, migrations and deleted modules can affect
-    # tests without appearing in the head's import graph.
+    # Changed TypeScript sources of the backend and the shared package select
+    # the tests that ran them (coverage map) or import them (Vitest). Native
+    # code, fixtures, test setup, migrations, configuration and deleted modules
+    # can affect tests that neither traces.
     scope = "skip"
     for path in changed:
         if not path.startswith(BACKEND_INPUTS) and path not in BACKEND_FILES:
             continue
-        if (not path.startswith("platform/backend/src/") or not path.endswith(".ts")
+        if (not path.startswith(("platform/backend/src/", "platform/shared/")) or not path.endswith(".ts")
                 or path.startswith(("platform/backend/src/test/", "platform/backend/src/database/migrations/"))
                 or not Path(path).is_file()):
             return "full"

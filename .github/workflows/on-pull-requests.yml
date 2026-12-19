@@ -1074,6 +1074,7 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+      actions: read # Download the nightly coverage map from the latest scheduled run.
     outputs:
       shards: ${{ steps.selection.outputs.shards }}
       artifact-name: ${{ steps.bundle.outputs.artifact-name }}
@@ -1125,12 +1126,37 @@ jobs:
           # The Dreamer's curator agent: a plain binary the backend spawns, not a package.
           (cd archestra-rs && cargo build --release --locked -p dreamer-curator-agent)
 
+      # The nightly full run records which functions each test file ran
+      # (backend/src/test/coverage-map.ts). Use the latest run whose shards
+      # all uploaded; without one, selection falls back to imports.
+      - name: Download the nightly backend coverage map
+        if: needs.changed-inputs.outputs.backend == 'related'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          MAP_DIR: ${{ runner.temp }}/backend-coverage-map
+        run: |
+          set -uo pipefail
+          runs=$(gh run list --repo "$REPO" --workflow on-pull-requests.yml --event schedule \
+            --branch main --limit 5 --json databaseId --jq '.[].databaseId') || runs=""
+          for run in $runs; do
+            rm -rf "$MAP_DIR"
+            if gh run download "$run" --repo "$REPO" --pattern 'backend-coverage-shard-*' --dir "$MAP_DIR" 2>/dev/null &&
+               [ "$(find "$MAP_DIR" -name '*.jsonl' | wc -l)" -eq 4 ]; then
+              echo "Coverage map from scheduled run $run"
+              exit 0
+            fi
+          done
+          rm -rf "$MAP_DIR"
+          echo "::warning::No complete nightly coverage map; selecting backend tests by imports."
+
       - name: Select backend test files and shard count
         id: selection
         working-directory: ./platform/backend
         env:
           SCOPE: ${{ needs.changed-inputs.outputs.backend }}
           BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          COVERAGE_MAP_DIR: ${{ runner.temp }}/backend-coverage-map
         run: |
           set -euo pipefail
           case "$SCOPE" in
@@ -1138,8 +1164,7 @@ jobs:
               : > ../backend-test-files
               echo 'shards=[1,2,3,4]' >> "$GITHUB_OUTPUT" ;;
             related)
-              git diff --relative --name-only --no-renames -z "$BASE_SHA" "$GITHUB_SHA" -- src/ |
-                node src/test/ci-affected-tests.ts ;;
+              pnpm exec tsx src/test/ci-affected-tests.ts ;;
             *) echo "::error::Invalid backend test scope"; exit 1 ;;
           esac
 
@@ -1347,14 +1372,30 @@ jobs:
           SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
           # No query string: the native runtime's driver rejects `?schema=`.
           ARCHESTRA_OPENAPPA_TEST_DATABASE_URL: postgresql://archestra:archestra_ci_password@localhost:5432/archestra_openappa_test
+          # The nightly run records the coverage map's input.
+          ARCHESTRA_TEST_COVERAGE_MAP: ${{ github.event_name == 'schedule' && format('{0}/backend-coverage-shard-{1}.jsonl', runner.temp, matrix.shard) || '' }}
         run: |
           set -euo pipefail
           files=()
           if [ "$SCOPE" = related ]; then
             mapfile -d '' -t files < ../backend-test-files
-            (( ${#files[@]} > 0 )) || { echo "::error::Empty affected test list"; exit 1; }
+            if (( ${#files[@]} == 0 )); then
+              # Only comments, imports or types changed, or code no test runs.
+              echo "No backend test ran the changed code."
+              exit 0
+            fi
           fi
           pnpm exec vitest run --shard="$SHARD" "${files[@]}"
+
+      # Failed tests still record what they ran, so upload either way.
+      - name: Upload the coverage map's records
+        if: always() && github.event_name == 'schedule'
+        uses: $/.github/actions/github-upload-artifact
+        with:
+          name: backend-coverage-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/backend-coverage-shard-${{ matrix.shard }}.jsonl
+          if-no-files-found: error
+          retention-days: 14
 
   # Claude Code's setup tests on the archestra program (platform/desktop)
   # as well as on today's installer script, with a parity test of the two:

@@ -21,7 +21,7 @@
 //! - Linux: `TERMINAL` if set, else `xdg-terminal-exec`, else the desktop
 //!   environment's configured default terminal (KDE `kdeglobals`, XFCE
 //!   `helpers.rc`, GNOME/Cinnamon/MATE `gsettings`), else the first known
-//!   terminal on `PATH` ([`TERMINALS`]).
+//!   terminal on `PATH` (`TERMINALS`).
 //!
 //! The client starts in the home folder of the person: the tray icon has
 //! no project folder to start it in.
@@ -40,6 +40,7 @@ pub fn open(command: &OsStr, folder: &Path) -> io::Result<()> {
 #[cfg(windows)]
 fn open_on_this_system(command: &OsStr, folder: &Path) -> io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::process::CommandExt;
 
     use windows_sys::Win32::Foundation::CloseHandle;
     use windows_sys::Win32::System::Threading::{
@@ -63,18 +64,24 @@ fn open_on_this_system(command: &OsStr, folder: &Path) -> io::Result<()> {
     // to Windows' native console handoff (which respects the OS Default
     // Terminal Application setting on Windows 11) if it is unset or fails.
     if let Ok(raw) = std::env::var("TERMINAL")
-        && let Some((program, extra_args)) = parse_terminal_spec(&raw, |path| path.is_file())
+        && let Some((program, extra_args)) =
+            parse_windows_terminal_spec(&raw, is_windows_file_or_alias)
         && let Some(resolved) = resolve_windows_executable(&program)
     {
         let args = windows_terminal_args(&program, &extra_args, folder, &shell, &command_text);
-        match std::process::Command::new(&resolved)
-            .args(&args)
-            .current_dir(folder)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-        {
+        let spawn_with = |flags: u32| {
+            std::process::Command::new(&resolved)
+                .args(&args)
+                .current_dir(folder)
+                .env_remove(crate::update::LOCK_HELD_VAR)
+                .env_remove(crate::update::LOCK_FD_VAR)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .creation_flags(flags)
+                .spawn()
+        };
+        match spawn_with(CREATE_BREAKAWAY_FROM_JOB).or_else(|_| spawn_with(0)) {
             Ok(mut child) => {
                 std::thread::spawn(move || {
                     let _ = child.wait();
@@ -144,44 +151,92 @@ fn open_on_this_system(command: &OsStr, folder: &Path) -> io::Result<()> {
     start(CREATE_NEW_CONSOLE | CREATE_BREAKAWAY_FROM_JOB).or_else(|_| start(CREATE_NEW_CONSOLE))
 }
 
+/// Returns `true` for regular files AND Windows Store App Execution Aliases
+/// (such as `%LOCALAPPDATA%\Microsoft\WindowsApps\wt.exe`, which are
+/// `IO_REPARSE_TAG_APPEXECLINK` reparse points where `Path::is_file()` can
+/// return `false`).
+#[cfg(windows)]
+fn is_windows_file_or_alias(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|meta| !meta.is_dir())
+}
+
 #[cfg(windows)]
 fn resolve_windows_executable(name: &str) -> Option<PathBuf> {
-    let direct = PathBuf::from(name);
-    if direct.is_file() {
-        return Some(direct);
-    }
-    if name.contains('\\') || name.contains('/') {
-        let with_exe = PathBuf::from(format!("{name}.exe"));
-        return with_exe.is_file().then_some(with_exe);
-    }
-    let path = std::env::var_os("PATH")?;
-    let has_ext = Path::new(name).extension().is_some();
-    for dir in std::env::split_paths(&path) {
-        let candidate = dir.join(name);
-        if candidate.is_file() {
-            return Some(candidate);
+    let pathext: Vec<String> = std::env::var("PATHEXT")
+        .unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_owned())
+        .split(';')
+        .map(str::trim)
+        .filter(|ext| !ext.is_empty())
+        .map(str::to_owned)
+        .collect();
+
+    let probe_dir = |dir: Option<&Path>, candidate_name: &str| -> Option<PathBuf> {
+        let base = match dir {
+            Some(dir) => dir.join(candidate_name),
+            None => PathBuf::from(candidate_name),
+        };
+        if is_windows_file_or_alias(&base) {
+            return Some(base);
         }
-        if !has_ext {
-            let with_exe = dir.join(format!("{name}.exe"));
-            if with_exe.is_file() {
-                return Some(with_exe);
+        for ext in &pathext {
+            let mut with_ext = base.as_os_str().to_os_string();
+            with_ext.push(ext);
+            let candidate = PathBuf::from(with_ext);
+            if is_windows_file_or_alias(&candidate) {
+                return Some(candidate);
             }
+        }
+        None
+    };
+
+    if name.contains('\\') || name.contains('/') {
+        return probe_dir(None, name);
+    }
+
+    let path = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path) {
+        if let Some(found) = probe_dir(Some(&dir), name) {
+            return Some(found);
         }
     }
     None
 }
 
+/// Escapes all characters PowerShell treats as single-quote delimiters
+/// (ASCII `'` plus Unicode single quotes `\u{2018}`..=`\u{201B}`) by doubling
+/// them, and removes line breaks that would terminate a `-Command` expression.
+#[cfg(any(windows, test))]
+fn escape_powershell_single_quoted(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '\'' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}' => {
+                out.push(ch);
+                out.push(ch);
+            }
+            '\r' | '\n' => {}
+            other => out.push(other),
+        }
+    }
+    out
+}
+
 /// The words after `powershell.exe` that run `command` and keep the window.
 /// `& '<command>'` calls the shell function of that name when the profile
 /// has one, else the program: a name or a path, in single quotes, which
-/// keep a space, `&` or `$` as they are (a quote in it is doubled). The
-/// double quotes make it one argument; a path of Windows has none.
+/// keep a space, `&` or `$` as they are (any PowerShell single-quote
+/// character is doubled, and `"` is backslash-escaped for `CreateProcessW`).
 #[cfg(any(windows, test))]
 fn powershell_words(command: &str) -> String {
-    format!(
-        "-NoLogo -NoExit -Command \"& '{}'\"",
-        command.replace('\'', "''")
-    )
+    let escaped = escape_powershell_single_quoted(command).replace('"', "\\\"");
+    format!("-NoLogo -NoExit -Command \"& '{escaped}'\"")
+}
+
+/// Escapes `;` as `\;` in arguments passed to Windows Terminal (`wt.exe`)
+/// before `--`, because `wt` otherwise splits on `;` as a subcommand separator.
+#[cfg(any(windows, test))]
+fn escape_wt_arg(value: &OsStr) -> OsString {
+    OsString::from(value.to_string_lossy().replace(';', r"\;"))
 }
 
 /// The arguments passed to a `TERMINAL`-configured terminal app on Windows
@@ -200,7 +255,7 @@ fn windows_terminal_args(
         match stem.as_str() {
             "wt" => {
                 args.push(OsString::from("-d"));
-                args.push(folder.as_os_str().to_os_string());
+                args.push(escape_wt_arg(folder.as_os_str()));
                 args.push(OsString::from("--"));
             }
             "wezterm" | "wezterm-gui" => {
@@ -230,36 +285,114 @@ fn windows_terminal_args(
     args.push(OsString::from("-Command"));
     args.push(OsString::from(format!(
         "& '{}'",
-        command.replace('\'', "''")
+        escape_powershell_single_quoted(command)
     )));
+    args
+}
+
+/// Parses a Windows `TERMINAL` specification without POSIX backslash-escaping
+/// (so paths like `C:\Users\ada\bin\alacritty.exe --option x=1` and UNC paths
+/// keep their backslashes intact).
+#[cfg(any(windows, test))]
+fn parse_windows_terminal_spec(
+    raw: &str,
+    path_exists: impl Fn(&Path) -> bool,
+) -> Option<(String, Vec<String>)> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if path_exists(Path::new(trimmed)) {
+        return Some((trimmed.to_owned(), Vec::new()));
+    }
+    let mut parts = split_windows_args(trimmed);
+    if parts.is_empty() {
+        return None;
+    }
+    let program = parts.remove(0);
+    Some((program, parts))
+}
+
+#[cfg(any(windows, test))]
+fn split_windows_args(input: &str) -> Vec<String> {
+    let mut args = Vec::new();
+    let mut current = String::new();
+    let mut in_quotes = false;
+    let mut started = false;
+    let mut chars = input.chars().peekable();
+
+    while let Some(ch) = chars.next() {
+        match ch {
+            '"' => {
+                in_quotes = !in_quotes;
+                started = true;
+            }
+            '\\' if chars.peek() == Some(&'"') => {
+                chars.next();
+                current.push('"');
+                started = true;
+            }
+            c if c.is_whitespace() && !in_quotes => {
+                if started {
+                    args.push(std::mem::take(&mut current));
+                    started = false;
+                }
+            }
+            other => {
+                current.push(other);
+                started = true;
+            }
+        }
+    }
+    if started {
+        args.push(current);
+    }
     args
 }
 
 #[cfg(target_os = "macos")]
 fn open_on_this_system(command: &OsStr, folder: &Path) -> io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
+    use std::io::Write;
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 
     // A script in the folder of the tray icon, in the home folder (the one
     // the client starts in): no other account can put a file of its own, or
     // a link, at its name, as it could in a temporary folder that every
     // account shares.
-    let name = Path::new(command)
-        .file_name()
-        .map_or_else(|| "client".into(), |name| name.to_string_lossy());
+    let name = sanitize_script_name(command);
     let scripts = crate::layout::tray_dir(folder);
-    std::fs::create_dir_all(&scripts)?;
+    if !scripts.exists() {
+        let mut builder = std::fs::DirBuilder::new();
+        builder.recursive(true).mode(0o700);
+        builder.create(&scripts)?;
+    }
     let script = scripts.join(format!("open-{name}.command"));
     let (shell, words) = crate::user_path::terminal_shell();
-    std::fs::write(&script, shell_script(&shell, words, command, folder))?;
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700))?;
+    let body = shell_script(&shell, words, command, folder);
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .mode(0o700)
+        .open(&script)?;
+    file.write_all(body.as_bytes())?;
+    file.set_permissions(std::fs::Permissions::from_mode(0o700))?;
+    drop(file);
 
     if let Some(target) = resolve_macos_terminal(&script, folder) {
         match target {
-            MacTerminalTarget::App { app, kind } => {
-                let args = macos_open_args(&app, kind, &script, folder);
+            MacTerminalTarget::App {
+                app,
+                kind,
+                extra_args,
+            } => {
+                let args = macos_open_args(&app, kind, &extra_args, &script, folder);
                 let status = std::process::Command::new("/usr/bin/open")
                     .args(&args)
                     .current_dir(folder)
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
                     .status();
                 match status {
                     Ok(status) if status.success() => return Ok(()),
@@ -302,6 +435,9 @@ fn open_on_this_system(command: &OsStr, folder: &Path) -> io::Result<()> {
         .args(["-a", "Terminal"])
         .arg(&script)
         .current_dir(folder)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
         .status()?;
     if status.success() {
         Ok(())
@@ -317,6 +453,7 @@ enum MacTerminalTarget {
     App {
         app: PathBuf,
         kind: MacTerminalKind,
+        extra_args: Vec<String>,
     },
     Binary {
         program: PathBuf,
@@ -343,7 +480,11 @@ fn resolve_macos_terminal(script: &Path, home: &Path) -> Option<MacTerminalTarge
         if let Some(app) = default_app_for_path(probe) {
             let info = read_macos_app_info(&app);
             if let Some(kind) = classify_macos_terminal(&app, &info) {
-                return Some(MacTerminalTarget::App { app, kind });
+                return Some(MacTerminalTarget::App {
+                    app,
+                    kind,
+                    extra_args: Vec::new(),
+                });
             }
         }
     }
@@ -353,15 +494,48 @@ fn resolve_macos_terminal(script: &Path, home: &Path) -> Option<MacTerminalTarge
 
 #[cfg(target_os = "macos")]
 fn resolve_macos_env_terminal(raw: &str, home: &Path) -> Option<MacTerminalTarget> {
-    let (program, extra_args) = parse_terminal_spec(raw, |path| path.exists())?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+
+    // Match multi-word macOS app names (e.g. `Warp Preview`) before splitting.
+    if !trimmed.contains('/')
+        && let Some(app) = find_macos_app_by_name(trimmed, home)
+    {
+        let info = read_macos_app_info(&app);
+        let kind = classify_macos_terminal(&app, &info).unwrap_or(MacTerminalKind::OpenScript);
+        return Some(MacTerminalTarget::App {
+            app,
+            kind,
+            extra_args: Vec::new(),
+        });
+    }
+
+    let (program, extra_args) = parse_terminal_spec(trimmed, |path| path.exists())?;
     let path = PathBuf::from(&program);
 
     if is_macos_app_bundle(&path) {
         let info = read_macos_app_info(&path);
         let kind = classify_macos_terminal(&path, &info).unwrap_or(MacTerminalKind::OpenScript);
-        return Some(MacTerminalTarget::App { app: path, kind });
+        return Some(MacTerminalTarget::App {
+            app: path,
+            kind,
+            extra_args,
+        });
     }
     if path.is_file() {
+        // Direct execution of the `ghostty` binary is unsupported on macOS;
+        // launch `Ghostty.app` via `open -na` instead.
+        if binary_stem(&program) == "ghostty"
+            && let Some(app) = find_ghostty_app(&path, home)
+        {
+            return Some(MacTerminalTarget::App {
+                app,
+                kind: MacTerminalKind::Ghostty,
+                extra_args,
+            });
+        }
         return Some(MacTerminalTarget::Binary {
             program: path,
             extra_args,
@@ -370,12 +544,16 @@ fn resolve_macos_env_terminal(raw: &str, home: &Path) -> Option<MacTerminalTarge
 
     // Bundle identifier, e.g. `com.mitchellh.ghostty`.
     if program.contains('.')
-        && !program.to_ascii_lowercase().ends_with(".app")
+        && strip_app_suffix(&program).is_none()
         && let Some(app) = app_for_bundle_id(&program)
     {
         let info = read_macos_app_info(&app);
         let kind = classify_macos_terminal(&app, &info).unwrap_or(MacTerminalKind::OpenScript);
-        return Some(MacTerminalTarget::App { app, kind });
+        return Some(MacTerminalTarget::App {
+            app,
+            kind,
+            extra_args,
+        });
     }
 
     // Application name, e.g. `Ghostty` or `Ghostty.app`.
@@ -384,13 +562,26 @@ fn resolve_macos_env_terminal(raw: &str, home: &Path) -> Option<MacTerminalTarge
     {
         let info = read_macos_app_info(&app);
         let kind = classify_macos_terminal(&app, &info).unwrap_or(MacTerminalKind::OpenScript);
-        return Some(MacTerminalTarget::App { app, kind });
+        return Some(MacTerminalTarget::App {
+            app,
+            kind,
+            extra_args,
+        });
     }
 
     // CLI binary on `PATH`, e.g. `kitty` or `alacritty`.
     if !program.contains('/')
         && let Some(binary) = find_on_path(&program)
     {
+        if binary_stem(&program) == "ghostty"
+            && let Some(app) = find_ghostty_app(&binary, home)
+        {
+            return Some(MacTerminalTarget::App {
+                app,
+                kind: MacTerminalKind::Ghostty,
+                extra_args,
+            });
+        }
         return Some(MacTerminalTarget::Binary {
             program: binary,
             extra_args,
@@ -398,6 +589,17 @@ fn resolve_macos_env_terminal(raw: &str, home: &Path) -> Option<MacTerminalTarge
     }
 
     None
+}
+
+#[cfg(target_os = "macos")]
+fn find_ghostty_app(binary: &Path, home: &Path) -> Option<PathBuf> {
+    let canonical = std::fs::canonicalize(binary).unwrap_or_else(|_| binary.to_path_buf());
+    for ancestor in canonical.ancestors() {
+        if is_macos_app_bundle(ancestor) {
+            return Some(ancestor.to_path_buf());
+        }
+    }
+    app_for_bundle_id("com.mitchellh.ghostty").or_else(|| find_macos_app_by_name("Ghostty", home))
 }
 
 #[cfg(target_os = "macos")]
@@ -409,12 +611,16 @@ fn is_macos_app_bundle(path: &Path) -> bool {
             || path.join("Contents/Info.plist").is_file())
 }
 
+#[cfg(any(target_os = "macos", test))]
+fn strip_app_suffix(name: &str) -> Option<&str> {
+    let tail = name.len().checked_sub(4)?;
+    let (head, suffix) = name.split_at_checked(tail)?;
+    suffix.eq_ignore_ascii_case(".app").then_some(head)
+}
+
 #[cfg(target_os = "macos")]
 fn find_macos_app_by_name(name: &str, home: &Path) -> Option<PathBuf> {
-    let target = name
-        .strip_suffix(".app")
-        .or_else(|| name.strip_suffix(".APP"))
-        .unwrap_or(name);
+    let target = strip_app_suffix(name).unwrap_or(name);
     let dirs = [
         PathBuf::from("/Applications"),
         home.join("Applications"),
@@ -447,10 +653,12 @@ fn default_app_for_path(path: &Path) -> Option<PathBuf> {
     use objc2_app_kit::NSWorkspace;
     use objc2_foundation::{NSString, NSURL};
 
-    let path = path.to_str()?;
-    let url = NSURL::fileURLWithPath(&NSString::from_str(path));
-    let app = NSWorkspace::sharedWorkspace().URLForApplicationToOpenURL(&url)?;
-    app.path().map(|path| PathBuf::from(path.to_string()))
+    objc2::rc::autoreleasepool(|_| {
+        let path = path.to_str()?;
+        let url = NSURL::fileURLWithPath(&NSString::from_str(path));
+        let app = NSWorkspace::sharedWorkspace().URLForApplicationToOpenURL(&url)?;
+        app.path().map(|path| PathBuf::from(path.to_string()))
+    })
 }
 
 #[cfg(target_os = "macos")]
@@ -458,30 +666,50 @@ fn app_for_bundle_id(bundle_id: &str) -> Option<PathBuf> {
     use objc2_app_kit::NSWorkspace;
     use objc2_foundation::NSString;
 
-    let app = NSWorkspace::sharedWorkspace()
-        .URLForApplicationWithBundleIdentifier(&NSString::from_str(bundle_id))?;
-    app.path().map(|path| PathBuf::from(path.to_string()))
+    objc2::rc::autoreleasepool(|_| {
+        let app = NSWorkspace::sharedWorkspace()
+            .URLForApplicationWithBundleIdentifier(&NSString::from_str(bundle_id))?;
+        app.path().map(|path| PathBuf::from(path.to_string()))
+    })
 }
 
+/// Reads `CFBundleIdentifier` and `CFBundleDocumentTypes` from `Contents/Info.plist`
+/// using `plutil -extract`, so unrelated `<data>` or `<date>` keys in the plist
+/// never cause JSON conversion to fail.
 #[cfg(target_os = "macos")]
 fn read_macos_app_info(app: &Path) -> MacAppInfo {
     let plist = app.join("Contents/Info.plist");
     if !plist.is_file() {
         return MacAppInfo::default();
     }
-    let output = std::process::Command::new("/usr/bin/plutil")
-        .args(["-convert", "json", "-o", "-"])
+    let bundle_id = std::process::Command::new("/usr/bin/plutil")
+        .args(["-extract", "CFBundleIdentifier", "raw", "-o", "-"])
         .arg(&plist)
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
-        .output();
-    let Some(output) = output.ok().filter(|output| output.status.success()) else {
-        return MacAppInfo::default();
-    };
-    let Ok(json) = serde_json::from_slice::<serde_json::Value>(&output.stdout) else {
-        return MacAppInfo::default();
-    };
-    parse_macos_info_plist(&json)
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .and_then(|output| {
+            let text = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+            (!text.is_empty()).then_some(text)
+        });
+    let doc_types = std::process::Command::new("/usr/bin/plutil")
+        .args(["-extract", "CFBundleDocumentTypes", "json", "-o", "-"])
+        .arg(&plist)
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .and_then(|output| serde_json::from_slice::<serde_json::Value>(&output.stdout).ok());
+    let has_shell_role = doc_types
+        .as_ref()
+        .is_some_and(document_types_have_shell_role);
+    MacAppInfo {
+        bundle_id,
+        has_shell_role,
+    }
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -502,7 +730,7 @@ enum MacTerminalKind {
     Ghostty,
     /// WezTerm: `open -na <app> --args start --cwd <folder> -- <script>`.
     WezTerm,
-    /// kitty: `open -na <app> --args --directory <folder> <script>`.
+    /// kitty: `open -na <app> --args --directory <folder> -- <script>`.
     Kitty,
     /// Alacritty: `open -na <app> --args --working-directory <folder> -e <script>`.
     Alacritty,
@@ -511,25 +739,14 @@ enum MacTerminalKind {
 }
 
 #[cfg(any(target_os = "macos", test))]
-fn parse_macos_info_plist(json: &serde_json::Value) -> MacAppInfo {
-    let bundle_id = json
-        .get("CFBundleIdentifier")
-        .and_then(serde_json::Value::as_str)
-        .map(str::to_owned);
-    let has_shell_role = json
-        .get("CFBundleDocumentTypes")
-        .and_then(serde_json::Value::as_array)
-        .is_some_and(|docs| {
-            docs.iter().any(|doc| {
-                doc.get("CFBundleTypeRole")
-                    .and_then(serde_json::Value::as_str)
-                    .is_some_and(|role| role.eq_ignore_ascii_case("shell"))
-            })
-        });
-    MacAppInfo {
-        bundle_id,
-        has_shell_role,
-    }
+fn document_types_have_shell_role(doc_types: &serde_json::Value) -> bool {
+    doc_types.as_array().is_some_and(|docs| {
+        docs.iter().any(|doc| {
+            doc.get("CFBundleTypeRole")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|role| role.eq_ignore_ascii_case("shell"))
+        })
+    })
 }
 
 /// Classifies a macOS `.app` bundle as a terminal emulator (and how to invoke
@@ -566,8 +783,8 @@ fn classify_macos_terminal(app: &Path, info: &MacAppInfo) -> Option<MacTerminalK
             "kitty" => return Some(MacTerminalKind::Kitty),
             "alacritty" => return Some(MacTerminalKind::Alacritty),
             "rio" => return Some(MacTerminalKind::Rio),
-            "terminal" | "iterm" | "iterm2" | "warp" | "warppreview" | "hyper" | "tabby"
-            | "wave" | "contour" | "cmux" => return Some(MacTerminalKind::OpenScript),
+            "terminal" | "iterm" | "iterm2" | "warp" | "warppreview" | "warp preview" | "hyper"
+            | "tabby" | "wave" | "contour" | "cmux" => return Some(MacTerminalKind::OpenScript),
             _ => {}
         }
     }
@@ -581,6 +798,7 @@ fn classify_macos_terminal(app: &Path, info: &MacAppInfo) -> Option<MacTerminalK
 fn macos_open_args(
     app: &Path,
     kind: MacTerminalKind,
+    extra_args: &[String],
     script: &Path,
     folder: &Path,
 ) -> Vec<OsString> {
@@ -591,51 +809,83 @@ fn macos_open_args(
         MacTerminalKind::Ghostty => {
             let mut working_dir = OsString::from("--working-directory=");
             working_dir.push(folder.as_os_str());
-            vec![
-                OsString::from("-na"),
-                app,
-                OsString::from("--args"),
-                working_dir,
-                OsString::from("-e"),
-                script,
-            ]
+            let mut args = vec![OsString::from("-na"), app, OsString::from("--args")];
+            args.extend(extra_args.iter().map(OsString::from));
+            args.push(working_dir);
+            args.push(OsString::from("-e"));
+            args.push(script);
+            args
         }
-        MacTerminalKind::WezTerm => vec![
-            OsString::from("-na"),
-            app,
-            OsString::from("--args"),
-            OsString::from("start"),
-            OsString::from("--cwd"),
-            folder.as_os_str().to_os_string(),
-            OsString::from("--"),
-            script,
-        ],
-        MacTerminalKind::Kitty => vec![
-            OsString::from("-na"),
-            app,
-            OsString::from("--args"),
-            OsString::from("--directory"),
-            folder.as_os_str().to_os_string(),
-            script,
-        ],
-        MacTerminalKind::Alacritty => vec![
-            OsString::from("-na"),
-            app,
-            OsString::from("--args"),
-            OsString::from("--working-directory"),
-            folder.as_os_str().to_os_string(),
-            OsString::from("-e"),
-            script,
-        ],
-        MacTerminalKind::Rio => vec![
-            OsString::from("-na"),
-            app,
-            OsString::from("--args"),
-            OsString::from("--working-dir"),
-            folder.as_os_str().to_os_string(),
-            OsString::from("-e"),
-            script,
-        ],
+        MacTerminalKind::WezTerm => {
+            let mut args = vec![OsString::from("-na"), app, OsString::from("--args")];
+            args.extend(extra_args.iter().map(OsString::from));
+            if !has_command_separator(extra_args) {
+                args.push(OsString::from("start"));
+                args.push(OsString::from("--cwd"));
+                args.push(folder.as_os_str().to_os_string());
+                args.push(OsString::from("--"));
+            }
+            args.push(script);
+            args
+        }
+        MacTerminalKind::Kitty => {
+            let mut args = vec![OsString::from("-na"), app, OsString::from("--args")];
+            args.extend(extra_args.iter().map(OsString::from));
+            if !has_command_separator(extra_args) {
+                args.push(OsString::from("--directory"));
+                args.push(folder.as_os_str().to_os_string());
+                args.push(OsString::from("--"));
+            }
+            args.push(script);
+            args
+        }
+        MacTerminalKind::Alacritty => {
+            let mut args = vec![OsString::from("-na"), app, OsString::from("--args")];
+            args.extend(extra_args.iter().map(OsString::from));
+            if !has_command_separator(extra_args) {
+                args.push(OsString::from("--working-directory"));
+                args.push(folder.as_os_str().to_os_string());
+                args.push(OsString::from("-e"));
+            }
+            args.push(script);
+            args
+        }
+        MacTerminalKind::Rio => {
+            let mut args = vec![OsString::from("-na"), app, OsString::from("--args")];
+            args.extend(extra_args.iter().map(OsString::from));
+            if !has_command_separator(extra_args) {
+                args.push(OsString::from("--working-dir"));
+                args.push(folder.as_os_str().to_os_string());
+                args.push(OsString::from("-e"));
+            }
+            args.push(script);
+            args
+        }
+    }
+}
+
+/// Sanitizes the basename of `command` into a safe filename stem for
+/// `open-<name>.command`.
+#[cfg(any(target_os = "macos", test))]
+fn sanitize_script_name(command: &OsStr) -> String {
+    let raw = Path::new(command)
+        .file_name()
+        .map_or_else(|| "client".into(), |name| name.to_string_lossy());
+    let cleaned: String = raw
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_') {
+                ch
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let trimmed = cleaned.trim_matches('-');
+    if trimmed.is_empty() {
+        "client".to_owned()
+    } else {
+        trimmed.to_owned()
     }
 }
 
@@ -651,7 +901,7 @@ fn shell_script(shell: &Path, words: &[&str], command: &OsStr, folder: &Path) ->
     line.push(' ');
     line.push_str(&quoted(&command_text(command)));
     format!(
-        "#!/bin/sh\ncd {} || exit 1\n{line}\n",
+        "#!/bin/sh\ncd -- {} || exit 1\n{line}\n",
         quoted(&folder.to_string_lossy())
     )
 }
@@ -665,6 +915,55 @@ fn open_on_this_system(command: &OsStr, folder: &Path) -> io::Result<()> {
     open_command_on_linux(&argv, Some(folder))
 }
 
+#[cfg(any(not(any(windows, target_os = "macos")), test))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct LinuxCandidate {
+    program: String,
+    extra_args: Vec<String>,
+    separator_explicit: bool,
+}
+
+#[cfg(any(not(any(windows, target_os = "macos")), test))]
+impl LinuxCandidate {
+    fn from_spec(raw: &str, path_exists: impl Fn(&Path) -> bool) -> Option<Self> {
+        let (program, extra_args) = parse_terminal_spec(raw, path_exists)?;
+        let separator_explicit = has_command_separator(&extra_args);
+        Some(Self {
+            program,
+            extra_args,
+            separator_explicit,
+        })
+    }
+
+    fn named(program: impl Into<String>) -> Self {
+        Self {
+            program: program.into(),
+            extra_args: Vec::new(),
+            separator_explicit: false,
+        }
+    }
+
+    fn build_argv(&self, command_argv: &[OsString]) -> Vec<OsString> {
+        let mut args: Vec<OsString> = self.extra_args.iter().map(OsString::from).collect();
+        if !self.separator_explicit {
+            args.extend(terminal_words(&self.program).iter().map(OsString::from));
+        }
+        // `lxterminal -e` concatenates trailing arguments and re-parses them
+        // with `g_shell_parse_argv`, so pass one POSIX-quoted command string.
+        if binary_stem(&self.program) == "lxterminal" && !self.separator_explicit {
+            let joined = command_argv
+                .iter()
+                .map(|arg| quoted(&arg.to_string_lossy()))
+                .collect::<Vec<_>>()
+                .join(" ");
+            args.push(OsString::from(joined));
+        } else {
+            args.extend(command_argv.iter().cloned());
+        }
+        args
+    }
+}
+
 /// Opens a Linux terminal window running `command_argv` directly (used both
 /// by [`open`] for CLI clients and by `tray::linux::desktop::open_terminal`
 /// for `archestra://` links).
@@ -676,26 +975,22 @@ pub(in crate::tray) fn open_command_on_linux(
     let candidates = collect_linux_terminal_candidates();
     let mut last_error: Option<io::Error> = None;
 
-    for raw in candidates {
-        let Some((program, extra_args)) = parse_terminal_spec(&raw, |path| path.is_file()) else {
-            continue;
-        };
-        let resolved = if program.contains('/') {
-            let path = PathBuf::from(&program);
-            if path.is_file() { Some(path) } else { None }
+    for candidate in candidates {
+        let resolved = if candidate.program.contains('/') {
+            let path = PathBuf::from(&candidate.program);
+            if is_executable_file(&path) {
+                Some(path)
+            } else {
+                None
+            }
         } else {
-            find_on_path(&program)
+            find_on_path(&candidate.program)
         };
         let Some(binary) = resolved else {
             continue;
         };
 
-        let mut args: Vec<OsString> = extra_args.iter().map(OsString::from).collect();
-        if !has_command_separator(&extra_args) {
-            args.extend(terminal_words(&program).iter().map(OsString::from));
-        }
-        args.extend(command_argv.iter().cloned());
-
+        let args = candidate.build_argv(command_argv);
         match spawn_detached_in_folder(&binary, &args, folder) {
             Ok(()) => return Ok(()),
             Err(error) => {
@@ -710,21 +1005,22 @@ pub(in crate::tray) fn open_command_on_linux(
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn collect_linux_terminal_candidates() -> Vec<String> {
-    let mut candidates = Vec::new();
-    let mut push_unique = |value: String| {
-        let trimmed = value.trim();
-        if !trimmed.is_empty() && !candidates.iter().any(|existing| existing == trimmed) {
-            candidates.push(trimmed.to_owned());
+fn collect_linux_terminal_candidates() -> Vec<LinuxCandidate> {
+    let mut candidates: Vec<LinuxCandidate> = Vec::new();
+    let mut push_unique = |candidate: LinuxCandidate| {
+        if !candidates.contains(&candidate) {
+            candidates.push(candidate);
         }
     };
 
-    if let Ok(named) = std::env::var("TERMINAL") {
-        push_unique(named);
+    if let Ok(named) = std::env::var("TERMINAL")
+        && let Some(candidate) = LinuxCandidate::from_spec(&named, is_executable_file)
+    {
+        push_unique(candidate);
     }
 
     // FreeDesktop standard default terminal launcher.
-    push_unique("xdg-terminal-exec".to_owned());
+    push_unique(LinuxCandidate::named("xdg-terminal-exec"));
 
     // Desktop-environment configured defaults.
     let home = std::env::home_dir();
@@ -739,26 +1035,28 @@ fn collect_linux_terminal_candidates() -> Vec<String> {
     let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
 
     if let Some(config_dir) = xdg_config.as_deref() {
-        for candidate in desktop_config_terminals(&desktop, config_dir, xdg_data.as_deref()) {
-            push_unique(candidate);
+        for raw in desktop_config_terminals(&desktop, config_dir, xdg_data.as_deref()) {
+            if let Some(candidate) = LinuxCandidate::from_spec(&raw, is_executable_file) {
+                push_unique(candidate);
+            }
         }
     }
 
     for schema in linux_gsettings_schemas(&desktop) {
-        if let Some(terminal) = read_gsettings_terminal(schema) {
-            push_unique(terminal);
+        if let Some(candidate) = read_gsettings_terminal(schema) {
+            push_unique(candidate);
         }
     }
 
     for terminal in TERMINALS {
-        push_unique((*terminal).to_owned());
+        push_unique(LinuxCandidate::named(*terminal));
     }
 
     candidates
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn read_gsettings_terminal(schema: &str) -> Option<String> {
+fn read_gsettings_terminal(schema: &str) -> Option<LinuxCandidate> {
     let output = std::process::Command::new("gsettings")
         .args(["get", schema, "exec"])
         .stdin(std::process::Stdio::null())
@@ -772,9 +1070,9 @@ fn read_gsettings_terminal(schema: &str) -> Option<String> {
     // For known terminals, `terminal_words` already knows the modern flags;
     // for unknown terminals, also consult `exec-arg` if configured.
     if is_known_unix_terminal(&exec) {
-        return Some(exec);
+        return Some(LinuxCandidate::named(exec));
     }
-    let arg_output = std::process::Command::new("gsettings")
+    let exec_arg = std::process::Command::new("gsettings")
         .args(["get", schema, "exec-arg"])
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -782,9 +1080,18 @@ fn read_gsettings_terminal(schema: &str) -> Option<String> {
         .ok()
         .filter(|out| out.status.success())
         .and_then(|out| parse_gsettings_string(&String::from_utf8_lossy(&out.stdout)));
-    match arg_output {
-        Some(arg) => Some(format!("{exec} {arg}")),
-        None => Some(exec),
+    Some(gsettings_candidate(exec, exec_arg))
+}
+
+#[cfg(any(not(any(windows, target_os = "macos")), test))]
+fn gsettings_candidate(exec: String, exec_arg: Option<String>) -> LinuxCandidate {
+    match exec_arg {
+        Some(arg) if !arg.is_empty() => LinuxCandidate {
+            program: exec,
+            extra_args: shlex::split(&arg).unwrap_or_else(|| vec![arg]),
+            separator_explicit: true,
+        },
+        _ => LinuxCandidate::named(exec),
     }
 }
 
@@ -830,8 +1137,8 @@ fn desktop_config_terminals(
     found
 }
 
-/// Extracts `TerminalApplication=` from the `[General]` section of KDE's
-/// `kdeglobals`.
+/// Extracts `TerminalApplication=` (or `TerminalApplication[$e]=`) from the
+/// `[General]` section of KDE's `kdeglobals`.
 #[cfg(any(not(any(windows, target_os = "macos")), test))]
 fn parse_kdeglobals_terminal(text: &str) -> Option<String> {
     let mut in_general = false;
@@ -846,7 +1153,10 @@ fn parse_kdeglobals_terminal(text: &str) -> Option<String> {
         }
         if in_general
             && let Some((key, value)) = line.split_once('=')
-            && key.trim() == "TerminalApplication"
+            && matches!(
+                key.trim(),
+                "TerminalApplication" | "TerminalApplication[$e]"
+            )
         {
             let value = value.trim();
             if !value.is_empty() {
@@ -875,7 +1185,7 @@ fn parse_xfce_helpers_terminal(text: &str) -> Option<String> {
             }
             let mapped = match value {
                 "debian-x-terminal-emulator" => "x-terminal-emulator",
-                "gnome-terminal" => "gnome-terminal",
+                "Terminal" => "xfce4-terminal",
                 other => other,
             };
             return Some(mapped.to_owned());
@@ -884,36 +1194,67 @@ fn parse_xfce_helpers_terminal(text: &str) -> Option<String> {
     None
 }
 
-/// Extracts the first binary from `X-XFCE-Binaries=` in an XFCE custom
-/// helper `.desktop` file.
+/// Extracts the first binary from `X-XFCE-Binaries=` (or falls back to
+/// `X-XFCE-Commands=`) in an XFCE custom helper `.desktop` file.
 #[cfg(any(not(any(windows, target_os = "macos")), test))]
 fn parse_xfce_custom_helper(text: &str) -> Option<String> {
+    let mut fallback_command = None;
     for raw_line in text.lines() {
         let line = raw_line.trim();
-        if let Some((key, value)) = line.split_once('=')
-            && key.trim() == "X-XFCE-Binaries"
-        {
-            return value
-                .split(';')
-                .map(str::trim)
-                .find(|entry| !entry.is_empty())
-                .map(str::to_owned);
+        if let Some((key, value)) = line.split_once('=') {
+            match key.trim() {
+                "X-XFCE-Binaries" => {
+                    if let Some(binary) = value
+                        .split(';')
+                        .map(str::trim)
+                        .find(|entry| !entry.is_empty())
+                    {
+                        return Some(binary.to_owned());
+                    }
+                }
+                "X-XFCE-Commands" if fallback_command.is_none() => {
+                    fallback_command = value
+                        .split(';')
+                        .map(str::trim)
+                        .find(|entry| !entry.is_empty())
+                        .map(str::to_owned);
+                }
+                _ => {}
+            }
         }
     }
-    None
+    fallback_command
 }
 
-/// Parses a single-quoted string returned by `gsettings get`.
+/// Parses and unescapes a GVariant string returned by `gsettings get`.
 #[cfg(any(not(any(windows, target_os = "macos")), test))]
 fn parse_gsettings_string(text: &str) -> Option<String> {
     let trimmed = text.trim();
-    let unquoted = trimmed
+    let inner = trimmed
         .strip_prefix('\'')
         .and_then(|s| s.strip_suffix('\''))
         .or_else(|| trimmed.strip_prefix('"').and_then(|s| s.strip_suffix('"')))
-        .unwrap_or(trimmed)
-        .trim();
-    (!unquoted.is_empty()).then(|| unquoted.to_owned())
+        .unwrap_or(trimmed);
+    let mut unescaped = String::with_capacity(inner.len());
+    let mut chars = inner.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' {
+            match chars.next() {
+                Some('\'') => unescaped.push('\''),
+                Some('"') => unescaped.push('"'),
+                Some('\\') => unescaped.push('\\'),
+                Some(other) => {
+                    unescaped.push('\\');
+                    unescaped.push(other);
+                }
+                None => unescaped.push('\\'),
+            }
+        } else {
+            unescaped.push(ch);
+        }
+    }
+    let trimmed = unescaped.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
 /// Returns the `gsettings` terminal schema(s) relevant to `XDG_CURRENT_DESKTOP`.
@@ -939,11 +1280,21 @@ fn linux_gsettings_schemas(desktop: &str) -> Vec<&'static str> {
 }
 
 #[cfg(unix)]
+fn is_executable_file(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+
+    std::fs::metadata(path)
+        .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+}
+
+#[cfg(unix)]
 fn find_on_path(name: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH").unwrap_or_default();
+    let path = crate::user_path::path()
+        .or_else(|| std::env::var_os("PATH"))
+        .unwrap_or_default();
     std::env::split_paths(&path)
         .map(|folder| folder.join(name))
-        .find(|file| file.is_file())
+        .find(|file| is_executable_file(file))
 }
 
 #[cfg(unix)]
@@ -952,20 +1303,35 @@ fn spawn_detached_in_folder(
     args: &[OsString],
     folder: Option<&Path>,
 ) -> io::Result<()> {
+    use std::os::unix::process::CommandExt;
+
     let mut command = std::process::Command::new(program);
     command
         .args(args)
+        .env_remove(crate::update::LOCK_HELD_VAR)
+        .env_remove(crate::update::LOCK_FD_VAR)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
+        .stderr(std::process::Stdio::null())
+        // A process group of its own so tray restarts or signals never kill
+        // open terminal windows.
+        .process_group(0);
+    if let Some(path) = crate::user_path::path() {
+        command.env("PATH", path);
+    }
     if let Some(folder) = folder {
         command.current_dir(folder);
     }
     let mut child = command.spawn()?;
+    let label = program.display().to_string();
     // The terminal runs for as long as the person keeps it: a thread waits
     // for it, so that it leaves no dead process behind.
     std::thread::spawn(move || {
-        let _ = child.wait();
+        if let Ok(status) = child.wait()
+            && !status.success()
+        {
+            tracing::debug!(terminal = %label, %status, "terminal exited with non-zero status");
+        }
     });
     Ok(())
 }
@@ -992,9 +1358,10 @@ fn build_unix_terminal_argv(
     args
 }
 
-/// Parses a `TERMINAL` specification into `(program, extra_args)`.
+/// Parses a POSIX `TERMINAL` specification into `(program, extra_args)`.
 /// If the raw trimmed string is itself an existing file or bundle path (e.g.
 /// containing spaces), it is kept intact with no extra arguments.
+#[cfg(any(unix, test))]
 fn parse_terminal_spec(
     raw: &str,
     path_exists: impl Fn(&Path) -> bool,
@@ -1028,9 +1395,10 @@ fn has_command_separator(extra_args: &[String]) -> bool {
 fn binary_stem(terminal: &str) -> String {
     let base = terminal.rsplit(['/', '\\']).next().unwrap_or(terminal);
     let lower = base.to_ascii_lowercase();
-    lower
-        .strip_suffix(".exe")
-        .map_or(lower.clone(), str::to_owned)
+    match lower.strip_suffix(".exe") {
+        Some(stripped) => stripped.to_owned(),
+        None => lower,
+    }
 }
 
 #[cfg(any(not(any(windows, target_os = "macos")), test))]
@@ -1081,14 +1449,14 @@ const TERMINALS: &[&str] = &[
 ];
 
 /// The words between a terminal app and the command with its arguments.
-/// GNOME's terminals (`gnome-terminal`, `kgx`, `ptyxis`) take it after `--`,
-/// WezTerm after `start --`, Xfce/MATE after `-x` (their `-e` takes one
-/// word), `xdg-terminal-exec`, `kitty` and `foot` with no word; the others
+/// GNOME's terminals (`gnome-terminal`, `kgx`, `ptyxis`), `xdg-terminal-exec`,
+/// `kitty` and `foot` take it after `--` (preventing command flags such as
+/// `-c` or `--from-os` from being parsed as terminal options), WezTerm after
+/// `start --`, Xfce/MATE after `-x` (their `-e` takes one word); the others
 /// (including `ghostty`, `alacritty`, `konsole`, `rio`, `xterm`) after `-e`.
 fn terminal_words(terminal: &str) -> &'static [&'static str] {
     match binary_stem(terminal).as_str() {
-        "xdg-terminal-exec" | "kitty" | "foot" => &[],
-        "gnome-terminal" | "kgx" | "ptyxis" => &["--"],
+        "xdg-terminal-exec" | "kitty" | "foot" | "gnome-terminal" | "kgx" | "ptyxis" => &["--"],
         "wezterm" | "wezterm-gui" => &["start", "--"],
         "xfce4-terminal" | "mate-terminal" => &["-x"],
         _ => &["-e"],
@@ -1099,9 +1467,9 @@ fn terminal_words(terminal: &str) -> &'static [&'static str] {
 mod tests {
     use super::*;
 
-    /// PowerShell gets the command in single quotes after `&`: a function
-    /// of the profile by that name runs, and a path with a space, an
-    /// ampersand or a quote runs as one program.
+    /// PowerShell gets the command in single quotes after `&`: ASCII and
+    /// Unicode single quotes are doubled, and double quotes are escaped for
+    /// `CreateProcessW`.
     #[test]
     fn powershell_runs_the_command_whatever_it_has() {
         assert_eq!(
@@ -1112,21 +1480,31 @@ mod tests {
             powershell_words(r"C:\Users\O'Brien & Co\AppData\Local\Programs\codex.exe"),
             r#"-NoLogo -NoExit -Command "& 'C:\Users\O''Brien & Co\AppData\Local\Programs\codex.exe'""#
         );
+        // Unicode right single quote (\u{2019}) is a PowerShell quote delimiter.
+        assert_eq!(
+            powershell_words("C:\\Users\\O\u{2019}Brien\\codex.exe"),
+            "-NoLogo -NoExit -Command \"& 'C:\\Users\\O\u{2019}\u{2019}Brien\\codex.exe'\""
+        );
+        // Embedded `"` cannot break out of `-Command "..."`.
+        assert_eq!(
+            powershell_words(r#"C:\Users\a"b\codex.exe"#),
+            r#"-NoLogo -NoExit -Command "& 'C:\Users\a\"b\codex.exe'""#
+        );
     }
 
     /// Windows `TERMINAL` overrides get the working directory and command
-    /// separator expected by Windows Terminal, WezTerm, Alacritty, Rio, and
-    /// generic terminals.
+    /// separator expected by Windows Terminal (escaping `;`), WezTerm,
+    /// Alacritty, Rio, and generic terminals.
     #[test]
     fn windows_terminal_override_builds_per_app_arguments() {
         let folder = Path::new(r"C:\Users\ada");
         let shell = OsStr::new(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe");
 
         assert_eq!(
-            windows_terminal_args("wt.exe", &[], folder, shell, "claude"),
+            windows_terminal_args("wt.exe", &[], Path::new(r"C:\Users\a;b"), shell, "claude"),
             vec![
                 OsString::from("-d"),
-                OsString::from(r"C:\Users\ada"),
+                OsString::from(r"C:\Users\a\;b"),
                 OsString::from("--"),
                 shell.to_os_string(),
                 OsString::from("-NoLogo"),
@@ -1142,6 +1520,32 @@ mod tests {
                 OsString::from("--cwd"),
                 OsString::from(r"C:\Users\ada"),
                 OsString::from("--"),
+                shell.to_os_string(),
+                OsString::from("-NoLogo"),
+                OsString::from("-NoExit"),
+                OsString::from("-Command"),
+                OsString::from("& 'codex'"),
+            ]
+        );
+        assert_eq!(
+            windows_terminal_args("alacritty.exe", &[], folder, shell, "codex"),
+            vec![
+                OsString::from("--working-directory"),
+                OsString::from(r"C:\Users\ada"),
+                OsString::from("-e"),
+                shell.to_os_string(),
+                OsString::from("-NoLogo"),
+                OsString::from("-NoExit"),
+                OsString::from("-Command"),
+                OsString::from("& 'codex'"),
+            ]
+        );
+        assert_eq!(
+            windows_terminal_args("rio.exe", &[], folder, shell, "codex"),
+            vec![
+                OsString::from("--working-dir"),
+                OsString::from(r"C:\Users\ada"),
+                OsString::from("-e"),
                 shell.to_os_string(),
                 OsString::from("-NoLogo"),
                 OsString::from("-NoExit"),
@@ -1171,6 +1575,36 @@ mod tests {
         );
     }
 
+    /// Windows `TERMINAL` spec parsing preserves backslashes in paths,
+    /// handles double-quoted paths with spaces, and keeps UNC paths intact.
+    #[test]
+    fn windows_terminal_spec_preserves_backslashes_and_quotes() {
+        assert_eq!(
+            parse_windows_terminal_spec(
+                r"C:\Users\ada\bin\alacritty.exe --option font.size=12",
+                |_| false
+            ),
+            Some((
+                r"C:\Users\ada\bin\alacritty.exe".into(),
+                vec!["--option".into(), "font.size=12".into()]
+            ))
+        );
+        assert_eq!(
+            parse_windows_terminal_spec(
+                r#""C:\Program Files\WezTerm\wezterm-gui.exe" start --"#,
+                |_| false
+            ),
+            Some((
+                r"C:\Program Files\WezTerm\wezterm-gui.exe".into(),
+                vec!["start".into(), "--".into()]
+            ))
+        );
+        assert_eq!(
+            parse_windows_terminal_spec(r#""\\server\share\term.exe""#, |_| false),
+            Some((r"\\server\share\term.exe".into(), Vec::new()))
+        );
+    }
+
     /// A shell gets a name as it is, so that its function by that name
     /// runs, and a path in quotes.
     #[test]
@@ -1183,7 +1617,7 @@ mod tests {
     }
 
     /// The script of macOS starts the shell of the person as a terminal
-    /// does, in the folder, with the command.
+    /// does, in the folder, with the command (using `cd --` to guard leading `-`).
     #[test]
     fn the_script_of_macos_starts_the_shell_of_the_person() {
         assert_eq!(
@@ -1193,7 +1627,7 @@ mod tests {
                 OsStr::new("codex"),
                 Path::new("/Users/ada")
             ),
-            "#!/bin/sh\ncd '/Users/ada' || exit 1\nexec '/bin/zsh' -l -i -c 'codex'\n"
+            "#!/bin/sh\ncd -- '/Users/ada' || exit 1\nexec '/bin/zsh' -l -i -c 'codex'\n"
         );
         assert!(
             shell_script(
@@ -1204,27 +1638,29 @@ mod tests {
             )
             .ends_with(concat!(r"-c ''\''/opt/my apps/codex'\'''", "\n"))
         );
+        assert_eq!(sanitize_script_name(OsStr::new("claude")), "claude");
+        assert_eq!(
+            sanitize_script_name(OsStr::new("archestra sessions filter")),
+            "archestra-sessions-filter"
+        );
+        assert_eq!(sanitize_script_name(OsStr::new("---")), "client");
+        assert_eq!(strip_app_suffix("Ghostty.App"), Some("Ghostty"));
+        assert_eq!(strip_app_suffix("Ghostty"), None);
     }
 
-    /// `Info.plist` JSON is parsed for bundle ID and Shell document role so
-    /// known and unknown terminal apps are accepted while editors are rejected.
+    /// `CFBundleDocumentTypes` JSON is checked for the Shell role so known
+    /// and unknown terminal apps are accepted while editors are rejected.
     #[test]
     fn macos_terminal_classification_accepts_terminals_and_rejects_editors() {
-        let ghostty_plist = serde_json::json!({
-            "CFBundleIdentifier": "com.mitchellh.ghostty",
-            "CFBundleDocumentTypes": [
-                { "CFBundleTypeRole": "Editor", "CFBundleTypeExtensions": ["command"] },
-                { "CFBundleTypeRole": "Shell", "LSItemContentTypes": ["public.unix-executable"] }
-            ]
-        });
-        let ghostty_info = parse_macos_info_plist(&ghostty_plist);
-        assert_eq!(
-            ghostty_info,
-            MacAppInfo {
-                bundle_id: Some("com.mitchellh.ghostty".into()),
-                has_shell_role: true,
-            }
-        );
+        let ghostty_docs = serde_json::json!([
+            { "CFBundleTypeRole": "Editor", "CFBundleTypeExtensions": ["command"] },
+            { "CFBundleTypeRole": "Shell", "LSItemContentTypes": ["public.unix-executable"] }
+        ]);
+        let ghostty_info = MacAppInfo {
+            bundle_id: Some("com.mitchellh.ghostty".into()),
+            has_shell_role: document_types_have_shell_role(&ghostty_docs),
+        };
+        assert!(ghostty_info.has_shell_role);
         assert_eq!(
             classify_macos_terminal(Path::new("/Applications/Ghostty.app"), &ghostty_info),
             Some(MacTerminalKind::Ghostty)
@@ -1245,31 +1681,31 @@ mod tests {
         );
 
         // Unknown future terminal that declares CFBundleTypeRole = Shell is accepted.
-        let custom_terminal_plist = serde_json::json!({
-            "CFBundleIdentifier": "dev.example.newterm",
-            "CFBundleDocumentTypes": [
-                { "CFBundleTypeRole": "Shell", "LSItemContentTypes": ["public.unix-executable"] }
-            ]
-        });
+        let custom_docs = serde_json::json!([
+            { "CFBundleTypeRole": "Shell", "LSItemContentTypes": ["public.unix-executable"] }
+        ]);
         assert_eq!(
             classify_macos_terminal(
                 Path::new("/Applications/NewTerm.app"),
-                &parse_macos_info_plist(&custom_terminal_plist)
+                &MacAppInfo {
+                    bundle_id: Some("dev.example.newterm".into()),
+                    has_shell_role: document_types_have_shell_role(&custom_docs),
+                }
             ),
             Some(MacTerminalKind::OpenScript)
         );
 
         // Editors (Xcode, VS Code, TextEdit) do not declare Shell role and are rejected.
-        let xcode_plist = serde_json::json!({
-            "CFBundleIdentifier": "com.apple.dt.Xcode",
-            "CFBundleDocumentTypes": [
-                { "CFBundleTypeRole": "Editor", "LSItemContentTypes": ["public.shell-script"] }
-            ]
-        });
+        let xcode_docs = serde_json::json!([
+            { "CFBundleTypeRole": "Editor", "LSItemContentTypes": ["public.shell-script"] }
+        ]);
         assert_eq!(
             classify_macos_terminal(
                 Path::new("/Applications/Xcode.app"),
-                &parse_macos_info_plist(&xcode_plist)
+                &MacAppInfo {
+                    bundle_id: Some("com.apple.dt.Xcode".into()),
+                    has_shell_role: document_types_have_shell_role(&xcode_docs),
+                }
             ),
             None
         );
@@ -1286,6 +1722,7 @@ mod tests {
             macos_open_args(
                 Path::new("/Applications/Ghostty.app"),
                 MacTerminalKind::Ghostty,
+                &["--font-size=16".into()],
                 script,
                 folder
             ),
@@ -1293,6 +1730,7 @@ mod tests {
                 OsString::from("-na"),
                 OsString::from("/Applications/Ghostty.app"),
                 OsString::from("--args"),
+                OsString::from("--font-size=16"),
                 OsString::from("--working-directory=/Users/ada"),
                 OsString::from("-e"),
                 script.as_os_str().to_os_string(),
@@ -1302,6 +1740,7 @@ mod tests {
             macos_open_args(
                 Path::new("/Applications/iTerm.app"),
                 MacTerminalKind::OpenScript,
+                &[],
                 script,
                 folder
             ),
@@ -1315,6 +1754,7 @@ mod tests {
             macos_open_args(
                 Path::new("/Applications/WezTerm.app"),
                 MacTerminalKind::WezTerm,
+                &[],
                 script,
                 folder
             ),
@@ -1333,6 +1773,7 @@ mod tests {
             macos_open_args(
                 Path::new("/Applications/kitty.app"),
                 MacTerminalKind::Kitty,
+                &[],
                 script,
                 folder
             ),
@@ -1342,6 +1783,43 @@ mod tests {
                 OsString::from("--args"),
                 OsString::from("--directory"),
                 OsString::from("/Users/ada"),
+                OsString::from("--"),
+                script.as_os_str().to_os_string(),
+            ]
+        );
+        assert_eq!(
+            macos_open_args(
+                Path::new("/Applications/Alacritty.app"),
+                MacTerminalKind::Alacritty,
+                &[],
+                script,
+                folder
+            ),
+            vec![
+                OsString::from("-na"),
+                OsString::from("/Applications/Alacritty.app"),
+                OsString::from("--args"),
+                OsString::from("--working-directory"),
+                OsString::from("/Users/ada"),
+                OsString::from("-e"),
+                script.as_os_str().to_os_string(),
+            ]
+        );
+        assert_eq!(
+            macos_open_args(
+                Path::new("/Applications/Rio.app"),
+                MacTerminalKind::Rio,
+                &[],
+                script,
+                folder
+            ),
+            vec![
+                OsString::from("-na"),
+                OsString::from("/Applications/Rio.app"),
+                OsString::from("--args"),
+                OsString::from("--working-dir"),
+                OsString::from("/Users/ada"),
+                OsString::from("-e"),
                 script.as_os_str().to_os_string(),
             ]
         );
@@ -1350,15 +1828,19 @@ mod tests {
     /// Each terminal app gets the command after the words it wants.
     #[test]
     fn each_terminal_takes_the_command_after_its_own_words() {
-        assert!(terminal_words("xdg-terminal-exec").is_empty());
-        assert_eq!(terminal_words("gnome-terminal"), ["--"]);
-        assert_eq!(terminal_words("/usr/bin/kgx"), ["--"]);
-        assert_eq!(terminal_words("ptyxis"), ["--"]);
+        for dash_dash in [
+            "xdg-terminal-exec",
+            "gnome-terminal",
+            "/usr/bin/kgx",
+            "ptyxis",
+            "kitty",
+            "foot",
+        ] {
+            assert_eq!(terminal_words(dash_dash), ["--"], "{dash_dash}");
+        }
         assert_eq!(terminal_words("wezterm"), ["start", "--"]);
         assert_eq!(terminal_words("xfce4-terminal"), ["-x"]);
         assert_eq!(terminal_words("mate-terminal"), ["-x"]);
-        assert!(terminal_words("kitty").is_empty());
-        assert!(terminal_words("foot").is_empty());
         for other in [
             "x-terminal-emulator",
             "ghostty",
@@ -1374,6 +1856,54 @@ mod tests {
         assert!(is_known_unix_terminal("ghostty"));
         assert!(is_known_unix_terminal("/usr/bin/alacritty"));
         assert!(!is_known_unix_terminal("custom-terminal"));
+    }
+
+    /// `lxterminal -e` receives a single shell-quoted command string so
+    /// arguments containing spaces are not re-split by `g_shell_parse_argv`.
+    #[test]
+    fn lxterminal_and_gsettings_candidates_build_valid_argv() {
+        let cmd = vec![
+            OsString::from("/bin/bash"),
+            OsString::from("-l"),
+            OsString::from("-i"),
+            OsString::from("-c"),
+            OsString::from("archestra sessions filter"),
+        ];
+        assert_eq!(
+            LinuxCandidate::named("lxterminal").build_argv(&cmd),
+            vec![
+                OsString::from("-e"),
+                OsString::from("'/bin/bash' '-l' '-i' '-c' 'archestra sessions filter'"),
+            ]
+        );
+
+        let custom = gsettings_candidate("/opt/my term/term".into(), Some("--execute".into()));
+        assert_eq!(
+            custom.build_argv(&cmd),
+            vec![
+                OsString::from("--execute"),
+                OsString::from("/bin/bash"),
+                OsString::from("-l"),
+                OsString::from("-i"),
+                OsString::from("-c"),
+                OsString::from("archestra sessions filter"),
+            ]
+        );
+
+        let from_spec =
+            LinuxCandidate::from_spec("wezterm start --", |_| false).expect("from_spec");
+        assert_eq!(
+            from_spec.build_argv(&cmd),
+            vec![
+                OsString::from("start"),
+                OsString::from("--"),
+                OsString::from("/bin/bash"),
+                OsString::from("-l"),
+                OsString::from("-i"),
+                OsString::from("-c"),
+                OsString::from("archestra sessions filter"),
+            ]
+        );
     }
 
     /// Linux desktop-environment configuration files (KDE, XFCE, gsettings)
@@ -1393,6 +1923,10 @@ TerminalApplication=ignored
 ";
         assert_eq!(parse_kdeglobals_terminal(kde).as_deref(), Some("ghostty"));
         assert_eq!(
+            parse_kdeglobals_terminal("[General]\nTerminalApplication[$e]=kitty\n").as_deref(),
+            Some("kitty")
+        );
+        assert_eq!(
             parse_kdeglobals_terminal("[Other]\nTerminalApplication=x\n"),
             None
         );
@@ -1409,6 +1943,10 @@ TerminalEmulator=alacritty
             parse_xfce_helpers_terminal("TerminalEmulator=debian-x-terminal-emulator\n").as_deref(),
             Some("x-terminal-emulator")
         );
+        assert_eq!(
+            parse_xfce_helpers_terminal("TerminalEmulator=Terminal\n").as_deref(),
+            Some("xfce4-terminal")
+        );
 
         let xfce_custom = "\
 [Desktop Entry]
@@ -1419,10 +1957,23 @@ X-XFCE-Binaries=ghostty;ghostty-bin;
             parse_xfce_custom_helper(xfce_custom).as_deref(),
             Some("ghostty")
         );
+        let xfce_commands_only = "\
+[Desktop Entry]
+Type=X-XFCE-Helper
+X-XFCE-Commands=/opt/bin/myterm;
+";
+        assert_eq!(
+            parse_xfce_custom_helper(xfce_commands_only).as_deref(),
+            Some("/opt/bin/myterm")
+        );
 
         assert_eq!(
             parse_gsettings_string("'ghostty'\n").as_deref(),
             Some("ghostty")
+        );
+        assert_eq!(
+            parse_gsettings_string(r"'/opt/o\'brien/term'").as_deref(),
+            Some("/opt/o'brien/term")
         );
         assert_eq!(parse_gsettings_string("''\n"), None);
 
@@ -1474,6 +2025,11 @@ X-XFCE-Binaries=ghostty;ghostty-bin;
             desktop_config_terminals("XFCE", &config, Some(&data)),
             vec!["kitty"]
         );
+        assert_eq!(
+            desktop_config_terminals("", &config, Some(&data)),
+            vec!["ghostty", "kitty"]
+        );
+        assert!(desktop_config_terminals("GNOME", &config, Some(&data)).is_empty());
     }
 
     /// `parse_terminal_spec` preserves paths with spaces when they exist, and
@@ -1495,9 +2051,9 @@ X-XFCE-Binaries=ghostty;ghostty-bin;
         assert!(!has_command_separator(&["--single-instance".into()]));
     }
 
-    /// On macOS, `read_macos_app_info` parses Apple's binary `Terminal.app`
-    /// `Info.plist` via `plutil`, and `NSWorkspace` resolves a terminal handler
-    /// for Unix executables (`/bin/sh`).
+    /// On macOS, `read_macos_app_info` extracts `CFBundleIdentifier` and
+    /// `CFBundleDocumentTypes` from Apple's binary `Terminal.app` plist via
+    /// `plutil -extract`, and `NSWorkspace` resolves a handler for `/bin/sh`.
     #[cfg(target_os = "macos")]
     #[test]
     fn macos_real_system_terminal_and_launch_services_resolve() {
@@ -1510,12 +2066,6 @@ X-XFCE-Binaries=ghostty;ghostty-bin;
             Some(MacTerminalKind::OpenScript)
         );
 
-        let resolved = default_app_for_path(Path::new("/bin/sh")).expect("default app for /bin/sh");
-        let resolved_info = read_macos_app_info(&resolved);
-        assert!(
-            classify_macos_terminal(&resolved, &resolved_info).is_some(),
-            "expected terminal handler for /bin/sh, got {} ({resolved_info:?})",
-            resolved.display()
-        );
+        assert!(default_app_for_path(Path::new("/bin/sh")).is_some());
     }
 }

@@ -504,6 +504,10 @@ class WorkflowPolicyTests(unittest.TestCase):
             "build": [("contents", "read")],
             "release-state": [("contents", "read")], "publish": [("contents", "write")], "lock": [("contents", "read")],
         } | {job: [("contents", "read")] for job in SIGNING_JOBS})
+        # Only the signing jobs read the run's jobs: they wait for their builds.
+        for job, text in JOBS.items():
+            with self.subTest(job=job):
+                self.assertEqual("      actions: read" in text, job in SIGNING_JOBS)
         # OIDC tokens: Azure login in sign-windows, the attestation in publish.
         for job, text in JOBS.items():
             with self.subTest(job=job):
@@ -528,8 +532,14 @@ class WorkflowPolicyTests(unittest.TestCase):
                 self.assertTrue(condition in JOBS[job])
         for job in SIGNING_JOBS:
             with self.subTest(job=job):
-                self.assertTrue("    needs: [build, release-state]\n" in JOBS[job])
+                # Not after the builds: the approval is asked for when the run
+                # starts, and the job waits for its own builds itself.
+                self.assertTrue("    needs: [release-state]\n" in JOBS[job])
                 self.assertTrue("    if: needs.release-state.outputs.published == 'false'\n" in JOBS[job])
+                self.assertTrue("bash .github/scripts/desktop-wait-for-builds.sh\n" in JOBS[job])
+                self.assertTrue(
+                    JOBS[job].index("desktop-wait-for-builds.sh") < JOBS[job].index("github-download-artifact")
+                )
         self.assertTrue(f"    needs: [build, release-state, {', '.join(SIGNING_JOBS)}]\n" in JOBS["publish"])
         # Only an unpublished version builds on main; a published one still
         # reaches publish and lock, which re-attempt their idempotent steps.

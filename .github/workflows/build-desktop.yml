@@ -323,6 +323,12 @@ jobs:
           TAG: ${{ steps.release.outputs.tag }}
         run: echo "::notice::${TAG} is already published (a release cannot be changed); nothing to build."
 
+  # The two signing jobs start with the run, not after the builds, so the
+  # approval of the `archestra-cli-release` environment is asked for right
+  # when the release starts; each then waits on its runner for its own builds
+  # (.github/scripts/desktop-wait-for-builds.sh) and stops at once if one
+  # fails.
+  #
   # Signs the two Windows binaries with Azure Artifact Signing and replaces
   # their artifacts, so `publish` downloads the signed files under the same
   # names. Only a run that will publish signs. This job runs no cargo and no
@@ -334,20 +340,32 @@ jobs:
   # Windows only; it signs the arm64 file there too.
   sign-windows:
     name: Sign the Windows binaries
-    needs: [build, release-state]
+    needs: [release-state]
     if: needs.release-state.outputs.published == 'false'
     runs-on: windows-latest
-    timeout-minutes: 15
+    # The builds (30 minutes at most) plus the signing.
+    timeout-minutes: 45
     environment: archestra-cli-release
     permissions:
       contents: read # Check out this repository's artifact actions.
+      actions: read # Read whether the Windows builds of this run are done.
       id-token: write # Log in to Azure with the environment's federated credential.
     steps:
       - name: Checkout artifact actions
         uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: .github/actions
+          sparse-checkout: |
+            .github/actions
+            .github/scripts
+
+      - name: Wait for the two Windows builds
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          bash .github/scripts/desktop-wait-for-builds.sh
+          "Build archestra-windows-x86_64.exe" "Build archestra-windows-arm64.exe"
 
       - name: Download the two Windows binaries
         uses: $/.github/actions/github-download-artifact
@@ -443,13 +461,15 @@ jobs:
   # a Mac to test the secrets.
   sign-macos:
     name: Sign and notarize the macOS binaries
-    needs: [build, release-state]
+    needs: [release-state]
     if: needs.release-state.outputs.published == 'false'
     runs-on: macos-latest
-    timeout-minutes: 30
+    # The builds (30 minutes at most) plus the signing and notarization.
+    timeout-minutes: 60
     environment: archestra-cli-release
     permissions:
       contents: read # Check out the signing script and this repository's artifact actions.
+      actions: read # Read whether the macOS builds of this run are done.
     steps:
       - name: Checkout signing script and artifact actions
         uses: actions/checkout@v7.0.1
@@ -460,6 +480,13 @@ jobs:
             .github/scripts
             platform/desktop/scripts
             platform/desktop/assets
+
+      - name: Wait for the two macOS builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          bash .github/scripts/desktop-wait-for-builds.sh
+          "Build archestra-darwin-arm64" "Build archestra-darwin-x86_64"
 
       - name: Download the two macOS binaries
         uses: $/.github/actions/github-download-artifact

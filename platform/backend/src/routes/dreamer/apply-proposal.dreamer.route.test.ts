@@ -440,11 +440,13 @@ describe("POST /api/dreamer/proposals/:id/apply", () => {
       const mergedAt = "2026-12-10T12:00:00Z";
       github.pullState = { state: "closed", merged: true, merged_at: mergedAt };
       expect(await landedLater()).toMatchObject([
-        { change: "rule", path: "AGENTS.md", merged_at: mergedAt },
+        { wire: { change: "rule", path: "AGENTS.md", merged_at: mergedAt } },
       ]);
       // A merged one is not checked again, and keeps its time.
       github.pullState = null;
-      expect(await landedLater()).toMatchObject([{ merged_at: mergedAt }]);
+      expect(await landedLater()).toMatchObject([
+        { wire: { merged_at: mergedAt } },
+      ]);
       expect(
         await landedProposals({
           organizationId: ctx.organizationId,

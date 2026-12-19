@@ -231,6 +231,7 @@ async function runScopeAgent(
     input: {
       ...scope.input,
       rejected_feedback: scope.rejected.map((item) => item.wire),
+      merged_proposals: scope.landed.map((item) => item.wire),
       canonical_repo: scope.repo,
       commit_sha: repo?.commitSha ?? null,
       repo_root: repo?.root ?? null,

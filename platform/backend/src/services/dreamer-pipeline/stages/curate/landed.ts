@@ -1,4 +1,3 @@
-import type * as Wire from "@archestra/dreamer-rs/wire";
 import DreamerApplyModel from "@/models/dreamer-apply";
 import { checkApplies } from "@/services/dreamer-apply-check";
 import { deviceAppliedAtOf } from "@/services/dreamer-device-sink";
@@ -6,6 +5,7 @@ import {
   dreamerPullRequestSink,
   pullRequestMergedAtOf,
 } from "@/services/dreamer-pull-request-sink";
+import type { LandedProposal } from "./progress";
 
 /**
  * The scope's own earlier proposals that landed, newest first: for a
@@ -17,7 +17,7 @@ import {
 export async function landedProposals(params: {
   organizationId: string;
   scope: { repo: string | null; owner: string | null };
-}): Promise<Wire.CuratorMergedProposal[]> {
+}): Promise<LandedProposal[]> {
   const { owner, repo } = params.scope;
   const scope = owner ? { owner } : repo ? { repo } : null;
   if (!scope) return [];
@@ -33,7 +33,7 @@ export async function landedProposals(params: {
       )
     ).map((apply) => [apply.id, apply]),
   );
-  const landed: Wire.CuratorMergedProposal[] = [];
+  const landed: LandedProposal[] = [];
   for (const row of rows) {
     const apply = checked.get(row.apply.id) ?? row.apply;
     const at =
@@ -43,16 +43,21 @@ export async function landedProposals(params: {
     // One that landed at an unknown time cannot date anything.
     if (at === null) continue;
     landed.push({
-      change: row.changeKind,
-      path: row.body.to.path,
-      merged_at: at,
-      rationale_excerpt: excerpt(row.body.rationale),
+      wire: {
+        change: row.changeKind,
+        path: row.body.to.path,
+        merged_at: at,
+        rationale_excerpt: excerpt(row.body.rationale),
+      },
+      recordIds: row.recordIds,
     });
   }
   return (
     landed
       // Hosts keep their own offsets: compare instants, not strings.
-      .sort((a, b) => Date.parse(b.merged_at) - Date.parse(a.merged_at))
+      .sort(
+        (a, b) => Date.parse(b.wire.merged_at) - Date.parse(a.wire.merged_at),
+      )
       .slice(0, LANDED_MAX)
   );
 }

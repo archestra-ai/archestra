@@ -18,6 +18,7 @@ import {
 } from "@/models";
 import AgentSetupItemModel from "@/models/agent-setup-item";
 import CodingSessionModel from "@/models/coding-session";
+import DreamerApplyModel from "@/models/dreamer-apply";
 import { dreamerPromptHash } from "@/models/dreamer-evidence";
 import DreamerLabelModel from "@/models/dreamer-label";
 import DreamerRunModel from "@/models/dreamer-run";
@@ -223,6 +224,7 @@ type AgentBrief = {
   canonical_repo: string | null;
   evidence_root?: string;
   rejected_feedback: Array<{ feedback: string | null }>;
+  merged_proposals: Array<{ change: string; path: string | null }>;
   insights: Array<{
     insight_id: string;
     what: string;
@@ -3401,6 +3403,109 @@ describe("the Curator stage, resumed", () => {
     expect(await runRow(id)).toMatchObject({ status: "done" });
     const [resolved] = model.turns.at(-1)?.results ?? [];
     expect(resolved).toMatchObject({ status: "resolved" });
+  });
+
+  test("a resumed scope whose landed change rests on a record taken back since is told nothing of it, and the trajectory that may quote it goes", async ({
+    world,
+  }) => {
+    // Alice's habit outside any repository goes to her own setup.
+    await ownDeploySkill(world, "# Deploy\n\nRun deploy.sh.\n");
+    for (const [sessionId, days] of [
+      ["aaaa1111-0001", 16],
+      ["bbbb2222-0002", 15],
+    ] as const) {
+      await world.record({
+        user: world.alice,
+        sessionId,
+        day: daysAgo(days),
+        what: "The deploy login expired",
+        repo: "",
+      });
+    }
+    // An older session of hers, which the run does not read, is all that a
+    // change her computer applied rests on.
+    await world.record({
+      user: world.alice,
+      sessionId: "0000aaaa-0000",
+      day: daysAgo(20),
+      what: "The release notes went stale",
+      repo: "",
+    });
+    const [older] = await db
+      .select()
+      .from(schema.dreamerRecordsTable)
+      .where(eq(schema.dreamerRecordsTable.sessionId, "0000aaaa-0000"));
+    const path = "~/.claude/CLAUDE.md";
+    const [change] = await db
+      .insert(schema.dreamerProposalsTable)
+      .values({
+        organizationId: world.organization.id,
+        runId: await world.create(),
+        changeKind: "rule",
+        scope: "personal",
+        repo: null,
+        target: path,
+        body: dreamerProposalBody({
+          to: {
+            scope: "personal",
+            path,
+            destination: `personal:${world.alice.id}:${path}`,
+          },
+        }),
+        sessionsN: 1,
+        sessionsM: 1,
+        citations: [
+          {
+            userId: world.alice.id,
+            pieceKey: older.sessionId,
+            promptHashes: older.promptHashes,
+            canonicalRepo: null,
+            day: older.day,
+          },
+        ],
+      })
+      .returning();
+    await DreamerApplyModel.saveDeviceResult({
+      organizationId: world.organization.id,
+      proposalId: change.id,
+      sink: "archestra_cli",
+      userId: world.alice.id,
+      result: { state: "done" },
+    });
+    // The run reads her two newest sessions, not the older one.
+    const id = await world.create(2);
+    const shutdown = new AbortController();
+    const model = serveModel((_, used) => {
+      if (used === MODEL) shutdown.abort();
+      return undefined;
+    });
+    await runUntilShutdown(id, shutdown);
+    expect(model.turns.map(({ brief }) => brief.merged_proposals)).toEqual([
+      [expect.objectContaining({ change: "rule", path })],
+    ]);
+    const trajectories = () =>
+      db
+        .select()
+        .from(schema.dreamerCuratorTrajectoriesTable)
+        .where(eq(schema.dreamerCuratorTrajectoriesTable.runId, id));
+    expect(await trajectories()).toHaveLength(1);
+
+    // Alice deletes the older session while the run is stopped.
+    await dreamerService.deleteRecord({
+      caller: { organizationId: world.organization.id, userId: world.alice.id },
+      id: older.id,
+    });
+
+    expect(await trajectories()).toEqual([]);
+    const calls = model.turns.length;
+    await handleDreamerRun({ runId: id }, { taskId: "task" });
+
+    expect(await runRow(id)).toMatchObject({ status: "done" });
+    const resumed = model.turns.slice(calls);
+    expect(resumed.length).toBeGreaterThan(0);
+    expect(resumed.map(({ brief }) => brief.merged_proposals)).toEqual(
+      resumed.map(() => []),
+    );
   });
 
   test("a resumed scope whose dismissal still stands keeps its turns and its accepted proposal, and still holds the dismissed intent back", async ({

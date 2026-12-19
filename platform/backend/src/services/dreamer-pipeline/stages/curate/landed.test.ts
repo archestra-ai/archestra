@@ -79,7 +79,7 @@ describe("landedProposals of a person", () => {
     await applied();
 
     expect(await landed({ repo: null, owner: ctx.alice.id })).toMatchObject([
-      { change: "rule" },
+      { wire: { change: "rule" } },
     ]);
     expect(await landed({ repo: REPO, owner: null })).toEqual([]);
     expect(await landed({ repo: null, owner: ctx.bob.id })).toEqual([]);
@@ -121,7 +121,9 @@ describe("landedProposals of a person", () => {
     const appliedAt = await appliedAtOf(id);
     expect(appliedAt).toEqual(expect.any(String));
     const owner = { repo: null, owner: ctx.alice.id } as const;
-    expect(await landed(owner)).toMatchObject([{ merged_at: appliedAt }]);
+    expect(await landed(owner)).toMatchObject([
+      { wire: { merged_at: appliedAt } },
+    ]);
 
     expect((await click(id, "undo")).json()).toMatchObject({
       state: "undoing",
@@ -131,7 +133,9 @@ describe("landedProposals of a person", () => {
       error: "You changed ~/.claude/CLAUDE.md since.",
     });
     expect(failed.json()).toMatchObject({ state: "done" });
-    expect(await landed(owner)).toMatchObject([{ merged_at: appliedAt }]);
+    expect(await landed(owner)).toMatchObject([
+      { wire: { merged_at: appliedAt } },
+    ]);
 
     expect((await click(id, "undo")).json()).toMatchObject({
       state: "undoing",

@@ -176,6 +176,28 @@ export function proposalCanonicalRepo(): SQL<string | null> {
 }
 
 /**
+ * The ids of the records the proposals row rests on: its insights' entries'
+ * and those its citations name. A run that pins what the proposal says pins
+ * these with it, so a withdrawal of one of them finds what may quote it.
+ */
+export function proposalRecordIds(): SQL<string[]> {
+  const proposals = schema.dreamerProposalsTable;
+  return sql<string[]>`coalesce((
+    select array_agg(distinct fpr.record_id::text order by fpr.record_id::text)
+    from (
+      select fpie.record_id from ${schema.dreamerProposalInsightsTable} fpi
+      join ${schema.dreamerInsightEntriesTable} fpie on fpie.insight_id = fpi.insight_id
+      where fpi.proposal_id = ${proposals.id}
+      union
+      select fcr.id from ${schema.dreamerRecordsTable} fcr
+      join jsonb_array_elements(${proposals.citations}) fce(e)
+        on fcr.organization_id = ${proposals.organizationId}
+        and fcr.user_id = fce.e ->> 'userId'
+        and fcr.session_id = fce.e ->> 'pieceKey'
+    ) fpr(record_id)), '{}'::text[])`;
+}
+
+/**
  * The pieces of the proposals row's live citations, sorted; with
  * `promptHashes` and `intentPrompts`, as a snapshot keeps them
  * (`DreamerPieceSnapshot`).

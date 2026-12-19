@@ -348,12 +348,12 @@ async function pin(params: {
       })),
       budgets: { batch_budget_tokens: budget },
       dismissed_insight_keys: fed.dismissedInsights,
-      merged_proposals: await landedProposals({
-        organizationId: run.organizationId,
-        scope,
-      }),
     },
     rejected: fed.rejected,
+    landed: await landedProposals({
+      organizationId: run.organizationId,
+      scope,
+    }),
     turns: [],
     receipts: [],
     outcome: null,

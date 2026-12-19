@@ -6,7 +6,11 @@ import type {
 } from "@archestra/shared/dreamer";
 import { and, eq, inArray, lt, or, sql } from "drizzle-orm";
 import db, { schema } from "@/database";
-import { proposalCanonicalRepo, proposalCitesOnly } from "./dreamer-visibility";
+import {
+  proposalCanonicalRepo,
+  proposalCitesOnly,
+  proposalRecordIds,
+} from "./dreamer-visibility";
 
 type ApplyRow = typeof schema.dreamerAppliesTable.$inferSelect;
 
@@ -225,6 +229,8 @@ class DreamerApplyModel {
       apply: ApplyRow;
       changeKind: DreamerChangeKind;
       body: DreamerProposalBody;
+      /** The records the proposal rests on (`proposalRecordIds`). */
+      recordIds: string[];
     }>
   > {
     const applies = schema.dreamerAppliesTable;
@@ -248,6 +254,7 @@ class DreamerApplyModel {
         apply: applies,
         changeKind: proposals.changeKind,
         body: proposals.body,
+        recordIds: proposalRecordIds(),
       })
       .from(applies)
       .innerJoin(proposals, eq(proposals.id, applies.proposalId))

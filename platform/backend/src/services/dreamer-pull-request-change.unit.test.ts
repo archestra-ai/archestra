@@ -104,12 +104,11 @@ test("applyEdits replaces each old text, appends, and adds the new text of the o
       file: "",
       edits: [{ old: "", new: "# New\n" }],
       fit: null,
-    })
-      .text,
+    }).text,
   ).toBe("# New\n");
-  expect(() => applyEdits({ path: "a.md", file: "x", edits: [], fit: null })).toThrow(
-    DreamerSinkError,
-  );
+  expect(() =>
+    applyEdits({ path: "a.md", file: "x", edits: [], fit: null }),
+  ).toThrow(DreamerSinkError);
 });
 
 test("applyEdits lands every edit on the file as it was, not on what another edit wrote", () => {
@@ -294,7 +293,11 @@ describe("changedFiles", () => {
       changedFiles({ proposal: withAllowed(1), readBase, branch: "main" }),
     ).rejects.toThrow(DreamerSinkError);
     expect(
-      await changedFiles({ proposal: withAllowed(2), readBase, branch: "main" }),
+      await changedFiles({
+        proposal: withAllowed(2),
+        readBase,
+        branch: "main",
+      }),
     ).toHaveLength(2);
   });
 

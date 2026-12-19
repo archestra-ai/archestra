@@ -2261,6 +2261,73 @@ describe("handleDreamerRun", () => {
     ]);
   });
 
+  test("with a model that takes one text per request, an entry withdrawn while the first wave is embedded is not sent", async ({
+    world,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    // Titan on Bedrock: one InvokeModel request per text, eight at a time.
+    const wave = 8;
+    // More than one Grouper call takes, so the lanes need embeddings.
+    const sessions = 61;
+    await manySessions(world, sessions);
+    const records = await db.select().from(schema.dreamerRecordsTable);
+    const host = "https://bedrock-runtime.us-east-1.amazonaws.com";
+    const secret = await makeSecret({ secret: { apiKey: "test-key" } });
+    const key = await makeLlmProviderApiKey(world.organization.id, secret.id, {
+      provider: "bedrock",
+      baseUrl: host,
+    });
+    await OrganizationModel.patch(world.organization.id, {
+      embeddingChatApiKeyId: key.id,
+      embeddingModel: "amazon.titan-embed-text-v2:0",
+      embeddingDimensions: 2,
+    });
+    const sent: string[] = [];
+    let withdrawn: string | null = null;
+    let release = () => {};
+    const waveSent = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.use(
+      http.post(`${host}/model/:modelId/invoke`, async ({ request }) => {
+        const { inputText } = (await request.json()) as { inputText: string };
+        sent.push(inputText);
+        if (sent.length === wave) {
+          // Alice deletes an entry the first wave leaves for a later one.
+          const k = [...Array(sessions).keys()].find(
+            (k) => !sent.some((text) => text.includes(stepOf(k))),
+          );
+          if (k === undefined) throw new Error("every entry is in one wave");
+          withdrawn = stepOf(k);
+          const record = records.find(({ title }) => title.includes(stepOf(k)));
+          if (!record) throw new Error("no record of the entry");
+          await dreamerService.deleteRecord({
+            caller: {
+              organizationId: world.organization.id,
+              userId: world.alice.id,
+            },
+            id: record.id,
+          });
+          release();
+        }
+        await waveSent;
+        return HttpResponse.json({
+          embedding: /even/.test(inputText) ? [1, 0] : [0, 1],
+          inputTextTokenCount: 3,
+        });
+      }),
+    );
+    serveModel((_, model) => (model === GROUPER_MODEL ? "{}" : undefined));
+
+    const id = await world.run();
+
+    expect(await runRow(id)).toMatchObject({ status: "done" });
+    expect(withdrawn).not.toBeNull();
+    expect(sent).toHaveLength(sessions - 1);
+    expect(sent.filter((text) => text.includes(withdrawn ?? ""))).toEqual([]);
+  });
+
   test("a worker that loses the run while a batch is embedded sends no further batch", async ({
     world,
     makeSecret,

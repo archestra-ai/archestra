@@ -927,6 +927,11 @@ pub struct LedgerTarget {
     /// an older version wrote has none.
     #[serde(default)]
     pub spent: Spent,
+    /// For a new personal skill: the repository its evidence is bound to, whose new skills
+    /// share its name space.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub skill_repo: Option<CanonicalRepo>,
 }
 
 /// What a batch accepted per physical destination. Serializable, so it can live in the run's
@@ -1666,26 +1671,39 @@ fn recurring_insight(draft: &ProposalDraft, ctx: &BatchContext) -> bool {
     })
 }
 
-/// Whether the run already accepted a new skill at this destination, or a new repository skill
-/// of the same name (in any case) for the same repository. The ledger is the run's: a new
-/// skill's entry is the one with no base.
+/// Whether the run already accepted a new skill at this destination, or a new skill of the same
+/// name (in any case) that shares its repository's name space: a repository skill against
+/// another one or a person's of that repository, in either order. The ledger is the run's: a
+/// new skill's entry is the one with no base.
 fn skill_proposed(fresh: &Resolved, ledger: &SinkLedger) -> bool {
     let Some(name) = &fresh.skill else {
         return false;
     };
+    let named = |path: &str| {
+        path.strip_suffix("/SKILL.md")
+            .and_then(|folder| folder.rsplit('/').next())
+            .is_some_and(|folder| folder.eq_ignore_ascii_case(&name.0))
+    };
     ledger.targets.iter().any(|t| {
-        let same_name = || match &t.destination {
-            Destination::Repo { repo, path } => {
-                t.base_hash.is_none()
-                    && fresh.canonical_repo.as_ref() == Some(repo)
-                    && path.file_name() == "SKILL.md"
-                    && path
-                        .parent()
-                        .is_some_and(|f| f.file_name().eq_ignore_ascii_case(&name.0))
-            }
-            Destination::Personal { .. }
-            | Destination::RepoScope { .. }
-            | Destination::PersonalScope { .. } => false,
+        let same_name = || {
+            t.base_hash.is_none()
+                && match (&t.destination, &fresh.destination) {
+                    (Destination::Repo { repo, path }, _) => {
+                        fresh.canonical_repo.as_ref() == Some(repo) && named(path.as_str())
+                    }
+                    (Destination::Personal { path, .. }, Destination::Repo { repo, .. }) => {
+                        t.skill_repo.as_ref() == Some(repo) && named(path.as_str())
+                    }
+                    (
+                        Destination::Personal { .. },
+                        Destination::Personal { .. }
+                        | Destination::RepoScope { .. }
+                        | Destination::PersonalScope { .. },
+                    )
+                    | (Destination::RepoScope { .. } | Destination::PersonalScope { .. }, _) => {
+                        false
+                    }
+                }
         };
         !t.accepted.is_empty() && (t.destination == fresh.destination || same_name())
     })
@@ -1811,6 +1829,12 @@ fn fit_file(
             base_hash: fresh.base.hash().cloned(),
             accepted: vec![accepted],
             spent: target.spent(),
+            skill_repo: match (fresh.role, &fresh.destination) {
+                (TargetRole::NewSkill, Destination::Personal { .. }) => {
+                    fresh.canonical_repo.clone()
+                }
+                _ => None,
+            },
         }),
     }
     Ok(outcome)
@@ -3915,6 +3939,7 @@ mod tests {
                     changed_chars: (ctx.batch_budget_tokens.0 - 1) * 4,
                     grown_chars: 0,
                 },
+                skill_repo: None,
             }],
         };
         let after = resolve(&repo_file(".gitignore"), &keys, &ledger, &ctx, hosted()).unwrap();
@@ -4940,5 +4965,19 @@ mod tests {
         );
         let other = own_skill(ChangeKind::NewSkill, "deploy-login", &["i-a"]);
         assert!(route(&other, &mut ledger, &ctx).is_ok());
+        // And the other way round: a person's new skill first holds the name for the team.
+        let mut ledger = SinkLedger::default();
+        route(&own, &mut ledger, &ctx).unwrap();
+        let team_upper = ProposalDraft {
+            target: TargetRef::RepoSkill {
+                repo: repo(),
+                skill_path: ".agents/skills/Deploy".into(),
+            },
+            ..team
+        };
+        assert_eq!(
+            route(&team_upper, &mut ledger, &ctx),
+            Err(Rejected::SkillAlreadyProposed)
+        );
     }
 }

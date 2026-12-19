@@ -908,11 +908,14 @@ dependencies = [
  "nitpicker-agent",
  "reqwest",
  "rig-core",
+ "rusqlite",
  "serde",
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-util",
+ "uuid",
 ]
 
 [[package]]

@@ -12,8 +12,18 @@ getrandom = "0.3"
 nitpicker-agent = "0.8"
 reqwest = { version = "0.13", features = ["json"] }
 rig-core = "0.47"
+# The local app's one database file: SQLite compiled in, no system library.
+rusqlite = { version = "0.43", default-features = false, features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
 thiserror = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "process", "time", "sync", "fs"] }
+# Stopping a run: the runner cancels, the pipeline drops its work at the next await.
+tokio-util = "0.7"
+uuid = { version = "1", features = ["v4"] }
+
+[features]
+# A scripted model with no network and no spend (`fake::FakeModel`) and a synthetic home to run
+# it over, for programs that drive a whole run in their own tests. Never in a release build.
+fake-model = []

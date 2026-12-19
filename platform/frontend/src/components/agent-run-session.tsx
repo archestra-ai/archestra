@@ -600,7 +600,11 @@ export function AgentRunChatSession({
             "flex min-h-0 min-w-0 flex-1 flex-col",
             mobileRunHeader
               ? "gap-0 p-0"
-              : "gap-3 px-4 pt-3 pb-4 md:px-6 md:pb-6",
+              : embedded
+                ? "gap-3 px-4 pt-3 pb-4 md:px-6 md:pb-6"
+                : // The page's version line sits right under the terminal:
+                  // its own padding is the gap there, the same as above.
+                  "gap-3 px-4 pt-3 pb-4 md:gap-4 md:px-6 md:pt-4 md:pb-0",
           )}
         >
           {mobileRunHeader && run && failed && (
@@ -655,7 +659,8 @@ export function AgentRunChatSession({
             <AgentRunTerminal
               taskId={run?.taskId ?? activeTaskId}
               active
-              title={mobileRunHeader ? "" : live ? "Live terminal" : "Output"}
+              title=""
+              compactControls
               showManualCommand={false}
               showDisconnectedStatus={false}
               onCommandChange={setConnectionCommand}
@@ -673,7 +678,7 @@ export function AgentRunChatSession({
               ref={logsRef}
               key={run.taskId}
               run={run}
-              title={mobileRunHeader ? "" : live ? "Live terminal" : "Output"}
+              compact={mobileRunHeader}
               sessionId={isOwner ? run.sessionId : undefined}
               actions={live && !canAttach ? <ReadOnlyTerminalBadge /> : null}
             />

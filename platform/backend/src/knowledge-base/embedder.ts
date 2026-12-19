@@ -13,6 +13,7 @@ import {
   callEmbedding,
   type EmbeddingApiResponse,
   type EmbeddingInput,
+  getEmbeddingClientTextsPerWave,
   getEmbeddingDiscriminator,
   getEmbeddingRetryDelayMs,
   isRetryableEmbeddingError,
@@ -643,9 +644,26 @@ class EmbeddingService {
 export const embeddingService = new EmbeddingService();
 
 /**
- * Embed `texts` with the organization's embedding model and return the vectors
- * in input order. A text whose embedding fails, or comes back empty or all
- * zeros, yields `null` at its index; the caller decides what that means.
+ * The organization's embedding model, resolved once, for a caller that sends
+ * its texts batch by batch and checks something between batches.
+ */
+export interface RawEmbedder {
+  /**
+   * The most texts to pass `embed` at once for one wave of provider
+   * requests: the knowledge base's batch size, or, for a client that sends
+   * one request per text, how many it sends at once.
+   */
+  batchSize: number;
+  /**
+   * The vectors of `texts` in input order. A text whose embedding fails, or
+   * comes back empty or all zeros, yields `null` at its index; the caller
+   * decides what that means.
+   */
+  embed(texts: string[]): Promise<Array<number[] | null>>;
+}
+
+/**
+ * The organization's embedding model as a {@link RawEmbedder}.
  *
  * The texts are session content: they are never logged or stored. Each
  * provider attempt writes one `interactions` row under `opts.source` holding
@@ -656,28 +674,41 @@ export const embeddingService = new EmbeddingService();
  * @throws EmbeddingModelNotConfigured when the organization has no embedding
  * model (an unreadable credential throws EmbeddingConfigUnresolvableError).
  */
-export async function embedBatchRaw(
+export async function rawEmbedder(
   organizationId: string,
-  texts: string[],
   opts: { source: InteractionSource },
-): Promise<Array<number[] | null>> {
+): Promise<RawEmbedder> {
   const ctx = await resolveEmbeddingConfig(organizationId);
   if (!ctx) throw new EmbeddingModelNotConfigured(organizationId);
+  return {
+    batchSize: Math.min(
+      EMBEDDING_BATCH_SIZE,
+      getEmbeddingClientTextsPerWave(ctx.provider, ctx.model) ??
+        EMBEDDING_BATCH_SIZE,
+    ),
+    embed: (texts) => embedRaw(ctx, texts, opts.source),
+  };
+}
 
+// ===== Internal helpers =====
+
+async function embedRaw(
+  ctx: EmbeddingConfig,
+  texts: string[],
+  source: InteractionSource,
+): Promise<Array<number[] | null>> {
   const vectors: Array<number[] | null> = texts.map(() => null);
   for (let start = 0; start < texts.length; start += EMBEDDING_BATCH_SIZE) {
     const inputs = texts
       .slice(start, start + EMBEDDING_BATCH_SIZE)
       .map((text) => addNomicTaskPrefix(ctx.model, text, "search_document"));
-    const answered = await embedAttempt(ctx, inputs, opts.source);
+    const answered = await embedAttempt(ctx, inputs, source);
     for (const [index, vector] of answered) {
       vectors[start + index] = isUsableVector(vector) ? vector : null;
     }
   }
   return vectors;
 }
-
-// ===== Internal helpers =====
 
 /**
  * One provider call for a batch of Dreamer texts, and its redacted row: the

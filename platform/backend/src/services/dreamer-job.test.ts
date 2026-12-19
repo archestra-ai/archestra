@@ -2234,6 +2234,33 @@ describe("handleDreamerRun", () => {
     expect(sent.filter((text) => text.includes(withdrawn ?? ""))).toEqual([]);
   });
 
+  test("the embedding model is resolved once for the lane plan: a change while a batch is embedded does not reach the next", async ({
+    world,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    await manySessions(world, EMBEDDING_BATCH_SIZE + 1);
+    const embedded = await embeddingTopics(
+      world,
+      { makeSecret, makeLlmProviderApiKey },
+      async () => {
+        await OrganizationModel.patch(world.organization.id, {
+          embeddingChatApiKeyId: null,
+          embeddingModel: null,
+        });
+      },
+    );
+    serveModel((_, model) => (model === GROUPER_MODEL ? "{}" : undefined));
+
+    const id = await world.run();
+
+    expect(await runRow(id)).toMatchObject({ status: "done" });
+    expect(embedded.map((batch) => batch.length)).toEqual([
+      EMBEDDING_BATCH_SIZE,
+      1,
+    ]);
+  });
+
   test("a worker that loses the run while a batch is embedded sends no further batch", async ({
     world,
     makeSecret,

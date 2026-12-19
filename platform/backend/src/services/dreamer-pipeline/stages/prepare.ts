@@ -1,6 +1,5 @@
 import type * as Wire from "@archestra/dreamer-rs/wire";
-import { EMBEDDING_BATCH_SIZE } from "@archestra/shared";
-import { embedBatchRaw } from "@/knowledge-base/embedder";
+import { type RawEmbedder, rawEmbedder } from "@/knowledge-base/embedder";
 import { EmbeddingModelNotConfigured } from "@/knowledge-base/errors";
 import logger from "@/logging";
 import { evidenceVersionOf } from "@/models/dreamer-evidence";
@@ -338,46 +337,48 @@ async function planLanes(params: {
  * at all when the organization has no embedding model. Each is kept as
  * float32, as the plan reads it: a resumed run replans from none of them.
  *
- * Each provider batch is admitted on its own, right before it is sent: a
- * worker that lost the run sends no more (`DreamerLostClaim`), and an entry
- * whose record (`recordOf`) was taken back meanwhile is left out, so a
- * withdrawal during one batch reaches the next.
+ * The embedding model is resolved once for the pass. Each batch is admitted
+ * on its own, right before it is sent: a worker that lost the run sends no
+ * more (`DreamerLostClaim`), and an entry whose record (`recordOf`) was taken
+ * back meanwhile is left out, so a withdrawal during one batch reaches the
+ * next. A batch is what one wave of provider requests carries, so no request
+ * goes out after a withdrawal it could have seen.
  */
 async function embed(
   run: RunContext,
   requests: Wire.EmbeddingRequest[],
   recordOf: (id: Wire.PoolId) => string | null,
 ): Promise<ItemVector[]> {
-  const vectors: ItemVector[] = [];
+  let embedder: RawEmbedder;
   try {
-    for (let at = 0; at < requests.length; at += EMBEDDING_BATCH_SIZE) {
-      const batch = requests.slice(at, at + EMBEDDING_BATCH_SIZE);
-      const standing = await DreamerRunModel.admitRecords(
-        run.lease,
-        batch.flatMap(({ id }) => recordOf(id) ?? []),
-      );
-      const admitted = batch.filter(({ id }) => {
-        const record = recordOf(id);
-        return record === null || standing.has(record);
-      });
-      if (admitted.length === 0) continue;
-      // Within the embedder's batch size, this is one provider call.
-      const answered = await embedBatchRaw(
-        run.organizationId,
-        admitted.map(({ text }) => text),
-        { source: "dreamer:embed" },
-      );
-      admitted.forEach(({ id }, k) => {
-        const vector = answered[k];
-        if (vector) vectors.push({ id, vector: Float32Array.from(vector) });
-      });
-    }
+    embedder = await rawEmbedder(run.organizationId, {
+      source: "dreamer:embed",
+    });
   } catch (error) {
     if (!(error instanceof EmbeddingModelNotConfigured)) throw error;
     logger.info(
       { runId: run.runId, items: requests.length },
       "[Dreamer] No embedding model: the Grouper's lanes split by id",
     );
+    return [];
+  }
+  const vectors: ItemVector[] = [];
+  for (let at = 0; at < requests.length; at += embedder.batchSize) {
+    const batch = requests.slice(at, at + embedder.batchSize);
+    const standing = await DreamerRunModel.admitRecords(
+      run.lease,
+      batch.flatMap(({ id }) => recordOf(id) ?? []),
+    );
+    const admitted = batch.filter(({ id }) => {
+      const record = recordOf(id);
+      return record === null || standing.has(record);
+    });
+    if (admitted.length === 0) continue;
+    const answered = await embedder.embed(admitted.map(({ text }) => text));
+    admitted.forEach(({ id }, k) => {
+      const vector = answered[k];
+      if (vector) vectors.push({ id, vector: Float32Array.from(vector) });
+    });
   }
   return vectors;
 }

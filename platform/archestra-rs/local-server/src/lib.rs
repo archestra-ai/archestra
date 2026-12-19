@@ -17,7 +17,7 @@ mod server;
 
 pub use auth::{LAUNCH_PATH, SESSION_PATH};
 pub use nocturne::Applier;
-pub use server::{App, Options, Server, ServerInfo, StartError};
+pub use server::{App, Launcher, Options, Server, ServerInfo, StartError};
 
 /// The model access and session filter of a run, as `Options` takes them.
 pub use dreamer_local::llm::ModelAccess;

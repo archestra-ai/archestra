@@ -109,11 +109,13 @@ impl App {
 
     /// A new link that signs one browser tab in, once.
     pub fn launch_url(&self) -> Result<String, StartError> {
-        Ok(format!(
-            "http://127.0.0.1:{}/?launch={}",
-            self.port(),
-            self.launch_token()?
-        ))
+        self.launcher().launch_url()
+    }
+
+    /// What makes launch links for this app while it serves: the embedding program keeps it
+    /// once [`Server::run`] has taken the server.
+    pub fn launcher(&self) -> Launcher {
+        Launcher(Arc::clone(&self.auth))
     }
 
     /// What another process needs to make a launch link: for `server.json`.
@@ -122,6 +124,21 @@ impl App {
             port: self.port(),
             mint: self.auth.mint_secret().to_owned(),
         }
+    }
+}
+
+/// Makes launch links for one app, from any thread.
+#[derive(Clone)]
+pub struct Launcher(Arc<Auth>);
+
+impl Launcher {
+    /// A new link that signs one browser tab in, once.
+    pub fn launch_url(&self) -> Result<String, StartError> {
+        let token = self.0.launch().map_err(StartError::Random)?;
+        Ok(format!(
+            "http://127.0.0.1:{}/?launch={token}",
+            self.0.port()
+        ))
     }
 }
 

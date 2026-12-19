@@ -99484,6 +99484,7 @@ export type GetMcpRegistryIssueIndexResponses = {
             toolPrefix?: string;
             dynamicConnectionMcpServerId?: string;
             environmentId?: string;
+            sharedEnvironmentIds?: Array<string>;
             authorId?: string;
             createdByServiceAccountId?: string;
             authorName?: string;

@@ -685,6 +685,8 @@ class InternalMcpCatalogModel {
       multitenant: boolean;
       dynamicConnectionMcpServerId: string | null;
       environmentId: string | null;
+      /** The further environments the item is shared with. */
+      sharedEnvironmentIds: string[];
       authorId: string | null;
       createdByServiceAccountId: string | null;
       authorName: string | null;
@@ -734,12 +736,17 @@ class InternalMcpCatalogModel {
       const creatorId = CreatedByModel.id(row, row.authorId);
       if (creatorId) creatorIds.add(creatorId);
     }
-    const creators =
+    const [creators, sharedEnvironmentIds] = await Promise.all([
       creatorIds.size > 0
-        ? await CreatedByModel.resolve([...creatorIds])
-        : new Map();
+        ? CreatedByModel.resolve([...creatorIds])
+        : Promise.resolve(new Map()),
+      InternalMcpCatalogSharedEnvironmentModel.getEnvironmentIdsForCatalogs(
+        rows.map((row) => row.id),
+      ),
+    ]);
     return rows.map((row) => ({
       ...row,
+      sharedEnvironmentIds: sharedEnvironmentIds.get(row.id) ?? [],
       authorName:
         lookupCreator(creators, CreatedByModel.id(row, row.authorId))?.name ??
         null,

@@ -393556,6 +393556,12 @@
                           "environmentId": {
                             "type": "string"
                           },
+                          "sharedEnvironmentIds": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
                           "authorId": {
                             "type": "string"
                           },

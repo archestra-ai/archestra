@@ -330,6 +330,8 @@ const McpRegistryIssueIndexSchema = z.object({
       toolPrefix: z.string().optional(),
       dynamicConnectionMcpServerId: z.string().optional(),
       environmentId: z.string().optional(),
+      /** Present when the item is shared with further environments. */
+      sharedEnvironmentIds: z.array(z.string()).optional(),
       authorId: z.string().optional(),
       createdByServiceAccountId: z.string().optional(),
       authorName: z.string().optional(),

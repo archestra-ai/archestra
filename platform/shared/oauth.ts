@@ -40,6 +40,14 @@ export const ARCHESTRA_CLI_OAUTH_CLIENT_ID = "archestra-cli";
 
 /** Scope for MCP endpoints; A2A endpoints require their own scope. */
 export const MCP_GATEWAY_OAUTH_SCOPE = "mcp";
+
+/**
+ * Scope of the short-lived token that the first-party archestra-cli client
+ * gets for its own computer's desktop device (the MCP bridge's tunnel and the
+ * session uploads), by token exchange from its `connect` token. Not a scope
+ * of the authorization server: only that exchange issues it.
+ */
+export const DESKTOP_DEVICE_OAUTH_SCOPE = "device";
 export const A2A_OAUTH_SCOPE = "a2a";
 
 /** API capabilities of a managed OAuth client; OIDC scopes are separate. */

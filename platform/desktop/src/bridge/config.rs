@@ -21,7 +21,8 @@ use crate::bridge::files;
 use crate::bridge::template::Variables;
 use crate::bridge::timestamp;
 
-/// The file holds the device key: only the user can read it. On Windows the
+/// The file holds the device's link and its MCP servers: only the user can
+/// read it. On Windows the
 /// file is in the profile folder of the user, which only that user (and the
 /// administrators) can read; no mode is set there.
 #[cfg(unix)]
@@ -70,7 +71,11 @@ pub struct Config {
 pub struct ControlPlaneConfig {
     pub base_url: String,
     pub tunnel_id: String,
-    /// The device key.
+    /// The device key of a program from before, which kept one. Read so
+    /// that such a file still loads, and never used or written: the device
+    /// gets short-lived tokens of the sign-in instead
+    /// ([`super::device_auth`]).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub api_key: String,
 }
 
@@ -242,10 +247,6 @@ impl ControlPlaneConfig {
         if !is_valid_tunnel_id(&self.tunnel_id) {
             return Err(invalid("tunnel_id"));
         }
-        // The key goes into an HTTP header.
-        if self.api_key.is_empty() || !self.api_key.chars().all(|c| c.is_ascii_graphic()) {
-            return Err(invalid("api_key"));
-        }
         Ok(())
     }
 }
@@ -355,7 +356,7 @@ pub fn is_http_url(url: &str) -> bool {
 /// `true` for an address of Archestra that the MCP bridge may use: an
 /// `https://` URL, or an `http://` URL on this computer (`localhost`,
 /// `127.0.0.0/8`, `::1`). Over `http://` to another computer, anyone on the
-/// network could read the device key and change the commands and updates that
+/// network could read the device's tokens and change the commands and updates that
 /// Archestra sends.
 pub fn is_secure_base_url(url: &str) -> bool {
     let Ok(url) = reqwest::Url::parse(url) else {
@@ -659,6 +660,28 @@ mcp:
         );
     }
 
+    /// The device keeps no key: a file with none loads, and a file is
+    /// written with none, also one that a program from before wrote with a
+    /// key.
+    #[test]
+    fn the_file_keeps_no_device_key() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("config.yaml");
+        fs::write(
+            &path,
+            "control_plane:\n  base_url: https://a.example\n  tunnel_id: tunnel_ab\n",
+        )
+        .expect("write");
+        let config = Config::load(&path).expect("load").expect("the file exists");
+        assert!(config.control_plane.api_key.is_empty());
+
+        let mut config = Config::new(control_plane());
+        config.control_plane.api_key.clear();
+        config.save(&path).expect("save");
+        let text = fs::read_to_string(&path).expect("read");
+        assert!(!text.contains("api_key"), "{text}");
+    }
+
     #[test]
     fn load_rejects_a_bad_control_plane() {
         let dir = tempfile::tempdir().expect("temp dir");
@@ -675,10 +698,6 @@ mcp:
             (
                 "tunnel_id",
                 "control_plane:\n  base_url: https://a.example\n  tunnel_id: ../x\n  api_key: k\n",
-            ),
-            (
-                "api_key",
-                "control_plane:\n  base_url: https://a.example\n  tunnel_id: tunnel_ab\n  api_key: \"a b\"\n",
             ),
         ] {
             fs::write(&path, text).expect("write");

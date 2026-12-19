@@ -95,14 +95,21 @@ second body shape, and redeems a plan instead of a script.
    start then builds and binds each app's setup for the person and
    organization of the code, as the sign-in decision does, and answers
    `{ status: "approved", deviceCode, clients }` with no browser. A setup code
-   works once, for this start or the MCP bridge's, whichever comes first; an
-   unknown, used or expired one answers 410.
+   works once (the MCP bridge setup dialog's command uses it the same way);
+   an unknown, used or expired one answers 410.
+   A sign-in is the computer's one login: it is approved also when nothing
+   is set up (an app with nothing offered, or `clients: []` from a computer
+   with no app to connect, which only a sign-in may send). Its approval
+   records whom the grant is for, so the grant is issued with no setup.
 6. `POST /api/client-connections/grant` `{ deviceCode, token? }` redeems the
    approval once for the first-party `archestra-cli` grant. Without `token` it
    starts a grant: it returns a `cli_rt_` refresh token and a 15-minute
    `cli_at_` `connect` access token, with scopes
    `connect mcp llm:proxy offline_access`. The refresh token is the CLI's only
-   long-lived credential. With the `connect` token of a grant the program
+   long-lived credential. A new grant gets its row in `archestra_cli_grants`
+   (person, organization, computer): the grant's organization and account
+   come from it, also for a grant with no setup. An approved sign-in is
+   redeemed once. With the `connect` token of a grant the program
    already holds, the approved setups join that grant and the answer has a new
    access token and no refresh token; an approval of another person or
    organization answers 403. Both answers name the `account`
@@ -165,8 +172,15 @@ second body shape, and redeems a plan instead of a script.
    meanwhile. Derived tokens are requested separately
    with `grant_type=urn:ietf:params:oauth:grant-type:token-exchange`, the
    `connect` token as `subject_token`, and exactly one scope: `mcp` with the
-   gateway's `/v1/mcp/<profileId>` URL as `resource`, or `llm:proxy`. Exchange
-   tokens last 15 minutes, survive refresh rotation and die with the grant.
+   gateway's `/v1/mcp/<profileId>` URL as `resource`, `llm:proxy`, or
+   `device`. A `device` token names the desktop device the program
+   registered for the grant (`POST /api/desktop-devices/grant`
+   `{ token, deviceName, platform }`, answering `{ tunnelId }`), 400
+   `invalid_target` before it did: the MCP bridge's tunnel and the session
+   uploads take it as `Authorization: Bearer <token>`. There is no device key
+   and no sign-in of the device itself. Exchange tokens last 15 minutes,
+   survive refresh rotation and die with the grant; revoking the grant also
+   deletes its device.
    The parent `connect` token cannot call the MCP gateway or LLM proxy.
    A grant's `connect` token must name `setupId` (400 without it). A legacy
    `archestra_cst_` token refreshes its own setup and rotates: the plan

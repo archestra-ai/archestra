@@ -1,8 +1,10 @@
 //! `archestra bridge start`: signs in if needed, then turns the MCP bridge
 //! on.
 //!
-//! Started by the user, it signs in (the first time, or when Archestra
-//! rejected the device key), turns the MCP bridge on, and makes the OS run
+//! Started by the user, it signs this computer in with `archestra login`
+//! when it holds no sign-in for the Archestra (or with the setup code of the
+//! command it came from), links the device to that sign-in with no other
+//! approval, turns the MCP bridge on, and makes the OS run
 //! `archestra` in the background ([`crate::background`]), which runs the MCP
 //! bridge: the command in the terminal ends. Like `archestra install`, it
 //! copies the program to `~/.archestra/bin/` and puts it on the `PATH` of
@@ -60,6 +62,8 @@ pub enum StartError {
     Context(#[from] ContextError),
     #[error(transparent)]
     Background(#[from] background::BackgroundError),
+    #[error("the sign-in did not finish. Run `archestra login --url {0}`, then try again.")]
+    LogIn(String),
 }
 
 /// Runs `archestra bridge start`. It returns at once when the MCP bridge
@@ -127,12 +131,34 @@ pub fn run(args: StartArgs) -> Result<ExitCode, StartError> {
     // contexts.
     let of_a_context = target.as_ref().map(|(home, _)| home.clone());
 
-    // Sign in (first run) and sync the config file from Archestra.
+    // The one sign-in of this computer: `archestra login`, when there is
+    // none for this Archestra, or with the setup code of the command.
+    let auth = super::DeviceAuth::of_this_user().ok_or(StartError::NoHome)?;
+    let address = url.clone().or_else(|| {
+        super::config::Config::load(&config_path)
+            .ok()
+            .flatten()
+            .map(|config| config.control_plane.base_url)
+    });
+    if let Some(address) = address {
+        let base_url = super::config::normalize_base_url(&address);
+        if (args.setup_code.is_some() || !auth.signed_in(&base_url))
+            && !crate::grant::sign_in_with_login(
+                &std::env::home_dir().ok_or(StartError::NoHome)?,
+                &base_url,
+                args.setup_code.as_deref(),
+                !args.no_open,
+            )
+        {
+            return Err(StartError::LogIn(base_url));
+        }
+    }
+
+    // Link the device (first run) and sync the config file from Archestra.
     let prepared = runtime.block_on(super::prepare(&StartOptions {
         url,
         config_path: config_path.clone(),
-        open_browser: !args.no_open,
-        setup_code: args.setup_code,
+        auth: auth.clone(),
     }))?;
     info!(config = %config_path.display(), "the config file is ready");
     if let Some((home, target)) = target {
@@ -160,6 +186,7 @@ pub fn run(args: StartArgs) -> Result<ExitCode, StartError> {
     let bridge = Bridge::new(RunOptions {
         config_path,
         control_plane: prepared.config.control_plane,
+        auth,
         timings: Timings::default(),
         sync: prepared.sync,
         update: prepared.update,

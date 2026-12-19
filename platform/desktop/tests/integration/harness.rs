@@ -144,6 +144,7 @@ impl Bridge {
         Self::run(RunOptions {
             config_path: dir.config_path(),
             control_plane: config.control_plane,
+            auth: mock.fixed_auth(),
             timings,
             sync: SyncState::default(),
             update: None,

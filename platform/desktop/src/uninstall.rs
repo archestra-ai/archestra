@@ -169,7 +169,7 @@ fn disconnect_apps(home: &Path) -> bool {
 /// What the folder of the MCP bridge holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct BridgeFiles {
-    /// The config file with the device key.
+    /// The config file with the device link.
     config: bool,
     /// The log file, or one put aside.
     logs: bool,
@@ -367,8 +367,8 @@ fn report(
     // A folder that was not there has no line: nothing was deleted.
     if let Some(files) = deleted.bridge {
         let held = match (files.config, files.logs) {
-            (true, true) => " (the config file with the device key, and the log files)",
-            (true, false) => " (the config file with the device key)",
+            (true, true) => " (the config file with the device link, and the log files)",
+            (true, false) => " (the config file with the device link)",
             (false, true) => " (the log files)",
             (false, false) => "",
         };
@@ -376,7 +376,7 @@ fn report(
     }
     if deleted.contexts.folder {
         lines.push(format!(
-            "- Deleted {} (the config files with the device keys).",
+            "- Deleted {} (the config files with the device links).",
             layout::contexts_dir(home).display()
         ));
     }
@@ -521,7 +521,7 @@ mod tests {
              - Archestra `staging` unlinked this device.\n"
         ));
         assert!(report_text.contains(&format!(
-            "- Deleted {} (the config files with the device keys).",
+            "- Deleted {} (the config files with the device links).",
             layout::contexts_dir(home).display()
         )));
         assert!(report_text.contains(&format!(
@@ -533,7 +533,7 @@ mod tests {
             layout::program_path(home).display()
         )));
         assert!(report_text.contains(&format!(
-            "- Deleted {} (the config file with the device key, and the log files).",
+            "- Deleted {} (the config file with the device link, and the log files).",
             layout::bridge_dir(home).display()
         )));
 
@@ -648,7 +648,7 @@ mod tests {
             (
                 true,
                 false,
-                format!("- Deleted {shown} (the config file with the device key)."),
+                format!("- Deleted {shown} (the config file with the device link)."),
             ),
             (false, true, format!("- Deleted {shown} (the log files).")),
             (false, false, format!("- Deleted {shown}.")),

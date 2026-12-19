@@ -12,6 +12,7 @@ import UserModel from "@/models/user";
 import { CONNECT_PLAN_BUILDERS } from "@/services/agent-connection-setup/plans";
 import {
   archestraCliGrantOrganizationId,
+  issueArchestraCliGrant,
   issueArchestraCliGrantForSetups,
 } from "@/services/archestra-cli-grant";
 import { cliSetupCodeService } from "@/services/cli-setup-code";
@@ -207,11 +208,19 @@ class ClientConnectionService {
         await restorePending(pending);
         throw error instanceof ApiError ? error : unavailable(error);
       }
-      if (setups.length === 0) {
-        await restorePending(pending);
-        throw new ApiError(400, NOTHING_TO_SET_UP);
-      }
-      return this.decideBatch(pending, { ...params, setups });
+      // A sign-in with nothing to set up still signs the computer in: its
+      // grant is the one login of the program there (the MCP bridge, the
+      // uploads), with no app setup.
+      return this.decideBatch(pending, {
+        ...params,
+        setups,
+        signedIn: {
+          userId: params.userId,
+          organizationId: params.organizationId,
+          deviceName: pending.deviceName ?? null,
+          platform: pending.platform,
+        },
+      });
     }
     if (pending.kind === "batch") return this.decideBatch(pending, params);
     if (params.setups) {
@@ -285,11 +294,14 @@ class ClientConnectionService {
     return { status: "approved" };
   }
 
-  /** Redeem one browser approval for the CLI's only long-lived grant. */
+  /**
+   * Redeems one approval for the CLI's only long-lived grant. An approved
+   * sign-in is redeemed once, for its person, also with no setup; an approval
+   * of apps for the person of its setups.
+   */
   async redeemGrant(deviceCode: string, current?: string) {
-    const state = await readConnectionState<PollState>(
-      pollKey(sha256Hex(deviceCode)),
-    );
+    const key = pollKey(sha256Hex(deviceCode));
+    const state = await readConnectionState<PollState>(key);
     if (!state || state.expiresAt <= Date.now() || state.status === "denied") {
       throw requestGone();
     }
@@ -314,7 +326,11 @@ class ClientConnectionService {
       );
       setups = setup ? [setup] : [];
     }
-    if (setups.length === 0) throw grantNotApproved();
+    const signedIn =
+      "tokens" in state && state.status === "approved"
+        ? state.signedIn
+        : undefined;
+    if (setups.length === 0 && !signedIn) throw grantNotApproved();
     if (
       setups.some(
         (setup) =>
@@ -326,7 +342,27 @@ class ClientConnectionService {
     ) {
       throw requestGone();
     }
-    return issueArchestraCliGrantForSetups(setups, current);
+    if (!signedIn) return issueArchestraCliGrantForSetups(setups, current);
+
+    // Taking the state makes the redemption single-use across backend copies;
+    // it is put back, marked redeemed, for the plans that follow.
+    const taken = await takeConnectionState<BatchPollState>(key);
+    if (!taken || taken.redeemed) {
+      if (taken) await writeBack(key, taken);
+      throw requestGone();
+    }
+    try {
+      const granted = await issueArchestraCliGrant({
+        ...signedIn,
+        setups,
+        current,
+      });
+      await writeBack(key, { ...taken, redeemed: true });
+      return granted;
+    } catch (error) {
+      await writeBack(key, taken);
+      throw error;
+    }
   }
 
   /**
@@ -420,6 +456,9 @@ class ClientConnectionService {
         `archestra cannot set up ${INSTALLER_CLIENT_LABELS[withoutPlan.clientId]} from the terminal yet. Use the Connect page for it.`,
       );
     }
+    if (params.clients.length === 0 && !params.signIn) {
+      throw new ApiError(400, "Name at least one app to connect.");
+    }
     if (params.setupCode && !params.signIn) {
       throw new ApiError(400, "A setup code is only for a sign-in.");
     }
@@ -428,10 +467,6 @@ class ClientConnectionService {
     const owner = params.setupCode
       ? await cliSetupCodeService.use({
           setupCode: params.setupCode,
-          device: {
-            deviceName: params.deviceName ?? "unknown-device",
-            platform: params.platform,
-          },
           expired: SETUP_CODE_EXPIRED,
         })
       : null;
@@ -542,12 +577,14 @@ class ClientConnectionService {
       setups?: Array<{ clientId: ConnectionSetupClientId; setupId: string }>;
       userId: string;
       organizationId: string;
+      /** The approval is a sign-in: whom its grant is for. */
+      signedIn?: SignedIn;
     },
   ) {
     const requested = pending.clients.map((client) => client.clientId);
     const answer = (status: "approved" | "denied", clientIds = requested) => ({
       status,
-      clientId: requested[0],
+      clientId: requested[0] ?? null,
       platform: pending.platform,
       clientIds,
     });
@@ -612,9 +649,15 @@ class ClientConnectionService {
       await publishPoll(pending, {
         status: "approved",
         bound: clientIds.map((clientId) => ({ clientId, expiresAt })),
+        ...(params.signedIn ? { signedIn: params.signedIn } : {}),
       });
-    } catch {
+    } catch (error) {
       // The bound tickets are durable; polling recovers them from the setups.
+      // A sign-in with no setup has nothing to recover from: it is not given.
+      if (params.signedIn && setups.length === 0) {
+        await restorePending(pending);
+        throw unavailable(error);
+      }
     }
     return answer("approved", clientIds);
   }
@@ -650,7 +693,7 @@ class ClientConnectionService {
     }
     return {
       ...common,
-      clientId: pending.clients[0].clientId,
+      clientId: pending.clients[0]?.clientId ?? null,
       exclude: [],
       gateway: null,
       plugins: null,
@@ -790,6 +833,18 @@ interface BatchPollState {
   tokens: Partial<Record<ConnectionSetupClientId, string>>;
   /** The apps an approval bound. */
   bound?: BoundConnectClient[];
+  /** An approved sign-in: whom its grant is for. */
+  signedIn?: SignedIn;
+  /** The sign-in's grant was issued: it is not issued again. */
+  redeemed?: boolean;
+}
+
+/** Whom the grant of an approved sign-in is for, and on which computer. */
+interface SignedIn {
+  userId: string;
+  organizationId: string;
+  deviceName: string | null;
+  platform: ConnectionSetupPlatform;
 }
 
 type PollState = SinglePollState | BatchPollState;
@@ -860,9 +915,23 @@ function unavailable(error: unknown): ApiError {
   return new ApiError(503, CACHE_UNAVAILABLE);
 }
 
+/** Puts a taken poll state back, until the request's own expiry. */
+async function writeBack(
+  key: AllowedCacheKey,
+  state: BatchPollState,
+): Promise<void> {
+  await cacheManager
+    .set(key, state, Math.max(1, state.expiresAt - Date.now()))
+    .catch(() => undefined);
+}
+
 async function publishPoll(
   pending: Pending,
-  answer: { status: "approved" | "denied"; bound?: BoundConnectClient[] },
+  answer: {
+    status: "approved" | "denied";
+    bound?: BoundConnectClient[];
+    signedIn?: SignedIn;
+  },
 ): Promise<void> {
   const state: PollState =
     pending.kind === "batch"

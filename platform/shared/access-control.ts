@@ -681,12 +681,11 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.GetDreamerDeviceWaitingProposals]: {},
   [RouteId.PutDreamerDeviceApply]: {},
   [RouteId.PutDreamerDeviceUndo]: {},
-  // Desktop devices. The tunnel client's own calls are public: the sign-in's
-  // token exchange carries the authorization code and its PKCE verifier, the program download and its install scripts
-  // are not secret, and the tunnel endpoints authenticate with the device key.
-  [RouteId.StartDesktopDeviceSignIn]: {},
+  // Desktop devices. The program's own calls are public: registering the
+  // device carries a connect token of its CLI grant, the program download and
+  // its install scripts are not secret, and the tunnel endpoints authenticate
+  // with a device token of the grant.
   [RouteId.RegisterDesktopDeviceWithGrant]: {},
-  [RouteId.ExchangeDesktopDeviceSignInCode]: {},
   [RouteId.DownloadArchestraCli]: {},
   [RouteId.DownloadArchestraCliApp]: {},
   [RouteId.GetArchestraCliInfo]: {},
@@ -702,11 +701,8 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.PollDesktopTunnel]: {},
   [RouteId.RespondDesktopTunnel]: {},
   [RouteId.DeleteDesktopTunnel]: {},
-  // Any signed-in user may approve a sign-in for, see, and remove their own device.
-  [RouteId.GetDesktopDeviceSignIn]: {},
-  [RouteId.DecideDesktopDeviceSignIn]: {},
+  // Any signed-in user may get a setup code for, see, and remove their own device.
   [RouteId.CreateDesktopDeviceSetupCode]: {},
-  [RouteId.GetDesktopDeviceSetupSignIn]: {},
   [RouteId.GetDesktopDevices]: {},
   [RouteId.UpdateDesktopDeviceServer]: {},
   [RouteId.RestartDesktopDeviceServer]: {},

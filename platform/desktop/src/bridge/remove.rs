@@ -12,8 +12,8 @@ use crate::layout;
 /// What Archestra knows about this computer after the uninstall.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DeviceRemoval {
-    /// Archestra removed the device, or does not know its key any more: the
-    /// Device tab does not show this computer.
+    /// Archestra removed the device, or does not know it any more (the
+    /// sign-in ended): the Device tab does not show this computer.
     Removed,
     /// No config file: this computer was not signed in.
     NotSignedIn,
@@ -27,12 +27,11 @@ pub enum DeviceRemoval {
 }
 
 /// Asks Archestra to remove the device of this computer, then deletes the
-/// folder of the MCP bridge: the config file with the device key, and the log
-/// files. Archestra is asked first, because the device key is in that folder.
-/// A failure of that call does not stop the uninstall: the user can remove
-/// the device on the Device tab.
+/// folder of the MCP bridge: the config file with the device's link, and the
+/// log files. A failure of that call does not stop the uninstall: the user
+/// can remove the device on the Device tab.
 pub async fn forget_device(home: &Path) -> io::Result<DeviceRemoval> {
-    let device = unlink(&layout::bridge_config_path(home)).await;
+    let device = unlink(home, &layout::bridge_config_path(home)).await;
     match std::fs::remove_dir_all(layout::bridge_dir(home)) {
         Ok(()) => {}
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -41,9 +40,10 @@ pub async fn forget_device(home: &Path) -> io::Result<DeviceRemoval> {
     Ok(device)
 }
 
-/// Asks Archestra to remove the device whose key is in the config file
-/// `config_path`. The file stays: the caller deletes it.
-pub async fn unlink(config_path: &Path) -> DeviceRemoval {
+/// Asks Archestra to remove the device that the config file `config_path`
+/// links, with a token of the sign-in of `home`. The file stays: the caller
+/// deletes it.
+pub async fn unlink(home: &Path, config_path: &Path) -> DeviceRemoval {
     let config = match Config::load(config_path) {
         Ok(Some(config)) => config,
         Ok(None) => return DeviceRemoval::NotSignedIn,
@@ -62,12 +62,16 @@ pub async fn unlink(config_path: &Path) -> DeviceRemoval {
         Ok(http) => http,
         Err(error) => return failed(error.to_string()),
     };
-    match ControlPlane::new(http, &config.control_plane)
+    let auth = super::DeviceAuth::Grant {
+        home: home.to_owned(),
+    };
+    match ControlPlane::new(http, &config.control_plane, auth)
         .remove_device()
         .await
     {
         Ok(()) => DeviceRemoval::Removed,
-        // Archestra does not know the key: the user removed the device there.
+        // Archestra does not know the device, or the sign-in ended (which
+        // removes the device): the Device tab does not show it.
         Err(error) if error.is_auth() => DeviceRemoval::Removed,
         Err(error) => failed(error.to_string()),
     }

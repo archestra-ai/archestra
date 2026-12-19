@@ -39,10 +39,15 @@ type Stored = (u64, String, Vec<u8>);
 /// What the mock Archestra has and got.
 #[derive(Default)]
 struct Mock {
-    /// The device keys it takes.
+    /// The device tokens it takes.
     tokens: HashSet<String>,
-    /// The sign-ins it approved.
-    sign_ins: usize,
+    /// The device tokens its exchanges give, in order; the last one stays.
+    issue: std::collections::VecDeque<String>,
+    /// The sign-in has the device of this computer linked: it gives device
+    /// tokens.
+    linked: bool,
+    /// The links of the device to the sign-in.
+    links: usize,
     /// The files of each session it has: path to (size, sha256, bytes).
     files: BTreeMap<String, BTreeMap<String, Stored>>,
     /// The files each session announced.
@@ -56,10 +61,6 @@ struct Mock {
     calls: Vec<(String, String, String)>,
     /// The next calls of a file fail with 503.
     failing_files: usize,
-    /// At the first refused key: the bridge's config file written again
-    /// with a new key, as when the bridge signs in again (its path and its
-    /// text).
-    reconnect: Option<(PathBuf, String)>,
 }
 
 type Shared = Arc<Mutex<Mock>>;
@@ -85,11 +86,7 @@ fn admitted(mock: &Shared, headers: &HeaderMap, method: &str, path: &str) -> boo
     let mut mock = lock(mock);
     mock.calls
         .push((method.to_owned(), path.to_owned(), token.clone()));
-    let admitted = mock.tokens.contains(&token);
-    if !admitted && let Some((config, text)) = mock.reconnect.take() {
-        fs::write(config, text).unwrap();
-    }
-    admitted
+    mock.tokens.contains(&token)
 }
 
 fn refused() -> Response {
@@ -244,20 +241,61 @@ async fn put_setup(
     axum::Json(json!({ "missing": missing })).into_response()
 }
 
-/// A sign-in that Archestra approves at once, as for a setup code.
-async fn start_sign_in(State(mock): State<Shared>) -> Response {
+/// The token endpoint of the sign-in: the refresh of its `connect` token,
+/// and its exchange for a device token while the device is linked.
+async fn oauth_token(State(mock): State<Shared>, body: String) -> Response {
+    let fields: std::collections::HashMap<String, String> =
+        reqwest::Url::parse(&format!("http://form/?{body}"))
+            .unwrap()
+            .query_pairs()
+            .into_owned()
+            .collect();
     let mut mock = lock(&mock);
-    mock.sign_ins += 1;
-    let key = format!("archestra_dev_signed-{}", mock.sign_ins);
-    mock.tokens.insert(key.clone());
-    axum::Json(json!({ "approved": { "deviceKey": key, "tunnelId": "tunnel_t1" } })).into_response()
+    match fields.get("grant_type").map(String::as_str) {
+        Some("refresh_token") => {
+            axum::Json(json!({"access_token": "cli_at_connect", "expires_in": 900})).into_response()
+        }
+        Some("urn:ietf:params:oauth:grant-type:token-exchange") if mock.linked => {
+            let token = if mock.issue.len() > 1 {
+                mock.issue.pop_front()
+            } else {
+                mock.issue.front().cloned()
+            }
+            .unwrap_or_default();
+            axum::Json(json!({"access_token": token, "expires_in": 900})).into_response()
+        }
+        _ => (
+            StatusCode::BAD_REQUEST,
+            axum::Json(json!({"error": "invalid_target"})),
+        )
+            .into_response(),
+    }
 }
 
+/// The link of the device to the sign-in, with no approval.
+async fn link_device(State(mock): State<Shared>) -> Response {
+    let mut mock = lock(&mock);
+    mock.links += 1;
+    let token = format!("signed-{}", mock.links);
+    mock.tokens.insert(token.clone());
+    mock.issue = std::collections::VecDeque::from([token]);
+    mock.linked = true;
+    axum::Json(json!({ "tunnelId": "tunnel_t1" })).into_response()
+}
+
+/// A mock Archestra that takes `tokens`, and gives them, in order, to a
+/// device it links: linked already when there are some.
 async fn mock_archestra(tokens: &[&str]) -> (String, Shared) {
     let mock = Shared::default();
-    lock(&mock).tokens = tokens.iter().map(|token| (*token).to_owned()).collect();
+    {
+        let mut mock = lock(&mock);
+        mock.tokens = tokens.iter().map(|token| (*token).to_owned()).collect();
+        mock.issue = tokens.iter().map(|token| (*token).to_owned()).collect();
+        mock.linked = !tokens.is_empty();
+    }
     let app = Router::new()
-        .route("/api/desktop-devices/sign-in", post(start_sign_in))
+        .route("/api/auth/oauth2/token", post(oauth_token))
+        .route("/api/desktop-devices/grant", post(link_device))
         .route("/api/session-uploads/state", get(state))
         .route("/api/session-uploads/setup", put(put_setup))
         .route(
@@ -275,8 +313,9 @@ async fn mock_archestra(tokens: &[&str]) -> (String, Shared) {
     (url, mock)
 }
 
-/// A home folder with a current context for `url`, signed in with `key`
-/// when there is one.
+/// A home folder with a current context for `url`: with the sign-in of
+/// `archestra login` and the device linked (the bridge's config file) when
+/// `key` is there. The device tokens come from the mock.
 struct Home {
     dir: tempfile::TempDir,
     context: Context,
@@ -295,8 +334,9 @@ impl Home {
         crate::contexts::save(dir.path(), &contexts).unwrap();
         let context = contexts.current().cloned().unwrap();
         let home = Self { dir, context };
-        if let Some(key) = key {
-            home.device_key(url, key);
+        if key.is_some() {
+            home.sign_in(url);
+            home.linked(url);
         }
         fs::create_dir_all(home.path().join(".claude")).unwrap();
         fs::write(home.path().join(".claude/CLAUDE.md"), "Be brief.\n").unwrap();
@@ -307,25 +347,27 @@ impl Home {
         self.dir.path()
     }
 
-    /// The bridge's config file of the context, with this key.
-    fn device_key(&self, url: &str, key: &str) {
-        let (path, text) = self.device_key_text(url, key);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
+    /// The sign-in of `archestra login` to `url`.
+    fn sign_in(&self, url: &str) {
+        crate::grant::sign_in_for_tests(
+            self.path(),
+            &crate::connect::remote::origin_of(url),
+            "ada@example.com",
+        );
     }
 
-    fn device_key_text(&self, url: &str, key: &str) -> (PathBuf, String) {
+    /// The bridge's config file of the context: the device's link, with no
+    /// key.
+    fn linked(&self, url: &str) {
         let mut config = Config::new(ControlPlaneConfig {
             base_url: url.to_owned(),
             tunnel_id: "tunnel_t0".to_owned(),
-            api_key: key.to_owned(),
+            api_key: String::new(),
         });
         config.synced_at = Some("2026-01-02T10:00:00Z".to_owned());
-        let scratch = self.path().join("config-scratch.yaml");
-        config.save(&scratch).unwrap();
-        let text = fs::read_to_string(&scratch).unwrap();
-        fs::remove_file(scratch).unwrap();
-        (self.config_path().unwrap(), text)
+        let path = self.config_path().unwrap();
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        config.save(&path).unwrap();
     }
 
     /// The bridge's config file of the context, as the contexts say now.
@@ -602,27 +644,28 @@ async fn a_rule_file_or_skill_an_older_review_left_out_never_goes() {
     assert!(lock(&mock).setup.is_empty());
 }
 
+/// A device token that Archestra refuses (it ended early) is renewed once
+/// from the sign-in. A computer whose sign-in gives no token it takes does
+/// not start the upload, and nothing counts as sent.
 #[tokio::test]
-async fn a_key_read_again_after_a_refusal_is_used() {
+async fn a_refused_token_is_renewed_once() {
     let (url, mock) = mock_archestra(&["new"]).await;
-    let home = Home::new(&url, Some("old"));
+    lock(&mock).issue = ["old", "new"].map(str::to_owned).into();
+    let home = Home::new(&url, Some("new"));
     home.session("s1", "Fix the build");
-    // The bridge signs in again while the first call is under way: its key
-    // is refused, and the config file has the new one.
-    lock(&mock).reconnect = Some(home.device_key_text(&url, "new"));
     let progress = home.upload().await;
     assert_eq!(progress.outcome, Some(Outcome::Done));
-    let keys: Vec<String> = lock(&mock)
+    let tokens: Vec<String> = lock(&mock)
         .calls
         .iter()
         .map(|call| call.2.clone())
         .collect();
-    assert_eq!(keys[..2], ["old", "new"]);
+    assert_eq!(tokens[..2], ["old", "new"]);
     assert!(lock(&mock).files.contains_key("s1"));
 
-    // No key it takes, and no sign-in: the upload does not start, and
-    // nothing counts as sent.
-    home.device_key(&url, "gone");
+    // Archestra takes no token of this sign-in any more, and the upload
+    // links nothing by itself: it does not start.
+    lock(&mock).tokens.clear();
     home.session("s2", "Another one");
     let stopped = home.upload().await;
     assert_eq!(stopped.outcome, Some(Outcome::Stopped));
@@ -630,14 +673,17 @@ async fn a_key_read_again_after_a_refusal_is_used() {
     assert_eq!(home.state_of("s2"), SessionState::New);
 }
 
+/// A computer signed in with `archestra login` whose device is not linked
+/// yet: an upload that may sign in links it with no approval, and the
+/// bridge stays off until the person starts it. With no sign-in at all, an
+/// upload that may not sign in does not start.
 #[tokio::test]
-async fn a_computer_with_no_key_signs_in_and_keeps_the_bridge_off() {
+async fn a_signed_in_computer_links_its_device_for_the_upload_and_keeps_the_bridge_off() {
     let (url, mock) = mock_archestra(&[]).await;
     let home = Home::new(&url, None);
     home.session("s1", "Fix the build");
     assert!(!home.signed_in());
 
-    // Without the sign-in, the upload does not start.
     let error = upload::run(
         home.path(),
         &home.context,
@@ -654,6 +700,8 @@ async fn a_computer_with_no_key_signs_in_and_keeps_the_bridge_off() {
     );
     assert!(current_progress(home.path()).is_none());
 
+    home.sign_in(&url);
+    assert!(home.signed_in());
     let progress = upload::run(
         home.path(),
         &home.context,
@@ -667,19 +715,21 @@ async fn a_computer_with_no_key_signs_in_and_keeps_the_bridge_off() {
     .await
     .unwrap();
     assert_eq!(progress.outcome, Some(Outcome::Done), "{progress:?}");
-    assert_eq!(lock(&mock).sign_ins, 1);
+    assert_eq!(lock(&mock).links, 1);
     assert!(lock(&mock).files.contains_key("s1"));
-    // The key is the bridge's, and the bridge stays off until the person
-    // starts it.
+    // The link is the bridge's, with no key, and the bridge stays off.
     let config_path = home.config_path().unwrap();
     let config = Config::load(&config_path).unwrap().unwrap();
-    assert_eq!(config.control_plane.api_key, "archestra_dev_signed-1");
+    assert_eq!(config.control_plane.tunnel_id, "tunnel_t1");
+    assert!(config.control_plane.api_key.is_empty());
     assert!(!crate::bridge::is_on(&config_path));
-    assert!(home.signed_in());
 }
 
+/// Another computer of the person was linked since: an upload that may sign
+/// in links this device again, with no approval, and keeps the rest of the
+/// bridge's config file and the bridge on.
 #[tokio::test]
-async fn a_refused_key_signs_in_again_and_keeps_the_bridge() {
+async fn a_device_that_another_computer_replaced_is_linked_again_and_keeps_the_bridge() {
     let (url, mock) = mock_archestra(&[]).await;
     let home = Home::new(&url, Some("replaced"));
     home.session("s1", "Fix the build");
@@ -696,11 +746,10 @@ async fn a_refused_key_signs_in_again_and_keeps_the_bridge() {
     .await
     .unwrap();
     assert_eq!(progress.outcome, Some(Outcome::Done), "{progress:?}");
-    assert_eq!(lock(&mock).sign_ins, 1);
+    assert_eq!(lock(&mock).links, 1);
     let config_path = home.config_path().unwrap();
     let config = Config::load(&config_path).unwrap().unwrap();
-    assert_eq!(config.control_plane.api_key, "archestra_dev_signed-1");
-    // The rest of the config file stays, and the bridge stays on.
+    assert_eq!(config.control_plane.tunnel_id, "tunnel_t1");
     assert_eq!(config.synced_at.as_deref(), Some("2026-01-02T10:00:00Z"));
     assert!(crate::bridge::is_on(&config_path));
 }

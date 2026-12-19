@@ -2,7 +2,6 @@ import { eq } from "drizzle-orm";
 import db, { schema } from "@/database";
 import DesktopDeviceModel from "@/models/desktop-device";
 import DesktopDeviceServerModel from "@/models/desktop-device-server";
-import { desktopTunnelService } from "@/services/desktop-mcp/desktop-tunnel";
 import { describe, expect, test } from "@/test";
 import { connectTestDevice } from "@/test/desktop-mcp";
 import { useRouteTestApp } from "@/test/route-test-app";
@@ -41,11 +40,11 @@ describe("DELETE /v1/tunnels/:tunnelId", () => {
     makeUser,
   }) => {
     // Not the user and the organization the test app puts on every request:
-    // the record names the owner of the device key, read from the device.
+    // the record names the owner of the device token, read from the device.
     const owner = await makeUser();
     const organizationId = (await makeOrganization()).id;
     await makeMember(owner.id, organizationId);
-    const { device, deviceKey, tunnelId, headers } = await connectTestDevice({
+    const { device, deviceToken, tunnelId, headers } = await connectTestDevice({
       organizationId,
       userId: owner.id,
       name: "MBP-0142",
@@ -97,8 +96,7 @@ describe("DELETE /v1/tunnels/:tunnelId", () => {
     expect(records[0].requestId).toEqual(expect.any(String));
     expect(records[0].sourceIp).toEqual(expect.any(String));
     const stored = JSON.stringify(records);
-    expect(stored).not.toContain(deviceKey);
-    expect(stored).not.toContain(desktopTunnelService.hashDeviceKey(deviceKey));
+    expect(stored).not.toContain(deviceToken);
   });
 
   test("does not read a body larger than the tunnel client sends, and keeps the device", async () => {

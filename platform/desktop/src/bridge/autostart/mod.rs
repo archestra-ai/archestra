@@ -133,7 +133,7 @@ pub fn start_at(home: &Path, config_path: &Path) -> Result<(), AutostartError> {
 }
 
 /// Stops `archestra` in the background, with the MCP bridge. The config file
-/// and the device key stay. `false`: none ran.
+/// and the device's link stay. `false`: none ran.
 pub fn stop() -> Result<bool, AutostartError> {
     stop_at(&home()?)
 }

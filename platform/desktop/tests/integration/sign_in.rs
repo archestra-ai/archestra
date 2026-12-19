@@ -1,29 +1,40 @@
-//! `prepare`: the sign-in flow and the sync at the start, against the mock
-//! Archestra. No browser is opened (`open_browser: false`, which is
-//! `--no-open`).
+//! `prepare`: the link of the device to the sign-in of `archestra login`,
+//! and the sync at the start, against the mock Archestra. The device has no
+//! sign-in of its own: no browser, no approval, no key.
 
 use std::time::{Duration, SystemTime};
 
 use archestra_desktop::bridge::config::{CommandEntry, Config, McpConfig, ServerUrlEntry};
-use archestra_desktop::bridge::{BridgeError, StartOptions};
+use archestra_desktop::bridge::sign_in::SignInError;
+use archestra_desktop::bridge::{BridgeError, DeviceAuth, StartOptions};
 use axum::http::StatusCode;
 use serde_json::json;
 
 use crate::harness::{TestDir, command_entry, url_entry};
-use crate::mock_control_plane::{DEVICE_CODE, MockControlPlane, TUNNEL_ID};
+use crate::mock_control_plane::{MockControlPlane, TUNNEL_ID};
 
 fn options(mock: &MockControlPlane, dir: &TestDir) -> StartOptions {
     StartOptions {
         // A `/` at the end, as a user can paste it.
         url: Some(format!("{}/", mock.base_url)),
         config_path: dir.config_path(),
-        open_browser: false,
-        setup_code: None,
+        auth: mock.fixed_auth(),
+    }
+}
+
+/// The options of a computer with the sign-in of `archestra login` in
+/// `home`.
+fn signed_in(mock: &MockControlPlane, dir: &TestDir, home: &tempfile::TempDir) -> StartOptions {
+    StartOptions {
+        auth: DeviceAuth::Grant {
+            home: home.path().to_owned(),
+        },
+        ..options(mock, dir)
     }
 }
 
 #[tokio::test]
-async fn the_first_run_signs_in_and_syncs_the_config_file() {
+async fn the_first_run_links_the_device_to_the_sign_in_and_syncs_the_config_file() {
     let mock = MockControlPlane::start().await;
     mock.set_catalog_items(json!([
         {
@@ -43,19 +54,24 @@ async fn the_first_run_signs_in_and_syncs_the_config_file() {
         {"id": "3f02", "name": "eda-agent", "command": null, "url": null, "enabled": true},
     ]));
     let dir = TestDir::new();
+    let home = mock.signed_in_home();
     let before = SystemTime::now() - Duration::from_secs(1);
 
-    let prepared = archestra_desktop::bridge::prepare(&options(&mock, &dir))
+    let prepared = archestra_desktop::bridge::prepare(&signed_in(&mock, &dir, &home))
         .await
         .expect("prepare");
     let config = prepared.config;
 
     assert_eq!(config.control_plane.base_url, mock.base_url);
     assert_eq!(config.control_plane.tunnel_id, TUNNEL_ID);
-    assert_eq!(
-        config.control_plane.api_key,
-        format!("archestra_dev_{DEVICE_CODE}")
+    // No key: each request carries a short-lived token of the sign-in.
+    assert!(config.control_plane.api_key.is_empty());
+    assert!(
+        !std::fs::read_to_string(dir.config_path())
+            .expect("read")
+            .contains("api_key")
     );
+    assert!(mock.device_tokens() >= 1);
     // One entry for each catalog item. The command is as Archestra sent it.
     assert_eq!(
         config.mcp.commands,
@@ -106,68 +122,32 @@ async fn the_first_run_signs_in_and_syncs_the_config_file() {
         assert_eq!(mode & 0o777, 0o600);
     }
 
-    let starts = mock.sign_in_starts();
-    assert_eq!(starts.len(), 1);
-    assert_eq!(starts[0]["platform"], json!(std::env::consts::OS));
-    let device_name = starts[0]["deviceName"].as_str().expect("deviceName");
+    let links = mock.links();
+    assert_eq!(links.len(), 1);
+    assert_eq!(links[0]["platform"], json!(std::env::consts::OS));
+    let device_name = links[0]["deviceName"].as_str().expect("deviceName");
     assert!(!device_name.is_empty() && !device_name.contains('.'));
 }
 
+/// A computer with no sign-in links nothing: `archestra login` is the one
+/// sign-in, and the start says to run it.
 #[tokio::test]
-async fn a_setup_code_links_the_device_with_no_browser() {
+async fn a_computer_with_no_sign_in_is_told_to_log_in() {
     let mock = MockControlPlane::start().await;
     let dir = TestDir::new();
-    let with_code = StartOptions {
-        setup_code: Some("AbCdEfGhIjKlMnOpQrStUv".to_owned()),
-        ..options(&mock, &dir)
-    };
+    let home = tempfile::tempdir().expect("a home");
 
-    let prepared = archestra_desktop::bridge::prepare(&with_code)
+    let error = archestra_desktop::bridge::prepare(&signed_in(&mock, &dir, &home))
         .await
-        .expect("signs in");
-    assert_eq!(
-        prepared.config.control_plane.api_key,
-        format!("archestra_dev_{DEVICE_CODE}")
-    );
+        .expect_err("no sign-in");
 
-    let starts = mock.sign_in_starts();
-    assert_eq!(starts.len(), 1);
-    assert_eq!(starts[0]["setupCode"], json!("AbCdEfGhIjKlMnOpQrStUv"));
-    // With no setup code, the request has none, and names the address on
-    // this computer that the browser comes back to, with its challenge.
-    let mock = MockControlPlane::start().await;
-    let dir = TestDir::new();
-    archestra_desktop::bridge::prepare(&options(&mock, &dir))
-        .await
-        .expect("signs in");
-    let start = &mock.sign_in_starts()[0];
-    assert!(start.get("setupCode").is_none());
-    let redirect = start["redirectUri"].as_str().expect("redirectUri");
-    assert!(redirect.starts_with("http://127.0.0.1:"), "{redirect}");
-    assert!(redirect.ends_with("/callback"), "{redirect}");
-    assert_eq!(start["codeChallenge"].as_str().map(str::len), Some(43));
-    assert!(
-        start["state"]
-            .as_str()
-            .is_some_and(|state| !state.is_empty())
-    );
-}
-
-#[tokio::test]
-async fn a_setup_code_that_expired_says_to_copy_a_new_one() {
-    let mock = MockControlPlane::start().await;
-    let dir = TestDir::new();
-    let with_code = StartOptions {
-        setup_code: Some("expired".to_owned()),
-        ..options(&mock, &dir)
-    };
-    let error = archestra_desktop::bridge::prepare(&with_code)
-        .await
-        .expect_err("refused");
-    assert!(
-        error.to_string().contains("copy a new one from Archestra"),
-        "{error}"
-    );
+    assert!(matches!(
+        error,
+        BridgeError::SignIn(SignInError::SignedOut(_))
+    ));
+    assert!(error.to_string().contains("archestra login"));
+    assert!(mock.links().is_empty());
+    assert!(!dir.config_path().exists());
 }
 
 #[tokio::test]
@@ -204,7 +184,7 @@ async fn a_later_run_replaces_the_entries_of_the_config_file() {
         .expect("prepare");
     let config = prepared.config;
 
-    assert!(mock.sign_in_starts().is_empty());
+    assert!(mock.links().is_empty());
     assert_eq!(config.control_plane, control_plane);
     // Only what Archestra lists: the old command and the entries that
     // Archestra does not list are gone.
@@ -235,14 +215,18 @@ async fn a_later_run_replaces_the_entries_of_the_config_file() {
     );
 }
 
+/// A device that the sign-in does not link (a new sign-in, or another
+/// computer of the person was linked since) is linked again at the start,
+/// with no approval. The device key that a program from before kept in the
+/// file goes.
 #[tokio::test]
-async fn a_rejected_key_at_the_start_signs_in_again_and_syncs() {
+async fn a_device_that_is_not_linked_at_the_start_is_linked_again_and_syncs() {
     let mock = MockControlPlane::start().await;
     mock.set_catalog_items(json!([
         {"id": "7c1e", "name": "MATLAB", "command": "/opt/matlab/mcp", "enabled": true},
     ]));
-    mock.reject_the_key();
     let dir = TestDir::new();
+    let home = mock.signed_in_home();
     let mut existing = Config {
         control_plane: mock.control_plane_config(),
         synced_at: None,
@@ -254,19 +238,18 @@ async fn a_rejected_key_at_the_start_signs_in_again_and_syncs() {
     existing.control_plane.api_key = "archestra_dev_old".to_owned();
     existing.save(&dir.config_path()).expect("save");
 
-    let prepared = archestra_desktop::bridge::prepare(&options(&mock, &dir))
+    let prepared = archestra_desktop::bridge::prepare(&signed_in(&mock, &dir, &home))
         .await
         .expect("prepare");
 
-    assert_eq!(mock.sign_in_starts().len(), 1);
-    assert_eq!(
-        prepared.config.control_plane.api_key,
-        format!("archestra_dev_{DEVICE_CODE}")
-    );
+    assert_eq!(mock.links().len(), 1);
+    assert!(prepared.config.control_plane.api_key.is_empty());
     assert_eq!(prepared.config.mcp.commands[0].command, "/opt/matlab/mcp");
     assert_eq!(prepared.config.mcp.commands[0].name, "MATLAB");
     assert!(!prepared.sync.failed);
     assert_eq!(mock.metadata_calls(), 1);
+    let on_disk = std::fs::read_to_string(dir.config_path()).expect("read");
+    assert!(!on_disk.contains("archestra_dev_old"), "{on_disk}");
     assert_eq!(
         Config::load(&dir.config_path()).expect("load"),
         Some(prepared.config)
@@ -372,5 +355,5 @@ async fn a_failed_sync_at_the_start_leaves_the_config_file_as_it_is() {
         Config::load(&dir.config_path()).expect("load"),
         Some(existing)
     );
-    assert!(mock.sign_in_starts().is_empty());
+    assert!(mock.links().is_empty());
 }

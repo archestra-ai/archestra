@@ -1,6 +1,8 @@
 //! A mock Archestra on 127.0.0.1: the tunnel endpoints (plan 2.2) with a
-//! queue in memory, and the sign-in endpoints (plan 2.3). It keeps the state
-//! reports of the tunnel client apart from the responses to commands.
+//! queue in memory, and what the device of a signed-in computer asks: the
+//! refresh of the sign-in, its `device` tokens and the link of the device.
+//! It keeps the state reports of the tunnel client apart from the responses
+//! to commands.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -15,9 +17,9 @@ use axum::{Json, Router};
 use serde_json::{Value, json};
 
 pub const TUNNEL_ID: &str = "tunnel_0123456789abcdef0123456789abcdef";
-/// 43 base64url characters, as Archestra makes them.
-pub const DEVICE_CODE: &str = "dGVzdC1kZXZpY2UtY29kZS0wMTIzNDU2Nzg5YWJjZGU";
-pub const DEVICE_KEY: &str = "archestra_dev_dGVzdC1kZXZpY2UtY29kZS0wMTIzNDU2Nzg5YWJjZGU";
+/// The `device` token that the mock gives, and that its tunnel endpoints
+/// accept.
+pub const DEVICE_KEY: &str = "cli_at_device_dGVzdC1kZXZpY2UtdG9rZW4";
 /// The reserved channel: its messages are for the tunnel client itself.
 pub const BRIDGE_CHANNEL: &str = "archestra-bridge";
 
@@ -68,9 +70,12 @@ struct Inner {
     device_removals: u32,
     /// The removal of the device answers with this status.
     device_removal_failure: Option<StatusCode>,
-    sign_in_starts: Vec<Value>,
-    /// The PKCE challenge of the last sign-in.
-    sign_in_challenge: Option<String>,
+    /// The bodies of the links of the device to the sign-in.
+    links: Vec<Value>,
+    /// The sign-in linked the device: it gives `device` tokens.
+    linked: bool,
+    /// How many `device` tokens the mock gave.
+    device_tokens: u32,
 }
 
 type Shared = Arc<Mutex<Inner>>;
@@ -95,8 +100,8 @@ impl MockControlPlane {
             .route("/v1/tunnels/{tunnel_id}/response", post(response))
             .route("/api/archestra-cli/{target}", get(download_program))
             .route("/api/archestra-cli/{target}/info", get(program_info))
-            .route("/api/desktop-devices/sign-in", post(sign_in_start))
-            .route("/api/desktop-devices/sign-in/token", post(sign_in_token))
+            .route("/api/auth/oauth2/token", post(oauth_token))
+            .route("/api/desktop-devices/grant", post(link_device))
             .with_state(Arc::clone(&inner));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
@@ -119,8 +124,14 @@ impl MockControlPlane {
         ControlPlaneConfig {
             base_url: self.base_url.clone(),
             tunnel_id: TUNNEL_ID.to_owned(),
-            api_key: DEVICE_KEY.to_owned(),
+            api_key: String::new(),
         }
+    }
+
+    /// The device token this mock accepts, held by the caller: for the
+    /// tests of the tunnel, which need no sign-in.
+    pub fn fixed_auth(&self) -> archestra_desktop::bridge::DeviceAuth {
+        archestra_desktop::bridge::DeviceAuth::Fixed(DEVICE_KEY.to_owned())
     }
 
     /// The `catalog_items` of the tunnel data, as Archestra sends them.
@@ -337,8 +348,40 @@ impl MockControlPlane {
         self.lock().metadata_calls
     }
 
-    pub fn sign_in_starts(&self) -> Vec<Value> {
-        self.lock().sign_in_starts.clone()
+    /// The bodies of the links of the device to the sign-in.
+    pub fn links(&self) -> Vec<Value> {
+        self.lock().links.clone()
+    }
+
+    /// How many `device` tokens the mock gave.
+    pub fn device_tokens(&self) -> u32 {
+        self.lock().device_tokens
+    }
+
+    /// A home folder that holds the sign-in of `archestra login` to this
+    /// Archestra.
+    pub fn signed_in_home(&self) -> tempfile::TempDir {
+        let home = tempfile::tempdir().expect("a home");
+        self.sign_in(home.path());
+        home
+    }
+
+    /// Writes the sign-in of `archestra login` to this Archestra in `home`.
+    pub fn sign_in(&self, home: &std::path::Path) {
+        archestra_desktop::grant::sign_in_for_tests(
+            home,
+            &archestra_desktop::connect::remote::origin_of(&self.base_url),
+            "ada@example.com",
+        );
+    }
+
+    /// A computer signed in whose device is linked: as after the first
+    /// start of its MCP bridge.
+    pub fn sign_in_linked(&self, home: &std::path::Path) {
+        self.sign_in(home);
+        let mut inner = self.lock();
+        inner.linked = true;
+        inner.accepted_key = DEVICE_KEY.to_owned();
     }
 
     async fn wait_for<T>(&self, what: &str, mut check: impl FnMut(&Inner) -> Option<T>) -> T {
@@ -518,59 +561,58 @@ async fn response(
     Json(json!({"status": "ok"})).into_response()
 }
 
-/// The program's half of the sign-in's secret.
-const EXCHANGE_KEY: &str = "KKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKK";
-/// The one-time code the browser brings back.
-const AUTH_CODE: &str = "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC";
-
-/// A setup code that the mock knows (one of the right shape) links the
-/// device at once. With none, the person approves in the browser, which
-/// comes back to the program's loopback address.
-async fn sign_in_start(State(inner): State<Shared>, Json(body): Json<Value>) -> Response {
+/// The token endpoint of the sign-in: the refresh of its `connect` token,
+/// and the exchange of that token for a `device` token, which needs the
+/// device linked.
+async fn oauth_token(State(inner): State<Shared>, body: String) -> Response {
+    let fields: HashMap<String, String> = reqwest::Url::parse(&format!("http://form/?{body}"))
+        .expect("a form")
+        .query_pairs()
+        .into_owned()
+        .collect();
     let mut inner = inner.lock().expect("the mock state");
-    let setup_code = body["setupCode"].as_str().map(str::len);
-    let redirect_uri = body["redirectUri"].as_str().map(str::to_owned);
-    let state = body["state"].as_str().map(str::to_owned);
-    inner.sign_in_challenge = body["codeChallenge"].as_str().map(str::to_owned);
-    inner.sign_in_starts.push(body);
-    match setup_code {
-        Some(22) => {
-            inner.accepted_key = DEVICE_KEY.to_owned();
-            return Json(json!({
-                "approved": { "deviceKey": DEVICE_KEY, "tunnelId": TUNNEL_ID },
+    match fields.get("grant_type").map(String::as_str) {
+        Some("refresh_token") => Json(json!({
+            "access_token": "cli_at_connect",
+            "token_type": "Bearer",
+            "expires_in": 900,
+        }))
+        .into_response(),
+        Some("urn:ietf:params:oauth:grant-type:token-exchange")
+            if fields.get("scope").map(String::as_str) == Some("device") =>
+        {
+            if !inner.linked {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({ "error": "invalid_target" })),
+                )
+                    .into_response();
+            }
+            inner.device_tokens += 1;
+            Json(json!({
+                "access_token": DEVICE_KEY,
+                "token_type": "Bearer",
+                "expires_in": 900,
             }))
-            .into_response();
+            .into_response()
         }
-        Some(_) => return StatusCode::GONE.into_response(),
-        None => {}
+        _ => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "unsupported_grant_type" })),
+        )
+            .into_response(),
     }
-    let (Some(redirect_uri), Some(state)) = (redirect_uri, state) else {
-        return StatusCode::BAD_REQUEST.into_response();
-    };
-    tokio::spawn(async move {
-        let _ = reqwest::get(format!("{redirect_uri}?code={AUTH_CODE}&state={state}")).await;
-    });
-    Json(json!({
-        "id": "signin-1",
-        "exchangeKey": EXCHANGE_KEY,
-        "verificationPath": "/devices/approve?request=signin-1",
-        "expiresAt": "2099-01-01T00:00:00.000Z",
-    }))
-    .into_response()
 }
 
-/// The exchange of the code: from then on the tunnel endpoints accept the
-/// key of this sign-in.
-async fn sign_in_token(State(inner): State<Shared>, Json(body): Json<Value>) -> Response {
+/// The link of the device to the sign-in: from then on the tunnel endpoints
+/// accept the device tokens.
+async fn link_device(State(inner): State<Shared>, Json(body): Json<Value>) -> Response {
     let mut inner = inner.lock().expect("the mock state");
-    let verifier = body["codeVerifier"].as_str().unwrap_or_default();
-    let challenge = archestra_desktop::loopback::challenge_of(verifier);
-    if body["code"] != json!(AUTH_CODE)
-        || body["exchangeKey"] != json!(EXCHANGE_KEY)
-        || inner.sign_in_challenge.as_deref() != Some(challenge.as_str())
-    {
-        return StatusCode::BAD_REQUEST.into_response();
+    if body["token"] != json!("cli_at_connect") {
+        return StatusCode::UNAUTHORIZED.into_response();
     }
+    inner.links.push(body);
+    inner.linked = true;
     inner.accepted_key = DEVICE_KEY.to_owned();
-    Json(json!({ "deviceKey": DEVICE_KEY, "tunnelId": TUNNEL_ID })).into_response()
+    Json(json!({ "tunnelId": TUNNEL_ID })).into_response()
 }

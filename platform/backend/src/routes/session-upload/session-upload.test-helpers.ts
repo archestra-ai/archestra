@@ -1,17 +1,13 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import {
   createFastifyInstance,
   type FastifyInstanceWithZod,
 } from "@/fastify-instance";
-import DesktopDeviceModel from "@/models/desktop-device";
-import {
-  DESKTOP_DEVICE_KEY_PREFIX,
-  desktopTunnelService,
-} from "@/services/desktop-mcp/desktop-tunnel";
+import { signInTestComputer } from "@/test/desktop-mcp";
 import routes from "./session-upload.routes";
 
-/** The routes, with no session: the program signs its calls with its device key. */
+/** The routes, with no session: the program signs its calls with a device token. */
 export async function sessionUploadApp(): Promise<FastifyInstanceWithZod> {
   const app = createFastifyInstance();
   await app.register(routes);
@@ -20,21 +16,18 @@ export async function sessionUploadApp(): Promise<FastifyInstanceWithZod> {
 
 /**
  * A computer whose `archestra` program the person signed in: its device and
- * the device key it keeps.
+ * a `device` token of its sign-in.
  */
 export async function signedInDevice(params: {
   organizationId: string;
   userId: string;
 }): Promise<{ deviceId: string; token: string }> {
-  const token = `${DESKTOP_DEVICE_KEY_PREFIX}${randomBytes(32).toString("base64url")}`;
-  const device = await DesktopDeviceModel.replaceForUser({
-    organizationId: params.organizationId,
-    userId: params.userId,
+  const signedIn = await signInTestComputer({
+    ...params,
     name: "work-laptop",
     platform: "windows",
-    keyHash: desktopTunnelService.hashDeviceKey(token),
   });
-  return { deviceId: device.id, token };
+  return { deviceId: signedIn.device.id, token: signedIn.deviceToken };
 }
 
 /** A file of a session as the program announces it, with its gzip. */

@@ -34,11 +34,11 @@ pub enum ApiError {
     BadUrl(String),
     #[error("archestra could not start its network client: {0}")]
     Client(String),
-    /// This computer has no device key of the context.
+    /// This computer holds no sign-in of `archestra login` for the context.
     #[error("this computer is not connected to {0}.")]
     NotSignedIn(String),
-    /// Archestra refused the device key: a sign-in on another computer
-    /// replaced it, or the device was removed.
+    /// Archestra refused the device: another computer of the person was
+    /// linked since, the device was removed, or the sign-in has none yet.
     #[error("{0} did not accept the connection of this computer.")]
     Refused(String),
     /// No answer, or an answer that a later try can change (a 5xx).
@@ -168,13 +168,31 @@ impl Api {
         &self.base_url
     }
 
-    /// Whether this computer has a device key of the context.
+    /// Whether this computer holds the sign-in of `archestra login` for the
+    /// context.
     pub(crate) fn is_signed_in(&self) -> bool {
-        self.key().is_some()
+        super::device::signed_in(&self.home, &self.base_url)
     }
 
-    fn key(&self) -> Option<String> {
-        super::device::key(&self.home, &self.base_url)
+    fn auth(&self) -> crate::bridge::DeviceAuth {
+        crate::bridge::DeviceAuth::Grant {
+            home: self.home.clone(),
+        }
+    }
+
+    /// What a token that the sign-in did not give means for the caller.
+    fn of_auth(&self, error: crate::bridge::control_plane::ControlPlaneError) -> ApiError {
+        use crate::bridge::control_plane::ControlPlaneError;
+        match error {
+            ControlPlaneError::SignedOut(_) => ApiError::NotSignedIn(self.base_url.clone()),
+            ControlPlaneError::NotLinked(_) | ControlPlaneError::Status(401 | 403) => {
+                ApiError::Refused(self.base_url.clone())
+            }
+            other => ApiError::Network {
+                base_url: self.base_url.clone(),
+                reason: other.to_string(),
+            },
+        }
     }
 
     pub(crate) async fn state(&self) -> Result<ServerState, ApiError> {
@@ -407,24 +425,26 @@ impl Api {
         &self,
         request: impl Fn(&reqwest::Client, &str) -> reqwest::RequestBuilder,
     ) -> Result<bytes::Bytes, ApiError> {
-        let Some(mut key) = self.key() else {
-            return Err(ApiError::NotSignedIn(self.base_url.clone()));
-        };
-        let mut read_again = false;
-        loop {
-            match self.send(request(&self.http, &key)).await {
-                Err(ApiError::Status { status: 401, .. }) if !read_again => {
-                    read_again = true;
-                    match self.key() {
-                        Some(fresh) if fresh != key => key = fresh,
-                        _ => return Err(ApiError::Refused(self.base_url.clone())),
+        let auth = self.auth();
+        let token = auth
+            .token(&self.base_url)
+            .await
+            .map_err(|error| self.of_auth(error))?;
+        match self.send(request(&self.http, &token)).await {
+            // The token ended early: once more with a new one.
+            Err(ApiError::Status { status: 401, .. }) => {
+                let fresh = auth
+                    .after_refusal(&self.base_url, &token)
+                    .await
+                    .map_err(|error| self.of_auth(error))?;
+                match self.send(request(&self.http, &fresh)).await {
+                    Err(ApiError::Status { status: 401, .. }) => {
+                        Err(ApiError::Refused(self.base_url.clone()))
                     }
+                    other => other,
                 }
-                Err(ApiError::Status { status: 401, .. }) => {
-                    return Err(ApiError::Refused(self.base_url.clone()));
-                }
-                other => return other,
             }
+            other => other,
         }
     }
 

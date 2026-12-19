@@ -296,8 +296,9 @@ Usage: archestra bridge start [options]
 Starts the MCP bridge. It connects MCP servers on this device to Archestra.
 
 It links this device to the Archestra of the current context, the one
-that commands use (`archestra context`), at the first start there. One MCP
-bridge runs at a time.
+that commands use (`archestra context`), with the sign-in of `archestra
+login`: no other approval. A device with no sign-in there signs in first,
+as `archestra login` does. One MCP bridge runs at a time.
 
 Options:
   --host <host>     The Archestra at this host. Its context becomes the
@@ -309,11 +310,12 @@ Options:
                     context.
   --config <path>   The config file. Default: the current context's.
   --foreground      Run in this terminal, not in the background.
-  --no-open         Print the approval URL; do not open the browser.
-                    Open it in a browser on this computer.
+  --no-open         For the sign-in: print the approval URL; do not open
+                    the browser. Open it in a browser on this computer.
   --setup-code <code>
                     From the command of the setup dialog in Archestra: it
-                    links this device with no browser. It works one time.
+                    signs this device in with no browser, as `archestra
+                    login --setup-code` does. It works one time.
   -h, --help        Show this text.
 
 The program signs in, installs itself as `archestra install` does, and turns
@@ -336,7 +338,7 @@ Stops the MCP bridge that runs in the background. Nothing else changes:
 - It stays stopped until `archestra bridge start`, or until the tray icon
   starts again.
 - archestra keeps running in the background and keeps itself up to date.
-- The config file and the device key stay: `archestra bridge start` starts
+- The config file and the device link stay: `archestra bridge start` starts
   it again with no sign-in.
 
 An MCP bridge that runs in a terminal (--foreground) is not in the
@@ -512,7 +514,7 @@ Removes Archestra from this device:
 - Closes the tray icon.
 - Stops the MCP bridge.
 - Asks each Archestra that this device is linked to to unlink it.
-- Deletes ~/.archestra/mcp-bridge (the config file with the device key, and
+- Deletes ~/.archestra/mcp-bridge (the config file with the device link, and
   the log files), ~/.archestra/tray, the contexts (~/.archestra/contexts.json
   and ~/.archestra/contexts), and the program in ~/.archestra/bin.
 - Takes the `archestra` command off your PATH.

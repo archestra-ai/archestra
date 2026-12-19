@@ -59,40 +59,40 @@ describe("desktopTunnelService", () => {
     });
 
     expect(await waiting).toBeNull();
-    // One device per user: the first is gone and its key no longer works.
+    // One device per user: the first is gone and its token no longer works.
     expect(await DesktopDeviceModel.findById(first.device.id)).toBeNull();
     await expect(
       desktopTunnelService.authenticate({
         tunnelId: first.tunnelId,
-        deviceKey: first.deviceKey,
+        token: first.deviceToken,
       }),
     ).rejects.toMatchObject({ statusCode: 401 });
     await expect(
       desktopTunnelService.authenticate({
         tunnelId: second.tunnelId,
-        deviceKey: second.deviceKey,
+        token: second.deviceToken,
       }),
     ).resolves.toMatchObject({ id: second.device.id });
   });
 
-  test("a device key stops working while the identity provider has its user deactivated", async ({
+  test("a device token stops working while the identity provider has its user deactivated", async ({
     makeOrganization,
     makeUser,
   }) => {
     const userId = (await makeUser()).id;
-    const { device, tunnelId, deviceKey } = await connectTestDevice({
+    const { device, tunnelId, deviceToken } = await connectTestDevice({
       organizationId: (await makeOrganization()).id,
       userId,
     });
 
     await expect(
-      desktopTunnelService.authenticate({ tunnelId, deviceKey }),
+      desktopTunnelService.authenticate({ tunnelId, token: deviceToken }),
     ).resolves.toMatchObject({ id: device.id });
 
     await UserModel.setSoftDeleted({ userId, softDeleted: new Date() });
     softDeletedUsers.invalidate(userId);
     await expect(
-      desktopTunnelService.authenticate({ tunnelId, deviceKey }),
+      desktopTunnelService.authenticate({ tunnelId, token: deviceToken }),
     ).rejects.toMatchObject({
       statusCode: 403,
       message: expect.stringContaining("deactivated"),
@@ -101,7 +101,7 @@ describe("desktopTunnelService", () => {
     await UserModel.setSoftDeleted({ userId, softDeleted: null });
     softDeletedUsers.invalidate(userId);
     await expect(
-      desktopTunnelService.authenticate({ tunnelId, deviceKey }),
+      desktopTunnelService.authenticate({ tunnelId, token: deviceToken }),
     ).resolves.toMatchObject({ id: device.id });
   });
 

@@ -3,11 +3,7 @@ import { promisify } from "node:util";
 import { gunzip } from "node:zlib";
 import AgentSetupItemModel from "@/models/agent-setup-item";
 import CodingSessionModel from "@/models/coding-session";
-import DesktopDeviceModel from "@/models/desktop-device";
-import {
-  DESKTOP_DEVICE_KEY_PREFIX,
-  desktopTunnelService,
-} from "@/services/desktop-mcp/desktop-tunnel";
+import { desktopDeviceOfToken } from "@/services/archestra-cli-grant";
 import { softDeletedUsers } from "@/services/soft-deleted-users";
 import { ApiError } from "@/types";
 import {
@@ -20,22 +16,18 @@ import {
 
 /**
  * The coding sessions, rule files and skills that a person's `archestra`
- * program uploads. The program signs each call with its device key, which
- * the sign-in of the computer gave it (the MCP bridge's sign-in): it needs no
- * connected client. The session belongs to the device's person, and only
- * they read it.
+ * program uploads. The program signs each call with a short-lived `device`
+ * token of its sign-in (its CLI grant), which names the computer's desktop
+ * device: it needs no connected client. The session belongs to the device's
+ * person, and only they read it.
  */
 class SessionUploadService {
-  /** The person and the device of the `Authorization: Bearer` device key. */
+  /** The person and the device of the `Authorization: Bearer` device token. */
   async caller(authorization: string | undefined): Promise<Caller> {
-    const key = authorization?.match(/^Bearer\s+(\S+)$/i)?.[1];
-    if (!key?.startsWith(DESKTOP_DEVICE_KEY_PREFIX)) {
-      throw new ApiError(401, NO_KEY);
-    }
-    const device = await DesktopDeviceModel.findByKeyHash(
-      desktopTunnelService.hashDeviceKey(key),
-    );
-    if (!device) throw new ApiError(401, UNKNOWN_KEY);
+    const token = authorization?.match(/^Bearer\s+(\S+)$/i)?.[1];
+    if (!token) throw new ApiError(401, NO_TOKEN);
+    const device = await desktopDeviceOfToken(token);
+    if (!device) throw new ApiError(401, UNKNOWN_TOKEN);
     if (await softDeletedUsers.isSoftDeleted(device.userId)) {
       throw new ApiError(403, DEACTIVATED);
     }
@@ -156,10 +148,9 @@ export type Caller = {
 
 // === internal ===
 
-const NO_KEY =
-  "Send the device key of the archestra program: Authorization: Bearer <key>.";
-const UNKNOWN_KEY =
-  "This device key is not valid. Sign in this computer again.";
+const NO_TOKEN =
+  "Send a device token of the archestra program: Authorization: Bearer <token>.";
+const UNKNOWN_TOKEN = "This sign-in is not valid. Run archestra login again.";
 const DEACTIVATED = "The identity provider deactivated this device's user.";
 const NOT_NAMED =
   "This file is not one the session named. Send the session first.";

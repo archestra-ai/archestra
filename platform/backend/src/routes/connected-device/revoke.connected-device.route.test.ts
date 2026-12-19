@@ -41,10 +41,11 @@ describe("DELETE /api/connected-devices/:id", () => {
       deviceName: "work-laptop",
       agents: ["claude-code", "codex"],
     });
-    const { device, deviceKey, tunnelId } = await connectTestDevice({
+    const { device, deviceToken, tunnelId } = await connectTestDevice({
       organizationId,
       userId: user.id,
       name: "work-laptop",
+      connectToken,
     });
 
     const response = await revoke(grantId);
@@ -59,10 +60,10 @@ describe("DELETE /api/connected-devices/:id", () => {
     const setups = await ConnectionSetupModel.findByGrantId(grantId);
     expect(setups).toHaveLength(2);
     expect(setups.every((setup) => setup.revokedAt !== null)).toBe(true);
-    // And the key of its MCP servers and session uploads.
+    // And the device of its MCP servers and session uploads, with its token.
     expect(await DesktopDeviceModel.findById(device.id)).toBeNull();
     await expect(
-      desktopTunnelService.authenticate({ tunnelId, deviceKey }),
+      desktopTunnelService.authenticate({ tunnelId, token: deviceToken }),
     ).rejects.toMatchObject({ statusCode: 401 });
     expect(await list()).toEqual([]);
 
@@ -89,7 +90,7 @@ describe("DELETE /api/connected-devices/:id", () => {
         },
         after: null,
       });
-      expect(JSON.stringify(rows)).not.toContain(deviceKey);
+      expect(JSON.stringify(rows)).not.toContain(deviceToken);
       expect(JSON.stringify(rows)).not.toContain(connectToken);
     });
   });
@@ -104,6 +105,7 @@ describe("DELETE /api/connected-devices/:id", () => {
       organizationId,
       userId: user.id,
       name: "work-laptop",
+      connectToken,
     });
     const failing = vi
       .spyOn(DesktopDeviceModel, "deleteForUser")
@@ -140,11 +142,9 @@ describe("DELETE /api/connected-devices/:id", () => {
       organizationId,
       userId: user.id,
       name: "home-desktop",
+      platform: "linux",
+      connectToken: desktop.connectToken,
     });
-    await db
-      .update(schema.desktopDevicesTable)
-      .set({ platform: "linux" })
-      .where(eq(schema.desktopDevicesTable.id, device.id));
 
     expect((await revoke(laptop.grantId)).statusCode).toBe(200);
 
@@ -157,19 +157,27 @@ describe("DELETE /api/connected-devices/:id", () => {
     ]);
   });
 
-  test("unlinks a device that has no sign-in of the app", async () => {
-    const { device, deviceKey, tunnelId } = await connectTestDevice({
-      organizationId,
-      userId: user.id,
-      name: "old-mini",
-    });
+  test("revokes a computer with nothing set up: its sign-in and its device", async () => {
+    const { device, deviceToken, tunnelId, grantId, connectToken } =
+      await connectTestDevice({
+        organizationId,
+        userId: user.id,
+        name: "old-mini",
+      });
+    expect(await list()).toMatchObject([
+      { id: grantId, name: "old-mini", agents: [] },
+    ]);
 
-    expect((await revoke(device.id)).statusCode).toBe(200);
+    expect((await revoke(grantId)).statusCode).toBe(200);
 
     expect(await DesktopDeviceModel.findById(device.id)).toBeNull();
     await expect(
-      desktopTunnelService.authenticate({ tunnelId, deviceKey }),
+      desktopTunnelService.authenticate({ tunnelId, token: deviceToken }),
     ).rejects.toMatchObject({ statusCode: 401 });
+    await expect(
+      authenticateArchestraCliConnectToken(connectToken),
+    ).rejects.toMatchObject({ statusCode: 401 });
+    expect(await list()).toEqual([]);
   });
 
   test("does not revoke another user's computer", async ({

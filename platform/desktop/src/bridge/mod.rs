@@ -8,8 +8,10 @@
 //! each, and whether it is on. The tunnel client keeps a
 //! copy in the config file and brings it up to date with a sync.
 //!
-//! [`prepare`] signs the device in and does the first sync. [`Bridge::run`]
-//! does the work until Archestra rejects the device key. [`start`] and
+//! [`prepare`] links the device to the sign-in of `archestra login` and does
+//! the first sync. [`Bridge::run`] does the work until Archestra refuses
+//! the device. Every call carries a short-lived token of the sign-in
+//! ([`DeviceAuth`]): the device keeps no key. [`start`] and
 //! [`stop`] are the commands `archestra bridge start` and
 //! `archestra bridge stop`.
 //!
@@ -34,6 +36,7 @@ pub(crate) mod command_line;
 pub mod config;
 mod control;
 pub mod control_plane;
+pub mod device_auth;
 mod dispatcher;
 pub(crate) mod files;
 mod http_server;
@@ -59,6 +62,7 @@ pub(crate) mod wait;
 pub(crate) mod win32;
 
 pub use backoff::Backoff;
+pub use device_auth::DeviceAuth;
 pub use state::{BridgeState, BridgeStatus, ServerState, ServerStatus, SyncState, Update};
 
 use channels::{ChannelMap, Supervisor};
@@ -142,11 +146,8 @@ pub struct StartOptions {
     /// The address of Archestra. Necessary only when no config file exists.
     pub url: Option<String>,
     pub config_path: PathBuf,
-    /// Open the approval page in the browser. The URL is printed always.
-    pub open_browser: bool,
-    /// From the command of a setup dialog in Archestra, which then approves
-    /// the sign-in in place: no approval page is opened.
-    pub setup_code: Option<String>,
+    /// Where the device's tokens come from: the sign-in of this computer.
+    pub auth: DeviceAuth,
 }
 
 /// What [`prepare`] made ready.
@@ -162,11 +163,15 @@ pub struct Prepared {
 
 /// Makes the device ready to run:
 ///
-/// 1. No config file: sign in and write the file.
+/// 1. No config file: link the device to the sign-in and write the file.
 /// 2. Sync: get the config of the device from Archestra and, when it has
 ///    other MCP entries than the file, write the file from it.
-/// 3. If Archestra rejects the device key in step 2: sign in again and do
+/// 3. If Archestra refuses the device in step 2 (another computer of the
+///    person was linked since, or the sign-in is new): link it again and do
 ///    step 2 again.
+///
+/// A computer with no sign-in gets [`sign_in::SignInError::SignedOut`]:
+/// `archestra login` is the one sign-in.
 ///
 /// If Archestra cannot be reached in step 2, the file stays as it is: the
 /// tunnel client runs the MCP servers of the last sync.
@@ -201,28 +206,27 @@ pub async fn prepare(options: &StartOptions) -> Result<Prepared, BridgeError> {
             if !config::is_secure_base_url(&base_url) {
                 return Err(BridgeError::InvalidUrl);
             }
-            let control_plane =
-                sign_in::sign_in(&http, &base_url, &sign_in_options(options)).await?;
+            let control_plane = sign_in::link(&options.auth, &http, &base_url).await?;
             let config = Config::new(control_plane);
             config.save(path)?;
-            info!(path = %path.display(), "signed in; wrote the config file");
+            info!(path = %path.display(), "linked the device; wrote the config file");
             config
         }
     };
-
-    let mut synced = sync_at_start(&http, &config.control_plane, path).await?;
-    if matches!(synced, StartSync::KeyRejected) {
-        // The terminal says it in plain words: the sign-in prints that the
-        // device is not authorized.
-        info!("Archestra rejected the device key; signing in again");
-        config.control_plane = sign_in::sign_in(
-            &http,
-            &config.control_plane.base_url,
-            &sign_in_options(options),
-        )
-        .await?;
+    // A file of a program from before keeps a device key: it is not used
+    // any more, and a secret does not stay in a file.
+    if !config.control_plane.api_key.is_empty() {
+        config.control_plane.api_key.clear();
         config.save(path)?;
-        synced = sync_at_start(&http, &config.control_plane, path).await?;
+    }
+
+    let mut synced = sync_at_start(&http, &config.control_plane, &options.auth, path).await?;
+    if matches!(synced, StartSync::KeyRejected) {
+        info!("Archestra refused the device; linking it to the sign-in again");
+        config.control_plane =
+            sign_in::link(&options.auth, &http, &config.control_plane.base_url).await?;
+        config.save(path)?;
+        synced = sync_at_start(&http, &config.control_plane, &options.auth, path).await?;
     }
     Ok(match synced {
         StartSync::Synced(synced) => Prepared {
@@ -246,13 +250,6 @@ pub async fn prepare(options: &StartOptions) -> Result<Prepared, BridgeError> {
     })
 }
 
-fn sign_in_options(options: &StartOptions) -> sign_in::SignInOptions<'_> {
-    sign_in::SignInOptions {
-        open_browser: options.open_browser,
-        setup_code: options.setup_code.as_deref(),
-    }
-}
-
 /// How the sync of [`prepare`] ended.
 enum StartSync {
     /// The sync was successful.
@@ -265,9 +262,10 @@ enum StartSync {
 async fn sync_at_start(
     http: &reqwest::Client,
     sign_in: &ControlPlaneConfig,
+    auth: &DeviceAuth,
     path: &Path,
 ) -> Result<StartSync, ConfigError> {
-    let control_plane = ControlPlane::new(http.clone(), sign_in);
+    let control_plane = ControlPlane::new(http.clone(), sign_in, auth.clone());
     match sync::sync(&control_plane, sign_in, path).await {
         Ok(synced) => {
             info!(path = %path.display(), "synced the config file from Archestra");
@@ -325,8 +323,10 @@ pub fn turn_off(config_path: &Path) -> io::Result<bool> {
 #[derive(Debug, Clone)]
 pub struct RunOptions {
     pub config_path: PathBuf,
-    /// The sign-in of the device, from the config file.
+    /// The link of the device, from the config file.
     pub control_plane: ControlPlaneConfig,
+    /// Where the device's tokens come from.
+    pub auth: DeviceAuth,
     pub timings: Timings,
     /// How the sync of [`prepare`] went.
     pub sync: SyncState,
@@ -370,7 +370,7 @@ impl Bridge {
     /// operation, polls Archestra, answers the commands, syncs the config
     /// file, and reports the state to Archestra and to the state file.
     ///
-    /// It returns only when Archestra rejects the device key (the status is
+    /// It returns only when Archestra refuses the device (the status is
     /// then [`BridgeStatus::SignedOut`]). Dropping the future stops the MCP
     /// servers.
     pub async fn run(&mut self) -> Result<(), BridgeError> {
@@ -383,7 +383,11 @@ impl Bridge {
             .no_proxy()
             .build()
             .map_err(BridgeError::LocalHttpClient)?;
-        let control_plane = Arc::new(ControlPlane::new(http, &options.control_plane));
+        let control_plane = Arc::new(ControlPlane::new(
+            http,
+            &options.control_plane,
+            options.auth.clone(),
+        ));
         let (channels_tx, channels_rx) = watch::channel(Arc::new(ChannelMap::new()));
         let (restarts_tx, restarts_rx) = mpsc::channel(RESTART_QUEUE);
         let control = Control {

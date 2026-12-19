@@ -48,32 +48,43 @@ import {
  * Codex with its tool calls direct, so the proxy sees each one.
  *
  * With a CLI grant, Codex gets the gateway's token from the program at each
- * connection (`http_headers_helper`), so the setup has no sign-in to run. A
- * Codex before `CODEX_HEADERS_HELPER_MIN_VERSION` keeps its own sign-in.
+ * connection (`http_headers_helper`), so the setup has no sign-in to run:
+ * the program's login is the only one. A Codex before
+ * `CODEX_HEADERS_HELPER_MIN_VERSION`, which has no such helper, gets no tools
+ * and a note to update Codex, never a sign-in of its own.
  *
  * Step ids are fixed: a later revision that changes a step keeps its id, so
  * the program can tell an update from a new step.
  */
 export function buildCodexPlan(input: ConnectPlanInput): ConnectPlan {
-  const ctx = input.context;
-  if (ctx.skills?.connectionPlugin) {
+  if (input.context.skills?.connectionPlugin) {
     // Only the ChatGPT desktop app's setup has a connection plugin.
     throw new Error("A Codex plan cannot install a connection plugin");
   }
   const grant = input.grant;
   const helperTooOld = Boolean(
-    grant && ctx.mcp && !hasHeadersHelper(grant.appVersion),
+    grant && input.context.mcp && !hasHeadersHelper(grant.appVersion),
   );
   const helper =
-    grant && ctx.mcp && !helperTooOld
+    grant && input.context.mcp && !helperTooOld
       ? gatewayHelper({
-          platform: ctx.platform,
+          platform: input.context.platform,
           baseUrl: input.plan.baseUrl,
-          mcpUrl: ctx.mcp.url,
+          mcpUrl: input.context.mcp.url,
         })
       : null;
+  // Under a grant the tools come only through the helper: with none, Codex
+  // gets no tools rather than a sign-in of its own.
+  const noHelper = Boolean(grant && input.context.mcp && !helper);
+  const ctx = noHelper ? { ...input.context, mcp: null } : input.context;
   const steps: ConnectStep[] = [
-    ...(helperTooOld ? [helperTooOldNote(grant?.appVersion ?? null)] : []),
+    ...(noHelper
+      ? [
+          helperTooOld
+            ? helperTooOldNote(grant?.appVersion ?? null)
+            : addressNote(),
+        ]
+      : []),
     ...(ctx.mcp ? toolsSteps(ctx, ctx.mcp, helper) : []),
     ...(ctx.proxy ? proxySteps(ctx.proxy) : []),
     ...(ctx.skills ? skillsSteps(ctx.skills) : []),
@@ -150,7 +161,16 @@ function helperTooOldNote(appVersion: string | null): ConnectStep {
     id: "codex.mcp.too-old",
     type: "note",
     level: "warn",
-    text: `${found}Codex ${CODEX_HEADERS_HELPER_MIN_VERSION} or later signs in to the tools with no browser. Update Codex, then run archestra connect codex again.`,
+    text: `${found}Codex ${CODEX_HEADERS_HELPER_MIN_VERSION} or later connects the tools, so only the rest is set up. Update Codex, then run archestra connect codex again.`,
+  };
+}
+
+function addressNote(): ConnectStep {
+  return {
+    id: "codex.mcp.address",
+    type: "note",
+    level: "warn",
+    text: "Codex cannot get the tools' access from archestra at this address, so only the rest is set up.",
   };
 }
 
@@ -161,8 +181,8 @@ function helperTooOldNote(appVersion: string | null): ConnectStep {
  * Windows, and gives it the home folder's variable of the system.
  *
  * `null`: an address that `cmd` cannot take as one word (the program
- * refuses the same in the helper of another app). Codex then keeps its own
- * sign-in.
+ * refuses the same in the helper of another app). Codex then gets no
+ * tools.
  */
 function gatewayHelper(params: {
   platform: SetupScriptContext["platform"];

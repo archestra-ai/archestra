@@ -1,7 +1,11 @@
 import { ARCHESTRA_CLI_OAUTH_CLIENT_ID } from "@archestra/shared";
 import { connectAgentLabel } from "@archestra/shared/connection-setup";
 import type { Transaction } from "@/database";
-import { ConnectionSetupModel, OAuthRefreshTokenModel } from "@/models";
+import {
+  ArchestraCliGrantModel,
+  ConnectionSetupModel,
+  OAuthRefreshTokenModel,
+} from "@/models";
 import DesktopDeviceModel from "@/models/desktop-device";
 import { revokeArchestraCliGrant } from "@/services/archestra-cli-grant";
 import {
@@ -17,45 +21,54 @@ import {
 /**
  * The computers the `archestra` app is signed in on for one user, most
  * recently active first. A computer is one sign-in of the app (a CLI
- * grant): its setups say which computer and which agents, and the device
- * the app registered with that sign-in says whether it is online, its
- * version and its MCP servers.
+ * grant, with its row in `archestra_cli_grants`): the grant says which
+ * computer, its setups which agents (none on a computer with nothing to
+ * set up), and the desktop device registered for the grant whether it is
+ * online, its version and its MCP servers.
  *
- * The device row has no link to the sign-in: both carry the hostname and
- * the system the same program reported, and that pairs them. A device with
- * no sign-in of the app (one from the earlier sign-in of the MCP bridge
- * alone) is a computer of its own.
+ * A device of no grant (one from the earlier sign-in of the MCP bridge
+ * alone) is paired with a grant by the hostname and the system the same
+ * program reported, else it is a computer of its own.
  */
 export async function listConnectedDevices(params: {
   organizationId: string;
   userId: string;
 }): Promise<ConnectedDeviceRecord[]> {
-  const [grants, setups, [desktop]] = await Promise.all([
+  const [live, grantRows, setups, [desktop], desktopRow] = await Promise.all([
     OAuthRefreshTokenModel.listLiveGrants({
       clientId: ARCHESTRA_CLI_OAUTH_CLIENT_ID,
       userId: params.userId,
     }),
+    ArchestraCliGrantModel.listForUser(params),
     ConnectionSetupModel.listOfGrantsForUser(params),
     listDesktopDevicesForUser(params),
+    DesktopDeviceModel.findByUserId(params.userId),
   ]);
+  const rows = new Map(grantRows.map((row) => [row.grantId, row]));
 
   const devices: ConnectedDeviceRecord[] = [];
-  // Newest use first, so a computer that signed in twice pairs its device
-  // with the sign-in it uses now.
-  const live = [...grants].sort(
+  // Newest use first, so a computer that signed in twice pairs a device of
+  // no grant with the sign-in it uses now.
+  const grants = [...live].sort(
     (a, b) => b.lastIssuedAt.getTime() - a.lastIssuedAt.getTime(),
   );
   let unpaired: DesktopDeviceView | null = desktop ?? null;
-  for (const grant of live) {
-    // Newest first. A grant of another organization has no setup here.
+  const deviceGrantId = desktopRow?.oauthGrantId ?? null;
+  for (const grant of grants) {
+    // A grant of another organization has no row here.
+    const row = rows.get(grant.grantId);
+    if (!row) continue;
+    // Newest first.
     const own = setups.filter((setup) => setup.oauthGrantId === grant.grantId);
     const named = own.find((setup) => setup.deviceName?.trim());
-    const newest = own[0];
-    if (!newest) continue;
-    const name = named?.deviceName?.trim() ?? null;
-    const platform = (named ?? newest).platform;
+    const name = row.deviceName?.trim() || named?.deviceName?.trim() || null;
+    const platform =
+      row.platform ?? (named ?? own[0])?.platform ?? unpaired?.platform;
     const paired =
-      unpaired && name && sameComputer(unpaired, { name, platform })
+      unpaired &&
+      (deviceGrantId
+        ? deviceGrantId === grant.grantId
+        : name && platform && sameComputer(unpaired, { name, platform }))
         ? unpaired
         : null;
     if (paired) unpaired = null;
@@ -64,10 +77,8 @@ export async function listConnectedDevices(params: {
       grantId: grant.grantId,
       desktopDeviceId: paired?.id ?? null,
       name: name ?? paired?.name ?? UNNAMED,
-      platform,
-      signedInAt: new Date(
-        Math.min(...own.map((setup) => setup.createdAt.getTime())),
-      ),
+      platform: platform ?? "linux",
+      signedInAt: row.createdAt,
       lastActiveAt: latest(grant.lastIssuedAt, paired?.lastPolledAt ?? null),
       agents: connectedAgents(own),
       ...reported(paired),
@@ -136,18 +147,19 @@ export async function findConnectedDeviceForAudit(
   id: string,
   organizationId: string,
 ): Promise<Record<string, unknown> | null> {
+  const grant = await ArchestraCliGrantModel.findByGrantId(id);
+  if (!grant || grant.organizationId !== organizationId) {
+    return DesktopDeviceModel.findByIdForAudit(id, organizationId);
+  }
   const setups = (await ConnectionSetupModel.findByGrantId(id)).filter(
     (setup) => setup.organizationId === organizationId,
   );
-  if (setups.length === 0) {
-    return DesktopDeviceModel.findByIdForAudit(id, organizationId);
-  }
   const named = setups.find((setup) => setup.deviceName?.trim());
   return {
     id,
-    name: named?.deviceName?.trim() ?? UNNAMED,
-    platform: (named ?? setups[0]).platform,
-    userId: setups[0].userId,
+    name: grant.deviceName?.trim() || named?.deviceName?.trim() || UNNAMED,
+    platform: grant.platform ?? (named ?? setups[0])?.platform ?? null,
+    userId: grant.userId,
     agents: connectedAgents(setups).map((agent) => agent.clientId),
   };
 }

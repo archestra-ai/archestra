@@ -4,15 +4,17 @@ import type { ConnectionSetupPlatform, DesktopDevice } from "@/types";
 
 class DesktopDeviceModel {
   /**
-   * Registers the device of a user. A user has one device: an earlier one is
-   * deleted, which makes its key invalid and drops its waiting MCP messages.
+   * Registers the device of a user for the CLI grant of their computer. A
+   * user has one device: an earlier one is deleted, which ends the tokens
+   * that named it and drops its waiting MCP messages.
    */
   static async replaceForUser(params: {
     organizationId: string;
     userId: string;
     name: string;
     platform: ConnectionSetupPlatform;
-    keyHash: string;
+    /** The CLI grant of the computer: the device ends with it. */
+    oauthGrantId: string;
   }): Promise<DesktopDevice> {
     return db.transaction(async (tx) => {
       await tx
@@ -35,6 +37,16 @@ class DesktopDeviceModel {
     return device ?? null;
   }
 
+  /** The desktop device of a CLI grant, if it registered one. */
+  static async findByGrantId(grantId: string): Promise<DesktopDevice | null> {
+    const [device] = await db
+      .select()
+      .from(schema.desktopDevicesTable)
+      .where(eq(schema.desktopDevicesTable.oauthGrantId, grantId))
+      .limit(1);
+    return device ?? null;
+  }
+
   static async findByUserId(userId: string): Promise<DesktopDevice | null> {
     const [device] = await db
       .select()
@@ -44,17 +56,6 @@ class DesktopDeviceModel {
     return device ?? null;
   }
 
-  static async findByKeyHash(keyHash: string): Promise<DesktopDevice | null> {
-    const [device] = await db
-      .select()
-      .from(schema.desktopDevicesTable)
-      .where(eq(schema.desktopDevicesTable.keyHash, keyHash))
-      .limit(1);
-    return device ?? null;
-  }
-
-  /** The ids of every device of an organization. */
-  /** The devices of an organization that polled since the given time. */
   static async findIdsPolledSince(params: {
     organizationId: string;
     since: Date;

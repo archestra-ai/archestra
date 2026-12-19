@@ -24,7 +24,7 @@ A desktop MCP server runs on a device that is linked to your account. Link your 
 1. Go to **Personal Settings → Device**, and click **Set up the MCP bridge**.
 2. Copy the command, and paste it in a terminal on your device. On Windows, click **Use the Windows command** and paste it in PowerShell.
 
-The command links the device to your account by itself, so there is nothing to approve. The dialog says when the device is linked, and the **Device** tab then shows it as **Online**.
+The command signs the device in to Archestra and links it to your account by itself, so there is nothing to approve. The dialog says when the device is linked, and the **Device** tab then shows it as **Online**.
 
 The command works once, for 30 minutes. Treat it like a password: whoever runs it first links their device to your account. If it expired, open the dialog again for a new one.
 

@@ -14,9 +14,10 @@ beta: "The MCP bridge is in Beta."
 
 You do not download it by hand: Archestra gives you a command made for your account. See [Link Your Device](/docs/mcp/servers/desktop#link-your-device).
 
-The first start on a device does three things:
+The first start on a device:
 
-- It links the device to your account. The command from Archestra links it by itself. Without that command, `archestra bridge start` opens Archestra in your browser, you click **Approve**, and the browser hands the sign-in back to the program. There is no code to compare.
+- It signs the device in to Archestra, and links it to your account. The command from Archestra does this by itself. Without that command, `archestra bridge start` signs in the way `archestra login` does: it opens Archestra in your browser, you click **Connect this computer**, and the browser hands the sign-in back to the program. There is no code to compare.
+- That one sign-in is all the device needs. The MCP bridge, the agents it connects and their access to the MCP gateway and the LLM proxy all get short-lived access from it, and the program renews it while it runs. You sign in again only after 30 days with the program not running, or after the device is revoked.
 - It puts the `archestra` command on your `PATH`. Open a new terminal to use it.
 - It turns auto-start on, so the MCP bridge starts each time you log in.
 

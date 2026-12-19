@@ -12,7 +12,8 @@ pub enum BridgeStatus {
     Connected,
     /// The last poll failed. The client tries again.
     Disconnected,
-    /// Archestra rejected the device key. The client does not poll.
+    /// Archestra refused the device, or the sign-in ended. The client does
+    /// not poll.
     SignedOut,
 }
 

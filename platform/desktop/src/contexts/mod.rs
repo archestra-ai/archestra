@@ -911,7 +911,7 @@ pub async fn remove(home: &Path, name: &str) -> Result<Removed, ContextError> {
                 .warnings
                 .push(format!("The MCP bridge could not be turned off: {error}"));
         }
-        removed.device = Some(remove::unlink(&config).await);
+        removed.device = Some(remove::unlink(home, &config).await);
         remove_bridge_config(&config);
     }
     let _ = fs::remove_dir_all(context.folder(home));
@@ -1063,7 +1063,7 @@ pub async fn unlink_all(home: &Path) -> io::Result<Vec<Unlinked>> {
     }
     let mut unlinked = Vec::new();
     for (name, config) in configs {
-        let removal = remove::unlink(&config).await;
+        let removal = remove::unlink(home, &config).await;
         if removal == DeviceRemoval::NotSignedIn {
             continue;
         }

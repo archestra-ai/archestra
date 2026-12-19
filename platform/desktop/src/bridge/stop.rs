@@ -3,7 +3,7 @@
 //! program still updates itself.
 //!
 //! The MCP bridge stays off, also after a new login, until `archestra bridge
-//! start`. The config file and the device key stay, so that start continues
+//! start`. The config file and the device link stay, so that start continues
 //! with no sign-in. An MCP bridge that runs in a terminal (`--foreground`) is
 //! not in the background: stop it there with Ctrl-C.
 

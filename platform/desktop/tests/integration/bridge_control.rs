@@ -73,8 +73,7 @@ async fn a_start_with_no_connection_runs_the_servers_of_the_config_file() {
     let prepared = archestra_desktop::bridge::prepare(&StartOptions {
         url: None,
         config_path: dir.config_path(),
-        open_browser: false,
-        setup_code: None,
+        auth: mock.fixed_auth(),
     })
     .await
     .expect("prepare");
@@ -84,6 +83,7 @@ async fn a_start_with_no_connection_runs_the_servers_of_the_config_file() {
     let mut bridge = Bridge::run(RunOptions {
         config_path: dir.config_path(),
         control_plane: prepared.config.control_plane,
+        auth: mock.fixed_auth(),
         timings: timings(),
         sync: prepared.sync,
         update: prepared.update,

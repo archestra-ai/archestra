@@ -1,15 +1,16 @@
-//! The device key of this computer at an Archestra: the uploads carry it.
-//! It is the key of the MCP bridge, in the bridge's config file of the
-//! context. Archestra keeps one device for each person, so the upload and
-//! the bridge share the key: a sign-in for the upload signs the bridge in
-//! too, and the other way round. An app connected to Archestra is not
-//! necessary.
+//! The device of this computer at an Archestra: the uploads and the MCP
+//! bridge are that device. It has no key of its own: the sign-in of
+//! `archestra login` links it, and every request carries a short-lived
+//! `device` token of that sign-in ([`crate::bridge::DeviceAuth`]). The link
+//! is in the bridge's config file of the context (the tunnel id). Archestra
+//! keeps one device for each person, so the upload and the bridge share it.
+//! An app connected to Archestra is not necessary.
 
 use std::path::Path;
 
+use crate::bridge::DeviceAuth;
 use crate::bridge::config::Config;
-use crate::bridge::sign_in::{SignInOptions, sign_in};
-use crate::contexts::{self, ContextError, same_address};
+use crate::contexts::{self, ContextError};
 
 #[derive(Debug, thiserror::Error)]
 pub enum DeviceError {
@@ -21,27 +22,18 @@ pub enum DeviceError {
     Files(String),
 }
 
-/// The device key of this computer at `base_url`, read now: a sign-in of
-/// the MCP bridge can change it at any time.
-pub(crate) fn key(home: &Path, base_url: &str) -> Option<String> {
-    let contexts = contexts::load(home).ready().ok()?;
-    let path = contexts.by_address(base_url)?.bridge_config_path(home)?;
-    let config = Config::load(&path).ok().flatten()?;
-    let control_plane = config.control_plane;
-    (same_address(&control_plane.base_url, base_url) && !control_plane.api_key.is_empty())
-        .then_some(control_plane.api_key)
+/// This computer holds the sign-in of `archestra login` for `base_url`.
+pub(crate) fn signed_in(home: &Path, base_url: &str) -> bool {
+    crate::grant::signed_in(home, &crate::connect::remote::origin_of(base_url)).is_some()
 }
 
-/// Signs this computer in to `base_url` and keeps the key in the bridge's
-/// config file of the context, with its MCP entries. A computer whose
-/// bridge never ran gets the bridge off: the sign-in is for the upload,
-/// and `archestra bridge start` turns the bridge on. The person approves
-/// the sign-in in the browser; the terminal shows the address.
-pub(crate) async fn sign_in_here(
-    home: &Path,
-    base_url: &str,
-    open_browser: bool,
-) -> Result<String, DeviceError> {
+/// Links the device of this computer to the sign-in for `base_url`, with no
+/// approval, and keeps the link in the bridge's config file of the context,
+/// with its MCP entries. A computer whose bridge never ran gets the bridge
+/// off: the link is for the upload, and `archestra bridge start` turns the
+/// bridge on. A computer with no sign-in signs in with `archestra login`
+/// first.
+pub(crate) async fn link_here(home: &Path, base_url: &str) -> Result<(), DeviceError> {
     let failed = |reason: String| DeviceError::SignIn {
         base_url: base_url.to_owned(),
         reason,
@@ -56,14 +48,12 @@ pub(crate) async fn sign_in_here(
     let existing = Config::load(&path).map_err(|error| failed(error.to_string()))?;
 
     let http = crate::bridge::http_client().map_err(|error| failed(error.to_string()))?;
-    let options = SignInOptions {
-        open_browser,
-        setup_code: None,
+    let auth = DeviceAuth::Grant {
+        home: home.to_owned(),
     };
-    let control_plane = sign_in(&http, base_url, &options)
+    let control_plane = crate::bridge::sign_in::link(&auth, &http, base_url)
         .await
         .map_err(|error| failed(error.to_string()))?;
-    let key = control_plane.api_key.clone();
 
     let files = |error: String| DeviceError::Files(error);
     let config = match existing {
@@ -82,5 +72,5 @@ pub(crate) async fn sign_in_here(
         .save(&path)
         .map_err(|error| files(error.to_string()))?;
     contexts::save(home, &contexts).map_err(|error| files(error.to_string()))?;
-    Ok(key)
+    Ok(())
 }

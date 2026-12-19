@@ -460,10 +460,15 @@ export const AUDIT_DECISIONS = {
     audited: false,
     reason: "MCP session-level transport state",
   },
+  archestraCliGrantsTable: {
+    audited: false,
+    reason:
+      "The sign-in of a user's own archestra program on one computer, written when its approval is redeemed; the approval (clientConnection.updated) and revoking the computer (desktopDevice.deleted) carry the audit signal",
+  },
   desktopDevicesTable: {
     audited: false,
     reason:
-      "A user's own tunnel client registration; the sign-in decision (desktopDeviceSignIn.updated) and removing the device (desktopDevice.deleted) carry the audit signal",
+      "A user's own tunnel client registration, from the sign-in of the archestra program on that computer; the approval of that sign-in (clientConnection.updated) and removing the device (desktopDevice.deleted) carry the audit signal",
   },
   desktopDeviceServersTable: {
     audited: false,

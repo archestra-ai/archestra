@@ -137,6 +137,7 @@ export {
   default as conversationSharesTable,
 } from "./conversation-share";
 export { default as costExportsTable } from "./cost-export";
+export { default as archestraCliGrantsTable } from "./archestra-cli-grant";
 export { default as desktopDevicesTable } from "./desktop-device";
 export { default as desktopDeviceServersTable } from "./desktop-device-server";
 export { default as desktopMcpRequestsTable } from "./desktop-mcp-request";

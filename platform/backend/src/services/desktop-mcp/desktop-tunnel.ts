@@ -1,7 +1,7 @@
-import { createHash } from "node:crypto";
 import config from "@/config";
 import DesktopDeviceModel from "@/models/desktop-device";
 import DesktopMcpRequestModel from "@/models/desktop-mcp-request";
+import { desktopDeviceOfToken } from "@/services/archestra-cli-grant";
 import {
   parseReportedProgram,
   type ReportedProgramValues,
@@ -15,9 +15,6 @@ import {
   type DesktopMcpJsonRpcMessage,
   type DesktopMcpRequest,
 } from "@/types";
-
-/** A device key is this prefix followed by the sign-in device code. */
-export const DESKTOP_DEVICE_KEY_PREFIX = "archestra_dev_";
 
 /**
  * How long a tool call waits for the MCP response of a device. The value is
@@ -44,10 +41,6 @@ class DesktopTunnelService {
     return `tunnel_${deviceId.replaceAll("-", "")}`;
   }
 
-  hashDeviceKey(deviceKey: string): string {
-    return createHash("sha256").update(deviceKey).digest("hex");
-  }
-
   isOnline(device: Pick<DesktopDevice, "lastPolledAt">): boolean {
     return (
       device.lastPolledAt !== null &&
@@ -61,25 +54,27 @@ class DesktopTunnelService {
     return new Date(Date.now() - DESKTOP_DEVICE_OFFLINE_AFTER_MS);
   }
 
-  /** Resolves the device a tunnel request speaks for, or rejects the request. */
+  /**
+   * Resolves the device a tunnel request speaks for, or rejects the request.
+   * The tunnel client sends a short-lived `device` token of its computer's
+   * CLI grant, which names the device.
+   */
   async authenticate(params: {
     tunnelId: string;
-    deviceKey: string | null;
+    token: string | null;
   }): Promise<DesktopDevice> {
-    if (!params.deviceKey?.startsWith(DESKTOP_DEVICE_KEY_PREFIX)) {
-      throw new ApiError(401, "A device key is required.");
+    if (!params.token) {
+      throw new ApiError(401, "A device token is required.");
     }
-    const device = await DesktopDeviceModel.findByKeyHash(
-      this.hashDeviceKey(params.deviceKey),
-    );
+    const device = await desktopDeviceOfToken(params.token);
     if (!device) {
       throw new ApiError(
         401,
-        "This device key is not valid. Sign in the device again.",
+        "This sign-in is not valid. Run archestra login again.",
       );
     }
     if (this.tunnelIdForDevice(device.id) !== params.tunnelId) {
-      throw new ApiError(403, "This device key is for a different tunnel.");
+      throw new ApiError(403, "This device token is for a different tunnel.");
     }
     if (await softDeletedUsers.isSoftDeleted(device.userId)) {
       throw new ApiError(

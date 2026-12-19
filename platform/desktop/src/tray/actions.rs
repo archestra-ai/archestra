@@ -370,9 +370,10 @@ enum Job {
     },
     /// A start or a stop of the MCP bridge.
     Bridge,
-    /// A start of the MCP bridge. The first one of a computer waits for
-    /// the person, who approves the link in the browser: it has Cancel
-    /// ([`model::BRIDGE_KEY`]).
+    /// A start of the MCP bridge. On a computer with no sign-in it runs
+    /// `archestra login` first, which waits for the person's one approval in
+    /// the browser: it has Cancel ([`model::BRIDGE_KEY`]). A signed-in
+    /// computer links its device with no approval.
     BridgeStart,
     /// A deployment connects or disconnects, with its clients and its MCP
     /// bridge.
@@ -1855,8 +1856,8 @@ fn keeps_setup(home: &Path, context: &Context, app: &App) -> bool {
 ///
 /// A start that the person cancelled is neither: they ended it, and the
 /// menu shows the MCP bridge as it was before. Nothing is taken back: a
-/// start that waits for the approval in the browser wrote nothing yet, and
-/// the next start finishes one that was past it.
+/// start that waits for the sign-in's approval in the browser wrote nothing
+/// yet, and the next start finishes one that was past it.
 fn bridge(job: Job, fallback: &str, cancel: Cancel, seams: &Seams<'_>) {
     let command = if job == Job::BridgeStart {
         "start"

@@ -20,7 +20,6 @@ import { copyToClipboard } from "@/lib/clipboard";
 import {
   type DesktopDevice,
   useDesktopDeviceSetupCode,
-  useDesktopDeviceSetupSignIn,
   useDesktopDevices,
 } from "@/lib/desktop-device.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
@@ -37,14 +36,15 @@ import { cn } from "@/lib/utils/tailwind";
  * the dialog around it.
  *
  * The command carries a setup code: copying it from here is the approval.
- * The program sends it with its sign-in and is linked at once, with no
- * approval page and nothing to compare; step 2 then names the device. The
- * code works once. Without a code (it could not be had) the program opens
- * the approval page in the browser.
+ * Running it signs the computer in to the app, the one sign-in everything on
+ * it uses, and links it, with no browser page and nothing to compare. The
+ * code works once. Without a code (it could not be had) the program signs in
+ * the way `archestra login` does, in the browser.
  *
  * `device` is the user's device once it is linked, null before. The caller
  * reads it live (`useDesktopDevices`), so the steps turn done by themselves:
- * the last one once the MCP bridge on it is online, not when it is approved.
+ * step 2 once the device is there, the last one once its MCP bridge is
+ * online.
  */
 export function McpBridgeSetup({ device }: { device: DesktopDevice | null }) {
   const appName = useAppName();
@@ -57,11 +57,6 @@ export function McpBridgeSetup({ device }: { device: DesktopDevice | null }) {
     command: "bridge",
   });
   const command = bridgeCommand(baseUrl, windows, setupCode ?? undefined);
-  // The device the command linked, read while the dialog waits for it.
-  const { data: linked } = useDesktopDeviceSetupSignIn({
-    setupCode,
-    enabled: device === null,
-  });
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!copied) return;
@@ -69,7 +64,7 @@ export function McpBridgeSetup({ device }: { device: DesktopDevice | null }) {
     return () => clearTimeout(timer);
   }, [copied]);
   const done = device?.online === true;
-  const deviceName = device?.name ?? linked?.deviceName ?? null;
+  const deviceName = device?.name ?? null;
   const approved = deviceName !== null;
 
   return (
@@ -123,12 +118,12 @@ export function McpBridgeSetup({ device }: { device: DesktopDevice | null }) {
                 <span className="font-medium text-foreground">
                   {deviceName}
                 </span>
-                <span> is linked to your account.</span>
+                <span>{` is signed in to ${appName} and linked to your account.`}</span>
               </>
             ) : setupCode ? (
-              "Your device links to your account by itself."
+              `Running it signs your device in to ${appName} and links it to your account.`
             ) : (
-              "Approve your device on the browser page it opens."
+              `Your device signs in to ${appName} on the browser page it opens.`
             )}
           </p>
         </SetupStep>

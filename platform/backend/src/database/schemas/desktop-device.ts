@@ -7,13 +7,15 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 import type { ConnectionSetupPlatform } from "@/types/connection-setup";
+import archestraCliGrantsTable from "./archestra-cli-grant";
 import organizationsTable from "./organization";
 import usersTable from "./user";
 
 /**
  * A user's computer that runs the tunnel client for desktop MCP servers.
- * The tunnel client identifies itself with a device key; only sha256(key) is
- * stored in `keyHash`.
+ * It belongs to the CLI grant of that computer (`oauthGrantId`): the tunnel
+ * client and the session uploads identify it with a short-lived `device`
+ * token of that grant, and it ends with the grant.
  *
  * A user has at most one device. The polls of the tunnel client keep
  * `lastPolledAt` recent. The MCP servers of the device are in
@@ -32,8 +34,19 @@ const desktopDevicesTable = pgTable(
     /** Hostname the tunnel client reported at sign-in. */
     name: text("name").notNull(),
     platform: text("platform").$type<ConnectionSetupPlatform>().notNull(),
-    /** sha256 hex of the raw device key; the raw key is never stored. */
-    keyHash: text("key_hash").notNull(),
+    /**
+     * The CLI grant the device belongs to. Revoking the grant deletes the
+     * device. Null only for a device registered before grants had one.
+     */
+    oauthGrantId: text("oauth_grant_id").references(
+      () => archestraCliGrantsTable.grantId,
+      { onDelete: "cascade" },
+    ),
+    /**
+     * Legacy: sha256 hex of a device key, from before devices used tokens of
+     * their grant. No longer written or read.
+     */
+    keyHash: text("key_hash"),
     lastPolledAt: timestamp("last_polled_at", { mode: "date" }),
     /**
      * The program the tunnel client reported with its last poll: its version,
@@ -53,6 +66,7 @@ const desktopDevicesTable = pgTable(
     // One device per user.
     uniqueIndex("desktop_devices_user_id_idx").on(table.userId),
     uniqueIndex("desktop_devices_key_hash_idx").on(table.keyHash),
+    index("desktop_devices_oauth_grant_id_idx").on(table.oauthGrantId),
     index("desktop_devices_org_id_idx").on(table.organizationId),
   ],
 );

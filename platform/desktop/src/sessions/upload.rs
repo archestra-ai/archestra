@@ -242,21 +242,21 @@ pub(crate) async fn run(
     Ok(progress)
 }
 
-/// Signs this computer in for the upload: with the sign-in of `archestra
-/// login` when there is one, else with an approval that the terminal, or the
-/// window of the tray icon, shows.
+/// Readies this computer for the upload: a computer with no sign-in signs in
+/// with `archestra login` (the one approval), then the device is linked to
+/// that sign-in, with nothing to approve.
 async fn sign_in_for_upload(home: &Path, api: &Api, sign_in: SignIn) -> Result<(), UploadError> {
-    // Signed in with `archestra login`: the device signs in with it, and
-    // there is nothing to approve.
-    let origin = crate::connect::remote::origin_of(api.base_url());
-    if crate::grant::signed_in(home, &origin).is_none() {
+    if !device::signed_in(home, api.base_url()) {
         println!(
             "Connect this computer to {} to upload the sessions.",
             api.base_url()
         );
+        let open_browser = matches!(sign_in, SignIn::Allowed { open_browser: true });
+        if !crate::grant::sign_in_with_login(home, api.base_url(), None, open_browser) {
+            return Err(ApiError::NotSignedIn(api.base_url().to_owned()).into());
+        }
     }
-    let open_browser = matches!(sign_in, SignIn::Allowed { open_browser: true });
-    device::sign_in_here(home, api.base_url(), open_browser).await?;
+    device::link_here(home, api.base_url()).await?;
     Ok(())
 }
 

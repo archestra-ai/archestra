@@ -21,6 +21,7 @@ fn signed_in_home(mock: &MockControlPlane) -> tempfile::TempDir {
         .save(&config_path)
         .expect("save");
     std::fs::write(layout::bridge_log_path(home.path()), "log").expect("write");
+    mock.sign_in_linked(home.path());
     home
 }
 

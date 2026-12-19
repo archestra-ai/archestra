@@ -204,6 +204,58 @@ describe("DELETE /api/connected-devices/:id", () => {
     expect(await tokensOf(second)).toEqual([]);
   });
 
+  test("keeps an agent's gateway sign-in for a computer of another organization, and claude.ai's hosted connector", async ({
+    makeOAuthClient,
+    makeOAuthAccessToken,
+    makeOrganization,
+    makeMember,
+  }) => {
+    const signIn = async (clientId: string, name: string) => {
+      await makeOAuthClient({ clientId, name });
+      await makeOAuthAccessToken(clientId, user.id);
+      return clientId;
+    };
+    const tokenCount = async (clientId: string) =>
+      (
+        await db
+          .select()
+          .from(schema.oauthAccessTokensTable)
+          .where(eq(schema.oauthAccessTokensTable.clientId, clientId))
+      ).length;
+    const laptop = await signInTestApp({
+      organizationId,
+      userId: user.id,
+      deviceName: "work-laptop",
+      agents: ["codex"],
+    });
+    // Codex on a computer of the user's other organization.
+    const other = await makeOrganization();
+    await makeMember(user.id, other.id);
+    await signInTestApp({
+      organizationId: other.id,
+      userId: user.id,
+      deviceName: "home-desktop",
+      agents: ["codex"],
+    });
+    const codex = await signIn(
+      "https://chatgpt.com/oauth/codex/a1b2c3/client.json",
+      "Codex",
+    );
+    // A Claude Desktop setup on the laptop, and claude.ai's web connector.
+    await db
+      .update(schema.connectionSetupsTable)
+      .set({ clientId: "claude-desktop" })
+      .where(eq(schema.connectionSetupsTable.oauthGrantId, laptop.grantId));
+    const hosted = await signIn(
+      "https://claude.ai/oauth/mcp-oauth-client-metadata",
+      "Claude",
+    );
+
+    expect((await revoke(laptop.grantId)).statusCode).toBe(200);
+    expect(await tokenCount(codex)).toBe(1);
+    expect(await tokenCount(hosted)).toBe(1);
+  });
+
   test("unlinks a device that has no sign-in of the app", async () => {
     const { device, deviceKey, tunnelId } = await connectTestDevice({
       organizationId,

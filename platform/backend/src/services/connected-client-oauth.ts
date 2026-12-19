@@ -41,6 +41,19 @@ export function connectClientForOAuthClient(
   );
 }
 
+/**
+ * Whether an OAuth client is a hosted connector of an agent (claude.ai's,
+ * from the web, mobile or Desktop alike): a sign-in on no one computer.
+ */
+export function isHostedOAuthClient(oauthClient: OAuthClientIdentity): boolean {
+  return OAUTH_RECOGNISED_CLIENT_IDS.some((id) =>
+    OAUTH_AGENTS[id].identities.some(
+      (identity: OAuthAgentIdentity) =>
+        identity.hosted === true && matchesIdentity(identity, oauthClient),
+    ),
+  );
+}
+
 function matchesIdentity(
   identity: OAuthAgentIdentity,
   oauthClient: OAuthClientIdentity,

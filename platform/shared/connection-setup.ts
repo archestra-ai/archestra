@@ -292,6 +292,11 @@ export interface OAuthAgentIdentity {
   clientIdPattern?: string;
   clientNamePattern?: string;
   redirectUri?: string;
+  /**
+   * A hosted connector, such as claude.ai's: its sign-in is on no one
+   * computer, so revoking a computer leaves it.
+   */
+  hosted?: boolean;
 }
 
 /**
@@ -333,7 +338,10 @@ export const OAUTH_AGENTS = {
         clientNamePattern: "^Claude Desktop \\(.*\\)$",
         redirectUri: "http://127.0.0.1:53280/callback",
       },
-      { clientId: "https://claude.ai/oauth/mcp-oauth-client-metadata" },
+      {
+        clientId: "https://claude.ai/oauth/mcp-oauth-client-metadata",
+        hosted: true,
+      },
     ],
   },
   // DCR as "Cursor". The app and the command-line agent of Cursor 3.30

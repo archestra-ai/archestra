@@ -391,7 +391,8 @@ class ConnectionSetupModel {
    * grant signed in on.
    */
   static async listOfGrantsForUser(params: {
-    organizationId: string;
+    /** Only setups of this organization; with none, of every organization. */
+    organizationId?: string;
     userId: string;
   }): Promise<ConnectionSetup[]> {
     const table = schema.connectionSetupsTable;
@@ -400,7 +401,9 @@ class ConnectionSetupModel {
       .from(table)
       .where(
         and(
-          eq(table.organizationId, params.organizationId),
+          params.organizationId
+            ? eq(table.organizationId, params.organizationId)
+            : undefined,
           eq(table.userId, params.userId),
           isNotNull(table.oauthGrantId),
         ),

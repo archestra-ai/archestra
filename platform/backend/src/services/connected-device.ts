@@ -8,7 +8,10 @@ import {
 } from "@/models";
 import DesktopDeviceModel from "@/models/desktop-device";
 import { revokeArchestraCliGrant } from "@/services/archestra-cli-grant";
-import { connectClientForOAuthClient } from "@/services/connected-client-oauth";
+import {
+  connectClientForOAuthClient,
+  isHostedOAuthClient,
+} from "@/services/connected-client-oauth";
 import {
   type DesktopDeviceView,
   listDesktopDevicesForUser,
@@ -114,15 +117,15 @@ export async function revokeConnectedDevice(params: {
   organizationId: string;
   userId: string;
 }): Promise<boolean> {
-  const devices = await listConnectedDevices(params);
-  const device = devices.find((candidate) => candidate.id === params.id);
+  const device = (await listConnectedDevices(params)).find(
+    (candidate) => candidate.id === params.id,
+  );
   if (!device) return false;
   const { desktopDeviceId } = device;
-  const elsewhere = new Set(
-    devices
-      .filter((other) => other.id !== device.id)
-      .flatMap((other) => other.agents.map((agent) => agent.clientId)),
-  );
+  const elsewhere = await agentsOnOtherComputers({
+    userId: params.userId,
+    grantId: device.grantId,
+  });
   const leaving = new Set<string>(
     device.agents
       .map((agent) => agent.clientId)
@@ -142,6 +145,8 @@ export async function revokeConnectedDevice(params: {
       tx,
     });
     for (const client of signedIn) {
+      // A hosted connector (claude.ai on the web) is on no computer.
+      if (isHostedOAuthClient(client)) continue;
       const agent = connectClientForOAuthClient(client);
       if (agent && leaving.has(agent)) {
         await OAuthClientModel.revokeUserGrant({
@@ -188,6 +193,33 @@ export async function findConnectedDeviceForAudit(
 }
 
 // === Internal helpers
+
+/**
+ * The agents the app connected on the user's other computers, in every
+ * organization: an agent's own gateway sign-in is the user's, not one
+ * organization's.
+ */
+async function agentsOnOtherComputers(params: {
+  userId: string;
+  grantId: string | null;
+}): Promise<Set<string>> {
+  const [grants, setups] = await Promise.all([
+    OAuthRefreshTokenModel.listLiveGrants({
+      clientId: ARCHESTRA_CLI_OAUTH_CLIENT_ID,
+      userId: params.userId,
+    }),
+    ConnectionSetupModel.listOfGrantsForUser({ userId: params.userId }),
+  ]);
+  const others = new Set(
+    grants
+      .map((grant) => grant.grantId)
+      .filter((grantId) => grantId !== params.grantId),
+  );
+  const theirs = setups.filter(
+    (setup) => setup.oauthGrantId !== null && others.has(setup.oauthGrantId),
+  );
+  return new Set(connectedAgents(theirs).map((agent) => agent.clientId));
+}
 
 /** For a sign-in whose app reported no hostname. */
 const UNNAMED = "Unnamed computer";

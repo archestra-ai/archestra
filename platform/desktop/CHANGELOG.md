@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.7](https://github.com/archestra-ai/archestra/compare/archestra-desktop-v0.5.6...archestra-desktop-v0.5.7) (2026-12-19)
+
+
+### Features
+
+* **desktop:** name the local app line Open Archestra and put it at the top of the tray menu ([#12651](https://github.com/archestra-ai/archestra/issues/12651)) ([7ee97c7](https://github.com/archestra-ai/archestra/commit/7ee97c73d611c86e88f2c4f02ba7c22d141d13f2))
+
 ## [0.5.6](https://github.com/archestra-ai/archestra/compare/archestra-desktop-v0.5.5...archestra-desktop-v0.5.6) (2026-12-19)
 
 

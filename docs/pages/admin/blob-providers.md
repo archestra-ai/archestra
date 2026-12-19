@@ -1,34 +1,36 @@
 ---
 title: Blob Providers
-description: Connect an Amazon S3 bucket, a Google Cloud Storage bucket, or an Azure Blob Storage container once, so features that write files, such as scheduled cost exports, send them there
+description: Connect an Amazon S3 bucket, a Google Cloud Storage bucket, an Azure Blob Storage container, or a mounted volume once, so features that store files, such as uploaded files and scheduled cost exports, use it
 order: 6
 ---
 
 <!-- Renaming/deleting this file? Add a redirect in docs/redirects.json. -->
 <!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
-Connect your organization's bucket once, and Archestra features that write files send them there: [scheduled cost exports](/docs/llm-proxy/cost-controls/exports#schedule-exports-to-object-storage) and the [log archive](/docs/insights/logs#archive-old-logs). A feature picks the provider by name and never sees its credentials, so nobody pastes cloud keys into each feature. On AWS, Google Cloud, and Azure, Archestra can sign in as its own pod identity, so there is no key to store or rotate.
+Connect your organization's bucket once, and Archestra features that store files use it: [uploaded files](#file-storage), [scheduled cost exports](/docs/llm-proxy/cost-controls/exports#schedule-exports-to-object-storage) and the [log archive](/docs/insights/logs#archive-old-logs). A feature picks the provider by name and never sees its credentials, so nobody pastes cloud keys into each feature. On AWS, Google Cloud, and Azure, Archestra can sign in as its own pod identity, so there is no key to store or rotate.
 
-A blob provider writes to one of three stores:
+A blob provider writes to one of four stores:
 
 | Provider | Writes to | A file's location |
 | --- | --- | --- |
 | Amazon S3 | An S3 bucket, or an S3-compatible store such as MinIO, Cloudflare R2, or Ceph | `s3://<bucket>/<key>` |
 | Google Cloud Storage | A Cloud Storage bucket | `gs://<bucket>/<key>` |
 | Azure Blob Storage | A container in a storage account | `https://<account>.blob.core.windows.net/<container>/<key>` |
+| Filesystem (mounted volume) | The volume mounted at `/data/archestra_results` in the Archestra pods | `/data/archestra_results/<organization id>/<folder>/<key>` |
 
 ## Add a Blob Provider
 
 Add one provider per bucket or container, and every feature that writes files can pick it. Viewing blob providers requires [`organizationSettings:read`](/docs/reference/permissions#organizationSettings:read). Adding, changing, testing, or deleting one requires [`organizationSettings:update`](/docs/reference/permissions#organizationSettings:update).
 
-1. Grant access to the identity Archestra signs in as. See [Amazon S3](#set-up-amazon-s3), [Google Cloud Storage](#set-up-google-cloud-storage), or [Azure Blob Storage](#set-up-azure-blob-storage).
+1. Grant access to the identity Archestra signs in as. See [Amazon S3](#set-up-amazon-s3), [Google Cloud Storage](#set-up-google-cloud-storage), or [Azure Blob Storage](#set-up-azure-blob-storage). For a volume, see [a mounted volume](#set-up-a-mounted-volume).
 2. Go to **Settings → Blob Providers** and click **Add blob provider**.
 3. Pick the **Provider** and enter a **Name**, such as `finops-bucket`. Features list the provider by this name, so it is unique in the organization.
 4. Enter where files go:
    - Amazon S3: the **Bucket**, without `s3://`, and its **Region**, such as `eu-west-1`.
    - Google Cloud Storage: the **Bucket**, without `gs://`.
    - Azure Blob Storage: the **Storage account** and the **Container**.
-5. Pick the **Authentication** method and fill in its fields.
+   - Filesystem: optionally a **Folder** on the mounted volume.
+5. Pick the **Authentication** method and fill in its fields. A mounted volume has none.
 6. Optionally, open **Advanced** and set a **Key prefix**: a folder that every object Archestra writes goes under. The custom endpoint, path-style addressing, external ID, and session token are there too.
 7. Click **Add**.
 
@@ -41,7 +43,17 @@ What to know:
 
 - Secrets go to Archestra's [secret storage](/docs/admin/deployment/secret-storage) and are never shown again. When you edit a provider, leave a secret field empty to keep the stored value.
 - A provider's type cannot change after it is created. Add a new provider instead.
-- Deleting a provider that a cost export or the log archive uses asks for another provider to move them to. With no other provider, it cannot be deleted. Logs already archived to it stay in the bucket, but Logs can no longer open them.
+- Deleting a provider that a cost export, the log archive, or file storage uses asks for another provider to move them to. With no other provider, it cannot be deleted. Logs already archived to it stay in the bucket, but Logs can no longer open them.
+- A provider that holds uploaded files cannot be deleted, and its bucket, container, directory, endpoint, and key prefix cannot change: the files are found by them. Delete the files first, or add another provider for the new destination.
+
+## File Storage
+
+Files that users upload and agents save are stored in the database by default. To keep them in your own bucket or volume instead, go to **Settings → Agents → File Storage** and pick a blob provider. Changing it requires [`organizationSettings:update`](/docs/reference/permissions#organizationSettings:update).
+
+- The choice applies to new files. A file stays where it was written and stays readable there, so you can switch providers, or back to **Database**, at any time.
+- A personal file is stored under `<email>/<conversation>/<filename>`, and a project's file under `<project>/<filename>`, inside the provider's key prefix.
+- A file you put into a project's folder by hand shows up in that project's files.
+- The identity needs to list objects as well as write, read, and delete them. On Amazon S3, add `s3:ListBucket` on the bucket to the [bucket policy](#grant-bucket-access).
 
 ## Test a Provider
 
@@ -126,6 +138,28 @@ Under **Advanced**, set **Custom endpoint** to the store's S3 API URL and turn o
 | Cloudflare R2 | `https://<account-id>.r2.cloudflarestorage.com`, with region `auto` |
 
 **Region** is still required. Use the value the store documents for S3 clients. The endpoint must start with `http://` or `https://`, and Archestra's pods must reach it over the network.
+
+## Set Up a Mounted Volume
+
+A filesystem blob provider stores each object as a plain file on a volume, so you can browse the files and back them up with the volume. Use it when you have no object store. With more than one pod, a bucket is simpler: a volume must be shared by all of them.
+
+The volume's path is fixed at `/data/archestra_results`. Each organization writes in its own directory there, named by its ID, and a provider picks only a folder inside that directory. An admin cannot point Archestra at other files on the pod or at another organization's files.
+
+1. Mount a volume at `/data/archestra_results` in every web and worker pod. With more than one pod it must be `ReadWriteMany`. The Helm chart does this for you:
+
+   ```yaml
+   archestra:
+     fileStorage:
+       provider: filesystem
+       filesystem:
+         mountPath: /data/archestra_results
+         accessModes:
+           - ReadWriteMany
+   ```
+
+2. Add the provider, with an optional **Folder**. With the chart values above you can skip this: on startup Archestra adds a provider named **File storage (from environment)** for the volume and selects it for uploaded files in every organization that has not picked one. That provider keeps the layout of earlier releases, with files at the top of the volume for every organization, so files stored before the upgrade stay where they are.
+
+If nothing is mounted at `/data/archestra_results`, the connection test, uploads and downloads fail with "No volume is mounted" rather than using the pod's own disk. The connection test only proves that the pod that ran it has the volume: if that error appears on some requests, a pod is running without it.
 
 ## Set Up Google Cloud Storage
 

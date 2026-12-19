@@ -1,3 +1,6 @@
+import * as fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { type Action, ADMIN_ROLE_NAME, type Resource } from "@archestra/shared";
 import { requiredEndpointPermissionsMap } from "@archestra/shared/access-control";
 import { S3Client } from "@aws-sdk/client-s3";
@@ -11,10 +14,17 @@ import { registerAuditLogHook } from "@/middleware/audit-log-hook";
 import AuditLogModel from "@/models/audit-log";
 import BlobProviderModel from "@/models/blob-provider";
 import CostExportModel from "@/models/cost-export";
+import OrganizationModel from "@/models/organization";
 import { secretManager } from "@/secrets-manager";
 import { costExportService } from "@/services/cost-export";
+import { fileStore } from "@/skills-sandbox/file-store";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { FakeS3Client } from "@/test/fake-s3-client";
+import {
+  selectFileStorage,
+  storeFilesOnFilesystem,
+  useFilesystemVolume,
+} from "@/test/file-storage";
 import { ApiError, type User } from "@/types";
 import { drainBackgroundWork } from "@/utils/background-work";
 import blobProviderRoutes from "./blob-provider.routes";
@@ -316,6 +326,8 @@ describe("blob provider routes", () => {
       costExports: ["daily"],
       logArchive: false,
       archivedLogs: { interactions: 0, mcpToolCalls: 0 },
+      fileStorage: false,
+      storedFiles: 0,
     });
     expect(response.statusCode).toBe(409);
     expect(
@@ -441,6 +453,244 @@ describe("blob provider routes", () => {
   });
 
   // ===== Helpers =====
+
+  describe("file storage", () => {
+    async function createBucket(name: string): Promise<string> {
+      const response = await create({
+        name,
+        config: s3Config({ authMethod: "default_chain" }),
+      });
+      expect(response.statusCode).toBe(200);
+      return response.json().id;
+    }
+
+    async function upload(filename: string) {
+      return fileStore.put({
+        organizationId,
+        userId: user.id,
+        projectId: null,
+        conversationId: null,
+        filename,
+        mimeType: "text/plain",
+        sizeBytes: 5,
+        data: Buffer.from("hello"),
+      });
+    }
+
+    async function usedBy(id: string) {
+      const listed = await app.inject({
+        method: "GET",
+        url: "/api/blob-providers",
+      });
+      return listed
+        .json()
+        .find((provider: { id: string }) => provider.id === id).usedBy;
+    }
+
+    test("reports whether file storage writes to a provider and how many files it holds", async () => {
+      const id = await createBucket("files");
+      await selectFileStorage(organizationId, id);
+      await upload("a.txt");
+      await upload("b.txt");
+
+      expect(await usedBy(id)).toMatchObject({
+        fileStorage: true,
+        storedFiles: 2,
+      });
+    });
+
+    test("refuses to delete a provider that holds files, even with another to move to", async () => {
+      const id = await createBucket("files");
+      const other = await createBucket("other");
+      await selectFileStorage(organizationId, id);
+      const file = await upload("kept.txt");
+
+      const response = await app.inject({
+        method: "DELETE",
+        url: `/api/blob-providers/${id}?moveTo=${other}`,
+      });
+
+      expect(response.statusCode).toBe(409);
+      expect(response.json().error.message).toContain("holds 1 uploaded file");
+      expect(
+        (
+          await fileStore.get({
+            ref: file.id,
+            organizationId,
+            userId: user.id,
+          })
+        )?.data.toString(),
+      ).toBe("hello");
+    });
+
+    test("moves file storage to another provider when the selected one is deleted", async () => {
+      const id = await createBucket("files");
+      const other = await createBucket("other");
+      await selectFileStorage(organizationId, id);
+
+      const refused = await app.inject({
+        method: "DELETE",
+        url: `/api/blob-providers/${id}`,
+      });
+      expect(refused.statusCode).toBe(409);
+      expect(refused.json().error.message).toContain("file storage");
+
+      const moved = await app.inject({
+        method: "DELETE",
+        url: `/api/blob-providers/${id}?moveTo=${other}`,
+      });
+      expect(moved.statusCode).toBe(200);
+      expect(
+        await OrganizationModel.getFileStorageBlobProviderId(organizationId),
+      ).toBe(other);
+    });
+
+    test("refuses to point a provider that holds files at another destination", async () => {
+      const id = await createBucket("files");
+      await selectFileStorage(organizationId, id);
+      await upload("kept.txt");
+
+      const moved = await app.inject({
+        method: "PUT",
+        url: `/api/blob-providers/${id}`,
+        payload: {
+          config: {
+            ...s3Config({ authMethod: "default_chain" }),
+            bucket: "elsewhere",
+          },
+        },
+      });
+      expect(moved.statusCode).toBe(409);
+
+      // Its name and sign-in stay editable: they don't move the files.
+      const renamed = await app.inject({
+        method: "PUT",
+        url: `/api/blob-providers/${id}`,
+        payload: { name: "files-renamed" },
+      });
+      expect(renamed.statusCode).toBe(200);
+    });
+  });
+
+  describe("filesystem providers", () => {
+    let volume: string;
+    let restoreVolume: () => void;
+
+    beforeEach(async () => {
+      volume = await fs.mkdtemp(path.join(os.tmpdir(), "blob-provider-fs-"));
+      restoreVolume = useFilesystemVolume(volume);
+    });
+    afterEach(async () => {
+      restoreVolume();
+      await fs.rm(volume, { recursive: true, force: true });
+    });
+
+    test("adds a folder on the mounted volume, after writing a test file there", async () => {
+      const response = await create({
+        name: "volume",
+        config: { type: "filesystem", keyPrefix: "/team-files/" },
+      });
+
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toMatchObject({
+        type: "filesystem",
+        hasCredentials: false,
+        config: {
+          type: "filesystem",
+          keyPrefix: "team-files",
+          scope: "organization",
+        },
+      });
+      // In the organization's own directory; the test object and its folders
+      // are gone again.
+      expect(
+        await fs.readdir(path.join(volume, organizationId, "team-files")),
+      ).toEqual([]);
+    });
+
+    test("can't be pointed at the volume's top, shared by every organization", async () => {
+      const response = await create({
+        name: "volume",
+        config: { type: "filesystem", keyPrefix: "", scope: "volume" },
+      });
+
+      expect(response.statusCode).toBe(200);
+      expect(response.json().config.scope).toBe("organization");
+    });
+
+    test.each(["../etc", "a//b", "a/./b", "a\\b"])(
+      "refuses the folder %j",
+      async (keyPrefix) => {
+        const response = await create({
+          name: "volume",
+          config: { type: "filesystem", keyPrefix },
+          skipConnectionTest: true,
+        });
+
+        expect(response.statusCode).toBe(400);
+      },
+    );
+
+    test("refuses a new folder once the provider holds files", async () => {
+      const created = await create({
+        name: "volume",
+        config: { type: "filesystem", keyPrefix: "one" },
+      });
+      const { id } = created.json();
+      await selectFileStorage(organizationId, id);
+      await fileStore.put({
+        organizationId,
+        userId: user.id,
+        projectId: null,
+        conversationId: null,
+        filename: "kept.txt",
+        mimeType: "text/plain",
+        sizeBytes: 5,
+        data: Buffer.from("hello"),
+      });
+
+      const moved = await app.inject({
+        method: "PUT",
+        url: `/api/blob-providers/${id}`,
+        payload: { config: { type: "filesystem", keyPrefix: "two" } },
+      });
+      expect(moved.statusCode).toBe(409);
+    });
+
+    test("an edit keeps the provider created from the environment at the volume's top", async () => {
+      const provider = await storeFilesOnFilesystem({
+        organizationId,
+        scope: "volume",
+      });
+
+      const edited = await app.inject({
+        method: "PUT",
+        url: `/api/blob-providers/${provider.id}`,
+        payload: { config: { type: "filesystem", keyPrefix: "" } },
+      });
+
+      expect(edited.statusCode).toBe(200);
+      expect(edited.json().config).toEqual({
+        type: "filesystem",
+        keyPrefix: "",
+        scope: "volume",
+      });
+    });
+
+    test("says the volume is missing when nothing is mounted", async () => {
+      await fs.rm(volume, { recursive: true, force: true });
+
+      const response = await create({
+        name: "volume",
+        config: { type: "filesystem", keyPrefix: "" },
+      });
+
+      expect(response.statusCode).toBe(400);
+      expect(response.json().error.message).toContain("No volume is mounted");
+      // Nothing was created in its place on the pod's own disk.
+      await expect(fs.stat(volume)).rejects.toThrow();
+    });
+  });
 
   function create(payload: Record<string, unknown>) {
     return app.inject({ method: "POST", url: "/api/blob-providers", payload });

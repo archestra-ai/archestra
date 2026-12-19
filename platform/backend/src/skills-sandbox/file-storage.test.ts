@@ -2,16 +2,12 @@ import * as fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import config from "@/config";
+import { FilesystemBlobProvider } from "@/blob-providers/filesystem-blob-provider";
+import { useFilesystemVolume } from "@/test/file-storage";
 import type { StoredBlobRow } from "@/types";
+import { BlobProviderObjectStore } from "./blob-provider-object-store";
 import { UnsafePathError } from "./file-path";
-import {
-  deleteRowBytes,
-  FilesystemObjectStore,
-  getObjectStore,
-  readRowBytes,
-  storageFilename,
-} from "./file-storage";
+import { deleteRowBytes, readRowBytes, storageFilename } from "./file-storage";
 import {
   FileBytesMissingError,
   FilePathConflictError,
@@ -25,12 +21,7 @@ function userScope(
   return { kind: "user", userId: "u1", label, conversationId };
 }
 
-describe("readRowBytes / getObjectStore (inline db provider)", () => {
-  test("getObjectStore is null under the db provider", () => {
-    expect(config.fileStorage.provider).toBe("db");
-    expect(getObjectStore()).toBeNull();
-  });
-
+describe("readRowBytes (inline db rows)", () => {
   test("reads inline bytes (pg Buffer)", async () => {
     const bytes = await readRowBytes({
       data: Buffer.from("abc"),
@@ -54,20 +45,29 @@ describe("readRowBytes / getObjectStore (inline db provider)", () => {
 
   test("deleteRowBytes is a no-op for inline db blobs", async () => {
     await expect(
-      deleteRowBytes({ provider: "db", objectKey: null }),
+      deleteRowBytes({ storageProvider: "db", objectKey: null }),
     ).resolves.toBeUndefined();
   });
 });
 
-describe("FilesystemObjectStore", () => {
+describe("BlobProviderObjectStore on a filesystem blob provider", () => {
   let root: string;
-  let store: FilesystemObjectStore;
+  let store: BlobProviderObjectStore;
+  let restoreVolume: () => void;
 
   beforeEach(async () => {
     root = await fs.mkdtemp(path.join(os.tmpdir(), "fos-"));
-    store = new FilesystemObjectStore(() => root);
+    restoreVolume = useFilesystemVolume(root);
+    store = new BlobProviderObjectStore(
+      new FilesystemBlobProvider({
+        organizationId: "org",
+        // The volume's top, so raw files dropped there are the store's.
+        config: { type: "filesystem", keyPrefix: "", scope: "volume" },
+      }),
+    );
   });
   afterEach(async () => {
+    restoreVolume();
     await fs.rm(root, { recursive: true, force: true });
   });
 
@@ -195,16 +195,19 @@ describe("FilesystemObjectStore", () => {
     await fs.writeFile(path.join(outside, "f.txt"), "leak");
     await fs.symlink(outside, path.join(root, "evil"));
     try {
+      // What the symlink leads to is not an object of this store.
       await expect(store.read("evil/f.txt")).rejects.toBeInstanceOf(
-        UnsafePathError,
+        FileBytesMissingError,
       );
+      expect(await store.enumerate(userScope("evil"))).toEqual([]);
       await expect(
         store.write({
           scope: userScope("evil"),
           name: "x.txt",
           data: Buffer.from("x"),
         }),
-      ).rejects.toBeInstanceOf(UnsafePathError);
+      ).rejects.toThrow(/resolves outside the root/);
+      expect(await fs.readdir(outside)).toEqual(["f.txt"]);
     } finally {
       await fs.rm(outside, { recursive: true, force: true });
     }
@@ -237,48 +240,6 @@ describe("FilesystemObjectStore", () => {
     const b = objects.find((o) => o.name === "b.txt");
     expect(b?.key).toBe("user@example.com/b.txt");
     expect(b?.size).toBe(2);
-  });
-});
-
-describe("readRowBytes per-row dispatch", () => {
-  let root: string;
-  let savedRoot: string;
-
-  beforeEach(async () => {
-    root = await fs.mkdtemp(path.join(os.tmpdir(), "fos-router-"));
-    savedRoot = config.fileStorage.filesystemRoot;
-    // point the filesystem store at the temp root; provider stays "db" so this
-    // proves readRowBytes dispatches per ROW, not by the active provider.
-    config.fileStorage.filesystemRoot = root;
-  });
-  afterEach(async () => {
-    config.fileStorage.filesystemRoot = savedRoot;
-    await fs.rm(root, { recursive: true, force: true });
-  });
-
-  test("a filesystem row reads from the store even while the provider is db", async () => {
-    expect(config.fileStorage.provider).toBe("db");
-    const { key } = await new FilesystemObjectStore(() => root).write({
-      scope: userScope("user@example.com"),
-      name: "a.txt",
-      data: Buffer.from("from-store"),
-    });
-    const bytes = await readRowBytes({
-      id: "1",
-      data: null,
-      storageProvider: "filesystem",
-      objectKey: key,
-    } as StoredBlobRow);
-    expect(bytes.toString()).toBe("from-store");
-  });
-
-  test("a db row reads inline regardless of the store", async () => {
-    const bytes = await readRowBytes({
-      id: "2",
-      data: Buffer.from("from-bytea"),
-      storageProvider: "db",
-    } as StoredBlobRow);
-    expect(bytes.toString()).toBe("from-bytea");
   });
 });
 

@@ -2,18 +2,53 @@ import { z } from "zod";
 
 /**
  * Blob providers: organization-level object storage destinations (an S3
- * bucket, a Google Cloud Storage bucket, an Azure Blob Storage container) that
- * features write files to, such as scheduled cost exports. One provider is
- * configured once and reused by every feature that exports.
+ * bucket, a Google Cloud Storage bucket, an Azure Blob Storage container, a
+ * directory on a volume mounted into the Archestra pods) that features write
+ * files to, such as scheduled cost exports and uploaded files. One provider
+ * is configured once and reused by every feature that stores files.
  */
 
-export const BlobProviderTypeSchema = z.enum(["s3", "gcs", "azure_blob"]);
+export const BlobProviderTypeSchema = z.enum([
+  "s3",
+  "gcs",
+  "azure_blob",
+  "filesystem",
+]);
 export type BlobProviderType = z.infer<typeof BlobProviderTypeSchema>;
+
+/**
+ * Where every Archestra pod mounts the volume filesystem blob providers store
+ * files in. Fixed: an admin picks only a folder inside it. Each organization's
+ * providers write under `<volume>/<organization id>/`.
+ */
+export const FILESYSTEM_BLOB_PROVIDER_VOLUME = "/data/archestra_results";
+
+/**
+ * Why a filesystem blob provider's folder is not usable, or null. Leading and
+ * trailing slashes are dropped; every segment between them must be a real
+ * folder name, so two spellings never name one directory.
+ */
+export function filesystemFolderError(folder: string): string | null {
+  const trimmed = folder.trim().replace(/^\/+|\/+$/g, "");
+  if (!trimmed) return null;
+  for (const segment of trimmed.split("/")) {
+    if (!segment) return "A folder cannot contain empty segments (//)";
+    if (segment === "." || segment === "..") {
+      return "A folder cannot contain . or .. segments";
+    }
+    if (segment.includes("\\")) return "A folder cannot contain a backslash";
+    if (hasControlCharacter(segment)) {
+      return "A folder cannot contain control characters";
+    }
+  }
+  return null;
+}
 
 export const BLOB_PROVIDER_TYPE_LABELS: Record<BlobProviderType, string> = {
   s3: "Amazon S3",
   gcs: "Google Cloud Storage",
   azure_blob: "Azure Blob Storage",
+  filesystem: "Filesystem (mounted volume)",
 };
 
 /**
@@ -93,3 +128,13 @@ export type CostExportSchedule = z.infer<typeof CostExportScheduleSchema>;
 /** File format of a cost export. */
 export const CostExportFormatSchema = z.enum(["focus_csv"]);
 export type CostExportFormat = z.infer<typeof CostExportFormatSchema>;
+
+// === internal ===
+
+function hasControlCharacter(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}

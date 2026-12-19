@@ -45,6 +45,10 @@ import {
   useUpdateSecuritySettings,
 } from "@/lib/organization.query";
 import { DefaultModelBlockedBadge } from "./_parts/default-model-blocked-badge";
+import {
+  FILE_STORAGE_DATABASE,
+  FileStorageSection,
+} from "./_parts/file-storage-section";
 import type { RuntimeAgent } from "./_parts/runtime-agent";
 import {
   type AgentSettingsState,
@@ -75,6 +79,8 @@ export default function AgentSettingsPage() {
   );
   const [defaultAgentId, setDefaultAgentId] = useState<string>("");
   const [fileUploads, setFileUploads] = useState(true);
+  const [fileStorage, setFileStorage] = useState(FILE_STORAGE_DATABASE);
+  const savedFileStorageRef = useRef(FILE_STORAGE_DATABASE);
   const [playwrightEnabled, setPlaywrightEnabled] = useState(true);
   const savedPlaywrightRef = useRef(true);
   const { isGlobalAdmin } = useIsGlobalAdmin();
@@ -129,6 +135,10 @@ export default function AgentSettingsPage() {
     setPlaywrightEnabled(organization.playwrightMcpEnabled);
     savedPlaywrightRef.current = organization.playwrightMcpEnabled;
     setFileUploads(savedFileUploads);
+    const savedFileStorage =
+      organization.fileStorageBlobProviderId ?? FILE_STORAGE_DATABASE;
+    setFileStorage(savedFileStorage);
+    savedFileStorageRef.current = savedFileStorage;
     savedStateRef.current = state;
     savedFileUploadsRef.current = savedFileUploads;
     initializedRef.current = true;
@@ -152,6 +162,7 @@ export default function AgentSettingsPage() {
   const changes = detectChanges(localState, savedStateRef.current);
   const securityHasChanges =
     fileUploads !== savedFileUploadsRef.current ||
+    fileStorage !== savedFileStorageRef.current ||
     playwrightEnabled !== savedPlaywrightRef.current;
 
   const handleSave = async () => {
@@ -168,11 +179,18 @@ export default function AgentSettingsPage() {
     if (securityHasChanges) {
       await updateSecurityMutation.mutateAsync({
         allowChatFileUploads: fileUploads,
+        ...(fileStorage !== savedFileStorageRef.current
+          ? {
+              fileStorageBlobProviderId:
+                fileStorage === FILE_STORAGE_DATABASE ? null : fileStorage,
+            }
+          : {}),
         ...(isGlobalAdmin && playwrightEnabled !== savedPlaywrightRef.current
           ? { playwrightMcpEnabled: playwrightEnabled }
           : {}),
       });
       savedFileUploadsRef.current = fileUploads;
+      savedFileStorageRef.current = fileStorage;
       savedPlaywrightRef.current = playwrightEnabled;
     }
 
@@ -187,6 +205,7 @@ export default function AgentSettingsPage() {
     setDefaultAutoRouterId(saved.defaultAutoRouterId);
     setDefaultAgentId(saved.defaultAgentId);
     setFileUploads(savedFileUploadsRef.current);
+    setFileStorage(savedFileStorageRef.current);
     setPlaywrightEnabled(savedPlaywrightRef.current);
   };
 
@@ -527,6 +546,11 @@ export default function AgentSettingsPage() {
           </WithPermissions>
         </div>
       </section>
+      <FileStorageSection
+        value={fileStorage}
+        onValueChange={setFileStorage}
+        disabled={isSaving}
+      />
       <section className="space-y-3" aria-labelledby="built-in-browser-title">
         <h2
           id="built-in-browser-title"

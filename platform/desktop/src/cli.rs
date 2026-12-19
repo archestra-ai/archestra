@@ -650,6 +650,10 @@ Actions:
 
 An id may be its first characters, as `list` shows them: 3f2a9c1e.
 
+In Archestra, the Apply button on a proposal's page has the tray icon apply
+it at once, while the tray icon runs. Its Undo button has the tray icon undo
+it, on the computer that applied it, unless you changed the same lines since.
+
 On this computer, with no Archestra (macOS and Linux):
   serve             Serve the Archestra app on 127.0.0.1 and open it in the
                     browser, until Ctrl-C. Nocturne runs there over your own
@@ -666,12 +670,11 @@ On this computer, with no Archestra (macOS and Linux):
     --sessions <n>  Read only your newest n sessions.
     --project <s>   As above.
 
+  In this app, a personal proposal's Apply button writes it to your files
+  at once and its Undo button takes it back, unless you changed the same
+  lines since. A team proposal shows its change and has no Apply button.
   Its files are in ~/.archestra/local. Sessions your skip list in
   ~/.archestra/config.yaml leaves out stay out of these runs too.
-
-The Apply button on a proposal's page has the tray icon apply it at once,
-while the tray icon runs. Its Undo button has the tray icon undo it, on the
-computer that applied it, unless you changed the same lines since.
 
 Each personal proposal you apply is a commit in the git repository
 ~/.archestra/dreamer/history, with a copy of the files it changed. Your

@@ -1,6 +1,5 @@
 import type {
   DreamerChangeKind,
-  DreamerHandoffOwner,
   DreamerLabelTarget,
   DreamerScope,
 } from "@archestra/shared/dreamer";
@@ -39,8 +38,8 @@ export const dreamerFeedback = {
         changeKind: proposals.changeKind,
         proposalTarget: proposals.target,
         proposalScope: proposals.scope,
-        /** Whom a dismissed handoff was for. */
-        recipient: sql<DreamerHandoffOwner | null>`${proposals.body} -> 'handoff' ->> 'owner'`,
+        intentKey: proposals.intentKey,
+        fingerprint: proposals.fingerprint,
         /** The other files of a dismissed multi-file setup. */
         additionalTargets: sql<string[]>`coalesce((
           select array_agg(f.e ->> 'path') from jsonb_array_elements(
@@ -93,7 +92,8 @@ export const dreamerFeedback = {
                 changeKind: row.changeKind,
                 target: row.proposalTarget,
                 additionalTargets: row.additionalTargets,
-                recipient: row.recipient,
+                intentKey: row.intentKey,
+                fingerprint: row.fingerprint,
                 pieces: refsOf(row.pieces),
                 prompts: intentPromptsOf(row.pieces),
               },
@@ -160,8 +160,12 @@ export type DreamerDismissedIntent = {
   target: string | null;
   /** The other files of a dismissed multi-file setup. */
   additionalTargets: string[];
-  /** Whom a dismissed handoff was for; null for any other item. */
-  recipient: DreamerHandoffOwner | null;
+  /**
+   * The dismissed proposal's intent key (a handoff's issue key) and
+   * fingerprint: what a dismissed handoff holds by. Null as `changeKind` is.
+   */
+  intentKey: string | null;
+  fingerprint: string | null;
   pieces: DreamerPieceRef[];
   /** The prompts behind the dismissed entries; null when unknown. */
   prompts: DreamerIntentPrompt[] | null;

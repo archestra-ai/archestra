@@ -3132,6 +3132,7 @@ describe("the Curator stage", () => {
                 problem: "The deploy login expires during releases.",
                 recommended_action:
                   "Renew the login in `make deploy-login` before every release.",
+                done_condition: "A release finishes without a login prompt.",
               },
             }),
           ],
@@ -3191,6 +3192,7 @@ describe("the Curator stage", () => {
       handoff: {
         owner: "coding_agent",
         title: "Deploy login expires mid-release",
+        done_condition: "A release finishes without a login prompt.",
       },
     });
   });

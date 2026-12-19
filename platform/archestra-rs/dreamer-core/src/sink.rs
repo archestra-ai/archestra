@@ -250,13 +250,10 @@ pub enum TargetRef {
     PersonalRule {
         owner: OwnerId,
     },
-    /// A handoff for the repository's team: no file.
+    /// A handoff for the repository's team: no file. A handoff is always bound to the scope's
+    /// repository; one for a person alone is no longer made.
     RepoHandoff {
         repo: CanonicalRepo,
-    },
-    /// A handoff for one person: no file.
-    PersonalHandoff {
-        owner: OwnerId,
     },
 }
 
@@ -345,6 +342,8 @@ pub struct HandoffBrief {
     pub problem: String,
     /// The concrete next step, or the brief a coding agent starts from.
     pub recommended_action: String,
+    /// What the recipient observes once the problem is gone.
+    pub done_condition: String,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -406,9 +405,21 @@ pub struct DismissedIntent {
     #[serde(default)]
     #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub prompts: Option<BTreeSet<PromptHash>>,
-    /// Who a dismissed handoff was for: a handoff for someone else is another intent.
+    /// For a dismissed handoff: what identifies it. Such a dismissal holds only for a handoff of
+    /// the same issue (or, for one dismissed before handoffs had one, the very same brief), never
+    /// by its evidence, so a sibling handoff of another problem on the same sessions stays open.
     #[serde(default)]
-    pub recipient: Option<HandoffOwner>,
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub handoff: Option<DismissedHandoff>,
+}
+
+/// A dismissed handoff's identity, as the host stored it with the proposal.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct DismissedHandoff {
+    /// Its `intent_key`: the issue key of a handoff, or the older topic key of one made before.
+    pub issue_key: Option<IntentKey>,
+    pub fingerprint: Option<Fingerprint>,
 }
 
 /// A prompt of an uploaded session, as the host hashes it: the same wherever the session is cut.
@@ -863,9 +874,9 @@ pub enum Rejected {
     #[error("the handoff's {field} is blank")]
     BlankHandoffField { field: String },
     #[error(
-        "a handoff for a coding agent needs a repository: a person's own setup has no checkout"
+        "a person dismissed a handoff of this same problem: hand off a different problem, or nothing"
     )]
-    CodingAgentNeedsRepo,
+    HandoffDismissed,
     #[error(
         "a handoff for a coding agent rests on at least one fact of the repository checkout, not only on session evidence"
     )]
@@ -987,21 +998,11 @@ fn resolve_for(
                 (None, None) => return Err(Abstain::SkillNotFound { path: name.clone() }),
             }
         }
-        TargetRef::RepoHandoff { .. } | TargetRef::PersonalHandoff { .. } => {
-            return Err(Abstain::ScopeTarget);
-        }
+        TargetRef::RepoHandoff { .. } => return Err(Abstain::ScopeTarget),
     };
     let base = frozen_base(&place, ctx)?;
     let admits = |kind| place.role.admits(kind);
-    let weighed = weigh(
-        &place.destination,
-        &admits,
-        None,
-        &pieces,
-        insights,
-        ctx,
-        floor,
-    )?;
+    let weighed = weigh(&place.destination, &admits, &pieces, insights, ctx, floor)?;
     let cap = place.role.context_cap(&ctx.weight);
     let budget = weighed.budget;
     let spent = ledger
@@ -1047,13 +1048,11 @@ struct Weighed {
 }
 
 /// Weigh the cited pieces, apply the team floor, dismissals and eligibility for `destination`.
-/// `admits` is the kinds the destination takes, which a dismissal must be of; `recipient` is
-/// whom a handoff is for, `None` until its draft says so, when only dismissals of no particular
-/// recipient hold.
+/// `admits` is the kinds the destination takes, which a dismissal must be of. A dismissed
+/// handoff holds by its issue, not its evidence: `submit_handoff` checks it.
 fn weigh(
     destination: &Destination,
     admits: &dyn Fn(ChangeKind) -> bool,
-    recipient: Option<HandoffOwner>,
     pieces: &[(&PieceKey, &LivePiece)],
     insights: Option<&[InsightId]>,
     ctx: &BatchContext,
@@ -1106,7 +1105,7 @@ fn weigh(
         let here = d.destination.as_ref() == Some(destination);
         d.canonical_repo == canonical
             && admits(d.kind)
-            && (d.recipient.is_none() || d.recipient == recipient)
+            && d.handoff.is_none()
             && match (&cited_prompts, &d.prompts) {
                 (Provenance::Known(cited), Some(prompts)) => holds(here, cited, prompts),
                 (Provenance::Pending, Some(_)) => false,
@@ -3022,7 +3021,7 @@ mod tests {
                 // Jaccard {a1,a2,b1} vs {a1,a2,x9} = 2/4.
                 pieces: BTreeSet::from([key("a1"), key("a2"), key("x9")]),
                 prompts: None,
-                recipient: None,
+                handoff: None,
             }],
             ..ctx()
         };
@@ -3413,7 +3412,7 @@ mod tests {
                 destination,
                 pieces: keyset(pieces),
                 prompts: None,
-                recipient: None,
+                handoff: None,
             }],
             ..ctx()
         };
@@ -3514,7 +3513,7 @@ mod tests {
                 destination: None,
                 pieces: keyset(&["a1", "b1"]),
                 prompts: dismissed,
-                recipient: None,
+                handoff: None,
             }],
             ..ctx()
         };
@@ -3582,7 +3581,7 @@ mod tests {
                 destination: None,
                 pieces: keyset(&["a1", "b1"]),
                 prompts: Some(prompts(&["a:7", "b:5"])),
-                recipient: None,
+                handoff: None,
             }],
             ..ctx()
         };
@@ -4442,6 +4441,7 @@ mod tests {
             owner,
             problem: "PRs wait two days for a review.".into(),
             recommended_action: "Add a second release reviewer.".into(),
+            done_condition: "A pull request gets its first review within a day.".into(),
         }
     }
 
@@ -4580,75 +4580,123 @@ mod tests {
     }
 
     #[test]
-    fn a_personal_handoff_is_the_owners_and_for_a_person() {
+    fn a_handoffs_issue_is_its_repository_owner_and_problem() {
         let ctx = handoff_ctx();
-        let mine = TargetRef::PersonalHandoff {
-            owner: owner("alice"),
-        };
-        let alone = |recipient, cited: &[&str]| ProposalDraft {
-            citations: keys(cited),
-            ..handoff(mine.clone(), recipient, slow_review())
-        };
-        let routed = route_handoff(&alone(HandoffOwner::Human, &["a1", "a2"]), &ctx).unwrap();
-        assert_eq!(routed.audience, Audience::Personal);
-        assert_eq!(
-            routed.destination,
-            Destination::PersonalScope {
-                owner: owner("alice")
+        let base =
+            route_handoff(&handoff(team(), HandoffOwner::Human, slow_review()), &ctx).unwrap();
+        let with = |f: &dyn Fn(&mut HandoffBrief)| {
+            let mut d = handoff(team(), HandoffOwner::Human, slow_review());
+            if let Some(b) = d.handoff.as_mut() {
+                f(b);
             }
-        );
+            route_handoff(&d, &ctx).unwrap()
+        };
+        // A reworded brief of the same problem is the same issue, another handoff.
+        let reworded = with(&|b| {
+            b.title = "Slow reviews".into();
+            b.problem = "  prs WAIT two days for a   review!".into();
+            b.recommended_action = "Rotate a reviewer each week.".into();
+            b.done_condition = "Median time to first review is under a day.".into();
+        });
+        assert_eq!(reworded.intent_key, base.intent_key);
+        assert_ne!(reworded.fingerprint, base.fingerprint);
+        // Another problem on the very same evidence is another issue.
+        let sibling = with(&|b| b.problem = "Release notes are written by hand.".into());
+        assert_eq!(sibling.citations, base.citations);
+        assert_ne!(sibling.intent_key, base.intent_key);
+        // One owner, one problem, one observable done condition: none is left blank.
+        let blank = ProposalDraft {
+            handoff: Some(HandoffBrief {
+                done_condition: " \n".into(),
+                ..brief(HandoffOwner::Human)
+            }),
+            ..handoff(team(), HandoffOwner::Human, slow_review())
+        };
         assert_eq!(
-            route_handoff(&alone(HandoffOwner::CodingAgent, &["a1", "a2"]), &ctx),
-            Err(Rejected::CodingAgentNeedsRepo)
-        );
-        assert_eq!(
-            route_handoff(&alone(HandoffOwner::Human, &["a1", "b1"]), &ctx),
-            Err(Rejected::Abstained {
-                abstain: Abstain::ForeignEvidence
-            })
-        );
-        // One day of one person's sessions is no pattern yet.
-        assert_eq!(
-            route_handoff(&alone(HandoffOwner::Human, &["a1"]), &ctx),
-            Err(Rejected::Abstained {
-                abstain: Abstain::Ineligible {
-                    reason: IneligibleReason::TooFewDays
-                }
+            route_handoff(&blank, &ctx),
+            Err(Rejected::BlankHandoffField {
+                field: "done_condition".into()
             })
         );
     }
 
     #[test]
-    fn a_dismissed_handoff_holds_for_its_recipient_only() {
+    fn a_dismissed_handoff_holds_for_its_issue_only() {
         let mut ctx = handoff_ctx();
-        ctx.dismissals = vec![DismissedIntent {
-            canonical_repo: Some(repo()),
-            kind: ChangeKind::Handoff,
-            destination: Some(Destination::RepoScope { repo: repo() }),
-            pieces: keyset(&["a1", "a2", "b1"]),
-            prompts: None,
-            recipient: Some(HandoffOwner::Human),
-        }];
         let grounding = [
             slow_review(),
             ground(GroundingKind::Command, "pnpm enqueue"),
         ]
         .concat();
+        let human = handoff(team(), HandoffOwner::Human, grounding.clone());
+        let routed = route_handoff(&human, &ctx).unwrap();
+        let dismissed = |handoff| DismissedIntent {
+            canonical_repo: Some(repo()),
+            kind: ChangeKind::Handoff,
+            destination: Some(Destination::RepoScope { repo: repo() }),
+            pieces: keyset(&["a1", "a2", "b1"]),
+            prompts: None,
+            handoff: Some(handoff),
+        };
+        ctx.dismissals = vec![dismissed(DismissedHandoff {
+            issue_key: Some(routed.intent_key.clone()),
+            fingerprint: Some(Fingerprint("another brief".into())),
+        })];
+        let reworded = ProposalDraft {
+            handoff: Some(HandoffBrief {
+                recommended_action: "Rotate a reviewer each week.".into(),
+                ..brief(HandoffOwner::Human)
+            }),
+            ..human.clone()
+        };
         assert_eq!(
+            route_handoff(&reworded, &ctx),
+            Err(Rejected::HandoffDismissed)
+        );
+        // The same evidence for another owner or another problem is another issue.
+        assert!(
             route_handoff(
-                &handoff(team(), HandoffOwner::Human, grounding.clone()),
+                &handoff(team(), HandoffOwner::CodingAgent, grounding.clone()),
                 &ctx
-            ),
+            )
+            .is_ok()
+        );
+        let sibling = ProposalDraft {
+            handoff: Some(HandoffBrief {
+                problem: "Release notes are written by hand.".into(),
+                ..brief(HandoffOwner::Human)
+            }),
+            ..human.clone()
+        };
+        assert!(route_handoff(&sibling, &ctx).is_ok());
+        // One dismissed before handoffs had an issue holds for its very brief alone.
+        ctx.dismissals = vec![dismissed(DismissedHandoff {
+            issue_key: Some(IntentKey("an older topic key".into())),
+            fingerprint: Some(routed.fingerprint.clone()),
+        })];
+        assert_eq!(route_handoff(&human, &ctx), Err(Rejected::HandoffDismissed));
+        assert!(route_handoff(&reworded, &ctx).is_ok());
+        // A dismissed insight still holds for every kind by its evidence.
+        ctx.dismissals = vec![DismissedIntent {
+            handoff: None,
+            ..dismissed(DismissedHandoff {
+                issue_key: None,
+                fingerprint: None,
+            })
+        }];
+        assert_eq!(
+            route_handoff(&sibling, &ctx),
             Err(Rejected::Abstained {
                 abstain: Abstain::Ineligible {
                     reason: IneligibleReason::Dismissed
                 }
             })
         );
-        assert!(
-            route_handoff(&handoff(team(), HandoffOwner::CodingAgent, grounding), &ctx).is_ok()
-        );
         // A handoff dismissal says nothing of a file change on the same evidence.
+        ctx.dismissals = vec![dismissed(DismissedHandoff {
+            issue_key: Some(routed.intent_key),
+            fingerprint: None,
+        })];
         let setup = ProposalDraft {
             grounding: ground(GroundingKind::Command, "pnpm install"),
             ..draft(ChangeKind::Setup, repo_file(".gitignore"), append("x\n"))

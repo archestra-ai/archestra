@@ -319,11 +319,11 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
         if ("rejected" in outcome) return reject(describe(outcome.rejected));
 
         const { routed } = outcome;
-        // A handoff takes no ledger room, so only its intent keeps a run
-        // from handing the same thing to the same recipient twice.
+        // A handoff takes no ledger room, so only its issue keeps a run
+        // from handing the same problem to the same owner twice.
         if (routed.change === "handoff" && this.handedOffInRun(routed)) {
           return reject(
-            "this run already handed this off to the same recipient: extend that handoff's insights or propose something else",
+            "this run already handed this problem off to the same owner: hand off a different problem or owner, or nothing",
           );
         }
         if (await this.proposedBefore(routed)) {
@@ -543,8 +543,6 @@ function sinkTargetOf(
       return inRepo
         ? { kind: "repo_handoff", repo: inRepo }
         : "no_checkout: this scope has no repository";
-    case "personal_handoff":
-      return owner ? { kind: "personal_handoff", owner } : noOwner;
   }
 }
 

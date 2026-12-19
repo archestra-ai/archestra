@@ -250,6 +250,9 @@ export function handoffPrompt(handoff: DreamerHandoff): string {
     handoff.title,
     `Problem:\n${handoff.problem}`,
     `Recommended action:\n${handoff.recommended_action}`,
+    ...(handoff.done_condition
+      ? [`Done when:\n${handoff.done_condition}`]
+      : []),
   ].join("\n\n");
 }
 

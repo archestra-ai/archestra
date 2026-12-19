@@ -523,11 +523,12 @@ fn write_routed(out: &mut String, g: &Gathered, insights: &Insights) -> fmt::Res
             Some(h) => write!(
                 out,
                 "<div class=\"handoff\"><p><strong>Handoff to {}: {}</strong></p>\
-                 <p>{}</p><p>Recommended action: {}</p></div>",
+                 <p>{}</p><p>Recommended action: {}</p><p>Done when: {}</p></div>",
                 esc(&display(h.get("owner").unwrap_or(&Value::Null))),
                 esc(text(h, "title")),
                 esc(text(h, "problem")),
                 esc(text(h, "recommended_action")),
+                esc(text(h, "done_condition")),
             )?,
             None => {
                 write_diff(out, list(p, "edits"))?;

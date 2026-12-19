@@ -135,7 +135,12 @@ function dismissalsOn(
           destination,
           pieces: item.pieces.map(dreamerPieceId),
           prompts: item.prompts,
-          recipient: item.recipient,
+          // A dismissed handoff holds for its issue alone, not for a
+          // sibling handoff of another problem on the same sessions.
+          handoff:
+            item.targetType === "proposal" && item.changeKind === "handoff"
+              ? { issue_key: item.intentKey, fingerprint: item.fingerprint }
+              : null,
         });
       }
     }

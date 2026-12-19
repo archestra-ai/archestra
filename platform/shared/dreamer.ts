@@ -493,6 +493,8 @@ export const DreamerHandoffSchema = z.object({
   owner: DreamerHandoffOwnerSchema,
   problem: z.string(),
   recommended_action: z.string(),
+  /** What anyone observes once the problem is gone; null for a brief made before briefs had one. */
+  done_condition: z.string().nullable(),
 });
 export type DreamerHandoff = z.infer<typeof DreamerHandoffSchema>;
 

@@ -360,6 +360,7 @@ function handoffProposal(): DreamerProposal {
           owner: "coding_agent",
           problem: "It fails one run in five.\nOnly on CI.",
           recommended_action: "Wait for the session cookie.",
+          done_condition: "The login test passes ten runs in a row.",
         },
       }),
     }),

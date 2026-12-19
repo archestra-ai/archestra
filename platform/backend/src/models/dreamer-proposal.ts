@@ -1,6 +1,7 @@
 import {
   type DreamerChangeKind,
   type DreamerHandoffOwner,
+  DreamerHandoffSchema,
   type DreamerProposalBody,
   DreamerProposalBodySchema,
   type DreamerScope,
@@ -219,6 +220,14 @@ function asRead<
 }
 
 /**
+ * A handoff brief made before briefs had a done condition reads with none.
+ * Handoffs for one person alone were made then too; they parse as any other.
+ */
+const StoredHandoffSchema = DreamerHandoffSchema.extend({
+  done_condition: z.string().nullable().default(null),
+}).nullable();
+
+/**
  * A body without `budget_tokens` was made before budgets were in tokens, or
  * published by a run that curated before: whatever it counted, its budget and
  * fit read as unknown, never as tokens. Zod drops the fields it counted them in.
@@ -229,6 +238,7 @@ const LegacyBodySchema = DreamerProposalBodySchema.omit({
   additional_files: true,
 })
   .extend({
+    handoff: StoredHandoffSchema,
     budget_tokens: z.undefined().optional(),
     additional_files: z.array(
       DreamerProposalBodySchema.shape.additional_files.element.omit({
@@ -246,7 +256,10 @@ const LegacyBodySchema = DreamerProposalBodySchema.omit({
     })),
   }));
 
-const StoredBodySchema = z.union([DreamerProposalBodySchema, LegacyBodySchema]);
+const StoredBodySchema = z.union([
+  DreamerProposalBodySchema.extend({ handoff: StoredHandoffSchema }),
+  LegacyBodySchema,
+]);
 
 function proposalColumns() {
   const table = schema.dreamerProposalsTable;

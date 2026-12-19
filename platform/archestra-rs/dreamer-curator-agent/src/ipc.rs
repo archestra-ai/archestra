@@ -333,8 +333,6 @@ pub enum TargetRef {
     PersonalRule,
     /// A handoff for the repository's team: no file.
     RepoHandoff,
-    /// A handoff for one person: no file.
-    PersonalHandoff,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -483,6 +481,8 @@ pub struct HandoffBrief {
     pub owner: HandoffOwner,
     pub problem: String,
     pub recommended_action: String,
+    /// What the recipient observes once the problem is gone.
+    pub done_condition: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -674,6 +674,7 @@ mod tests {
                 "owner": "human",
                 "problem": "PRs wait two days",
                 "recommended_action": "Add a reviewer",
+                "done_condition": "A pull request is reviewed within a day",
             },
             "citations": ["p1"],
             "grounding": [{"kind": "evidence", "value": "waits for review"}],

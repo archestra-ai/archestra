@@ -129,11 +129,12 @@ fn markdown(run: &RunResult, top: usize) -> String {
         if let Some(h) = &r.handoff {
             let _ = writeln!(
                 md,
-                "**Handoff to {:?}: {}**\n\nProblem: {}\n\nRecommended action: {}\n",
+                "**Handoff to {:?}: {}**\n\nProblem: {}\n\nRecommended action: {}\n\nDone when: {}\n",
                 h.owner,
                 h.title.trim(),
                 h.problem.trim(),
-                h.recommended_action.trim()
+                h.recommended_action.trim(),
+                h.done_condition.trim()
             );
             continue;
         }

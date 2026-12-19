@@ -85,7 +85,7 @@ impl TryFrom<ModelTargetRef> for TargetRef {
         .filter_map(|(selector, value)| {
             // Blankness decides padding; a value that counts keeps its exact bytes.
             value
-                .filter(|value| !value.trim().is_empty())
+                .filter(|value| !blank(value))
                 .map(|value| (selector, value))
         });
         let wanted = raw.kind.selector();
@@ -117,6 +117,13 @@ impl TryFrom<ModelTargetRef> for TargetRef {
             )),
         }
     }
+}
+
+/// Blank as the host's `trim()` sees it: Unicode whitespace and U+FEFF, but not U+0085.
+fn blank(value: &str) -> bool {
+    value
+        .chars()
+        .all(|c| c == '\u{feff}' || (c.is_whitespace() && c != '\u{85}'))
 }
 
 fn kind_name(kind: TargetKind) -> &'static str {
@@ -259,6 +266,7 @@ mod tests {
         for bad in [
             json!({"kind": "repo_file"}),
             json!({"kind": "repo_file", "rel_path": "  "}),
+            json!({"kind": "repo_file", "rel_path": "\u{feff}"}),
             json!({"kind": "repo_skill", "rel_path": "AGENTS.md"}),
             json!({"kind": "repo_file", "rel_path": "a.md", "name": "x"}),
             json!({"kind": "personal_rule", "name": "x"}),

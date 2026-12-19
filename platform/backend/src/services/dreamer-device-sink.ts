@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { dreamerCore } from "@/services/dreamer-pipeline/core";
 import type { KeyedNotifier } from "@/services/pg-notify-hub";
 import { sharedNotifyHub } from "@/services/shared-notify-hub";
@@ -69,3 +70,17 @@ const notifier: KeyedNotifier = sharedNotifyHub.channel(
 function keyOf(person: DevicePerson): string {
   return `${person.organizationId}:${person.userId}`;
 }
+
+/**
+ * When the person's computer applied the change of a done apply, from its
+ * `ref`; null when the `ref` does not say.
+ */
+export function deviceAppliedAtOf(
+  ref: Record<string, unknown> | null,
+): string | null {
+  return DeviceApplyRefSchema.safeParse(ref).data?.appliedAt ?? null;
+}
+
+const DeviceApplyRefSchema = z.object({
+  appliedAt: z.iso.datetime({ offset: true }),
+});

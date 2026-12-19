@@ -68,8 +68,8 @@ export declare function grouperNextCall(stateJson: string): string
 export declare function grouperStart(inputJson: string): string
 
 /**
- * `LanesPlanRequest` JSON to `LanesPlanOutcome` JSON: the run's `LanePlan`, or the insights to
- * embed when a repository's insights exceed the budget and carry no vectors.
+ * `LanesInput` JSON to `LanesOutcome` JSON: the run's `LanePlan`, or, on the first pass only,
+ * the texts to embed when a repository's pool does not fit one call.
  */
 export declare function lanesPlan(inputJson: string): string
 

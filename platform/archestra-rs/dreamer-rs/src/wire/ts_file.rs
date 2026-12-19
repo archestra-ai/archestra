@@ -8,6 +8,7 @@ use dreamer_core::checkout::{CheckoutIndex, Lookup};
 use dreamer_core::eligibility::Eligibility;
 use dreamer_core::evidence::{EvidenceInput, EvidenceOutput};
 use dreamer_core::grouper::GrouperLaneOutput;
+use dreamer_core::lanes::{LanesInput, LanesOutcome};
 use dreamer_core::person::PersonAlias;
 use dreamer_core::weight::WeightInputs;
 use dreamer_core::{Call, EntryOrigin, GrouperLaneInput, MinerOutcome, MinerPlan, Session};
@@ -81,8 +82,8 @@ fn generate() -> String {
     d.visit::<MinerPlan>();
     d.visit::<MinerOutcome>();
     d.visit::<EntryOrigin>();
-    d.visit::<LanesPlanRequest>();
-    d.visit::<LanesPlanOutcome>();
+    d.visit::<LanesInput>();
+    d.visit::<LanesOutcome>();
     d.visit::<GrouperLaneOutput>();
     d.visit::<GrouperLaneInput>();
     d.visit::<Call>();
@@ -205,11 +206,12 @@ mod fidelity {
     #[test]
     fn an_optional_field_is_not_nullable() {
         let lanes = |config: Option<Value>| {
-            let mut request = json!({ "entries": [], "insights": [], "now": "2026-12-01" });
+            let mut request =
+                json!({ "unseen": [], "earlier": [], "insights": [], "now": "2026-12-01" });
             if let Some(config) = config {
                 request["config"] = config;
             }
-            serde_json::from_value::<LanesPlanRequest>(request)
+            serde_json::from_value::<LanesInput>(request)
         };
         assert!(lanes(None).is_ok());
         assert!(lanes(Some(Value::Null)).is_err());

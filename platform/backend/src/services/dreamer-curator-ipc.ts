@@ -84,11 +84,19 @@ export const ChatTurnRequestSchema: z.ZodType<Wire.ChatTurnRequest> =
 
 // ===== Socket: host tools =====
 
+// The binary drops blank padding; a blank required selector never names a target.
+const SelectorSchema = z
+  .string()
+  .refine((value) => value.trim().length > 0, "must not be blank");
+
 const TargetRefSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("repo_file"), rel_path: z.string() }),
-  z.strictObject({ kind: z.literal("repo_skill"), skill_path: z.string() }),
-  z.strictObject({ kind: z.literal("personal_settings"), path: z.string() }),
-  z.strictObject({ kind: z.literal("personal_skill"), name: z.string() }),
+  z.strictObject({ kind: z.literal("repo_file"), rel_path: SelectorSchema }),
+  z.strictObject({ kind: z.literal("repo_skill"), skill_path: SelectorSchema }),
+  z.strictObject({
+    kind: z.literal("personal_settings"),
+    path: SelectorSchema,
+  }),
+  z.strictObject({ kind: z.literal("personal_skill"), name: SelectorSchema }),
   z.strictObject({ kind: z.literal("personal_rule") }),
   z.strictObject({ kind: z.literal("repo_handoff") }),
   z.strictObject({ kind: z.literal("personal_handoff") }),

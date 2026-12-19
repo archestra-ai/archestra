@@ -897,6 +897,7 @@ function scopeInput(): CuratorScopeInput {
     budgets: { rule_lines: 3 },
     rejected_feedback: [],
     dismissed_insight_keys: [],
+    merged_proposals: [],
     system_prompt: "You curate.",
     model: MODEL,
     max_turns: 6,

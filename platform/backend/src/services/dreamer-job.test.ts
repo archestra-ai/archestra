@@ -3894,6 +3894,104 @@ describe("the Curator stage, resumed", () => {
     );
   });
 
+  test("a landed change that loses a cited piece between two turns is never sent again: the scope starts over without it", async ({
+    world,
+  }) => {
+    await ownDeploySkill(world, "# Deploy\n\nRun deploy.sh.\n");
+    for (const [sessionId, days] of [
+      ["aaaa1111-0001", 16],
+      ["bbbb2222-0002", 15],
+    ] as const) {
+      await world.record({
+        user: world.alice,
+        sessionId,
+        day: daysAgo(days),
+        what: "The deploy login expired",
+        repo: "",
+      });
+    }
+    // A change her computer applied cites two cuts superseded since: no
+    // record is left of either, so none pins the run.
+    const cut = (pieceKey: string) => ({
+      userId: world.alice.id,
+      pieceKey,
+      promptHashes: [],
+      canonicalRepo: null,
+      day: daysAgo(20),
+    });
+    const path = "~/.claude/CLAUDE.md";
+    const [change] = await db
+      .insert(schema.dreamerProposalsTable)
+      .values({
+        organizationId: world.organization.id,
+        runId: await world.create(),
+        changeKind: "rule",
+        scope: "personal",
+        repo: null,
+        target: path,
+        body: dreamerProposalBody({
+          to: {
+            scope: "personal",
+            path,
+            destination: `personal:${world.alice.id}:${path}`,
+          },
+        }),
+        sessionsN: 2,
+        sessionsM: 2,
+        citations: [cut("2222cccc-0000-c1"), cut("3333dddd-0000-c1")],
+      })
+      .returning();
+    await DreamerApplyModel.saveDeviceResult({
+      organizationId: world.organization.id,
+      proposalId: change.id,
+      sink: "archestra_cli",
+      userId: world.alice.id,
+      result: { state: "done" },
+    });
+    const model = serveModel();
+    // Alice takes one cut back while the agent's first turn is answered.
+    let retracted = false;
+    server.use(
+      http.post(`${BASE_URL}/chat/completions`, async ({ request }) => {
+        if (!retracted && (await modelOf(request)) === MODEL) {
+          retracted = true;
+          await dreamerEvidence.retract({
+            organizationId: world.organization.id,
+            userId: world.alice.id,
+            pieceKey: "2222cccc-0000-c1",
+            reason: "deleted",
+          });
+        }
+        return undefined;
+      }),
+    );
+
+    const id = await world.run();
+
+    expect(await runRow(id)).toMatchObject({ status: "done" });
+    const [first, ...later] = model.turns;
+    expect(first.brief.merged_proposals).toEqual([
+      expect.objectContaining({ change: "rule", path }),
+    ]);
+    expect(later.length).toBeGreaterThan(0);
+    expect(later.map(({ brief }) => brief.merged_proposals)).toEqual(
+      later.map(() => []),
+    );
+    // The scope started over from its first turn, and its trajectory holds
+    // only the turns after it.
+    expect(later[0].n).toBe(0);
+    const [trajectory] = await db
+      .select()
+      .from(schema.dreamerCuratorTrajectoriesTable)
+      .where(eq(schema.dreamerCuratorTrajectoriesTable.runId, id));
+    expect(
+      await db
+        .select()
+        .from(schema.dreamerCuratorTurnsTable)
+        .where(eq(schema.dreamerCuratorTurnsTable.trajectoryId, trajectory.id)),
+    ).toHaveLength(later.length);
+  });
+
   test("a resumed scope whose dismissal still stands keeps its turns and its accepted proposal, and still holds the dismissed intent back", async ({
     world,
   }) => {

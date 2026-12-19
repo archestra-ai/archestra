@@ -13,6 +13,7 @@ import type { InsightEvidence } from "./evidence";
 import { standingLanded } from "./landed";
 import {
   type RejectedFeedback,
+  startOver,
   unique,
   type CuratorProgress,
 } from "./progress";
@@ -243,8 +244,7 @@ export async function revalidateScopes(
     scope.landed = landed;
     scope.context.dismissals = dismissals;
     scope.input.dismissed_insight_keys = dismissedInsights;
-    scope.turns = [];
-    scope.receipts = [];
+    startOver(scope);
   }
   return changed;
 }

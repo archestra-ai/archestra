@@ -21,6 +21,7 @@ import type { RunContext } from "../../run/context";
 import type { CuratorStage } from "../../run/state";
 import { FrozenBases, GroundingFacts, type ScopeCheckout } from "./checkout";
 import { withEvidence } from "./evidence";
+import { standingLanded } from "./landed";
 import {
   type CuratorProgress,
   destinationName,
@@ -28,6 +29,7 @@ import {
   type KeptResolveResult,
   type Receipt,
   type ScopeProgress,
+  startOver,
   unique,
 } from "./progress";
 
@@ -89,6 +91,25 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
       scope.receipts = scope.receipts.filter((r) => r.turn < ordinal);
     }
     return undefined;
+  }
+
+  /**
+   * A landed proposal the brief quotes is checked again before each call: one
+   * no longer done, or that lost a cited piece, is dropped and the scope
+   * starts over, as a resumed one would.
+   */
+  async admit(): Promise<boolean> {
+    const { run, scope } = this.params;
+    const landed = await standingLanded(run.organizationId, scope);
+    if (landed.length === scope.landed.length) return true;
+    scope.landed = landed;
+    startOver(scope);
+    await this.save();
+    logger.info(
+      { runId: run.runId, scope: scope.key },
+      "[dreamer] The curator starts the scope over without a landed proposal taken back",
+    );
+    return false;
   }
 
   async record(

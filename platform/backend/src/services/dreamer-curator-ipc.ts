@@ -187,6 +187,12 @@ export type CompactionFailure = DreamerCuratorCompactionFailure;
  */
 export interface CuratorTurnStore {
   replay(ordinal: number, request: string): ReplayedTurn | undefined;
+  /**
+   * Whether a turn the store does not hold may go to the model: false when
+   * what the brief quotes no longer stands. Then nothing is sent or kept,
+   * and the scope starts over without it.
+   */
+  admit(): Promise<boolean>;
   /** Resolves once the turn is kept; the agent gets it only then. */
   record(
     ordinal: number,

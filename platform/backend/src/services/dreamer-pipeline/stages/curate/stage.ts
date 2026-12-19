@@ -8,6 +8,7 @@ import DreamerTrajectoryModel from "@/models/dreamer-trajectory";
 import ModelModel from "@/models/model";
 import {
   type CuratorChatParams,
+  type CuratorRunResult,
   resolveCuratorAgentBinary,
   runCuratorAgent,
 } from "../../../dreamer-curator-agent";
@@ -203,7 +204,7 @@ async function runScopeAgent(
   params: ScopeParams,
   repo: ScopeCheckout | null,
 ): Promise<void> {
-  const { run, state, scope, chat, save } = params;
+  const { scope, chat } = params;
   // `null` (unknown) is pinned too: only `undefined` is "not looked up yet".
   if (scope.contextWindow === undefined) {
     const model = await ModelModel.findByProviderAndModelId(
@@ -214,6 +215,20 @@ async function runScopeAgent(
       ? ModelModel.resolveEffectiveContextLength(model)
       : null;
   }
+  // A landed proposal taken back while the agent runs starts the scope over
+  // without it: each start has one fewer, so this ends.
+  for (;;) {
+    const { host, result } = await startScopeAgent(params, repo);
+    if (!result.ok && result.failure.kind === "brief_withdrawn") continue;
+    return endScopeAgent(params, host, result);
+  }
+}
+
+async function startScopeAgent(
+  params: ScopeParams,
+  repo: ScopeCheckout | null,
+): Promise<{ host: ScopeHost; result: CuratorRunResult }> {
+  const { run, state, scope, chat } = params;
   const host = new ScopeHost({
     ...params,
     repo,
@@ -257,6 +272,15 @@ async function runScopeAgent(
   }).finally(() => rm(evidenceDir, { recursive: true, force: true }));
   // A write the run lost its claim for ends the attempt, not the scope.
   if (host.lost) throw host.lost;
+  return { host, result };
+}
+
+async function endScopeAgent(
+  params: ScopeParams,
+  host: ScopeHost,
+  result: CuratorRunResult,
+): Promise<void> {
+  const { run, scope, save } = params;
   if (!result.ok) {
     if (params.signal.aborted) throw params.signal.reason;
     // The deployment's binary or sandbox is broken: no scope would run.

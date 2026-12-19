@@ -188,6 +188,15 @@ export function destinationName(destination: Wire.Destination): string {
   }
 }
 
+/**
+ * The scope asks the model from its first turn again: what it was told
+ * changed, so no kept turn or tool answer is this conversation's.
+ */
+export function startOver(scope: ScopeProgress): void {
+  scope.turns = [];
+  scope.receipts = [];
+}
+
 export function unique<T>(items: T[]): T[] {
   return [...new Set(items)];
 }

@@ -489,6 +489,7 @@ describe("startCuratorRelay, turn by turn", () => {
         const kept = stored.get(ordinal);
         return kept?.hash === hash ? kept.turn : undefined;
       },
+      admit: async () => true,
       record: async (ordinal, hash, turn, asked) => {
         stored.set(ordinal, { hash, turn, asked });
       },
@@ -724,6 +725,39 @@ describe("startCuratorRelay, turn by turn", () => {
     }
   });
 
+  test("a turn the store no longer admits goes to no model, is kept nowhere, and ends the attempt as withdrawn", async () => {
+    const provider = serveAnswers(() => toolCalls([]));
+    const kept: string[] = [];
+    const relay = await startRelay({
+      turns: {
+        replay: () => undefined,
+        admit: async () => false,
+        record: async () => {
+          kept.push("record");
+        },
+        logFailed: async () => {
+          kept.push("logFailed");
+        },
+      },
+    });
+    try {
+      const reply = await sendFrame(relay.socketPath, {
+        token: relay.token,
+        purpose: "agent",
+        cache: "none",
+        messages: [{ role: "user", content: "the brief" }],
+        tools: [],
+      });
+
+      expect(reply).toHaveProperty("error");
+      expect(relay.failure()).toEqual({ kind: "brief_withdrawn" });
+      expect(provider.bodies).toEqual([]);
+      expect(kept).toEqual([]);
+    } finally {
+      await relay.close();
+    }
+  });
+
   test("an answer the relay did not give is refused", async () => {
     const provider = serveAnswers();
     const relay = await startRelay();
@@ -923,6 +957,7 @@ function startRelay(
       params.turns ??
       (params.record && {
         replay: () => undefined,
+        admit: async () => true,
         record: params.record,
         logFailed: async () => {},
       }),

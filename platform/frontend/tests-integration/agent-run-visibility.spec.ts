@@ -177,9 +177,7 @@ test("keeps a long run owner and the access details inside the phone viewport", 
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   await fullView.click();
   await expect(page).toHaveURL(`/chat/runs/${run.taskId}`);
-  await expect(
-    page.getByRole("heading", { name: "Live terminal", exact: true }),
-  ).toBeVisible();
+  await expect(page.getByText("Opening the terminal")).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Details", exact: true }),
   ).toHaveCount(0);

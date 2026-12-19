@@ -207,7 +207,7 @@ export function EnvironmentVariablesFormField<
               {/* TODO(e2e): existing tests in platform/e2e-tests drive the inline
                 inputs (placeholder "API_KEY", inline Type Select, inline scope
                 checkbox). After this refactor those interactions live in
-                EnvironmentVariableDialog — tests must click "Add Variable"
+                EnvironmentVariableDialog — tests must click "Add setting"
                 first, then operate inside the modal. */}
               <EnvironmentVariablesReadOnlyTable
                 credentialLabels={Object.fromEntries(

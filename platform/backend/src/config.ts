@@ -56,6 +56,10 @@ import {
   EmailProviderTypeSchema,
 } from "@/types/email-provider-type";
 import { isValidCidr } from "@/utils/network";
+import {
+  type PrivateDestinationAllowlist,
+  parsePrivateDestinationAllowlist,
+} from "@/utils/private-destination-allowlist";
 
 type ProcessType = "web" | "worker" | "all";
 type FileStorageProviderType = "db" | "filesystem" | "s3";
@@ -2064,6 +2068,27 @@ export const parseOptionalNamespace = (
 };
 
 /**
+ * Private hosts and CIDRs that MCP OAuth may reach while
+ * ARCHESTRA_MCP_OAUTH_ENFORCE_OUTBOUND_VALIDATION is on. Bad entries are
+ * dropped loudly; the rest still apply.
+ *
+ * @public — exported for testability
+ */
+export const parseMcpOAuthAllowedPrivateDestinations = (
+  envValue: string | undefined,
+): PrivateDestinationAllowlist => {
+  const { allowlist, invalid } = parsePrivateDestinationAllowlist(
+    parseCommaSeparatedList(envValue ?? ""),
+  );
+  if (invalid.length > 0) {
+    logger.error(
+      `ARCHESTRA_MCP_OAUTH_ALLOWED_PRIVATE_DESTINATIONS ignoring entries that are not a hostname, *.domain or CIDR: ${invalid.join(", ")}`,
+    );
+  }
+  return allowlist;
+};
+
+/**
  * Extra IPv4 CIDRs an unrestricted code sandbox may not reach. A malformed
  * entry would be rejected by the Kubernetes API when the egress NetworkPolicy
  * is applied, so drop the bad entries loudly instead: the sandbox still gets its
@@ -2676,6 +2701,10 @@ const config = {
     // Deployment-operator opt-in; compatibility must remain the default.
     enforceOutboundValidation:
       process.env.ARCHESTRA_MCP_OAUTH_ENFORCE_OUTBOUND_VALIDATION === "true",
+    // Private destinations the enforced mode may still reach; unused without it.
+    allowedPrivateDestinations: parseMcpOAuthAllowedPrivateDestinations(
+      process.env.ARCHESTRA_MCP_OAUTH_ALLOWED_PRIVATE_DESTINATIONS,
+    ),
   },
   mcpGateway: {
     endpoint: "/v1/mcp",

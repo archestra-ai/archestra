@@ -190,18 +190,9 @@ impl Remote {
     ) -> Result<String, RemoteError> {
         match token {
             Ok(connect) => Ok(connect),
-            // The release's sign-in in the Keychain, seen from a build that
-            // no team signed, is not a sign-out: a revoke stays to send.
-            Err(crate::grant::GrantError::SignedOut(_)) => match self
-                .grant_home()
-                .ok()
-                .and_then(|home| crate::grant::kept_by_the_release(&home, &self.base_url))
-            {
-                Some(kept) => Err(RemoteError::Grant(kept.to_string())),
-                None => Err(RemoteError::SignedOut {
-                    base_url: self.base_url.clone(),
-                }),
-            },
+            Err(crate::grant::GrantError::SignedOut(_)) => Err(RemoteError::SignedOut {
+                base_url: self.base_url.clone(),
+            }),
             Err(crate::grant::GrantError::Remote(error)) => Err(error),
             Err(error) => Err(RemoteError::Grant(error.to_string())),
         }

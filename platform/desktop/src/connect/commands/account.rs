@@ -76,12 +76,6 @@ pub fn logout(args: &LogoutArgs, host: &mut Host<'_>) -> Exit {
     };
     let shown = contexts::host_of(&origin);
     if grant::signed_in(&home, &origin).is_none() {
-        // The release's sign-in in the Keychain, seen from a build that no
-        // team signed: the installed Archestra ends it, not this build.
-        if let Some(kept) = grant::kept_by_the_release(&home, &origin) {
-            host.terminal.warn(&kept.to_string());
-            return Exit::Failed;
-        }
         host.terminal
             .say(&format!("archestra is not signed in to {shown}."));
         return Exit::Done;
@@ -166,13 +160,6 @@ pub fn token(args: &TokenArgs, home: &Path, out: &mut dyn Write, err: &mut dyn W
             return Exit::Usage;
         }
     };
-    // The release's sign-in in the Keychain, seen from a build that no team
-    // signed: a failure, not the empty headers of a computer that signed
-    // out, which would send the app's traffic past the LLM proxy.
-    if let Some(kept) = grant::kept_by_the_release(home, &origin) {
-        let _ = writeln!(err, "{kept}");
-        return Exit::Failed;
-    }
     match runtime().block_on(grant::token_for(home, &remote, &purpose)) {
         Ok(held) => match args.format {
             TokenFormat::Raw => {

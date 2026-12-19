@@ -376,49 +376,6 @@ fn a_sign_out_revokes_the_refresh_token_and_forgets_the_grant() {
     ));
 }
 
-/// A test binary is signed ad hoc, as a local build is. On macOS, to it a
-/// sign-in that the release kept in the Keychain does not exist: it is
-/// signed out, and revokes, replaces and removes nothing. Once the person
-/// deletes that file, its own login goes to the file.
-#[cfg(target_os = "macos")]
-#[test]
-fn a_build_no_team_signed_leaves_the_releases_keychain_sign_in() {
-    let (home, remote, fake) = signed_in_home();
-    let origin = remote.base_url().to_owned();
-    let mut file = GrantFile::read(home.path(), &origin).unwrap().unwrap();
-    file.store = Store::System;
-    file.refresh_token = None;
-    let path = grant_path(home.path(), &origin);
-    fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
-
-    assert!(signed_in(home.path(), &origin).is_none());
-    assert!(every_sign_in(home.path()).is_empty());
-    assert!(kept_by_the_release(home.path(), &origin).is_some());
-    assert!(matches!(
-        run(connect_token(home.path(), &remote)),
-        Err(GrantError::SignedOut(_))
-    ));
-    // A revoke of a setup of the grant is not taken as done: it stays to
-    // send, for the release.
-    assert!(matches!(
-        run(remote.credential(&marker("setup"))),
-        Err(RemoteError::Grant(_))
-    ));
-    run(sign_out(home.path(), &remote)).unwrap();
-    forget(home.path(), &origin).unwrap();
-    assert!(matches!(
-        run(redeem(home.path(), &remote, "device")),
-        Err(GrantError::KeptByTheRelease { .. })
-    ));
-    assert!(path.exists(), "the release's sign-in stays");
-    assert!(fake.lock().unwrap().revoked.is_empty());
-
-    fs::remove_file(&path).unwrap();
-    run(redeem(home.path(), &remote, "device")).unwrap();
-    let own = GrantFile::read(home.path(), &origin).unwrap().unwrap();
-    assert_eq!(own.store, Store::File);
-}
-
 /// The MCP bridge and the session uploads sign this device in with the
 /// grant: one call with a connect token, no approval. With no grant for
 /// the deployment there is nothing to sign in with.

@@ -130,13 +130,6 @@ pub enum GrantError {
     },
     #[error("archestra could not keep the sign-in in the {0}")]
     Store(#[from] secrets::SecretError),
-    /// An unsigned build met the release's sign-in in the Keychain, which it
-    /// does not use: it neither replaces nor removes that sign-in.
-    #[error(
-        "The sign-in to {origin} is in the macOS Keychain, which only a signed archestra uses (the release, or a dev build signed with an Apple Development certificate), and this build is not signed. Sign in and out with a signed archestra. To drop that sign-in on this computer anyway, delete {}: it stays active in Archestra until it ends.",
-        path.display()
-    )]
-    KeptByTheRelease { origin: String, path: PathBuf },
     #[error("archestra could not read or write {}: {source}", path.display())]
     File { path: PathBuf, source: io::Error },
     #[error(transparent)]
@@ -155,21 +148,6 @@ pub fn signed_in(home: &Path, origin: &str) -> Option<SignedIn> {
     })
 }
 
-/// The sign-in to `origin` that the computer has is one this program does
-/// not use: one that the release kept in the Keychain, seen from a build
-/// that no team signed ([`GrantFile::usable_here`]). The error says what to
-/// do.
-pub fn kept_by_the_release(home: &Path, origin: &str) -> Option<GrantError> {
-    GrantFile::read_any(home, origin)
-        .ok()
-        .flatten()
-        .filter(|file| !file.usable_here())
-        .map(|_| GrantError::KeptByTheRelease {
-            origin: origin.to_owned(),
-            path: grant_path(home, origin),
-        })
-}
-
 /// Every deployment this computer is signed in to.
 pub fn every_sign_in(home: &Path) -> Vec<SignedIn> {
     let Ok(entries) = fs::read_dir(grants_dir(home)) else {
@@ -180,7 +158,7 @@ pub fn every_sign_in(home: &Path) -> Vec<SignedIn> {
         .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "json"))
         .filter_map(|entry| fs::read(entry.path()).ok())
         .filter_map(|bytes| serde_json::from_slice::<GrantFile>(&bytes).ok())
-        .filter(|file| file.format == FORMAT && file.usable_here())
+        .filter(|file| file.format == FORMAT)
         .map(|file| SignedIn {
             origin: file.origin,
             account: file.account,
@@ -201,9 +179,6 @@ pub async fn redeem(
 ) -> Result<Account, GrantError> {
     let origin = remote.base_url().to_owned();
     let _lock = lock(home, &origin)?;
-    if let Some(kept) = kept_by_the_release(home, &origin) {
-        return Err(kept);
-    }
     let mut held = GrantFile::read(home, &origin)?;
     let current = match held.as_mut() {
         Some(file) => match connect_locked(home, remote, file).await {
@@ -457,13 +432,7 @@ struct GrantFile {
 }
 
 impl GrantFile {
-    /// The sign-in to `origin` that this program uses ([`Self::usable_here`]).
     fn read(home: &Path, origin: &str) -> Result<Option<Self>, GrantError> {
-        Ok(Self::read_any(home, origin)?.filter(Self::usable_here))
-    }
-
-    /// The sign-in file of `origin`, also one that this program does not use.
-    fn read_any(home: &Path, origin: &str) -> Result<Option<Self>, GrantError> {
         let path = grant_path(home, origin);
         match fs::read(&path) {
             Ok(bytes) => Ok(serde_json::from_slice::<Self>(&bytes)
@@ -472,16 +441,6 @@ impl GrantFile {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(source) => Err(GrantError::File { path, source }),
         }
-    }
-
-    /// A sign-in in the system store that this program does not use (on
-    /// macOS, one that the release kept in the Keychain, seen from a build
-    /// that no team signed) is not this program's: to it the computer is
-    /// signed out. It neither reads, revokes nor removes that sign-in, and
-    /// `archestra login` puts a sign-in of its own in the file in place of
-    /// it.
-    fn usable_here(&self) -> bool {
-        self.store == Store::File || secrets::used_by_this_program()
     }
 
     fn write(&mut self, home: &Path) -> Result<(), GrantError> {

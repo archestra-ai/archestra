@@ -21,6 +21,10 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
+import {
+  type ConnectedDevice,
+  useConnectedDevices,
+} from "@/lib/connected-device.query";
 import { formatRelativeTimeFromNow } from "@/lib/utils/date-time";
 import { cn } from "@/lib/utils/tailwind";
 import { ClientIcon } from "../client-icon";
@@ -49,6 +53,7 @@ export function AgentsTable({
   connecting?: boolean;
 }) {
   const { agents } = overview;
+  const devices = useConnectedDevices().data;
   // The computer the agents are on, where they are all on one.
   const computers = [...new Set(agents.flatMap((agent) => agent.deviceNames))];
   // Guardrails know some agents and not others, where the deployment has them.
@@ -87,6 +92,7 @@ export function AgentsTable({
                   key={agent.clientId}
                   agent={agent}
                   guardrails={guardrails}
+                  online={isAgentOnline(agent, devices)}
                   // More than one computer: each row says which.
                   showComputers={computers.length !== 1}
                 />
@@ -102,10 +108,12 @@ export function AgentsTable({
 function AgentRow({
   agent,
   guardrails,
+  online,
   showComputers,
 }: {
   agent: ConnectedAgent;
   guardrails: boolean;
+  online: boolean;
   showComputers: boolean;
 }) {
   const need = needOf(agent);
@@ -118,9 +126,14 @@ function AgentRow({
             <ClientIcon client={agent.client} size={40} />
             <span
               aria-hidden
+              data-state={need ? "needs" : online ? "online" : "offline"}
               className={cn(
                 "absolute -right-0.5 -bottom-0.5 size-3 rounded-full ring-2 ring-card",
-                need ? "bg-amber-500" : "bg-emerald-500",
+                need
+                  ? "bg-amber-500"
+                  : online
+                    ? "bg-emerald-500"
+                    : "bg-muted-foreground/50",
               )}
             />
           </span>
@@ -160,6 +173,21 @@ function AgentRow({
       </TableCell>
     </TableRow>
   );
+}
+
+/**
+ * Whether a computer the agent is on is online, as the devices table shows
+ * them. An agent on no listed computer (signed in to the gateway by hand),
+ * or before the devices are read, counts as online.
+ */
+function isAgentOnline(
+  agent: ConnectedAgent,
+  devices: ConnectedDevice[] | undefined,
+): boolean {
+  const on = (devices ?? []).filter((device) =>
+    device.agents.some((listed) => listed.clientId === agent.clientId),
+  );
+  return on.length === 0 || on.some((device) => device.online);
 }
 
 /**

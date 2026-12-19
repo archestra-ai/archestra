@@ -2579,7 +2579,7 @@ export function McpCatalogForm({
                               mode="multiple"
                               className="mt-6"
                               label="Also available in"
-                              helpText="Agents, MCP gateways and apps in these environments can use this server's tools too. The server keeps running in its own environment, under that environment's rules."
+                              helpText="Agents, MCP gateways and apps in these environments can use this server's tools too. A self-hosted server runs a copy in each of them, under that environment's rules."
                               placeholder="Its own environment only"
                               value={field.value ?? []}
                               onChange={field.onChange}

@@ -1,5 +1,5 @@
 {
-  "id": "c3a141d9-c5fb-4525-9834-97b5d45a20f1",
+  "id": "965ad5f1-50e7-4795-99ae-1be1d8940b0d",
   "prevId": "a0f16458-c839-45c0-b25a-748beacca787",
   "version": "7",
   "dialect": "postgresql",
@@ -23359,6 +23359,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "replica_of_id": {
+          "name": "replica_of_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "server_type": {
           "name": "server_type",
           "type": "text",
@@ -23540,6 +23546,21 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "mcp_server_replica_of_id_idx": {
+          "name": "mcp_server_replica_of_id_idx",
+          "columns": [
+            {
+              "expression": "replica_of_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -23554,6 +23575,19 @@
             "id"
           ],
           "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "mcp_server_replica_of_id_mcp_server_id_fk": {
+          "name": "mcp_server_replica_of_id_mcp_server_id_fk",
+          "tableFrom": "mcp_server",
+          "tableTo": "mcp_server",
+          "columnsFrom": [
+            "replica_of_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
           "onUpdate": "no action"
         },
         "mcp_server_secret_id_secret_id_fk": {

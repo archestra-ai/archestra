@@ -99182,6 +99182,7 @@ export type SearchMcpRegistryResponses = {
             name: string;
             deploymentName: string | null;
             catalogId: string;
+            replicaOfId: string | null;
             serverType: 'local' | 'remote' | 'builtin' | 'app' | 'desktop_mcp';
             secretId: string | null;
             environmentValues: string | number | boolean | null | {
@@ -117238,6 +117239,7 @@ export type GetMcpServersResponses = {
         name: string;
         deploymentName: string | null;
         catalogId: string;
+        replicaOfId: string | null;
         serverType: 'local' | 'remote' | 'builtin' | 'app' | 'desktop_mcp';
         secretId: string | null;
         environmentValues: string | number | boolean | null | {
@@ -117307,6 +117309,7 @@ export type InstallMcpServerData = {
     body: {
         name: string;
         catalogId: string;
+        replicaOfId?: string | null;
         secretId?: string;
         environmentValues?: {
             [key: string]: string;
@@ -117408,6 +117411,7 @@ export type InstallMcpServerResponses = {
         name: string;
         deploymentName: string | null;
         catalogId: string;
+        replicaOfId: string | null;
         serverType: 'local' | 'remote' | 'builtin' | 'app' | 'desktop_mcp';
         secretId: string | null;
         environmentValues: string | number | boolean | null | {
@@ -117635,6 +117639,7 @@ export type GetMcpServerResponses = {
         name: string;
         deploymentName: string | null;
         catalogId: string;
+        replicaOfId: string | null;
         serverType: 'local' | 'remote' | 'builtin' | 'app' | 'desktop_mcp';
         secretId: string | null;
         environmentValues: string | number | boolean | null | {
@@ -117783,6 +117788,7 @@ export type ReauthenticateMcpServerResponses = {
         name: string;
         deploymentName: string | null;
         catalogId: string;
+        replicaOfId: string | null;
         serverType: 'local' | 'remote' | 'builtin' | 'app' | 'desktop_mcp';
         secretId: string | null;
         environmentValues: string | number | boolean | null | {
@@ -118022,6 +118028,7 @@ export type RestoreMcpServerResponses = {
         name: string;
         deploymentName: string | null;
         catalogId: string;
+        replicaOfId: string | null;
         serverType: 'local' | 'remote' | 'builtin' | 'app' | 'desktop_mcp';
         secretId: string | null;
         environmentValues: string | number | boolean | null | {
@@ -118163,6 +118170,7 @@ export type UpdateMcpServerDesktopArgumentsResponses = {
         name: string;
         deploymentName: string | null;
         catalogId: string;
+        replicaOfId: string | null;
         serverType: 'local' | 'remote' | 'builtin' | 'app' | 'desktop_mcp';
         secretId: string | null;
         environmentValues: string | number | boolean | null | {
@@ -118781,6 +118789,7 @@ export type ReinstallMcpServerResponses = {
         name: string;
         deploymentName: string | null;
         catalogId: string;
+        replicaOfId: string | null;
         serverType: 'local' | 'remote' | 'builtin' | 'app' | 'desktop_mcp';
         secretId: string | null;
         environmentValues: string | number | boolean | null | {

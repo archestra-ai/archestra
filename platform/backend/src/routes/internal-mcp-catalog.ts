@@ -100,6 +100,7 @@ import {
 } from "@/services/mcp-registry-attention";
 import { reinstallMultitenantCatalog } from "@/services/mcp-reinstall";
 import { decorateMcpServerListEntries } from "@/services/mcp-server-list";
+import { reconcileSharedEnvironmentReplicasInBackground } from "@/services/mcp-shared-environment-replicas";
 import { transferResourceOwnership } from "@/services/resource-ownership";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import {
@@ -1833,6 +1834,7 @@ const internalMcpCatalogRoutes: FastifyPluginAsyncZod = async (fastify) => {
       const success = await InternalMcpCatalogModel.restore(id);
       // The restored tools rejoin the composed aliases.
       if (success) {
+        reconcileSharedEnvironmentReplicasInBackground(id);
         await desktopBridgeControlService.notifyCatalogItemChanged(catalogItem);
         await openappaBatteriesService.recompileForCatalog(
           catalogItem.organizationId,

@@ -78,15 +78,17 @@ Sometimes two environments need the same server: one Google Drive connection tha
 
 Instead, open the server in the MCP registry, expand **Advanced**, and pick the extra environments under **Also available in**. Agents, MCP gateways, and apps in those environments can then use the server's tools. Nothing is shared until you pick an environment, so an environment you never pick stays sealed.
 
-A shared server still lives in one place:
+What a caller reaches depends on where the server runs:
 
-- It runs in its own environment. Its deployment, connections and credentials, configuration rules, and trusted image registries are that environment's, for every caller.
-- A self-hosted server's outbound traffic follows its own environment's network egress policy.
+- A self-hosted server runs a copy in every environment it is shared with, started and kept in step for you. Each copy runs in that environment's namespace, under its network egress policy, and an agent reaches the copy in its own environment. Each install of the server has a copy everywhere, with the install's configuration and credentials, and editing, restarting or uninstalling the install does the same to its copies. Stop sharing with an environment and its copies are removed.
 - A remote server must be allowed by the network egress policy of every environment it is shared with. A call from a shared environment is checked against that environment's policy each time, so tightening the policy later takes effect at once.
+
+Either way:
+
 - Its name must be free in every environment it is shared with, because its tools carry the same names there.
 - Sharing covers using the server's tools. An agent can change, deploy, or read the logs of the server only from the server's own environment.
 
-Sharing with an environment takes the same permission as adding a server to it. The Default environment cannot be picked: a server that Default and another environment both need belongs in Default, shared with the other. Deleting an environment removes the shares with it and leaves the servers where they are.
+Sharing with an environment takes the same permission as adding a server to it. The Default environment cannot be picked: a server that Default and another environment both need belongs in Default, shared with the other. Deleting an environment removes the shares with it and the copies running there, and leaves the servers where they are.
 
 ## Network Egress Policies
 

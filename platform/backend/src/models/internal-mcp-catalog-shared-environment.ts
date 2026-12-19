@@ -72,6 +72,18 @@ class InternalMcpCatalogSharedEnvironmentModel {
     });
   }
 
+  /** The servers shared with an environment. */
+  static async getCatalogIdsForEnvironment(
+    environmentId: string,
+  ): Promise<string[]> {
+    const table = schema.internalMcpCatalogSharedEnvironmentsTable;
+    const rows = await db
+      .select({ catalogId: table.catalogId })
+      .from(table)
+      .where(eq(table.environmentId, environmentId));
+    return rows.map((row) => row.catalogId);
+  }
+
   /**
    * Stops sharing a server with one environment. Used when that environment
    * becomes the server's home, which never appears in its own shared set.

@@ -71,6 +71,7 @@ import { recordInstallToolDescriptions } from "@/services/mcp-install-tool-descr
 import { assertScopedLifecycleAuthorization } from "@/services/mcp-installation-access";
 import { reloadToolsForServer } from "@/services/mcp-reinstall";
 import { uninstallMcpServer } from "@/services/mcp-server-uninstall";
+import { reconcileSharedEnvironmentReplicasInBackground } from "@/services/mcp-shared-environment-replicas";
 import { mintCatalogToolNames } from "@/services/mcp-tool-names";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import { refreshMcpSkillMetadata } from "@/skills/mcp-external";
@@ -1638,6 +1639,8 @@ async function handleDeployMcpServer(
       });
       broadcastMcpInstallationStatus(mcpServer.id, "pending", null);
       await McpServerRuntimeManager.startServer(mcpServer);
+      // The new install's copies in the environments its server is shared with.
+      reconcileSharedEnvironmentReplicasInBackground(catalogItem.id);
 
       void discoverLocalMcpServerTools({
         args,

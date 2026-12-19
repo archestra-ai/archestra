@@ -60,6 +60,7 @@ import {
   reinstallMultitenantCatalog,
   requiresNewUserInputForReinstall,
 } from "@/services/mcp-reinstall";
+import { reconcileSharedEnvironmentReplicas } from "@/services/mcp-shared-environment-replicas";
 import { reallocateCatalogToolPrefix } from "@/services/mcp-tool-names";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import {
@@ -1098,6 +1099,19 @@ export async function updateMcpCatalogItem(params: {
       await McpServerModel.setHibernationModeForCatalog(id, hibernationMode);
     }
     // SPDX-SnippetEnd
+
+    // Bring the server's environment copies in line with the edit before
+    // anything restarts: a copy restarts with its install below, and must
+    // restart into the edited configuration. A copy that can't be reconciled
+    // now is reconciled by the periodic sweep; the edit itself stands.
+    try {
+      await reconcileSharedEnvironmentReplicas(id);
+    } catch (error) {
+      logger.error(
+        { err: error, catalogId: id },
+        "Failed to reconcile the environment replicas of an edited MCP server",
+      );
+    }
 
     // Only tear down the old-namespace deployment when it will actually be
     // recreated. A single-tenant edit that ALSO requires new user input (e.g.

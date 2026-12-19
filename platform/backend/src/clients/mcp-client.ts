@@ -150,6 +150,10 @@ import {
   waitForMcpServerWake,
 } from "@/services/mcp-server-wake.ee";
 // SPDX-SnippetEnd
+import {
+  resolveCallerReplicaId,
+  SharedEnvironmentReplicaUnavailableError,
+} from "@/services/mcp-shared-environment-replicas";
 import { mcpToolListChangedSync } from "@/services/mcp-tools-list-changed";
 import {
   classifyThrownRefreshError,
@@ -507,7 +511,8 @@ export type TargetInstallRefusal =
   | "missing_token_auth"
   | "missing_catalog_id"
   | "organization_token"
-  | "no_install";
+  | "no_install"
+  | "environment_replica_unavailable";
 
 /**
  * Identity fields attached to every persisted tool call and returned result:
@@ -784,10 +789,7 @@ class McpClient {
       catalogItem.sharedEnvironmentIds.length === 0
     )
       return null;
-    const callerEnvironmentId =
-      owner.type === "agent"
-        ? await AgentModel.findEnvironmentId(owner.id)
-        : await AppModel.findEnvironmentId(owner.id);
+    const callerEnvironmentId = await this.ownerEnvironmentId(owner);
     return callerEnvironmentId !== null &&
       catalogItem.sharedEnvironmentIds.includes(callerEnvironmentId)
       ? callerEnvironmentId
@@ -2968,6 +2970,12 @@ class McpClient {
       }).then((error) => ({ error }));
 
     switch (resolution.refusal) {
+      case "environment_replica_unavailable":
+        return refuse(
+          new SharedEnvironmentReplicaUnavailableError(
+            tool.catalogName || catalogItem.name,
+          ).message,
+        );
       case "browser_runtime_unavailable":
         return refuse(
           "The browser runtime is not available for this Environment.",
@@ -3030,7 +3038,42 @@ class McpClient {
    * installation qualifies; {@link determineTargetMcpServerIdForCatalogItem}
    * turns it into the recorded error result.
    */
-  private async resolveTargetInstall({
+  private async resolveTargetInstall(
+    params: Parameters<McpClient["resolveHomeTargetInstall"]>[0],
+  ): Promise<TargetInstall | { refusal: TargetInstallRefusal }> {
+    const resolution = await this.resolveHomeTargetInstall(params);
+    if ("refusal" in resolution) return resolution;
+    // A self-hosted server shared into the caller's environment runs a copy
+    // there: the call goes to that copy, under that environment's rules. The
+    // install stays the identity the call ran as.
+    try {
+      const replicaId = await resolveCallerReplicaId({
+        catalogItem: params.catalogItem,
+        mcpServerId: resolution.targetMcpServerId,
+        callerEnvironmentId: await this.ownerEnvironmentId(params.owner),
+      });
+      return replicaId
+        ? { ...resolution, targetMcpServerId: replicaId }
+        : resolution;
+    } catch (error) {
+      if (error instanceof SharedEnvironmentReplicaUnavailableError) {
+        return { refusal: "environment_replica_unavailable" };
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * The environment of the agent or app a call is made for. Null for the
+   * Default environment.
+   */
+  private async ownerEnvironmentId(owner: ToolOwner): Promise<string | null> {
+    return owner.type === "agent"
+      ? await AgentModel.findEnvironmentId(owner.id)
+      : await AppModel.findEnvironmentId(owner.id);
+  }
+
+  private async resolveHomeTargetInstall({
     tool,
     toolName,
     owner,
@@ -6333,7 +6376,13 @@ class McpClient {
       const installs = await McpServerModel.findByCatalogId(catalogItem.id);
       // A valid service-account pin routes every caller through one install.
       if (pinnedId && installs.some((server) => server.id === pinnedId)) {
-        return pinnedId;
+        return (
+          (await resolveCallerReplicaId({
+            catalogItem,
+            mcpServerId: pinnedId,
+            callerEnvironmentId: await AgentModel.findEnvironmentId(agentId),
+          })) ?? pinnedId
+        );
       }
       // Enterprise-managed credentials resolve the runtime install by their own
       // mechanism (an explicit pin or the first install), which can diverge from
@@ -6408,7 +6457,19 @@ class McpClient {
         // personal install of a shared catalog, whose secrets this read would
         // otherwise connect with. Fail closed when the caller has no accessible
         // install rather than falling back to an arbitrary one.
-        const server = await this.pickInstallForCaller(servers, tokenAuth);
+        const install = await this.pickInstallForCaller(servers, tokenAuth);
+        // In an environment the server is shared with, read from the copy
+        // running there, as a tool call does.
+        const replicaId = install
+          ? await resolveCallerReplicaId({
+              catalogItem,
+              mcpServerId: install.id,
+              callerEnvironmentId: await AgentModel.findEnvironmentId(agentId),
+            })
+          : null;
+        const server = replicaId
+          ? await McpServerModel.findById(replicaId)
+          : install;
         if (server) {
           logger.info(
             { uri, agentId, serverId: server.id, serverName: catalogItem.name },

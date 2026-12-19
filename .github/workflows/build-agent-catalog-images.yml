@@ -101,6 +101,8 @@ jobs:
       # queue's validation decides.
       reuse_agent_target: true
 
+  # Main queue groups already publish the staging catalog, including both
+  # architectures of every changed target. Other queues still need validation.
   # Picks the Dockerfile targets the change can affect, from the diff against
   # the merge group's base or the pull request's merge base. The rules live in
   # .github/scripts/agent-image-inputs.py; anything it cannot place builds
@@ -109,7 +111,7 @@ jobs:
     name: Detect Affected Agent Images
     if: >-
       inputs.version == '' && (
-        github.event_name == 'merge_group' ||
+        (github.event_name == 'merge_group' && (github.repository != 'archestra-ai/archestra' || github.event.merge_group.base_ref != 'refs/heads/main')) ||
         contains(github.event.pull_request.labels.*.name, 'build-agent-images'))
     runs-on: ubuntu-latest
     timeout-minutes: 5

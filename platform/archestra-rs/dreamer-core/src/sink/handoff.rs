@@ -15,7 +15,13 @@ pub fn resolve_scope(
     ctx: &BatchContext,
     floor: TeamFloor,
 ) -> Result<ResolvedScope, Abstain> {
-    resolve_scope_for(target, citations, None, ctx, floor)
+    resolve_scope_for(target, citations, None, ctx, floor).map(|scope| scope.resolved)
+}
+
+/// A resolved handoff scope with the repository it is bound to, which every handoff has.
+struct HandoffScope {
+    resolved: ResolvedScope,
+    repo: CanonicalRepo,
 }
 
 fn resolve_scope_for(
@@ -24,16 +30,16 @@ fn resolve_scope_for(
     insights: Option<&[InsightId]>,
     ctx: &BatchContext,
     floor: TeamFloor,
-) -> Result<ResolvedScope, Abstain> {
+) -> Result<HandoffScope, Abstain> {
     ctx.weight.validate().map_err(|e| Abstain::InvalidContext {
         message: e.to_string(),
     })?;
     let pieces = live_pieces(citations, ctx)?;
     let evidence_repo = bound_repo(&pieces);
-    let destination = match target {
+    let repo = match target {
         TargetRef::RepoHandoff { repo } => {
             bind(repo, &evidence_repo)?;
-            Destination::RepoScope { repo: repo.clone() }
+            repo.clone()
         }
         TargetRef::RepoFile { .. }
         | TargetRef::RepoSkill { .. }
@@ -41,18 +47,22 @@ fn resolve_scope_for(
         | TargetRef::PersonalSkill { .. }
         | TargetRef::PersonalRule { .. } => return Err(Abstain::FileTarget),
     };
+    let destination = Destination::RepoScope { repo: repo.clone() };
     let admits = |kind| kind == ChangeKind::Handoff;
     let weighed = weigh(&destination, &admits, &pieces, insights, ctx, floor)?;
-    Ok(ResolvedScope {
-        target: target.clone(),
-        destination,
-        audience: weighed.audience,
-        scope: weighed.scope,
-        canonical_repo: weighed.canonical_repo,
-        weight: weighed.weight,
-        budget_tokens: weighed.budget,
-        support: weighed.support,
-        citations: weighed.citations,
+    Ok(HandoffScope {
+        resolved: ResolvedScope {
+            target: target.clone(),
+            destination,
+            audience: weighed.audience,
+            scope: weighed.scope,
+            canonical_repo: weighed.canonical_repo,
+            weight: weighed.weight,
+            budget_tokens: weighed.budget,
+            support: weighed.support,
+            citations: weighed.citations,
+        },
+        repo,
     })
 }
 
@@ -86,7 +96,10 @@ pub fn submit_handoff(
             });
         }
     }
-    let fresh = resolve_scope_for(
+    let HandoffScope {
+        resolved: fresh,
+        repo,
+    } = resolve_scope_for(
         &draft.target,
         &draft.citations,
         Some(&draft.insight_ids),
@@ -103,33 +116,36 @@ pub fn submit_handoff(
     let insight_ids = check_insights(draft, &fresh.scope, ctx, floor)?;
     verify_handoff_grounding(draft, brief.owner, &fresh, ctx)?;
 
-    let repo_key = fresh
-        .canonical_repo
-        .as_ref()
-        .map_or("", CanonicalRepo::as_str);
     let owner = owner_name(brief.owner);
+    let fingerprint_of = |normalized: &str| {
+        Fingerprint(sha256_hex(&preimage(&[
+            &ctx.org.0,
+            &fresh.scope.to_string(),
+            repo.as_str(),
+            &fresh.destination.to_string(),
+            &variant_name(&ChangeKind::Handoff),
+            owner,
+            normalized,
+        ])))
+    };
     let normalized_brief = normalized_brief(brief);
-    let fingerprint = Fingerprint(sha256_hex(&preimage(&[
-        &ctx.org.0,
-        &fresh.scope.to_string(),
-        repo_key,
-        &fresh.destination.to_string(),
-        &variant_name(&ChangeKind::Handoff),
-        owner,
-        &normalized_brief,
-    ])));
+    let fingerprint = fingerprint_of(&normalized_brief);
+    // A handoff dismissed before briefs had a done condition was fingerprinted without one.
+    let legacy_fingerprint = fingerprint_of(&legacy_normalized_brief(brief));
     let issue_key = IntentKey(sha256_hex(&preimage(&[
-        repo_key,
+        repo.as_str(),
         &variant_name(&ChangeKind::Handoff),
         owner,
         &issue_text(&brief.problem),
     ])));
     let dismissed = ctx.dismissals.iter().any(|d| {
         d.kind == ChangeKind::Handoff
-            && d.canonical_repo == fresh.canonical_repo
+            && d.canonical_repo.as_ref() == Some(&repo)
             && d.handoff.as_ref().is_some_and(|h| {
                 h.issue_key.as_ref() == Some(&issue_key)
-                    || h.fingerprint.as_ref() == Some(&fingerprint)
+                    || h.fingerprint
+                        .as_ref()
+                        .is_some_and(|f| *f == fingerprint || *f == legacy_fingerprint)
             })
     });
     if dismissed {
@@ -171,12 +187,7 @@ fn verify_handoff_grounding(
     if draft.grounding.is_empty() {
         return Err(Rejected::NoGrounding);
     }
-    let checkout = match fresh.destination {
-        Destination::RepoScope { .. } => ctx.checkout.as_ref(),
-        Destination::Repo { .. }
-        | Destination::Personal { .. }
-        | Destination::PersonalScope { .. } => None,
-    };
+    let checkout = ctx.checkout.as_ref();
     let in_evidence = |value: &str| {
         fresh.citations.iter().any(|c| {
             ctx.citations
@@ -245,14 +256,30 @@ fn normalized_brief(brief: &HandoffBrief) -> String {
     .into_owned()
 }
 
-/// The problem as its issue key reads it: lowercase, whitespace collapsed, without trailing
-/// punctuation, so "Login fails." and "login  fails" are one issue.
+/// The brief as a handoff dismissed before briefs had a done condition was fingerprinted.
+fn legacy_normalized_brief(brief: &HandoffBrief) -> String {
+    let norm = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    String::from_utf8_lossy(&preimage(&[
+        &norm(&brief.title),
+        &norm(&brief.problem),
+        &norm(&brief.recommended_action),
+    ]))
+    .into_owned()
+}
+
+/// The problem as its issue key reads it: lowercase, whitespace collapsed, without the
+/// punctuation that ends a sentence, so "Login fails." and "login  fails" are one issue while
+/// "C++" and "C#" stay two.
 fn issue_text(problem: &str) -> String {
     let lower = problem.to_lowercase();
     let collapsed = lower.split_whitespace().collect::<Vec<_>>().join(" ");
     collapsed
         .trim_end_matches(|c: char| {
-            c.is_whitespace() || c.is_ascii_punctuation() || matches!(c, '…' | '。' | '！' | '？')
+            c.is_whitespace()
+                || matches!(
+                    c,
+                    '.' | '!' | '?' | ',' | ';' | ':' | '…' | '。' | '！' | '？'
+                )
         })
         .to_owned()
 }

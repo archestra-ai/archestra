@@ -4774,6 +4774,66 @@ mod tests {
         assert!(route(&setup, &mut SinkLedger::default(), &ctx).is_ok());
     }
 
+    #[test]
+    fn a_handoffs_issue_ignores_only_the_punctuation_that_ends_a_sentence() {
+        let ctx = handoff_ctx();
+        let issue = |problem: &str| {
+            let mut d = handoff(team(), HandoffOwner::Human, slow_review());
+            if let Some(b) = d.handoff.as_mut() {
+                b.problem = problem.into();
+            }
+            route_handoff(&d, &ctx).unwrap().intent_key
+        };
+        assert_eq!(issue("X fails."), issue("X fails"));
+        assert_eq!(issue("X fails?!"), issue("x  fails;"));
+        assert_ne!(
+            issue("The build breaks in C++"),
+            issue("The build breaks in C#")
+        );
+    }
+
+    #[test]
+    fn a_handoff_dismissed_before_done_conditions_holds_for_its_brief() {
+        let mut ctx = handoff_ctx();
+        let human = handoff(team(), HandoffOwner::Human, slow_review());
+        let routed = route_handoff(&human, &ctx).unwrap();
+        // The fingerprint a handoff of this brief had before briefs carried a done condition.
+        let b = brief(HandoffOwner::Human);
+        let legacy_brief =
+            String::from_utf8_lossy(&preimage(&[&b.title, &b.problem, &b.recommended_action]))
+                .into_owned();
+        let legacy = Fingerprint(sha256_hex(&preimage(&[
+            &ctx.org.0,
+            &ScopeKey::Team.to_string(),
+            repo().as_str(),
+            &routed.destination.to_string(),
+            &variant_name(&ChangeKind::Handoff),
+            "human",
+            &legacy_brief,
+        ])));
+        assert_ne!(legacy, routed.fingerprint);
+        ctx.dismissals = vec![DismissedIntent {
+            canonical_repo: Some(repo()),
+            kind: ChangeKind::Handoff,
+            destination: Some(Destination::RepoScope { repo: repo() }),
+            pieces: keyset(&["a1", "a2", "b1"]),
+            prompts: None,
+            handoff: Some(DismissedHandoff {
+                issue_key: Some(IntentKey("an older topic key".into())),
+                fingerprint: Some(legacy),
+            }),
+        }];
+        assert_eq!(route_handoff(&human, &ctx), Err(Rejected::HandoffDismissed));
+        let reworded = ProposalDraft {
+            handoff: Some(HandoffBrief {
+                recommended_action: "Rotate a reviewer each week.".into(),
+                ..brief(HandoffOwner::Human)
+            }),
+            ..human
+        };
+        assert!(route_handoff(&reworded, &ctx).is_ok());
+    }
+
     /// Alice's sessions on three days of the repository: one insight, or split in two.
     fn three_days_of_alice() -> BatchContext {
         let mut ctx = ctx();

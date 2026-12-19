@@ -506,7 +506,11 @@ pub fn canonical_repo(input_json: String) -> napi::Result<String> {
 pub fn apply_edits(input_json: String) -> napi::Result<String> {
     guarded(|| {
         let input: ApplyEditsRequest = parse(&input_json, "apply edits input")?;
-        to_json(&match dreamer_core::fit::apply(&input.file, &input.edits) {
+        let applied = match input.limit {
+            Some(limit) => dreamer_core::fit::apply_within(&input.file, &input.edits, limit),
+            None => dreamer_core::fit::apply(&input.file, &input.edits),
+        };
+        to_json(&match applied {
             Ok(applied) => ApplyEditsOutcome::Applied(applied),
             Err(rejection) => ApplyEditsOutcome::Rejected(rejection),
         })

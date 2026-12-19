@@ -108,6 +108,19 @@ pub enum FitRejection {
     BatchChangedOverCap { changed: u32, cap: u32 },
     #[error("the batch grows this file by {net} tokens, {allowed} allowed")]
     BatchGrowthOverCap { net: u32, allowed: u32 },
+    #[error(
+        "the anchor of edit {edit} is no longer in the file, and adding its text at the end would grow the file by {net} tokens, {allowed} allowed"
+    )]
+    StaleOverCap { edit: usize, net: u32, allowed: u32 },
+}
+
+/// How far a proposal's edits may grow a file, as its fit allowed: what rendering them on the
+/// file as it is now holds a stale edit's text added at the end to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct GrowthLimit {
+    pub allowed_growth_tokens: u32,
+    pub context_cap_tokens: Option<u32>,
 }
 
 /// The edits accepted so far on one target file of a batch.
@@ -182,7 +195,8 @@ impl TargetLedger {
     }
 
     /// What a proposal of budget `budget` may still spend on this file.
-    pub fn remaining(&self, budget: TokenBudget) -> Remaining {
+    #[cfg(test)]
+    fn remaining(&self, budget: TokenBudget) -> Remaining {
         remaining(
             budget,
             self.batch_budget,
@@ -393,6 +407,35 @@ pub struct Applied {
 /// that changed since the base, a second occurrence may be another edit's text. Edits on the
 /// same lines are refused as `fit` refuses them.
 pub fn apply(file: &str, edits: &[Edit]) -> Result<Applied, FitRejection> {
+    render(file, edits).map(|(applied, _)| applied)
+}
+
+/// [`apply`] on the file as it is now, which may have changed since the base the edits fit:
+/// when a stale edit's text went at the end, the file may grow by no more than `limit` allows,
+/// toward its ceiling too. Text the fit never counted must not take the file past either.
+pub fn apply_within(
+    file: &str,
+    edits: &[Edit],
+    limit: GrowthLimit,
+) -> Result<Applied, FitRejection> {
+    let (applied, stale_added) = render(file, edits)?;
+    let Some(edit) = stale_added else {
+        return Ok(applied);
+    };
+    let before = estimate_tokens(file);
+    let net = estimate_tokens(&applied.text).saturating_sub(before);
+    let allowed = match limit.context_cap_tokens {
+        Some(cap) => limit.allowed_growth_tokens.min(cap.saturating_sub(before)),
+        None => limit.allowed_growth_tokens,
+    };
+    match net > allowed {
+        true => Err(FitRejection::StaleOverCap { edit, net, allowed }),
+        false => Ok(applied),
+    }
+}
+
+/// [`apply`], and the first stale edit whose text went at the end, if any did.
+fn render(file: &str, edits: &[Edit]) -> Result<(Applied, Option<usize>), FitRejection> {
     struct Replace<'a> {
         edit: usize,
         bytes: std::ops::Range<usize>,
@@ -401,7 +444,7 @@ pub fn apply(file: &str, edits: &[Edit]) -> Result<Applied, FitRejection> {
     }
     enum AtEnd<'a> {
         Append(&'a str),
-        Stale(&'a str),
+        Stale(usize, &'a str),
     }
     // Only its view of the file's lines is used; its copy of the file becomes the result.
     let view = TargetLedger::new(file.to_owned(), &[], ContextCap(None), TokenBudget(0));
@@ -421,7 +464,7 @@ pub fn apply(file: &str, edits: &[Edit]) -> Result<Applied, FitRejection> {
                 Err(empty @ FitRejection::EmptyAnchor { .. }) => return Err(empty),
                 Err(_) => {
                     stale.push(edit);
-                    at_end.push(AtEnd::Stale(added_lines(anchor, with)));
+                    at_end.push(AtEnd::Stale(edit, added_lines(anchor, with)));
                 }
             },
         }
@@ -433,11 +476,17 @@ pub fn apply(file: &str, edits: &[Edit]) -> Result<Applied, FitRejection> {
     for r in replaces {
         text.replace_range(r.bytes, r.with);
     }
+    let mut stale_added = None;
     for added in at_end {
         let added = match added {
             AtEnd::Append(added) => added,
-            AtEnd::Stale(added) if text.contains(added.trim()) => continue,
-            AtEnd::Stale(added) => added,
+            AtEnd::Stale(_, added) if text.contains(added.trim()) => continue,
+            AtEnd::Stale(edit, added) => {
+                if !added.trim().is_empty() {
+                    stale_added = stale_added.or(Some(edit));
+                }
+                added
+            }
         };
         if added.trim().is_empty() {
             continue;
@@ -450,7 +499,7 @@ pub fn apply(file: &str, edits: &[Edit]) -> Result<Applied, FitRejection> {
             text.push('\n');
         }
     }
-    Ok(Applied { text, stale })
+    Ok((Applied { text, stale }, stale_added))
 }
 
 /// What a stale replace adds: when `with` keeps `anchor` whole, the lines it adds before or after
@@ -505,7 +554,7 @@ pub fn estimate_tokens(s: &str) -> u32 {
     tokens(s.chars().count())
 }
 
-fn tokens(chars: usize) -> u32 {
+pub(crate) fn tokens(chars: usize) -> u32 {
     saturate(chars.div_ceil(CHARS_PER_TOKEN))
 }
 
@@ -786,6 +835,55 @@ mod tests {
                 stale: vec![0, 1],
             })
         );
+    }
+
+    #[test]
+    fn a_stale_edit_added_at_the_end_answers_to_the_growth_its_fit_allowed() {
+        // The fit counted a one-word rewrite; on the live file its anchor is gone, so the whole
+        // new line would go at the end.
+        let base = "- Run the tests.\n";
+        let edits = [replace(
+            "- Run the tests.",
+            "- Run the tests from platform/ with pnpm, never from the repository root.",
+        )];
+        let fit = fit_one(base, ContextCap(Some(100)), 40, &edits).unwrap();
+        let live = "- Run all the tests.\n";
+        let limit = |allowed_growth_tokens, context_cap_tokens| GrowthLimit {
+            allowed_growth_tokens,
+            context_cap_tokens,
+        };
+        let added = apply(live, &edits).unwrap();
+        assert_eq!(added.stale, vec![0]);
+        let net = estimate_tokens(&added.text) - estimate_tokens(live);
+        assert_eq!(
+            apply_within(
+                live,
+                &edits,
+                limit(fit.allowed_growth_tokens, fit.context_cap_tokens)
+            ),
+            Ok(added.clone())
+        );
+        assert_eq!(
+            apply_within(live, &edits, limit(net - 1, None)),
+            Err(FitRejection::StaleOverCap {
+                edit: 0,
+                net,
+                allowed: net - 1
+            })
+        );
+        // A ceilinged file is not pushed past its ceiling either.
+        let cap = estimate_tokens(live) + net - 1;
+        assert_eq!(
+            apply_within(live, &edits, limit(net, Some(cap))),
+            Err(FitRejection::StaleOverCap {
+                edit: 0,
+                net,
+                allowed: net - 1
+            })
+        );
+        // Edits that all land, or a stale one the file has already, are not held to it.
+        assert!(apply_within(base, &edits, limit(0, Some(0))).is_ok());
+        assert!(apply_within(&added.text, &edits, limit(0, Some(0))).is_ok());
     }
 
     #[test]

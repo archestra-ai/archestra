@@ -6,7 +6,7 @@ use dreamer_core::CanonicalRepo;
 use dreamer_core::checkout::TrackedFile;
 use dreamer_core::corpus::{Day, PieceFacts, PieceKey, Scope, ScopeStats, Window};
 use dreamer_core::eligibility::{Dismissal, EligibilityInput, RepoEvidence, TeamFloor, Workflow};
-use dreamer_core::fit::{Applied, Edit, FitRejection};
+use dreamer_core::fit::{Applied, Edit, FitRejection, GrowthLimit};
 use dreamer_core::lanes::{Embeddings, ItemVector, LanesInput};
 use dreamer_core::partition::PoolId;
 use dreamer_core::sink::{
@@ -273,12 +273,14 @@ pub enum CanonicalRepoRequest {
     Canonical(String),
 }
 
-/// `applyEdits`'s input: a file as it is and a proposal's edits.
+/// `applyEdits`'s input: a file as it is and a proposal's edits, with the growth their fit
+/// allowed; `None` for edits fit before budgets were in tokens.
 #[derive(Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ApplyEditsRequest {
     pub file: String,
     pub edits: Vec<Edit>,
+    pub limit: Option<GrowthLimit>,
 }
 
 #[derive(Serialize)]

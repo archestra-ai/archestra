@@ -3,8 +3,8 @@
   "@id": "https://github.com/archestra-ai/archestra/blob/main/vex/openvex.json",
   "author": "Archestra (https://archestra.ai)",
   "role": "Document Creator",
-  "timestamp": "2026-12-14T08:47:02Z",
-  "version": 704,
+  "timestamp": "2026-12-19T12:00:43Z",
+  "version": 706,
   "statements": [
     {
       "vulnerability": {
@@ -15052,6 +15052,300 @@
       "timestamp": "2026-12-11T15:28:30Z",
       "justification": "vulnerable_code_not_in_execute_path",
       "impact_statement": "The overflow needs a process running in the yi_US.CP1255 locale. p4-shim ships no compiled locale (no /usr/lib/locale, no locale-archive) and no localedef, and its configuration sets no LANG, LC_* or LOCPATH, so node runs in the C locale."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-151128"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libperl5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-base@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-modules-5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libperl5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-base@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-modules-5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libperl5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-base@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-modules-5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libperl5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-base@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-modules-5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libperl5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-base@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-modules-5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libperl5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-base@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-modules-5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libperl5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-base@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-modules-5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libperl5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-base@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-modules-5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-19T12:00:43Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "Module::Load's load_remote/autoload_remote only run attacker-chosen names as code; the only shipped callers (Module::Load::Conditional, used by IPC::Cmd and File::Fetch) pass literal module names and never set autoload, and the image entrypoint is node, not perl."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-151129"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libperl5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-base@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-modules-5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libperl5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-base@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-modules-5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libperl5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-base@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-modules-5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libperl5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-base@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-modules-5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libperl5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-base@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-modules-5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libperl5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-base@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-modules-5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libperl5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-base@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-modules-5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libperl5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-base@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-modules-5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-19T12:00:43Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "Module::Load's load/autoload only load attacker-chosen module names as files; the shipped callers (Module::Load::Conditional via IPC::Cmd and File::Fetch) pass literal module names, and the image entrypoint is node, not perl."
     },
     {
       "vulnerability": {

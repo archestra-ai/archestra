@@ -25,10 +25,7 @@ export function HandoffBrief({ handoff }: { handoff: DreamerHandoff }) {
   return (
     <DreamerCard className="flex flex-col gap-4 p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex min-w-0 flex-col gap-1">
-          <span className="text-xs text-muted-foreground">Handoff brief</span>
-          <p className="font-medium">{handoff.title}</p>
-        </div>
+        <span className="text-xs text-muted-foreground">Handoff brief</span>
         <Button size="sm" variant="outline" onClick={copyPrompt}>
           <Copy className="size-4" />
           <span>Copy prompt for agent</span>

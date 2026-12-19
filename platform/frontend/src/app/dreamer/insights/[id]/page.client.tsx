@@ -56,6 +56,7 @@ export function InsightPage({ id }: { id: string }) {
 
   return (
     <ItemPageLayout
+      title={data.what}
       kind="insight"
       scope={data.scope}
       people={sources.people}
@@ -70,72 +71,64 @@ export function InsightPage({ id }: { id: string }) {
       ids={list.data?.map((item) => item.id) ?? []}
       currentId={data.id}
       basePath="/dreamer/insights"
-      documentTitle={data.what}
     >
-      <div className="flex flex-col gap-6">
-        <DreamerSection label="Insight">
-          <DreamerCard className="flex flex-col gap-2 p-4">
-            <p className="flex flex-wrap items-center gap-2">
-              <Badge variant="outline">{INSIGHT_KIND_LABELS[data.kind]}</Badge>
-              <span>{data.what}</span>
+      <DreamerSection label="Insight">
+        <DreamerCard className="flex flex-col gap-2 p-4">
+          <Badge variant="outline">{INSIGHT_KIND_LABELS[data.kind]}</Badge>
+          {data.description ? (
+            <p className="text-sm text-muted-foreground">{data.description}</p>
+          ) : null}
+          {data.noChange ? (
+            <p className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+              {data.noChange.category ? (
+                <Badge variant="secondary">
+                  {SKIP_REASON_LABELS[data.noChange.category]}
+                </Badge>
+              ) : null}
+              <span>{data.noChange.reason}</span>
             </p>
-            {data.description ? (
-              <p className="text-sm text-muted-foreground">
-                {data.description}
-              </p>
-            ) : null}
-            {data.noChange ? (
-              <p className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-                {data.noChange.category ? (
-                  <Badge variant="secondary">
-                    {SKIP_REASON_LABELS[data.noChange.category]}
-                  </Badge>
-                ) : null}
-                <span>{data.noChange.reason}</span>
-              </p>
-            ) : null}
+          ) : null}
+        </DreamerCard>
+      </DreamerSection>
+      {data.quotes.length > 0 ? (
+        <DreamerSection label="In their words">
+          <DreamerCard className="flex flex-col gap-2 p-4">
+            {data.quotes.map((quote) => (
+              <blockquote
+                key={`${quote.recordId}:${quote.entryId}`}
+                className="border-l-2 pl-3 text-sm italic text-muted-foreground"
+              >
+                {quote.text}
+              </blockquote>
+            ))}
           </DreamerCard>
         </DreamerSection>
-        {data.quotes.length > 0 ? (
-          <DreamerSection label="In their words">
-            <DreamerCard className="flex flex-col gap-2 p-4">
-              {data.quotes.map((quote) => (
-                <blockquote
-                  key={`${quote.recordId}:${quote.entryId}`}
-                  className="border-l-2 pl-3 text-sm italic text-muted-foreground"
-                >
-                  {quote.text}
-                </blockquote>
-              ))}
-            </DreamerCard>
-          </DreamerSection>
-        ) : null}
-        <DreamerSection label="Rating">
-          <RatingCard
-            targetType="insight"
-            targetId={data.id}
-            label={data.label}
-          />
-        </DreamerSection>
-        <DreamerSection label="Proposals from this insight">
-          <DataTable
-            columns={PROPOSAL_COLUMNS}
-            data={data.proposals}
-            flexibleColumnIds={["proposal"]}
-            hideSelectedCount
-            hidePaginationWhenSinglePage
-            resetPageKey={data.id}
-            emptyIcon={Lightbulb}
-            emptyMessage="No proposals from this insight"
-            onRowClick={(proposal) =>
-              router.push(`/dreamer/proposals/${proposal.id}`)
-            }
-          />
-        </DreamerSection>
-        <DreamerSection label="Tasks and problems">
-          <EntriesTable entries={data.entries} />
-        </DreamerSection>
-      </div>
+      ) : null}
+      <DreamerSection label="Rating">
+        <RatingCard
+          targetType="insight"
+          targetId={data.id}
+          label={data.label}
+        />
+      </DreamerSection>
+      <DreamerSection label="Proposals from this insight">
+        <DataTable
+          columns={PROPOSAL_COLUMNS}
+          data={data.proposals}
+          flexibleColumnIds={["proposal"]}
+          hideSelectedCount
+          hidePaginationWhenSinglePage
+          resetPageKey={data.id}
+          emptyIcon={Lightbulb}
+          emptyMessage="No proposals from this insight"
+          onRowClick={(proposal) =>
+            router.push(`/dreamer/proposals/${proposal.id}`)
+          }
+        />
+      </DreamerSection>
+      <DreamerSection label="Tasks and problems">
+        <EntriesTable entries={data.entries} />
+      </DreamerSection>
     </ItemPageLayout>
   );
 }

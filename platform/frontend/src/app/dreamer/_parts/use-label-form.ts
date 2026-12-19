@@ -15,12 +15,10 @@ export function useLabelForm({
   targetType,
   targetId,
   initial,
-  onSaved,
 }: {
   targetType: DreamerLabelTarget;
   targetId: string;
   initial: LabelFormValues;
-  onSaved?: () => void;
 }) {
   const setLabel = useSetDreamerLabel();
   const form = useForm<LabelFormValues>({ defaultValues: initial });
@@ -36,15 +34,12 @@ export function useLabelForm({
 
   const submit = form.handleSubmit((values) => {
     if (values.label === null) return;
-    setLabel.mutate(
-      {
-        targetType,
-        targetId,
-        label: values.label,
-        feedback: values.feedback.trim(),
-      },
-      { onSuccess: onSaved },
-    );
+    setLabel.mutate({
+      targetType,
+      targetId,
+      label: values.label,
+      feedback: values.feedback.trim(),
+    });
   });
 
   return { form, choice, canSave, submit, isPending: setLabel.isPending };

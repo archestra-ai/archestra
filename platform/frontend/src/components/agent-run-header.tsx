@@ -8,8 +8,6 @@ type AgentRunHeaderProps = {
   agentName: string;
   agentHref: string;
   agentImage: ReactNode;
-  started: string;
-  startedTitle: string;
   actions: ReactNode;
 };
 
@@ -19,8 +17,6 @@ export function AgentRunHeader({
   agentName,
   agentHref,
   agentImage,
-  started,
-  startedTitle,
   actions,
 }: AgentRunHeaderProps) {
   return (
@@ -32,31 +28,28 @@ export function AgentRunHeader({
       >
         {agentImage}
       </Link>
+      {/* The title has its line to itself. The status reads as the first
+          words of the line under it, plain coloured text rather than a
+          badge, followed by the agent. When the run started lives in the
+          actions menu. */}
       <div className="min-w-0 flex-1">
-        {/* The status sits right after the title, where the eye already
-            is, rather than floating halfway across the bar. */}
-        <div className="flex min-w-0 items-center gap-2">
-          <h1
-            className="min-w-0 truncate text-sm font-medium leading-5"
-            title={title}
-          >
-            {title}
-          </h1>
-          <span className="inline-flex shrink-0 text-xs [&_span]:text-xs">
+        <h1
+          className="min-w-0 truncate text-sm font-medium leading-5"
+          title={title}
+        >
+          {title}
+        </h1>
+        <p className="flex min-w-0 items-center gap-1.5 text-xs leading-4 text-muted-foreground">
+          <span className="inline-flex shrink-0 [&_span]:text-xs">
             {status}
           </span>
-        </div>
-        <p className="flex min-w-0 items-center gap-1.5 text-xs leading-4 text-muted-foreground">
+          <span aria-hidden>·</span>
           <Link
             href={agentHref}
             className="min-w-0 truncate rounded hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring"
           >
             {agentName}
           </Link>
-          <span aria-hidden>·</span>
-          <time title={startedTitle} className="shrink-0">
-            {started}
-          </time>
         </p>
       </div>
       <div className="flex shrink-0 items-center justify-end">{actions}</div>

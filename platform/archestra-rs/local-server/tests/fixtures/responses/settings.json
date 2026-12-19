@@ -1,0 +1,24 @@
+{
+  "minerModel": "example/miner-model",
+  "grouperModel": "example/grouper-model",
+  "curatorModel": "example/curator-model",
+  "repos": [
+    "/home/you/code/nocturne-demo"
+  ],
+  "windowDays": 30,
+  "sessionsDir": "/home/you/.claude/projects",
+  "thresholds": {
+    "minPrompts": 1,
+    "minMinutes": 1,
+    "insightSessions": 2,
+    "teamPeople": 2
+  },
+  "defaultThresholds": {
+    "minPrompts": 2,
+    "minMinutes": 1,
+    "insightSessions": 2,
+    "teamPeople": 2
+  },
+  "hasKey": true,
+  "updatedAt": "2026-12-18T09:00:00.000Z"
+}

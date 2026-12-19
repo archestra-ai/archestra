@@ -1,0 +1,17 @@
+{
+  "id": "00000000-0000-4000-8000-000000000001",
+  "seq": 1,
+  "status": "done",
+  "pipelineVersion": "dreamer-local/0.1.0",
+  "error": null,
+  "startedByUserId": "me",
+  "startedByName": "You",
+  "startedAt": "2026-12-18T09:00:00.000Z",
+  "finishedAt": "2026-12-18T09:00:00.000Z",
+  "sessionsLimit": 10,
+  "sessions": 2,
+  "sessionsMined": 2,
+  "stage": "curator",
+  "callsDone": 9,
+  "costUsd": 0.009000000000000001
+}

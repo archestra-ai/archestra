@@ -12,10 +12,14 @@ use std::sync::Arc;
 
 use clap::{Args, Parser, Subcommand};
 use dreamer_local::artifacts::Artifacts;
+use dreamer_local::job::{PIPELINE_VERSION, StoreProgress, run_end};
 use dreamer_local::llm::{ApiKey, Metered, OpenRouter, models, total_cost};
 use dreamer_local::local::{RepoRef, SessionQuery};
-use dreamer_local::pipeline::{self, Config, Models};
+use dreamer_local::pipeline::{self, Config, Hooks, Models};
 use dreamer_local::report;
+use dreamer_local::store::types::NewRun;
+use dreamer_local::store::{SqliteStore, Store};
+use dreamer_local::writer::RunStore;
 
 /// Run the Dreamer over local Claude Code sessions and print the paths of its report.
 #[derive(Parser)]
@@ -88,6 +92,10 @@ struct RunArgs {
     /// Proposals shown in proposals.md
     #[arg(long, default_value_t = 20)]
     top: usize,
+    /// A SQLite database to keep the run in as each stage ends (runs, records, insights,
+    /// proposals, trajectories), created if missing [default: the run folder only]
+    #[arg(long, value_name = "PATH")]
+    db: Option<PathBuf>,
     /// Model turns per curator scope
     #[arg(long, default_value = "200")]
     curator_max_turns: NonZeroUsize,
@@ -120,6 +128,21 @@ fn client(cli: &RunArgs) -> Result<OpenRouter, String> {
     // SAFETY: as above.
     unsafe { std::env::remove_var(KEY_FILE_ENV) };
     client.map_err(|e| e.to_string())
+}
+
+/// The database at `path` with a new run in it.
+fn open_run(path: &std::path::Path, limit: Option<NonZeroUsize>) -> Result<RunStore, String> {
+    let store: Arc<dyn Store> = Arc::new(SqliteStore::open(path).map_err(|e| e.to_string())?);
+    let run = store
+        .start_run(NewRun {
+            pipeline_version: PIPELINE_VERSION.to_owned(),
+            sessions_limit: limit.and_then(|n| i64::try_from(n.get()).ok()),
+        })
+        .map_err(|e| e.to_string())?;
+    Ok(RunStore {
+        store,
+        run_id: run.id,
+    })
 }
 
 fn render(report: PathBuf, out: Option<PathBuf>) -> ExitCode {
@@ -184,7 +207,24 @@ async fn run(cli: RunArgs, home: PathBuf, llm: OpenRouter) -> ExitCode {
         .and_then(|m| m.context_length)
         .and_then(NonZeroU64::new);
     let prices = listed.into_iter().map(|(id, m)| (id, m.price)).collect();
-    let llm = Arc::new(Metered::new(llm.priced(prices)));
+    let stored = match &cli.db {
+        None => None,
+        Some(path) => match open_run(path, cli.limit) {
+            Ok(stored) => Some(stored),
+            Err(e) => {
+                eprintln!("cannot keep the run in {}: {e}", path.display());
+                return ExitCode::FAILURE;
+            }
+        },
+    };
+    let llm = Metered::new(llm.priced(prices));
+    let llm = Arc::new(match &stored {
+        Some(s) => llm.reporting(Arc::new(StoreProgress::new(
+            Arc::clone(&s.store),
+            &s.run_id,
+        ))),
+        None => llm,
+    });
     let config = Config {
         sessions: SessionQuery {
             dir: cli
@@ -209,8 +249,17 @@ async fn run(cli: RunArgs, home: PathBuf, llm: OpenRouter) -> ExitCode {
         min_people: cli.min_people,
         artifacts,
     };
-    let result = pipeline::run(&config, Arc::clone(&llm)).await;
+    let hooks = Hooks {
+        store: stored.clone(),
+        ..Hooks::default()
+    };
+    let result = pipeline::run_with(&config, Arc::clone(&llm), hooks).await;
     let stages = llm.stats();
+    if let Some(s) = &stored
+        && let Err(e) = s.store.end_run(&s.run_id, &run_end(&result, &stages))
+    {
+        eprintln!("cannot keep the run's end: {e}");
+    }
     let Ok(run) = result.inspect_err(|e| {
         let spent = total_cost(&stages);
         eprintln!("the run failed: {e} (spent ${spent:.4})");

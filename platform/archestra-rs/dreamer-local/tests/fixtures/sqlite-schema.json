@@ -1,0 +1,596 @@
+{
+  "dreamer_applies": [
+    {
+      "name": "id",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "proposal_id",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "sink",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "state",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "url",
+      "type": "text",
+      "notNull": false
+    },
+    {
+      "name": "error",
+      "type": "text",
+      "notNull": false
+    },
+    {
+      "name": "ref",
+      "type": "text",
+      "notNull": false
+    },
+    {
+      "name": "user_id",
+      "type": "text",
+      "notNull": false
+    },
+    {
+      "name": "created_at",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "updated_at",
+      "type": "text",
+      "notNull": true
+    }
+  ],
+  "dreamer_curator_trajectories": [
+    {
+      "name": "id",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "run_id",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "scope_key",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "outcome",
+      "type": "text",
+      "notNull": false
+    },
+    {
+      "name": "created_at",
+      "type": "text",
+      "notNull": true
+    }
+  ],
+  "dreamer_curator_turns": [
+    {
+      "name": "id",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "trajectory_id",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "ordinal",
+      "type": "integer",
+      "notNull": true
+    },
+    {
+      "name": "purpose",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "input",
+      "type": "text",
+      "notNull": false
+    },
+    {
+      "name": "output",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "host_results",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "created_at",
+      "type": "text",
+      "notNull": true
+    }
+  ],
+  "dreamer_insight_entries": [
+    {
+      "name": "insight_id",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "record_id",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "entry_id",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "added_run_id",
+      "type": "text",
+      "notNull": false
+    },
+    {
+      "name": "created_at",
+      "type": "text",
+      "notNull": true
+    }
+  ],
+  "dreamer_insights": [
+    {
+      "name": "id",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "what",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "kind",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "description",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "quotes",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "no_change",
+      "type": "text",
+      "notNull": false
+    },
+    {
+      "name": "created_run_id",
+      "type": "text",
+      "notNull": false
+    },
+    {
+      "name": "updated_run_id",
+      "type": "text",
+      "notNull": false
+    },
+    {
+      "name": "created_at",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "updated_at",
+      "type": "text",
+      "notNull": true
+    }
+  ],
+  "dreamer_labels": [
+    {
+      "name": "id",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "target_type",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "target_id",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "label",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "feedback",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "user_id",
+      "type": "text",
+      "notNull": false
+    },
+    {
+      "name": "canonical_repo",
+      "type": "text",
+      "notNull": false
+    },
+    {
+      "name": "pieces",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "created_at",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "updated_at",
+      "type": "text",
+      "notNull": true
+    }
+  ],
+  "dreamer_proposal_insights": [
+    {
+      "name": "proposal_id",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "insight_id",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "created_at",
+      "type": "text",
+      "notNull": true
+    }
+  ],
+  "dreamer_proposals": [
+    {
+      "name": "id",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "run_id",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "change_kind",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "scope",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "repo",
+      "type": "text",
+      "notNull": false
+    },
+    {
+      "name": "target",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "body",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "sessions_n",
+      "type": "integer",
+      "notNull": true
+    },
+    {
+      "name": "sessions_m",
+      "type": "integer",
+      "notNull": true
+    },
+    {
+      "name": "citations",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "fingerprint",
+      "type": "text",
+      "notNull": false
+    },
+    {
+      "name": "intent_key",
+      "type": "text",
+      "notNull": false
+    },
+    {
+      "name": "created_at",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "updated_at",
+      "type": "text",
+      "notNull": true
+    }
+  ],
+  "dreamer_records": [
+    {
+      "name": "id",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "user_id",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "session_id",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "repo",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "project",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "day",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "title",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "prompts_reviewed",
+      "type": "integer",
+      "notNull": true
+    },
+    {
+      "name": "miner_version",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "tasks",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "problems",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "friction",
+      "type": "integer",
+      "notNull": true
+    },
+    {
+      "name": "created_at",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "updated_at",
+      "type": "text",
+      "notNull": true
+    }
+  ],
+  "dreamer_runs": [
+    {
+      "name": "id",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "seq",
+      "type": "integer",
+      "notNull": true
+    },
+    {
+      "name": "started_by_user_id",
+      "type": "text",
+      "notNull": false
+    },
+    {
+      "name": "pipeline_version",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "status",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "error",
+      "type": "text",
+      "notNull": false
+    },
+    {
+      "name": "sessions_limit",
+      "type": "integer",
+      "notNull": false
+    },
+    {
+      "name": "sessions",
+      "type": "integer",
+      "notNull": false
+    },
+    {
+      "name": "sessions_mined",
+      "type": "integer",
+      "notNull": true
+    },
+    {
+      "name": "stage",
+      "type": "text",
+      "notNull": false
+    },
+    {
+      "name": "calls_done",
+      "type": "integer",
+      "notNull": true
+    },
+    {
+      "name": "sessions_succeeded",
+      "type": "integer",
+      "notNull": false
+    },
+    {
+      "name": "sessions_skipped",
+      "type": "integer",
+      "notNull": false
+    },
+    {
+      "name": "sessions_failed",
+      "type": "integer",
+      "notNull": false
+    },
+    {
+      "name": "stage_tokens",
+      "type": "text",
+      "notNull": false
+    },
+    {
+      "name": "cost_usd",
+      "type": "real",
+      "notNull": false
+    },
+    {
+      "name": "started_at",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "finished_at",
+      "type": "text",
+      "notNull": false
+    },
+    {
+      "name": "created_at",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "updated_at",
+      "type": "text",
+      "notNull": true
+    }
+  ],
+  "dreamer_settings": [
+    {
+      "name": "id",
+      "type": "integer",
+      "notNull": true
+    },
+    {
+      "name": "miner_model",
+      "type": "text",
+      "notNull": false
+    },
+    {
+      "name": "grouper_model",
+      "type": "text",
+      "notNull": false
+    },
+    {
+      "name": "curator_model",
+      "type": "text",
+      "notNull": false
+    },
+    {
+      "name": "repos",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "window_days",
+      "type": "integer",
+      "notNull": true
+    },
+    {
+      "name": "sessions_dir",
+      "type": "text",
+      "notNull": false
+    },
+    {
+      "name": "thresholds",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "updated_at",
+      "type": "text",
+      "notNull": true
+    }
+  ],
+  "dreamer_tombstones": [
+    {
+      "name": "user_id",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "piece_key",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "reason",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "prompt_hashes",
+      "type": "text",
+      "notNull": false
+    },
+    {
+      "name": "direct",
+      "type": "integer",
+      "notNull": true
+    },
+    {
+      "name": "created_at",
+      "type": "text",
+      "notNull": true
+    }
+  ]
+}

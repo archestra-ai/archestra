@@ -1,0 +1,104 @@
+[
+  {
+    "id": "44444444-4444-4444-8444-444444444441",
+    "runId": "11111111-1111-4111-8111-111111111111",
+    "changeKind": "rule",
+    "scope": "personal",
+    "repo": null,
+    "target": "~/.claude/CLAUDE.md",
+    "body": {
+      "rationale": "Two sessions lost time to the wrong test database.",
+      "to": {
+        "scope": "personal",
+        "path": ".claude/CLAUDE.md",
+        "destination": "personal:me:.claude/CLAUDE.md"
+      },
+      "edits": [
+        {
+          "old": "",
+          "new": "\n- Run tests with the test database: set DATABASE_URL to the test one first.\n"
+        }
+      ],
+      "additional_files": [],
+      "grounding": [
+        {
+          "kind": "env",
+          "value": "DATABASE_URL"
+        }
+      ],
+      "weight": 0.6,
+      "budget": 4,
+      "fit": {
+        "changed_lines": 2,
+        "positive_net": 2,
+        "net_lines": 2,
+        "allowed_growth": 10,
+        "base_lines": 12,
+        "context_cap": 200
+      },
+      "handoff": null,
+      "new_skill": null
+    },
+    "supportPieces": 2,
+    "corpusPieces": 2,
+    "peopleCount": 1,
+    "fromViewer": true,
+    "label": null,
+    "sink": "archestra_cli",
+    "apply": null
+  },
+  {
+    "id": "44444444-4444-4444-8444-444444444442",
+    "runId": "11111111-1111-4111-8111-111111111111",
+    "changeKind": "rule",
+    "scope": "team",
+    "repo": "github.com/example/widgets",
+    "target": "AGENTS.md",
+    "body": {
+      "rationale": "Everyone who runs the widget tests needs the test database.",
+      "to": {
+        "scope": "team",
+        "path": "AGENTS.md",
+        "destination": "repo:github.com/example/widgets:AGENTS.md"
+      },
+      "edits": [
+        {
+          "old": "## Tests\n",
+          "new": "## Tests\n\nSet DATABASE_URL to the test database before `pnpm test`.\n"
+        }
+      ],
+      "additional_files": [],
+      "grounding": [
+        {
+          "kind": "command",
+          "value": "pnpm test"
+        }
+      ],
+      "weight": 0.4,
+      "budget": 4,
+      "fit": {
+        "changed_lines": 2,
+        "positive_net": 2,
+        "net_lines": 2,
+        "allowed_growth": 10,
+        "base_lines": 40,
+        "context_cap": 200
+      },
+      "handoff": null,
+      "new_skill": null
+    },
+    "supportPieces": 2,
+    "corpusPieces": 2,
+    "peopleCount": 1,
+    "fromViewer": true,
+    "label": {
+      "label": "good",
+      "feedback": "",
+      "userId": "me",
+      "userName": "You",
+      "updatedAt": "2026-12-18T11:00:00.000Z"
+    },
+    "sink": null,
+    "apply": null
+  }
+]

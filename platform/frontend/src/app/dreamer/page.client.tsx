@@ -81,7 +81,7 @@ export default function DreamerPage() {
   // the team's, so the records tab has no Team.
   const ownerItems = [
     { value: OWNER_ALL, label: "All" },
-    { value: ownerValue({ kind: "mine" }), label: "Mine" },
+    { value: ownerValue({ kind: "mine" }), label: local ? "Personal" : "Mine" },
     ...(tab === "records"
       ? []
       : [{ value: ownerValue({ kind: "team" }), label: "Team" }]),
@@ -228,7 +228,12 @@ export default function DreamerPage() {
               ]}
               searchPlaceholder="Search runs…"
             />
-            {local ? null : ownerFilter}
+            {ownerFilter}
+            {local && runTab === "proposals" ? (
+              <span className="text-sm text-muted-foreground">
+                Team proposals can't be applied from here yet.
+              </span>
+            ) : null}
           </FilterBar>
         </CollectionFilters>
       )}

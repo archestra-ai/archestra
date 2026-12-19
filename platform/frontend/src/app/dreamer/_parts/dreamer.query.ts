@@ -376,6 +376,22 @@ export function useDreamerLocalSettings() {
   });
 }
 
+/**
+ * The models the local app's steps can run on: OpenRouter's list, read once
+ * a model select opens.
+ */
+export function useDreamerLocalModels({ enabled }: { enabled: boolean }) {
+  return useQuery({
+    enabled,
+    queryKey: dreamerKeys.localModels,
+    queryFn: async () =>
+      (await read<shared.DreamerLocalModel[]>({
+        url: "/api/dreamer/models",
+      })) ?? [],
+    staleTime: 60 * 60 * 1000,
+  });
+}
+
 export function useSaveDreamerLocalSettings() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -456,6 +472,7 @@ const dreamerKeys = {
   records: ["dreamer", "records"] as const,
   settings: ["dreamer", "settings"] as const,
   localSettings: ["dreamer", "local-settings"] as const,
+  localModels: ["dreamer", "local-models"] as const,
   repoAccess: ["dreamer", "settings", "repo-access"] as const,
   people: ["dreamer", "people"] as const,
   trajectories: ["dreamer", "trajectories"] as const,

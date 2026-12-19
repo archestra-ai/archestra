@@ -44,10 +44,13 @@ export function ProposalsTab({
   const router = useRouter();
   const local = useLocalMode();
   const query = listQuery({ runId, owner });
-  // The local app has one person: a people count says nothing there.
+  // The local app has one person: a people count says nothing there. Its
+  // table is the short one of its design: no weight or budget either.
   const columns = useMemo(
     () =>
-      columnsFor(query).filter((column) => !local || column.id !== "people"),
+      columnsFor(query).filter(
+        (column) => !local || !LOCAL_HIDDEN.includes(column.id ?? ""),
+      ),
     [query, local],
   );
   const proposals = useDreamerProposals({
@@ -97,6 +100,9 @@ export function ProposalsTab({
 
 // === internal ===
 
+/** The columns the local app leaves out. */
+const LOCAL_HIDDEN = ["weight", "budget", "people"];
+
 const columnsFor = (query: string): ColumnDef<DreamerProposal>[] => [
   proposalColumn(query),
   goesToColumn,
@@ -139,8 +145,8 @@ const columnsFor = (query: string): ColumnDef<DreamerProposal>[] => [
 
 /**
  * What can be done with the proposal: its apply (see ApplyStatus); before
- * one, Dismiss (labels it Bad, with why); and Open. A click here does not
- * open the row.
+ * one, Dismiss (labels it Bad, with why); and Open. In the local app a team
+ * proposal is view only. A click here does not open the row.
  */
 function StatusCell({
   proposal,
@@ -150,6 +156,22 @@ function StatusCell({
   query: string;
 }) {
   const [dismissing, setDismissing] = useState(false);
+  const local = useLocalMode();
+  if (local && proposal.scope === "team") {
+    return (
+      <fieldset
+        aria-label="Actions"
+        className="m-0 flex min-w-0 flex-wrap items-center gap-1.5 border-0 p-0"
+        onClick={(event) => event.stopPropagation()}
+        onKeyDown={(event) => event.stopPropagation()}
+      >
+        <span className="text-muted-foreground">View only</span>
+        <Button asChild size="sm" variant="ghost">
+          <Link href={`/dreamer/proposals/${proposal.id}${query}`}>Open</Link>
+        </Button>
+      </fieldset>
+    );
+  }
   return (
     // Only keeps a click on a button or in a dialog from opening the row.
     <fieldset

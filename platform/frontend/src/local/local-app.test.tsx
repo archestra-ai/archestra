@@ -51,6 +51,7 @@ const GETS: Record<string, string> = {
   [`/api/dreamer/runs/${RUN_ID}/trajectories`]: "run-trajectories",
   [`/api/dreamer/trajectories/${TRAJECTORY}`]: "trajectory",
   "/api/dreamer/settings": "settings",
+  "/api/dreamer/models": "models",
 };
 
 /** Every request the page made, as `METHOD path`. */
@@ -90,9 +91,13 @@ describe("the local app", () => {
       "Both sessions reran the suite in strict mode by hand.",
     );
     expect(router.state.location.pathname).toBe("/dreamer");
-    // One person: no filter by person, and no count of people.
-    expect(screen.queryByRole("combobox", { name: "Whose" })).toBeNull();
+    // One person: the filter is personal or team, and no count of people.
+    expect(screen.getByRole("combobox", { name: "Whose" })).toBeInTheDocument();
     expect(screen.queryByRole("columnheader", { name: "People" })).toBeNull();
+    // A team proposal is view only here.
+    screen.getByText("Team proposals can't be applied from here yet.");
+    expect(screen.getAllByText("View only")).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "Apply" })).toHaveLength(1);
 
     // A personal proposal can be applied on this computer.
     await go(router, `/dreamer/proposals/${PERSONAL_PROPOSAL}`);
@@ -129,9 +134,10 @@ describe("the local app", () => {
     await go(router, "/dreamer?tab=settings");
     const key = await screen.findByLabelText("OpenRouter key");
     expect(key).toHaveValue("");
-    expect(screen.getByLabelText("Curator model")).toHaveValue(
-      "example/curator-model",
-    );
+    expect(
+      await screen.findByRole("combobox", { name: "Run model" }),
+    ).toHaveTextContent("example/curator-model");
+    screen.getByText("Saved on this computer only.");
 
     const outside = requests.filter(
       (request) => !request.split(" ")[1].startsWith("/api/dreamer/"),
@@ -140,13 +146,11 @@ describe("the local app", () => {
     expect(requests).not.toContain(`GET /api/dreamer/settings/repo-access`);
   });
 
-  it("names Archestra in its header, with room for more areas", async () => {
+  it("says in its header that it runs on this computer, for one person", async () => {
     renderAt("/dreamer");
     const header = await screen.findByRole("banner");
-    expect(header).toHaveTextContent("Archestra");
-    expect(
-      within(header).getByRole("link", { name: "Nocturne" }),
-    ).toHaveAttribute("aria-current", "page");
+    expect(header).toHaveTextContent("Local computer · single-user");
+    expect(within(header).queryByRole("link")).toBeNull();
   });
 
   it("signs out when the server refuses the session", async () => {

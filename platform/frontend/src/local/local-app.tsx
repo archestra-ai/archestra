@@ -19,8 +19,7 @@ import {
   useCurrentPageTitle,
 } from "@/lib/hooks/use-page-title";
 import { LocalModeProvider } from "@/lib/local-mode.context";
-import { NotFoundError, usePathname } from "@/lib/navigation";
-import { cn } from "@/lib/utils/tailwind";
+import { NotFoundError } from "@/lib/navigation";
 import {
   configureRouterNavigation,
   loadInitialRoutes,
@@ -31,9 +30,10 @@ import { endLocalSession } from "./local-session";
 
 /**
  * The local app: the Nocturne pages of the app, served by the `archestra`
- * program on a person's own computer. Its root has none of the app's shell
- * (sign-in, organization, sidebar, websocket, analytics): a header, the page,
- * and the providers the pages need.
+ * program on a person's own computer, in its own window titled Archestra
+ * (macOS) or a browser tab. Its root has none of the app's shell (sign-in,
+ * organization, sidebar, websocket, analytics): a thin bar that says where
+ * it runs, the page, and the providers the pages need.
  */
 export async function createLocalRouter() {
   const routes = localRoutes();
@@ -129,41 +129,16 @@ function LocalRoot() {
   );
 }
 
-/** The local app's areas; more join Nocturne as the local app grows. */
-const AREAS = [{ href: "/dreamer", label: "Nocturne" }];
-
+/**
+ * Says where the app runs: on this computer, for one person. The window's
+ * own title bar says "Archestra"; this bar sits under it.
+ */
 function LocalHeader() {
-  const pathname = usePathname();
   return (
-    <header className="flex h-12 shrink-0 items-center gap-6 border-b border-border px-4 sm:px-6">
-      <Link href="/dreamer" className="flex items-center gap-2 font-semibold">
-        <img src="/logo-icon.svg" alt="" className="size-5 dark:hidden" />
-        <img
-          src="/logo-icon-dark.svg"
-          alt=""
-          className="hidden size-5 dark:block"
-        />
-        <span>{DEFAULT_APP_NAME}</span>
-      </Link>
-      <nav aria-label="Areas" className="flex items-center gap-4 text-sm">
-        {AREAS.map((area) => {
-          const current =
-            pathname === area.href || pathname.startsWith(`${area.href}/`);
-          return (
-            <Link
-              key={area.href}
-              href={area.href}
-              aria-current={current ? "page" : undefined}
-              className={cn(
-                "text-muted-foreground transition-colors hover:text-foreground",
-                current && "font-medium text-foreground",
-              )}
-            >
-              {area.label}
-            </Link>
-          );
-        })}
-      </nav>
+    <header className="flex h-8 shrink-0 items-center justify-end px-4 sm:px-6">
+      <span className="rounded-md border border-border px-2 py-0.5 text-xs text-muted-foreground">
+        Local computer · single-user
+      </span>
     </header>
   );
 }

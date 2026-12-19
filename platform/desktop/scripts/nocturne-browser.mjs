@@ -1,7 +1,8 @@
 // The browser half of verify-nocturne-local.sh: drives the local app that
 // `archestra dreamer serve` serves, with the Chromium that Playwright
-// installed. Not a test of its own; the shell script starts the server and
-// reads the exit code.
+// installed, or its WebKit with NOCTURNE_BROWSER=webkit (the engine of the
+// app's window on macOS). Not a test of its own; the shell script starts the
+// server and reads the exit code.
 //
 //   node nocturne-browser.mjs fake <launch-url> <out-dir> <home>
 //   node nocturne-browser.mjs real <launch-url> <out-dir>
@@ -21,7 +22,12 @@ import path from "node:path";
 const require = createRequire(
   path.resolve(import.meta.dirname, "../../e2e-tests/package.json"),
 );
-const { chromium } = require("@playwright/test");
+const playwright = require("@playwright/test");
+const engine = process.env.NOCTURNE_BROWSER ?? "chromium";
+if (!["chromium", "webkit"].includes(engine)) {
+  console.error(`NOCTURNE_BROWSER is chromium or webkit, not ${engine}`);
+  process.exit(2);
+}
 
 const [mode, launchUrl, outDir, home] = process.argv.slice(2);
 if (!["fake", "real"].includes(mode) || !launchUrl || !outDir) {
@@ -45,7 +51,7 @@ const check = async (what, fn) => {
   }
 };
 
-const browser = await chromium.launch();
+const browser = await playwright[engine].launch();
 /** Console errors and failed requests of the signed-in pages. */
 const problems = [];
 
@@ -63,12 +69,14 @@ function watch(page) {
     if (message.type() !== "error") return;
     // Chrome's line for a response the listener below judges, or skips.
     if (message.text().startsWith("Failed to load resource: the server responded with a status")) return;
-    problems.push(`console: ${message.text()}`);
+    problems.push(`console: ${message.text()} (on ${new URL(page.url()).pathname}${new URL(page.url()).search})`);
   });
   page.on("pageerror", (error) => problems.push(`page error: ${error.message}`));
   page.on("requestfailed", (request) => {
-    // A request the page cancels as it navigates is not a failure.
-    if (request.failure()?.errorText === "net::ERR_ABORTED") return;
+    // A request the page cancels as it navigates is not a failure
+    // (Chromium and WebKit name it each their own way).
+    const why = request.failure()?.errorText ?? "";
+    if (why === "net::ERR_ABORTED" || /cancel/i.test(why)) return;
     problems.push(`request failed: ${request.method()} ${request.url()}`);
   });
   page.on("response", (response) => {
@@ -137,16 +145,41 @@ async function shoot(page, name) {
   await page.screenshot({ path: path.join(outDir, `${name}.png`), fullPage: true });
 }
 
+/** The model selects: Miner, Run (the Curator) and Grouper. */
+const MODEL_SELECTS = ["Miner model", "Grouper model", "Run model"];
+
+/** Picks `id` in a model select: OpenRouter's entry, or the id as typed. */
+async function pickModel(page, label, id) {
+  const select = page.getByRole("combobox", { name: label });
+  await select.click();
+  // The popover of the select before may still be closing: the newest is this one's.
+  await page.getByPlaceholder("Search OpenRouter's models…").last().fill(id);
+  const option = page.getByRole("listbox", { name: label }).getByRole("option", { name: id, exact: true });
+  if ((await option.count()) > 0) await option.first().click();
+  else await page.keyboard.press("Enter");
+  await page.waitForFunction(
+    ({ label, id }) =>
+      document.querySelector(`[role="combobox"][aria-label="${label}"]`)?.textContent?.trim() === id,
+    { label, id },
+  );
+}
+
 async function fillSettings(page, { key, models, repos, sessionsDir }) {
   await page.goto(`${origin}/dreamer?tab=settings`);
+  const replace = page.getByRole("button", { name: "Replace" });
+  await page.getByLabel("OpenRouter key").waitFor();
+  if ((await replace.count()) > 0) await replace.click();
   await page.getByLabel("OpenRouter key").fill(key);
-  await page.getByLabel("Miner model").fill(models[0]);
-  await page.getByLabel("Grouper model").fill(models[1]);
-  await page.getByLabel("Curator model").fill(models[2]);
-  if (repos !== undefined) await page.getByLabel("Repository folders").fill(repos.join("\n"));
+  for (const [index, label] of MODEL_SELECTS.entries()) await pickModel(page, label, models[index]);
+  if (repos !== undefined) {
+    for (const repo of repos) {
+      await page.getByRole("button", { name: "Add folder" }).click();
+      await page.getByLabel(/^Repository folder \d+$/).last().fill(repo);
+    }
+  }
   if (sessionsDir !== undefined) await page.getByLabel("Sessions folder").fill(sessionsDir);
   await page.getByRole("button", { name: "Save" }).click();
-  await page.getByText("A key is saved.").waitFor();
+  await page.getByText("Saved on this computer only.", { exact: true }).waitFor();
 }
 
 // ---------------------------------------------------------------------------
@@ -186,20 +219,16 @@ async function fake() {
     if ((statSync(keyFile).mode & 0o777) !== 0o600) throw new Error("the key file is not mode 0600");
     if (readFileSync(keyFile, "utf8").trim() !== fakeKey) throw new Error("the key file does not hold the key");
     await main.reload();
-    await main.getByLabel("Curator model").waitFor();
-    for (const [label, value] of [
-      ["Miner model", models[0]],
-      ["Grouper model", models[1]],
-      ["Curator model", models[2]],
-    ]) {
-      const now = await main.getByLabel(label).inputValue();
-      if (now !== value) throw new Error(`${label} is ${now}`);
+    await main.getByRole("combobox", { name: "Run model" }).waitFor();
+    for (const [index, label] of MODEL_SELECTS.entries()) {
+      const now = (await main.getByRole("combobox", { name: label }).textContent()).trim();
+      if (now !== models[index]) throw new Error(`${label} is ${now}`);
     }
-    if ((await main.getByLabel("Repository folders").inputValue()).trim() !== repo) {
+    if ((await main.getByLabel("Repository folder 1").inputValue()).trim() !== repo) {
       throw new Error("the repository folder is not kept");
     }
     if ((await main.getByLabel("OpenRouter key").inputValue()) !== "") throw new Error("the key field is filled");
-    await main.getByText("A key is saved.").waitFor();
+    await main.getByText("Saved on this computer only.", { exact: true }).waitFor();
     if ((await main.content()).includes(fakeKey)) throw new Error("the page has the key");
     const { body } = await api(main, "GET", "/api/dreamer/settings");
     if (JSON.stringify(body).includes(fakeKey)) throw new Error("the API returns the key");
@@ -210,6 +239,13 @@ async function fake() {
     const run = await runToEnd(main, 20);
     if (run.status !== "done") throw new Error(`run ended ${run.status}: ${run.error}`);
     await main.getByText(/#1 · Done/).waitFor();
+  });
+
+  await check("the list says team proposals are view only here", async () => {
+    await main.goto(`${origin}/dreamer`);
+    await main.getByText("Team proposals can't be applied from here yet.").waitFor();
+    await main.getByText("View only").first().waitFor();
+    await main.getByRole("button", { name: "Apply", exact: true }).first().waitFor();
   });
 
   const { body: proposals } = await api(main, "GET", "/api/dreamer/proposals");

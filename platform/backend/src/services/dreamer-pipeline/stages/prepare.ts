@@ -1,11 +1,12 @@
 import type * as Wire from "@archestra/dreamer-rs/wire";
 import { embedBatchRaw } from "@/knowledge-base/embedder";
 import { EmbeddingModelNotConfigured } from "@/knowledge-base/errors";
+import logger from "@/logging";
 import { evidenceVersionOf } from "@/models/dreamer-evidence";
 import DreamerInsightModel from "@/models/dreamer-insight";
 import DreamerRecordModel from "@/models/dreamer-record";
 import DreamerRunModel from "@/models/dreamer-run";
-import { DreamerRunError } from "../../dreamer-run-support";
+import { DreamerRunError, errorCode } from "../../dreamer-run-support";
 import { dreamerCore } from "../core";
 import type { RunContext } from "../run/context";
 import {
@@ -47,14 +48,19 @@ export async function prepare(params: {
     stored.flatMap((insight) => insight.entries.map(linkKey)),
   );
   const seen = new Set((await run.lastDone())?.seen ?? []);
-  const unseen = table.entries.filter(
+  // The run's entries in no insight, split once: those no run went through
+  // yet, and those an earlier one did. A lane shows only its own of each.
+  const ungrouped = table.entries.filter(
     (entry) =>
       table.fromSample.has(entry.id) &&
-      !grouped.has(linkKey(table.refs[entry.id])) &&
-      !seen.has(seenKey(table.refs[entry.id])),
+      !grouped.has(linkKey(table.refs[entry.id])),
   );
+  const isUnseen = (entry: RunEntry) =>
+    !seen.has(seenKey(table.refs[entry.id]));
+  const unseen = ungrouped.filter(isUnseen);
+  const earlier = ungrouped.filter((entry) => !isUnseen(entry));
 
-  const plan = await planLanes({ run, unseen, located });
+  const plan = await planLanes({ run, unseen, earlier, located });
   const archived = new Set(plan.archived);
   const active = located
     .map(({ insight }) => insight)
@@ -86,7 +92,6 @@ export async function prepare(params: {
       plan,
       insights,
       table,
-      grouped,
       thresholds: await run.thresholds(),
     }),
   };
@@ -232,37 +237,35 @@ function storedInsights(
   return insights;
 }
 
-/** Each lane's core state, from the lane's insights, its calls and what it saw before. */
+/**
+ * Each lane's core state: its insights with the entries they hold, and its
+ * own earlier and unseen entries.
+ */
 function laneStates(params: {
   plan: Wire.LanePlan;
   insights: Record<string, StoredInsight>;
   table: EntryTable;
-  grouped: ReadonlySet<string>;
   thresholds: Wire.Thresholds;
 }): Record<string, LaneProgress> {
-  const { insights, table, grouped, thresholds } = params;
+  const { insights, table, thresholds } = params;
   const byId = new Map(table.entries.map((entry) => [entry.id, entry]));
+  const entriesOf = (ids: string[]) => ids.flatMap((id) => byId.get(id) ?? []);
   const lanes: Record<string, LaneProgress> = {};
   for (const lane of params.plan.lanes) {
-    const laneRepo = typeof lane.repo === "object" ? lane.repo.repo : null;
-    const queued = new Set(lane.calls.flat());
-    const own = new Set(lane.insights.flatMap((id) => insights[id].entries));
-    const earlier = table.entries.filter(
-      (entry) =>
-        !queued.has(entry.id) &&
-        (own.has(entry.id) ||
-          (!grouped.has(linkKey(table.refs[entry.id])) &&
-            table.fromSample.has(entry.id) &&
-            (entry.canonical_repo ?? null) === laneRepo)),
-    );
+    const shown = [...lane.insights, ...lane.secondary_insights];
     lanes[lane.id] = {
       state: dreamerCore.grouperStart({
         lane: lane.id,
         insights: lane.insights.map((id) => ({ id, ...insights[id] })),
-        earlier,
-        calls: lane.calls.map((call) =>
-          call.flatMap((id) => byId.get(id) ?? []),
-        ),
+        secondary_insights: lane.secondary_insights.map((id) => ({
+          id,
+          ...insights[id],
+        })),
+        members: entriesOf([
+          ...new Set(shown.flatMap((id) => insights[id].entries)),
+        ]),
+        earlier: entriesOf(lane.earlier),
+        unseen: entriesOf(lane.unseen),
         thresholds,
       }),
     };
@@ -271,74 +274,83 @@ function laneStates(params: {
 }
 
 /**
- * Characters per token of the Grouper's listing of an insight, and the
- * characters of its line beside `what`: `- G<k> (<n> entries, <m> sessions): `.
- */
-const CHARS_PER_TOKEN = 4;
-const LISTING_CHARS = 40;
-const NO_EMBEDDINGS =
-  "Dreamer has too many insights to group without embeddings. Choose an embedding model in the knowledge base settings and start the run again.";
-
-/**
- * The Grouper needs embeddings (a repository's insights exceed the prompt
- * budget), and the organization has no embedding model, or the insights
- * would not embed. Its message says what to set.
- */
-class DreamerEmbeddingsRequiredError extends DreamerRunError {
-  override name = "DreamerEmbeddingsRequiredError";
-}
-
-/**
- * The core's lane plan. Insights are planned without vectors first; only
- * when a repository's insights exceed the prompt budget are they embedded,
- * and planned again. Without an embedding model that fails the run.
+ * The core's lane plan. The first pass needs no vectors; only when a
+ * repository's pool does not fit one Grouper call are its items embedded,
+ * by the compact texts the core gives, and planned once more. Without an
+ * embedding model, or for items the model gave no vector, the final pass
+ * splits them by id instead of by meaning: the run goes on either way.
  */
 async function planLanes(params: {
   run: RunContext;
   unseen: RunEntry[];
+  earlier: RunEntry[];
   located: Awaited<ReturnType<typeof locate>>;
 }): Promise<Wire.LanePlan> {
-  const { run, unseen, located } = params;
-  const plan = (vectors: Map<string, number[] | null>) =>
-    dreamerCore.lanesPlan({
-      entries: unseen.map((entry) => ({
-        key: entry.id,
-        day: entry.day,
-        canonical_repo: entry.canonical_repo ?? null,
-      })),
-      insights: located.map(({ insight, canonical_repo, newest_day }) => ({
-        id: insight.id,
-        canonical_repo,
-        newest_day,
-        // The Grouper's listing shows the description under `what`.
-        tokens: Math.ceil(
-          (insight.what.length + insight.description.length + LISTING_CHARS) /
-            CHARS_PER_TOKEN,
-        ),
-        vector: vectors.get(insight.id) ?? null,
-      })),
-      now: run.now,
-    });
-  const first = plan(new Map());
+  const { run, unseen, earlier, located } = params;
+  const plan = (embeddings: Wire.Embeddings) => {
+    try {
+      return dreamerCore.lanesPlan({
+        unseen,
+        earlier,
+        insights: located.map(({ insight, canonical_repo, newest_day }) => ({
+          id: insight.id,
+          canonical_repo,
+          newest_day,
+          kind: insight.kind,
+          what: insight.what,
+          description: insight.description,
+          entries: insight.entries.length,
+        })),
+        now: run.now,
+        embeddings,
+      });
+    } catch (error) {
+      throw errorCode(error) === LANE_TOO_LARGE
+        ? new DreamerLaneTooLargeError(LANE_TOO_LARGE_MESSAGE)
+        : error;
+    }
+  };
+  const first = plan("pending");
   if ("plan" in first) return first.plan;
-  // Only the insights of a repository over the budget are embedded.
-  const needed = new Set(first.embeddings_required);
-  const embedded = located.flatMap(({ insight }) =>
-    needed.has(insight.id) ? [insight] : [],
-  );
-  await DreamerRunModel.admit(run.lease);
-  const vectors = await embedBatchRaw(
-    run.organizationId,
-    embedded.map((insight) => insight.what),
-    { source: "dreamer:embed" },
-  ).catch((error) => {
-    throw error instanceof EmbeddingModelNotConfigured
-      ? new DreamerEmbeddingsRequiredError(NO_EMBEDDINGS)
-      : error;
+  const final = plan({
+    final: await embed(run, first.embeddings_required),
   });
-  const second = plan(
-    new Map(embedded.map((insight, k) => [insight.id, vectors[k] ?? null])),
-  );
-  if ("plan" in second) return second.plan;
-  throw new DreamerEmbeddingsRequiredError(NO_EMBEDDINGS);
+  if ("plan" in final) return final.plan;
+  throw new Error("The final lane plan asked for embeddings again");
+}
+
+/**
+ * The vectors of the items to embed, null where the model gave none; none
+ * at all when the organization has no embedding model.
+ */
+async function embed(
+  run: RunContext,
+  requests: Wire.EmbeddingRequest[],
+): Promise<Wire.ItemVector[]> {
+  await DreamerRunModel.admit(run.lease);
+  try {
+    const vectors = await embedBatchRaw(
+      run.organizationId,
+      requests.map(({ text }) => text),
+      { source: "dreamer:embed" },
+    );
+    return requests.map(({ id }, k) => ({ id, vector: vectors[k] ?? null }));
+  } catch (error) {
+    if (!(error instanceof EmbeddingModelNotConfigured)) throw error;
+    logger.info(
+      { runId: run.runId, items: requests.length },
+      "[Dreamer] No embedding model: the Grouper's lanes split by id",
+    );
+    return [];
+  }
+}
+
+const LANE_TOO_LARGE = "ARCHESTRA_DREAMER_LANE_TOO_LARGE";
+/** What a run says when an item does not fit one Grouper call on its own. */
+export const LANE_TOO_LARGE_MESSAGE =
+  "Dreamer could not group this run: one insight or session entry is too long to fit in a single grouping request.";
+
+/** An insight or an entry does not fit one Grouper call on its own. */
+class DreamerLaneTooLargeError extends DreamerRunError {
+  override name = "DreamerLaneTooLargeError";
 }

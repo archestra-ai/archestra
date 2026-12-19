@@ -453,8 +453,13 @@ pub enum ModelAccess {
     OpenRouter {
         key_file: std::path::PathBuf,
     },
+    /// The scripted model. With a key file, the key is saved and read there as for OpenRouter
+    /// (the scripted model itself never reads it); with none, a key is always there.
     #[cfg(feature = "fake-model")]
-    Fake(crate::fake::FakeOptions),
+    Fake {
+        options: crate::fake::FakeOptions,
+        key_file: Option<std::path::PathBuf>,
+    },
 }
 
 /// The model of a local run, as `ModelAccess::open` makes it.
@@ -481,15 +486,32 @@ pub struct Opened {
 }
 
 impl ModelAccess {
+    /// The scripted model with no key file: a key is always there.
+    #[cfg(feature = "fake-model")]
+    pub fn fake(options: crate::fake::FakeOptions) -> Self {
+        Self::Fake {
+            options,
+            key_file: None,
+        }
+    }
+
+    /// Where the key is kept; none for a scripted model that needs no key.
+    fn key_file(&self) -> Option<&std::path::Path> {
+        match self {
+            Self::OpenRouter { key_file } => Some(key_file),
+            #[cfg(feature = "fake-model")]
+            Self::Fake { key_file, .. } => key_file.as_deref(),
+        }
+    }
+
     /// Whether a key is saved: a run needs one.
     pub fn has_key(&self) -> bool {
-        match self {
-            Self::OpenRouter { key_file } => std::fs::read_to_string(key_file)
+        match self.key_file() {
+            Some(key_file) => std::fs::read_to_string(key_file)
                 .ok()
                 .and_then(|k| ApiKey::parse(&k))
                 .is_some(),
-            #[cfg(feature = "fake-model")]
-            Self::Fake(_) => true,
+            None => true,
         }
     }
 
@@ -497,27 +519,20 @@ impl ModelAccess {
     /// inside, a control character, or none at all is refused.
     pub fn save_key(&self, raw: &str) -> Result<(), String> {
         let key = ApiKey::parse(raw).ok_or("the key is empty or malformed")?;
-        match self {
-            Self::OpenRouter { key_file } => {
-                // A temp file is created with mode 0600, and the rename keeps it.
-                crate::artifacts::write_atomic(key_file, key.expose().as_bytes())
-                    .map_err(|e| format!("cannot save the key: {e}"))
-            }
-            #[cfg(feature = "fake-model")]
-            Self::Fake(_) => Ok(()),
+        match self.key_file() {
+            // A temp file is created with mode 0600, and the rename keeps it.
+            Some(key_file) => crate::artifacts::write_atomic(key_file, key.expose().as_bytes())
+                .map_err(|e| format!("cannot save the key: {e}")),
+            None => Ok(()),
         }
     }
 
     /// Removes the saved key, if any.
     pub fn forget_key(&self) -> Result<(), String> {
-        match self {
-            Self::OpenRouter { key_file } => match std::fs::remove_file(key_file) {
-                Ok(()) => Ok(()),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-                Err(e) => Err(format!("cannot remove the key: {e}")),
-            },
-            #[cfg(feature = "fake-model")]
-            Self::Fake(_) => Ok(()),
+        match self.key_file().map(std::fs::remove_file) {
+            None | Some(Ok(())) => Ok(()),
+            Some(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Some(Err(e)) => Err(format!("cannot remove the key: {e}")),
         }
     }
 
@@ -542,7 +557,7 @@ impl ModelAccess {
                 })
             }
             #[cfg(feature = "fake-model")]
-            Self::Fake(options) => Ok(Opened {
+            Self::Fake { options, .. } => Ok(Opened {
                 model: Model::Fake(crate::fake::FakeModel::new(options.clone())),
                 curator_context_window: None,
             }),

@@ -117,11 +117,14 @@ fn model_access(
 ) -> Result<local_server::ModelAccess, LocalError> {
     #[cfg(feature = "dev-commands")]
     if dev.fake_model {
-        return Ok(local_server::ModelAccess::Fake(
-            dreamer_local::fake::FakeOptions {
+        // The key is still saved and read as a real run's is, so that the
+        // settings page is tested on the real key file.
+        return Ok(local_server::ModelAccess::Fake {
+            options: dreamer_local::fake::FakeOptions {
                 delay: std::time::Duration::from_millis(dev.fake_delay_ms),
             },
-        ));
+            key_file: Some(dreamer_local::job::LocalPaths::under(data_dir).key_file),
+        });
     }
     #[cfg(not(feature = "dev-commands"))]
     if dev.fake_model || dev.fake_seed {

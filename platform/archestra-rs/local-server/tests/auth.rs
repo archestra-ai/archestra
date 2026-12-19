@@ -63,7 +63,7 @@ async fn a_launch_token_signs_in_once_and_api_calls_need_the_session() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(runs, json!([]));
     // Another server's session is no session here.
-    let other = local.restart(local_server::ModelAccess::Fake(Default::default()));
+    let other = local.restart(local_server::ModelAccess::fake(Default::default()));
     let (status, _) = send(
         &other.router(),
         request("GET", "/api/dreamer/runs", Some(&token), None),
@@ -220,7 +220,7 @@ async fn a_bound_server_answers_on_127_0_0_1_only() {
         local_server::Options {
             data_dir: local.dir.path().join("other"),
             home: local.home.clone(),
-            model: local_server::ModelAccess::Fake(Default::default()),
+            model: local_server::ModelAccess::fake(Default::default()),
             applier,
             sessions: None,
         },

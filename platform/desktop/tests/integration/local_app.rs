@@ -224,6 +224,16 @@ async fn serve_signs_in_once_runs_and_applies_and_undoes_a_personal_proposal() {
     .await;
     assert_eq!(status, 200, "{saved}");
     assert!(saved.get("key").is_none(), "the key is never sent back");
+    assert_eq!(saved["hasKey"], true);
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let key_file = home.join(".archestra/local/nocturne/openrouter.key");
+        let mode = std::fs::metadata(&key_file)
+            .expect("the key is saved in its file")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600, "the key file is its owner's alone");
+    }
     let (status, run) = call(
         &served,
         reqwest::Method::POST,

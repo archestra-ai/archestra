@@ -70,7 +70,7 @@ impl Local {
             &home,
             &data_dir,
             &applier,
-            ModelAccess::Fake(FakeOptions { delay }),
+            ModelAccess::fake(FakeOptions { delay }),
         );
         Self {
             dir,

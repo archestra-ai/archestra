@@ -14,7 +14,7 @@
 //       session content. The key is typed into the page and never printed.
 
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 
@@ -177,8 +177,14 @@ async function fake() {
   const fakeKey = "verify-example-key-0123456789";
   const models = ["example/miner-model", "example/grouper-model", "example/curator-model"];
   const repo = path.join(home, "code/nocturne-demo");
+  const keyFile = path.join(home, ".archestra/local/nocturne/openrouter.key");
   await check("settings save, survive a reload and never show the key", async () => {
+    const before = await api(main, "GET", "/api/dreamer/settings");
+    if (before.body.hasKey !== false) throw new Error("a fresh home says a key is saved");
+    if (existsSync(keyFile)) throw new Error("a fresh home has a key file");
     await fillSettings(main, { key: fakeKey, models, repos: [repo] });
+    if ((statSync(keyFile).mode & 0o777) !== 0o600) throw new Error("the key file is not mode 0600");
+    if (readFileSync(keyFile, "utf8").trim() !== fakeKey) throw new Error("the key file does not hold the key");
     await main.reload();
     await main.getByLabel("Curator model").waitFor();
     for (const [label, value] of [

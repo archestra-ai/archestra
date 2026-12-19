@@ -330,7 +330,7 @@ async fn a_stopped_run_keeps_its_rows_and_a_restart_fails_a_run_left_running() {
         .await;
     assert_eq!(status, StatusCode::OK, "{second}");
     let second = second["id"].as_str().unwrap().to_owned();
-    let again = local.restart(ModelAccess::Fake(FakeOptions::default()));
+    let again = local.restart(ModelAccess::fake(FakeOptions::default()));
     let other = common::Client::sign_in(again.router(), &again.launch_token().unwrap()).await;
     let left = other.ok(&format!("/api/dreamer/runs/{second}")).await;
     assert_eq!(left["status"], "failed");

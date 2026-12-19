@@ -129,8 +129,8 @@ interface ExecTerminalProps {
    */
   toolbarStart?: ReactNode;
   /**
-   * For small screens: no title row above the terminal. The Type and Select
-   * text switch moves, as icons, into the status bar under it.
+   * No title row above the terminal: the Type and Select text switch sits,
+   * as icons, in the status bar under it, and the terminal takes the height.
    */
   compactControls?: boolean;
   /** Heading for the copyable equivalent command, when the session reports one. */
@@ -568,7 +568,7 @@ export function ExecTerminal({
 
   const terminalAreaClassName = cn(
     "flex-1 min-h-0",
-    compactControls ? "p-2 pb-1" : "p-4 pb-2",
+    compactControls ? "p-2 pb-1 md:p-4 md:pb-2" : "p-4 pb-2",
     status === "connecting" ||
       status === "error" ||
       (status === "disconnected" && showDisconnectedStatus)

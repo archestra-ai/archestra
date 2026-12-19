@@ -60,7 +60,7 @@ export function AgentRunLogs({
   ref,
 }: {
   run: AgentRun;
-  /** None for an ended run: the panel is plainly its output. */
+  /** None on the run page: the panel is plainly the run's terminal. */
   title?: string;
   /**
    * For small screens: a slimmer playback bar that carries the copy button,

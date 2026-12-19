@@ -71,8 +71,7 @@ fn load_bundled() -> Result<Vec<BatteryInfo>, String> {
         .iter()
         .filter(|battery| match battery.manifest() {
             Ok(package) => match &package.role {
-                // A battery that needs each person's own token does not list the
-                // multi-user target, and this host runs one shared token.
+                // Never deploy a single-user target with a shared credential.
                 Role::Battery(declared) if !declared.targets.supports(BatteryTarget::MultiUser) => {
                     false
                 }
@@ -162,6 +161,12 @@ pub(crate) fn inspect(files: &[BatteryFile], origin: PackageOrigin) -> Result<Ba
             package.name
         ));
     };
+    let workspace = package.name.as_str() == "google-workspace";
+    if workspace && origin == PackageOrigin::Uploaded {
+        return Err(
+            "Only the bundled Google Workspace battery can use personal Drive connections".into(),
+        );
+    }
     let policy = |path: &str| -> Result<(String, toml::Table), String> {
         let text = files
             .iter()
@@ -228,7 +233,10 @@ pub(crate) fn inspect(files: &[BatteryFile], origin: PackageOrigin) -> Result<Ba
     Ok(BatteryInfo {
         name: package.name.to_string(),
         description: package.description.clone(),
-        namespaces: if governs_tools {
+        namespaces: if workspace {
+            // The other namespace is the single-user Claude connector.
+            vec![package.name.to_string()]
+        } else if governs_tools {
             battery.namespaces.iter().map(ToString::to_string).collect()
         } else {
             Vec::new()
@@ -458,18 +466,39 @@ mod tests {
     }
 
     #[test]
-    fn batteries_that_need_each_persons_own_token_are_not_served() {
+    fn batteries_without_multi_user_support_are_not_served() {
         let served: Vec<&str> = bundled()
             .expect("bundled batteries validate")
             .iter()
             .map(|battery| battery.name.as_str())
             .collect();
-        for name in ["slack", "google-workspace"] {
-            assert!(!served.contains(&name), "{name} is served");
-        }
-        for name in ["github", "cloudflare", "grain", "archestra"] {
+        assert!(!served.contains(&"slack"));
+        for name in [
+            "github",
+            "cloudflare",
+            "grain",
+            "archestra",
+            "google-workspace",
+        ] {
             assert!(served.contains(&name), "{name} is not served");
         }
+    }
+
+    #[test]
+    fn workspace_rebinds_only_the_bundled_drive_mcp_target() {
+        let battery = bundled()
+            .unwrap()
+            .iter()
+            .find(|b| b.name == "google-workspace")
+            .unwrap();
+        assert_eq!(battery.namespaces, ["google-workspace"]);
+        assert!(battery.credentials.is_empty());
+        let target = battery.multi_user.as_ref().unwrap();
+        assert_eq!(
+            target.credentials,
+            ["APPA_PROVIDER_GOOGLE_WORKSPACE_DIRECTORY"]
+        );
+        assert!(uploaded(&battery.files).is_err());
     }
 
     fn uploaded(files: &[BatteryFile]) -> Result<BatteryInfo, String> {

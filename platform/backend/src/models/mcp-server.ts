@@ -2432,7 +2432,19 @@ class McpServerModel {
     userId: string,
     catalogId: string,
   ): Promise<McpServer | null> {
-    const [result] = await db
+    const [result] = await this.getUserPersonalServersForCatalog(
+      userId,
+      catalogId,
+    );
+    return result ?? null;
+  }
+
+  /** A caller binding an account must distinguish one grant from several. */
+  static async getUserPersonalServersForCatalog(
+    userId: string,
+    catalogId: string,
+  ): Promise<McpServer[]> {
+    return db
       .select()
       .from(schema.mcpServersTable)
       .where(
@@ -2442,10 +2454,7 @@ class McpServerModel {
           eq(schema.mcpServersTable.scope, "personal"),
           notDeleted(schema.mcpServersTable),
         ),
-      )
-      .limit(1);
-
-    return result || null;
+      );
   }
 
   /** A user's personal servers of one server type, across all catalogs. */

@@ -1295,40 +1295,50 @@ These configure the OAuth client for the Google Drive connector's [individual au
 
 ## File Storage
 
-A change of [`ARCHESTRA_FILE_STORAGE_PROVIDER`](/docs/admin/deployment/configuration#ARCHESTRA_FILE_STORAGE_PROVIDER) applies to new files only. Existing files stay readable where they were written.
+Uploaded files are stored in the database, or in the [blob provider](/docs/admin/blob-providers#file-storage) an organization picks in **Settings → Files → File Storage**. No variable is needed: a [filesystem blob provider](/docs/admin/blob-providers#set-up-a-mounted-volume) stores files in the volume mounted at `/data/archestra_results`.
 
 - **`ARCHESTRA_FILE_STORAGE_PROVIDER`** - Storage backend for My Files contents.
+  - Deprecated, and removed in v1.7.0. Pick where uploaded files are stored in **Settings → Files → File Storage** instead; see [File storage](/docs/admin/blob-providers#file-storage). On startup, a deployment that sets this variable gets a blob provider with the same destination, selected in that setting. Remove the `ARCHESTRA_FILE_STORAGE_*` variables once the setting shows it.
   - Default: `db`
   - Values: `db` (PostgreSQL), `filesystem` (a mounted volume), `s3` (an S3-compatible object store)
 
 - **`ARCHESTRA_FILE_STORAGE_FILESYSTEM_ROOT`** - Absolute path of the directory that stores files, for example a persistent volume mount.
+  - Deprecated, and removed in v1.7.0, with [`ARCHESTRA_FILE_STORAGE_PROVIDER`](/docs/admin/deployment/configuration#ARCHESTRA_FILE_STORAGE_PROVIDER).
+  - While set, every filesystem blob provider uses this directory in place of `/data/archestra_results`. If it names another path, make that directory available at `/data/archestra_results` before you remove it, or the stored files can't be found.
   - Required when: [`ARCHESTRA_FILE_STORAGE_PROVIDER=filesystem`](/docs/admin/deployment/configuration#ARCHESTRA_FILE_STORAGE_PROVIDER)
   - Example: `/var/archestra/files`
 
 - **`ARCHESTRA_FILE_STORAGE_S3_BUCKET`** - Bucket that stores files.
+  - Deprecated, and removed in v1.7.0, with [`ARCHESTRA_FILE_STORAGE_PROVIDER`](/docs/admin/deployment/configuration#ARCHESTRA_FILE_STORAGE_PROVIDER).
   - Required when: [`ARCHESTRA_FILE_STORAGE_PROVIDER=s3`](/docs/admin/deployment/configuration#ARCHESTRA_FILE_STORAGE_PROVIDER)
 
 - **`ARCHESTRA_FILE_STORAGE_S3_REGION`** - Region of the bucket.
+  - Deprecated, and removed in v1.7.0, with [`ARCHESTRA_FILE_STORAGE_PROVIDER`](/docs/admin/deployment/configuration#ARCHESTRA_FILE_STORAGE_PROVIDER).
   - Default: `us-east-1`
 
 - **`ARCHESTRA_FILE_STORAGE_S3_ENDPOINT`** - Endpoint of an S3-compatible store such as MinIO or Cloudflare R2.
+  - Deprecated, and removed in v1.7.0, with [`ARCHESTRA_FILE_STORAGE_PROVIDER`](/docs/admin/deployment/configuration#ARCHESTRA_FILE_STORAGE_PROVIDER).
   - Default: unset (AWS S3)
   - Example: `http://minio:9000`
 
 - **`ARCHESTRA_FILE_STORAGE_S3_FORCE_PATH_STYLE`** - Uses path-style bucket addressing instead of virtual-hosted style.
+  - Deprecated, and removed in v1.7.0, with [`ARCHESTRA_FILE_STORAGE_PROVIDER`](/docs/admin/deployment/configuration#ARCHESTRA_FILE_STORAGE_PROVIDER).
   - Default: `false`
   - Values: `true`, `false`
   - MinIO requires `true`.
 
 - **`ARCHESTRA_FILE_STORAGE_S3_ACCESS_KEY_ID`** - Access key ID for the bucket.
+  - Deprecated, and removed in v1.7.0, with [`ARCHESTRA_FILE_STORAGE_PROVIDER`](/docs/admin/deployment/configuration#ARCHESTRA_FILE_STORAGE_PROVIDER).
   - Default: unset (the AWS default credential chain, including instance profiles and IRSA)
   - Startup fails if it is set without [`ARCHESTRA_FILE_STORAGE_S3_SECRET_ACCESS_KEY`](/docs/admin/deployment/configuration#ARCHESTRA_FILE_STORAGE_S3_SECRET_ACCESS_KEY).
 
 - **`ARCHESTRA_FILE_STORAGE_S3_SECRET_ACCESS_KEY`** - Secret access key for the bucket.
+  - Deprecated, and removed in v1.7.0, with [`ARCHESTRA_FILE_STORAGE_PROVIDER`](/docs/admin/deployment/configuration#ARCHESTRA_FILE_STORAGE_PROVIDER).
   - Default: unset
   - Startup fails if it is set without [`ARCHESTRA_FILE_STORAGE_S3_ACCESS_KEY_ID`](/docs/admin/deployment/configuration#ARCHESTRA_FILE_STORAGE_S3_ACCESS_KEY_ID).
 
 - **`ARCHESTRA_FILE_STORAGE_S3_KEY_PREFIX`** - Folder inside the bucket that stores files.
+  - Deprecated, and removed in v1.7.0, with [`ARCHESTRA_FILE_STORAGE_PROVIDER`](/docs/admin/deployment/configuration#ARCHESTRA_FILE_STORAGE_PROVIDER).
   - Default: unset (bucket root)
   - Example: `archestra-prod/`
   - To share one bucket between instances, give each its own prefix.

@@ -40,7 +40,7 @@ const PAGE_CONFIG: Record<
   "/settings/agents": {
     title: "General",
     description:
-      "The default model and agent, file uploads, browser access, and the channels agents answer on.",
+      "The default model and agent, browser access, and the channels agents answer on.",
   },
   "/settings/agents/runtimes": {
     title: "Runtimes",
@@ -51,6 +51,11 @@ const PAGE_CONFIG: Record<
   "/settings/messaging-channels": {
     title: "Messaging Channels",
     description: "Connect chat apps and choose where each agent answers.",
+  },
+  "/settings/files": {
+    title: "Files",
+    description:
+      "Whether people can upload files in chat, and where uploaded, knowledge base, and room files are stored.",
   },
   "/settings/apps": {
     title: "Apps",

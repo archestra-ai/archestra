@@ -53,6 +53,7 @@ export const KbFileSchema = createSelectSchema(schema.kbFilesTable)
     data: true,
     objectKey: true,
     storageProvider: true,
+    blobProviderId: true,
     uploadedBy: true,
   })
   .extend({

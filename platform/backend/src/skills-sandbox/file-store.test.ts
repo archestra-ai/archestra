@@ -2,17 +2,21 @@ import * as fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { PROJECT_INSTRUCTIONS_FILENAME } from "@archestra/shared";
-import type { S3Client } from "@aws-sdk/client-s3";
 import { afterEach, beforeEach } from "vitest";
-import config from "@/config";
 import { ProjectModel } from "@/models";
 import ConversationModel from "@/models/conversation";
 import FileModel, { FileNameExistsError } from "@/models/file";
 import { projectService } from "@/services/project";
 import { describe, expect, test } from "@/test";
-import { FakeS3Client } from "@/test/fake-s3-client";
+import type { FakeS3Client } from "@/test/fake-s3-client";
+import {
+  useFilesystemVolume,
+  selectFileStorage,
+  storeFilesInS3,
+  storeFilesOnFilesystem,
+  useFakeS3,
+} from "@/test/file-storage";
 import { shareForTest } from "@/test/sharing";
-import { __setS3ClientForTests } from "./file-storage";
 import { FileNotDeletableError, fileStore } from "./file-store";
 
 async function seed(params: {
@@ -706,22 +710,20 @@ describe("fileStore.purgeConversationFiles", () => {
 
 describe("fileStore disk overlay (filesystem provider)", () => {
   let root: string;
-  let savedProvider: typeof config.fileStorage.provider;
-  let savedRoot: string;
+  let restoreVolume: () => void;
 
   beforeEach(async () => {
     root = await fs.mkdtemp(path.join(os.tmpdir(), "fstore-overlay-"));
-    savedProvider = config.fileStorage.provider;
-    savedRoot = config.fileStorage.filesystemRoot;
-    config.fileStorage.provider = "filesystem";
-    config.fileStorage.filesystemRoot = root;
+    restoreVolume = useFilesystemVolume(root);
   });
   afterEach(async () => {
-    config.fileStorage.provider = savedProvider;
-    config.fileStorage.filesystemRoot = savedRoot;
+    restoreVolume();
     await fs.rm(root, { recursive: true, force: true });
   });
 
+  // The providers below write at the volume's top (`scope: "volume"`), so
+  // the paths read as the store's own layout; per-organization directories
+  // are covered by the provider's tests.
   async function drop(folder: string, name: string, content: string) {
     const dir = path.join(root, folder);
     await fs.mkdir(dir, { recursive: true });
@@ -734,6 +736,7 @@ describe("fileStore disk overlay (filesystem provider)", () => {
     makeAgent,
   }) => {
     const org = await makeOrganization();
+    await storeFilesOnFilesystem({ organizationId: org.id, scope: "volume" });
     const user = await makeUser();
     const conv = await newConversation({ org, user, makeAgent });
     const file = await seed({
@@ -767,6 +770,7 @@ describe("fileStore disk overlay (filesystem provider)", () => {
     makeOrganization,
   }) => {
     const org = await makeOrganization();
+    await storeFilesOnFilesystem({ organizationId: org.id, scope: "volume" });
     const user = await makeUser();
     const file = await seed({
       organizationId: org.id,
@@ -795,6 +799,7 @@ describe("fileStore disk overlay (filesystem provider)", () => {
     makeMember,
   }) => {
     const org = await makeOrganization();
+    await storeFilesOnFilesystem({ organizationId: org.id, scope: "volume" });
     const owner = await makeUser();
     await makeMember(owner.id, org.id);
     const project = await ProjectModel.create({
@@ -839,6 +844,7 @@ describe("fileStore disk overlay (filesystem provider)", () => {
     makeOrganization,
   }) => {
     const org = await makeOrganization();
+    await storeFilesOnFilesystem({ organizationId: org.id, scope: "volume" });
     const owner = await makeUser();
     await drop(owner.email, "private.txt", "secret");
     const userRef = (userId: string, key: string) =>
@@ -872,6 +878,7 @@ describe("fileStore disk overlay (filesystem provider)", () => {
     makeOrganization,
   }) => {
     const org = await makeOrganization();
+    await storeFilesOnFilesystem({ organizationId: org.id, scope: "volume" });
     const owner = await makeUser();
     await drop(owner.email, "private.txt", "secret");
     const attacker = await makeUser({ email: "del-ref-attacker@test.com" });
@@ -903,6 +910,7 @@ describe("fileStore disk overlay (filesystem provider)", () => {
     makeAgent,
   }) => {
     const org = await makeOrganization();
+    await storeFilesOnFilesystem({ organizationId: org.id, scope: "volume" });
     const user = await makeUser();
     const conv = await newConversation({ org, user, makeAgent });
     const file = await seed({
@@ -930,6 +938,7 @@ describe("fileStore disk overlay (filesystem provider)", () => {
     makeOrganization,
   }) => {
     const org = await makeOrganization();
+    await storeFilesOnFilesystem({ organizationId: org.id, scope: "volume" });
     const owner = await makeUser();
     // Org-wide sharing requires the member role's project:share-org.
     await makeMember(owner.id, org.id);
@@ -971,6 +980,10 @@ describe("fileStore disk overlay (filesystem provider)", () => {
     expect(got?.data.toString()).toBe("data");
 
     const otherOrg = await makeOrganization();
+    await storeFilesOnFilesystem({
+      organizationId: otherOrg.id,
+      scope: "volume",
+    });
     const outsider = await makeUser({ email: "overlay-outsider@test.com" });
     expect(
       await fileStore.get({
@@ -986,6 +999,7 @@ describe("fileStore disk overlay (filesystem provider)", () => {
     makeOrganization,
   }) => {
     const org = await makeOrganization();
+    await storeFilesOnFilesystem({ organizationId: org.id, scope: "volume" });
     const user = await makeUser();
     // a well-formed ref for THIS user, but with a malicious object key.
     const craftKey = (key: string) =>
@@ -1021,6 +1035,7 @@ describe("fileStore disk overlay (filesystem provider)", () => {
     makeOrganization,
   }) => {
     const org = await makeOrganization();
+    await storeFilesOnFilesystem({ organizationId: org.id, scope: "volume" });
     const owner = await makeUser();
     await drop(owner.email, "private.txt", "secret");
     // the owner's real ref, replayed by a stranger — scope ACL must deny it.
@@ -1046,6 +1061,7 @@ describe("fileStore disk overlay (filesystem provider)", () => {
     makeOrganization,
   }) => {
     const org = await makeOrganization();
+    await storeFilesOnFilesystem({ organizationId: org.id, scope: "volume" });
     const user = await makeUser();
     const outside = await fs.mkdtemp(path.join(os.tmpdir(), "fstore-leak-"));
     await fs.writeFile(path.join(outside, "secret"), "leak");
@@ -1072,6 +1088,7 @@ describe("fileStore disk overlay (filesystem provider)", () => {
     makeMember,
   }) => {
     const org = await makeOrganization();
+    await storeFilesOnFilesystem({ organizationId: org.id, scope: "volume" });
     const user = await makeUser();
     await makeMember(user.id, org.id);
     const project = await ProjectModel.create({
@@ -1118,37 +1135,18 @@ describe("fileStore disk overlay (filesystem provider)", () => {
 
 describe("fileStore s3 overlay (s3 provider)", () => {
   let fake: FakeS3Client;
-  let savedProvider: typeof config.fileStorage.provider;
-  let savedS3: typeof config.fileStorage.s3;
 
   beforeEach(() => {
-    fake = new FakeS3Client();
-    savedProvider = config.fileStorage.provider;
-    savedS3 = config.fileStorage.s3;
-    config.fileStorage.provider = "s3";
-    config.fileStorage.s3 = {
-      bucket: "test-bucket",
-      region: "us-east-1",
-      endpoint: undefined,
-      forcePathStyle: false,
-      accessKeyId: undefined,
-      secretAccessKey: undefined,
-      keyPrefix: "",
-    };
-    __setS3ClientForTests(fake as unknown as S3Client);
-  });
-  afterEach(() => {
-    config.fileStorage.provider = savedProvider;
-    config.fileStorage.s3 = savedS3;
-    __setS3ClientForTests(null);
+    fake = useFakeS3();
   });
 
-  test("put stamps storageProvider=s3 + objectKey and get reads the bytes back", async ({
+  test("put stamps the blob provider + objectKey and get reads the bytes back", async ({
     makeUser,
     makeOrganization,
     makeAgent,
   }) => {
     const org = await makeOrganization();
+    await storeFilesInS3({ organizationId: org.id });
     const user = await makeUser();
     const conv = await newConversation({ org, user, makeAgent });
     const file = await seed({
@@ -1158,7 +1156,7 @@ describe("fileStore s3 overlay (s3 provider)", () => {
       filename: "note.txt",
       data: Buffer.from("hello s3"),
     });
-    expect(file.storageProvider).toBe("s3");
+    expect(file.storageProvider).toBe("blob_provider");
     expect(file.objectKey).toBe(`${user.email}/${conv}/note.txt`);
     expect(file.data).toBeNull();
 
@@ -1175,6 +1173,7 @@ describe("fileStore s3 overlay (s3 provider)", () => {
     makeOrganization,
   }) => {
     const org = await makeOrganization();
+    await storeFilesInS3({ organizationId: org.id });
     const user = await makeUser();
     const project = await projectService.create({
       organizationId: org.id,
@@ -1316,5 +1315,172 @@ describe("fileStore project instructions", () => {
     expect(listed.map((f) => f.filename)).toContain(
       PROJECT_INSTRUCTIONS_FILENAME,
     );
+  });
+});
+
+describe("fileStore across a change of the file storage setting", () => {
+  let fake: FakeS3Client;
+
+  beforeEach(() => {
+    fake = useFakeS3();
+  });
+
+  async function put(
+    owner: { organizationId: string; userId: string },
+    filename: string,
+    content: string,
+  ) {
+    return fileStore.put({
+      ...owner,
+      projectId: null,
+      conversationId: null,
+      filename,
+      mimeType: "text/plain",
+      sizeBytes: content.length,
+      data: Buffer.from(content),
+    });
+  }
+
+  test("a file stays readable where it was written after the setting moves on", async ({
+    makeUser,
+    makeOrganization,
+  }) => {
+    const org = await makeOrganization();
+    const user = await makeUser();
+    const owner = { organizationId: org.id, userId: user.id };
+    const first = await storeFilesInS3({
+      organizationId: org.id,
+      keyPrefix: "first",
+    });
+    const inFirst = await put(owner, "a.txt", "in first");
+
+    await storeFilesInS3({ organizationId: org.id, keyPrefix: "second" });
+    const inSecond = await put(owner, "b.txt", "in second");
+    await selectFileStorage(org.id, null);
+    const inDatabase = await put(owner, "c.txt", "in database");
+
+    expect(inFirst.blobProviderId).toBe(first.id);
+    expect(inDatabase).toMatchObject({
+      storageProvider: "db",
+      blobProviderId: null,
+    });
+    expect(fake.keys()).toEqual([
+      `first/${user.email}/a.txt`,
+      `second/${user.email}/b.txt`,
+    ]);
+    for (const [file, content] of [
+      [inFirst, "in first"],
+      [inSecond, "in second"],
+      [inDatabase, "in database"],
+    ] as const) {
+      const read = await fileStore.get({ ref: file.id, ...owner });
+      expect(read?.data.toString()).toBe(content);
+    }
+  });
+
+  test("an edit moves the file to the selected provider and removes the old bytes", async ({
+    makeUser,
+    makeOrganization,
+  }) => {
+    const org = await makeOrganization();
+    const user = await makeUser();
+    const owner = { organizationId: org.id, userId: user.id };
+    await storeFilesInS3({ organizationId: org.id, keyPrefix: "first" });
+    const file = await put(owner, "notes.md", "v1");
+    const second = await storeFilesInS3({
+      organizationId: org.id,
+      keyPrefix: "second",
+    });
+
+    const updated = await fileStore.update({
+      file,
+      mimeType: "text/markdown",
+      sizeBytes: 2,
+      data: Buffer.from("v2"),
+    });
+
+    expect(updated?.blobProviderId).toBe(second.id);
+    expect(fake.keys()).toEqual([`second/${user.email}/notes.md`]);
+    expect(fake.read(`second/${user.email}/notes.md`)).toBe("v2");
+  });
+
+  test("an edit after the database is selected brings the bytes inline and removes the object", async ({
+    makeUser,
+    makeOrganization,
+  }) => {
+    const org = await makeOrganization();
+    const user = await makeUser();
+    const owner = { organizationId: org.id, userId: user.id };
+    await storeFilesInS3({ organizationId: org.id });
+    const file = await put(owner, "notes.md", "v1");
+    await selectFileStorage(org.id, null);
+
+    const updated = await fileStore.update({
+      file,
+      mimeType: "text/markdown",
+      sizeBytes: 2,
+      data: Buffer.from("v2"),
+    });
+
+    expect(updated).toMatchObject({
+      storageProvider: "db",
+      objectKey: null,
+      blobProviderId: null,
+    });
+    expect(fake.keys()).toEqual([]);
+    const read = await fileStore.get({ ref: file.id, ...owner });
+    expect(read?.data.toString()).toBe("v2");
+  });
+
+  test("deleting a file removes its object from the provider it was written to", async ({
+    makeUser,
+    makeOrganization,
+  }) => {
+    const org = await makeOrganization();
+    const user = await makeUser();
+    const owner = { organizationId: org.id, userId: user.id };
+    await storeFilesInS3({ organizationId: org.id });
+    const file = await put(owner, "gone.txt", "bye");
+    await selectFileStorage(org.id, null);
+
+    expect(await fileStore.delete({ ref: file.id, ...owner })).toBe(true);
+
+    expect(fake.keys()).toEqual([]);
+  });
+
+  test("another organization's blob provider can't be read through a file row", async ({
+    makeUser,
+    makeOrganization,
+  }) => {
+    const org = await makeOrganization();
+    const otherOrg = await makeOrganization();
+    const user = await makeUser();
+    const foreign = await storeFilesInS3({
+      organizationId: otherOrg.id,
+      keyPrefix: "foreign",
+    });
+    fake.putRaw(`foreign/${user.email}/secret.txt`, "secret");
+    // A row that names a provider of another organization.
+    const row = await FileModel.insertRow({
+      organizationId: org.id,
+      userId: user.id,
+      projectId: null,
+      conversationId: null,
+      filename: "secret.txt",
+      mimeType: "text/plain",
+      sizeBytes: 6,
+      storageProvider: "blob_provider",
+      data: null,
+      objectKey: `${user.email}/secret.txt`,
+      blobProviderId: foreign.id,
+    });
+
+    await expect(
+      fileStore.get({
+        ref: row.id,
+        organizationId: org.id,
+        userId: user.id,
+      }),
+    ).rejects.toThrow("Blob provider not found");
   });
 });

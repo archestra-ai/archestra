@@ -36,6 +36,9 @@ Code sandboxes and Agent Runtime now run as plain pods, without Dagger or the Ag
 
 - **Code sandbox pods** are unprivileged, so their namespace can enforce the `baseline` Pod Security level instead of `privileged`. Each namespace that runs sandboxes gets a snapshot store with a 20 GiB `ReadWriteOnce` volume ([`ARCHESTRA_CODE_RUNTIME_SNAPSHOT_STORAGE_SIZE`](/docs/admin/deployment/configuration#ARCHESTRA_CODE_RUNTIME_SNAPSHOT_STORAGE_SIZE)); make sure the cluster can provision it.
 - **No `kubectl` in the `-slim` image.** Run cluster commands from outside the platform pods.
+- **File storage moved to Settings → Files.** Pick the database or a [blob provider](/docs/admin/blob-providers#file-storage) for uploaded, knowledge base, and room files. **Chat File Uploads** moved there from Settings → Agents.
+  - If you set [`ARCHESTRA_FILE_STORAGE_PROVIDER`](/docs/admin/deployment/configuration#ARCHESTRA_FILE_STORAGE_PROVIDER) (or `archestra.fileStorage` in Helm), v1.6 adds and selects a **File storage (from environment)** provider with the same destination. Existing files stay put; new knowledge base and room files go there too.
+  - During the rollout, v1.5 pods can't open files uploaded through v1.6 pods.
 - **RBAC.** With the default `archestra.orchestrator.kubernetes.rbac.create: true`, the chart updates the platform's Role for you. If you manage the Role yourself, add `create` on `persistentvolumeclaims` and `update` on `configmaps/finalizers` before you upgrade.
 
 ## Before You Upgrade
@@ -60,6 +63,8 @@ Code sandboxes and Agent Runtime now run as plain pods, without Dagger or the Ag
    kubectl delete -f https://github.com/kubernetes-sigs/agent-sandbox/releases/download/v1.0.1/sandbox-with-extensions.yaml --ignore-not-found
    ```
 
+3. If you set `ARCHESTRA_FILE_STORAGE_*` variables, open **Settings → Files** and check that **File Storage** shows **File storage (from environment)**, then open a file uploaded before the upgrade.
+
 ## Helm Values
 
 - Check `archestra.database.connectionBudget` against your peak pod count. Helm now includes the Guardrails pool, whose default rises from 4 to 12 connections per pod. To keep your current query capacity, add 12 connections per peak pod to the old budget when using the default Guardrails limit. Check that PostgreSQL can accept the larger budget before upgrading. See [Connection Capacity](/docs/admin/deployment/database#connection-capacity).
@@ -83,6 +88,10 @@ Remove these; v1.6 ignores them:
 - `ARCHESTRA_DAGGER_RUNTIME_IMAGE` and `ARCHESTRA_CODE_RUNTIME_BASE_PREBUILT`. To pull the sandbox image from your own registry, set [`ARCHESTRA_CODE_RUNTIME_IMAGE`](/docs/admin/deployment/configuration#ARCHESTRA_CODE_RUNTIME_IMAGE) to a copy of `ghcr.io/archestra-ai/sandbox-base`.
 - `ARCHESTRA_DAGGER_RUNTIME_ENGINE_CPU_REQUEST`, `_MEMORY_REQUEST`, `_MEMORY_LIMIT`, `_CACHE_STORAGE`, and `_SANDBOX_MEMORY_MAX`. Size sandbox pods with [`ARCHESTRA_CODE_RUNTIME_CPU_REQUEST`](/docs/admin/deployment/configuration#ARCHESTRA_CODE_RUNTIME_CPU_REQUEST) and [`ARCHESTRA_CODE_RUNTIME_MEMORY_REQUEST`](/docs/admin/deployment/configuration#ARCHESTRA_CODE_RUNTIME_MEMORY_REQUEST).
 - `ARCHESTRA_DAGGER_RUNTIME_CLI_BIN` and `ARCHESTRA_CODE_RUNTIME_DAGGER_CLI_BIN`.
+
+Deprecated; v1.7 removes them:
+
+- [`ARCHESTRA_FILE_STORAGE_PROVIDER`](/docs/admin/deployment/configuration#ARCHESTRA_FILE_STORAGE_PROVIDER), [`ARCHESTRA_FILE_STORAGE_FILESYSTEM_ROOT`](/docs/admin/deployment/configuration#ARCHESTRA_FILE_STORAGE_FILESYSTEM_ROOT), and every `ARCHESTRA_FILE_STORAGE_S3_*` variable. Remove them once **Settings → Files → File Storage** shows the blob provider created from them. Keep `archestra.fileStorage` in your Helm values: it mounts the volume. Filesystem blob providers use the volume at `/data/archestra_results`; while [`ARCHESTRA_FILE_STORAGE_FILESYSTEM_ROOT`](/docs/admin/deployment/configuration#ARCHESTRA_FILE_STORAGE_FILESYSTEM_ROOT) is set, they use its directory instead. If it names another path, or `archestra.fileStorage.filesystem.mountPath` does, make that same directory available at `/data/archestra_results` in every web and worker pod before you remove it (for a directory inside a volume, mount it with `subPath`). Startup logs a warning naming both paths while they differ.
 
 ## Roll Back
 

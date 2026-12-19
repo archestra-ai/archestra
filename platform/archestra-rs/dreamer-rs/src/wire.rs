@@ -11,7 +11,7 @@ use dreamer_core::sink::{
     Abstain, BatchContext, Checkout, ProposalDraft, Rejected, Resolved, ResolvedScope, Routed,
     SinkLedger, TargetRef,
 };
-use dreamer_core::weight::{LineBudget, PieceFriction, Support, Weight};
+use dreamer_core::weight::{PieceFriction, Support, TokenBudget, Weight};
 use serde::{Deserialize, Serialize};
 
 /// What every failed call throws: an `Error` whose message is this JSON.
@@ -76,12 +76,12 @@ pub struct CorpusAnswer {
     pub frictions: Vec<PieceFriction>,
 }
 
-/// `weigh`'s output: `w(I)` and its line budget `B`.
+/// `weigh`'s output: `w(I)` and its token budget `B`.
 #[derive(Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct WeighAnswer {
     pub weight: Weight,
-    pub budget: LineBudget,
+    pub budget_tokens: TokenBudget,
 }
 
 /// `eligibility`'s input. `team_people` is `Thresholds::team_people`: the hosted team floor.

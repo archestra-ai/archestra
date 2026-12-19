@@ -67,10 +67,10 @@ export async function planScopes(params: {
 
 // === internal ===
 
-/** A routed insight's weight and budget, and whose setup it may go to. */
+/** A routed insight's weight and token budget, and whose setup it may go to. */
 type InsightPlan = {
   weight: number;
-  budget: number;
+  budgetTokens: number;
   audience: Wire.Audience;
 };
 
@@ -226,7 +226,7 @@ async function route(params: {
       return {
         plan: {
           weight: weighed.weight,
-          budget: weighed.budget,
+          budgetTokens: weighed.budget_tokens,
           audience: verdict.eligible,
         },
         scope: {
@@ -299,7 +299,7 @@ async function pin(params: {
   }
   const budget = Math.max(
     0,
-    ...kept.map((insight) => plans[insight.id].budget),
+    ...kept.map((insight) => plans[insight.id].budgetTokens),
   );
   const { index } = scopeEvidence(state, kept);
   const corpus: Wire.CorpusStats = {
@@ -332,7 +332,7 @@ async function pin(params: {
       ),
       corpus,
       weight: {},
-      batch_budget: budget,
+      batch_budget_tokens: budget,
       dismissals: fed.dismissals,
       checkout: null,
       documented: [],
@@ -344,9 +344,9 @@ async function pin(params: {
       insights: index.map((item): InsightBrief => ({
         ...item,
         weight: plans[item.insight_id].weight,
-        budget_lines: plans[item.insight_id].budget,
+        budget_tokens: plans[item.insight_id].budgetTokens,
       })),
-      budgets: { batch_lines: budget },
+      budgets: { batch_budget_tokens: budget },
       dismissed_insight_keys: fed.dismissedInsights,
       merged_proposals: await landedProposals({
         organizationId: run.organizationId,

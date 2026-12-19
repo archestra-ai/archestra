@@ -496,19 +496,21 @@ export const DreamerHandoffSchema = z.object({
 });
 export type DreamerHandoff = z.infer<typeof DreamerHandoffSchema>;
 
-/** How a file's edits fit its line budget, as the sink counted them. */
+/**
+ * How a file's edits fit its token budget, as the sink counted them. Tokens
+ * are estimated: a quarter of the characters, rounded up.
+ */
 export const DreamerProposalFitSchema = z.object({
-  /** Lines added or rewritten: what the budget pays for. */
-  changed_lines: z.number().int(),
-  positive_net: z.number().int(),
-  /** Lines the file grows by; negative when it shrinks. */
-  net_lines: z.number().int(),
+  /** Tokens added or rewritten: what the budget pays for. */
+  changed_tokens: z.number().int(),
+  /** Tokens the file grows by; negative when it shrinks. */
+  net_tokens: z.number().int(),
   /** How much the file could grow. */
-  allowed_growth: z.number().int(),
-  /** The file's lines before the edits. */
-  base_lines: z.number().int(),
+  allowed_growth_tokens: z.number().int(),
+  /** The file's tokens before the edits. */
+  base_tokens: z.number().int(),
   /** The ceiling of a file an agent loads into its context; null for any other file. */
-  context_cap: z.number().int().nullable(),
+  context_cap_tokens: z.number().int().nullable(),
 });
 export type DreamerProposalFit = z.infer<typeof DreamerProposalFitSchema>;
 
@@ -534,14 +536,18 @@ export const DreamerProposalBodySchema = z.object({
       path: z.string(),
       destination: z.string(),
       edits: z.array(DreamerProposalEditSchema),
-      fit: DreamerProposalFitSchema,
+      /** Null for a proposal made before budgets were in tokens. */
+      fit: DreamerProposalFitSchema.nullable(),
     }),
   ),
   grounding: z.array(DreamerGroundingSchema),
   weight: z.number(),
-  /** How many lines the proposal may change, over all its files. */
-  budget: z.number().int(),
-  /** Null for a handoff, which changes no file. */
+  /**
+   * How many tokens the proposal may change, over all its files; null for a
+   * proposal made before budgets were in tokens.
+   */
+  budget_tokens: z.number().int().nullable(),
+  /** Null for a handoff, which changes no file, or a proposal made before budgets were in tokens. */
   fit: DreamerProposalFitSchema.nullable(),
   /** Only for a handoff. */
   handoff: DreamerHandoffSchema.nullable(),

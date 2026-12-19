@@ -209,7 +209,7 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
         result = {
           status: "resolved_scope",
           destination: destinationName(resolvedScope.destination),
-          budget_lines: resolvedScope.budget,
+          budget_tokens: resolvedScope.budget_tokens,
         };
       } else if ("resolved" in outcome) {
         const base = outcome.resolved.base;
@@ -225,10 +225,10 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
           destination: destinationName(outcome.resolved.destination),
           base_text: base.state === "existing" ? base.text : "",
           base_hash: base.state === "existing" ? base.hash : "",
-          base_lines: outcome.resolved.base_lines,
-          context_cap: outcome.resolved.context_cap,
-          remaining_budget_lines: outcome.resolved.remaining_budget,
-          allowed_growth_lines: outcome.resolved.allowed_growth,
+          base_tokens: outcome.resolved.base_tokens,
+          context_cap_tokens: outcome.resolved.context_cap_tokens,
+          remaining_budget_tokens: outcome.resolved.remaining_budget_tokens,
+          remaining_growth_tokens: outcome.resolved.remaining_growth_tokens,
         };
       } else {
         result = { status: "abstain", reason: describe(outcome.abstain) };
@@ -583,8 +583,7 @@ function mergedLedger(ledgers: Wire.SinkLedger[]): Wire.SinkLedger {
           ? {
               ...seen,
               accepted: [...seen.accepted, ...target.accepted],
-              changed: seen.changed + target.changed,
-              grown: (seen.grown ?? 0) + (target.grown ?? 0),
+              spent: spentOf(seen, target, 1),
             }
           : target,
       );
@@ -614,13 +613,29 @@ function ownLedgerAfter(
           {
             ...now,
             accepted: now.accepted.slice(was?.accepted.length ?? 0),
-            changed: now.changed - (was?.changed ?? 0),
-            grown: (now.grown ?? 0) - (was?.grown ?? 0),
+            spent: spentOf(now, was, -1),
           },
         ]
       : [];
   });
   return mergedLedger([own, { targets: added }]);
+}
+
+/**
+ * `a`'s spend plus (`sign` 1) or less (`sign` -1) `b`'s, in raw characters,
+ * which add up exactly; a ledger an older version wrote has none.
+ */
+function spentOf(
+  a: Wire.LedgerTarget,
+  b: Wire.LedgerTarget | undefined,
+  sign: 1 | -1,
+): Wire.Spent {
+  return {
+    changed_chars:
+      (a.spent?.changed_chars ?? 0) + sign * (b?.spent?.changed_chars ?? 0),
+    grown_chars:
+      (a.spent?.grown_chars ?? 0) + sign * (b?.spent?.grown_chars ?? 0),
+  };
 }
 
 /** A sink error as the agent reads it: its code, then its details. */

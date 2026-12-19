@@ -16,6 +16,8 @@ import {
   runQuery,
   runStatusLabel,
   serializeOwnerFilter,
+  budgetLabel,
+  changeLabel,
   serializeRunFilter,
   sizeLabel,
 } from "./dreamer.utils";
@@ -186,11 +188,24 @@ describe("listProposals", () => {
 });
 
 describe("sizeLabel", () => {
-  it("shows the file's lines against its context cap, or unbounded", () => {
-    expect(sizeLabel({ ...FIT, base_lines: 120, context_cap: 200 })).toBe(
-      "120 / 200",
-    );
-    expect(sizeLabel({ ...FIT, context_cap: null })).toBe("unbounded");
+  it("shows the file's tokens against its context cap, or unbounded", () => {
+    expect(
+      sizeLabel({ ...FIT, base_tokens: 120, context_cap_tokens: 2000 }),
+    ).toBe("120 / 2000");
+    expect(sizeLabel({ ...FIT, context_cap_tokens: null })).toBe("unbounded");
+  });
+});
+
+describe("budgetLabel and changeLabel", () => {
+  it("show tokens, and a dash where a proposal made before tokens has none", () => {
+    expect(budgetLabel(576)).toBe("576 tokens");
+    expect(budgetLabel(null)).toBe("—");
+    expect(
+      changeLabel({ ...FIT, changed_tokens: 12, net_tokens: 4 }, 576),
+    ).toBe("12/576 · +4 tok");
+    expect(
+      changeLabel({ ...FIT, changed_tokens: 0, net_tokens: -9 }, 576),
+    ).toBe("0/576 · -9 tok");
   });
 });
 
@@ -322,12 +337,11 @@ describe("run filter", () => {
 // === internal ===
 
 const FIT: DreamerProposalFit = {
-  changed_lines: 1,
-  positive_net: 1,
-  net_lines: 1,
-  allowed_growth: 5,
-  base_lines: 40,
-  context_cap: 200,
+  changed_tokens: 1,
+  net_tokens: 1,
+  allowed_growth_tokens: 60,
+  base_tokens: 400,
+  context_cap_tokens: 2000,
 };
 
 function handoffProposal(): DreamerProposal {
@@ -361,7 +375,7 @@ function body(fields: Partial<DreamerProposalBody>): DreamerProposalBody {
     edits: [],
     grounding: [],
     weight: 1,
-    budget: 20,
+    budget_tokens: 250,
     fit: FIT,
     additional_files: [],
     handoff: null,

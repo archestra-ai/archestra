@@ -305,7 +305,7 @@ pub fn corpus_evaluate(input_json: String) -> napi::Result<String> {
     })
 }
 
-/// `WeighAnswer` JSON of a `WeightInputs` JSON: `w(I)` and its line budget `B`.
+/// `WeighAnswer` JSON of a `WeightInputs` JSON: `w(I)` and its token budget `B`.
 #[napi]
 pub fn weigh(inputs_json: String, config_json: Option<String>) -> napi::Result<String> {
     guarded(|| {
@@ -314,7 +314,7 @@ pub fn weigh(inputs_json: String, config_json: Option<String>) -> napi::Result<S
         let weight = dreamer_core::weight::weight(&inputs, &config)?;
         to_json(&WeighAnswer {
             weight,
-            budget: config.budget(weight),
+            budget_tokens: config.budget(weight),
         })
     })
 }

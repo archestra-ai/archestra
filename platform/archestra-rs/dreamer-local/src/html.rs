@@ -549,20 +549,20 @@ fn write_routed(out: &mut String, g: &Gathered, insights: &Insights) -> fmt::Res
             .filter(|f| !f.is_null())
             .map_or(String::new(), |f| {
                 format!(
-                    " · {} lines changed, net {}",
-                    fmt_int(num(f, "changed_lines")),
-                    fmt_int(num(f, "net_lines"))
+                    " · {} tokens changed, net {}",
+                    fmt_int(num(f, "changed_tokens")),
+                    fmt_int(num(f, "net_tokens"))
                 )
             });
         write!(
             out,
             "<p class=\"evidence\">{} sessions · {} pieces · {} days · weight {:.3} · \
-             budget {} lines{changed} · support {}/{}</p>",
+             budget {} tokens{changed} · support {}/{}</p>",
             sessions.len(),
             cites.len(),
             days.len(),
             num(p, "weight"),
-            fmt_int(num(p, "budget")),
+            fmt_int(num(p, "budget_tokens")),
             fmt_int(num(support, "supporting")),
             fmt_int(num(support, "eligible")),
         )?;

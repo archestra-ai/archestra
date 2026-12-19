@@ -65,7 +65,7 @@ fn resolve_scope_for(
         scope: weighed.scope,
         canonical_repo: weighed.canonical_repo,
         weight: weighed.weight,
-        budget: weighed.budget,
+        budget_tokens: weighed.budget,
         support: weighed.support,
         citations: weighed.citations,
     })
@@ -155,7 +155,7 @@ pub fn submit_handoff(
         canonical_repo: fresh.canonical_repo,
         skill: None,
         weight: fresh.weight,
-        budget: fresh.budget,
+        budget_tokens: fresh.budget_tokens,
         support: fresh.support,
         fit: None,
         edits: Vec::new(),

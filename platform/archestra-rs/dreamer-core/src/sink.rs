@@ -30,13 +30,14 @@ use crate::eligibility::{
     eligibility,
 };
 use crate::fit::{
-    ContextCap, Edit, FitOutcome, FitRejection, TargetLedger, allowed_growth, saturate,
+    ContextCap, Edit, FitOutcome, FitRejection, Spent, TargetLedger, estimate_tokens, remaining,
+    saturate,
 };
 use crate::hash::sha256_hex;
 pub use crate::partition::InsightId;
 use crate::repo::{CanonicalRepo, canonical_repo};
 use crate::text::variant_name;
-use crate::weight::{LineBudget, PieceFriction, Support, Weight, WeightConfig, weight};
+use crate::weight::{PieceFriction, Support, TokenBudget, Weight, WeightConfig, weight};
 
 /// How many symlink hops an alias may take to its physical file.
 const MAX_ALIAS_HOPS: usize = 8;
@@ -508,7 +509,7 @@ pub struct BatchContext {
     pub corpus: CorpusStats,
     pub weight: WeightConfig,
     /// `max(B)` over the batch's insights: the cumulative cap per target.
-    pub batch_budget: LineBudget,
+    pub batch_budget_tokens: TokenBudget,
     #[serde(default)]
     #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub dismissals: Vec<DismissedIntent>,
@@ -592,7 +593,7 @@ impl TargetRole {
     pub fn context_cap(self, config: &WeightConfig) -> ContextCap {
         match self {
             Self::RepoRuleFile | Self::PersonalRule | Self::ExistingSkill | Self::NewSkill => {
-                ContextCap(Some(config.context_cap))
+                ContextCap(Some(config.context_cap_tokens))
             }
             Self::RepoFile | Self::PersonalSettings | Self::SkillReference => ContextCap(None),
         }
@@ -681,16 +682,16 @@ pub struct Resolved {
     /// The repo every citation binds to; `None` for personal evidence across repos.
     pub canonical_repo: Option<CanonicalRepo>,
     pub weight: Weight,
-    pub budget: LineBudget,
-    /// `min(B, batch cap - lines this batch already changed here)`.
-    pub remaining_budget: LineBudget,
-    /// `L`: lines of the frozen base.
-    pub base_lines: u32,
+    pub budget_tokens: TokenBudget,
+    /// `min(B, batch cap - tokens this batch already changed here)`.
+    pub remaining_budget_tokens: u32,
+    /// `T`: estimated tokens of the frozen base.
+    pub base_tokens: u32,
     /// `E`, or `None` for a file no agent loads.
-    pub context_cap: Option<u32>,
-    /// How much the file may still grow: the proposal's own allowance, less what the batch
-    /// already grew it by.
-    pub allowed_growth: u32,
+    pub context_cap_tokens: Option<u32>,
+    /// How many tokens the file may still grow by: the proposal's own allowance, or what the
+    /// batch's allowance has left, whichever is less.
+    pub remaining_growth_tokens: u32,
     pub support: Support,
     pub citations: Vec<CitationSnapshot>,
     /// The skill a skill destination belongs to: its folder's name.
@@ -708,7 +709,7 @@ pub struct Routed {
     /// The skill a skill destination belongs to: its folder's name.
     pub skill: Option<SkillName>,
     pub weight: Weight,
-    pub budget: LineBudget,
+    pub budget_tokens: TokenBudget,
     /// `N` of `M`.
     pub support: Support,
     /// Of the primary file; `None` for a handoff, which edits nothing.
@@ -746,7 +747,7 @@ pub struct ResolvedScope {
     pub scope: ScopeKey,
     pub canonical_repo: Option<CanonicalRepo>,
     pub weight: Weight,
-    pub budget: LineBudget,
+    pub budget_tokens: TokenBudget,
     pub support: Support,
     pub citations: Vec<CitationSnapshot>,
 }
@@ -894,11 +895,10 @@ pub struct LedgerTarget {
     pub destination: Destination,
     pub base_hash: Option<ContentHash>,
     pub accepted: Vec<AcceptedFit>,
-    pub changed: u32,
-    /// The sum of each accepted proposal's own positive growth: one proposal's deletions never
-    /// pay for another's growth.
+    /// What `accepted` spent, as replaying them counts it; only `resolve` reads it. A ledger
+    /// an older version wrote has none.
     #[serde(default)]
-    pub grown: u32,
+    pub spent: Spent,
 }
 
 /// What a batch accepted per physical destination. Serializable, so it can live in the run's
@@ -919,7 +919,7 @@ impl SinkLedger {
 // Phase 1
 
 /// Bind the citations, weigh them, check eligibility and dismissals, and validate the
-/// destination. `ledger` only feeds `remaining_budget`. Without the draft's insights the prompts
+/// destination. `ledger` only feeds the remaining budgets. Without the draft's insights the prompts
 /// behind the citations are not known: a dismissal compared by prompts waits for `submit`.
 pub fn resolve(
     target: &TargetRef,
@@ -1003,17 +1003,18 @@ fn resolve_for(
         floor,
     )?;
     let cap = place.role.context_cap(&ctx.weight);
-    let lines = crate::fit::line_count(base.text());
     let budget = weighed.budget;
-    let (spent, grown) = ledger
+    let spent = ledger
         .get(&place.destination)
-        .map_or((0, 0), |t| (t.changed, t.grown));
-    let batch = ctx.batch_budget.0;
-    let remaining = LineBudget(budget.0.min(batch.saturating_sub(spent)));
-    let allowed = allowed_growth(budget.0, lines, cap)
-        .min(allowed_growth(batch, lines, cap).saturating_sub(grown))
-        // Every added line is a changed line too.
-        .min(remaining.0);
+        .map_or_else(Spent::default, |t| t.spent);
+    let base_tokens = estimate_tokens(base.text());
+    let left = remaining(
+        budget,
+        ctx.batch_budget_tokens,
+        base.text().chars().count(),
+        cap,
+        spent,
+    );
     Ok(Resolved {
         target: target.clone(),
         destination: place.destination,
@@ -1023,11 +1024,11 @@ fn resolve_for(
         scope: weighed.scope,
         canonical_repo: weighed.canonical_repo,
         weight: weighed.weight,
-        budget,
-        remaining_budget: remaining,
-        base_lines: saturate(lines),
-        context_cap: cap.0,
-        allowed_growth: allowed,
+        budget_tokens: budget,
+        remaining_budget_tokens: left.budget_tokens,
+        base_tokens,
+        context_cap_tokens: cap.0,
+        remaining_growth_tokens: left.growth_tokens,
         support: weighed.support,
         citations: weighed.citations,
         skill: place.skill,
@@ -1040,7 +1041,7 @@ struct Weighed {
     scope: ScopeKey,
     canonical_repo: Option<CanonicalRepo>,
     weight: Weight,
-    budget: LineBudget,
+    budget: TokenBudget,
     support: Support,
     citations: Vec<CitationSnapshot>,
 }
@@ -1524,19 +1525,19 @@ pub fn submit(
         });
     }
     // One budget for the whole change, however many files it spans.
-    let changed = files.iter().fold(outcome.changed_lines, |sum, f| {
-        sum.saturating_add(f.fit.changed_lines)
+    let changed = files.iter().fold(outcome.changed_tokens, |sum, f| {
+        sum.saturating_add(f.fit.changed_tokens)
     });
-    if changed > fresh.budget.0 {
+    if changed > fresh.budget_tokens.0 {
         return Err(Rejected::Fit {
             rejection: FitRejection::ChangedOverCap {
                 changed,
-                cap: fresh.budget.0,
+                cap: fresh.budget_tokens.0,
             },
         });
     }
     // Growing an always-on file must say something new; trimming or compressing it need not.
-    if always_on(fresh.role) && outcome.net_lines > 0 && !novel {
+    if always_on(fresh.role) && outcome.net_tokens > 0 && !novel {
         return Err(Rejected::AlreadyDocumented);
     }
     for (name, r) in &references {
@@ -1544,8 +1545,8 @@ pub fn submit(
             text: r.text.clone(),
         }];
         // A reference file is read on demand, not loaded: only its own budget holds it.
-        TargetLedger::new(String::new(), &[], ContextCap(None), fresh.budget)
-            .fit(fresh.budget, &edits)
+        TargetLedger::new(String::new(), &[], ContextCap(None), fresh.budget_tokens)
+            .fit(fresh.budget_tokens, &edits)
             .map_err(|rejection| Rejected::FitReference {
                 file: name.clone(),
                 rejection,
@@ -1606,7 +1607,7 @@ pub fn submit(
         canonical_repo: fresh.canonical_repo,
         skill: fresh.skill,
         weight: fresh.weight,
-        budget: fresh.budget,
+        budget_tokens: fresh.budget_tokens,
         support: fresh.support,
         fit: Some(outcome),
         edits: draft.edits.clone(),
@@ -1711,7 +1712,7 @@ fn fit_file(
         fresh.base.text().to_owned(),
         protected,
         cap,
-        ctx.batch_budget,
+        ctx.batch_budget_tokens,
     );
     let entry = ledger
         .targets
@@ -1727,7 +1728,7 @@ fn fit_file(
                 .map_err(|_| Rejected::LedgerReplay)?;
         }
     }
-    let outcome = target.fit(fresh.budget, edits).map_err(rejected)?;
+    let outcome = target.fit(fresh.budget_tokens, edits).map_err(rejected)?;
     let accepted = AcceptedFit {
         weight: fresh.weight,
         edits: edits.to_vec(),
@@ -1735,15 +1736,13 @@ fn fit_file(
     match entry {
         Some(e) => {
             e.accepted.push(accepted);
-            e.changed = e.changed.saturating_add(outcome.changed_lines);
-            e.grown = e.grown.saturating_add(outcome.positive_net);
+            e.spent = target.spent();
         }
         None => ledger.targets.push(LedgerTarget {
             destination: fresh.destination.clone(),
             base_hash: fresh.base.hash().cloned(),
             accepted: vec![accepted],
-            changed: outcome.changed_lines,
-            grown: outcome.positive_net,
+            spent: target.spent(),
         }),
     }
     Ok(outcome)
@@ -2379,7 +2378,7 @@ mod tests {
                 uploaders: 2,
             },
             weight: WeightConfig::default(),
-            batch_budget: LineBudget(60),
+            batch_budget_tokens: TokenBudget(1_500),
             dismissals: vec![],
             checkout: Some(Checkout {
                 repo: repo(),
@@ -2578,7 +2577,7 @@ mod tests {
                 path: rp(".gitignore")
             }
         );
-        assert_eq!(routed.fit.unwrap().changed_lines, 1);
+        assert_eq!(routed.fit.unwrap().changed_tokens, 3);
 
         let empty = ProposalDraft {
             target: repo_file(""),
@@ -2724,7 +2723,7 @@ mod tests {
     #[test]
     fn aliases_share_one_cumulative_budget() {
         let ctx = BatchContext {
-            batch_budget: LineBudget(4),
+            batch_budget_tokens: TokenBudget(7),
             ..ctx()
         };
         let mut ledger = SinkLedger::default();
@@ -2746,7 +2745,8 @@ mod tests {
             hosted(),
         )
         .unwrap();
-        assert_eq!(r.remaining_budget, LineBudget(1));
+        // 17 scalars spent 5 of 7 tokens.
+        assert_eq!(r.remaining_budget_tokens, 2);
         assert!(matches!(
             route(&rule("CLAUDE.md", "pnpm enqueue\ne\n"), &mut ledger, &ctx),
             Err(Rejected::Fit {
@@ -2946,8 +2946,8 @@ mod tests {
         let mut ledger = SinkLedger::default();
         let routed = route(&new, &mut ledger, &ctx).unwrap();
         assert_eq!(
-            routed.fit.unwrap().context_cap,
-            Some(ctx.weight.context_cap)
+            routed.fit.unwrap().context_cap_tokens,
+            Some(ctx.weight.context_cap_tokens)
         );
         assert_eq!(
             route(&new, &mut ledger, &ctx),
@@ -2968,7 +2968,7 @@ mod tests {
         let long_ref = ProposalDraft {
             references: vec![SkillReference {
                 file: "long.md".into(),
-                text: "line\n".repeat(500),
+                text: "line\n".repeat(2_000),
             }],
             ..new.clone()
         };
@@ -2976,10 +2976,10 @@ mod tests {
             route(&long_ref, &mut SinkLedger::default(), &ctx),
             Err(Rejected::FitReference { .. })
         ));
-        // A new SKILL.md grows from nothing toward the ceiling: at most `min(E, B)` lines.
+        // A new SKILL.md grows from nothing toward the ceiling: at most `min(E, B)` tokens.
         let tight = BatchContext {
             weight: WeightConfig {
-                context_cap: 1,
+                context_cap_tokens: 1,
                 ..WeightConfig::default()
             },
             ..ctx.clone()
@@ -2987,7 +2987,7 @@ mod tests {
         assert_eq!(
             route(&new, &mut SinkLedger::default(), &tight),
             Err(Rejected::Fit {
-                rejection: FitRejection::GrowthOverCap { net: 2, allowed: 1 }
+                rejection: FitRejection::GrowthOverCap { net: 7, allowed: 1 }
             })
         );
         // A skill edit cannot create a skill.
@@ -3364,8 +3364,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            removed.fit.map(|f| (f.changed_lines, f.net_lines)),
-            Some((0, -1))
+            removed.fit.map(|f| (f.changed_tokens, f.net_tokens)),
+            Some((0, -9))
         );
         assert!(
             route(
@@ -3774,9 +3774,10 @@ mod tests {
             hosted(),
         )
         .unwrap();
-        assert_eq!(r.context_cap, None);
-        assert_eq!(r.remaining_budget, r.budget.min(ctx.batch_budget));
-        assert_eq!(r.allowed_growth, r.remaining_budget.0);
+        let whole = r.budget_tokens.0.min(ctx.batch_budget_tokens.0);
+        assert_eq!(r.context_cap_tokens, None);
+        assert_eq!(r.remaining_budget_tokens, whole);
+        assert_eq!(r.remaining_growth_tokens, whole);
         // A rule file answers to `E`.
         let r = resolve(
             &repo_file("AGENTS.md"),
@@ -3786,7 +3787,7 @@ mod tests {
             hosted(),
         )
         .unwrap();
-        assert_eq!(r.context_cap, Some(ctx.weight.context_cap));
+        assert_eq!(r.context_cap_tokens, Some(ctx.weight.context_cap_tokens));
         // A skill's SKILL.md is loaded with it; its references are read on demand.
         let skill = resolve(
             &repo_file(SKILL),
@@ -3797,7 +3798,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(skill.role, TargetRole::ExistingSkill);
-        assert_eq!(skill.context_cap, Some(ctx.weight.context_cap));
+        assert_eq!(
+            skill.context_cap_tokens,
+            Some(ctx.weight.context_cap_tokens)
+        );
         let reference = resolve(
             &repo_file(REFERENCE),
             &keys(&["a1", "a2", "b1"]),
@@ -3807,21 +3811,21 @@ mod tests {
         )
         .unwrap();
         assert_eq!(reference.role, TargetRole::SkillReference);
-        assert_eq!(reference.context_cap, None);
-        let e = ContextCap(Some(ctx.weight.context_cap));
-        let lines = r.base_lines as usize;
+        assert_eq!(reference.context_cap_tokens, None);
+        let e = ContextCap(Some(ctx.weight.context_cap_tokens));
+        assert_eq!(r.base_tokens, 9);
         assert_eq!(
-            r.allowed_growth,
-            crate::fit::allowed_growth(r.budget.0, lines, e).min(crate::fit::allowed_growth(
-                ctx.batch_budget.0,
-                lines,
+            r.remaining_growth_tokens,
+            crate::fit::allowed_growth(r.budget_tokens.0, 9, e).min(crate::fit::allowed_growth(
+                ctx.batch_budget_tokens.0,
+                9,
                 e
             ))
         );
     }
 
     #[test]
-    fn resolve_never_offers_growth_past_the_lines_left_to_change() {
+    fn resolve_reports_what_is_left_to_change_and_to_grow_apart() {
         let ctx = ctx();
         let keys = keys(&["a1", "a2", "b1"]);
         let fresh = resolve(
@@ -3832,19 +3836,66 @@ mod tests {
             hosted(),
         )
         .unwrap();
-        // Replacements spent all but one changed line of the batch and grew nothing.
+        // Replacements spent all but one token of the batch's change and grew nothing.
         let ledger = SinkLedger {
             targets: vec![LedgerTarget {
                 destination: fresh.destination.clone(),
                 base_hash: None,
                 accepted: vec![],
-                changed: ctx.batch_budget.0 - 1,
-                grown: 0,
+                spent: Spent {
+                    changed_chars: (ctx.batch_budget_tokens.0 - 1) * 4,
+                    grown_chars: 0,
+                },
             }],
         };
         let after = resolve(&repo_file(".gitignore"), &keys, &ledger, &ctx, hosted()).unwrap();
-        assert_eq!(after.remaining_budget, LineBudget(1));
-        assert_eq!(after.allowed_growth, 1);
+        assert_eq!(after.remaining_budget_tokens, 1);
+        assert_eq!(after.remaining_growth_tokens, fresh.remaining_growth_tokens);
+    }
+
+    #[test]
+    fn the_ceiling_follows_the_file_not_the_label() {
+        // AGENTS.md is 36 scalars, 9 tokens: at a ceiling of 9 it may not grow.
+        let ctx = BatchContext {
+            weight: WeightConfig {
+                context_cap_tokens: 9,
+                ..WeightConfig::default()
+            },
+            ..ctx()
+        };
+        let text = "Run pnpm enqueue to merge, never the merge button.\n";
+        for target in ["AGENTS.md", "CLAUDE.md"] {
+            assert!(
+                matches!(
+                    route(
+                        &draft(ChangeKind::Rule, repo_file(target), append(text)),
+                        &mut SinkLedger::default(),
+                        &ctx
+                    ),
+                    Err(Rejected::Fit {
+                        rejection: FitRejection::GrowthOverCap { allowed: 0, .. }
+                    })
+                ),
+                "{target}"
+            );
+        }
+        // A setup label does not lift it onto a rule file.
+        assert!(matches!(
+            route(
+                &draft(ChangeKind::Setup, repo_file("AGENTS.md"), append(text)),
+                &mut SinkLedger::default(),
+                &ctx
+            ),
+            Err(Rejected::KindTargetMismatch { .. })
+        ));
+        // A file no agent loads takes the same text within its budget.
+        let routed = route(
+            &draft(ChangeKind::Setup, repo_file(".gitignore"), append(text)),
+            &mut SinkLedger::default(),
+            &ctx,
+        )
+        .unwrap();
+        assert_eq!(routed.fit.map(|f| f.context_cap_tokens), Some(None));
     }
 
     #[test]
@@ -4244,9 +4295,9 @@ mod tests {
         let mut ledger = SinkLedger::default();
         let routed = route(&multi(".gitignore", "package.json", 2), &mut ledger, &ctx).unwrap();
         assert_eq!(routed.additional_files.len(), 1);
-        assert_eq!(routed.additional_files[0].fit.changed_lines, 2);
+        assert_eq!(routed.additional_files[0].fit.changed_tokens, 4);
         assert_eq!(
-            routed.fit.map(|f| f.context_cap),
+            routed.fit.map(|f| f.context_cap_tokens),
             Some(None),
             "a plain file has no ceiling"
         );
@@ -4260,18 +4311,22 @@ mod tests {
         .unwrap();
         assert_eq!(swapped.fingerprint, routed.fingerprint);
         assert_eq!(swapped.intent_key, routed.intent_key);
-        // One budget for all files: 2 x 50 lines is over B, though each file fits alone.
-        let budget = routed.budget.0;
-        assert!((50..100).contains(&budget), "{budget}");
+        // One budget for all files: twice over half of B is over B, though each file fits alone.
+        let budget = routed.budget_tokens.0;
+        let tokens = |n: usize| {
+            crate::fit::estimate_tokens(&(0..n).map(|i| format!("setup {i}\n")).collect::<String>())
+        };
+        let n = (1..).find(|&n| 2 * tokens(n) > budget).unwrap();
+        assert!(tokens(n) <= budget, "{budget}");
         assert_eq!(
             route(
-                &multi(".gitignore", "package.json", 50),
+                &multi(".gitignore", "package.json", n),
                 &mut SinkLedger::default(),
                 &ctx
             ),
             Err(Rejected::Fit {
                 rejection: FitRejection::ChangedOverCap {
-                    changed: 100,
+                    changed: 2 * tokens(n),
                     cap: budget
                 }
             })

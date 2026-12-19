@@ -70,7 +70,7 @@ fn input(socket: &Path, root: &Path, commit: &str) -> Value {
         "repo_root": root,
         "corpus_stats": {"n": 4},
         "insights": [{"insight_id": "i-1", "summary": "tests need a db"}],
-        "budgets": {"rule_lines": 3},
+        "budgets": {"batch_budget_tokens": 30},
         "rejected_feedback": [],
         "dismissed_insight_keys": [],
         "merged_proposals": [],

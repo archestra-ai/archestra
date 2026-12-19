@@ -2473,7 +2473,7 @@ describe("the Curator stage", () => {
         what: "The deploy login expires",
         description: "It expires before releases.",
         weight: expect.any(Number),
-        budget_lines: expect.any(Number),
+        budget_tokens: expect.any(Number),
         // The continuation is a piece of its own, of the same session.
         sessions: 2,
         pieces: 3,
@@ -2903,7 +2903,7 @@ describe("the Curator stage", () => {
         references: [{ file: "steps.md", text: "- a step\n".repeat(lines) }],
       });
     const model = serveModel(undefined, ({ n, brief, results }) => {
-      const budget = Number(results[0]?.remaining_budget_lines ?? 0);
+      const budget = Number(results[0]?.remaining_budget_tokens ?? 0);
       return (
         [
           [resolve(brief, target)],
@@ -2937,14 +2937,17 @@ describe("the Curator stage", () => {
     world,
   }) => {
     await threeSessions(world);
+    // Exactly `k` tokens: 4k characters, the last a newline.
     const lines = (k: number, word: string) =>
-      Array.from({ length: k }, (_, i) => `- ${word} ${i}\n`).join("");
+      `${Array.from({ length: k }, (_, i) => `- ${word} ${i}\n`)
+        .join("")
+        .slice(0, 4 * k - 1)}\n`;
     const model = serveModel(undefined, ({ n, brief, results }) => {
       // Each edit alone fits, its growth too; together they exceed the budget.
       const each =
         Math.min(
-          Number(results[0]?.remaining_budget_lines ?? 0),
-          Number(results[0]?.allowed_growth_lines ?? 0),
+          Number(results[0]?.remaining_budget_tokens ?? 0),
+          Number(results[0]?.remaining_growth_tokens ?? 0),
         ) - 2;
       return (
         [
@@ -3055,9 +3058,10 @@ describe("the Curator stage", () => {
     // Without a receipt for the second file, nothing of it is taken.
     expect(withoutReceipt).toMatchObject({ status: "rejected" });
     expect(accepted).toMatchObject({ status: "accepted" });
-    // The second file's budget answers for what the setup spent of it.
-    expect(Number(after.remaining_budget_lines)).toBe(
-      Number(before.remaining_budget_lines) - 1,
+    // The second file's budget answers for what the setup spent of it:
+    // " || exit 1", 10 characters, 3 tokens.
+    expect(Number(after.remaining_budget_tokens)).toBe(
+      Number(before.remaining_budget_tokens) - 3,
     );
     expect(handedOff).toMatchObject({ status: "accepted" });
 
@@ -3070,20 +3074,21 @@ describe("the Curator stage", () => {
     );
     expect(byKind.get("setup")).toMatchObject({
       weight: expect.any(Number),
-      budget: expect.any(Number),
-      fit: { changed_lines: 1, context_cap: null },
+      budget_tokens: expect.any(Number),
+      // " deploy-login": 13 characters.
+      fit: { changed_tokens: 4, context_cap_tokens: null },
       additional_files: [
         {
           path: "scripts/release.sh",
           edits: [{ old: "make deploy\n", new: "make deploy || exit 1\n" }],
-          fit: { changed_lines: 1, net_lines: 0 },
+          fit: { changed_tokens: 3, net_tokens: 3 },
         },
       ],
       handoff: null,
     });
     expect(byKind.get("handoff")).toMatchObject({
       weight: expect.any(Number),
-      budget: expect.any(Number),
+      budget_tokens: expect.any(Number),
       fit: null,
       additional_files: [],
       handoff: {

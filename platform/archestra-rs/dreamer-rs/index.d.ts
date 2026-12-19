@@ -150,5 +150,5 @@ export declare function sinkResolve(inputJson: string): string
  */
 export declare function sinkSubmit(inputJson: string): string
 
-/** `WeighAnswer` JSON of a `WeightInputs` JSON: `w(I)` and its line budget `B`. */
+/** `WeighAnswer` JSON of a `WeightInputs` JSON: `w(I)` and its token budget `B`. */
 export declare function weigh(inputsJson: string, configJson?: string | undefined | null): string

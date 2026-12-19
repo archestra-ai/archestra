@@ -82,7 +82,7 @@ export type Receipt =
 type PinnedInput = {
   corpus_stats: Wire.CorpusStats;
   insights: InsightBrief[];
-  budgets: { batch_lines: number };
+  budgets: { batch_budget_tokens: number };
   dismissed_insight_keys: string[];
   merged_proposals: Wire.CuratorMergedProposal[];
 };
@@ -108,7 +108,7 @@ export type RejectedFeedback = {
  */
 export type InsightBrief = Wire.InsightIndexFacts & {
   weight: number;
-  budget_lines: number;
+  budget_tokens: number;
 };
 
 /** A scope's pinned sink context: the owners' setups come from the progress. */

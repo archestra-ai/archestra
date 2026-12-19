@@ -209,7 +209,7 @@ function bodyOf(routed: Wire.Routed): DreamerProposalBody {
     })),
     grounding: routed.grounding,
     weight: routed.weight,
-    budget: routed.budget,
+    budget_tokens: routed.budget_tokens,
     fit: routed.fit,
     handoff: routed.handoff,
     new_skill:

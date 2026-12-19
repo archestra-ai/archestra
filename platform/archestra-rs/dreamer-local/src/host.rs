@@ -214,14 +214,14 @@ impl ScopeHost {
                             sink::Base::Existing { hash, .. } => hash.0.clone(),
                             sink::Base::New | sink::Base::Unread => String::new(),
                         },
-                        base_lines: resolved.base_lines,
-                        context_cap: resolved.context_cap,
-                        remaining_budget_lines: resolved.remaining_budget.0,
-                        allowed_growth_lines: resolved.allowed_growth,
+                        base_tokens: resolved.base_tokens,
+                        context_cap_tokens: resolved.context_cap_tokens,
+                        remaining_budget_tokens: resolved.remaining_budget_tokens,
+                        remaining_growth_tokens: resolved.remaining_growth_tokens,
                     },
                     Receipt::Scope(resolved) => ResolveTargetResult::ResolvedScope {
                         destination: resolved.destination.to_string(),
-                        budget_lines: resolved.budget.0,
+                        budget_tokens: resolved.budget_tokens.0,
                     },
                 };
                 self.resolved.insert(target_key(&target), receipt);

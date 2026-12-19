@@ -893,7 +893,7 @@ impl Tool for ResolveTargetTool {
     fn definition(&self) -> ToolDefinition {
         definition(
             "resolve_target",
-            "Resolve where a change for the cited evidence would land. For a file: the destination, its current text and hash, base_lines (L), context_cap (E, null for scripts and configs), remaining_budget_lines (lines you may insert or replace; deletions cost 0) and allowed_growth_lines (how much the file may grow net; your own deletions in the same change free room). For repo_handoff / personal_handoff: the scope. Or an abstain reason. Call it before submit_proposal for every target, each additional file included.",
+            "Resolve where a change for the cited evidence would land. For a file: the destination, its current text and hash, base_tokens (T), context_cap_tokens (E, null for scripts and configs), remaining_budget_tokens (estimated tokens, about 4 characters each, you may insert or rewrite; deletions cost 0) and remaining_growth_tokens (how many tokens the file may grow by, net; your own deletions in the same change free room). For repo_handoff / personal_handoff: the scope. Or an abstain reason. Call it before submit_proposal for every target, each additional file included.",
             json!({
                 "type": "object",
                 "properties": {
@@ -936,7 +936,7 @@ impl Tool for SubmitProposalTool {
     fn definition(&self) -> ToolDefinition {
         definition(
             "submit_proposal",
-            "Submit one proposal for a resolved target. The host validates it and answers accepted or rejected with a reason. A handoff has no edits and a handoff brief; a repository setup may change several files at once with additional_files, all within one remaining_budget_lines.",
+            "Submit one proposal for a resolved target. The host validates it and answers accepted or rejected with a reason. A handoff has no edits and a handoff brief; a repository setup may change several files at once with additional_files, all within one remaining_budget_tokens.",
             json!({
                 "type": "object",
                 "properties": {
@@ -946,7 +946,7 @@ impl Tool for SubmitProposalTool {
                     "edits": edits_schema(),
                     "references": {
                         "type": ["array", "null"],
-                        "description": "Only for new_skill: files of references/ for deep or branching detail, so SKILL.md stays a short router. Each file has the same line budget.",
+                        "description": "Only for new_skill: files of references/ for deep or branching detail, so SKILL.md stays a short router. Each file has the same token budget.",
                         "items": {
                             "type": "object",
                             "properties": {

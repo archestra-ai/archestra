@@ -222,7 +222,7 @@ const weighed = JSON.parse(
   ),
 );
 assert.ok(weighed.weight > 0 && weighed.weight <= 1);
-assert.ok(Number.isInteger(weighed.budget));
+assert.ok(Number.isInteger(weighed.budget_tokens));
 assert.deepEqual(
   JSON.parse(
     dreamer.eligibility(
@@ -260,7 +260,7 @@ const context = {
   insights: { "i-1": ["a1", "a2", "b1"] },
   corpus: { eligible_pieces: 20, uploaders: 2 },
   weight: {},
-  batch_budget: 60,
+  batch_budget_tokens: 600,
   checkout: {
     repo: REPO,
     files: ["AGENTS.md", "README.md", SKILL],

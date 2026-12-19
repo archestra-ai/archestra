@@ -6,6 +6,7 @@ import {
   type DreamerScope,
 } from "@archestra/shared/dreamer";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { z } from "zod";
 import db, { schema } from "@/database";
 import type { DreamerPieceSnapshot } from "@/types/dreamer";
 import {
@@ -211,11 +212,42 @@ function asRead<
   return {
     ...row,
     repo: canonicalRepo === null ? null : row.repo,
-    body: DreamerProposalBodySchema.parse(row.body),
+    body: StoredBodySchema.parse(row.body),
     peopleCount: citedPeople.length,
     fromViewer: citedPeople.includes(viewer.userId),
   };
 }
+
+/**
+ * A body made before budgets were in tokens counts lines: its budget and fit
+ * read as unknown, never as tokens.
+ */
+const LegacyBodySchema = DreamerProposalBodySchema.omit({
+  budget_tokens: true,
+  fit: true,
+  additional_files: true,
+})
+  .extend({
+    budget: z.number(),
+    additional_files: z.array(
+      DreamerProposalBodySchema.shape.additional_files.element.omit({
+        fit: true,
+      }),
+    ),
+  })
+  .transform(
+    ({ budget: _lines, additional_files, ...body }): DreamerProposalBody => ({
+      ...body,
+      budget_tokens: null,
+      fit: null,
+      additional_files: additional_files.map((file) => ({
+        ...file,
+        fit: null,
+      })),
+    }),
+  );
+
+const StoredBodySchema = z.union([DreamerProposalBodySchema, LegacyBodySchema]);
 
 function proposalColumns() {
   const table = schema.dreamerProposalsTable;

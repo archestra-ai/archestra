@@ -354,19 +354,20 @@ pub enum ResolveTargetResult {
         /// The target's text at the pinned commit; edits anchor on it.
         base_text: String,
         base_hash: String,
-        /// `L`: lines of `base_text`.
-        base_lines: u32,
-        /// `E`: the ceiling an agent-loaded file grows to; `None` for a script or a config.
-        context_cap: Option<u32>,
-        /// How many lines the change may insert or replace; deletions cost nothing.
-        remaining_budget_lines: u32,
-        /// How much the file may grow, net; deletions in the same change free room.
-        allowed_growth_lines: u32,
+        /// `T`: estimated tokens of `base_text`.
+        base_tokens: u32,
+        /// `E` in tokens: the ceiling an agent-loaded file grows to; `None` for a script or a
+        /// config.
+        context_cap_tokens: Option<u32>,
+        /// How many tokens the change may insert or rewrite; deletions cost nothing.
+        remaining_budget_tokens: u32,
+        /// How many tokens the file may grow by, net; deletions in the same change free room.
+        remaining_growth_tokens: u32,
     },
     /// A handoff target: a scope, with no file to edit.
     ResolvedScope {
         destination: String,
-        budget_lines: u32,
+        budget_tokens: u32,
     },
     Abstain {
         reason: String,
@@ -506,7 +507,7 @@ mod tests {
             "repo_root": "/work/checkout",
             "corpus_stats": {"n": 12, "m": 3},
             "insights": [{"insight_id": "i-1", "title": "flaky test", "pieces": ["p1"]}],
-            "budgets": {"rule_lines": 4},
+            "budgets": {"batch_budget_tokens": 40},
             "rejected_feedback": [],
             "dismissed_insight_keys": ["k1"],
             "merged_proposals": [{"change": "rule", "path": "AGENTS.md", "merged_at": "2026-12-01T10:00:00Z", "rationale_excerpt": "r"}],

@@ -91,12 +91,12 @@ fn markdown(run: &RunResult, top: usize) -> String {
     for (n, r) in routed.iter().take(top).enumerate() {
         let _ = writeln!(
             md,
-            "## {}. {:?} -> `{}`\n\nw = {:.3}, B = {} lines, audience {:?}, support {}/{}, insights {}\n",
+            "## {}. {:?} -> `{}`\n\nw = {:.3}, B = {} tokens, audience {:?}, support {}/{}, insights {}\n",
             n + 1,
             r.change,
             r.destination,
             r.weight.value(),
-            r.budget.0,
+            r.budget_tokens.0,
             r.audience,
             r.support.supporting,
             r.support.eligible,

@@ -223,21 +223,25 @@ export function weightLabel(weight: number): string {
   return weight.toFixed(2);
 }
 
-/** "12 lines" */
-export function budgetLabel(budget: number): string {
-  return countLabel(budget, "line", "lines");
+/** "576 tokens"; "—" for a proposal made before budgets were in tokens. */
+export function budgetLabel(budget: number | null): string {
+  return budget === null ? "—" : countLabel(budget, "token", "tokens");
 }
 
-/** "+3", "-2", "0" */
-export function netLinesLabel(fit: DreamerProposalFit): string {
-  return fit.net_lines > 0 ? `+${fit.net_lines}` : `${fit.net_lines}`;
+/** Tokens changed of the budget, and the file's net growth: "12/576 · +4 tok". */
+export function changeLabel(
+  fit: DreamerProposalFit,
+  budget: number | null,
+): string {
+  const net = fit.net_tokens > 0 ? `+${fit.net_tokens}` : `${fit.net_tokens}`;
+  return `${fit.changed_tokens}/${budget ?? "—"} · ${net} tok`;
 }
 
-/** The file's lines against its context cap: "120 / 200", or "unbounded". */
+/** The file's tokens against its context cap: "120 / 2000", or "unbounded". */
 export function sizeLabel(fit: DreamerProposalFit): string {
-  return fit.context_cap === null
+  return fit.context_cap_tokens === null
     ? "unbounded"
-    : `${fit.base_lines} / ${fit.context_cap}`;
+    : `${fit.base_tokens} / ${fit.context_cap_tokens}`;
 }
 
 /** A handoff as a plain-text prompt to paste into a coding agent. */

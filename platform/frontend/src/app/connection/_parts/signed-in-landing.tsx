@@ -8,7 +8,8 @@
 // page it comes back to: the address names none, so a link cannot make the
 // page claim a computer that never asked.
 
-import { Check } from "lucide-react";
+import { Check, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import type { ApprovedComputer } from "./sign-in-approval";
 
 /** What the app on the computer sends the browser back with. */
@@ -62,9 +63,11 @@ export function forgetApprovedComputer(): void {
 export function SignedInNotice({
   computer,
   appName,
+  onDismiss,
 }: {
   computer: ApprovedComputer;
   appName: string;
+  onDismiss: () => void;
 }) {
   return (
     <section
@@ -74,7 +77,7 @@ export function SignedInNotice({
       <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
         <Check aria-hidden className="size-5" />
       </span>
-      <div className="min-w-0">
+      <div className="min-w-0 flex-1">
         <h2
           id="signed-in-title"
           className="text-2xl font-semibold break-words md:text-3xl"
@@ -82,9 +85,19 @@ export function SignedInNotice({
           {`${computer.name ?? "Your computer"} is connected to ${appName}`}
         </h2>
         <p className="mt-1 text-sm text-muted-foreground">
-          Its agents appear below as they connect. You can close this tab.
+          Its agents appear below as they connect.
         </p>
       </div>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-xs"
+        className="shrink-0"
+        onClick={onDismiss}
+        aria-label="Dismiss"
+      >
+        <X />
+      </Button>
     </section>
   );
 }

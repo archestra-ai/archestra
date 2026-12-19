@@ -63,7 +63,7 @@ export function ConnectPage() {
   // address loses it right away.
   const [landing] = useState(() => signInLandingOf(searchParams.get("signIn")));
   // The computer that just signed in, when the browser came back from it.
-  const [landed] = useState<ApprovedComputer | null>(() =>
+  const [landed, setLanded] = useState<ApprovedComputer | null>(() =>
     landing === "approved"
       ? (approvedComputer() ?? { name: null, platform: null })
       : null,
@@ -151,7 +151,13 @@ export function ConnectPage() {
         <LoadingState />
       ) : signedIn ? (
         <div className="mt-8 space-y-10">
-          {landed && <SignedInNotice computer={landed} appName={appName} />}
+          {landed && (
+            <SignedInNotice
+              computer={landed}
+              appName={appName}
+              onDismiss={() => setLanded(null)}
+            />
+          )}
           {/* The computers first: the app's sign-in on each is what the
               rest of the page comes from. */}
           <DevicesTable

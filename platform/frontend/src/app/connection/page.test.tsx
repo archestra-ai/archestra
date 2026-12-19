@@ -863,6 +863,16 @@ describe("ConnectPage (back from the app after a sign-in)", () => {
     expect(sessionStorage.getItem("connect:approved-computer")).toBeNull();
   });
 
+  it("closes the notice", async () => {
+    landOn("approved");
+
+    await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+
+    expect(
+      screen.queryByRole("heading", { name: /is connected to/ }),
+    ).toBeNull();
+  });
+
   it("names no computer when this tab approved none", () => {
     landOn("approved");
 

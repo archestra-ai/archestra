@@ -156,6 +156,22 @@ jobs:
           targets: ${{ matrix.target }}
           cache: "false"
 
+      # The pages of the local app (macOS and Linux), built before the
+      # program, which embeds them (ARCHESTRA_LOCAL_UI_DIR). Windows has no
+      # local app.
+      - name: Setup node and pnpm for the local app's pages
+        if: ${{ !contains(matrix.target, 'windows') }}
+        uses: $/.github/actions/setup-env
+        with:
+          working-directory: ./platform
+
+      - name: Build the local app's pages
+        if: ${{ !contains(matrix.target, 'windows') }}
+        working-directory: ./platform
+        run: |
+          pnpm --dir frontend build:local
+          echo "ARCHESTRA_LOCAL_UI_DIR=$PWD/frontend/dist-local" >> "$GITHUB_ENV"
+
       - name: Build release binary
         env:
           CC_x86_64_unknown_linux_musl: musl-gcc

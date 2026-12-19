@@ -7,6 +7,7 @@ import os
 import subprocess
 import tarfile
 import tempfile
+import textwrap
 import time
 import unittest
 from unittest import mock
@@ -23,6 +24,52 @@ SPEC.loader.exec_module(staging)
 
 
 class StagingInputsTests(unittest.TestCase):
+    def test_daily_benchmark_uses_a_verified_image_that_staging_publishes(self):
+        workflow = (SCRIPTS.parent / "workflows/benchmark.yml").read_text()
+        step = workflow.split("      - name: Resolve staging deployment facts\n", 1)[1]
+        shell = textwrap.dedent(step.split("        run: |\n", 1)[1].split("\n      - name:", 1)[0])
+        sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=SCRIPTS, text=True).strip()
+        self.assertIn("platform-slim", staging.inventory(sha))
+        digest = "sha256:" + "b" * 64
+        tag = f"{staging.SLIM}:{sha}"
+        ref = "refs/heads/main"
+        cert = dict(buildTrigger="push", sourceRepositoryRef=ref,
+                    buildConfigURI=f"https://github.com/{staging.REPOSITORY}/.github/workflows/on-commits-to-main.yml@{ref}")
+        subject = {"name": staging.SLIM, "digest": {"sha256": digest[7:]}}
+        proof = json.dumps([{"verificationResult": {"statement": {"subject": [subject]},
+                                                   "signature": {"certificate": cert}}}])
+        with tempfile.TemporaryDirectory() as tmp:
+            for command, body in {
+                "kubectl": '''case "$*" in
+                    *containers*image*) echo "$DEPLOYED" ;;
+                    *serviceAccountName*) echo platform ;;
+                    *) echo sandbox ;;
+                esac''',
+                "docker": '''[ "$4" = "$TAG" ] && echo "$MANIFEST"''',
+                "gh": '''[ "$3" = "oci://$PINNED" ] && echo "$PROOF"''',
+            }.items():
+                tool = Path(tmp, command)
+                tool.write_text("#!/bin/sh\n" + body + "\n")
+                tool.chmod(0o755)
+            output = Path(tmp, "outputs")
+            pinned = f"{staging.SLIM}@{digest}"
+            for deployed, evidence, valid in [
+                (tag, proof, True), (tag.replace("ghcr.io/", "us-docker.pkg.dev/project/ghcr/"), proof, True),
+                (tag, "[]", False), (tag.replace("platform-slim", "platform"), proof, False),
+                (tag.replace("ghcr.io", "other.example"), proof, False), (tag.replace(sha, "latest"), proof, False),
+            ]:
+                with self.subTest(deployed=deployed, valid=valid):
+                    output.write_text("")
+                    run = subprocess.run(["bash", "-c", shell], cwd=SCRIPTS.parents[1], capture_output=True, text=True,
+                                         env=os.environ | {"PATH": tmp + os.pathsep + os.environ["PATH"],
+                                             "GITHUB_OUTPUT": str(output), "GITHUB_REPOSITORY": staging.REPOSITORY,
+                                             "GITHUB_EVENT_NAME": "schedule", "GITHUB_SHA": sha, "DEPLOYED": deployed,
+                                             "TAG": tag, "MANIFEST": json.dumps({"digest": digest}),
+                                             "PINNED": pinned, "PROOF": evidence})
+                    self.assertEqual(run.returncode == 0, valid, run.stderr)
+                    self.assertEqual(output.read_text(), f"platform_image={pinned}\nplatform_sa=platform\nsandbox_image=sandbox\n"
+                                     if valid else "")
+
     def test_staging_excludes_only_the_quickstart_image_from_the_release(self):
         sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=SCRIPTS, text=True).strip()
         release = {row["image"] for row in staging.handoff.inventory(sha)["include"]}

@@ -180,7 +180,7 @@ for (const opts of [{ref: 'refs/heads/release/1.5'}, {repository: 'other/fork'},
 """
         subprocess.run(["node", "-e", program, json.dumps(conditions)], check=True)
 
-    def test_workflow_conditions_select_suites_only_for_their_release(self):
+    def test_workflow_conditions_select_release_and_targeted_suites(self):
         # Evaluate the workflows' actual job and step conditions. Use a diff
         # that triggers every static job so a missing step guard is visible.
         conditions = {}
@@ -194,14 +194,21 @@ for (const opts of [{ref: 'refs/heads/release/1.5'}, {repository: 'other/fork'},
                           "ai-labs-rust-checks", "desktop-checks", "helm-chart-linting-and-tests"],
             },
             "platform-e2e-tests": {
-                "platform": ["platform-e2e-k8s-tests", "platform-e2e-hibernation-tests",
-                             "platform-e2e-lite-tests", "platform-quickstart-e2e-tests",
-                             "docs-screenshot-capture", "platform-rust-napi-musl-smoke"],
-                "images": ["platform-e2e-build"], "placeholder": ["platform-e2e-build-placeholder"],
+                "e2e": ["platform-e2e-k8s-tests", "platform-e2e-hibernation-tests",
+                        "platform-e2e-lite-tests", "platform-quickstart-e2e-tests",
+                        "platform-e2e-build", "platform-e2e-report"],
+                "capture": ["docs-screenshot-capture"], "musl": ["platform-rust-napi-musl-smoke"],
+                "gate": ["platform-e2e-merge-reports"], "placeholder": ["platform-e2e-build-placeholder"],
             },
-            "database-migration-checks": {"platform": ["validate"]},
+            "database-migration-checks": {"migrations": ["validate"]},
         }.items():
             source = (ROOT / f".github/workflows/{filename}.yml").read_text()
+            if filename == "platform-e2e-tests":
+                self.assertIn("      - labeled\n", source.split("  merge_group:", 1)[0])
+                requested = re.search(r"^          REQUESTED: (.*)$", source, re.M).group(1)
+                self.assertIn('echo "platform=$REQUESTED" >> "$GITHUB_OUTPUT"', source)
+            if filename == "database-migration-checks":
+                migrations = re.search(r"^      should_run: (.*)$", source, re.M).group(1)
             for family, names in jobs.items():
                 for job in names:
                     section = re.split(r"^  [\w-]+:\n", source.split(f"\n  {job}:\n", 1)[1], maxsplit=1, flags=re.M)[0]
@@ -223,29 +230,41 @@ for (const opts of [{ref: 'refs/heads/release/1.5'}, {repository: 'other/fork'},
         program = r"""
 const vm = require('node:vm');
 const assert = require('node:assert/strict');
-const conditions = JSON.parse(process.argv[1]);
-for (const [event_name, platform, desktop, ci = false] of [
+const [conditions, requested, migrations] = JSON.parse(process.argv[1]);
+for (const [event_name, platform, desktop, ci = false, action = 'synchronize', label = '', migration = false] of [
   ['pull_request', false, false, true], ['merge_group', false, false, true], ['merge_group', true, true, true],
   ['pull_request', false, false], ['merge_group', false, false],
   ['merge_group', true, true], ['merge_group', false, true],
   ['schedule', false, false], ['workflow_dispatch', false, false],
+  ['pull_request', false, false, false, 'labeled', 'run-e2e'],
+  ['pull_request', false, false, false, 'labeled', 'unrelated'],
+  ['pull_request', false, false, false, 'synchronize', 'run-e2e'],
+  ['pull_request', false, false, false, 'opened', '', true],
+  ['pull_request', false, false, false, 'labeled', 'backport release/1.5', true],
+  ['merge_group', false, false, false, '', '', true],
 ]) {
-  const scanner = ['schedule', 'workflow_dispatch'].includes(event_name);
-  const expected = {platform, desktop, security: ci && !desktop, images: platform || scanner, placeholder: !platform && !scanner};
+  const pr = event_name === 'pull_request';
+  const e2e = platform || ['schedule', 'workflow_dispatch'].includes(event_name) || (pr && action === 'labeled' && label === 'run-e2e');
+  const expected = {platform, desktop, security: ci && !desktop, e2e, placeholder: !e2e,
+    capture: e2e && event_name !== 'schedule', musl: e2e && !pr, gate: !pr || e2e,
+    migrations: platform || (pr && migration)};
   const outputs = {ci_security: String(ci), platform: String(platform), desktop: String(desktop),
-    platform_rust: 'true', ai_labs: 'true', desktop_static: 'true', run: String(platform), should_run: String(platform)};
+    platform_rust: 'true', ai_labs: 'true', desktop_static: 'true'};
   const input = {result: 'success', outputs};
-  const context = {github: {event_name, event: {action: 'labeled', label: {name: 'run-e2e'}}},
+  const context = {github: {event_name, event: {action, label: {name: label}}},
+    steps: {scope: {outputs: {should_run: String(migration)}}, release: {outputs: {platform: pr ? '' : String(platform)}}},
     runner: {os: 'Linux'}, always: () => true, cancelled: () => false,
     needs: {'changed-inputs': input, 'platform-e2e-inputs': input, detect: input}};
+  const evaluate = guard => vm.runInNewContext(
+    guard.replace(/^\$\{\{ (.*) \}\}$/, '$1').replace(/needs\.([\w-]+)/g, "needs['$1']"), context);
+  outputs.run = event_name === 'merge_group' ? outputs.platform : String(evaluate(requested));
+  outputs.should_run = evaluate(migrations);
   for (const [job, [family, ...guards]] of Object.entries(conditions)) {
-    const runs = guards.every(guard => vm.runInNewContext(
-      guard.replace(/^\$\{\{ (.*) \}\}$/, '$1').replace(/needs\.([\w-]+)/g, "needs['$1']"), context));
-    assert.equal(runs, expected[family], `${job} on ${event_name} platform=${platform} desktop=${desktop}`);
+    assert.equal(guards.every(evaluate), expected[family], `${job} on ${event_name} ${action} ${label} platform=${platform} desktop=${desktop}`);
   }
 }
 """
-        subprocess.run(["node", "-e", program, json.dumps(conditions)], check=True)
+        subprocess.run(["node", "-e", program, json.dumps([conditions, requested, migrations])], check=True)
 
     def test_queue_builds_only_native_dependencies_on_cache_miss(self):
         source = (ROOT / ".github/workflows/on-pull-requests.yml").read_text()

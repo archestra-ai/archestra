@@ -115,6 +115,18 @@ def verify_image(image, digest, sha, invocation=None):
     raise ValueError(f'No matching signed provenance for {image} at {sha}')
 
 
+def benchmark_image(deployed):
+    """Pin the deployed slim revision for the isolated daily benchmark."""
+    # Only cluster nodes can read the Artifact Registry mirror of GHCR.
+    image = re.sub(r'^[a-z0-9-]+-docker\.pkg\.dev/[^/]+/ghcr/', 'ghcr.io/', deployed)
+    repository, _, sha = image.rpartition(':')
+    if repository != SLIM or not SHA.fullmatch(sha):
+        raise ValueError('Expected the deployed platform-slim image tagged with a commit')
+    digest = inspect(image)
+    verify_image(SLIM, digest, sha)
+    return f'{SLIM}@{digest}'
+
+
 def previous_assets(sha, digest):
     """Resolve the preceding slim frontend without pulling the runtime layers."""
     verify_image(SLIM, digest, sha)
@@ -279,6 +291,8 @@ def main(command):
         print(f"deploy={str(not changed(sha, os.environ['MAIN_SHA'])).lower()}")
     elif command == 'verify-reuse' and os.environ['GITHUB_EVENT_NAME'] in ('merge_group', 'push'):
         verify_image(os.environ['IMAGE'], os.environ['SOURCE_DIGEST'], os.environ['PREVIOUS_SHA'])
+    elif command == 'benchmark' and os.environ['GITHUB_EVENT_NAME'] in ('schedule', 'workflow_dispatch'):
+        print(benchmark_image(os.environ['PLATFORM_IMAGE']))
     elif command == 'previous-assets':
         previous, digest = os.environ['PREVIOUS_SHA'], os.environ['PREVIOUS_DIGEST']
         print(previous_assets(previous, digest), flush=True)

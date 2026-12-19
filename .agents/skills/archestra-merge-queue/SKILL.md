@@ -48,8 +48,9 @@ allow queue entry but do not validate the combined merge-group commit.
    separately before enqueue. The wrapper already runs it once. For deployable
    changes the `main` queue builds staging images alongside static checks
    and codegen. Missing or failed builds block the merge. CI and image recipe
-   changes run security policy tests. Application tests run on queued releases
-   only. Use the
+   changes run security policy tests. Only release groups run application
+   suites in the queue. Migration PRs run upgrade simulations before entry.
+   Use the
    wrapper once on the finished revision, not on intermediate commits or pushes.
    With the dev VM (`IS_DEV_VM_USED` set), run
    `platform/scripts/dev-vm-enqueue.sh <PR-number> --repo <repository>` from

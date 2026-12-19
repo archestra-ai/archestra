@@ -63,7 +63,11 @@ same image digests to staging and demo. A missing receipt triggers a rebuild
 on `main`. Invalid evidence stops deployment.
 A platform version change in the merge group runs the full
 suite, including browser tests. Desktop releases run desktop and CI script
-tests. For feedback before release, run focused checks locally from `platform/`.
+tests. Migration PRs run upgrade and backport checks. Proxy benchmark and
+timing changes trigger the LLM proxy benchmark. For earlier feedback, run
+focused checks locally from `platform/` or add `run-e2e` to the PR. Remove
+and re-add the label to retest a new commit. Nightly and manual Platform E2E
+runs also cover Firefox, WebKit, SAML, recovery and musl.
 
 When asked to add a PR to the merge queue or repair queue CI, load
 [archestra-merge-queue](../archestra-merge-queue/SKILL.md) and follow it through

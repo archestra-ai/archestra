@@ -34,7 +34,7 @@ Schema migrations are never backported to `release/1.2` or older lines, nor to a
    pnpm --dir backend db:backport-migration
    ```
    This rejects `allow-breaking` migrations, resets `migrations/` to the release branch's tip, runs `drizzle-kit generate` to create a valid branch-local snapshot chain and compact fork-gap journal timestamp (`maxPriorWhen + 1`), copies `main`'s exact `.sql` bytes so the SHA-256 SQL hash matches `main`, and checks for zero schema drift.
-3. Verify cross-track upgrade convergence from `platform/`. CI checks backport labels on PRs and runs database replays on platform release candidates. Run the PostgreSQL simulation locally for feedback on a specific backport.
+3. Verify cross-track upgrade convergence from `platform/`. CI runs database replays on migration PRs and platform release candidates. On a migration PR targeting `main`, add the `backport release/X.Y` labels to simulate those backports on PostgreSQL before queueing.
    ```bash
    python3 ../.github/scripts/check-migration-upgrades.py --base-branch release/X.Y
    pnpm --dir backend check:migrations

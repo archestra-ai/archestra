@@ -17,10 +17,10 @@ def evaluate(expression, context):
     # subset of Actions expressions, plus its format function.
     expression = re.sub(r"\.([A-Za-z_][A-Za-z0-9_-]*-[A-Za-z0-9_-]+)", r"['\1']", expression)
     result = subprocess.run(
-        ["node", "-e", """
+        ["node", "-e", r"""
 const vm = require('node:vm');
 const input = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
-input.context.format = (template, value) => template.replace('{0}', value);
+input.context.format = (template, ...values) => template.replace(/\{(\d+)\}/g, (_, index) => values[index]);
 input.context.startsWith = (value, prefix) => String(value).startsWith(prefix);
 process.stdout.write(JSON.stringify(vm.runInNewContext(input.expression, input.context)));
 """],
@@ -31,6 +31,32 @@ process.stdout.write(JSON.stringify(vm.runInNewContext(input.expression, input.c
 
 
 class CachePolicyTests(unittest.TestCase):
+    def test_e2e_build_and_cache_reuse_leave_the_staging_mcp_tag_alone(self):
+        workflow = (ROOT / ".github/workflows/platform-e2e-tests.yml").read_text()
+        sha = "a" * 40
+        image = re.search(r"^  MCP_SERVER_BASE_E2E_IMAGE: (.*)$", workflow, re.M).group(1).replace("${{ github.sha }}", sha)
+        repo = "ghcr.io/archestra-ai/ci/mcp-server-base"
+        self.assertEqual(image, f"{repo}:{sha}-e2e")
+        reuse, build = workflow.split("      - name: Resolve MCP server base image reuse\n", 1)[1].split(
+            "      - name: Build MCP server base image\n", 1)
+        context = {"env": {"MCP_SERVER_BASE_E2E_IMAGE": image, "UNTRUSTED_PR": "false"}, "github": {"sha": sha}}
+        target = evaluate(re.search(r"SHA_TAG: \$\{\{ (.*) \}\}", reuse).group(1), context)
+        shell = "\n".join(line[10:] for line in reuse.split("        run: |\n", 1)[1].splitlines())
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory, "outputs")
+            stub = 'docker() { if [ "$3" = create ]; then echo "$5 $6"; fi; }\n'
+            result = subprocess.check_output(["bash", "-c", stub + shell], cwd=ROOT, text=True,
+                                             env=os.environ | {"GITHUB_OUTPUT": str(output), "SHA_TAG": target})
+            values = dict(line.split("=", 1) for line in output.read_text().splitlines())
+            self.assertTrue(values["input_tag"].startswith(f"{repo}:input-"))
+            self.assertIn(f"{image} {values['input_tag']}", result.splitlines())
+        context["steps"] = {"mcp-base-reuse": {"outputs": values}}
+        tags = re.search(r"tags: \$\{\{ (.*) \}\}", build).group(1)
+        self.assertEqual(evaluate(tags, context), f"{image},{values['input_tag']}")
+        context["env"]["UNTRUSTED_PR"] = "true"
+        context["matrix"] = {"local-tag-prefix": "mcp-server-base"}
+        self.assertEqual(evaluate(tags, context), f"mcp-server-base:{sha}")
+
     def test_queue_build_has_no_application_environment_or_upload_credentials(self):
         workflows = ROOT / ".github/workflows"
         slim = (workflows / "deploy-dev-platform-images.yml").read_text().split("  publish-dev-platform-slim-image:\n")[1]

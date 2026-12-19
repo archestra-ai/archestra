@@ -146,6 +146,7 @@ class RequiredResultTests(unittest.TestCase):
         return subprocess.run(
             ["bash", "-e", "-c", gate_script("platform-e2e-tests.yml", "platform-e2e-merge-reports")],
             env=os.environ | {
+                "GITHUB_EVENT_NAME": "merge_group",
                 "INPUT_RESULT": "success", "RUN_E2E": "true", "BUILD_RESULT": "success",
                 "STAGING": "false", "STAGING_RESULT": "skipped",
                 "K8S_RESULT": "success", "LITE_RESULT": "success",
@@ -154,6 +155,20 @@ class RequiredResultTests(unittest.TestCase):
             } | overrides,
             capture_output=True, text=True,
         )
+
+    def test_requested_e2e_runs_require_every_applicable_leg(self):
+        for event in ("schedule", "workflow_dispatch", "pull_request"):
+            results = {"GITHUB_EVENT_NAME": event, "MUSL_RESULT": "skipped" if event == "pull_request" else "success"}
+            with self.subTest(event=event):
+                self.assertEqual(self.e2e(**results).returncode, 0)
+                for key in ("BUILD_RESULT", "K8S_RESULT", "LITE_RESULT", "QUICKSTART_RESULT",
+                            "HIBERNATION_RESULT", "MUSL_RESULT"):
+                    for result in ("success", "skipped", "failure", "cancelled", ""):
+                        if result != results.get(key, "success"):
+                            self.assertNotEqual(self.e2e(**(results | {key: result})).returncode, 0)
+                self.assertNotEqual(self.e2e(**results, RUN_E2E="false", BUILD_RESULT="skipped",
+                                             K8S_RESULT="skipped", LITE_RESULT="skipped", QUICKSTART_RESULT="skipped",
+                                             HIBERNATION_RESULT="skipped").returncode, 0)
 
     def test_staging_build_is_required_even_when_release_tests_are_skipped(self):
         skipped = {name: "skipped" for name in ("BUILD_RESULT", "K8S_RESULT", "LITE_RESULT", "QUICKSTART_RESULT",

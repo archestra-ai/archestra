@@ -1,6 +1,6 @@
 name: Retry Nightly Platform E2E
 
-# Re-runs the failed jobs of the nightly scanner image build on main once before
+# Re-runs the failed jobs of the nightly Platform E2E run on main once before
 # anyone hears about it. The nightly legs run on spot runners, so a lost
 # runner fails a leg that would pass on a second try. The run's own "Report a
 # nightly failure" job stays quiet on the first attempt and alerts from the

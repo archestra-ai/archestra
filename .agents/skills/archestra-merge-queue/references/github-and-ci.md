@@ -156,7 +156,9 @@ map locates owners; it is **not** a hard-coded list of required checks:
 | Rust / OpenAPPA / migration-kit / Helm / scans | Read their jobs in `on-pull-requests.yml`, `platform-e2e-tests.yml`, and `docker-image-scanning.yml`, plus applicable domain instructions. For Rust load `archestra-dev-rust-napi`; use the workspace/toolchain/target from the failed step. Security findings require diagnosis/remediation, not an added ignore. |
 | PR policy / required workflows | Inspect `pr-title-linter.yml`, `on-pull-requests.yml`, and the live rules' required workflow source (including organization workflows). Review the exact context/app. Skipped expensive PR jobs are expected; a freeze, missing check, or unavailable required workflow is not a license to bypass protection. |
 
-For browser feedback before release, use an isolated local stack. Never stop another person's
+For browser feedback before release, add `run-e2e` to the PR or use an isolated local stack.
+Reapply the label to test later pushes. Nightly and manual Platform E2E runs include
+Firefox, WebKit, SAML, quickstart recovery and musl. Never stop another person's
 Tilt/lite stack to reproduce a job; use isolated resources or report the conflict.
 
 The `Mac Mini Watchdog` can cancel a queue attempt after failing over runner

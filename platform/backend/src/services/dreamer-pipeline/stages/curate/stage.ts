@@ -215,10 +215,11 @@ async function runScopeAgent(
       ? ModelModel.resolveEffectiveContextLength(model)
       : null;
   }
+  const contextWindow = scope.contextWindow;
   // A landed proposal taken back while the agent runs starts the scope over
   // without it: each start has one fewer, so this ends.
   for (;;) {
-    const { host, result } = await startScopeAgent(params, repo);
+    const { host, result } = await startScopeAgent(params, repo, contextWindow);
     if (!result.ok && result.failure.kind === "brief_withdrawn") continue;
     return endScopeAgent(params, host, result);
   }
@@ -227,6 +228,7 @@ async function runScopeAgent(
 async function startScopeAgent(
   params: ScopeParams,
   repo: ScopeCheckout | null,
+  contextWindow: number | null,
 ): Promise<{ host: ScopeHost; result: CuratorRunResult }> {
   const { run, state, scope, chat } = params;
   const host = new ScopeHost({
@@ -263,7 +265,7 @@ async function startScopeAgent(
       model: chat.modelName,
       max_turns: AGENT_MAX_TURNS,
       timeout_secs: AGENT_TIMEOUT_SECS,
-      context_window_tokens: scope.contextWindow,
+      context_window_tokens: contextWindow,
     },
     chat,
     hostTools: host,

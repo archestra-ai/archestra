@@ -4915,6 +4915,48 @@
       "when": 1797506181701,
       "tag": "0701_unusual_wither",
       "breakpoints": true
+    },
+    {
+      "idx": 702,
+      "version": "7",
+      "when": 1797591896041,
+      "tag": "0702_spooky_winter_soldier",
+      "breakpoints": true
+    },
+    {
+      "idx": 703,
+      "version": "7",
+      "when": 1797599149463,
+      "tag": "0703_old_prima",
+      "breakpoints": true
+    },
+    {
+      "idx": 704,
+      "version": "7",
+      "when": 1797606447537,
+      "tag": "0704_sour_groot",
+      "breakpoints": true
+    },
+    {
+      "idx": 705,
+      "version": "7",
+      "when": 1797614244702,
+      "tag": "0705_volatile_the_hand",
+      "breakpoints": true
+    },
+    {
+      "idx": 706,
+      "version": "7",
+      "when": 1797625915569,
+      "tag": "0706_tiny_expediter",
+      "breakpoints": true
+    },
+    {
+      "idx": 707,
+      "version": "7",
+      "when": 1797626335686,
+      "tag": "0707_curvy_invisible_woman",
+      "breakpoints": true
     }
   ]
 }

@@ -290,7 +290,10 @@ export function transformFormToApiData(
           headerName: values.enterpriseManagedConfig.headerName,
         }
       : null;
-  } else if (values.authMethod === "aws_iam" && values.awsIamConfig) {
+  } else if (
+    (values.authMethod === "aws_iam" && values.awsIamConfig) ||
+    values.authMethod === "workload_grant"
+  ) {
     data.userConfig = buildStaticHeaderUserConfig(values);
     data.oauthConfig = null;
     data.enterpriseManagedConfig = null;
@@ -322,6 +325,10 @@ export function transformFormToApiData(
             audience: values.awsIamConfig.audience.trim(),
           }),
         }
+      : null;
+  data.workloadGrantConfig =
+    values.serverType === "remote" && values.authMethod === "workload_grant"
+      ? workloadGrantFormToApi(values.workloadGrantConfig)
       : null;
 
   // Handle labels
@@ -378,6 +385,8 @@ export function transformCatalogItemToFormValues(
     authMethod = "none";
   } else if (item.awsIamConfig) {
     authMethod = "aws_iam";
+  } else if (item.workloadGrantConfig) {
+    authMethod = "workload_grant";
   } else if (item.enterpriseManagedConfig) {
     authMethod =
       item.enterpriseManagedConfig.assertionMode === "passthrough"
@@ -590,6 +599,23 @@ export function transformCatalogItemToFormValues(
     additionalHeaders,
     enterpriseManagedConfig: item.enterpriseManagedConfig ?? null,
     awsIamConfig: item.awsIamConfig ?? null,
+    workloadGrantConfig: item.workloadGrantConfig
+      ? {
+          scopes: (item.workloadGrantConfig.scopes ?? []).join(" "),
+          accessTokenScopes: (
+            item.workloadGrantConfig.accessTokenScopes ?? []
+          ).join(" "),
+          authorizationServer:
+            item.workloadGrantConfig.authorizationServer ?? "",
+          audience: item.workloadGrantConfig.audience ?? "",
+          providerTokenEndpoint:
+            item.workloadGrantConfig.workloadIdentityProvider?.tokenEndpoint ??
+            "",
+          subjectTokenAudience:
+            item.workloadGrantConfig.workloadIdentityProvider
+              ?.subjectTokenAudience ?? "",
+        }
+      : null,
     oauthConfig,
     localConfig,
     desktopConfig:
@@ -1073,6 +1099,32 @@ function getAuthFieldHeaders(
 
 function isDefaultAuthorizationHeader(headerName: string): boolean {
   return headerName.toLowerCase() === "authorization";
+}
+
+/** The API's Workload Authorization Grant settings, with empty ones left out. */
+function workloadGrantFormToApi(
+  form: McpCatalogFormValues["workloadGrantConfig"],
+): NonNullable<McpCatalogApiData["workloadGrantConfig"]> {
+  const scopeList = (value: string | undefined) =>
+    (value ?? "").split(/[\s,]+/).filter(Boolean);
+  const scopes = scopeList(form?.scopes);
+  const accessTokenScopes = scopeList(form?.accessTokenScopes);
+  const authorizationServer = form?.authorizationServer?.trim();
+  const audience = form?.audience?.trim();
+  const tokenEndpoint = form?.providerTokenEndpoint?.trim();
+  const subjectTokenAudience = form?.subjectTokenAudience?.trim();
+  return {
+    ...(scopes.length > 0 && { scopes }),
+    ...(accessTokenScopes.length > 0 && { accessTokenScopes }),
+    ...(authorizationServer && { authorizationServer }),
+    ...(audience && { audience }),
+    ...(tokenEndpoint && {
+      workloadIdentityProvider: {
+        tokenEndpoint,
+        ...(subjectTokenAudience && { subjectTokenAudience }),
+      },
+    }),
+  };
 }
 
 function getOptionalStringProperty(

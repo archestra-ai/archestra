@@ -11,7 +11,7 @@ import {
  * download of the program brings with it.
  *
  * The `archestra` program mirrors these shapes as serde types in
- * `archestra-cli/src/connect/`. Every stored or sent shape carries
+ * `desktop/src/connect/`. Every stored or sent shape carries
  * `format: CONNECT_FORMAT`; a program that meets a higher format changes
  * nothing and asks for an update.
  */
@@ -433,6 +433,14 @@ export const ConnectManifestSchema = z.object({
    */
   cliGrant: z.boolean().optional(),
   /**
+   * The MCP bridge, the session uploads and the Dreamer polls of the program
+   * authenticate with the `connect` tokens of its CLI grant, and its device
+   * has no key of its own (`POST /api/desktop-devices/grant` with
+   * `withoutKey`): one credential for everything. Optional: a deployment of
+   * before has no such field, and its program keeps a device key.
+   */
+  grantDevice: z.boolean().optional(),
+  /**
    * The brand icon of this deployment, which the tray icon shows in place
    * of the program's own: the SHA-256, in hex, of the file that
    * `GET /api/archestra-cli/icon` serves, and of the file for a dark
@@ -650,7 +658,7 @@ export function connectCommandReady(params: {
  * Whether the `archestra` program accepts `url` as the address of a
  * deployment: an `https://` URL, or an `http://` URL on the same computer
  * (`localhost`, `127.0.0.0/8`, `[::1]`). The program refuses every other
- * address (`is_secure_base_url` in `archestra-cli/src/bridge/config.rs`):
+ * address (`is_secure_base_url` in `desktop/src/bridge/config.rs`):
  * over `http://` to another computer, anyone on the network could change the
  * setups it receives. The Connect page offers `archestra connect` only for an
  * address the program accepts, and today's command otherwise.

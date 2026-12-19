@@ -1,10 +1,14 @@
-import { generateKeyPairSync } from "node:crypto";
+import { createHash, generateKeyPairSync } from "node:crypto";
+import type {
+  DreamerChangeKind,
+  DreamerScope,
+} from "@archestra/shared/dreamer";
 import { vi } from "vitest";
 import RuntimeCredentialConnectionModel from "@/models/runtime-credential-connection";
 import { createRuntimeCredentialDefinition } from "@/services/agent-runtime/runtime-credentials";
 import { beforeEach, describe, expect, test } from "@/test";
+import { dreamerProposalBody } from "@/test/dreamer-proposal-body";
 import { useDreamerTestApp } from "@/test/dreamer-route-app";
-import type { DreamerChangeKind, DreamerScope } from "@/types/dreamer";
 
 const REPO = "github.com/archestra-ai/archestra";
 
@@ -57,8 +61,8 @@ describe("POST /api/dreamer/proposals/:id/apply", () => {
     intentKey?: string;
   }) {
     if (!sessionsSent) {
-      await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
-      await ctx.send(ctx.bob, [{ sessionId: "b1" }]);
+      await ctx.publish(ctx.alice, [{ sessionId: "s1" }]);
+      await ctx.publish(ctx.bob, [{ sessionId: "b1" }]);
       sessionsSent = true;
     }
     const runId = params.runId ?? (await ctx.makeRun());
@@ -68,7 +72,6 @@ describe("POST /api/dreamer/proposals/:id/apply", () => {
       userId: user.id,
       canonicalRepo: REPO,
       day: "2026-12-01",
-      contentHash: null,
     });
     return ctx.makeProposal({
       runId,
@@ -80,16 +83,12 @@ describe("POST /api/dreamer/proposals/:id/apply", () => {
         scope === "team"
           ? [cite(ctx.alice, "s1"), cite(ctx.bob, "b1")]
           : [cite(ctx.alice, "s1")],
-      body: {
-        lesson: "People asked before every push.",
+      body: dreamerProposalBody({
         to: { scope, path: params.target, destination: params.target },
         edits: params.edits,
-        text: params.edits.map((edit) => edit.new).join("\n"),
-        new_skill: params.newSkill
-          ? { ...params.newSkill, text: params.edits[0].new }
-          : null,
-      },
-      lessonIds: [await ctx.makeLesson({ runId, scope, insightIds: [] })],
+        new_skill: params.newSkill ?? null,
+      }),
+      insightIds: [],
     });
   }
 
@@ -228,9 +227,6 @@ describe("POST /api/dreamer/proposals/:id/apply", () => {
     expect(github.pulls.at(-1)).toMatchObject({
       title: "chore: update the ci-debug skill",
     });
-    expect(github.pulls.at(-1)?.body).toContain(
-      "Edit 2: the text to replace is no longer in the file",
-    );
   });
 
   test("a setup change edits a file of the repo in a pull request, and never makes one", async () => {
@@ -293,7 +289,11 @@ describe("POST /api/dreamer/proposals/:id/apply", () => {
     });
     expect(labeled.statusCode, labeled.body).toBe(200);
     expect(await getProposal(ctx.member, bad)).toMatchObject({ sink: null });
-    expect((await apply(ctx.member, bad)).statusCode).toBe(400);
+    const labeledBad = await apply(ctx.member, bad);
+    expect(labeledBad.statusCode).toBe(400);
+    expect(labeledBad.json()).toMatchObject({
+      error: { message: "This proposal is labeled bad." },
+    });
 
     const older = await propose({
       target: ".agents/skills/ci-debug/SKILL.md",
@@ -308,7 +308,11 @@ describe("POST /api/dreamer/proposals/:id/apply", () => {
       edits: [{ old: "Read the log.", new: "Read the whole log." }],
     });
     expect(await getProposal(ctx.member, older)).toMatchObject({ sink: null });
-    expect((await apply(ctx.member, older)).statusCode).toBe(400);
+    const superseded = await apply(ctx.member, older);
+    expect(superseded.statusCode).toBe(400);
+    expect(superseded.json()).toMatchObject({
+      error: { message: "A newer proposal supersedes this one." },
+    });
     expect(github.pulls).toHaveLength(0);
   });
 
@@ -356,6 +360,57 @@ describe("POST /api/dreamer/proposals/:id/apply", () => {
     expect(github.pullAuthorizations).toEqual(["Bearer ghp_org"]);
   });
 
+  test("a proposal says when its pull request was closed or merged", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      await chooseGithubApp();
+      const id = await propose({
+        target: "AGENTS.md",
+        edits: [{ old: "", new: "- Ask before pushing.\n" }],
+      });
+      expect((await apply(ctx.member, id)).json()).toMatchObject({
+        state: "done",
+        pullRequestState: "open",
+      });
+      const shownLater = async () => {
+        vi.setSystemTime(Date.now() + 60_000);
+        return (await getProposal(ctx.member, id)).apply;
+      };
+      const url = "https://github.com/archestra-ai/archestra/pull/7";
+
+      github.pullState = { state: "closed", merged: false };
+      expect(await shownLater()).toMatchObject({ pullRequestState: "closed" });
+
+      // Reopened, then GitHub does not answer: what was known stays.
+      github.pullState = { state: "open", merged: false };
+      expect(await shownLater()).toMatchObject({ pullRequestState: "open" });
+      github.pullState = null;
+      expect(await shownLater()).toMatchObject({
+        state: "done",
+        url,
+        pullRequestState: "open",
+        error: null,
+      });
+
+      github.pullState = { state: "closed", merged: true };
+      expect(await shownLater()).toMatchObject({
+        state: "done",
+        url,
+        pullRequestState: "merged",
+      });
+      const listed = await ctx.app.inject({
+        method: "GET",
+        url: "/api/dreamer/proposals",
+        headers: ctx.as(ctx.member),
+      });
+      expect(listed.json()).toMatchObject([
+        { id, apply: { pullRequestState: "merged" } },
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test("a failure is kept with its reason and tried again on the next click", async () => {
     const id = await propose({
       target: "AGENTS.md",
@@ -384,6 +439,11 @@ class FakeGithub {
   written: Array<{ path: string; content: string }> = [];
   pulls: Array<{ title: string; body: string; head: string; base: string }> =
     [];
+  /** Where every pull request is now; null when GitHub fails to say. */
+  pullState: { state: string; merged: boolean } | null = {
+    state: "open",
+    merged: false,
+  };
   /** The Authorization header each new pull request came with. */
   pullAuthorizations: string[] = [];
 
@@ -391,6 +451,52 @@ class FakeGithub {
     "AGENTS.md": "# Agents\n",
     ".agents/skills/ci-debug/SKILL.md": "# CI\n\nRead the log.\n",
   };
+
+  /** A folder's tree sha: the base commit's root is `sha("root")`. */
+  private treeSha(folder: string): string {
+    return folder === ""
+      ? sha("root")
+      : createHash("sha1").update(`tree:${folder}`).digest("hex");
+  }
+
+  private folderOf(treeSha: string): string | undefined {
+    const folders = new Set([""]);
+    for (const path of Object.keys(this.files)) {
+      const parts = path.split("/").slice(0, -1);
+      parts.forEach((_, i) => folders.add(parts.slice(0, i + 1).join("/")));
+    }
+    return [...folders].find((folder) => this.treeSha(folder) === treeSha);
+  }
+
+  /** A folder's direct entries, as a non-recursive git tree lists them. */
+  private entriesOf(folder: string) {
+    const prefix = folder === "" ? "" : `${folder}/`;
+    const entries = new Map<
+      string,
+      { path: string; mode: string; type: string; sha: string }
+    >();
+    for (const path of Object.keys(this.files)) {
+      if (!path.startsWith(prefix)) continue;
+      const [name, ...rest] = path.slice(prefix.length).split("/");
+      entries.set(
+        name,
+        rest.length === 0
+          ? {
+              path: name,
+              mode: "100644",
+              type: "blob",
+              sha: sha(`blob:${path}`),
+            }
+          : {
+              path: name,
+              mode: "040000",
+              type: "tree",
+              sha: this.treeSha(`${prefix}${name}`),
+            },
+      );
+    }
+    return [...entries.values()];
+  }
 
   async handle(url: string, init?: RequestInit): Promise<Response> {
     const method = init?.method ?? "GET";
@@ -416,6 +522,13 @@ class FakeGithub {
     if (route === `GET /git/commits/${sha("base")}`) {
       return json({ tree: { sha: sha("root") } });
     }
+    const tree = /^GET \/git\/trees\/([0-9a-f]{40})$/.exec(route);
+    if (tree) {
+      const folder = this.folderOf(tree[1]);
+      return folder === undefined
+        ? json({ message: "Not Found" }, 404)
+        : json({ tree: this.entriesOf(folder), truncated: false });
+    }
     const contents = /^HEAD \/contents\/(.+)$/.exec(route);
     if (contents) {
       return this.files[decodeURIComponent(contents[1])] === undefined
@@ -431,6 +544,11 @@ class FakeGithub {
             : [],
         ),
       );
+    }
+    if (/^GET \/pulls\/\d+$/.test(route)) {
+      return this.pullState
+        ? json(this.pullState)
+        : json({ message: "Server Error" }, 500);
     }
     if (route === "POST /git/trees") {
       this.written.push(

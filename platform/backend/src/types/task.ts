@@ -42,6 +42,7 @@ export const TaskTypeSchema = z.enum([
   "check_due_schedule_triggers",
   "schedule_trigger_run_execute",
   "audit_log_cleanup",
+  "dreamer_trajectory_cleanup",
   "audit_log_export",
   "headless_sandbox_cleanup",
   "task_history_cleanup",
@@ -77,7 +78,6 @@ export const TaskTypeSchema = z.enum([
   "jira_chatops_event",
   "jira_chatops_poll",
   "chatops_message_replay",
-  "dreamer_run",
   "dreamer_run_v2",
 ]);
 export type TaskType = z.infer<typeof TaskTypeSchema>;
@@ -119,6 +119,7 @@ export const TASK_LANES = {
     "check_due_schedule_triggers",
     "schedule_trigger_run_execute",
     "audit_log_cleanup",
+    "dreamer_trajectory_cleanup",
     "audit_log_export",
     "headless_sandbox_cleanup",
     "task_history_cleanup",
@@ -154,7 +155,6 @@ export const TASK_LANES = {
     "jira_chatops_event",
     "jira_chatops_poll",
     "chatops_message_replay",
-    "dreamer_run",
     "dreamer_run_v2",
   ],
 } as const satisfies Record<string, TaskType[]>;

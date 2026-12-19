@@ -3,7 +3,7 @@ import sharp, { type Sharp } from "sharp";
 /**
  * The brand icon of a deployment as an `.ico` file, for the tray icon of the
  * `archestra` program. It has the same images as the program's own icon
- * (`archestra-cli/assets/archestra.ico`), so the program reads both with the
+ * (`desktop/assets/archestra.ico`), so the program reads both with the
  * same code: the sizes of {@link BITMAP_SIZES} as 32-bit bitmaps, which the
  * program draws its badge on, and the sizes of {@link PNG_SIZES} as PNG. The
  * file is never larger than the program takes ({@link MAX_FILE_BYTES}).

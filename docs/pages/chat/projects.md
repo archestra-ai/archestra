@@ -39,6 +39,8 @@ Ask an agent in a project chat to schedule a task, or create it from **New sched
 3. Choose a cadence and time zone. For example, `0 9 * * 1-5` runs at 09:00 on weekdays in that zone.
 4. Save, check the next run time, and use **Run now** to verify the prompt and agent before relying on the schedule.
 
+A schedule can run as a service account instead of you, if you can issue that account a credential. This cannot be changed later. Its runs are not chats, so the agent names the project when it reads or saves files, and opening a run shows its transcript.
+
 Open a run in the schedule history to inspect its conversation or Agent Runtime session, tool calls, and files. Failed runs keep their status and history for investigation.
 
 Pause a schedule to halt automatic triggers while retaining the ability to trigger manual test runs ([`project:update`](/docs/reference/permissions#project:update)). Deleting a schedule with [`project:delete`](/docs/reference/permissions#project:delete) removes its cadence and schedule definition, but preserves all past conversations and session history.

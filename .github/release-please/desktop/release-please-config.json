@@ -1,0 +1,52 @@
+{
+  "label": "autorelease(desktop): pending",
+  "release-label": "autorelease(desktop): tagged",
+  "pull-request-footer": "",
+  "packages": {
+    "platform/desktop": {
+      "component": "archestra-desktop",
+      "release-type": "rust",
+      "include-component-in-tag": true,
+      "include-v-in-tag": true,
+      "bump-minor-pre-major": true,
+      "bump-patch-for-minor-pre-major": true,
+      "skip-github-release": true,
+      "pull-request-title-pattern": "chore(archestra-desktop): release ${version}",
+      "changelog-path": "CHANGELOG.md",
+      "exclude-paths": [
+        "platform/desktop/AGENTS.md",
+        "platform/desktop/README.md",
+        "platform/desktop/release.lock.json",
+        "platform/desktop/tests"
+      ],
+      "changelog-sections": [
+        {
+          "section": "Features",
+          "type": "feat",
+          "hidden": false
+        },
+        {
+          "section": "Bug Fixes",
+          "type": "fix",
+          "hidden": false
+        },
+        {
+          "section": "Performance Improvements",
+          "type": "perf",
+          "hidden": false
+        },
+        {
+          "section": "Dependencies",
+          "type": "deps",
+          "hidden": false
+        },
+        {
+          "section": "Reverts",
+          "type": "revert",
+          "hidden": false
+        }
+      ]
+    }
+  },
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json"
+}

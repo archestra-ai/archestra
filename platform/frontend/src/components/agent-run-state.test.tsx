@@ -36,6 +36,23 @@ describe("AgentRunState", () => {
     expect(screen.getByRole("button", { name: /^copy$/i })).toBeEnabled();
   });
 
+  it("can render the failure chip without nesting a details button", () => {
+    render(
+      <AgentRunState
+        state="TASK_STATE_FAILED"
+        statusReason="Synthetic failure details"
+        detailsInteractive={false}
+        compact
+      />,
+    );
+
+    expect(screen.getByText("Failed")).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "View failed details" }),
+    ).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   it("renders a non-interactive failure chip when no details were recorded", () => {
     render(<AgentRunState state="TASK_STATE_FAILED" compact />);
 

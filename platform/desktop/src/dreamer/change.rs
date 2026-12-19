@@ -1,0 +1,455 @@
+//! A personal proposal written to the person's own files, worked out from
+//! the proposal and the files as they are: which files get which text. No
+//! network here, and nothing is written until every file is known.
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use dreamer_core::fit::{self, FitRejection};
+use serde::Deserialize;
+
+/// A proposal as `GET /api/dreamer-device/proposals` gives it, or a team one
+/// as `GET /api/dreamer-device/proposals/team` does.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Proposal {
+    pub id: String,
+    /// `rule`, `skill_edit` or `new_skill`.
+    pub change_kind: String,
+    /// A path in the home folder, such as `~/.claude/CLAUDE.md`; of a team
+    /// proposal, one in `repo`.
+    pub target: String,
+    pub why: String,
+    pub edits: Vec<Edit>,
+    /// A new skill's files in `references/` beside its SKILL.md.
+    #[serde(default)]
+    pub references: Vec<Reference>,
+    pub support_pieces: u32,
+    pub corpus_pieces: u32,
+    /// The proposal's page.
+    pub url: String,
+    pub apply: Option<Apply>,
+    /// The repo a team proposal changes, as `host/owner/repo`.
+    #[serde(default)]
+    pub repo: Option<String>,
+    /// How many people a team proposal comes from.
+    #[serde(default)]
+    pub people_count: Option<u32>,
+}
+
+impl Proposal {
+    /// Its Apply button on the page was clicked, and it waits for this
+    /// computer to apply it.
+    pub fn waits(&self) -> bool {
+        self.apply
+            .as_ref()
+            .is_some_and(|apply| apply.state == "running")
+    }
+
+    /// The pull request of a team proposal, once it is open.
+    pub fn pull_request(&self) -> Option<&str> {
+        self.apply.as_ref()?.url.as_deref()
+    }
+
+    /// Its Undo button on the page was clicked, and it waits for this
+    /// computer to undo it.
+    pub fn undo_waits(&self) -> bool {
+        self.apply
+            .as_ref()
+            .is_some_and(|apply| apply.state == "undoing")
+    }
+}
+
+/// One edit: `old` replaced with `new`; an empty `old` adds `new` at the end.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub(crate) struct Edit {
+    pub old: String,
+    pub new: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub(crate) struct Reference {
+    pub file: String,
+    pub text: String,
+}
+
+/// The last apply of the proposal.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Apply {
+    pub state: String,
+    pub error: Option<String>,
+    /// The pull request of a team proposal.
+    #[serde(default)]
+    pub url: Option<String>,
+    /// When it last changed: a new click on Apply changes it.
+    #[serde(default)]
+    pub updated_at: String,
+}
+
+/// A file to write, with its whole new text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Write {
+    pub path: PathBuf,
+    pub text: String,
+}
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub(crate) enum ChangeError {
+    #[error("{0} is not a path in your home folder.")]
+    NotPersonal(String),
+    #[error("{0} is not a file name for references/.")]
+    BadReference(String),
+    #[error("{0} already exists, so the new skill is not written over it.")]
+    Exists(String),
+    #[error("{0} does not exist, so there is nothing to change.")]
+    Missing(String),
+    #[error("edits {first} and {second} of the change to {target} change the same lines")]
+    Overlapping {
+        target: String,
+        first: usize,
+        second: usize,
+    },
+    #[error("archestra could not read {path}: {reason}")]
+    Read { path: String, reason: String },
+}
+
+/// The files the proposal writes in `home`, with their new text.
+pub(crate) fn plan(home: &Path, proposal: &Proposal) -> Result<Vec<Write>, ChangeError> {
+    let path = home_path(home, &proposal.target)?;
+    let current = match fs::read_to_string(&path) {
+        Ok(text) => Some(text),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => {
+            return Err(ChangeError::Read {
+                path: proposal.target.clone(),
+                reason: error.to_string(),
+            });
+        }
+    };
+    let new_skill = proposal.change_kind == "new_skill";
+    let base = match current {
+        Some(_) if new_skill => return Err(ChangeError::Exists(proposal.target.clone())),
+        Some(text) => text,
+        // A rule file a person does not have starts empty. A skill does not:
+        // a few changed lines of one are no skill.
+        None if new_skill
+            || proposal.change_kind == "rule"
+            || proposal.edits.iter().all(|edit| edit.old.is_empty()) =>
+        {
+            String::new()
+        }
+        None => return Err(ChangeError::Missing(proposal.target.clone())),
+    };
+    let text = apply_edits(&proposal.target, &base, &proposal.edits)?;
+    let mut writes = vec![Write {
+        path: path.clone(),
+        text,
+    }];
+    if new_skill {
+        let folder = path.parent().unwrap_or(home).join("references");
+        for reference in &proposal.references {
+            let name = reference.file.trim();
+            if name.is_empty() || name.contains(['/', '\\', '\0']) || name == "." || name == ".." {
+                return Err(ChangeError::BadReference(reference.file.clone()));
+            }
+            writes.push(Write {
+                path: folder.join(name),
+                text: reference.text.clone(),
+            });
+        }
+    }
+    Ok(writes)
+}
+
+/// Writes the files, making their folders.
+pub(crate) fn write(writes: &[Write]) -> io::Result<()> {
+    for write in writes {
+        if let Some(parent) = write.path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(&write.path, &write.text)?;
+    }
+    Ok(())
+}
+
+/// `~/a/b` as a path in `home`: parts with no `.`, `..` or empty one.
+pub(crate) fn home_path(home: &Path, target: &str) -> Result<PathBuf, ChangeError> {
+    let not_personal = || ChangeError::NotPersonal(target.to_owned());
+    let rest = target.trim().strip_prefix("~/").ok_or_else(not_personal)?;
+    let mut path = home.to_path_buf();
+    for part in rest.split('/') {
+        if part.is_empty() || part == "." || part == ".." || part.contains(['\\', '\0']) {
+            return Err(not_personal());
+        }
+        path.push(part);
+    }
+    Ok(path)
+}
+
+/// The text with the edits applied, each on the text as it is, as the
+/// proposal's fit counted them. An edit whose `old` text is not exactly once
+/// in the file adds what is new in it at the end, unless the file has that
+/// already. Edits on the same lines stop the apply.
+fn apply_edits(target: &str, text: &str, edits: &[Edit]) -> Result<String, ChangeError> {
+    let core: Vec<fit::Edit> = edits
+        .iter()
+        .map(|edit| match edit.old.as_str() {
+            "" => fit::Edit::Append {
+                text: edit.new.clone(),
+            },
+            old => fit::Edit::Replace {
+                anchor: old.to_owned(),
+                with: edit.new.clone(),
+            },
+        })
+        .collect();
+    match fit::apply(text, &core) {
+        Ok(applied) => Ok(applied.text),
+        Err(FitRejection::OverlappingEdits { first, second }) => Err(ChangeError::Overlapping {
+            target: target.to_owned(),
+            first: first + 1,
+            second: second + 1,
+        }),
+        // Only a replace can have an empty anchor, and an empty `old` is an append.
+        Err(rejection) => unreachable!("{rejection}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn proposal(kind: &str, target: &str, edits: &[(&str, &str)]) -> Proposal {
+        Proposal {
+            id: "3f2a9c1e-0000-4000-8000-000000000001".into(),
+            change_kind: kind.into(),
+            target: target.into(),
+            why: "Pushes went out unasked.".into(),
+            edits: edits
+                .iter()
+                .map(|(old, new)| Edit {
+                    old: (*old).into(),
+                    new: (*new).into(),
+                })
+                .collect(),
+            references: Vec::new(),
+            support_pieces: 3,
+            corpus_pieces: 12,
+            url: "https://archestra.example/dreamer/proposals/3f2a9c1e".into(),
+            apply: None,
+            repo: None,
+            people_count: None,
+        }
+    }
+
+    #[test]
+    fn a_rule_replaces_its_text_and_adds_at_the_end() {
+        let home = tempfile::tempdir().unwrap();
+        let file = home.path().join(".claude/CLAUDE.md");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, "- Be brief.\n- Answer first.").unwrap();
+        let change = proposal(
+            "rule",
+            "~/.claude/CLAUDE.md",
+            &[
+                ("- Be brief.", "- Be brief and plain."),
+                ("", "- Ask before you push."),
+            ],
+        );
+
+        let writes = plan(home.path(), &change).unwrap();
+        assert_eq!(
+            writes,
+            [Write {
+                path: file.clone(),
+                text: "- Be brief and plain.\n- Answer first.\n- Ask before you push.\n".into(),
+            }]
+        );
+        write(&writes).unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), writes[0].text);
+    }
+
+    #[test]
+    fn every_edit_lands_on_the_text_as_it_was_not_on_what_another_edit_wrote() {
+        let home = tempfile::tempdir().unwrap();
+        fs::create_dir_all(home.path().join(".claude")).unwrap();
+        fs::write(
+            home.path().join(".claude/CLAUDE.md"),
+            "Alpha one\nBeta two\n",
+        )
+        .unwrap();
+        let change = proposal(
+            "rule",
+            "~/.claude/CLAUDE.md",
+            &[("Alpha one", "Alpha Beta"), ("Beta", "Gamma")],
+        );
+        assert_eq!(
+            plan(home.path(), &change).unwrap()[0].text,
+            "Alpha Beta\nGamma two\n"
+        );
+    }
+
+    #[test]
+    fn edits_on_the_same_lines_stop_the_apply() {
+        let home = tempfile::tempdir().unwrap();
+        fs::create_dir_all(home.path().join(".claude")).unwrap();
+        fs::write(
+            home.path().join(".claude/CLAUDE.md"),
+            "Alpha one\nBeta two\n",
+        )
+        .unwrap();
+        let overlapping = proposal(
+            "rule",
+            "~/.claude/CLAUDE.md",
+            &[("Alpha", "A"), ("one", "1")],
+        );
+        assert_eq!(
+            plan(home.path(), &overlapping),
+            Err(ChangeError::Overlapping {
+                target: "~/.claude/CLAUDE.md".into(),
+                first: 1,
+                second: 2,
+            })
+        );
+    }
+
+    #[test]
+    fn a_rule_file_that_is_not_there_starts_empty() {
+        let home = tempfile::tempdir().unwrap();
+        let adds = proposal("rule", "~/.claude/CLAUDE.md", &[("", "- Ask.\n")]);
+        assert_eq!(plan(home.path(), &adds).unwrap()[0].text, "- Ask.\n");
+
+        let replaces = proposal(
+            "rule",
+            "~/.claude/CLAUDE.md",
+            &[("- Old.", "- Old.\n- New.\n\n## Push\n\n- Ask.")],
+        );
+        assert_eq!(
+            plan(home.path(), &replaces).unwrap()[0].text,
+            "- New.\n\n## Push\n\n- Ask.\n"
+        );
+    }
+
+    #[test]
+    fn an_edit_whose_text_is_gone_or_no_longer_unique_adds_its_text_at_the_end() {
+        let home = tempfile::tempdir().unwrap();
+        fs::create_dir_all(home.path().join(".claude")).unwrap();
+        let change = proposal(
+            "rule",
+            "~/.claude/CLAUDE.md",
+            &[("", "- Added.\n"), ("- Be brief.\n- More.", "- New.")],
+        );
+        for file in [
+            "- Something else.\n",
+            "- Be brief.\n- More.\n- Be brief.\n- More.\n",
+        ] {
+            fs::write(home.path().join(".claude/CLAUDE.md"), file).unwrap();
+            assert_eq!(
+                plan(home.path(), &change).unwrap()[0].text,
+                format!("{file}- Added.\n- New.\n")
+            );
+        }
+    }
+
+    #[test]
+    fn a_skill_that_is_not_there_is_not_edited() {
+        let home = tempfile::tempdir().unwrap();
+        let target = "~/.claude/skills/push/SKILL.md";
+        assert_eq!(
+            plan(
+                home.path(),
+                &proposal("skill_edit", target, &[("Old.", "New.")])
+            ),
+            Err(ChangeError::Missing(target.into()))
+        );
+    }
+
+    #[test]
+    fn an_edit_whose_text_is_gone_adds_what_is_new_at_the_end() {
+        let file = "- Mine.\n";
+        for (old, new, want) in [
+            // The old text only says where the new lines go.
+            ("- A.", "- A.\n- B.", "- Mine.\n- B.\n"),
+            ("- A.\n", "- A.\n- B.\n", "- Mine.\n- B.\n"),
+            ("- A.", "- B.\n- A.", "- Mine.\n- B.\n"),
+            // The old text is written anew.
+            ("- A.", "- A, but better.", "- Mine.\n- A, but better.\n"),
+            ("- A", "- A and B.", "- Mine.\n- A and B.\n"),
+            // A heading stays with its lines.
+            ("## Push", "## Push\n- B.", "- Mine.\n## Push\n- B.\n"),
+            // The file has the new text already.
+            ("- A.", "- A.\n- Mine.", "- Mine.\n"),
+            // The old text is only taken out.
+            ("- A.", "", "- Mine.\n"),
+        ] {
+            let edit = Edit {
+                old: old.into(),
+                new: new.into(),
+            };
+            assert_eq!(
+                apply_edits("~/.claude/CLAUDE.md", file, &[edit]).unwrap(),
+                want,
+                "{old:?} -> {new:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_new_skill_gets_its_references_and_is_not_written_over_one_that_exists() {
+        let home = tempfile::tempdir().unwrap();
+        let mut change = proposal(
+            "new_skill",
+            "~/.claude/skills/push/SKILL.md",
+            &[("", "---\nname: push\n---\nAsk first.\n")],
+        );
+        change.references = vec![Reference {
+            file: "checklist.md".into(),
+            text: "- tests\n".into(),
+        }];
+        let skill = home.path().join(".claude/skills/push");
+        assert_eq!(
+            plan(home.path(), &change).unwrap(),
+            [
+                Write {
+                    path: skill.join("SKILL.md"),
+                    text: "---\nname: push\n---\nAsk first.\n".into(),
+                },
+                Write {
+                    path: skill.join("references/checklist.md"),
+                    text: "- tests\n".into(),
+                },
+            ]
+        );
+
+        write(&plan(home.path(), &change).unwrap()).unwrap();
+        assert_eq!(
+            plan(home.path(), &change),
+            Err(ChangeError::Exists("~/.claude/skills/push/SKILL.md".into()))
+        );
+
+        change.target = "~/.claude/skills/other/SKILL.md".into();
+        change.references[0].file = "../escape.md".into();
+        assert_eq!(
+            plan(home.path(), &change),
+            Err(ChangeError::BadReference("../escape.md".into()))
+        );
+    }
+
+    #[test]
+    fn only_a_path_in_the_home_folder_is_written() {
+        let home = Path::new("/h");
+        assert_eq!(
+            home_path(home, "~/.claude/CLAUDE.md").unwrap(),
+            PathBuf::from("/h/.claude/CLAUDE.md")
+        );
+        for target in ["CLAUDE.md", "/etc/passwd", "~/../x", "~/a//b", "~/./a", "~"] {
+            assert_eq!(
+                home_path(home, target),
+                Err(ChangeError::NotPersonal(target.into())),
+                "{target}"
+            );
+        }
+    }
+}

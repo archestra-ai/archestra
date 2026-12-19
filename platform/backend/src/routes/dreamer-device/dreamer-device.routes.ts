@@ -1,20 +1,22 @@
 import { RouteId } from "@archestra/shared";
+import {
+  DreamerApplySchema,
+  DreamerDeviceProposalSchema,
+  DreamerDeviceTeamProposalSchema,
+  PutDreamerDeviceApplyBodySchema,
+} from "@archestra/shared/dreamer";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { dreamerService } from "@/services/dreamer";
 import { sessionUploadService } from "@/services/session-upload";
 import { constructResponseSchema } from "@/types";
-import {
-  DreamerApplySchema,
-  DreamerDeviceProposalSchema,
-  PutDreamerDeviceApplyBodySchema,
-} from "@/types/dreamer";
 import { clientDisconnectSignal } from "@/utils/client-disconnect-signal";
 
 /**
  * The `archestra` program reads the person's personal Dreamer proposals here
  * and writes them to their own files (`archestra dreamer list` and
- * `apply`), then says how each apply went. Its tray icon keeps a long poll
+ * `apply`), then says how each apply went. It also shows the team's
+ * (`list --team`), and has Archestra open a pull request to apply one. Its tray icon keeps a long poll
  * open for the proposals whose Apply or Undo button was clicked, as the MCP
  * bridge does for its MCP messages, and applies or undoes each as soon as it
  * comes. It signs each call with its
@@ -44,6 +46,58 @@ const dreamerDeviceRoutes: FastifyPluginAsyncZod = async (fastify) => {
         .send(
           await dreamerService.listDeviceProposals({ caller: caller.owner }),
         );
+    },
+  );
+
+  fastify.get(
+    "/api/dreamer-device/proposals/team",
+    {
+      schema: {
+        operationId: RouteId.GetDreamerDeviceTeamProposals,
+        hide: true,
+        description:
+          "The team's Dreamer proposals that are up for review, for the archestra program to show",
+        tags: ["Dreamer"],
+        response: constructResponseSchema(
+          z.array(DreamerDeviceTeamProposalSchema),
+        ),
+      },
+    },
+    async (request, reply) => {
+      const caller = await sessionUploadService.caller(
+        request.headers.authorization,
+      );
+      return reply.header("cache-control", "no-store").send(
+        await dreamerService.listDeviceTeamProposals({
+          caller: caller.owner,
+        }),
+      );
+    },
+  );
+
+  fastify.put(
+    "/api/dreamer-device/proposals/:id/pull-request",
+    {
+      schema: {
+        operationId: RouteId.PutDreamerDevicePullRequest,
+        hide: true,
+        description:
+          "Open the pull request of a team proposal. While one is being opened, or is open already, this returns it and opens nothing; a failed one is tried again.",
+        tags: ["Dreamer"],
+        params: z.object({ id: z.string().uuid() }),
+        response: constructResponseSchema(DreamerApplySchema),
+      },
+    },
+    async (request, reply) => {
+      const caller = await sessionUploadService.caller(
+        request.headers.authorization,
+      );
+      return reply.send(
+        await dreamerService.openDevicePullRequest({
+          caller: caller.owner,
+          id: request.params.id,
+        }),
+      );
     },
   );
 

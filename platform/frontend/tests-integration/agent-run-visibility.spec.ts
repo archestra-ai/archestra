@@ -200,16 +200,25 @@ test("keeps a long run owner and the access details inside the phone viewport", 
   });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.reload();
-  const resume = page.getByRole("button", { name: "Resume", exact: true });
-  await expect(resume).toBeVisible();
-  await expect(resume).toHaveText("");
+  await expect(
+    page.getByRole("button", { name: "More run actions" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Resume", exact: true }),
+  ).toHaveCount(0);
+  await page.getByRole("button", { name: "More run actions" }).click();
+  await expect(
+    page.getByRole("menuitem", { name: "Resume", exact: true }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
   const title = page.getByRole("heading", { name: run.title, exact: true });
-  const header = page
-    .getByRole("main")
-    .locator("header")
-    .filter({ has: title });
-  const bounds = await header.boundingBox();
-  if (!bounds) throw new Error("Chat run header is not rendered");
+  await expect(title).toBeVisible();
+  const bounds = await title.evaluate((element) => {
+    const header = element.closest("header");
+    if (!header) throw new Error("Chat run header is not rendered");
+    const { height, width, x } = header.getBoundingClientRect();
+    return { height, width, x };
+  });
   expect(bounds.height).toBeLessThanOrEqual(76);
   expect(bounds.x + bounds.width).toBeLessThanOrEqual(390);
 });

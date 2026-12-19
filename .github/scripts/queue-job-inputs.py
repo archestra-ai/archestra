@@ -33,6 +33,7 @@ def backend(path):
         return False
     return not path.startswith((
         "platform/frontend/", "platform/e2e-tests/", "docs/", "mcp-catalog/", "ai-labs/",
+        ".github/release-please/desktop/",
     ) + PROSE)
 
 
@@ -41,7 +42,7 @@ def frontend(path):
 
     They run the frontend dev server against MSW mocks and import only
     platform/frontend and @archestra/shared, never the backend, the Rust
-    crates, or a running stack. docs/openapi.json feeds the shared client
+    crates, the desktop app, or a running stack. docs/openapi.json feeds the shared client
     codegen, so it still runs them.
     """
     if path == "docs/openapi.json":
@@ -50,7 +51,8 @@ def frontend(path):
         return False
     return not path.startswith((
         "platform/backend/", "platform/archestra-rs/", "platform/e2e-tests/",
-        "platform/helm/", "docs/", "mcp-catalog/", "ai-labs/",
+        "platform/helm/", "platform/desktop/", "docs/", "mcp-catalog/", "ai-labs/",
+        ".github/release-please/desktop/",
     ) + PROSE)
 
 
@@ -69,15 +71,15 @@ def ai_labs(path):
     ) + CI_INPUTS)
 
 
-def archestra_cli(path):
-    """Archestra CLI checks: the archestra program workspace and the toolchain it pins.
+def desktop(path):
+    """Desktop checks: the archestra program workspace and the toolchain it pins.
 
     The release lock in that directory pins published binaries for the
     platform image; Cargo never reads it.
     """
-    if path == "platform/archestra-cli/release.lock.json":
+    if path == "platform/desktop/release.lock.json":
         return False
-    return path.startswith(("platform/archestra-cli/", "platform/archestra-rs/dreamer-core/") + CI_INPUTS) or path == "platform/rust-toolchain.toml"
+    return path.startswith(("platform/desktop/", "platform/archestra-rs/dreamer-core/") + CI_INPUTS) or path == "platform/rust-toolchain.toml"
 
 
 FAMILIES = {
@@ -85,7 +87,7 @@ FAMILIES = {
     "frontend": frontend,
     "platform_rust": platform_rust,
     "ai_labs": ai_labs,
-    "archestra_cli": archestra_cli,
+    "desktop": desktop,
 }
 
 

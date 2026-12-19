@@ -3,28 +3,32 @@ import {
   EDITOR_ROLE_NAME,
   MEMBER_ROLE_NAME,
 } from "@archestra/shared";
-import { and, eq } from "drizzle-orm";
-import type { LightMyRequestResponse } from "fastify";
+import {
+  type DreamerChangeKind,
+  type DreamerInsightKind,
+  type DreamerInsightQuote,
+  type DreamerProposalBody,
+  DreamerProblemSchema,
+  type DreamerRecordFields,
+  type DreamerRunStatus,
+  type DreamerScope,
+  type DreamerSkipReason,
+  DreamerTaskSchema,
+} from "@archestra/shared/dreamer";
+import { and, eq, inArray } from "drizzle-orm";
 import { afterEach } from "vitest";
 import db, { schema } from "@/database";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import DreamerRunModel from "@/models/dreamer-run";
 import { dreamerTransaction } from "@/models/dreamer-write";
 import dreamerRoutes from "@/routes/dreamer/dreamer.routes";
+import { dreamerCore } from "@/services/dreamer-pipeline/core";
 import type { User } from "@/types";
-import type {
-  DreamerChangeKind,
-  DreamerCitation,
-  DreamerInsightKind,
-  DreamerInsightQuote,
-  DreamerLessonChangeKind,
-  DreamerRecordInput,
-  DreamerRunStatus,
-  DreamerScope,
-  DreamerSkipReason,
-} from "@/types/dreamer";
+import { type DreamerCitation } from "@/types/dreamer";
 import { authenticatedRouteApp, USER_HEADER } from "./authenticated-route-app";
 import { overrideConfig } from "./config";
+import { publishOver } from "./dreamer-evidence";
+import { dreamerProposalBody } from "./dreamer-proposal-body";
 import { beforeEach } from "./fixtures";
 
 type EntryRef = { recordId: string; entryId: string };
@@ -42,11 +46,11 @@ export interface DreamerTestApp {
   member: User;
   /** The headers that make a request act as the user. */
   as(user: { id: string }): Record<string, string>;
-  /** Send records as the user, as their CLI does. */
-  send(
+  /** Publish the user's records, as the Miner does, each over whatever is there. */
+  publish(
     user: { id: string },
-    records: Array<Partial<DreamerRecordInput> & Record<string, unknown>>,
-  ): Promise<LightMyRequestResponse>;
+    records: DreamerRecordOverrides[],
+  ): Promise<void>;
   /** The id of the user's record of the session. */
   recordId(user: { id: string }, sessionId: string): Promise<string>;
   /**
@@ -57,45 +61,68 @@ export interface DreamerTestApp {
   makeInsight(params: {
     runId: string;
     what?: string;
-    kind?: DreamerInsightKind | null;
+    kind?: DreamerInsightKind;
     description?: string;
     quotes?: DreamerInsightQuote[];
     entries: EntryRef[];
-  }): Promise<string>;
-  makeLesson(params: {
-    runId: string;
-    scope: DreamerScope;
-    insightIds: string[];
-    changeKind?: DreamerLessonChangeKind;
-    entries?: EntryRef[];
-    /** Why a `none` lesson got no change, and its category. */
-    whyNone?: { reason: string; category: DreamerSkipReason | null };
+    /** Why the run that curated it made no change for it. */
+    noChange?: { reason: string; category: DreamerSkipReason | null };
   }): Promise<string>;
   /**
-   * A proposal as the job writes it. Without `citations` it is one from
-   * before snapshots (null), whose citations are read from its links.
+   * A proposal as the job writes it, made from `insightIds`. Without
+   * `citations` it cites the pieces of its insights' entries, as they are now.
    */
   makeProposal(params: {
     runId: string;
     scope: DreamerScope;
-    lessonIds: string[];
+    insightIds: string[];
     changeKind?: DreamerChangeKind;
     citations?: DreamerCitation[];
     target?: string;
     intentKey?: string;
     fingerprint?: string;
     /** The change, as the Curator writes it; a rule by default. */
-    body?: Record<string, unknown>;
+    body?: DreamerProposalBody;
   }): Promise<string>;
 }
 
 /** The repo of the records below: a remote, which has a canonical repo. */
 export const DREAMER_TEST_REPO = "git@github.com:archestra-ai/archestra.git";
 
-/** A record as a CLI sends it; fields given replace these. */
-export function dreamerRecord(
-  overrides: Partial<DreamerRecordInput> & Record<string, unknown> = {},
-) {
+/** The pieces of the insights' entries, cited as a run would cite them. */
+async function citationsOf(insightIds: string[]): Promise<DreamerCitation[]> {
+  if (insightIds.length === 0) return [];
+  const records = schema.dreamerRecordsTable;
+  const entries = schema.dreamerInsightEntriesTable;
+  const rows = await db
+    .selectDistinct({
+      pieceKey: records.sessionId,
+      userId: records.userId,
+      repo: records.repo,
+      day: records.day,
+      promptHashes: records.promptHashes,
+    })
+    .from(entries)
+    .innerJoin(records, eq(records.id, entries.recordId))
+    .where(inArray(entries.insightId, insightIds))
+    .orderBy(records.userId, records.sessionId);
+  return rows.map(({ repo, promptHashes, ...row }) => ({
+    ...row,
+    canonicalRepo: dreamerCore.canonicalRepo({ remote: repo }),
+    promptHashes,
+  }));
+}
+
+/** A record's fields; its entries' optional fields may be left out. */
+type DreamerRecordOverrides = Partial<
+  Omit<DreamerRecordFields, "tasks" | "problems">
+> & {
+  tasks?: Array<Partial<DreamerRecordFields["tasks"][number]>>;
+  problems?: Array<Partial<DreamerRecordFields["problems"][number]>>;
+};
+
+/** A record as the Miner writes it; fields given replace these. */
+function dreamerRecord(overrides: DreamerRecordOverrides) {
   return {
     sessionId: "session-1",
     repo: DREAMER_TEST_REPO,
@@ -140,13 +167,28 @@ export function useDreamerTestApp(): DreamerTestApp {
   >;
   const helpers: Omit<DreamerTestApp, keyof typeof state> = {
     as: (user) => ({ [USER_HEADER]: user.id }),
-    send: (user, records) =>
-      ctx.app.inject({
-        method: "POST",
-        url: "/api/dreamer/records",
-        headers: ctx.as(user),
-        payload: records.map((record) => dreamerRecord(record)),
-      }),
+    async publish(user, records) {
+      for (const overrides of records) {
+        const { sessionId, tasks, problems, ...fields } =
+          dreamerRecord(overrides);
+        await publishOver({
+          piece: {
+            organizationId: ctx.organizationId,
+            userId: user.id,
+            pieceKey: sessionId,
+          },
+          record: {
+            ...fields,
+            tasks: tasks.map((task) => DreamerTaskSchema.parse(task)),
+            problems: problems.map((problem) =>
+              DreamerProblemSchema.parse(problem),
+            ),
+            friction: 0,
+            promptHashes: [],
+          },
+        });
+      }
+    },
     async recordId(user, sessionId) {
       const [record] = await db
         .select({ id: schema.dreamerRecordsTable.id })
@@ -178,9 +220,13 @@ export function useDreamerTestApp(): DreamerTestApp {
         .values({
           organizationId: ctx.organizationId,
           what: params.what ?? "The build is flaky",
-          kind: params.kind ?? null,
+          kind: params.kind ?? "problem",
           description: params.description ?? "",
           quotes: params.quotes ?? [],
+          noChange: params.noChange && {
+            ...params.noChange,
+            runId: params.runId,
+          },
           createdRunId: params.runId,
           updatedRunId: params.runId,
         })
@@ -196,39 +242,6 @@ export function useDreamerTestApp(): DreamerTestApp {
       );
       return insight.id;
     },
-    async makeLesson(params) {
-      const [lesson] = await db
-        .insert(schema.dreamerLessonsTable)
-        .values({
-          organizationId: ctx.organizationId,
-          runId: params.runId,
-          text: "Check the runner image first",
-          changeKind: params.changeKind ?? "rule",
-          scope: params.scope,
-          whyNone: params.whyNone?.reason ?? null,
-          whyNoneCategory: params.whyNone?.category ?? null,
-        })
-        .returning({ id: schema.dreamerLessonsTable.id });
-      if (params.insightIds.length > 0) {
-        await db.insert(schema.dreamerLessonInsightsTable).values(
-          params.insightIds.map((insightId) => ({
-            lessonId: lesson.id,
-            insightId,
-          })),
-        );
-      }
-      if (params.entries?.length) {
-        const entries = params.entries;
-        await dreamerTransaction((tx) =>
-          tx
-            .insert(schema.dreamerLessonEntriesTable)
-            .values(
-              entries.map((entry) => ({ ...entry, lessonId: lesson.id })),
-            ),
-        );
-      }
-      return lesson.id;
-    },
     async makeProposal(params) {
       const [proposal] = await db
         .insert(schema.dreamerProposalsTable)
@@ -237,24 +250,28 @@ export function useDreamerTestApp(): DreamerTestApp {
           runId: params.runId,
           changeKind: params.changeKind ?? "rule",
           scope: params.scope,
-          repo: params.scope === "team" ? DREAMER_TEST_REPO : null,
+          // As the Curator stores it: canonical.
+          repo:
+            params.scope === "team"
+              ? "github.com/archestra-ai/archestra"
+              : null,
           target: params.target ?? "CLAUDE.md",
-          body: params.body ?? {
-            rule: "Check the runner image before rerunning CI.",
-          },
+          body: params.body ?? dreamerProposalBody(),
           sessionsN: 2,
           sessionsM: 5,
-          citations: params.citations,
+          citations: params.citations ?? (await citationsOf(params.insightIds)),
           intentKey: params.intentKey,
           fingerprint: params.fingerprint,
         })
         .returning({ id: schema.dreamerProposalsTable.id });
-      await db.insert(schema.dreamerProposalLessonsTable).values(
-        params.lessonIds.map((lessonId) => ({
-          proposalId: proposal.id,
-          lessonId,
-        })),
-      );
+      if (params.insightIds.length > 0) {
+        await db.insert(schema.dreamerProposalInsightsTable).values(
+          params.insightIds.map((insightId) => ({
+            proposalId: proposal.id,
+            insightId,
+          })),
+        );
+      }
       return proposal.id;
     },
   };

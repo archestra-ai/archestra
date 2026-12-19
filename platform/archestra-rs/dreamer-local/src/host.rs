@@ -6,13 +6,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use dreamer_core::CanonicalRepo;
 use dreamer_core::checkout;
+use dreamer_core::eligibility::TeamFloor;
 use dreamer_core::fit::Edit;
 use dreamer_core::sink::{
     self, BatchContext, ChangeKind, ContentHash, Destination, FrozenTarget, GroundingKind, OwnerId,
     PieceKey, ProposalDraft, Resolved, Routed, SinkLedger, TargetRef,
 };
-use dreamer_core::{CanonicalRepo, sha256_hex};
 use dreamer_curator_agent::ipc::{
     self, BearerToken, ChatTurnReply, ChatTurnRequest, HostToolName, HostToolRequest,
     ResolveTargetArgs, ResolveTargetResult, SubmitProposalArgs, SubmitProposalResult, WireUsage,
@@ -52,12 +53,20 @@ pub struct ScopeLog {
     pub failures: Vec<String>,
 }
 
+/// What `resolve_target` answered for one target.
+#[derive(Clone)]
+enum Receipt {
+    File(Box<Resolved>),
+    Scope(Box<sink::ResolvedScope>),
+}
+
 /// One scope's sink state across the agent's tool calls.
 pub struct ScopeHost {
     ctx: BatchContext,
+    floor: TeamFloor,
     ledger: SinkLedger,
     /// What `resolve_target` returned per target, which `submit` must match.
-    resolved: BTreeMap<String, Resolved>,
+    resolved: BTreeMap<String, Receipt>,
     repo: Option<CanonicalRepo>,
     owner: OwnerId,
     snapshot: Option<Arc<Snapshot>>,
@@ -67,10 +76,16 @@ pub struct ScopeHost {
 }
 
 impl ScopeHost {
-    pub fn new(ctx: BatchContext, owner: OwnerId, snapshot: Option<Arc<Snapshot>>) -> Self {
+    pub fn new(
+        ctx: BatchContext,
+        floor: TeamFloor,
+        owner: OwnerId,
+        snapshot: Option<Arc<Snapshot>>,
+    ) -> Self {
         Self {
             repo: ctx.checkout.as_ref().map(|c| c.repo.clone()),
             ctx,
+            floor,
             ledger: SinkLedger::default(),
             resolved: BTreeMap::new(),
             owner,
@@ -97,6 +112,8 @@ impl ScopeHost {
             }
             ipc::TargetRef::PersonalSkill { name } => TargetRef::PersonalSkill { owner, name },
             ipc::TargetRef::PersonalRule => TargetRef::PersonalRule { owner },
+            ipc::TargetRef::RepoHandoff => TargetRef::RepoHandoff { repo: repo()? },
+            ipc::TargetRef::PersonalHandoff => TargetRef::PersonalHandoff { owner },
         })
     }
 
@@ -120,7 +137,7 @@ impl ScopeHost {
         if let Some(text) = snapshot.base(&path).transpose()? {
             self.ctx.frozen.push(FrozenTarget {
                 destination,
-                hash: ContentHash(sha256_hex(text.as_bytes())),
+                hash: ContentHash::of_text(&text),
                 text,
                 protected: Vec::new(),
             });
@@ -134,7 +151,7 @@ impl ScopeHost {
         let Some(snapshot) = self.snapshot.clone() else {
             return;
         };
-        for value in checkout::lookups(&draft.grounding) {
+        for checkout::Lookup { value, .. } in checkout::lookups(&draft.grounding) {
             if !self.looked_up.insert(value.clone()) {
                 continue;
             }
@@ -150,11 +167,10 @@ impl ScopeHost {
 
     pub fn resolve_target(&mut self, args: ResolveTargetArgs) -> ResolveTargetResult {
         let shown = json!(args.target);
-        let abstain = |host: &mut Self, abstain: sink::Abstain| {
-            let reason = abstain.to_string();
+        let abstain = |host: &mut Self, code: String, reason: String| {
             host.log.abstained.push(Turned {
                 target: shown.clone(),
-                code: code_of(&abstain),
+                code,
                 reason: reason.clone(),
                 insight_ids: Vec::new(),
                 edits: Vec::new(),
@@ -163,35 +179,52 @@ impl ScopeHost {
         };
         let target = match self.sink_target(&args.target) {
             Ok(target) => target,
-            Err(a) => return abstain(self, a),
+            Err(a) => return abstain(self, code_of(&a), a.to_string()),
         };
         if let Err(unreadable) = self.freeze(&target) {
             let reason = unreadable.to_string();
-            self.log.abstained.push(Turned {
-                target: shown,
-                code: reason.split(':').next().unwrap_or_default().to_owned(),
-                reason: reason.clone(),
-                insight_ids: Vec::new(),
-                edits: Vec::new(),
-            });
-            return ResolveTargetResult::Abstain { reason };
+            let code = reason.split(':').next().unwrap_or_default().to_owned();
+            return abstain(self, code, reason);
         }
         let citations = piece_keys(&args.citations);
-        match sink::resolve(&target, &citations, &self.ledger, &self.ctx) {
-            Ok(resolved) => {
-                let result = ResolveTargetResult::Resolved {
-                    destination: resolved.destination.to_string(),
-                    base_text: resolved.base.text().to_owned(),
-                    base_hash: match &resolved.base {
-                        sink::Base::Existing { hash, .. } => hash.0.clone(),
-                        sink::Base::New | sink::Base::Unread => String::new(),
+        let resolved = match &target {
+            TargetRef::RepoHandoff { .. } | TargetRef::PersonalHandoff { .. } => {
+                sink::resolve_scope(&target, &citations, &self.ctx, self.floor)
+                    .map(|r| Receipt::Scope(Box::new(r)))
+            }
+            TargetRef::RepoFile { .. }
+            | TargetRef::RepoSkill { .. }
+            | TargetRef::PersonalSettings { .. }
+            | TargetRef::PersonalSkill { .. }
+            | TargetRef::PersonalRule { .. } => {
+                sink::resolve(&target, &citations, &self.ledger, &self.ctx, self.floor)
+                    .map(|r| Receipt::File(Box::new(r)))
+            }
+        };
+        match resolved {
+            Ok(receipt) => {
+                let result = match &receipt {
+                    Receipt::File(resolved) => ResolveTargetResult::Resolved {
+                        destination: resolved.destination.to_string(),
+                        base_text: resolved.base.text().to_owned(),
+                        base_hash: match &resolved.base {
+                            sink::Base::Existing { hash, .. } => hash.0.clone(),
+                            sink::Base::New | sink::Base::Unread => String::new(),
+                        },
+                        base_lines: resolved.base_lines,
+                        context_cap: resolved.context_cap,
+                        remaining_budget_lines: resolved.remaining_budget.0,
+                        allowed_growth_lines: resolved.allowed_growth,
                     },
-                    remaining_budget_lines: resolved.remaining_budget.0,
+                    Receipt::Scope(resolved) => ResolveTargetResult::ResolvedScope {
+                        destination: resolved.destination.to_string(),
+                        budget_lines: resolved.budget.0,
+                    },
                 };
-                self.resolved.insert(target_key(&target), resolved);
+                self.resolved.insert(target_key(&target), receipt);
                 result
             }
-            Err(a) => abstain(self, a),
+            Err(a) => abstain(self, code_of(&a), a.to_string()),
         }
     }
 
@@ -209,20 +242,67 @@ impl ScopeHost {
             });
             SubmitProposalResult::Rejected { reason }
         };
-        let target = match self.sink_target(&args.target) {
-            Ok(target) => target,
+        let targets = self.sink_target(&args.target).and_then(|primary| {
+            let additional = args
+                .additional_files
+                .iter()
+                .map(|f| self.sink_target(&f.target))
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok((primary, additional))
+        });
+        let (primary, additional) = match targets {
+            Ok(targets) => targets,
             Err(a) => return reject(self, code_of(&a), a.to_string()),
         };
-        let draft = draft_of(args, target);
-        let Some(resolved) = self.resolved.get(&target_key(&draft.target)).cloned() else {
+        let receipts: Option<Vec<Receipt>> = std::iter::once(&primary)
+            .chain(&additional)
+            .map(|t| self.resolved.get(&target_key(t)).cloned())
+            .collect();
+        let Some(receipts) = receipts else {
             return reject(
                 self,
                 "not_resolved".into(),
-                "call resolve_target for this target first".into(),
+                "call resolve_target for every target first, each additional file too".into(),
             );
         };
+        let draft = draft_of(args, primary, additional);
         self.index_grounding(&draft);
-        match sink::submit(&draft, &resolved, &mut self.ledger, &self.ctx) {
+        let additional: Vec<Resolved> = receipts[1..]
+            .iter()
+            .filter_map(|r| match r {
+                Receipt::File(resolved) => Some(resolved.as_ref().clone()),
+                Receipt::Scope(_) => None,
+            })
+            .collect();
+        let routed = match &receipts[0] {
+            Receipt::File(resolved) => sink::submit(
+                &draft,
+                resolved,
+                &additional,
+                &mut self.ledger,
+                &self.ctx,
+                self.floor,
+            ),
+            Receipt::Scope(resolved) => {
+                sink::submit_handoff(&draft, resolved, &self.ctx, self.floor)
+            }
+        };
+        // A handoff takes no ledger room, so only its intent keeps a run from handing the
+        // same thing to the same recipient twice; as the hosted Curator does.
+        let repeated = |r: &sink::Routed| {
+            r.change == ChangeKind::Handoff
+                && self
+                    .log
+                    .routed
+                    .iter()
+                    .any(|p| p.change == ChangeKind::Handoff && p.intent_key == r.intent_key)
+        };
+        match routed {
+            Ok(routed) if repeated(&routed) => reject(
+                self,
+                "duplicate_handoff".into(),
+                "this run already handed this off to the same recipient".into(),
+            ),
             Ok(routed) => {
                 let proposal_ref = routed.fingerprint.0.chars().take(12).collect();
                 self.log.routed.push(routed);
@@ -243,16 +323,40 @@ fn edit_of(e: ipc::EditPart) -> Edit {
     }
 }
 
-fn draft_of(args: SubmitProposalArgs, target: TargetRef) -> ProposalDraft {
+/// `additional` are the sink targets of `args.additional_files`, in order.
+fn draft_of(
+    args: SubmitProposalArgs,
+    target: TargetRef,
+    additional: Vec<TargetRef>,
+) -> ProposalDraft {
     ProposalDraft {
         change: match args.change {
             ipc::Change::Rule => ChangeKind::Rule,
             ipc::Change::SkillEdit => ChangeKind::SkillEdit,
             ipc::Change::NewSkill => ChangeKind::NewSkill,
             ipc::Change::Setup => ChangeKind::Setup,
+            ipc::Change::Handoff => ChangeKind::Handoff,
         },
         target,
         edits: args.edits.into_iter().map(edit_of).collect(),
+        additional_files: args
+            .additional_files
+            .into_iter()
+            .zip(additional)
+            .map(|(f, target)| sink::FileEdits {
+                target,
+                edits: f.edits.into_iter().map(edit_of).collect(),
+            })
+            .collect(),
+        handoff: args.handoff.map(|h| sink::HandoffBrief {
+            title: h.title,
+            owner: match h.owner {
+                ipc::HandoffOwner::CodingAgent => sink::HandoffOwner::CodingAgent,
+                ipc::HandoffOwner::Human => sink::HandoffOwner::Human,
+            },
+            problem: h.problem,
+            recommended_action: h.recommended_action,
+        }),
         references: args
             .references
             .into_iter()
@@ -275,6 +379,7 @@ fn draft_of(args: SubmitProposalArgs, target: TargetRef) -> ProposalDraft {
                     ipc::GroundingKind::Skill => GroundingKind::Skill,
                     ipc::GroundingKind::Table => GroundingKind::Table,
                     ipc::GroundingKind::Route => GroundingKind::Route,
+                    ipc::GroundingKind::Evidence => GroundingKind::Evidence,
                 },
                 value: g.value,
             })
@@ -400,7 +505,7 @@ impl<L: Llm> Relay<L> {
         };
         let reply = reply.unwrap_or_else(|error| {
             lock(&self.host).log.failures.push(error.clone());
-            json!({ "error": error })
+            json!(ipc::ErrorReply { error })
         });
         let mut frame = reply.to_string();
         frame.push('\n');

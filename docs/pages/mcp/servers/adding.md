@@ -61,4 +61,5 @@ Most servers need none of these. Use them when the server's docs ask for them.
 
 - **Additional Headers:** fixed values sent with every call, such as an API version or a tenant ID. A gateway's [Custom Headers](/docs/mcp/gateway#custom-headers) are different: they pass on headers from the client.
 - **OAuth endpoints and scopes:** leave them empty if the server publishes its OAuth settings. Fill them only when sign-in fails without them.
+- **Client ID:** leave it empty. Archestra registers itself, or for servers like YouTrack uses its Client ID Metadata Document. That needs an HTTPS [`ARCHESTRA_FRONTEND_URL`](/docs/admin/deployment/configuration#ARCHESTRA_FRONTEND_URL) the server can reach.
 - **Protected Resource:** the resource ID your OAuth provider expects, such as `api://<client-id>`.

@@ -51,6 +51,7 @@ import TeamModel from "@/models/team";
 import UserLimitUsageResetModel from "@/models/user-limit-usage-reset";
 import UserTokenModel from "@/models/user-token";
 import VirtualApiKeyModel from "@/models/virtual-api-key";
+import WorkloadIdentityProviderModel from "@/models/workload-identity-provider";
 
 /**
  * The structural contract every audited table's model must satisfy.
@@ -196,6 +197,14 @@ export const AUDIT_DECISIONS = {
     audited: false,
     reason: "dreamer job runs; execution state, not configuration",
   },
+  dreamerCuratorTrajectoriesTable: {
+    audited: false,
+    reason: "dreamer debugging log of a curator scope, written by runs",
+  },
+  dreamerCuratorTurnsTable: {
+    audited: false,
+    reason: "dreamer debugging log of a curator scope's model turns",
+  },
   dreamerMinerBatchesTable: {
     audited: false,
     reason: "dreamer job bookkeeping of OpenRouter batches still to delete",
@@ -208,25 +217,13 @@ export const AUDIT_DECISIONS = {
     audited: false,
     reason: "join: dreamer insight × record entry; dreamer is not audited",
   },
-  dreamerLessonsTable: {
-    audited: false,
-    reason: "dreamer job output; written by its runs, not by people",
-  },
-  dreamerLessonInsightsTable: {
-    audited: false,
-    reason: "join: dreamer lesson × insight; dreamer is not audited",
-  },
-  dreamerLessonEntriesTable: {
-    audited: false,
-    reason: "join: dreamer lesson × record entry; dreamer is not audited",
-  },
   dreamerProposalsTable: {
     audited: false,
     reason: "dreamer job output; written by its runs, not by people",
   },
-  dreamerProposalLessonsTable: {
+  dreamerProposalInsightsTable: {
     audited: false,
-    reason: "join: dreamer proposal × lesson; dreamer is not audited",
+    reason: "join: dreamer proposal × insight; dreamer is not audited",
   },
   dreamerTombstonesTable: {
     audited: false,
@@ -247,11 +244,6 @@ export const AUDIT_DECISIONS = {
     audited: false,
     reason:
       "internal dreamer, off unless the deployment turns it on; where each proposal's apply is (a pull request's link and state), not configuration",
-  },
-  dreamerSetupsTable: {
-    audited: false,
-    reason:
-      "internal dreamer, off unless the deployment turns it on; each person's rule files and skills as their CLI sends them, input to the job, not configuration",
   },
   runtimeCredentialDefinitionsTable: {
     audited: true,
@@ -1167,9 +1159,23 @@ export const AUDIT_DECISIONS = {
     audited: true,
     model: ServiceAccountFederatedCredentialModel,
   },
+  serviceAccountDelegationsTable: {
+    audited: false,
+    reason:
+      "Child of a service account: proposing, approving and revoking are audited on the account",
+  },
   oauthClientFederatedCredentialsTable: {
     audited: true,
     model: OauthClientFederatedCredentialModel,
+  },
+  workloadIdentityProvidersTable: {
+    audited: true,
+    model: WorkloadIdentityProviderModel,
+  },
+  oauthClientWorkloadAgentsTable: {
+    audited: false,
+    reason:
+      "written by the token endpoint as agents exchange grants; each exchange and each removal is audited on the federated credential",
   },
   serviceAccountTokensTable: {
     audited: false,

@@ -38,7 +38,12 @@ jobs:
             exit 0
           fi
 
-          if [[ "$HEAD_REF" == release-please--* ]]; then
+          # The desktop app's release PR is a track of its own: it ships to
+          # customers only inside a platform release, which the freeze holds.
+          if [[ "$HEAD_REF" == release-please--*--components--archestra-desktop ]]; then
+            echo "should_check=false" >> "$GITHUB_OUTPUT"
+            echo "✅ Desktop release PR - not held by the platform release freeze"
+          elif [[ "$HEAD_REF" == release-please--* ]]; then
             echo "should_check=true" >> "$GITHUB_OUTPUT"
             echo "🔖 This is a release-please PR - checking freeze status"
           else
@@ -158,7 +163,7 @@ jobs:
 
       # The rules each release applies when it attests these statements.
       - name: Validate the VEX document
-        uses: archestra-ai/.github/actions/validate-vex@v1.48.0
+        uses: archestra-ai/.github/actions/validate-vex@v1.50.0
 
   migration-kit-checks:
     name: Migration Kit Checks
@@ -471,7 +476,7 @@ jobs:
       # download against its pinned manifest and picks the right platform
       # (Linux runners and the mac mini).
       - name: Install cargo-deny
-        uses: taiki-e/install-action@v2.90.14
+        uses: taiki-e/install-action@v2.90.19
         with:
           tool: cargo-deny@0.20.2
 
@@ -698,16 +703,19 @@ jobs:
       - name: Rust tests
         run: cargo test --workspace --locked
 
-  # The archestra program (platform/archestra-cli) runs on the computers of
+  # The archestra program (platform/desktop) runs on the computers of
   # the users, on macOS, Windows and Linux, and has OS-specific code for each
   # (start at login, tray icon, process handling). Each system builds and
   # tests it, so a change for one cannot break another with no signal. It is
   # a Cargo workspace of its own, apart from platform/archestra-rs.
-  archestra-cli-checks:
-    name: Archestra CLI Checks (${{ matrix.os }})
+  # Unlike the other expensive checks it also runs on pull requests that change
+  # its inputs: most of the program is code for one system, and a failure found
+  # first in the merge queue costs a dequeue and a requeue.
+  desktop-checks:
+    name: Desktop Checks (${{ matrix.os }})
     needs: [changed-inputs]
-    # Skips only when the classification succeeded and found no archestra-cli input.
-    if: ${{ !cancelled() && github.event_name == 'merge_group' && (needs.changed-inputs.result != 'success' || needs.changed-inputs.outputs.archestra_cli != 'false') }}
+    # Skips only when the classification succeeded and found no desktop input.
+    if: ${{ !cancelled() && (github.event_name == 'merge_group' || github.event_name == 'pull_request') && (needs.changed-inputs.result != 'success' || needs.changed-inputs.outputs.desktop != 'false') }}
     strategy:
       fail-fast: false
       matrix:
@@ -719,7 +727,7 @@ jobs:
     defaults:
       run:
         shell: bash
-        working-directory: ./platform/archestra-cli
+        working-directory: ./platform/desktop
     env:
       # aws-lc-sys on Windows x86_64 uses its prebuilt NASM objects instead of
       # a NASM install.
@@ -739,7 +747,7 @@ jobs:
         id: base-lockfile
         if: runner.os == 'Linux'
         env:
-          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          BASE_SHA: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
           GH_TOKEN: ${{ github.token }}
           GIT_CONFIG_COUNT: "2"
           GIT_CONFIG_KEY_0: credential.helper
@@ -748,7 +756,7 @@ jobs:
           GIT_CONFIG_VALUE_1: '!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f'
         run: |
           git fetch --no-tags --depth=1 origin "$BASE_SHA"
-          if git cat-file -e "$BASE_SHA:platform/archestra-cli/Cargo.lock"; then
+          if git cat-file -e "$BASE_SHA:platform/desktop/Cargo.lock"; then
             echo "present=true" >> "$GITHUB_OUTPUT"
           else
             echo "present=false" >> "$GITHUB_OUTPUT"
@@ -765,16 +773,19 @@ jobs:
           GIT_CONFIG_KEY_1: credential.https://github.com.helper
           GIT_CONFIG_VALUE_1: '!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f'
         with:
-          base-sha: ${{ github.event.merge_group.base_sha }}
-          lockfiles: platform/archestra-cli/Cargo.lock
+          base-sha: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
+          lockfiles: platform/desktop/Cargo.lock
 
-      # The pinned toolchain of platform/rust-toolchain.toml. No Cargo cache:
-      # only default-branch runs may save one, and none builds this workspace.
+      # The pinned toolchain of platform/rust-toolchain.toml, and the Cargo
+      # dependencies that warm-desktop-check-caches.yml saves from main for
+      # each system (same shared key and toolchain order). Runs here only
+      # restore it.
       - name: Install pinned Rust toolchain
         uses: $/.github/actions/setup-rust-build
         with:
-          workspaces: platform/archestra-cli
-          cache: "false"
+          workspaces: platform/desktop
+          shared-key: desktop-checks
+          toolchain-before-cache: "true"
 
       # The pinned toolchain has the minimal profile: no clippy.
       - name: Install clippy
@@ -798,7 +809,12 @@ jobs:
       - name: Rust tests
         run: cargo test --locked
 
+      # On Linux only: the dev commands serve the backend's parity tests and
+      # the clean-image check, which run on Linux, and clippy above compiles
+      # them on every system. A second full suite on macOS and Windows cost
+      # three to four minutes of the queue's longest job.
       - name: Rust tests with the dev commands
+        if: runner.os == 'Linux'
         run: cargo test --locked --features dev-commands
 
   # The archestra program on a Linux computer with no Node and no Python,
@@ -806,21 +822,21 @@ jobs:
   # plugins, and without it a plan that has them is refused before anything
   # changes. A static release build with the dev commands connects Claude
   # Code from each plan fixture in a Debian slim container and takes the
-  # setup off again; the checks are in platform/archestra-cli/tests/clean-image.
+  # setup off again; the checks are in platform/desktop/tests/clean-image.
   # The macOS and Windows runners have Node and Python, so they cannot stand
   # in for a clean computer.
-  archestra-cli-clean-image:
-    name: Archestra CLI Clean Image (Linux)
+  desktop-clean-image:
+    name: Desktop Clean Image (Linux)
     needs: [changed-inputs]
-    # Skips only when the classification succeeded and found no archestra-cli input.
-    if: ${{ !cancelled() && github.event_name == 'merge_group' && (needs.changed-inputs.result != 'success' || needs.changed-inputs.outputs.archestra_cli != 'false') }}
+    # Skips only when the classification succeeded and found no desktop input.
+    if: ${{ !cancelled() && github.event_name == 'merge_group' && (needs.changed-inputs.result != 'success' || needs.changed-inputs.outputs.desktop != 'false') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
       contents: read
     defaults:
       run:
-        working-directory: ./platform/archestra-cli
+        working-directory: ./platform/desktop
     steps:
       - name: Checkout project
         uses: actions/checkout@v7.0.1
@@ -829,17 +845,17 @@ jobs:
           fetch-depth: 1
 
       # musl-gcc compiles the C code of aws-lc-sys for the musl target, as in
-      # build-archestra-cli.yml.
+      # build-desktop.yml.
       - name: Install musl C compiler
         run: |
           "$GITHUB_WORKSPACE/.github/scripts/apt-mirror-fallback.sh"
           sudo apt-get update && sudo apt-get install -y musl-tools
 
-      # No Cargo cache, as in archestra-cli-checks.
+      # No Cargo cache, as in desktop-checks.
       - name: Install pinned Rust toolchain
         uses: $/.github/actions/setup-rust-build
         with:
-          workspaces: platform/archestra-cli
+          workspaces: platform/desktop
           targets: x86_64-unknown-linux-musl
           cache: "false"
 
@@ -863,52 +879,54 @@ jobs:
       - name: Connect and disconnect with and without git, with no Node or Python
         run: tests/clean-image/run.sh target/x86_64-unknown-linux-musl/release/archestra
 
-  # Stable-named gate over the Archestra CLI jobs, so the merge queue can
-  # require one check ("Archestra CLI Checks") for the three systems and the
+  # Stable-named gate over the desktop jobs, so the merge queue can
+  # require one check ("Desktop Checks") for the three systems and the
   # clean image. Without a required check over them, a group merges once the
   # required jobs pass and GitHub cancels the slower ones: the Windows tests
   # never finished, so their failures stayed hidden.
-  archestra-cli-checks-gate:
-    name: Archestra CLI Checks
+  desktop-checks-gate:
+    name: Desktop Checks
     runs-on: ubuntu-latest
     # Skip under the required name on PRs. On merge_group, always() makes a
     # failed, cancelled, or skipped job turn the gate red, except jobs skipped
-    # because the input check found no archestra-cli input.
+    # because the input check found no desktop input.
     if: always() && github.event_name == 'merge_group'
-    needs: [changed-inputs, archestra-cli-checks, archestra-cli-clean-image]
+    needs: [changed-inputs, desktop-checks, desktop-clean-image]
     permissions: {}
     steps:
-      - name: Check the results of the Archestra CLI jobs
+      - name: Check the results of the desktop jobs
         env:
           INPUTS_RESULT: ${{ needs.changed-inputs.result }}
-          RUN_CHECKS: ${{ needs.changed-inputs.outputs.archestra_cli }}
-          CHECKS_RESULT: ${{ needs.archestra-cli-checks.result }}
-          CLEAN_IMAGE_RESULT: ${{ needs.archestra-cli-clean-image.result }}
+          RUN_CHECKS: ${{ needs.changed-inputs.outputs.desktop }}
+          CHECKS_RESULT: ${{ needs.desktop-checks.result }}
+          CLEAN_IMAGE_RESULT: ${{ needs.desktop-clean-image.result }}
         run: |
           # A failed or cancelled input check never licenses a skip.
           if [ "$INPUTS_RESULT" != "success" ]; then
-            echo "::error::Archestra CLI input detection did not succeed (result: $INPUTS_RESULT)."
+            echo "::error::Desktop input detection did not succeed (result: $INPUTS_RESULT)."
             exit 1
           fi
           if [ "$RUN_CHECKS" = "false" ] && [ "$CHECKS_RESULT" = "skipped" ] && [ "$CLEAN_IMAGE_RESULT" = "skipped" ]; then
-            echo "✅ No archestra-cli input changed in this merge group; its checks skipped."
+            echo "✅ No desktop input changed in this merge group; its checks skipped."
             exit 0
           fi
           if [ "$CHECKS_RESULT" != "success" ] || [ "$CLEAN_IMAGE_RESULT" != "success" ]; then
-            echo "::error::The Archestra CLI checks did not succeed (macOS, Linux and Windows: $CHECKS_RESULT, clean image: $CLEAN_IMAGE_RESULT)."
+            echo "::error::The desktop checks did not succeed (macOS, Linux and Windows: $CHECKS_RESULT, clean image: $CLEAN_IMAGE_RESULT)."
             exit 1
           fi
-          echo "✅ The Archestra CLI checks passed on macOS, Linux and Windows, and in the clean image."
+          echo "✅ The desktop checks passed on macOS, Linux and Windows, and in the clean image."
 
   # Decides which queue jobs the merge group can affect, so jobs whose inputs
   # are untouched skip instead of allocating paid runners. merge_group events
   # do not support `paths:` filters, so this diffs the group's base and head
   # commits itself; .github/scripts/queue-job-inputs.py holds the per-family
-  # rules. A failed or cancelled classification never licenses a skip: every
+  # rules. On a pull request it diffs the base the pull request was opened on
+  # with its merge commit, for the desktop checks only (changes that landed on
+  # the base since then can only add jobs). A failed or cancelled classification never licenses a skip: every
   # consumer below runs (or its gate fails) unless this job succeeded.
   changed-inputs:
     name: Detect Changed Inputs
-    if: github.event_name == 'merge_group'
+    if: github.event_name == 'merge_group' || github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -918,7 +936,7 @@ jobs:
       frontend: ${{ steps.diff.outputs.frontend }}
       platform_rust: ${{ steps.diff.outputs.platform_rust }}
       ai_labs: ${{ steps.diff.outputs.ai_labs }}
-      archestra_cli: ${{ steps.diff.outputs.archestra_cli }}
+      desktop: ${{ steps.diff.outputs.desktop }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7.0.1
@@ -933,8 +951,8 @@ jobs:
         id: diff
         env:
           GH_TOKEN: ${{ github.token }}
-          BASE_SHA: ${{ github.event.merge_group.base_sha }}
-          HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+          BASE_SHA: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.merge_group.head_sha || github.sha }}
         run: |
           set -euo pipefail
           git -c credential.helper= \
@@ -1205,7 +1223,7 @@ jobs:
           ARCHESTRA_OPENAPPA_TEST_DATABASE_URL: postgresql://archestra:archestra_ci_password@localhost:5432/archestra_openappa_test
         run: pnpm exec vitest run --shard="${SHARD}/4"
 
-  # Claude Code's setup tests on the archestra program (platform/archestra-cli)
+  # Claude Code's setup tests on the archestra program (platform/desktop)
   # as well as on today's installer script, with a parity test of the two:
   # the program must keep doing what the script does. The shards above run
   # these files on the script only, because they build no Rust. This job
@@ -1237,15 +1255,15 @@ jobs:
         with:
           working-directory: ./platform
 
-      # No Cargo cache, as in archestra-cli-checks.
+      # No Cargo cache, as in desktop-checks.
       - name: Install pinned Rust toolchain
         uses: $/.github/actions/setup-rust-build
         with:
-          workspaces: platform/archestra-cli
+          workspaces: platform/desktop
           cache: "false"
 
       - name: Build the archestra program with the dev commands
-        working-directory: ./platform/archestra-cli
+        working-directory: ./platform/desktop
         run: cargo build --locked --features dev-commands
 
       # Without ARCHESTRA_CLI_TEST_BIN these files skip the program's runs by
@@ -1256,7 +1274,7 @@ jobs:
       - name: Run the setup tests on the script and the program
         working-directory: ./platform/backend
         env:
-          ARCHESTRA_CLI_TEST_BIN: ${{ github.workspace }}/platform/archestra-cli/target/debug/archestra
+          ARCHESTRA_CLI_TEST_BIN: ${{ github.workspace }}/platform/desktop/target/debug/archestra
           ARCHESTRA_CLI_TEST_BIN_REQUIRED: "true"
           ARCHESTRA_DEV_NAPI_PREBUILT: "false"
         run: |
@@ -1347,6 +1365,10 @@ jobs:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ steps.pw-version.outputs.version }}
 
+      - name: Set up retry
+        if: runner.os == 'Linux'
+        uses: archestra-ai/.github/actions/retry@v1.53.1
+
       # apt mirror outages must not fail the job when the runner image already
       # carries Chromium's system libraries: retry install-deps, then prove the
       # browser launches instead of trusting apt's exit code.
@@ -1357,13 +1379,7 @@ jobs:
         run: |
           pnpm --filter @frontend exec playwright install chromium
           "$GITHUB_WORKSPACE/.github/scripts/apt-mirror-fallback.sh"
-          for attempt in 1 2 3; do
-            if pnpm --filter @frontend exec playwright install-deps chromium; then
-              exit 0
-            fi
-            echo "install-deps attempt ${attempt} failed; retrying in 20s"
-            sleep 20
-          done
+          retry --attempts 3 --delay 20 pnpm --filter @frontend exec playwright install-deps chromium && exit 0
           echo "install-deps failed; verifying Chromium launches with existing system libraries"
           pnpm --filter @frontend exec playwright screenshot --browser chromium about:blank /tmp/chromium-deps-check.png
 
@@ -1381,13 +1397,7 @@ jobs:
         if: runner.os == 'Linux' && steps.playwright-cache.outputs.cache-hit == 'true'
         run: |
           "$GITHUB_WORKSPACE/.github/scripts/apt-mirror-fallback.sh"
-          for attempt in 1 2 3; do
-            if pnpm --filter @frontend exec playwright install-deps chromium; then
-              exit 0
-            fi
-            echo "install-deps attempt ${attempt} failed; retrying in 20s"
-            sleep 20
-          done
+          retry --attempts 3 --delay 20 pnpm --filter @frontend exec playwright install-deps chromium && exit 0
           echo "install-deps failed; verifying Chromium launches with existing system libraries"
           pnpm --filter @frontend exec playwright screenshot --browser chromium about:blank /tmp/chromium-deps-check.png
 
@@ -1512,7 +1522,7 @@ jobs:
       # variable (it has actions_variables:write).
       - name: Generate token for the kill switch
         id: generate-token
-        uses: archestra-ai/.github/actions/github-app-token@v1.48.0
+        uses: archestra-ai/.github/actions/github-app-token@v1.50.0
         with:
           app-id: ${{ secrets.ARCHESTRA_RELEASE_FREEZE_CHECKER_GITHUB_APP_ID }}
           private-key: ${{ secrets.ARCHESTRA_RELEASE_FREEZE_CHECKER_GITHUB_APP_PRIVATE_KEY }}

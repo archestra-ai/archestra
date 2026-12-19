@@ -286,7 +286,16 @@ function AppShellSurface({
               {/* The policy editor takes the whole height, so it has none. */}
               {pathname !== "/chat" &&
                 !conversationIdOfPath(pathname) &&
-                !isPolicySource && <Version />}
+                !isPolicySource && (
+                  <div
+                    className={cn(
+                      "contents",
+                      pathname.startsWith("/chat/runs/") && "max-md:hidden",
+                    )}
+                  >
+                    <Version />
+                  </div>
+                )}
             </div>
           </main>
           <ConversationSearchProvider />

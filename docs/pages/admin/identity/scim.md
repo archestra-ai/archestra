@@ -25,7 +25,7 @@ Archestra never deletes a user through SCIM. To delete a user, use **Remove user
 Provisioning is configured on the same Entra enterprise application that handles Single Sign-On. Prerequisites:
 
 - [Single Sign-On](/docs/admin/identity/sso) with Entra is configured.
-- The Entra provider in **Settings → Identity Providers** lists every sign-in email domain in **Allowed Email Domains**. Without it, the first sign-in of a provisioned user fails with **Account Not Linked**.
+- The Entra provider in **Settings → Identity Providers → Single Sign-On** lists every sign-in email domain in **Allowed Email Domains**. Without it, the first sign-in of a provisioned user fails with **Account Not Linked**.
 - Archestra is reachable from Entra over HTTPS.
 
 Steps:
@@ -73,6 +73,6 @@ Keep one source of truth for a team's members. Don't set `external_group_ids` on
 | Symptom | Cause | Fix |
 | --- | --- | --- |
 | A user signs in without the roles or teams assigned before sign-in | The SCIM `userName` differs from the sign-in email, so the sign-in created a separate user. | Map `userName` to the sign-in email in Entra, delete the duplicate user in **Settings → Users**, and run **Provision on demand** for the user. |
-| **Account Not Linked** on first sign-in | The user's email domain is not in **Allowed Email Domains**. | Add the domain to the Entra provider in **Settings → Identity Providers**. |
+| **Account Not Linked** on first sign-in | The user's email domain is not in **Allowed Email Domains**. | Add the domain to the Entra provider in **Settings → Identity Providers → Single Sign-On**. |
 | **Account Deactivated** on sign-in | The user is unassigned from the app in Entra. | Assign the user again. |
 | **Test Connection** fails | Wrong tenant URL, inactive key, or missing permissions. | Check that **Tenant URL** ends in `/api/scim/v2`, the key is active, and the service account holds the `member` permissions. |

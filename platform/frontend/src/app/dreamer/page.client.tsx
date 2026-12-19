@@ -1,11 +1,12 @@
 "use client";
 
-import { ChevronDown, Loader2, Play } from "lucide-react";
+import { ChevronDown, Loader2, Play, Route, Square } from "lucide-react";
 import {
   CollectionFilters,
   FilterBar,
   FilterSelect,
 } from "@/components/filter-bar";
+import Link from "@/components/link";
 import { PageLayout } from "@/components/page-layout";
 import { QueryLoadError } from "@/components/query-load-error";
 import { Button } from "@/components/ui/button";
@@ -21,13 +22,23 @@ import {
   useDreamerPeople,
   useDreamerRuns,
   useStartDreamerRun,
+  useStopDreamerRun,
 } from "./_parts/dreamer.query";
 import {
+  defaultRunFilter,
   OWNER_ALL,
+  type OwnerFilter,
   ownerQuery,
   parseOwnerFilter,
+  parseRunFilter,
+  type RunFilter,
+  type RunTab,
   runLabel,
+  runQuery,
   runStatusLabel,
+  serializeOwnerFilter,
+  serializeRunFilter,
+  trajectoriesHref,
 } from "./_parts/dreamer.utils";
 import { InsightsTab } from "./_parts/insights-tab";
 import { ProposalsTab } from "./_parts/proposals-tab";
@@ -38,46 +49,54 @@ export default function DreamerPage() {
   const { searchParams, setFilters } = useDataTableQueryParams();
   const runs = useDreamerRuns();
   const startRun = useStartDreamerRun();
+  const stopRun = useStopDreamerRun();
   const people = useDreamerPeople();
   const admin = people.data?.admin ?? false;
 
   const tab = tabOf(searchParams.get("tab"));
   const owner = parseOwnerFilter(searchParams.get("owner"));
-  const latestRunId = runs.data?.[0]?.id;
-  const pickedRunId = runs.data?.find(
-    (run) => run.id === searchParams.get("run"),
-  )?.id;
-  // Insights default to the newest run. Proposals default to what is up for
-  // review, which the server works out (the last finished run's, and those
-  // still unlabeled from before): no run is sent.
-  const runId =
-    tab === "proposals" ? pickedRunId : (pickedRunId ?? latestRunId);
-  const runFilterDefault = tab === "proposals" ? RUN_FOR_REVIEW : latestRunId;
-  const runActive = runs.data?.some(isRunActive) ?? false;
+  const runIds = runs.data?.map((run) => run.id) ?? [];
+  const runTab: RunTab | null =
+    tab === "proposals" || tab === "insights" ? tab : null;
+  const run = runTab && parseRunFilter(searchParams.get("run"), runTab, runIds);
+  const activeRun = runs.data?.find(isRunActive);
   const lastRun = runs.data?.[0];
-  const runTab = tab === "proposals" || tab === "insights";
   const hasActiveFilters =
-    owner !== OWNER_ALL ||
-    (tab === "proposals" ? pickedRunId !== undefined : runId !== latestRunId);
+    owner.kind !== "all" ||
+    (runTab !== null &&
+      run !== null &&
+      serializeRunFilter(run, runTab, runIds) !== null);
   const clearFilters = () => setFilters({ owner: null, run: null });
+  const RunList = runTab && RUN_LISTS[runTab];
+  // With Up for review picked there is no run: the latest one is offered.
+  const trajectoryRunId = admin
+    ? run?.kind === "run"
+      ? run.id
+      : lastRun?.id
+    : undefined;
   // A person to pick is offered only to a dreamer admin; a record is never
   // the team's, so the records tab has no Team.
   const ownerItems = [
     { value: OWNER_ALL, label: "All" },
-    { value: "mine", label: "Mine" },
-    ...(tab === "records" ? [] : [{ value: "shared", label: "Team" }]),
+    { value: ownerValue({ kind: "mine" }), label: "Mine" },
+    ...(tab === "records"
+      ? []
+      : [{ value: ownerValue({ kind: "team" }), label: "Team" }]),
     ...(admin
       ? (people.data?.people ?? [])
           .filter((person) => person.userId !== people.data?.userId)
-          .map((person) => ({ value: person.userId, label: person.name }))
+          .map((person) => ({
+            value: ownerValue({ kind: "person", userId: person.userId }),
+            label: person.name,
+          }))
       : []),
   ];
   const ownerFilter = (
     <FilterSelect
-      value={owner}
+      value={ownerValue(owner)}
       inactiveValue={OWNER_ALL}
       onValueChange={(value) =>
-        setFilters({ owner: value === OWNER_ALL ? null : value })
+        setFilters({ owner: serializeOwnerFilter(parseOwnerFilter(value)) })
       }
       ariaLabel="Whose"
       items={ownerItems}
@@ -96,7 +115,7 @@ export default function DreamerPage() {
 
   return (
     <PageLayout
-      title="Dreamer"
+      title="Nocturne"
       description="Rules, skills and setup changes found in the sessions people sent."
       tabs={TABS.map(({ id, label }) => ({
         label,
@@ -118,50 +137,84 @@ export default function DreamerPage() {
               </span>
             </span>
           )}
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                size="sm"
-                disabled={runActive || startRun.isPending || runs.isPending}
-              >
-                <Play className="size-4" />
-                <span>Run</span>
-                <ChevronDown className="size-4" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              {RUN_SESSIONS.map((sessions) => (
-                <DropdownMenuItem
-                  key={sessions}
-                  onSelect={() => startRun.mutate(sessions)}
+          {activeRun ? (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={stopRun.isPending}
+              onClick={() => stopRun.mutate(activeRun.id)}
+            >
+              <Square className="size-4" />
+              <span>Stop</span>
+            </Button>
+          ) : (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  size="sm"
+                  disabled={startRun.isPending || runs.isPending}
                 >
-                  Last {sessions} sessions per person
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
+                  <Play className="size-4" />
+                  <span>Run</span>
+                  <ChevronDown className="size-4" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                {RUN_SESSIONS.map((sessions) => (
+                  <DropdownMenuItem
+                    key={sessions}
+                    onSelect={() => startRun.mutate(sessions)}
+                  >
+                    Last {sessions} sessions per person
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
         </div>
       }
     >
-      {runTab && (
+      {runTab && run && (
         <CollectionFilters>
-          <FilterBar leading>
+          <FilterBar
+            leading
+            actions={
+              trajectoryRunId && (
+                <Button asChild size="sm" variant="ghost">
+                  <Link href={trajectoriesHref(trajectoryRunId)}>
+                    <Route className="size-4" />
+                    <span>Trajectories</span>
+                  </Link>
+                </Button>
+              )
+            }
+          >
             <FilterSelect
-              value={runId ?? runFilterDefault ?? ""}
-              inactiveValue={runFilterDefault ?? ""}
+              value={runs.data?.length ? runValue(run) : ""}
+              inactiveValue={
+                runs.data?.length
+                  ? runValue(defaultRunFilter(runTab, runIds))
+                  : ""
+              }
               onValueChange={(value) =>
-                setFilters({ run: value === runFilterDefault ? null : value })
+                setFilters({
+                  run: serializeRunFilter(
+                    parseRunFilter(value, runTab, runIds),
+                    runTab,
+                    runIds,
+                  ),
+                })
               }
               placeholder="No runs yet"
               ariaLabel="Run"
               disabled={!runs.data?.length}
               items={[
-                ...(tab === "proposals" && runs.data?.length
+                ...(runTab === "proposals" && runs.data?.length
                   ? [{ value: RUN_FOR_REVIEW, label: "Up for review" }]
                   : []),
-                ...(runs.data ?? []).map((run) => ({
-                  value: run.id,
-                  label: runLabel(run),
+                ...(runs.data ?? []).map((item) => ({
+                  value: item.id,
+                  label: runLabel(item),
                 })),
               ]}
               searchPlaceholder="Search runs…"
@@ -181,18 +234,9 @@ export default function DreamerPage() {
           onRetry={() => runs.refetch()}
         />
       )}
-      {tab === "proposals" && !runs.isLoadingError && (
-        <ProposalsTab
-          runId={runId}
-          owner={ownerQuery(owner, "items")}
-          ready={runs.isSuccess}
-          hasActiveFilters={hasActiveFilters}
-          onClearFilters={clearFilters}
-        />
-      )}
-      {tab === "insights" && !runs.isLoadingError && (
-        <InsightsTab
-          runId={runId}
+      {RunList && run && !runs.isLoadingError && (
+        <RunList
+          runId={runQuery(run)}
           owner={ownerQuery(owner, "items")}
           ready={runs.isSuccess}
           hasActiveFilters={hasActiveFilters}
@@ -209,8 +253,18 @@ export default function DreamerPage() {
 
 type TabId = "proposals" | "insights" | "records" | "settings";
 
-/** The proposals run filter's default: no run, what is up for review. */
+/** The run select's value for what is up for review. */
 const RUN_FOR_REVIEW = "review";
+
+function runValue(run: RunFilter): string {
+  return run.kind === "review" ? RUN_FOR_REVIEW : run.id;
+}
+
+function ownerValue(owner: OwnerFilter): string {
+  return serializeOwnerFilter(owner) ?? OWNER_ALL;
+}
+
+const RUN_LISTS = { proposals: ProposalsTab, insights: InsightsTab };
 
 /** How many of each person's newest sessions a run can read. */
 const RUN_SESSIONS = [100, 300, 500];

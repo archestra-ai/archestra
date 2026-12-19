@@ -106,8 +106,7 @@ class DreamerInsightModel {
 
     const entries = schema.dreamerInsightEntriesTable;
     const records = schema.dreamerRecordsTable;
-    const lessonInsights = schema.dreamerLessonInsightsTable;
-    const proposalLessons = schema.dreamerProposalLessonsTable;
+    const proposalInsights = schema.dreamerProposalInsightsTable;
     const proposals = schema.dreamerProposalsTable;
     const insightsTable = schema.dreamerInsightsTable;
     // An entry counts while its record still has it: a record sent again may
@@ -147,24 +146,20 @@ class DreamerInsightModel {
         .groupBy(entries.insightId),
       db
         .select({
-          insightId: lessonInsights.insightId,
+          insightId: proposalInsights.insightId,
           proposalCount: sql<number>`count(distinct ${proposals.id})`.mapWith(
             Number,
           ),
         })
-        .from(lessonInsights)
-        .innerJoin(
-          proposalLessons,
-          eq(proposalLessons.lessonId, lessonInsights.lessonId),
-        )
-        .innerJoin(proposals, eq(proposals.id, proposalLessons.proposalId))
+        .from(proposalInsights)
+        .innerJoin(proposals, eq(proposals.id, proposalInsights.proposalId))
         .where(
           and(
-            inArray(lessonInsights.insightId, ids),
+            inArray(proposalInsights.insightId, ids),
             dreamerVisibility.proposal(viewer),
           ),
         )
-        .groupBy(lessonInsights.insightId),
+        .groupBy(proposalInsights.insightId),
       db
         .select({
           insightId: insightsTable.id,
@@ -303,6 +298,7 @@ function insightColumns() {
     kind: table.kind,
     description: table.description,
     quotes: table.quotes,
+    noChange: table.noChange,
     /** The one repo its entries come from, if they all come from one. */
     repo: insightRepo(),
     team: insightTeam(),

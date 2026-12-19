@@ -16,7 +16,10 @@
  */
 import type { SupportedProvider } from "@archestra/shared";
 import { isAzureOpenAiEntraIdEnabled } from "@/clients/azure-openai-credentials";
-import { normalizeAzureApiKey } from "@/clients/azure-url";
+import {
+  buildAzureDecisionsUrl,
+  normalizeAzureApiKey,
+} from "@/clients/azure-url";
 import config from "@/config";
 import type { ScorerSpec } from "./spec";
 
@@ -97,7 +100,7 @@ export function decisionEndpoint(params: {
       // Foundry serves Microsoft's decision models on the resource itself,
       // whatever deployment path the key's chat base URL names.
       return {
-        url: `${new URL(params.baseUrl ?? config.llm.azure.baseUrl).origin}/providers/microsoft/v1/systemone`,
+        url: buildAzureDecisionsUrl(params.baseUrl ?? config.llm.azure.baseUrl),
         wire: "system-one",
         // https://learn.microsoft.com/azure/foundry/foundry-models/how-to/use-foundry-models-microsoft-decision#call-the-decision-api
         headers: params.entraId

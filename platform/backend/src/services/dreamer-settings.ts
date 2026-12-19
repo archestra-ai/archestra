@@ -1,18 +1,19 @@
-import { defaultThresholds } from "@archestra/dreamer-rs";
+import type * as Wire from "@archestra/dreamer-rs/wire";
+import {
+  type DreamerRepoAccess,
+  type DreamerSettings,
+  type DreamerThresholds,
+  MIN_TEAM_PEOPLE,
+  type PutDreamerSettingsBody,
+} from "@archestra/shared/dreamer";
 import { LlmProviderApiKeyModelLinkModel, OrganizationModel } from "@/models";
 import DreamerSettingsModel from "@/models/dreamer-settings";
 import GithubAppConfigModel from "@/models/github-app-config";
 import GithubPatModel from "@/models/github-pat";
 import { CredentialAccess } from "@/services/credential-access";
-import { canonicalRepoOf } from "@/services/dreamer-canonical-repo";
+import { dreamerCore } from "@/services/dreamer-pipeline/core";
 import { getAvailableLlmProviderApiKeys } from "@/services/llm-provider-api-key";
 import { ApiError } from "@/types";
-import type {
-  DreamerRepoAccess,
-  DreamerSettings,
-  DreamerThresholds,
-  PutDreamerSettingsBody,
-} from "@/types/dreamer";
 
 /**
  * The organization's settings of the dreamer: the LLM key and the model of
@@ -33,7 +34,7 @@ export async function getDreamerSettings(
     runModelId: row?.runModelId ?? null,
     grouperModelId: row?.grouperModelId ?? null,
     minerBatch: row?.minerBatch ?? false,
-    thresholds: { ...defaults, ...row?.thresholds },
+    thresholds: storedThresholds(row?.thresholds, defaults),
     defaultThresholds: defaults,
     updatedAt: row?.updatedAt ?? null,
   };
@@ -118,11 +119,7 @@ export async function resolveDreamerModel(
 export async function getDreamerRepoAccess(
   organizationId: string,
 ): Promise<DreamerRepoAccess> {
-  const row = await DreamerSettingsModel.find(organizationId);
-  return {
-    githubAppConfigId: row?.githubAppConfigId ?? null,
-    repoAllowlist: row?.repoAllowlist ?? null,
-  };
+  return DreamerSettingsModel.findRepoAccessForAudit(organizationId);
 }
 
 /**
@@ -160,10 +157,11 @@ export async function putDreamerRepoAccess(params: {
       action: "use",
     });
   }
-  const repos = (body.repoAllowlist ?? []).map((entry) => {
+  const repos = body.repoAllowlist?.map((entry) => {
     // A remote, or the canonical `host/owner/repo` the settings show.
     const repo =
-      canonicalRepoOf(entry) ?? canonicalRepoOf(`https://${entry.trim()}`);
+      dreamerCore.canonicalRepo({ remote: entry }) ??
+      dreamerCore.canonicalRepo({ remote: `https://${entry.trim()}` });
     if (!repo) {
       throw new ApiError(
         400,
@@ -175,7 +173,8 @@ export async function putDreamerRepoAccess(params: {
   await DreamerSettingsModel.putRepoAccess({
     organizationId,
     githubAppConfigId: body.githubAppConfigId,
-    repoAllowlist: repos.length > 0 ? [...new Set(repos)] : null,
+    // `[]` denies every repository; only null leaves public reads open.
+    repoAllowlist: repos ? [...new Set(repos)] : null,
   });
   return getDreamerRepoAccess(organizationId);
 }
@@ -183,35 +182,43 @@ export async function putDreamerRepoAccess(params: {
 /** The organization's thresholds, as `dreamer_core::Thresholds` reads them. */
 export async function coreThresholds(
   organizationId: string,
-): Promise<Record<string, number>> {
+): Promise<Wire.Thresholds> {
   const row = await DreamerSettingsModel.find(organizationId);
-  const t: DreamerThresholds = { ...pipelineThresholds(), ...row?.thresholds };
+  const t = storedThresholds(row?.thresholds);
   return {
     min_prompts: t.minPrompts,
     min_minutes: t.minMinutes,
     insight_sessions: t.insightSessions,
-    rule_sessions: t.ruleSessions,
-    edit_sessions: t.editSessions,
-    setup_sessions: t.setupSessions,
-    skill_sessions: t.skillSessions,
-    skill_days: t.skillDays,
     team_people: t.teamPeople,
   };
 }
 
 // === internal ===
 
+/**
+ * The stored thresholds over the pipeline's own. Settings an older version
+ * stored may hold thresholds it no longer has, which are left out, and a
+ * team of one person, which reads as the least team.
+ */
+function storedThresholds(
+  stored: Partial<DreamerThresholds> | undefined,
+  defaults = pipelineThresholds(),
+): DreamerThresholds {
+  const t = { ...defaults, ...stored };
+  return {
+    minPrompts: t.minPrompts,
+    minMinutes: t.minMinutes,
+    insightSessions: t.insightSessions,
+    teamPeople: Math.max(MIN_TEAM_PEOPLE, t.teamPeople),
+  };
+}
+
 function pipelineThresholds(): DreamerThresholds {
-  const t = JSON.parse(defaultThresholds()) as Record<string, number>;
+  const t = dreamerCore.defaultThresholds();
   return {
     minPrompts: t.min_prompts,
     minMinutes: t.min_minutes,
     insightSessions: t.insight_sessions,
-    ruleSessions: t.rule_sessions,
-    editSessions: t.edit_sessions,
-    setupSessions: t.setup_sessions,
-    skillSessions: t.skill_sessions,
-    skillDays: t.skill_days,
     teamPeople: t.team_people,
   };
 }

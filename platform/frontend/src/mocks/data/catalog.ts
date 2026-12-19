@@ -34,6 +34,7 @@ export function makeCatalogItem(
     oauthConfig: null,
     enterpriseManagedConfig: null,
     awsIamConfig: null,
+    workloadGrantConfig: null,
     icon: null,
     organizationId: null,
     authorId: null,

@@ -33,6 +33,16 @@ To use Vertex AI instead of Google AI Studio, configure these environment variab
 | [`ARCHESTRA_GEMINI_VERTEX_AI_LOCATION`](/docs/admin/deployment/configuration#ARCHESTRA_GEMINI_VERTEX_AI_LOCATION)         | No       | GCP region (default: `us-central1`)    |
 | [`ARCHESTRA_GEMINI_VERTEX_AI_CREDENTIALS_FILE`](/docs/admin/deployment/configuration#ARCHESTRA_GEMINI_VERTEX_AI_CREDENTIALS_FILE) | No       | Path to service account JSON key file  |
 
+In Vertex AI mode the proxy serves these Gemini API methods on Vertex AI, in the Gemini API's format, so the Gemini SDKs work unchanged:
+
+- `generateContent` and `streamGenerateContent`
+- `countTokens`
+- `embedContent` and `batchEmbedContents`
+- `predict` and `predictLongRunning`, for example Veo video generation. Polling the returned operation (`GET /v1beta/{operation}`) is served too, and a finished Veo operation carries its videos in the Gemini API's `generateVideoResponse`.
+- The OpenAI-compatible `/embeddings` route
+
+Other Gemini API methods, such as `cachedContents`, file uploads or batch jobs, return `400`, unless the caller sends its own Gemini API key, which is forwarded to the Gemini API.
+
 Vertex AI mode also gives Knowledge access to Vertex's multimodal embedding model (`multimodalembedding@001`) — see [Image Embedding](/docs/knowledge/settings#image-embedding).
 
 ### Priority PayGo
@@ -124,6 +134,12 @@ A keyless Gemini connection can use its own project instead of the deployment's.
 Empty fields fall back to the deployment's settings. **Test & Create** makes a real call, so an identity without Vertex AI access in the project is refused.
 
 Workload Identity Federation exchanges the OIDC token in [`ARCHESTRA_GEMINI_VERTEX_AI_WORKLOAD_IDENTITY_TOKEN_FILE`](/docs/admin/deployment/configuration#ARCHESTRA_GEMINI_VERTEX_AI_WORKLOAD_IDENTITY_TOKEN_FILE), such as a Kubernetes projected service account token. Grant `roles/aiplatform.user` in the project to the federated principal, or to the service account it impersonates. See [Workload Identity Federation with Kubernetes](https://cloud.google.com/iam/docs/workload-identity-federation-with-kubernetes).
+
+## Live API
+
+The Gemini SDKs' `live.connect()` works through the proxy. Point the SDK's base URL at `https://<archestra-host>/v1/gemini` (or `/v1/gemini/<llm-proxy-id>`) and use a virtual key as the API key. The session's `setup` names the model, and Archestra opens the session on the Gemini API with the virtual key's connection, or on Vertex AI in Vertex AI mode. Frames pass unchanged in both directions.
+
+Each session appears under **Logs → LLM Proxy** when it ends, with its setup, the text or transcript it returned, and the tokens Gemini reported. Live sessions are not priced, so a hard spend limit refuses them, as do throughput limits and enforced Guardrails.
 
 ## Prompt Caching
 

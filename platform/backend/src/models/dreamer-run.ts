@@ -1,4 +1,13 @@
 import { randomUUID } from "node:crypto";
+import type {
+  DreamerChangeKind,
+  DreamerInsightKind,
+  DreamerInsightQuote,
+  DreamerProposalBody,
+  DreamerRunStage,
+  DreamerScope,
+  DreamerSkipReason,
+} from "@archestra/shared/dreamer";
 import {
   and,
   asc,
@@ -12,18 +21,7 @@ import {
 } from "drizzle-orm";
 import db, { schema, type Transaction, withDbTransaction } from "@/database";
 import type { TaskClaim } from "@/types";
-import type {
-  DreamerChangeKind,
-  DreamerCitation,
-  DreamerInsightKind,
-  DreamerInsightQuote,
-  DreamerLessonChangeKind,
-  DreamerPromptHash,
-  DreamerProposalBody,
-  DreamerRunStage,
-  DreamerScope,
-  DreamerSkipReason,
-} from "@/types/dreamer";
+import type { DreamerCitation, DreamerPromptHash } from "@/types/dreamer";
 import {
   type DreamerEvidenceVersion,
   dreamerWithdrawnSql,
@@ -72,14 +70,7 @@ class DreamerRunModel {
       );
       await tx
         .update(table)
-        .set({
-          status: "failed",
-          error: "The run stopped without finishing",
-          finishedAt: new Date(),
-          // A failed run never resumes: the state, which quotes sessions, goes.
-          state: null,
-          claimToken: null,
-        })
+        .set(failedRun("The run stopped without finishing"))
         .where(
           and(active, lt(table.updatedAt, new Date(Date.now() - staleAfterMs))),
         );
@@ -95,25 +86,13 @@ class DreamerRunModel {
 
   /** The organization's runs, the newest first. */
   static async findAll(params: { organizationId: string }) {
-    return db
-      .select(runColumns)
-      .from(schema.dreamerRunsTable)
-      .leftJoin(
-        schema.usersTable,
-        eq(schema.usersTable.id, schema.dreamerRunsTable.startedByUserId),
-      )
+    return selectRuns()
       .where(eq(schema.dreamerRunsTable.organizationId, params.organizationId))
       .orderBy(desc(schema.dreamerRunsTable.seq));
   }
 
   static async findById(params: { organizationId: string; id: string }) {
-    const [run] = await db
-      .select(runColumns)
-      .from(schema.dreamerRunsTable)
-      .leftJoin(
-        schema.usersTable,
-        eq(schema.usersTable.id, schema.dreamerRunsTable.startedByUserId),
-      )
+    const [run] = await selectRuns()
       .where(
         and(
           eq(schema.dreamerRunsTable.id, params.id),
@@ -142,6 +121,20 @@ class DreamerRunModel {
 
   // --- For the dreamer job ---
 
+  /** The job's state of the organization's last run that finished. */
+  static async findLastDoneState(organizationId: string) {
+    const table = schema.dreamerRunsTable;
+    const [run] = await db
+      .select({ state: table.state })
+      .from(table)
+      .where(
+        and(eq(table.organizationId, organizationId), eq(table.status, "done")),
+      )
+      .orderBy(desc(table.seq))
+      .limit(1);
+    return run?.state ?? null;
+  }
+
   /** The run with the job's own state. */
   static async findForJob(id: string) {
     const table = schema.dreamerRunsTable;
@@ -158,20 +151,6 @@ class DreamerRunModel {
       .where(eq(table.id, id))
       .limit(1);
     return run ?? null;
-  }
-
-  /** The job's state of the organization's last run that finished. */
-  static async findLastDoneState(organizationId: string) {
-    const table = schema.dreamerRunsTable;
-    const [run] = await db
-      .select({ state: table.state })
-      .from(table)
-      .where(
-        and(eq(table.organizationId, organizationId), eq(table.status, "done")),
-      )
-      .orderBy(desc(table.seq))
-      .limit(1);
-    return run?.state ?? null;
   }
 
   /**
@@ -233,25 +212,17 @@ class DreamerRunModel {
   }
 
   /**
-   * Add the tokens of one model call to its step's; with `call`, count the
-   * call too, in the same write.
+   * Count one answer a provider gave the run's step, with its tokens, in one
+   * write: every answer is paid for, whatever the run makes of it.
    */
-  static async addTokens(
-    params: DreamerRunLease & {
-      stage: DreamerRunStage;
-      usage: { inputTokens: number; outputTokens: number };
-      call?: boolean;
-    },
+  static async addCall(
+    params: DreamerRunLease & { stage: DreamerRunStage; usage: TokenUsage },
   ): Promise<void> {
-    const table = schema.dreamerRunsTable;
     await fenced(params, async (tx) => {
       await tx
-        .update(table)
-        .set({
-          stageTokens: plusTokens(params.stage, params.usage),
-          ...(params.call ? { callsDone: sql`${table.callsDone} + 1` } : {}),
-        })
-        .where(eq(table.id, params.id));
+        .update(schema.dreamerRunsTable)
+        .set(plusCalls(params.stage, { calls: 1, usage: params.usage }))
+        .where(eq(schema.dreamerRunsTable.id, params.id));
     });
   }
 
@@ -307,22 +278,20 @@ class DreamerRunModel {
       state: Record<string, unknown> & { stage: DreamerRunStage };
       records: readonly string[];
       /**
-       * Tokens counted with this state, in the same write: a state that marks
-       * answers as counted is saved with their tokens or not at all.
+       * Answers counted with this state, in the same write: a state that
+       * marks answers as counted is saved with their calls or not at all.
        */
-      addTokens?: { inputTokens: number; outputTokens: number };
+      counted?: DreamerCalls;
     },
   ): Promise<void> {
     const table = schema.dreamerRunsTable;
-    const { state, addTokens } = params;
+    const { state, counted } = params;
     const kept = await fenced(params, async (tx, run) => {
       const records = [...new Set(params.records)];
       const standing = await standingRecords(tx, {
         organizationId: run.organizationId,
         recordIds: records,
         evidence: null,
-        lock: false,
-        promptHashes: false,
       });
       if (standing.size < records.length) {
         await tx
@@ -336,9 +305,7 @@ class DreamerRunModel {
         .set({
           state,
           stage: state.stage,
-          ...(addTokens
-            ? { stageTokens: plusTokens(state.stage, addTokens) }
-            : {}),
+          ...(counted ? plusCalls(state.stage, counted) : {}),
         })
         .where(eq(table.id, params.id));
       return true;
@@ -360,22 +327,11 @@ class DreamerRunModel {
     });
   }
 
-  /** Count one more model call of the run. */
-  static async addCall(params: DreamerRunLease): Promise<void> {
-    await fenced(params, async (tx) => {
-      await tx
-        .update(schema.dreamerRunsTable)
-        .set({ callsDone: sql`${schema.dreamerRunsTable.callsDone} + 1` })
-        .where(eq(schema.dreamerRunsTable.id, params.id));
-    });
-  }
-
   /**
-   * The run failed: it never resumes, so its state, which quotes sessions,
-   * goes. With a `claim`, only while that worker still holds the run (one
-   * that lost it fails nothing); with null, only while no worker does.
-   * Whether it failed the run. With `task`, `DreamerLostClaim` once that
-   * claim no longer holds the run's task.
+   * The run failed (`failedRun`). With a `claim`, only while that worker
+   * still holds the run (one that lost it fails nothing); with null, only
+   * while no worker does. Whether it failed the run. With `task`,
+   * `DreamerLostClaim` once that claim no longer holds the run's task.
    */
   static async markFailed(params: {
     id: string;
@@ -388,13 +344,7 @@ class DreamerRunModel {
       await holdRunTask(tx, params.task);
       const failed = await tx
         .update(table)
-        .set({
-          status: "failed",
-          error: params.error,
-          finishedAt: new Date(),
-          state: null,
-          claimToken: null,
-        })
+        .set(failedRun(params.error))
         .where(
           and(
             eq(table.id, params.id),
@@ -412,18 +362,61 @@ class DreamerRunModel {
   }
 
   /**
+   * Stop a queued or running run: it fails, and in the same transaction its
+   * task runs now, to delete the run's Miner batches. The task asleep until
+   * its next batch poll is woken; with none pending (it is running, or it
+   * died), a new one is queued. Whether it stopped the run.
+   */
+  static async stop(id: string): Promise<boolean> {
+    const table = schema.dreamerRunsTable;
+    const tasks = schema.tasksTable;
+    return withDbTransaction(async (tx) => {
+      const stopped = await tx
+        .update(table)
+        .set(failedRun("Stopped"))
+        .where(
+          and(eq(table.id, id), inArray(table.status, ["queued", "running"])),
+        )
+        .returning({ id: table.id });
+      if (stopped.length === 0) return false;
+      const woken = await tx
+        .update(tasks)
+        .set({ scheduledFor: new Date() })
+        .where(
+          and(
+            eq(tasks.taskType, "dreamer_run_v2"),
+            eq(tasks.status, "pending"),
+            sql`${tasks.payload}->>'runId' = ${id}`,
+          ),
+        )
+        .returning({ id: tasks.id });
+      if (woken.length === 0) {
+        await TaskModel.create(
+          {
+            taskType: "dreamer_run_v2",
+            payload: { runId: id },
+            maxAttempts: 3,
+          },
+          tx,
+        );
+      }
+      return true;
+    });
+  }
+
+  /**
    * Store what the run found and mark it done, in one transaction: a run
    * that stops halfway stores nothing and stores it all on its next attempt.
-   * An insight with an `id` is one of an earlier run and keeps it; one
-   * without is new. `key`s are the run's own names for its insights and
-   * lessons, which lessons and proposals refer to.
+   * Its decisions name its insights by their ids.
    *
    * Only evidence that still stands is published: a record that is gone,
    * tombstoned, or whose entries changed since the run read it (its version
-   * in `evidence`; null for a run from before versions, which checks only
-   * that the record is there) is dropped from every insight and lesson, and a
-   * proposal that cites one is not kept: its support, routing and body were
-   * measured with it. Each proposal's citations are snapshotted. The records that stand are locked
+   * in `evidence`) is dropped from every insight, and a proposal that cites
+   * one is not kept: its support, routing and body were measured with it.
+   * Each proposal's citations are snapshotted. An insight's no-change is
+   * cleared when its entries change and when a change is decided for it
+   * (its proposal kept or not), then set by the run's no-change decisions.
+   * Proposals keep the order of the changes. The records that stand are locked
    * (`FOR SHARE`) until the output is stored: a record published over
    * meanwhile waits, and then takes its changed entries out of what was
    * linked. `state` is the done run's state, of the records that stood.
@@ -433,49 +426,15 @@ class DreamerRunModel {
   static async saveOutput(params: {
     lease: DreamerRunLease;
     organizationId: string;
-    evidence: Record<string, DreamerEvidenceVersion> | null;
+    evidence: Record<string, DreamerEvidenceVersion>;
     /**
      * `existing`: an insight of an earlier run, which gets `entries` added,
      * and its `description` and `quotes` when `revised`; else a new one,
      * stored under `id` (one that went meanwhile is stored anew under it
      * too).
      */
-    insights: Array<{
-      key: string;
-      id: string;
-      existing: boolean;
-      what: string;
-      kind: DreamerInsightKind | null;
-      description: string;
-      quotes: DreamerInsightQuote[];
-      revised: boolean;
-      entries: EntryRef[];
-    }>;
-    lessons: Array<{
-      key: string;
-      text: string;
-      changeKind: DreamerLessonChangeKind;
-      skill: string | null;
-      scope: DreamerScope;
-      whyNone: string | null;
-      whyNoneCategory: DreamerSkipReason | null;
-      insightKeys: string[];
-      entries: EntryRef[];
-    }>;
-    proposals: Array<{
-      changeKind: DreamerChangeKind;
-      scope: DreamerScope;
-      repo: string | null;
-      target: string;
-      body: DreamerProposalBody;
-      sessionsN: number;
-      sessionsM: number;
-      fingerprint: string;
-      intentKey: string;
-      /** Each with the record it reads: one no longer standing is dropped. */
-      citations: Array<DreamerCitation & { recordId: string }>;
-      lessonKeys: string[];
-    }>;
+    insights: RunOutputInsight[];
+    decisions: DreamerRunDecision[];
     state: (standing: ReadonlySet<string>) => Record<string, unknown>;
     /** What the run could not do, kept on the done run for people to read. */
     notice?: string | null;
@@ -485,167 +444,46 @@ class DreamerRunModel {
     // A millisecond apart: the read side sorts by creation time, and so
     // keeps the job's order.
     const base = Date.now();
+    const changes = params.decisions.flatMap((decision) =>
+      decision.kind === "change" ? [decision] : [],
+    );
     await fenced(params.lease, async (tx) => {
       const runs = schema.dreamerRunsTable;
 
       const standing = await standingRecords(tx, {
         organizationId,
-        // Every record the run read: its done state marks only what stood.
-        recordIds: [
-          ...new Set([
-            ...Object.keys(params.evidence ?? {}),
-            ...[...params.insights, ...params.lessons].flatMap((item) =>
-              item.entries.map((entry) => entry.recordId),
-            ),
-            ...params.insights.flatMap((insight) =>
-              insight.quotes.map((quote) => quote.recordId),
-            ),
-            ...params.proposals.flatMap((proposal) =>
-              proposal.citations.map((citation) => citation.recordId),
-            ),
-          ]),
-        ],
+        // Every record the run read: its done state marks only what stood,
+        // and a record outside its evidence never stands.
+        recordIds: Object.keys(params.evidence),
         evidence: params.evidence,
-        lock: true,
-        promptHashes: true,
       });
-      const stands = <T extends EntryRef>(entries: T[]) =>
-        entries.filter((entry) => standing.has(entry.recordId));
-      const earlier = await existingInsights(
-        tx,
-        params.insights.flatMap((insight) =>
-          insight.existing ? [insight.id] : [],
-        ),
-      );
-
-      const insightIds = new Map<string, string>();
-      for (const [k, insight] of params.insights.entries()) {
-        const entries = stands(insight.entries);
-        // A quote is its entry's text: it stands with its record.
-        const quotes = stands(insight.quotes);
-        const { id } = insight;
-        const kept = insight.existing && earlier.has(id);
-        if (!kept) {
-          // A new insight with no evidence left is not kept.
-          if (entries.length === 0) continue;
-          await tx.insert(schema.dreamerInsightsTable).values({
-            id,
-            organizationId,
-            what: insight.what,
-            kind: insight.kind,
-            description: insight.description,
-            quotes,
-            createdRunId: runId,
-            updatedRunId: runId,
-            createdAt: new Date(base + k),
-          });
-        } else if (insight.revised) {
-          // Before the entries: a revise may come with no entry added.
-          await tx
-            .update(schema.dreamerInsightsTable)
-            .set({
-              description: insight.description,
-              quotes,
-              updatedRunId: runId,
-            })
-            .where(eq(schema.dreamerInsightsTable.id, id));
-        }
-        insightIds.set(insight.key, id);
-        if (entries.length === 0) continue;
-        const added = await tx
-          .insert(schema.dreamerInsightEntriesTable)
-          .values(
-            entries.map((entry) => ({
-              ...entry,
-              insightId: id,
-              addedRunId: runId,
-            })),
-          )
-          .onConflictDoNothing()
-          .returning({ entryId: schema.dreamerInsightEntriesTable.entryId });
-        if (kept && added.length > 0) {
-          await tx
-            .update(schema.dreamerInsightsTable)
-            .set({ updatedRunId: runId })
-            .where(eq(schema.dreamerInsightsTable.id, id));
-        }
-      }
-
-      const lessonIds = new Map<string, string>();
-      for (const [k, lesson] of params.lessons.entries()) {
-        const [row] = await tx
-          .insert(schema.dreamerLessonsTable)
-          .values({
-            organizationId,
-            runId,
-            text: lesson.text,
-            changeKind: lesson.changeKind,
-            skill: lesson.skill,
-            scope: lesson.scope,
-            whyNone: lesson.whyNone,
-            whyNoneCategory: lesson.whyNoneCategory,
-            createdAt: new Date(base + k),
-          })
-          .returning({ id: schema.dreamerLessonsTable.id });
-        lessonIds.set(lesson.key, row.id);
-        const insights = lesson.insightKeys.flatMap((key) => {
-          const insightId = insightIds.get(key);
-          if (insightId) return [{ lessonId: row.id, insightId }];
-          if (params.insights.some((insight) => insight.key === key)) return [];
-          throw new Error(`The run's output names an unknown insight ${key}`);
-        });
-        if (insights.length > 0) {
-          await tx
-            .insert(schema.dreamerLessonInsightsTable)
-            .values(insights)
-            .onConflictDoNothing();
-        }
-        const entries = stands(lesson.entries);
-        if (entries.length > 0) {
-          await tx
-            .insert(schema.dreamerLessonEntriesTable)
-            .values(entries.map((entry) => ({ ...entry, lessonId: row.id })))
-            .onConflictDoNothing();
-        }
-      }
-
-      for (const [
-        k,
-        { lessonKeys, citations, ...proposal },
-      ] of params.proposals.entries()) {
-        // Each with the prompts its record holds: a retraction of them
-        // finds it after the record is gone (`dreamerEvidence.retract`).
-        const cited = citations.flatMap(({ recordId, ...citation }) => {
-          const promptHashes = standing.get(recordId);
-          return promptHashes === undefined
-            ? []
-            : [{ ...citation, promptHashes }];
-        });
-        // Its support, routing and body were measured on every piece it
-        // cites: evidence withdrawn or changed since takes it along. A later
-        // run may propose it again from what stands then.
-        if (cited.length === 0 || cited.length < citations.length) continue;
-        const [row] = await tx
-          .insert(schema.dreamerProposalsTable)
-          .values({
-            ...proposal,
-            citations: cited,
-            organizationId,
-            runId,
-            createdAt: new Date(base + k),
-          })
-          .returning({ id: schema.dreamerProposalsTable.id });
-        const links = lessonKeys.map((key) => ({
-          proposalId: row.id,
-          lessonId: required(lessonIds, key, "lesson"),
-        }));
-        if (links.length > 0) {
-          await tx
-            .insert(schema.dreamerProposalLessonsTable)
-            .values(links)
-            .onConflictDoNothing();
-        }
-      }
+      const stored = await storeInsights(tx, {
+        organizationId,
+        runId,
+        base,
+        insights: params.insights,
+        standing,
+      });
+      // A decision names insights of the run: one not stored (new, with no
+      // evidence left) takes nothing.
+      const storedInsight = (id: string) => {
+        if (stored.has(id)) return [id];
+        if (params.insights.some((insight) => insight.id === id)) return [];
+        throw new Error(`The run's output names an unknown insight ${id}`);
+      };
+      await storeDecisions(tx, {
+        runId,
+        decisions: params.decisions,
+        storedInsight,
+      });
+      await storeProposals(tx, {
+        organizationId,
+        runId,
+        base,
+        changes,
+        standing,
+        storedInsight,
+      });
       await tx
         .update(runs)
         .set({
@@ -662,6 +500,33 @@ class DreamerRunModel {
 
 export default DreamerRunModel;
 
+/**
+ * What a run decided for the insights it curated: a change, the proposal
+ * made from them, or why it made none for one.
+ */
+export type DreamerRunDecision =
+  | {
+      kind: "change";
+      changeKind: DreamerChangeKind;
+      scope: DreamerScope;
+      repo: string | null;
+      target: string;
+      body: DreamerProposalBody;
+      sessionsN: number;
+      sessionsM: number;
+      fingerprint: string;
+      intentKey: string;
+      /** Each with the record it reads: one no longer standing is dropped. */
+      citations: Array<DreamerCitation & { recordId: string }>;
+      insightIds: string[];
+    }
+  | {
+      kind: "no_change";
+      insightId: string;
+      reason: string;
+      category: DreamerSkipReason | null;
+    };
+
 // === internal ===
 
 type NewRun = {
@@ -673,13 +538,200 @@ type NewRun = {
 
 type EntryRef = { recordId: string; entryId: string };
 
-/** `stage_tokens` with `usage` added to the stage's, in one expression. */
-function plusTokens(
-  stage: DreamerRunStage,
-  usage: { inputTokens: number; outputTokens: number },
-) {
-  const column = schema.dreamerRunsTable.stageTokens;
-  return sql`jsonb_set(
+type RunOutputInsight = {
+  id: string;
+  existing: boolean;
+  what: string;
+  kind: DreamerInsightKind;
+  description: string;
+  quotes: DreamerInsightQuote[];
+  revised: boolean;
+  entries: EntryRef[];
+};
+
+type Change = Extract<DreamerRunDecision, { kind: "change" }>;
+
+/**
+ * The run's insights, of the evidence that stands: a new one with none left
+ * is not stored. An earlier one that gains an entry loses its no-change.
+ * The ids of the insights stored, new or earlier.
+ */
+async function storeInsights(
+  tx: Transaction,
+  params: {
+    organizationId: string;
+    runId: string;
+    base: number;
+    insights: RunOutputInsight[];
+    standing: ReadonlyMap<string, unknown>;
+  },
+): Promise<Set<string>> {
+  const { organizationId, runId, base, standing } = params;
+  const stands = <T extends EntryRef>(entries: T[]) =>
+    entries.filter((entry) => standing.has(entry.recordId));
+  const earlier = await existingInsights(
+    tx,
+    params.insights.flatMap((insight) =>
+      insight.existing ? [insight.id] : [],
+    ),
+  );
+  const stored = new Set<string>();
+  for (const [k, insight] of params.insights.entries()) {
+    const entries = stands(insight.entries);
+    // A quote is its entry's text: it stands with its record.
+    const quotes = stands(insight.quotes);
+    const { id } = insight;
+    const kept = insight.existing && earlier.has(id);
+    if (!kept) {
+      // A new insight with no evidence left is not kept.
+      if (entries.length === 0) continue;
+      await tx.insert(schema.dreamerInsightsTable).values({
+        id,
+        organizationId,
+        what: insight.what,
+        kind: insight.kind,
+        description: insight.description,
+        quotes,
+        createdRunId: runId,
+        updatedRunId: runId,
+        createdAt: new Date(base + k),
+      });
+    } else if (insight.revised) {
+      // Before the entries: a revise may come with no entry added.
+      await tx
+        .update(schema.dreamerInsightsTable)
+        .set({
+          description: insight.description,
+          quotes,
+          updatedRunId: runId,
+        })
+        .where(eq(schema.dreamerInsightsTable.id, id));
+    }
+    stored.add(id);
+    if (entries.length === 0) continue;
+    const added = await tx
+      .insert(schema.dreamerInsightEntriesTable)
+      .values(
+        entries.map((entry) => ({
+          ...entry,
+          insightId: id,
+          addedRunId: runId,
+        })),
+      )
+      .onConflictDoNothing()
+      .returning({ entryId: schema.dreamerInsightEntriesTable.entryId });
+    if (kept && added.length > 0) {
+      // Its no-change was decided on entries it no longer has alone.
+      await tx
+        .update(schema.dreamerInsightsTable)
+        .set({ updatedRunId: runId, noChange: null })
+        .where(eq(schema.dreamerInsightsTable.id, id));
+    }
+  }
+  return stored;
+}
+
+/**
+ * The run's decisions, which stand over the clears of `storeInsights`: a
+ * change clears the no-change of each of its insights, its proposal kept or
+ * not; then each no-change is set.
+ */
+async function storeDecisions(
+  tx: Transaction,
+  params: {
+    runId: string;
+    decisions: DreamerRunDecision[];
+    storedInsight: (id: string) => string[];
+  },
+): Promise<void> {
+  const { runId, decisions, storedInsight } = params;
+  const changed = [
+    ...new Set(
+      decisions.flatMap((decision) =>
+        decision.kind === "change"
+          ? decision.insightIds.flatMap(storedInsight)
+          : [],
+      ),
+    ),
+  ];
+  if (changed.length > 0) {
+    await tx
+      .update(schema.dreamerInsightsTable)
+      .set({ noChange: null })
+      .where(inArray(schema.dreamerInsightsTable.id, changed));
+  }
+  for (const decision of decisions) {
+    if (decision.kind !== "no_change") continue;
+    const { reason, category } = decision;
+    for (const id of storedInsight(decision.insightId)) {
+      await tx
+        .update(schema.dreamerInsightsTable)
+        .set({ noChange: { reason, category, runId } })
+        .where(eq(schema.dreamerInsightsTable.id, id));
+    }
+  }
+}
+
+/**
+ * A proposal for each change whose every citation stands, linked to its
+ * stored insights. Each keeps the millisecond of its change's index: a
+ * skipped one leaves its own unused.
+ */
+async function storeProposals(
+  tx: Transaction,
+  params: {
+    organizationId: string;
+    runId: string;
+    base: number;
+    changes: Change[];
+    standing: ReadonlyMap<string, DreamerPromptHash[] | null>;
+    storedInsight: (id: string) => string[];
+  },
+): Promise<void> {
+  const { organizationId, runId, base, standing, storedInsight } = params;
+  for (const [
+    k,
+    { kind: _, insightIds, citations, ...proposal },
+  ] of params.changes.entries()) {
+    // Each with the prompts its record holds: a retraction of them
+    // finds it after the record is gone (`dreamerEvidence.retract`).
+    const cited = citations.flatMap(({ recordId, ...citation }) => {
+      const promptHashes = standing.get(recordId);
+      return promptHashes === undefined ? [] : [{ ...citation, promptHashes }];
+    });
+    // Its support, routing and body were measured on every piece it
+    // cites: evidence withdrawn or changed since takes it along. A later
+    // run may propose it again from what stands then.
+    if (cited.length === 0 || cited.length < citations.length) continue;
+    const [row] = await tx
+      .insert(schema.dreamerProposalsTable)
+      .values({
+        ...proposal,
+        citations: cited,
+        organizationId,
+        runId,
+        createdAt: new Date(base + k),
+      })
+      .returning({ id: schema.dreamerProposalsTable.id });
+    const links = [...new Set(insightIds.flatMap(storedInsight))].map(
+      (insightId) => ({ proposalId: row.id, insightId }),
+    );
+    if (links.length > 0) {
+      await tx.insert(schema.dreamerProposalInsightsTable).values(links);
+    }
+  }
+}
+
+/** Answers a provider gave a step: how many, and their tokens. */
+export type DreamerCalls = { calls: number; usage: TokenUsage };
+
+type TokenUsage = { inputTokens: number; outputTokens: number };
+
+/** `calls_done` and the stage's `stage_tokens` with `counted` added. */
+function plusCalls(stage: DreamerRunStage, { calls, usage }: DreamerCalls) {
+  const table = schema.dreamerRunsTable;
+  const column = table.stageTokens;
+  const stageTokens = sql`jsonb_set(
     coalesce(${column}, '{}'::jsonb),
     array[${stage}::text],
     jsonb_build_object(
@@ -687,6 +739,7 @@ function plusTokens(
       'output', coalesce((${column} -> ${stage} ->> 'output')::bigint, 0) + ${usage.outputTokens}
     )
   )`;
+  return { stageTokens, callsDone: sql`${table.callsDone} + ${calls}` };
 }
 
 /**
@@ -707,6 +760,16 @@ async function fenced<T>(
 }
 
 /** Everything but the job's own state, which is the job's alone. */
+function selectRuns() {
+  return db
+    .select(runColumns)
+    .from(schema.dreamerRunsTable)
+    .leftJoin(
+      schema.usersTable,
+      eq(schema.usersTable.id, schema.dreamerRunsTable.startedByUserId),
+    );
+}
+
 const runColumns = {
   id: schema.dreamerRunsTable.id,
   seq: schema.dreamerRunsTable.seq,
@@ -727,23 +790,24 @@ const runColumns = {
 async function insertRun(tx: Transaction, params: NewRun) {
   const table = schema.dreamerRunsTable;
   const [last] = await tx
-    .select({ seq: sql<number>`coalesce(max(${table.seq}), 0)` })
+    .select({
+      seq: sql<number>`coalesce(max(${table.seq}), 0)`.mapWith(Number),
+    })
     .from(table)
     .where(eq(table.organizationId, params.organizationId));
   const [run] = await tx
     .insert(table)
-    .values({ ...params, seq: Number(last?.seq ?? 0) + 1 })
+    .values({ ...params, seq: last.seq + 1 })
     .returning({ id: table.id, seq: table.seq });
   return run;
 }
 
 /**
  * The records among `recordIds` whose evidence still stands: there, not
- * tombstoned, and (with `evidence`) as the run read them; each with the
- * hashes of its prompts when `promptHashes` asks for them (else null). With
- * `lock`, they are locked `FOR SHARE` in id order until the transaction
- * ends. Without `evidence`, the entries are not read: a checkpoint checks
- * that its records are there, not what they say.
+ * tombstoned, and (with `evidence`) as the run read them, each with the
+ * hashes of its prompts and locked `FOR SHARE` in id order until the
+ * transaction ends. Without `evidence` (a checkpoint, which checks that its
+ * records are there, not what they say), the entries are not read.
  */
 async function standingRecords(
   tx: Transaction,
@@ -751,8 +815,6 @@ async function standingRecords(
     organizationId: string;
     recordIds: string[];
     evidence: Record<string, DreamerEvidenceVersion> | null;
-    lock: boolean;
-    promptHashes: boolean;
   },
 ): Promise<Map<string, DreamerPromptHash[] | null>> {
   if (params.recordIds.length === 0) return new Map();
@@ -768,31 +830,23 @@ async function standingRecords(
     })}`,
   );
   const { evidence } = params;
-  const promptHashes = params.promptHashes
-    ? records.promptHashes
-    : sql<DreamerPromptHash[] | null>`null`;
   if (evidence === null) {
-    const query = tx
-      .select({ id: records.id, promptHashes })
-      .from(records)
-      .where(where)
-      .orderBy(asc(records.id));
-    const rows = await (params.lock ? query.for("share") : query);
-    return new Map(rows.map((row) => [row.id, row.promptHashes]));
+    const rows = await tx.select({ id: records.id }).from(records).where(where);
+    return new Map(rows.map((row) => [row.id, null]));
   }
-  const query = tx
+  const rows = await tx
     .select({
       id: records.id,
       repo: records.repo,
       day: records.day,
       tasks: records.tasks,
       problems: records.problems,
-      promptHashes,
+      promptHashes: records.promptHashes,
     })
     .from(records)
     .where(where)
-    .orderBy(asc(records.id));
-  const rows = await (params.lock ? query.for("share") : query);
+    .orderBy(asc(records.id))
+    .for("share");
   return new Map(
     rows
       .filter((row) => evidence[row.id] === evidenceVersionOf(row))
@@ -813,8 +867,13 @@ async function existingInsights(
   return new Set(rows.map((row) => row.id));
 }
 
-function required(ids: Map<string, string>, key: string, what: string) {
-  const id = ids.get(key);
-  if (!id) throw new Error(`The run's output names an unknown ${what} ${key}`);
-  return id;
+/** A failed run never resumes: its state, which quotes sessions, goes. */
+function failedRun(error: string) {
+  return {
+    status: "failed" as const,
+    error,
+    finishedAt: new Date(),
+    state: null,
+    claimToken: null,
+  };
 }

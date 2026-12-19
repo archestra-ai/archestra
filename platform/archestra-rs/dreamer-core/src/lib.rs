@@ -31,6 +31,7 @@ pub mod fit;
 pub mod grouper;
 pub mod lanes;
 pub mod partition;
+pub mod person;
 pub mod sink;
 pub mod weight;
 
@@ -45,31 +46,27 @@ pub use miner::{
 pub use prompts::{AgentScope, Prompt, curator_agent_system_prompt};
 pub use render::RENDERER_VERSION;
 pub use repo::{CanonicalRepo, NotCanonical, canonical_repo};
-pub use session::{ClaudeCode, Compaction, Event, Role, Session, SessionSource};
+pub use session::{Compaction, Event, Role, Session};
 
 use serde::{Deserialize, Serialize};
 
 /// Who a proposal is for: its one person, or the team of its repository.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum Audience {
     Personal,
     Team,
 }
 
-// Thresholds of a change, counted over the sessions of its cases. Kept in `Thresholds` for the
-// settings that store them; the agent curator's sink weighs evidence instead.
-const RULE_SESSIONS: usize = 3;
-const EDIT_SESSIONS: usize = 2;
-const SKILL_SESSIONS: usize = 3;
-const SKILL_DAYS: usize = 3;
-const SETUP_SESSIONS: usize = 2;
 /// A change is for the team when its cases come from this many people.
 const TEAM_PEOPLE: usize = 2;
 
-/// The thresholds of the steps: how much a session, an insight and each kind of change need.
-/// A field the host leaves out keeps its default, the numbers of the pipeline.
+/// The thresholds of the steps: how much a session, an insight and a team change need.
+/// A field the host leaves out keeps its default, the numbers of the pipeline; one it no longer
+/// knows (settings stored by an older version) is ignored.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(default)]
 pub struct Thresholds {
     /// A session gets a record from this many typed prompts,
@@ -78,16 +75,6 @@ pub struct Thresholds {
     pub min_minutes: usize,
     /// A new insight: entries from this many sessions.
     pub insight_sessions: usize,
-    /// A rule: cases from this many sessions.
-    pub rule_sessions: usize,
-    /// A skill edit: cases from this many sessions.
-    pub edit_sessions: usize,
-    /// A fix by a coding agent: cases from this many sessions.
-    pub setup_sessions: usize,
-    /// A new skill: cases from this many sessions,
-    pub skill_sessions: usize,
-    /// on this many days.
-    pub skill_days: usize,
     /// A change is for the team when its cases come from this many people.
     pub team_people: usize,
 }
@@ -98,11 +85,6 @@ impl Default for Thresholds {
             min_prompts: miner::MIN_PROMPTS,
             min_minutes: miner::MIN_MINUTES,
             insight_sessions: grouper::INSIGHT_SESSIONS,
-            rule_sessions: RULE_SESSIONS,
-            edit_sessions: EDIT_SESSIONS,
-            setup_sessions: SETUP_SESSIONS,
-            skill_sessions: SKILL_SESSIONS,
-            skill_days: SKILL_DAYS,
             team_people: TEAM_PEOPLE,
         }
     }
@@ -110,7 +92,7 @@ impl Default for Thresholds {
 
 /// A short hash of the prompt texts and the numbers of the steps: runs with the same version
 /// ran the same pipeline. A test fails when it is out of date.
-pub const PIPELINE_VERSION: &str = "b3d2696c105e";
+pub const PIPELINE_VERSION: &str = "ac146ccab078";
 
 /// The Miner's part of `PIPELINE_VERSION`: a record or checkpoint of another `MINER_VERSION`
 /// is reviewed again from scratch, so changing any other step keeps the Miner's cache.
@@ -119,6 +101,7 @@ pub const MINER_VERSION: &str = "8b8d5794a4f2";
 /// A model call for the host to make: send `prompt`, then pass the answer's text to `apply`
 /// with `id`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Call {
     pub id: String,
     pub prompt: Prompt,
@@ -210,6 +193,19 @@ mod tests {
             ],
             &numbers,
         )
+    }
+
+    #[test]
+    fn thresholds_stored_by_an_older_version_still_read() {
+        let stored = serde_json::json!({ "min_prompts": 5, "rule_sessions": 3, "skill_days": 3 });
+        let read: Thresholds = serde_json::from_value(stored).unwrap();
+        assert_eq!(
+            read,
+            Thresholds {
+                min_prompts: 5,
+                ..Thresholds::default()
+            }
+        );
     }
 
     #[test]

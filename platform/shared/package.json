@@ -1,6 +1,6 @@
 {
   "name": "@archestra/shared",
-  "version": "1.6.0-rc.3",
+  "version": "1.6.0-rc.5",
   "description": "",
   "type": "module",
   "sideEffects": false,
@@ -23,6 +23,7 @@
     "./connect-defaults": "./connect-defaults.ts",
     "./connection-setup": "./connection-setup.ts",
     "./citation-quotes": "./citation-quotes.ts",
+    "./dreamer": "./dreamer.ts",
     "./e2e-test-ids": "./e2e-test-ids.ts",
     "./error-reporting": "./error-reporting.ts",
     "./fixed-roles": "./fixed-roles.ts",

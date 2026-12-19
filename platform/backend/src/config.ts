@@ -1654,6 +1654,19 @@ export function parseProcessType(value: string | undefined): ProcessType {
   return "all";
 }
 
+/** Parses `ARCHESTRA_AGENT_RUNTIME_IMAGE_PREFETCH_SCOPE`: `all` or `in-use`. */
+const parseAgentImagePrefetchScope = (
+  value: string | undefined,
+): "all" | "in-use" => {
+  const scope = value?.trim().toLowerCase();
+  if (!scope || scope === "all") return "all";
+  if (scope === "in-use") return "in-use";
+  logger.warn(
+    `Invalid ARCHESTRA_AGENT_RUNTIME_IMAGE_PREFETCH_SCOPE value "${value}", using "all"`,
+  );
+  return "all";
+};
+
 /**
  * Parse a `*_RETENTION_DAYS` env var into a non-negative integer.
  * Default is 0 (retention disabled — rows are never auto-deleted).
@@ -2815,13 +2828,21 @@ const config = {
       ]),
     ) as ReturnType<typeof getAgentCatalogImages>,
     /**
-     * Pre-pull the whole catalog onto every runtime node at startup and on
+     * Pre-pull catalog images onto every runtime node at startup and on
      * each platform version, so a cold-started Agent does not wait on a
-     * multi-GB pull. Off in local development (Tilt), where it would pull
-     * every image for every release onto a laptop.
+     * multi-GB pull. See `imagePrefetchScope` for which images.
      */
     imagePrefetchEnabled:
       process.env.ARCHESTRA_AGENT_RUNTIME_IMAGE_PREFETCH_ENABLED !== "false",
+    /**
+     * Which catalog images the prefetch pulls: `all` (the default) pulls the
+     * whole catalog, so a first run of any template starts warm; `in-use`
+     * pulls only the catalog images some Agent launches, which keeps a
+     * single-node cluster (Tilt) from pulling eight multi-GB images.
+     */
+    imagePrefetchScope: parseAgentImagePrefetchScope(
+      process.env.ARCHESTRA_AGENT_RUNTIME_IMAGE_PREFETCH_SCOPE,
+    ),
     /** Fallback lifetime cap for Agent Runtime runs whose agent sets none. */
     defaultTtlHours: parsePositiveInt(
       process.env.ARCHESTRA_AGENT_RUNTIME_DEFAULT_TTL_HOURS,
@@ -2830,11 +2851,13 @@ const config = {
     /**
      * Fallback idle stop for Agent Runtime runs whose agent sets none. An idle run is
      * stopped rather than scaled to zero: its in-memory session state cannot
-     * survive the pod, so the loss is made explicit instead of silent.
+     * survive the pod, so the loss is made explicit instead of silent. The
+     * workspace volume stays, so continuing the run starts a pod on the same
+     * files; a short default gives an idle run's CPU and memory back soon.
      */
     defaultIdleTimeoutMinutes: parsePositiveInt(
       process.env.ARCHESTRA_AGENT_RUNTIME_DEFAULT_IDLE_TIMEOUT_MINUTES,
-      60,
+      15,
     ),
     /**
      * Continue a turn whose pod was lost (a node reclaimed or drained, an

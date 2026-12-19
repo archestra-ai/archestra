@@ -75,6 +75,10 @@
     "definitionHash": "dd769b39d2f06517e4ce903ef27ffe9f75191136b5f91f71ccfb59b096eeaa5b",
     "searchText": "create deployment environment for MCP servers, Kubernetes namespace, network policy, trusted image registries"
   },
+  "create_federated_credential": {
+    "definitionHash": "66ff5e9660a4ad492ebec5f7c9a89380ebf3621fa526ad98888ea743ea450e39",
+    "searchText": "create federated credential, secretless sign in with OIDC token, trust GitHub Actions or Kubernetes workload as service account, admit partner agents Workload Authorization Grant to OAuth client, claim conditions"
+  },
   "create_guardrails_repository": {
     "definitionHash": "dbd34e7a29c95419788f69bfc0b5fc896f5d455f2a00f5d9a1e1c53b193d2fb1",
     "searchText": "create private guardrails policy repository from template, seed policies and battery declarations, enable Git sync GitHub App or GitLab token, owner organization group namespace, repo name, sync interval, setup pull request merge request, policy as code version control"
@@ -124,12 +128,12 @@
     "searchText": "create credential definition metadata, storage key, personal credential just for me, organization or shared credential, GitHub App, token, API key placeholder, initial grants"
   },
   "create_schedule_trigger": {
-    "definitionHash": "30abc1bcefb1f14a0420fce8f1fd7a2a87c1b225ca16132bd19bd72305d96831",
-    "searchText": "create scheduled task, recurring agent run, cron job schedule, timezone, prompt message template, automate daily weekly report, remind agent periodically, enable schedule, project agent automation trigger, timer, auto-named schedule"
+    "definitionHash": "5c3dd91120666c8fb3342d5881e7a2c95afffa95032a3cc4275a42fcbb6a20e8",
+    "searchText": "create scheduled task, recurring agent run, cron job schedule, timezone, prompt message template, automate daily weekly report, remind agent periodically, enable schedule, project agent automation trigger, timer, auto-named schedule, run as service account, unattended automation"
   },
   "create_service_account": {
-    "definitionHash": "da8e9a426054135a0638da75dfe4b604e0a717cf65eff4027f50758fc5e9908a",
-    "searchText": "create service account machine identity for automation and API access with a role"
+    "definitionHash": "d664963796c23ae6ab8710e06e344391977e5d0cf37c5fccd45e5219b108d1c4",
+    "searchText": "create service account machine identity for automation and API access with a role, optionally acting on behalf of a person"
   },
   "create_skill": {
     "definitionHash": "cd37aa7a01d30bf1c9afa6065bb1cae33f8763d21bdaf3442a3cce63a84de939",
@@ -143,6 +147,10 @@
     "definitionHash": "5cdb59bb88a98f6dc5982180b777d59befc359f98620ad43741958f23cdc1edf",
     "searchText": "create virtual API key for LLM proxy, map provider keys, model pools, auto routers, expiry, spend cap, billing team"
   },
+  "create_workload_identity_provider": {
+    "definitionHash": "21cb7215c4fd98a0c396d386cc23b76de355fad7dc99437dc13d04c3f91a17e1",
+    "searchText": "add workload identity provider, trust token issuer, OIDC discovery metadata, JWK Set URL, paste public keys, federation for GitHub Actions Kubernetes partner agent platforms"
+  },
   "delete_agent": {
     "definitionHash": "ddc88c996cd117cd4d9319cffc3cdcfd171be8ac84d6aec6f04ade95cf4040e2",
     "searchText": "delete remove agent or MCP gateway, move to trash, restore later, unpin default agent for members and projects, clean up unused agents"
@@ -154,6 +162,10 @@
   "delete_environment": {
     "definitionHash": "658e7e613dc4a1d46fac678cbbbae50f55404e144b237348b54e7c77c65c9cad",
     "searchText": "Delete a deployment environment. Move its agents, MCP gateways, MCP servers, apps, skills and knowledge connectors to a target environment ID or Default first; all-or-nothing pre-check. Remove environment usage limits."
+  },
+  "delete_federated_credential": {
+    "definitionHash": "ad7e885966c3866a947957561cb4f13e8c749893845efcc24f48737c768c6354",
+    "searchText": "delete federated credential, revoke workload sign in, stop admitting agents, remove trust policy from service account or OAuth client"
   },
   "delete_file": {
     "definitionHash": "afebd00071980284aec287cfd493175f5967f59f4b6b63bc36a6c32042846028",
@@ -226,6 +238,10 @@
   "delete_virtual_key": {
     "definitionHash": "15086dbb6d3b85e27f65f43c552f78142d266636864970493dc441198ec4c78f",
     "searchText": "delete revoke virtual API key for LLM proxy"
+  },
+  "delete_workload_identity_provider": {
+    "definitionHash": "51f2e7a09045c9edf647a7d042396f72efaad957fa9c9ffd42826f795f2e9236",
+    "searchText": "delete remove workload identity provider, stop trusting token issuer, cleanup unused federation provider"
   },
   "delete_workspace": {
     "definitionHash": "bdddda5a288bbe6b18386d374e6d3bbb75dd9049f0cc74e33ea88ae77eabe4bf",
@@ -567,6 +583,10 @@
     "definitionHash": "1da66076456b3a1811159374c22a1bf8d13696456b95ec505e71157f59e70a82",
     "searchText": "list deployment environments for MCP servers, Kubernetes namespaces, network policy"
   },
+  "list_federated_credentials": {
+    "definitionHash": "f3e772f1c4b7e781bbc2dc6b1c13e9ab8f7b8620dc4982d25571d5eba1ac7690",
+    "searchText": "list federated credentials trust policies of a service account or OAuth client, issuer audience subject claim conditions, admits one workload or any agent, agent count"
+  },
   "list_guardrails_battery_fits": {
     "definitionHash": "345caf06abeaa59ac5fb036f36981d051d175fc016bf451be14e0528fb2d088a",
     "searchText": "list guardrail batteries compatible with MCP servers, undeclared battery suggestions, include entry, namespace aliases tool prefixes, credential variables to bind, newly covered tools, rule kinds read write approval neutral, current rule, policy setup, filter by server catalog ID"
@@ -671,6 +691,14 @@
     "definitionHash": "80725dfc38962b444eec2ea50b570c247c48760078f96bc55353438466252950",
     "searchText": "list virtual API keys for LLM proxy, mapped provider keys, model pools, auto routers, expiry, spend cap"
   },
+  "list_workload_agents": {
+    "definitionHash": "61263e4b8cb730bbb6d3989632c108dcc9330c6e5c75d27ed28ecfa94d01ba0a",
+    "searchText": "list agents admitted by a federated credential, partner agent subjects nicknames first last seen, audit Workload Authorization Grant sign ins to an OAuth client"
+  },
+  "list_workload_identity_providers": {
+    "definitionHash": "9d3a4a2c4bf2900c0bf3734583916fe8e4da8c4e74f4cd11db70cf21b9f82f01",
+    "searchText": "list workload identity providers, trusted token issuers OIDC JWKS signing keys, which service accounts and OAuth clients trust each, federation setup review"
+  },
   "llm_complete": {
     "definitionHash": "46967dbde74c1143c63fb1bda69569bb705230ae3c7fbdc087088ef3ae88333a",
     "searchText": "run LLM text completion from prompt, optional system instruction, JSON mode structured output, generate text with language model, ask AI model, summarize, rewrite, classify, chat completion, prompt response generation"
@@ -766,6 +794,10 @@
   "remove_team_member": {
     "definitionHash": "51ec41ce71ca466541543a9cd221e78470187033cfbc579e9d97566b54801f96",
     "searchText": "remove team member, kick user from team, revoke team membership, delete member from group, offboard user, manage team roster access, team id user id"
+  },
+  "remove_workload_agent": {
+    "definitionHash": "93ad352198276e488909d20a161dc08a65b3a3c4a9fc405a0cb2f37d53474459",
+    "searchText": "remove forget workload agent, revoke agent access tokens, kick partner agent off OAuth client, MCP gateway access"
   },
   "render_app": {
     "definitionHash": "e0b772ef7d2a1c213217d6f6e7d253bac5b664664c9f1d12ef7da61b2b5caa9f",
@@ -903,6 +935,10 @@
     "definitionHash": "c20f0e5f043159b0ab8482f2d7d66f1b2ba65fe3d49b52128f53fa09a477d1d1",
     "searchText": "edit deployment environment, rename, namespace, network policy, image validation, resource defaults"
   },
+  "update_federated_credential": {
+    "definitionHash": "abf1d28fc2a9ff7e49f4bf379b03ab720ad348c1709a13e346ed513584778211",
+    "searchText": "edit federated credential, change audience subject claim conditions, switch provider, rename, revoke issued tokens"
+  },
   "update_guardrails_policy": {
     "definitionHash": "2df157c180637f00cb1021ff4728a2d6a7cf669314661e81976c3681ef29e0ce",
     "searchText": "publish update guardrails policy organization.appa.toml, apply edits or full rewrite, save policy revision, open pull request or GitLab merge request via Git sync, auto merge after checks pass, diff changed lines, enable enforcement, AI safety rules configuration, expected revision"
@@ -980,8 +1016,8 @@
     "searchText": "change security settings, default tool guardrails, chat file uploads, built-in browser Playwright toggle, unauthenticated LLM proxy requests, keep media in logs, block unpriced models without price, new apps disabled locked by default"
   },
   "update_service_account": {
-    "definitionHash": "f82566e4823e2b2de291ac9f433aa3fb2c7cae695119f38a482b4fd8f730aab9",
-    "searchText": "edit service account, rename, change role, disable enable"
+    "definitionHash": "1672bf2d527b866e9342ba490d98efd1c6a7a2627eb44c1266f6096725941770",
+    "searchText": "edit service account, rename, change role, disable enable, act on behalf of a person, delegate to user"
   },
   "update_skill": {
     "definitionHash": "fd69b8f05df9e6f4f9febda1fbb9aed66898b912b0d97637b215dd4097cca354",
@@ -994,6 +1030,10 @@
   "update_virtual_key": {
     "definitionHash": "921959f3579667f738bec5c60092a0d58154e59307c310feecf3ea33809b19eb",
     "searchText": "edit virtual API key, rename, provider key mappings, model pools, auto routers, expiry, spend cap, labels"
+  },
+  "update_workload_identity_provider": {
+    "definitionHash": "c93179612b55f97c508c936016e10921461de0640f0bb26240b4d277e965efed",
+    "searchText": "edit workload identity provider, rename, change issuer, rotate signing keys, switch JWKS source, revoke issued tokens"
   },
   "upload_file": {
     "definitionHash": "4ee4d243e8865cf0c40673e4996d70fa8ab0805ec68add042604022520b52505",

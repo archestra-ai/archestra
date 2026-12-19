@@ -125,3 +125,4 @@ export * from "./user-limit-usage";
 export * from "./user-token";
 export * from "./virtual-api-key";
 export * from "./visibility";
+export * from "./workload-grant-mcp-auth";

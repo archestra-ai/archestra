@@ -1,19 +1,22 @@
-import { and, desc, eq, isNotNull, type SQL, sql } from "drizzle-orm";
-import db, { schema } from "@/database";
 import type {
   DreamerChangeKind,
+  DreamerHandoffOwner,
   DreamerLabelTarget,
+  DreamerScope,
+} from "@archestra/shared/dreamer";
+import { and, desc, eq, sql } from "drizzle-orm";
+import db, { schema } from "@/database";
+import type {
   DreamerPieceRef,
   DreamerPieceSnapshot,
   DreamerPromptHash,
-  DreamerScope,
 } from "@/types/dreamer";
-import { type DreamerPieceId, proposalRecordIds } from "./dreamer-evidence";
+import type { DreamerPieceId } from "./dreamer-evidence";
 
 /**
  * What people said `bad` to on one canonical repo (or on none), for the
- * Curator: the organization's, never one person's. A label from before
- * labels kept what their item was is left out: where it belongs is unknown.
+ * Curator: the organization's, never one person's. A label whose item was
+ * gone when it was set is left out: where it belongs is unknown.
  */
 export const dreamerFeedback = {
   async forCuratorScope(params: {
@@ -25,12 +28,6 @@ export const dreamerFeedback = {
     const labels = schema.dreamerLabelsTable;
     const proposals = schema.dreamerProposalsTable;
     const insights = schema.dreamerInsightsTable;
-    const inScope = and(
-      eq(labels.organizationId, params.organizationId),
-      eq(labels.label, "bad"),
-      isNotNull(labels.scope),
-      sameRepo(labels.canonicalRepo, params.canonicalRepo),
-    );
     const rows = await db
       .select({
         targetType: labels.targetType,
@@ -40,6 +37,14 @@ export const dreamerFeedback = {
         labeledAt: labels.updatedAt,
         changeKind: proposals.changeKind,
         proposalTarget: proposals.target,
+        proposalScope: proposals.scope,
+        /** Whom a dismissed handoff was for. */
+        recipient: sql<DreamerHandoffOwner | null>`${proposals.body} -> 'handoff' ->> 'owner'`,
+        /** The other files of a dismissed multi-file setup. */
+        additionalTargets: sql<string[]>`coalesce((
+          select array_agg(f.e ->> 'path') from jsonb_array_elements(
+            coalesce(${proposals.body} -> 'additional_files', '[]'::jsonb)) f(e)
+        ), '{}'::text[])`,
         insightWhat: insights.what,
         recordIds: sql<string[]>`coalesce(case ${labels.targetType}
           when 'insight' then (
@@ -49,11 +54,12 @@ export const dreamerFeedback = {
           when 'proposal' then (
             select array_agg(distinct fpr.record_id::text order by fpr.record_id::text)
             from (
-              ${proposalRecordIds(sql`${proposals.id}`)}
+              select fpie.record_id from ${schema.dreamerProposalInsightsTable} fpi
+              join ${schema.dreamerInsightEntriesTable} fpie on fpie.insight_id = fpi.insight_id
+              where fpi.proposal_id = ${proposals.id}
               union
               select fcr.id from ${schema.dreamerRecordsTable} fcr
-              join jsonb_array_elements(case when jsonb_typeof(${proposals.citations}) = 'array'
-                then ${proposals.citations} else '[]'::jsonb end) fce(e)
+              join jsonb_array_elements(${proposals.citations}) fce(e)
                 on fcr.organization_id = ${proposals.organizationId}
                 and fcr.user_id = fce.e ->> 'userId'
                 and fcr.session_id = fce.e ->> 'pieceKey'
@@ -77,7 +83,15 @@ export const dreamerFeedback = {
           eq(insights.organizationId, labels.organizationId),
         ),
       )
-      .where(inScope)
+      .where(
+        and(
+          eq(labels.organizationId, params.organizationId),
+          eq(labels.label, "bad"),
+          params.canonicalRepo === null
+            ? sql`${labels.canonicalRepo} is null`
+            : eq(labels.canonicalRepo, params.canonicalRepo),
+        ),
+      )
       .orderBy(desc(labels.updatedAt), desc(labels.id));
 
     return {
@@ -89,13 +103,21 @@ export const dreamerFeedback = {
                 targetId: row.targetId,
                 changeKind: row.changeKind,
                 target: row.proposalTarget,
+                additionalTargets: row.additionalTargets,
+                recipient: row.recipient,
                 pieces: refsOf(row.pieces),
                 prompts: intentPromptsOf(row.pieces),
               },
             ]
           : [],
       ),
+      // A personal handoff's comment is about one person's own work: it may
+      // keep the same handoff from coming back, but no curator reads it.
       rejected: rows
+        .filter(
+          (row) =>
+            !(row.changeKind === "handoff" && row.proposalScope === "personal"),
+        )
         .slice(0, params.limit ?? REJECTED_EDITS_LIMIT)
         .map((row) => ({
           targetType: row.targetType,
@@ -142,8 +164,15 @@ export type DreamerDismissedIntent = {
   targetId: string;
   /** The dismissed proposal's kind; null for an insight or a proposal since deleted. */
   changeKind: DreamerChangeKind | null;
-  /** The dismissed proposal's destination path; null as `changeKind` is. */
+  /**
+   * The dismissed proposal's destination path, or for a handoff its repo or
+   * `personal`; null as `changeKind` is.
+   */
   target: string | null;
+  /** The other files of a dismissed multi-file setup. */
+  additionalTargets: string[];
+  /** Whom a dismissed handoff was for; null for any other item. */
+  recipient: DreamerHandoffOwner | null;
   pieces: DreamerPieceRef[];
   /** The prompts behind the dismissed entries; null when unknown. */
   prompts: DreamerIntentPrompt[] | null;
@@ -157,7 +186,7 @@ export type DreamerRejectedEdit = {
   /** The proposal's target, or the insight's text; null once the item is gone. */
   target: string | null;
   feedback: string;
-  /** The pieces the item cited when it was labeled; none for a legacy label. */
+  /** The pieces the item cited when it was labeled. */
   pieces: DreamerPieceRef[];
   /**
    * The records the item rests on now (an insight's entries', a proposal's
@@ -250,11 +279,4 @@ const REJECTED_EDITS_LIMIT = 20;
  */
 function refsOf(pieces: DreamerPieceRef[]): DreamerPieceRef[] {
   return pieces.map(({ userId, pieceKey }) => ({ userId, pieceKey }));
-}
-
-function sameRepo(
-  column: typeof schema.dreamerLabelsTable.canonicalRepo,
-  repo: string | null,
-): SQL {
-  return repo === null ? sql`${column} is null` : eq(column, repo);
 }

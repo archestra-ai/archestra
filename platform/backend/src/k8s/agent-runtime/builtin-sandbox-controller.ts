@@ -8,6 +8,7 @@ import {
   isK8sNotFoundError,
 } from "@/k8s/shared";
 import logger from "@/logging";
+import { podHasNotStarted } from "./startup-phase";
 
 /**
  * The controller behind Agent Runtime.
@@ -777,10 +778,28 @@ class BuiltinSandboxController {
     const { spec } = sandbox.object;
     const expired = isExpired(sandbox.object);
     if (expired || spec.operatingMode === "Suspended") {
-      if (pod && !pod.metadata?.deletionTimestamp) {
+      // A pod that has not started (still pulling its image) goes at once:
+      // deleted gracefully it stays Terminating until the pull ends, and a
+      // retry of the run waits for it under the same name.
+      const unstarted = pod ? podHasNotStarted(pod) : false;
+      if (pod && (!pod.metadata?.deletionTimestamp || unstarted)) {
         await this.coreApi
-          .deleteNamespacedPod({ name: sandboxName, namespace })
-          .catch(ignoreNotFound);
+          .deleteNamespacedPod({
+            name: sandboxName,
+            namespace,
+            // In the body: with a body, the query's grace period is not used.
+            ...(unstarted && {
+              body: {
+                gracePeriodSeconds: 0,
+                preconditions: { uid: pod.metadata?.uid },
+              },
+            }),
+          })
+          // A conflict: the pod read here is already gone and replaced.
+          .catch((error) => {
+            if (!isK8sNotFoundError(error) && !isK8sConflictError(error))
+              throw error;
+          });
       }
       // An expired sandbox keeps its volume and gives up its address, also
       // when it was suspended (no pod) before it expired.

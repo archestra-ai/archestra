@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 // SPDX-FileCopyrightText: 2026 Archestra Inc.
 import type { JSONWebKeySet } from "jose";
-import type { Agent as UndiciAgent } from "undici";
+import type { Dispatcher } from "undici";
 import { LRUCacheManager } from "@/cache-manager";
 import {
   createPinnedOutboundDispatcher,
@@ -30,9 +30,19 @@ export class OidcIssuerKeysError extends Error {
   }
 }
 
+/** Where an issuer's signing keys are published. */
+export type IssuerKeySource =
+  /**
+   * The issuer's OIDC discovery document, or failing that its RFC 8414
+   * authorization server metadata, names its JWKS.
+   */
+  | { kind: "issuer_metadata"; issuer: string }
+  /** A JWK Set URL an administrator entered. */
+  | { kind: "jwks_url"; url: string };
+
 /**
- * The signing keys of OIDC issuers named in federated credentials, read from
- * the issuer's discovery document and JWKS.
+ * The signing keys of issuers named in trust policies (federated credentials
+ * and workload identity providers), read from the issuer's metadata and JWKS.
  *
  * Every fetch is SSRF-hardened: https only, the host resolved once and refused
  * when any answer is private, loopback or link-local, the connection pinned to
@@ -53,15 +63,18 @@ class OidcIssuerKeys {
   private inFlight = new Map<string, Promise<JSONWebKeySet>>();
 
   /**
-   * The issuer's key set. With `refresh`, a cached copy older than a minute
-   * is fetched again: an unknown `kid` usually means the issuer rotated keys,
-   * and the minute keeps forged `kid`s from making us hammer the issuer.
+   * The key set a source publishes, cached per source: two trust policies
+   * share keys only when they read them from the same place. With `refresh`,
+   * a cached copy older than a minute is fetched again: an unknown `kid`
+   * usually means the issuer rotated keys, and the minute keeps forged `kid`s
+   * from making us hammer the issuer.
    */
-  async getKeySet(
-    issuer: string,
+  async getKeySetFrom(
+    source: IssuerKeySource,
     options: { refresh?: boolean } = {},
   ): Promise<JSONWebKeySet> {
-    const cached = this.cache.get(issuer);
+    const key = cacheKeyOf(source);
+    const cached = this.cache.get(key);
     if (
       cached &&
       !(options.refresh && Date.now() - cached.fetchedAt > MIN_REFRESH_MS)
@@ -69,27 +82,27 @@ class OidcIssuerKeys {
       return cached.keys;
     // An issuer that just failed is not asked again for a while, so tokens
     // naming an issuer that is down cannot each start a fetch.
-    const failure = this.failures.get(issuer);
+    const failure = this.failures.get(key);
     if (failure) {
       if (cached) return cached.keys;
       throw new OidcIssuerKeysError(failure);
     }
 
     // Requests arriving together share one fetch.
-    const pending = this.inFlight.get(issuer);
+    const pending = this.inFlight.get(key);
     if (pending) return pending;
-    const fetching = fetchIssuerKeys(issuer)
+    const fetching = fetchSourceKeys(source)
       .then((keys) => {
-        this.cache.set(issuer, { keys, fetchedAt: Date.now() });
+        this.cache.set(key, { keys, fetchedAt: Date.now() });
         return keys;
       })
       .catch((error: unknown) => {
         if (error instanceof OidcIssuerKeysError)
-          this.failures.set(issuer, error.reason);
+          this.failures.set(key, error.reason);
         throw error;
       })
-      .finally(() => this.inFlight.delete(issuer));
-    this.inFlight.set(issuer, fetching);
+      .finally(() => this.inFlight.delete(key));
+    this.inFlight.set(key, fetching);
     return fetching;
   }
 
@@ -105,21 +118,80 @@ export const oidcIssuerKeys = new OidcIssuerKeys();
 
 type CachedKeys = { keys: JSONWebKeySet; fetchedAt: number };
 
-async function fetchIssuerKeys(issuer: string): Promise<JSONWebKeySet> {
-  const discoveryUrl = `${issuer.replace(/\/+$/, "")}/.well-known/openid-configuration`;
-  const discovery = await fetchJson(discoveryUrl, "discovery");
+/** The cache entry of a source, prefixed by kind so no URL can stand in for an issuer. */
+function cacheKeyOf(source: IssuerKeySource): string {
+  switch (source.kind) {
+    case "issuer_metadata":
+      return `issuer_metadata ${source.issuer}`;
+    case "jwks_url":
+      return `jwks_url ${source.url}`;
+  }
+}
+
+async function fetchSourceKeys(
+  source: IssuerKeySource,
+): Promise<JSONWebKeySet> {
+  switch (source.kind) {
+    case "issuer_metadata":
+      return fetchJwks(await discoverJwksUriFromMetadata(source.issuer));
+    case "jwks_url":
+      return fetchJwks(source.url);
+  }
+}
+
+function oidcDiscoveryUrl(issuer: string): string {
+  return `${issuer.replace(/\/+$/, "")}/.well-known/openid-configuration`;
+}
+
+/**
+ * RFC 8414 section 3.1: the well-known segment goes between the host and the
+ * issuer's path, not after it.
+ */
+function authorizationServerMetadataUrl(issuer: string): string {
+  const url = new URL(issuer);
+  const path = url.pathname.replace(/\/+$/, "");
+  return `${url.origin}/.well-known/oauth-authorization-server${path}`;
+}
+
+/**
+ * OIDC discovery first; an issuer that does not publish it (HTTP 404) is
+ * asked for its RFC 8414 metadata instead. Any other failure stands: a
+ * discovery document that exists but is wrong is not second-guessed.
+ */
+async function discoverJwksUriFromMetadata(issuer: string): Promise<string> {
+  try {
+    return await discoverJwksUri(issuer, oidcDiscoveryUrl(issuer));
+  } catch (error) {
+    if (
+      !(error instanceof OidcIssuerKeysError) ||
+      error.reason !== "discovery returned HTTP 404"
+    )
+      throw error;
+  }
+  return discoverJwksUri(issuer, authorizationServerMetadataUrl(issuer));
+}
+
+async function discoverJwksUri(
+  issuer: string,
+  metadataUrl: string,
+): Promise<string> {
+  const discovery = await fetchJson(metadataUrl, "discovery");
   if (!isRecord(discovery))
     throw new OidcIssuerKeysError("discovery document is not a JSON object");
-  // OIDC Discovery 1.0 section 4.3: the document must name the issuer it was
-  // fetched for, or its keys could vouch for another one.
+  // OIDC Discovery 1.0 section 4.3 and RFC 8414 section 3.3: the document
+  // must name the issuer it was fetched for, or its keys could vouch for
+  // another one.
   if (discovery.issuer !== issuer)
     throw new OidcIssuerKeysError(
       "discovery document names a different issuer",
     );
   if (typeof discovery.jwks_uri !== "string")
     throw new OidcIssuerKeysError("discovery document has no jwks_uri");
+  return discovery.jwks_uri;
+}
 
-  const jwks = await fetchJson(discovery.jwks_uri, "jwks");
+async function fetchJwks(jwksUrl: string): Promise<JSONWebKeySet> {
+  const jwks = await fetchJson(jwksUrl, "jwks");
   if (!isRecord(jwks) || !Array.isArray(jwks.keys))
     throw new OidcIssuerKeysError("JWKS has no keys array");
   const keys = jwks.keys.filter(isRecord).slice(0, MAX_KEYS);
@@ -145,7 +217,7 @@ async function fetchJson(
           ? `${what} host did not resolve`
           : `${what} host resolves to a private or loopback address`,
       );
-    const dispatcher: UndiciAgent = pinned.dispatcher;
+    const dispatcher: Dispatcher = pinned.dispatcher;
     try {
       let response: Response;
       try {

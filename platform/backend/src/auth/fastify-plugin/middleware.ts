@@ -34,6 +34,7 @@ import {
   HEALTH_PATH,
   INCOMING_EMAIL_WEBHOOK_PREFIX,
   isLlmProxyPath,
+  MCP_OAUTH_CLIENT_METADATA_PATH,
   METRICS_PATH,
   MFILES_VAF_ADD_ON_PACKAGE_PATH,
   MFILES_VAF_ADD_ON_SCRIPT_PATH,
@@ -45,6 +46,8 @@ import {
   SKILL_MARKETPLACE_PREFIX,
   SKILL_MARKETPLACE_STATIC_PATH,
   SPIFFE_ISSUER_PATH,
+  WORKLOAD_GRANT_ISSUER_METADATA_PATH,
+  WORKLOAD_GRANT_ISSUER_PATH,
   WELL_KNOWN_ACME_PREFIX,
   WELL_KNOWN_OAUTH_PREFIX,
   WORKLOAD_IDENTITY_TOKEN_PATH,
@@ -237,7 +240,7 @@ export class Authnz {
       // which the routes check.
       ((isGetOrHead || method === "PUT") &&
         url.startsWith("/api/session-uploads/")) ||
-      // So do its reads and reports of personal Dreamer proposals.
+      // So do its calls for Dreamer proposals.
       ((isGetOrHead || method === "PUT") &&
         url.startsWith("/api/dreamer-device/")) ||
       // Tunnel client of a desktop device: the tunnel endpoints check the
@@ -301,6 +304,15 @@ export class Authnz {
       // The SPIFFE issuer's discovery document, key set and trust bundle are
       // public by design: verifiers fetch them to trust agents' JWT-SVIDs.
       (isGetOrHead && url.startsWith(`${SPIFFE_ISSUER_PATH}/`)) ||
+      // The issuers of agents' Workload Authorization Grants: public
+      // metadata and keys, like the SPIFFE issuer's.
+      (isGetOrHead &&
+        (url.startsWith(`${WORKLOAD_GRANT_ISSUER_PATH}/`) ||
+          url.startsWith(`${WORKLOAD_GRANT_ISSUER_METADATA_PATH}/`))) ||
+      // This instance's OAuth Client ID Metadata Document: remote MCP
+      // servers' authorization servers fetch it without credentials. It holds
+      // no secret, only the client's name and redirect URI.
+      (isGetOrHead && url === MCP_OAUTH_CLIENT_METADATA_PATH) ||
       // Public existence check for connected remotes (Claude Code startup
       // guard) — the querystring rides along on request.url
       (isGetOrHead &&

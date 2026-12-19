@@ -42,7 +42,7 @@ jobs:
 
       # gcloud for GKE credentials only; images live on GHCR.
       - name: Authenticate to Google Cloud
-        uses: archestra-ai/.github/actions/google-auth@v1.48.0
+        uses: archestra-ai/.github/actions/google-auth@v1.50.0
         with:
           service_account: ${{ secrets.DEVELOPMENT_GCP_DEPLOY_SERVICE_ACCOUNT_NAME || vars.DEVELOPMENT_GCP_DEPLOY_SERVICE_ACCOUNT_NAME }}
           workload_identity_provider: ${{ secrets.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER || vars.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER }}
@@ -137,15 +137,15 @@ jobs:
   # before a release does. The docker run image above stays: it carries the
   # previous build's frontend chunks, and docker run testers use it.
   #
-  # Built after the docker run image, from that image's registry cache for this
-  # same commit: the two targets share every heavy stage (builder, runtime), so
-  # only the small slim-only stages run here instead of a second full build.
-  # Image scanning builds platform-slim from the same cache.
+  # Built alongside the docker run image, not after it: this is the image the
+  # deploy waits for, so it must not queue behind a second build and runner.
+  # It reads the docker run image's registry cache (the two targets share every
+  # heavy stage), which holds the previous main commit's layers. Image scanning
+  # builds platform-slim from the same cache.
   publish-dev-platform-slim-image:
     name: Build Platform Slim Dev Docker Image
     needs:
       - resolve-previous-platform-image
-      - publish-dev-platform-image
     permissions:
       contents: read # Required to checkout the repository and build the image.
       packages: write # Publish development images and build caches to GHCR.

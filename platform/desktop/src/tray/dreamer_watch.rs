@@ -1,0 +1,62 @@
+//! The Dreamer proposals whose Apply button was clicked on their page: a
+//! long poll that Archestra answers as soon as one waits for this computer,
+//! as the MCP bridge waits for its MCP messages. Each is written to the
+//! files here at once ([`crate::dreamer::apply_waiting`]), and then
+//! `changed` brings the menu up to date.
+//!
+//! The polls carry the device key, which is in the credential store of the
+//! system: the tray icon does not read it (on macOS its app is another
+//! program than `archestra` for the Keychain, which would ask the person for
+//! their password). So `archestra dreamer watch` polls, as a child of the
+//! tray icon for as long as the tray icon runs, and prints a line for each
+//! apply. Its stdin is a pipe that ends with the tray icon, and so does it.
+
+use std::io::{BufRead, BufReader};
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::time::Duration;
+
+/// The pause before the watch starts again after it ended.
+const RESTART: Duration = Duration::from_secs(15);
+
+/// Starts the watch, and starts it again whenever it ends.
+pub fn start(home: &Path, changed: impl Fn() + Send + 'static) {
+    let home = home.to_owned();
+    std::thread::spawn(move || {
+        loop {
+            if let Err(error) = watch(&home, &changed) {
+                tracing::warn!(%error, "the tray icon cannot wait for Dreamer proposals");
+            }
+            std::thread::sleep(RESTART);
+        }
+    });
+}
+
+/// One run of `archestra dreamer watch`, until it ends.
+fn watch(home: &Path, changed: &impl Fn()) -> std::io::Result<()> {
+    let mut command = Command::new(super::program_to_start(home));
+    command
+        .args(["dreamer", "watch"])
+        // Held until the watch ends: the pipe ends with the tray icon.
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // A run from the tray icon never opens a console window.
+        command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+    }
+    let mut child = command.spawn()?;
+    let _stdin = child.stdin.take();
+    if let Some(stdout) = child.stdout.take() {
+        for line in BufReader::new(stdout).lines() {
+            if line?.trim() == "applied" {
+                changed();
+            }
+        }
+    }
+    let status = child.wait()?;
+    tracing::debug!(%status, "the watch of the Dreamer proposals ended");
+    Ok(())
+}

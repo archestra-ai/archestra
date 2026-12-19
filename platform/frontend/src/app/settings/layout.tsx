@@ -18,6 +18,7 @@ import {
 } from "./_parts/settings-breadcrumb";
 import { AgentsSubnav } from "./agents/_parts/agents-navigation";
 import { AppearanceSubnav } from "./appearance/_parts/appearance-navigation";
+import { IdentityProviderPagesSubnav } from "./identity-providers/_parts/identity-provider-pages";
 import { MessagingProvidersSubnav } from "./messaging-channels/_parts/messaging-providers";
 import { resolveSettingsSection, useSettingsTabs } from "./settings-tabs";
 import { useCanManageInvitations } from "./users/use-can-manage-invitations";
@@ -73,9 +74,14 @@ const PAGE_CONFIG: Record<
       "Manage deployment environments — namespaces, network egress, and access. Environments also isolate which tools and knowledge agents and gateways can use, and scope cost limits.",
   },
   "/settings/identity-providers": {
-    title: "Identity Providers",
+    title: "Single Sign-On",
     description:
       "Configure SSO, linked downstream IdPs, and identity provider integrations.",
+  },
+  "/settings/identity-providers/workload-identity": {
+    title: "Workload Identity",
+    description:
+      "The token issuers whose CI jobs, clusters, and agents may sign in as a service account or OAuth client without a secret.",
   },
   "/settings/knowledge": {
     title: "Knowledge",
@@ -320,7 +326,9 @@ export default function SettingsLayout({
                     ? { ...tab, subnav: <AppearanceSubnav /> }
                     : tab.href === "/settings/agents"
                       ? { ...tab, subnav: <AgentsSubnav /> }
-                      : tab,
+                      : tab.href === "/settings/identity-providers"
+                        ? { ...tab, subnav: <IdentityProviderPagesSubnav /> }
+                        : tab,
               )}
               activeHref={sectionHref}
             />

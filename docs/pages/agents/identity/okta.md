@@ -44,7 +44,7 @@ Register one AI agent per Archestra agent. Its client ID, which starts with `wlp
 
 ## Turn It On in Archestra
 
-1. Go to **Settings → Identity Providers**, click **Edit** on **Okta**, and open **Tool Access**.
+1. Go to **Settings → Identity Providers → Single Sign-On**, click **Edit** on **Okta**, and open **Tool Access**.
 2. Under **Agent Identities**, paste the private key into **Agent Private Key** and its key ID into **Key ID**.
 3. Click **Update Provider**.
 

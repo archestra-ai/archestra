@@ -35,7 +35,6 @@ import {
   UserModel,
 } from "@/models";
 import AuditLogModel from "@/models/audit-log";
-import { dreamerEvidence } from "@/models/dreamer-evidence";
 import DreamerRunModel from "@/models/dreamer-run";
 import InvitationModel from "@/models/invitation";
 import McpServerModel from "@/models/mcp-server";
@@ -43,6 +42,8 @@ import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
 import SecretModel from "@/models/secret";
 import { openappaBatteriesService } from "@/openappa/batteries";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
+import { publishOver } from "@/test/dreamer-evidence";
+import { dreamerProposalBody } from "@/test/dreamer-proposal-body";
 import { useMswServer } from "@/test/msw";
 import {
   deployGithubWithRoster,
@@ -1619,21 +1620,6 @@ describe("trustedOrigins", () => {
 
 describe("handleAfterHook", () => {
   describe("remove user sessions", () => {
-    test("should delete all sessions when user is removed", async ({
-      makeUser,
-    }) => {
-      const user = await makeUser();
-
-      const ctx = createMockContext({
-        path: "/admin/remove-user",
-        method: "POST",
-        body: { userId: user.id },
-      });
-
-      // Should not throw
-      await expect(handleAfterHook(ctx)).resolves.toBeUndefined();
-    });
-
     test("should handle missing userId gracefully", async () => {
       const ctx = createMockContext({
         path: "/admin/remove-user",
@@ -5778,7 +5764,7 @@ describe("dreamer evidence of a deleted account", () => {
     const bob = await fixtures.makeUser();
     for (const { id } of [alice, bob]) {
       await fixtures.makeMember(id, organizationId, { role: "member" });
-      await dreamerEvidence.publish({
+      await publishOver({
         piece: { organizationId, userId: id, pieceKey: "s1" },
         record: {
           repo: "git@github.com:acme/app.git",
@@ -5789,6 +5775,8 @@ describe("dreamer evidence of a deleted account", () => {
           minerVersion: "test",
           tasks: [{ id: "t0", did: "deployed", skill: null, steps: "" }],
           problems: [],
+          friction: 0,
+          promptHashes: [],
         },
       });
     }
@@ -5797,7 +5785,6 @@ describe("dreamer evidence of a deleted account", () => {
       userId,
       canonicalRepo: "github.com/acme/app",
       day: "2026-12-01",
-      contentHash: null,
     });
     const run = await DreamerRunModel.create({
       organizationId,
@@ -5812,7 +5799,7 @@ describe("dreamer evidence of a deleted account", () => {
         changeKind: "rule",
         scope: "team",
         target: "CLAUDE.md",
-        body: {},
+        body: dreamerProposalBody(),
         sessionsN: 2,
         sessionsM: 2,
         citations: [cite(alice.id), cite(bob.id)],

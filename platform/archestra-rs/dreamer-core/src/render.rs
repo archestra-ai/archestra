@@ -202,24 +202,14 @@ fn assistant_text(text: &str) -> String {
     let mut out: Vec<String> = Vec::new();
     for b in blocks(text) {
         match b {
+            Block::Code { lang, body, .. } if body.len() > CODE_LINES => out.push(match lang {
+                "" => format!("[code: {} lines]", body.len()),
+                lang => format!("[code: {} lines, {lang}]", body.len()),
+            }),
             Block::Code {
-                open,
-                lang,
-                body,
-                close,
-            } => {
-                if body.len() > CODE_LINES {
-                    out.push(match lang {
-                        "" => format!("[code: {} lines]", body.len()),
-                        lang => format!("[code: {} lines, {lang}]", body.len()),
-                    });
-                } else {
-                    out.push(open.to_owned());
-                    out.extend(body.iter().map(|l| (*l).to_owned()));
-                    out.extend(close.map(str::to_owned));
-                }
+                open, body, close, ..
             }
-            Block::Pasted { open, body, close } => {
+            | Block::Pasted { open, body, close } => {
                 out.push(open.to_owned());
                 out.extend(body.iter().map(|l| (*l).to_owned()));
                 out.extend(close.map(str::to_owned));

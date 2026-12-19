@@ -11,15 +11,15 @@ use rig_core::completion::message::{
     AssistantContent, ToolCall, ToolChoice, ToolFunction, ToolName, ToolResultContent, UserContent,
 };
 use rig_core::completion::{Message, ToolDefinition};
-use serde::Serialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 
 use crate::ipc::{
-    BearerToken, ChatTurnReply, ChatTurnRequest, HostToolName, HostToolReply, HostToolRequest,
-    JsonObject, TurnPurpose, WireMessage, WireTool, WireToolCall, WireToolChoice,
+    BearerToken, ChatTurnReply, ChatTurnRequest, ErrorReply, HostToolName, HostToolReply,
+    HostToolRequest, JsonObject, TurnPurpose, WireMessage, WireTool, WireToolCall, WireToolChoice,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -109,7 +109,7 @@ impl CompactionBackoff {
     }
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -173,14 +173,11 @@ impl HostLink {
         if read == 0 {
             return Err(RelayError::NoReply);
         }
-        let mut reply: JsonObject = serde_json::from_str(&line).map_err(RelayError::Decode)?;
-        if let Some(error) = reply.remove("error") {
-            return Err(RelayError::Host(match error {
-                Value::String(message) => message,
-                other => other.to_string(),
-            }));
+        let reply: Value = serde_json::from_str(&line).map_err(RelayError::Decode)?;
+        if let Ok(ErrorReply { error }) = ErrorReply::deserialize(&reply) {
+            return Err(RelayError::Host(error));
         }
-        serde_json::from_value(Value::Object(reply)).map_err(RelayError::Decode)
+        serde_json::from_value(reply).map_err(RelayError::Decode)
     }
 
     /// Runs one host tool for the model's call. `None` id: the call was not in the latest turn.

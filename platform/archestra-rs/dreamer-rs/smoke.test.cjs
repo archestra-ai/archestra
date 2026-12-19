@@ -147,7 +147,7 @@ assert.throws(() => dreamer.lanesReconcile(lanePlan, "[]"), {
 // A Grouper state persisted by the v1 pipeline is refused with a coded error,
 // so the host starts the stage again instead of resuming a mixed state.
 const legacyGrouper =
-  '{"entries":{"aaaa1111:t0":{"id":"aaaa1111:t0","kind":"task","session":"aaaa1111-2222","day":"2026-01-01","repo":"","project":"no repo","person":"dev","text":"released","quote":"","needed":"","skill":""}},"insights":[{"id":"I001","what":"releases","entries":["aaaa1111:t0"]}],"batches":[["bbbb1111:t0"]],"done":0,"total_sessions":2,"last_id":1,"thresholds":{"min_prompts":2,"min_minutes":1,"insight_sessions":2,"rule_sessions":3,"edit_sessions":2,"setup_sessions":2,"skill_sessions":3,"skill_days":3,"team_people":2}}';
+  '{"entries":{"aaaa1111:t0":{"id":"aaaa1111:t0","kind":"task","session":"aaaa1111-2222","day":"2026-01-01","repo":"","project":"no repo","person":"dev","text":"released","quote":"","needed":"","skill":""}},"insights":[{"id":"I001","what":"releases","entries":["aaaa1111:t0"]}],"batches":[["bbbb1111:t0"]],"done":0,"total_sessions":2,"last_id":1,"thresholds":{"min_prompts":2,"min_minutes":1,"insight_sessions":2,"team_people":2}}';
 assert.throws(() => dreamer.grouperNextCall(legacyGrouper), {
   code: "ARCHESTRA_DREAMER_INVALID_INPUT",
 });
@@ -177,7 +177,7 @@ const [answer] = JSON.parse(
 );
 assert.deepEqual(answer.support, { supporting: 1, eligible: 2 });
 assert.equal(answer.stats.users, 2);
-assert.equal(answer.mean_friction, 3);
+assert.deepEqual(answer.frictions, [friction]);
 
 const weighed = JSON.parse(
   dreamer.weigh(
@@ -187,7 +187,6 @@ const weighed = JSON.parse(
       distinct_days: 3,
       age_days: 2,
       frictions: [friction],
-      severities: ["major"],
     }),
   ),
 );
@@ -217,9 +216,7 @@ const live = (owner, day) => ({
   owner,
   day,
   repo: "git@github.com:archestra-ai/archestra.git",
-  content_hash: `h-${owner}-${day}`,
   friction,
-  severities: ["major"],
 });
 const context = {
   org: "org-1",
@@ -232,7 +229,6 @@ const context = {
   insights: { "i-1": ["a1", "a2", "b1"] },
   corpus: { eligible_pieces: 20, uploaders: 2 },
   weight: {},
-  team_people: 2,
   batch_budget: 60,
   checkout: {
     repo: REPO,
@@ -254,9 +250,9 @@ const target = { kind: "repo_skill", repo: REPO, skill_path: SKILL };
 const citations = ["a1", "a2", "b1"];
 const ledger = JSON.parse(dreamer.sinkLedgerNew());
 assert.deepEqual(ledger, { targets: [] });
-const resolved = JSON.parse(
-  dreamer.sinkResolve(JSON.stringify({ target, citations, ledger, context })),
-).resolved;
+const sink = (name, request) =>
+  JSON.parse(dreamer[name](JSON.stringify({ ledger, context, team_people: 2, ...request })));
+const { resolved } = sink("sinkResolve", { target, citations });
 assert.equal(resolved.audience, "team");
 const draft = {
   change: "skill_edit",
@@ -274,24 +270,14 @@ const draft = {
   insight_ids: ["i-1"],
   rationale: "seen three times",
 };
-const submitted = JSON.parse(
-  dreamer.sinkSubmit(JSON.stringify({ draft, resolved, ledger, context })),
-);
+const submitted = sink("sinkSubmit", { draft, receipt: { file: { resolved } } });
 assert.match(submitted.routed.fingerprint, /^[0-9a-f]{64}$/);
 assert.match(submitted.routed.intent_key, /^[0-9a-f]{64}$/);
 assert.equal(submitted.ledger.targets.length, 1);
-const ungrounded = JSON.parse(
-  dreamer.sinkSubmit(
-    JSON.stringify({ draft: { ...draft, grounding: [] }, resolved, ledger, context }),
-  ),
-);
+const ungrounded = sink("sinkSubmit", { draft: { ...draft, grounding: [] }, receipt: { file: { resolved } } });
 assert.equal(ungrounded.rejected.code, "no_grounding");
 assert.deepEqual(ungrounded.ledger, ledger);
-assert.equal(
-  JSON.parse(dreamer.sinkResolve(JSON.stringify({ target, citations: [], ledger, context })))
-    .abstain.code,
-  "no_citations",
-);
+assert.equal(sink("sinkResolve", { target, citations: [] }).abstain.code, "no_citations");
 
 // --- Checkout index, base path and grounding lookups
 const index = JSON.parse(
@@ -372,6 +358,50 @@ assert.equal(rendered.index[0].evidence_file, "/evidence/i-1.md");
 assert.equal(rendered.index[0].evidence_lines, rendered.files[0].lines);
 assert.deepEqual([rendered.index[0].sessions, rendered.index[0].pieces], [1, 1]);
 assert.equal(dreamer.evidenceFiles(evidenceInput), evidenceJson);
+
+// --- Applying edits: each anchor on the file as it is, not on another edit's text
+const applyEdits = (file, edits) => JSON.parse(dreamer.applyEdits(JSON.stringify({ file, edits })));
+const alphaBeta = [
+  { replace: { anchor: "Alpha one", with: "Alpha Beta" } },
+  { replace: { anchor: "Beta", with: "Gamma" } },
+];
+assert.deepEqual(applyEdits("Alpha one\nBeta two\n", alphaBeta), {
+  applied: { text: "Alpha Beta\nGamma two\n", stale: [] },
+});
+assert.deepEqual(applyEdits("Alpha one, Beta two\n", alphaBeta), {
+  rejected: { overlapping_edits: { first: 0, second: 1 } },
+});
+
+// --- Canonical repos, frozen-target hashes and person aliases
+const repoCases = require("../dreamer-core/src/canonical_repo_cases.json");
+const canonicalRepo = (request) => JSON.parse(dreamer.canonicalRepo(JSON.stringify(request)));
+for (const { raw, expected } of repoCases) {
+  assert.equal(canonicalRepo({ remote: raw }), expected, raw);
+  if (expected !== null) {
+    assert.equal(canonicalRepo({ canonical: expected }), expected, expected);
+  }
+}
+// A stored value is checked, not parsed again: a raw remote or another spelling is no value.
+for (const stored of ["git@github.com:archestra-ai/archestra.git", "GitHub.com/archestra-ai/archestra"]) {
+  assert.equal(canonicalRepo({ canonical: stored }), null, stored);
+}
+// Expected values from Node's `createHash("sha256")`.
+assert.equal(
+  dreamer.frozenTargetHash("zażółć gęślą jaźń\r\n"),
+  "d4e24117580060d7f62aef89f6abd1c2af797135389eef842278d4e523c01d65",
+);
+for (const [raw, personal, path] of [
+  [" ~/a/b ", true, "~/a/b"],
+  ["~/a/../b", true, null],
+  ["./a/b", false, "a/b"],
+  ["~/a", false, null],
+]) {
+  assert.equal(dreamer.sinkPath(raw, personal), path, raw);
+}
+assert.deepEqual(JSON.parse(dreamer.personAlias("Łukasz Ćwik 日本")), {
+  pseudonym: "person-e1f639",
+  display_name: "Person e1f639",
+});
 
 // --- Prompts and versions
 const repoPrompt = dreamer.curatorAgentSystemPrompt("repo");

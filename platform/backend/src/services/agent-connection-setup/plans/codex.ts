@@ -212,7 +212,7 @@ function signInCheck(gatewayName: string) {
 
 /**
  * What the launch check reads at each start: the startup check's descriptor
- * (`archestra-cli/src/startup_check/descriptor.rs`), with the fields Codex
+ * (`desktop/src/startup_check/descriptor.rs`), with the fields Codex
  * adds to Claude Code's.
  */
 interface CodexStartupDescriptor {

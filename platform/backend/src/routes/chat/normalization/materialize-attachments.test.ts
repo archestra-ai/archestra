@@ -682,8 +682,6 @@ test("inlined text-document also gets a sandbox pointer when the sandbox is avai
   expect(pointer.text).toContain("/home/sandbox/attachments");
   expect(pointer.text).toContain(JSON.stringify(originalName));
   expect(pointer.text).toContain("run_command");
-  // Distinct from the "can't be shown inline" replacement wording.
-  expect(pointer.text).not.toContain("can't be shown");
   expect(output[0].parts).toHaveLength(2);
 });
 

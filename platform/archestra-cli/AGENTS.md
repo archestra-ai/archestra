@@ -1,17 +1,4 @@
-# archestra-cli
 
-The `archestra` program on users' computers (CLI, MCP bridge, tray icon). `README.md` is its spec: read the section of what you change, and change it with the code.
+## Version bump
 
-## Compatibility (never break it)
-
-One program on a computer serves several Archestras of several versions. Every change keeps the three promises of README "Compatibility":
-
-1. **Only forward.** `update::update_of` is the one rule of an update: a newer version, or the same version with another SHA-256. Never an older one, never one whose version is unknown. No path (update, setup, `install`, `bridge start`) puts an older program in place of a newer one.
-2. **Keep what an older program wrote.** Local files keep their `format`; add fields with `#[serde(default)]`, never rename, remove or change the meaning of one. Never drop the data of a context other than the one a command acts on.
-3. **Talk to every Archestra from 1.6.0 on.** A new route needs a fallback for 404/400; a new request field is sent only when the manifest lists it (`resultFields`, `startFields`); a new answer field is optional.
-
-`tests/integration/compatibility.rs` checks these against frozen fixtures in `tests/fixtures/compatibility`. Never edit a fixture to make a test pass: add a fallback to the program. Add a fixture when a release line or a new local file ships.
-
-## Checks
-
-Run from this folder: `cargo test --locked`, `cargo clippy --all-targets --locked` (also with `--target x86_64-pc-windows-gnu` when you touch Windows code), `cargo fmt --check`.
+A PR that changes any file here that goes into the binary (everything except `*.md`, `tests/` and `release.lock.json`) fails the required `Require a version bump` check while the current version is already released as `archestra-cli-v<version>`. Before pushing, check it from the repo root: `python3 .github/scripts/archestra-cli-version-check.py check origin/main HEAD` (needs `gh`). If it fails, raise `version` under `[package]` in `Cargo.toml`, run `cargo check` here so `Cargo.lock` follows, and commit both. After merging main, check again: another PR may have released the version you bumped to.

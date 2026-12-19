@@ -26,17 +26,10 @@ pub struct Written {
 }
 
 #[derive(Serialize)]
-struct ModelNames<'a> {
-    miner: &'a str,
-    grouper: &'a str,
-    curator: &'a str,
-}
-
-#[derive(Serialize)]
 struct Report<'a> {
     /// The run's folder name, `run-<UTC time>-<id>`.
     run_folder: &'a str,
-    models: ModelNames<'a>,
+    models: &'a Models,
     stages: &'a BTreeMap<Stage, StageStats>,
     /// The calls' cost at the models' list prices.
     total_cost_usd: f64,
@@ -53,11 +46,7 @@ pub fn write(
 ) -> std::io::Result<Written> {
     let report = Report {
         run_folder: out.file_name().and_then(|n| n.to_str()).unwrap_or_default(),
-        models: ModelNames {
-            miner: &models.miner,
-            grouper: &models.grouper,
-            curator: &models.curator,
-        },
+        models,
         stages,
         total_cost_usd: crate::llm::total_cost(stages),
         run,
@@ -137,28 +126,46 @@ fn markdown(run: &RunResult, top: usize) -> String {
                 .collect();
             let _ = writeln!(md, "Grounding: {}\n", facts.join(", "));
         }
-        md.push_str("```diff\n");
-        for edit in &r.edits {
-            match edit {
-                Edit::Replace { anchor, with } => {
-                    push_lines(&mut md, '-', anchor);
-                    push_lines(&mut md, '+', with);
-                }
-                Edit::Append { text } => push_lines(&mut md, '+', text),
-            }
-            md.push_str("@@\n");
+        if let Some(h) = &r.handoff {
+            let _ = writeln!(
+                md,
+                "**Handoff to {:?}: {}**\n\nProblem: {}\n\nRecommended action: {}\n",
+                h.owner,
+                h.title.trim(),
+                h.problem.trim(),
+                h.recommended_action.trim()
+            );
+            continue;
         }
-        md.push_str("```\n\n");
+        push_diff(&mut md, &r.destination.to_string(), &r.edits);
+        for f in &r.additional_files {
+            push_diff(&mut md, &f.destination.to_string(), &f.edits);
+        }
     }
     md
+}
+
+fn push_diff(md: &mut String, file: &str, edits: &[Edit]) {
+    let _ = writeln!(md, "`{file}`\n");
+    md.push_str("```diff\n");
+    for edit in edits {
+        match edit {
+            Edit::Replace { anchor, with } => {
+                push_lines(md, '-', anchor);
+                push_lines(md, '+', with);
+            }
+            Edit::Append { text } => push_lines(md, '+', text),
+        }
+        md.push_str("@@\n");
+    }
+    md.push_str("```\n\n");
 }
 
 /// `- I001 (problem; 2 sessions, 3 pieces): what`, then its description indented under it.
 fn push_insight(md: &mut String, i: &InsightSummary) {
     let kind = match i.kind {
-        Some(InsightKind::Problem) => "problem",
-        Some(InsightKind::Chore) => "chore",
-        None => "unkinded",
+        InsightKind::Problem => "problem",
+        InsightKind::Chore => "chore",
     };
     let _ = writeln!(
         md,

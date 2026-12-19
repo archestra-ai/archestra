@@ -23,7 +23,8 @@ import { trackBackgroundWork } from "@/utils/background-work";
  * usage. They are still logged: one row per call with the method and path,
  * the JSON bodies, the model and tokens when the provider names them, and a
  * cost only where OpenAI publishes one. Bodies are capped so a file upload or
- * a batch result cannot swell the log.
+ * a batch result cannot swell the log. A route that answers a pass-through
+ * call itself (Gemini methods served on Vertex AI) logs it the same way.
  */
 
 /** Who a pass-through request was admitted as; its log row is attributed the same way. */
@@ -173,6 +174,79 @@ export function passthroughReplyOptions(next?: ReplyOnResponse): {
   };
 }
 
+/**
+ * Logs a pass-through call the gateway answered itself rather than forwarded,
+ * with the JSON it sent back. `usage` names tokens the body does not report.
+ */
+export function recordServedPassthrough(
+  request: FastifyRequest,
+  params: {
+    status: number;
+    body: unknown;
+    usage?: { input?: number; output?: number };
+  },
+): void {
+  const context = contexts.get(request);
+  if (!context) return;
+  const body = Buffer.from(JSON.stringify(params.body ?? null));
+  trackBackgroundWork(
+    recordPassthroughInteraction({
+      context,
+      status: params.status,
+      contentType: "application/json",
+      bytes: body.length,
+      body: body.length <= PASSTHROUGH_LOG_BODY_LIMIT ? body : undefined,
+      usage: params.usage,
+    }).catch((error) => {
+      logger.warn(
+        { error, provider: context.provider, path: context.path },
+        "Could not log a pass-through request",
+      );
+    }),
+  );
+}
+
+/**
+ * Logs a session the gateway bridged rather than a single request, such as a
+ * Gemini Live WebSocket: one row, written when the session ends, with what it
+ * was set up with, a summary of what it returned and the tokens it reported.
+ */
+export function recordPassthroughSession(params: {
+  provider: SupportedProvider;
+  identity: PassthroughIdentity;
+  startedAt: number;
+  path: string;
+  requestBody: unknown;
+  status: number;
+  responseBody: unknown;
+  usage?: { input?: number; output?: number };
+}): void {
+  const body = Buffer.from(JSON.stringify(params.responseBody ?? null));
+  const context: PassthroughContext = {
+    provider: params.provider,
+    identity: params.identity,
+    startedAt: params.startedAt,
+    method: "GET",
+    path: params.path,
+    body: params.requestBody,
+  };
+  trackBackgroundWork(
+    recordPassthroughInteraction({
+      context,
+      status: params.status,
+      contentType: "application/json",
+      bytes: body.length,
+      body: body.length <= PASSTHROUGH_LOG_BODY_LIMIT ? body : undefined,
+      usage: params.usage,
+    }).catch((error) => {
+      logger.warn(
+        { error, provider: params.provider, path: params.path },
+        "Could not log a pass-through session",
+      );
+    }),
+  );
+}
+
 async function recordPassthroughInteraction(params: {
   context: PassthroughContext;
   status: number;
@@ -180,6 +254,7 @@ async function recordPassthroughInteraction(params: {
   encoding?: string;
   bytes: number;
   body: Buffer | undefined;
+  usage?: { input?: number; output?: number };
 }): Promise<void> {
   const { context, status, contentType, bytes } = params;
   const { identity } = context;
@@ -189,8 +264,9 @@ async function recordPassthroughInteraction(params: {
       ? await parseJson(params.body, params.encoding)
       : undefined;
   const requestBody = boundedJson(context.body);
-  const model = modelOf(context.body) ?? modelOf(responseBody) ?? undefined;
-  const usage = usageOf(responseBody);
+  const model =
+    modelOf(context.body) ?? modelOf(responseBody) ?? modelOfPath(context.path);
+  const usage = params.usage ?? usageOf(responseBody);
   const cost = passthroughCost({ path: context.path, model, status });
   const request = {
     method: context.method,
@@ -237,7 +313,8 @@ async function recordPassthroughInteraction(params: {
 
 /**
  * What a pass-through call cost. OpenAI bills nothing for moderations and
- * token counts, and nothing for a call it refused; every other pass-through
+ * token counts, Gemini nothing for token counts or reads of a long-running
+ * operation, and no provider for a call it refused; every other pass-through
  * endpoint (files, batches, …) is billed in ways no response reports, so
  * its cost is recorded as unknown rather than zero.
  */
@@ -249,7 +326,8 @@ function passthroughCost(params: {
   const free =
     params.status >= 400 ||
     /\/moderations$/.test(params.path) ||
-    /(?:\/count_tokens|\/input_tokens)$/.test(params.path) ||
+    /(?:\/count_tokens|\/input_tokens|:countTokens)$/.test(params.path) ||
+    /(?:\/operations\/[^/]+|:fetchPredictOperation)$/.test(params.path) ||
     /moderation/i.test(params.model ?? "");
   return free ? "0.0000000000" : null;
 }
@@ -287,8 +365,25 @@ function modelOf(body: unknown): string | undefined {
 }
 
 /**
+ * The model a path names, as Gemini's `/models/{model}:{method}` and
+ * `/models/{model}/operations/{id}` do.
+ */
+function modelOfPath(path: string): string | undefined {
+  const match = path.match(
+    /\/models\/([^/:]{1,512})(?::[^/]+|\/operations\/[^/]+)$/,
+  );
+  if (!match) return undefined;
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return match[1];
+  }
+}
+
+/**
  * Tokens a response reports: a `usage` object in the Chat Completions or
- * Responses shape, or the top-level counts of a token-count answer.
+ * Responses shape, Gemini's `usageMetadata`, or the top-level counts of a
+ * token-count answer.
  */
 function usageOf(
   body: unknown,
@@ -297,9 +392,11 @@ function usageOf(
   const usage =
     record?.usage && typeof record.usage === "object"
       ? (record.usage as Record<string, unknown>)
-      : typeof record?.input_tokens === "number"
-        ? record
-        : undefined;
+      : record?.usageMetadata && typeof record.usageMetadata === "object"
+        ? (record.usageMetadata as Record<string, unknown>)
+        : typeof record?.input_tokens === "number"
+          ? record
+          : undefined;
   if (!usage) return undefined;
   const count = (...keys: string[]) => {
     for (const key of keys) {
@@ -309,8 +406,12 @@ function usageOf(
     }
     return undefined;
   };
-  const input = count("prompt_tokens", "input_tokens");
-  const output = count("completion_tokens", "output_tokens");
+  const input = count("prompt_tokens", "input_tokens", "promptTokenCount");
+  const output = count(
+    "completion_tokens",
+    "output_tokens",
+    "candidatesTokenCount",
+  );
   return input === undefined && output === undefined
     ? undefined
     : { input, output };

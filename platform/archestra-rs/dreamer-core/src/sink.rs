@@ -1539,27 +1539,27 @@ pub fn submit(
         }
     }
     let mut scratch = ledger.clone();
-    let outcome = fit_file(&mut scratch, &fresh, &draft.edits, ctx, |rejection| {
-        Rejected::Fit { rejection }
-    })?;
+    let (outcome, mut changed_chars) =
+        fit_file(&mut scratch, &fresh, &draft.edits, ctx, |rejection| {
+            Rejected::Fit { rejection }
+        })?;
     let mut files = Vec::with_capacity(others.len());
     for (other, edits) in &others {
-        let fit = fit_file(&mut scratch, other, edits, ctx, |rejection| {
+        let (fit, chars) = fit_file(&mut scratch, other, edits, ctx, |rejection| {
             Rejected::FitFile {
                 file: other.destination.to_string(),
                 rejection,
             }
         })?;
+        changed_chars = changed_chars.saturating_add(chars);
         files.push(RoutedFile {
             destination: other.destination.clone(),
             edits: edits.to_vec(),
             fit,
         });
     }
-    // One budget for the whole change, however many files it spans.
-    let changed = files.iter().fold(outcome.changed_tokens, |sum, f| {
-        sum.saturating_add(f.fit.changed_tokens)
-    });
+    // One budget for the whole change, however many files it spans, rounded once on the sum.
+    let changed = crate::fit::tokens(changed_chars as usize);
     if changed > fresh.budget_tokens.0 {
         return Err(Rejected::Fit {
             rejection: FitRejection::ChangedOverCap {
@@ -1572,17 +1572,22 @@ pub fn submit(
     if always_on(fresh.role) && outcome.net_tokens > 0 && !novel {
         return Err(Rejected::AlreadyDocumented);
     }
+    // A reference file is read on demand, not loaded: only its own budget holds it. The pull
+    // request writes its text as given, so that text is what it costs.
     for (name, r) in &references {
-        let edits = [Edit::Append {
-            text: r.text.clone(),
-        }];
-        // A reference file is read on demand, not loaded: only its own budget holds it.
-        TargetLedger::new(String::new(), &[], ContextCap(None), fresh.budget_tokens)
-            .fit(fresh.budget_tokens, &edits)
-            .map_err(|rejection| Rejected::FitReference {
-                file: name.clone(),
-                rejection,
-            })?;
+        let changed = estimate_tokens(&r.text);
+        let rejection = match (r.text.trim().is_empty(), changed > fresh.budget_tokens.0) {
+            (true, _) => FitRejection::NoOpEdit { edit: 0 },
+            (false, true) => FitRejection::ChangedOverCap {
+                changed,
+                cap: fresh.budget_tokens.0,
+            },
+            (false, false) => continue,
+        };
+        return Err(Rejected::FitReference {
+            file: name.clone(),
+            rejection,
+        });
     }
     *ledger = scratch;
 
@@ -1786,7 +1791,7 @@ fn fit_file(
     edits: &[Edit],
     ctx: &BatchContext,
     rejected: impl Fn(FitRejection) -> Rejected,
-) -> Result<FitOutcome, Rejected> {
+) -> Result<(FitOutcome, u32), Rejected> {
     let protected = ctx
         .frozen
         .iter()
@@ -1814,7 +1819,9 @@ fn fit_file(
                 .map_err(|_| Rejected::LedgerReplay)?;
         }
     }
+    let before = target.spent().changed_chars;
     let outcome = target.fit(fresh.budget_tokens, edits).map_err(rejected)?;
+    let changed_chars = target.spent().changed_chars.saturating_sub(before);
     let accepted = AcceptedFit {
         weight: fresh.weight,
         edits: edits.to_vec(),
@@ -1837,7 +1844,7 @@ fn fit_file(
             },
         }),
     }
-    Ok(outcome)
+    Ok((outcome, changed_chars))
 }
 
 /// The draft acts on named insights of the scope, with their evidence only: every cited piece
@@ -3067,6 +3074,20 @@ mod tests {
         };
         assert!(matches!(
             route(&long_ref, &mut SinkLedger::default(), &ctx),
+            Err(Rejected::FitReference { .. })
+        ));
+        // A reference costs its text as written, with no newline it does not have.
+        let full_ref = |chars: usize| ProposalDraft {
+            references: vec![SkillReference {
+                file: "full.md".into(),
+                text: "x".repeat(chars),
+            }],
+            ..new.clone()
+        };
+        let budget = routed.budget_tokens.0 as usize;
+        assert!(route(&full_ref(4 * budget), &mut SinkLedger::default(), &ctx).is_ok());
+        assert!(matches!(
+            route(&full_ref(4 * budget + 1), &mut SinkLedger::default(), &ctx),
             Err(Rejected::FitReference { .. })
         ));
         // A new SKILL.md grows from nothing toward the ceiling: at most `min(E, B)` tokens.
@@ -4405,22 +4426,31 @@ mod tests {
         .unwrap();
         assert_eq!(swapped.fingerprint, routed.fingerprint);
         assert_eq!(swapped.intent_key, routed.intent_key);
-        // One budget for all files: twice over half of B is over B, though each file fits alone.
+        // One budget for all files, rounded once: 4a + 1 and 4b + 1 scalars cost a + 1 and b + 1
+        // tokens alone, a + b + 2 = B + 1 together file by file, but a + b + 1 = B on the sum.
         let budget = routed.budget_tokens.0;
-        let tokens = |n: usize| {
-            crate::fit::estimate_tokens(&(0..n).map(|i| format!("setup {i}\n")).collect::<String>())
+        let (a, b) = ((budget - 1) / 2, budget - 1 - (budget - 1) / 2);
+        let line = |tokens: u32| format!("{}\n", "x".repeat(4 * tokens as usize));
+        let sized = |a: u32, b: u32| ProposalDraft {
+            edits: append(&line(a)),
+            additional_files: vec![FileEdits {
+                target: repo_file("package.json"),
+                edits: append(&line(b)),
+            }],
+            ..multi(".gitignore", "package.json", 1)
         };
-        let n = (1..).find(|&n| 2 * tokens(n) > budget).unwrap();
-        assert!(tokens(n) <= budget, "{budget}");
+        let joint = route(&sized(a, b), &mut SinkLedger::default(), &ctx).unwrap();
         assert_eq!(
-            route(
-                &multi(".gitignore", "package.json", n),
-                &mut SinkLedger::default(),
-                &ctx
-            ),
+            joint.fit.map(|f| f.changed_tokens).unwrap_or_default()
+                + joint.additional_files[0].fit.changed_tokens,
+            budget + 1
+        );
+        // One more token on the sum is over B, though each file fits alone.
+        assert_eq!(
+            route(&sized(a, b + 1), &mut SinkLedger::default(), &ctx),
             Err(Rejected::Fit {
                 rejection: FitRejection::ChangedOverCap {
-                    changed: 2 * tokens(n),
+                    changed: budget + 1,
                     cap: budget
                 }
             })

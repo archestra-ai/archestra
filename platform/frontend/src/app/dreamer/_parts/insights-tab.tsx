@@ -6,6 +6,7 @@ import { useMemo } from "react";
 import { QueryLoadError } from "@/components/query-load-error";
 import { Badge } from "@/components/ui/badge";
 import { DataTable } from "@/components/ui/data-table";
+import { useLocalMode } from "@/lib/local-mode.context";
 import { useRouter } from "@/lib/navigation";
 import { RatingCell, TitleCell } from "./dreamer-ui";
 import {
@@ -29,8 +30,14 @@ export function InsightsTab({
   onClearFilters,
 }: RunListProps) {
   const router = useRouter();
+  const local = useLocalMode();
   const query = listQuery({ runId, owner });
-  const columns = useMemo(() => columnsFor(query), [query]);
+  // The local app has one person: a people count says nothing there.
+  const columns = useMemo(
+    () =>
+      columnsFor(query).filter((column) => !local || column.id !== "people"),
+    [query, local],
+  );
   const insights = useDreamerInsights({
     runId,
     owner,
@@ -58,7 +65,11 @@ export function InsightsTab({
       onClearFilters={onClearFilters}
       emptyIcon={Lightbulb}
       emptyMessage="No insights yet"
-      emptyDescription="A run finds them in the sessions people sent."
+      emptyDescription={
+        local
+          ? "A run finds them in your Claude Code sessions."
+          : "A run finds them in the sessions people sent."
+      }
       filteredEmptyMessage="No insights match your filters"
       onRowClick={(insight) =>
         router.push(`/dreamer/insights/${insight.id}${query}`)

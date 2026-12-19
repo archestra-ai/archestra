@@ -90,8 +90,9 @@ describe("the local app", () => {
       "Both sessions reran the suite in strict mode by hand.",
     );
     expect(router.state.location.pathname).toBe("/dreamer");
-    // One person: no filter by person.
+    // One person: no filter by person, and no count of people.
     expect(screen.queryByRole("combobox", { name: "Whose" })).toBeNull();
+    expect(screen.queryByRole("columnheader", { name: "People" })).toBeNull();
 
     // A personal proposal can be applied on this computer.
     await go(router, `/dreamer/proposals/${PERSONAL_PROPOSAL}`);
@@ -109,6 +110,7 @@ describe("the local app", () => {
 
     await go(router, "/dreamer?tab=insights");
     await screen.findAllByText("strict mode is set by hand");
+    expect(screen.queryByRole("columnheader", { name: "People" })).toBeNull();
 
     await go(router, `/dreamer/insights/${INSIGHT}`);
     await screen.findAllByText("Each rerun sets the strict flag by hand.");

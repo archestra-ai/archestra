@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import Link from "@/components/link";
 import { PageBackLink } from "@/components/page-back-link";
 import { PageLayout } from "@/components/page-layout";
+import { useLocalMode } from "@/lib/local-mode.context";
 import {
   FACTS_UNDER_BACK_LINK,
   Fact,
@@ -53,6 +54,8 @@ export function ItemPageLayout(params: {
   children: ReactNode;
 }) {
   const { run } = params;
+  // The local app has one person: their name on every item says nothing.
+  const local = useLocalMode();
   return (
     <PageLayout
       title={
@@ -66,12 +69,14 @@ export function ItemPageLayout(params: {
       description={
         <div className={FACTS_UNDER_BACK_LINK}>
           <FactList>
-            <Fact
-              label="People"
-              hint="The people whose sessions it comes from. A dreamer admin sees other people as Person and a code."
-            >
-              <SourceChips people={params.people} />
-            </Fact>
+            {!local && (
+              <Fact
+                label="People"
+                hint="The people whose sessions it comes from. A dreamer admin sees other people as Person and a code."
+              >
+                <SourceChips people={params.people} />
+              </Fact>
+            )}
             <Fact label="Repos" hint="The repos those sessions were in.">
               <SourceChips repos={params.repos} />
             </Fact>

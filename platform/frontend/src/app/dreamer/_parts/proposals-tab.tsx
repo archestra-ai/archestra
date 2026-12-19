@@ -9,6 +9,7 @@ import { StandardDialog } from "@/components/standard-dialog";
 import { Button } from "@/components/ui/button";
 import { DataTable } from "@/components/ui/data-table";
 import { Textarea } from "@/components/ui/textarea";
+import { useLocalMode } from "@/lib/local-mode.context";
 import { useRouter } from "@/lib/navigation";
 import { ApplyStatus } from "./apply-status";
 import { type DreamerProposal, useDreamerProposals } from "./dreamer.query";
@@ -41,8 +42,14 @@ export function ProposalsTab({
   onClearFilters,
 }: RunListProps) {
   const router = useRouter();
+  const local = useLocalMode();
   const query = listQuery({ runId, owner });
-  const columns = useMemo(() => columnsFor(query), [query]);
+  // The local app has one person: a people count says nothing there.
+  const columns = useMemo(
+    () =>
+      columnsFor(query).filter((column) => !local || column.id !== "people"),
+    [query, local],
+  );
   const proposals = useDreamerProposals({
     runId,
     owner,
@@ -75,7 +82,11 @@ export function ProposalsTab({
       onClearFilters={onClearFilters}
       emptyIcon={Lightbulb}
       emptyMessage="No proposals yet"
-      emptyDescription="A run finds them in the sessions people sent."
+      emptyDescription={
+        local
+          ? "A run finds them in your Claude Code sessions."
+          : "A run finds them in the sessions people sent."
+      }
       filteredEmptyMessage="No proposals match your filters"
       onRowClick={(proposal) =>
         router.push(`/dreamer/proposals/${proposal.id}${query}`)

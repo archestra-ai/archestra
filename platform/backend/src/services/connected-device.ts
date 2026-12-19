@@ -1,9 +1,14 @@
 import { ARCHESTRA_CLI_OAUTH_CLIENT_ID } from "@archestra/shared";
 import { connectAgentLabel } from "@archestra/shared/connection-setup";
-import type { Transaction } from "@/database";
-import { ConnectionSetupModel, OAuthRefreshTokenModel } from "@/models";
+import { type Transaction, withDbTransaction } from "@/database";
+import {
+  ConnectionSetupModel,
+  OAuthClientModel,
+  OAuthRefreshTokenModel,
+} from "@/models";
 import DesktopDeviceModel from "@/models/desktop-device";
 import { revokeArchestraCliGrant } from "@/services/archestra-cli-grant";
+import { connectClientForOAuthClient } from "@/services/connected-client-oauth";
 import {
   type DesktopDeviceView,
   listDesktopDevicesForUser,
@@ -95,34 +100,64 @@ export async function listConnectedDevices(params: {
 
 /**
  * Ends everything one computer does as the user: the app's sign-in with the
- * setups of its agents, and the device its MCP servers and session uploads
- * run under. The app on the computer finds its sign-in refused and asks to
- * log in again. `false`: the user has no such device.
+ * setups of its agents, the device its MCP servers and session uploads run
+ * under, and the gateway sign-ins its agents hold of their own. The app on
+ * the computer finds its sign-in refused and asks to log in again. `false`:
+ * the user has no such device.
+ *
+ * An agent's own gateway sign-in names no computer, so it ends only for an
+ * agent that no other computer of the user still has connected: the same
+ * agent there keeps its sign-in.
  */
 export async function revokeConnectedDevice(params: {
   id: string;
   organizationId: string;
   userId: string;
 }): Promise<boolean> {
-  const device = (await listConnectedDevices(params)).find(
-    (candidate) => candidate.id === params.id,
-  );
+  const devices = await listConnectedDevices(params);
+  const device = devices.find((candidate) => candidate.id === params.id);
   if (!device) return false;
   const { desktopDeviceId } = device;
-  const deleteDesktopDevice = async (tx?: Transaction) => {
-    if (!desktopDeviceId) return;
-    await DesktopDeviceModel.deleteForUser({
-      id: desktopDeviceId,
+  const elsewhere = new Set(
+    devices
+      .filter((other) => other.id !== device.id)
+      .flatMap((other) => other.agents.map((agent) => agent.clientId)),
+  );
+  const leaving = new Set<string>(
+    device.agents
+      .map((agent) => agent.clientId)
+      .filter((clientId) => !elsewhere.has(clientId)),
+  );
+  const endWithDevice = async (tx: Transaction) => {
+    if (desktopDeviceId) {
+      await DesktopDeviceModel.deleteForUser({
+        id: desktopDeviceId,
+        userId: params.userId,
+        tx,
+      });
+    }
+    if (leaving.size === 0) return;
+    const signedIn = await OAuthClientModel.listWithUserTokens({
       userId: params.userId,
       tx,
     });
+    for (const client of signedIn) {
+      const agent = connectClientForOAuthClient(client);
+      if (agent && leaving.has(agent)) {
+        await OAuthClientModel.revokeUserGrant({
+          clientId: client.clientId,
+          userId: params.userId,
+          tx,
+        });
+      }
+    }
   };
   // One transaction: a failure leaves the computer signed in and listed,
   // so the person can revoke it again.
   if (device.grantId) {
-    await revokeArchestraCliGrant(device.grantId, deleteDesktopDevice);
+    await revokeArchestraCliGrant(device.grantId, endWithDevice);
   } else {
-    await deleteDesktopDevice();
+    await withDbTransaction(endWithDevice);
   }
   return true;
 }

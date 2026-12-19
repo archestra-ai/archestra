@@ -157,6 +157,53 @@ describe("DELETE /api/connected-devices/:id", () => {
     ]);
   });
 
+  test("ends the gateway sign-ins of the computer's agents that no other computer has", async ({
+    makeOAuthClient,
+    makeOAuthAccessToken,
+  }) => {
+    const codexSignIn = async (login: string) => {
+      const { clientId } = await makeOAuthClient({
+        clientId: `https://chatgpt.com/oauth/codex/${login}/client.json`,
+        name: "Codex",
+      });
+      await makeOAuthAccessToken(clientId, user.id);
+      return clientId;
+    };
+    const tokensOf = async (clientId: string) =>
+      db
+        .select()
+        .from(schema.oauthAccessTokensTable)
+        .where(
+          and(
+            eq(schema.oauthAccessTokensTable.clientId, clientId),
+            eq(schema.oauthAccessTokensTable.userId, user.id),
+          ),
+        );
+    const laptop = await signInTestApp({
+      organizationId,
+      userId: user.id,
+      deviceName: "work-laptop",
+      agents: ["codex"],
+    });
+    const desktop = await signInTestApp({
+      organizationId,
+      userId: user.id,
+      deviceName: "home-desktop",
+      agents: ["codex"],
+    });
+    const first = await codexSignIn("a1b2c3");
+
+    // Codex is still on home-desktop: its sign-in stays.
+    expect((await revoke(laptop.grantId)).statusCode).toBe(200);
+    expect(await tokensOf(first)).toHaveLength(1);
+
+    // The last computer with Codex: its sign-in ends with it.
+    const second = await codexSignIn("d4e5f6");
+    expect((await revoke(desktop.grantId)).statusCode).toBe(200);
+    expect(await tokensOf(first)).toEqual([]);
+    expect(await tokensOf(second)).toEqual([]);
+  });
+
   test("unlinks a device that has no sign-in of the app", async () => {
     const { device, deviceKey, tunnelId } = await connectTestDevice({
       organizationId,

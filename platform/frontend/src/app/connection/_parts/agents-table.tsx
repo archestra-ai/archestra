@@ -113,7 +113,8 @@ function AgentRow({
 }: {
   agent: ConnectedAgent;
   guardrails: boolean;
-  online: boolean;
+  /** Null while the devices are not known. */
+  online: boolean | null;
   showComputers: boolean;
 }) {
   const need = needOf(agent);
@@ -126,7 +127,15 @@ function AgentRow({
             <ClientIcon client={agent.client} size={40} />
             <span
               aria-hidden
-              data-state={need ? "needs" : online ? "online" : "offline"}
+              data-state={
+                need
+                  ? "needs"
+                  : online === null
+                    ? "unknown"
+                    : online
+                      ? "online"
+                      : "offline"
+              }
               className={cn(
                 "absolute -right-0.5 -bottom-0.5 size-3 rounded-full ring-2 ring-card",
                 need
@@ -177,14 +186,16 @@ function AgentRow({
 
 /**
  * Whether a computer the agent is on is online, as the devices table shows
- * them. An agent on no listed computer (signed in to the gateway by hand),
- * or before the devices are read, counts as online.
+ * them. An agent on no listed computer (signed in to the gateway by hand)
+ * counts as online. Null while the devices are not read, or could not be:
+ * the dot then claims neither.
  */
 function isAgentOnline(
   agent: ConnectedAgent,
   devices: ConnectedDevice[] | undefined,
-): boolean {
-  const on = (devices ?? []).filter((device) =>
+): boolean | null {
+  if (!devices) return null;
+  const on = devices.filter((device) =>
     device.agents.some((listed) => listed.clientId === agent.clientId),
   );
   return on.length === 0 || on.some((device) => device.online);

@@ -2849,6 +2849,119 @@ describe("the Curator stage", () => {
     ]);
   });
 
+  test("a person's uploaded repository skills of the window keep their names from a new personal skill, and stay out of a shared repository brief", async ({
+    world,
+  }) => {
+    const skill = (repo: string, itemPath: string, name: string) => ({
+      kind: "skill" as const,
+      path: itemPath,
+      label: name,
+      name,
+      scope: { repo },
+      description: "",
+      sha256: sha256(itemPath),
+      text: "# A skill\n",
+    });
+    await AgentSetupItemModel.replace({
+      owner: { organizationId: world.organization.id, userId: world.alice.id },
+      items: [
+        skill(CANONICAL, "~/dev/app/.agents/skills/deploy/SKILL.md", "Deploy"),
+        // Unnamed: its folder names it; its repo is a remote.
+        skill(REPO, "~/dev/app/.claude/skills/release-notes/SKILL.md", ""),
+        // A repository she did not work in this window.
+        skill(OTHER_REPO, "~/dev/other/.agents/skills/lint/SKILL.md", "lint"),
+      ],
+    });
+    for (const [sessionId, days] of [
+      ["aaaa1111-0001", 16],
+      ["bbbb2222-0002", 15],
+      ["cccc3333-0003", 14],
+    ] as const) {
+      await world.record({
+        user: world.alice,
+        sessionId,
+        day: daysAgo(days),
+        what: "The deploy login expired",
+      });
+    }
+    const id = await world.create();
+    // The worker stops at the agent's first call, the plan saved.
+    const shutdown = new AbortController();
+    serveModel((_, used) => {
+      if (used === MODEL) shutdown.abort();
+      return undefined;
+    });
+    await runUntilShutdown(id, shutdown);
+    const { curator } = (await runRow(id)).state as {
+      curator: {
+        scopes: Array<{ key: string }>;
+        setups: Record<string, { inventory: { repo_skills: string[] } }>;
+      };
+    };
+    expect(curator.scopes.map(({ key }) => key)).toEqual([`repo:${CANONICAL}`]);
+    expect(curator.setups[world.alice.id].inventory.repo_skills).toEqual([
+      "Deploy",
+      "release-notes",
+    ]);
+    const ownSkill = { kind: "personal_skill", name: "DEPLOY" };
+    const model = serveModel(undefined, ({ n, brief }) =>
+      n === 0 ? [resolve(brief, ownSkill)] : [FINISH],
+    );
+
+    await handleDreamerRun({ runId: id }, { taskId: "task" });
+
+    expect(await runRow(id)).toMatchObject({ status: "done" });
+    // The repository's brief is shared: no person's skill names are in it.
+    expect(model.turns[0]?.brief.canonical_repo).toBe(CANONICAL);
+    expect(model.turns[0]?.brief).not.toHaveProperty("repo_skill_names");
+    // Yet her own new skill of such a name is turned away from it.
+    const [resolved] = model.turns[1]?.results ?? [];
+    expect(resolved).toMatchObject({ status: "abstain" });
+    expect(String(resolved?.reason)).toMatch(/^skill_name_taken\b/);
+  });
+
+  test("a person's own brief names the repository skills they uploaded", async ({
+    world,
+  }) => {
+    await AgentSetupItemModel.replace({
+      owner: { organizationId: world.organization.id, userId: world.alice.id },
+      items: [
+        {
+          kind: "skill",
+          path: "~/dev/app/.agents/skills/deploy/SKILL.md",
+          label: "deploy",
+          name: "deploy",
+          scope: { repo: CANONICAL },
+          description: "",
+          sha256: sha256("# Deploy\n"),
+          text: "# Deploy\n",
+        },
+      ],
+    });
+    // Her finding spans the repository and work outside any: her own scope.
+    for (const [sessionId, days, repo] of [
+      ["aaaa1111-0001", 16, REPO],
+      ["bbbb2222-0002", 15, ""],
+      ["cccc3333-0003", 14, ""],
+    ] as const) {
+      await world.record({
+        user: world.alice,
+        sessionId,
+        day: daysAgo(days),
+        what: "The deploy login expired",
+        repo,
+      });
+    }
+    const model = serveModel(undefined, () => [FINISH]);
+
+    await world.run();
+
+    expect(model.turns[0]?.brief.canonical_repo).toBeNull();
+    expect(model.turns[0]?.brief).toMatchObject({
+      repo_skill_names: ["deploy"],
+    });
+  });
+
   test("two people's finding in a repository goes to the repository, and one agent reads a repository's insights whatever their people", async ({
     world,
     makeUser,

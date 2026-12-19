@@ -232,6 +232,11 @@ async function runScopeAgent(
       ...scope.input,
       rejected_feedback: scope.rejected.map((item) => item.wire),
       merged_proposals: scope.landed.map((item) => item.wire),
+      // A repository scope's brief is shared: only a person's own brief
+      // names the repository skills they uploaded.
+      repo_skill_names: scope.owner
+        ? (params.progress.setups[scope.owner]?.inventory.repo_skills ?? [])
+        : [],
       canonical_repo: scope.repo,
       commit_sha: repo?.commitSha ?? null,
       repo_root: repo?.root ?? null,

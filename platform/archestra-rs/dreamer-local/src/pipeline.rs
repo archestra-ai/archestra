@@ -1309,6 +1309,8 @@ async fn curate<L: Llm>(
         dismissed_insight_keys: Vec::new(),
         // A local run has no pull requests, so no proposal of it has landed.
         merged_proposals: Vec::new(),
+        // A local run knows of no repository skill its person uploaded.
+        repo_skill_names: Vec::new(),
         system_prompt: curator_agent_system_prompt(scope),
         model: config.models.curator.clone(),
         max_turns: config.curator_max_turns,

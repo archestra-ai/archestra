@@ -898,6 +898,7 @@ function scopeInput(): CuratorScopeInput {
     rejected_feedback: [],
     dismissed_insight_keys: [],
     merged_proposals: [],
+    repo_skill_names: [],
     system_prompt: "You curate.",
     model: MODEL,
     max_turns: 6,

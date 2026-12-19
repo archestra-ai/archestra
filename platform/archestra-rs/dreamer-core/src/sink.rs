@@ -42,6 +42,10 @@ use crate::weight::{PieceFriction, Support, TokenBudget, Weight, WeightConfig, w
 /// How many symlink hops an alias may take to its physical file.
 const MAX_ALIAS_HOPS: usize = 8;
 
+/// A new skill joins the skill index every session loads: one insight it rests on recurred on at
+/// least this many days, so a burst of one short-lived task does not mint one.
+const NEW_SKILL_DAYS: usize = 3;
+
 // ---------------------------------------------------------------------------------------------
 // Identifiers
 
@@ -486,6 +490,11 @@ pub struct PersonalInventory {
     pub skills: BTreeMap<SkillName, PersonalPath>,
     /// Where new personal skills go, such as `~/.claude/skills`.
     pub skill_root: Option<PersonalPath>,
+    /// The names of the repository skills this person uploaded, of the repositories they worked
+    /// in: a new personal skill must not shadow one. Never a target: no edit resolves to them.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub repo_skills: BTreeSet<String>,
 }
 
 /// A destination's text at batch start; edits anchor on it.
@@ -791,6 +800,10 @@ pub enum Abstain {
     ForeignEvidence,
     #[error("{path:?} is not a personal file this person has")]
     PersonalPathNotAllowed { path: String },
+    #[error(
+        "this person already has a repository skill named {name:?}: name a new skill otherwise"
+    )]
+    SkillNameTaken { name: String },
     #[error("the host gave no text for the existing file")]
     BaseNotFrozen,
     #[error("not eligible: {reason:?}")]
@@ -833,8 +846,12 @@ pub enum Rejected {
     UnresolvedCommand { command: String, reason: String },
     #[error("the added line {line:?} already stands in {file}")]
     DuplicatesExisting { line: String, file: String },
-    #[error("this batch already proposed this new skill")]
+    #[error("this run already proposed a new skill of this name for this repository")]
     SkillAlreadyProposed,
+    #[error(
+        "a new skill rests on an insight seen on at least {NEW_SKILL_DAYS} days: extend an existing skill or rule instead"
+    )]
+    NewSkillTooFewDays,
     #[error("the target changed since this batch's earlier edits")]
     StaleBase,
     #[error("the batch's earlier edits no longer fit: the ledger or config changed")]
@@ -990,6 +1007,14 @@ fn resolve_for(
             match (inventory.skills.get(&skill), &inventory.skill_root) {
                 (Some(path), _) => {
                     Place::personal(owner, path.clone(), TargetRole::ExistingSkill, Some(skill))
+                }
+                (None, Some(_))
+                    if inventory
+                        .repo_skills
+                        .iter()
+                        .any(|n| n.eq_ignore_ascii_case(name)) =>
+                {
+                    return Err(Abstain::SkillNameTaken { name: name.clone() });
                 }
                 (None, Some(root)) => {
                     let path = root.join(&format!("{name}/SKILL.md")).ok_or_else(invalid)?;
@@ -1500,10 +1525,13 @@ pub fn submit(
         check_added_text(edits, &[], other, ctx)?;
     }
 
-    if let (ChangeKind::NewSkill, Some(e)) = (draft.change, ledger.get(&fresh.destination))
-        && !e.accepted.is_empty()
-    {
-        return Err(Rejected::SkillAlreadyProposed);
+    if draft.change == ChangeKind::NewSkill {
+        if !recurring_insight(draft, ctx) {
+            return Err(Rejected::NewSkillTooFewDays);
+        }
+        if skill_proposed(&fresh, ledger) {
+            return Err(Rejected::SkillAlreadyProposed);
+        }
     }
     let mut scratch = ledger.clone();
     let outcome = fit_file(&mut scratch, &fresh, &draft.edits, ctx, |rejection| {
@@ -1619,6 +1647,47 @@ pub fn submit(
         rationale: draft.rationale.clone(),
         normalized_delta,
         fingerprint,
+    })
+}
+
+/// Whether one named insight's own cited pieces span `NEW_SKILL_DAYS` days.
+fn recurring_insight(draft: &ProposalDraft, ctx: &BatchContext) -> bool {
+    let cited: BTreeSet<&PieceKey> = draft.citations.iter().collect();
+    draft.insight_ids.iter().any(|id| {
+        let days: BTreeSet<Day> = ctx
+            .insights
+            .get(id)
+            .into_iter()
+            .flatten()
+            .filter(|piece| cited.contains(piece))
+            .filter_map(|piece| ctx.citations.get(piece).map(|p| p.day))
+            .collect();
+        days.len() >= NEW_SKILL_DAYS
+    })
+}
+
+/// Whether the run already accepted a new skill at this destination, or a new repository skill
+/// of the same name (in any case) for the same repository. The ledger is the run's: a new
+/// skill's entry is the one with no base.
+fn skill_proposed(fresh: &Resolved, ledger: &SinkLedger) -> bool {
+    let Some(name) = &fresh.skill else {
+        return false;
+    };
+    ledger.targets.iter().any(|t| {
+        let same_name = || match &t.destination {
+            Destination::Repo { repo, path } => {
+                t.base_hash.is_none()
+                    && fresh.canonical_repo.as_ref() == Some(repo)
+                    && path.file_name() == "SKILL.md"
+                    && path
+                        .parent()
+                        .is_some_and(|f| f.file_name().eq_ignore_ascii_case(&name.0))
+            }
+            Destination::Personal { .. }
+            | Destination::RepoScope { .. }
+            | Destination::PersonalScope { .. } => false,
+        };
+        !t.accepted.is_empty() && (t.destination == fresh.destination || same_name())
     })
 }
 
@@ -2402,6 +2471,7 @@ mod tests {
                     settings: BTreeSet::from([pp("~/.claude/settings.json")]),
                     skills: BTreeMap::new(),
                     skill_root: Some(pp("~/.claude/skills")),
+                    repo_skills: BTreeSet::new(),
                 },
             )]),
             documented: BTreeSet::from(["pnpm install".to_owned()]),
@@ -4702,5 +4772,113 @@ mod tests {
             ..draft(ChangeKind::Setup, repo_file(".gitignore"), append("x\n"))
         };
         assert!(route(&setup, &mut SinkLedger::default(), &ctx).is_ok());
+    }
+
+    /// Alice's sessions on three days of the repository: one insight, or split in two.
+    fn three_days_of_alice() -> BatchContext {
+        let mut ctx = ctx();
+        ctx.citations
+            .insert(key("a3"), piece("alice", "2026-12-13", REPO_REMOTE));
+        for k in ["a1", "a2", "a3"] {
+            if let Some(p) = ctx.citations.get_mut(&key(k)) {
+                p.evidence = "The deploy login expired; ran make deploy-login again".into();
+            }
+        }
+        ctx.insights.extend([
+            (InsightId("i-a".into()), keyset(&["a1", "a2", "a3"])),
+            (InsightId("i-early".into()), keyset(&["a1", "a2"])),
+            (InsightId("i-late".into()), keyset(&["a3"])),
+        ]);
+        ctx
+    }
+
+    fn own_skill(change: ChangeKind, name: &str, insights: &[&str]) -> ProposalDraft {
+        ProposalDraft {
+            citations: keys(&["a1", "a2", "a3"]),
+            insight_ids: insights.iter().map(|i| InsightId((*i).into())).collect(),
+            grounding: ground(GroundingKind::Command, "make deploy-login"),
+            ..draft(
+                change,
+                TargetRef::PersonalSkill {
+                    owner: owner("alice"),
+                    name: name.into(),
+                },
+                append("# Deploy\n\nRun `make deploy-login` first.\n"),
+            )
+        }
+    }
+
+    #[test]
+    fn a_new_skill_rests_on_one_insight_seen_on_three_days() {
+        let ctx = three_days_of_alice();
+        let one = own_skill(ChangeKind::NewSkill, "deploy", &["i-a"]);
+        assert!(route(&one, &mut SinkLedger::default(), &ctx).is_ok());
+        // Three days of two insights together are no insight that recurred.
+        let split = own_skill(ChangeKind::NewSkill, "deploy", &["i-early", "i-late"]);
+        assert_eq!(
+            route(&split, &mut SinkLedger::default(), &ctx),
+            Err(Rejected::NewSkillTooFewDays)
+        );
+        // A rule needs no such span.
+        let rule = ProposalDraft {
+            citations: keys(&["a1", "a2"]),
+            insight_ids: vec![InsightId("i-early".into())],
+            ..draft(
+                ChangeKind::Rule,
+                TargetRef::PersonalRule {
+                    owner: owner("alice"),
+                },
+                append("Run `make deploy-login` before a release.\n"),
+            )
+        };
+        let rule = ProposalDraft {
+            grounding: ground(GroundingKind::Command, "make deploy-login"),
+            ..rule
+        };
+        assert!(route(&rule, &mut SinkLedger::default(), &ctx).is_ok());
+    }
+
+    #[test]
+    fn a_new_personal_skill_never_shadows_its_owners_repository_skill() {
+        // A repository scope: the person's uploaded repository skills reach the sink here too.
+        let mut ctx = three_days_of_alice();
+        if let Some(inventory) = ctx.personal.get_mut(&owner("alice")) {
+            inventory.repo_skills = BTreeSet::from(["Deploy".to_owned()]);
+        }
+        let taken = Abstain::SkillNameTaken {
+            name: "deploy".into(),
+        };
+        for change in [ChangeKind::NewSkill, ChangeKind::SkillEdit] {
+            let d = own_skill(change, "deploy", &["i-a"]);
+            assert_eq!(
+                abstained(route(&d, &mut SinkLedger::default(), &ctx)),
+                taken.clone()
+            );
+        }
+        let other = own_skill(ChangeKind::NewSkill, "deploy-login", &["i-a"]);
+        assert!(route(&other, &mut SinkLedger::default(), &ctx).is_ok());
+    }
+
+    #[test]
+    fn a_run_proposes_a_new_skill_name_once_per_repository() {
+        let ctx = three_days_of_alice();
+        let mut ledger = SinkLedger::default();
+        let team = draft(
+            ChangeKind::NewSkill,
+            TargetRef::RepoSkill {
+                repo: repo(),
+                skill_path: ".agents/skills/deploy".into(),
+            },
+            append("# Deploy\n\nRun `pnpm enqueue` first.\n"),
+        );
+        route(&team, &mut ledger, &ctx).unwrap();
+        // The same name for one person of the same repository, in any case.
+        let own = own_skill(ChangeKind::NewSkill, "DEPLOY", &["i-a"]);
+        assert_eq!(
+            route(&own, &mut ledger, &ctx),
+            Err(Rejected::SkillAlreadyProposed)
+        );
+        let other = own_skill(ChangeKind::NewSkill, "deploy-login", &["i-a"]);
+        assert!(route(&other, &mut ledger, &ctx).is_ok());
     }
 }

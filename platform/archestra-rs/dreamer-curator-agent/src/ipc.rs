@@ -80,6 +80,12 @@ pub struct CuratorInput {
     /// Earlier proposals of this scope that landed, so the agent can tell guidance that came too
     /// late from guidance that did not work.
     pub merged_proposals: Vec<MergedProposal>,
+    /// A personal scope's only: the names of the repository skills its person already has, which
+    /// a new personal skill must not take. Never set for a repository scope, whose brief is
+    /// shared.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub repo_skill_names: Vec<String>,
     pub system_prompt: String,
     pub model: String,
     #[serde(default = "default_max_turns")]

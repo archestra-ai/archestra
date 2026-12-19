@@ -13,7 +13,9 @@ use dreamer_core::evidence::{
     PieceEvidence, base_session, evidence,
 };
 use dreamer_core::grouper::{GrouperLaneOutput, InsightKey, merge};
-use dreamer_core::lanes::{EntryKey, LaneConfig, UnseenEntry, plan_lanes};
+use dreamer_core::lanes::{
+    Embeddings, ItemVector, LaneConfig, LanePlan, LanesInput, LanesOutcome, plan_lanes,
+};
 use dreamer_core::partition::InsightId;
 use dreamer_core::sink::{
     BatchContext, CorpusStats, FrozenTarget, LivePiece, OrgId, OwnerId, PersonalInventory,
@@ -77,6 +79,9 @@ pub enum RunError {
     Input(#[from] InputError),
     #[error("lane planning: {0}")]
     Lanes(#[from] dreamer_core::lanes::LaneError),
+    /// The core's final pass never asks for embeddings: a bug if it does.
+    #[error("lane planning asked for embeddings after its final pass")]
+    EmbeddingsAfterFinalPass,
     #[error("corpus: {0}")]
     Corpus(#[from] dreamer_core::corpus::CorpusError),
     #[error("cannot keep the run's results: {0}")]
@@ -118,9 +123,8 @@ pub struct Counts {
     pub miner_failures: usize,
     pub entries: usize,
     pub lanes: usize,
+    /// One per lane.
     pub grouper_calls: usize,
-    /// The longest lane in calls: lanes run in parallel, their calls one after the other.
-    pub grouper_waves: usize,
     /// Calls that failed twice and were dropped (their entries stay ungrouped).
     pub grouper_calls_dropped: usize,
     pub insights: usize,
@@ -1009,21 +1013,10 @@ async fn group<L: Llm>(
     now: Day,
     counts: &mut Counts,
 ) -> Result<Vec<dreamer_core::grouper::GroupedInsight>, RunError> {
-    let unseen: Vec<UnseenEntry> = entries
-        .values()
-        .filter_map(|(e, _)| {
-            Some(UnseenEntry {
-                key: EntryKey(e.id.clone()),
-                day: Day::try_from(e.day.as_str()).ok()?,
-                canonical_repo: e.canonical_repo.clone(),
-            })
-        })
-        .collect();
-    // A local run starts with no stored insights, so every repo fits one lane (K = 1).
-    let plan = plan_lanes(unseen, Vec::new(), now, &LaneConfig::default())?;
+    let unseen: Vec<Entry> = entries.values().map(|(e, _)| e.clone()).collect();
+    let plan = plan(unseen, now, hashed_words)?;
     counts.lanes = plan.lanes.len();
-    counts.grouper_waves = plan.lanes.iter().map(|l| l.calls.len()).max().unwrap_or(0);
-    counts.grouper_calls = plan.lanes.iter().map(|l| l.calls.len()).sum();
+    counts.grouper_calls = plan.lanes.len();
     llm.begin(Stage::Grouper, "calls", counts.grouper_calls);
 
     let dropped = Arc::new(Mutex::new(0usize));
@@ -1032,11 +1025,13 @@ async fn group<L: Llm>(
         let input = GrouperLaneInput {
             lane: lane.id.clone(),
             insights: Vec::new(),
+            secondary_insights: Vec::new(),
+            members: Vec::new(),
             earlier: Vec::new(),
-            calls: lane
-                .calls
+            unseen: lane
+                .unseen
                 .iter()
-                .map(|call| call.iter().map(|k| entries[&k.0].0.clone()).collect())
+                .map(|k| entries[&k.0].0.clone())
                 .collect(),
             thresholds: *thresholds,
         };
@@ -1107,7 +1102,67 @@ async fn group<L: Llm>(
         .collect())
 }
 
-/// One lane's Grouper calls as `grouper/<lane>.json` keeps them, rewritten after each call.
+/// The lanes of a local run, which starts with no stored insight and no earlier entry. A pool
+/// over one call is embedded by `embed`, and planned again: an item `embed` gives no vector is
+/// halved by id with the others like it.
+fn plan(
+    unseen: Vec<Entry>,
+    now: Day,
+    embed: impl Fn(&str) -> Option<Vec<f64>>,
+) -> Result<LanePlan, RunError> {
+    let input = LanesInput {
+        unseen,
+        earlier: Vec::new(),
+        insights: Vec::new(),
+        now,
+        embeddings: Embeddings::Pending,
+        config: LaneConfig::default(),
+    };
+    let requests = match plan_lanes(input.clone())? {
+        LanesOutcome::Plan(plan) => return Ok(plan),
+        LanesOutcome::EmbeddingsRequired(requests) => requests,
+    };
+    let vectors = requests
+        .into_iter()
+        .map(|r| ItemVector {
+            vector: embed(&r.text),
+            id: r.id,
+        })
+        .collect();
+    match plan_lanes(LanesInput {
+        embeddings: Embeddings::Final(vectors),
+        ..input
+    })? {
+        LanesOutcome::Plan(plan) => Ok(plan),
+        LanesOutcome::EmbeddingsRequired(_) => Err(RunError::EmbeddingsAfterFinalPass),
+    }
+}
+
+/// Dimensions of `hashed_words`.
+const HASHED_DIMENSIONS: usize = 256;
+
+/// A local embedding with no model: the counts of the text's lowercase words, hashed into
+/// `HASHED_DIMENSIONS` buckets. Entries that share their words land close together; `None` for
+/// a text with no word.
+fn hashed_words(text: &str) -> Option<Vec<f64>> {
+    let mut vector = vec![0.0; HASHED_DIMENSIONS];
+    let words = text
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.len() > 2)
+        .map(str::to_lowercase);
+    let mut any = false;
+    for word in words {
+        // FNV-1a: stable across runs and platforms.
+        let hash = word.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
+            (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+        });
+        vector[(hash % HASHED_DIMENSIONS as u64) as usize] += 1.0;
+        any = true;
+    }
+    any.then_some(vector)
+}
+
+/// One lane's Grouper call as `grouper/<lane>.json` keeps it, rewritten after each answer.
 #[derive(Serialize)]
 struct GrouperArtifact {
     lane: String,
@@ -1252,6 +1307,8 @@ async fn curate<L: Llm>(
         budgets: into_object(budgets),
         rejected_feedback: Vec::new(),
         dismissed_insight_keys: Vec::new(),
+        // A local run has no pull requests, so no proposal of it has landed.
+        merged_proposals: Vec::new(),
         system_prompt: curator_agent_system_prompt(scope),
         model: config.models.curator.clone(),
         max_turns: config.curator_max_turns,
@@ -1302,6 +1359,96 @@ fn random_token() -> Result<BearerToken, String> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
+    use dreamer_core::EntryKind;
+    use dreamer_core::lanes::EntryKey;
+    use dreamer_core::partition::LeafId;
+
+    use super::*;
+
+    /// `n` problems of one repository from `n` sessions, about two topics.
+    fn cold_start(n: usize) -> Vec<Entry> {
+        let remote = "git@github.com:acme/demo.git";
+        (0..n)
+            .map(|i| Entry {
+                id: format!("s{i:04}:p0"),
+                kind: EntryKind::Problem,
+                session: format!("s{i:04}"),
+                day: "2026-12-15".into(),
+                repo: remote.into(),
+                canonical_repo: dreamer_core::canonical_repo(remote),
+                project: "demo".into(),
+                person: "dev".into(),
+                text: match i % 2 {
+                    0 => "the deploy login expired mid release".into(),
+                    _ => "the test database migration ran twice".into(),
+                },
+                quote: String::new(),
+                needed: String::new(),
+                skill: String::new(),
+                content_hash: Default::default(),
+                prompts: Vec::new(),
+            })
+            .collect()
+    }
+
+    fn now() -> Day {
+        Day::try_from("2026-12-16").unwrap()
+    }
+
+    fn assert_each_once_within_a_call(plan: &LanePlan, n: usize) {
+        let mut seen = BTreeSet::new();
+        for lane in &plan.lanes {
+            assert!((1..=60).contains(&lane.unseen.len()), "{}", lane.id.0);
+            assert!(lane.unseen.iter().all(|k| seen.insert(k.clone())));
+        }
+        assert_eq!(seen.len(), n);
+    }
+
+    #[test]
+    fn a_cold_start_over_one_call_splits_by_topic_with_local_vectors() {
+        let plan = plan(cold_start(130), now(), hashed_words).unwrap();
+        assert!(plan.lanes.len() >= 3);
+        assert!(
+            plan.lanes
+                .iter()
+                .all(|l| matches!(l.leaf, LeafId::Embedded(_)))
+        );
+        assert_each_once_within_a_call(&plan, 130);
+        // The two topics never share a lane.
+        for lane in &plan.lanes {
+            let topics: BTreeSet<usize> = lane
+                .unseen
+                .iter()
+                .map(|EntryKey(k)| k[1..5].parse::<usize>().unwrap() % 2)
+                .collect();
+            assert_eq!(topics.len(), 1, "{}", lane.id.0);
+        }
+    }
+
+    #[test]
+    fn injected_vectors_split_the_pool_and_entries_without_one_are_halved_by_id() {
+        let entries = cold_start(130);
+        // The injected embedder knows only the login topic.
+        let embed = |text: &str| text.contains("login").then(|| vec![1.0, 0.0]);
+        let plan = plan(entries, now(), embed).unwrap();
+        assert_each_once_within_a_call(&plan, 130);
+        let kinds: BTreeSet<bool> = plan
+            .lanes
+            .iter()
+            .map(|l| matches!(l.leaf, LeafId::Embedded(_)))
+            .collect();
+        assert_eq!(kinds, BTreeSet::from([true, false]));
+    }
+
+    #[test]
+    fn a_pool_within_one_call_embeds_nothing() {
+        let plan = plan(cold_start(60), now(), |_| panic!("no embedding needed")).unwrap();
+        assert_eq!(plan.lanes.len(), 1);
+        assert_eq!(plan.lanes[0].unseen.len(), 60);
+    }
+
     #[test]
     fn the_core_and_the_agent_agree_on_the_evidence_root() {
         assert_eq!(

@@ -7,8 +7,6 @@ use dreamer_core::checkout::TrackedFile;
 use dreamer_core::corpus::{Day, PieceFacts, PieceKey, Scope, ScopeStats, Window};
 use dreamer_core::eligibility::{Dismissal, EligibilityInput, RepoEvidence, TeamFloor, Workflow};
 use dreamer_core::fit::{Applied, Edit, FitRejection};
-use dreamer_core::lanes::{InsightFacts, LaneConfig, LanePlan, UnseenEntry};
-use dreamer_core::partition::InsightId;
 use dreamer_core::sink::{
     Abstain, BatchContext, Checkout, ProposalDraft, Rejected, Resolved, ResolvedScope, Routed,
     SinkLedger, TargetRef,
@@ -38,30 +36,12 @@ pub enum ErrorCode {
     UnknownCall,
     #[serde(rename = "ARCHESTRA_DREAMER_NOT_FINISHED")]
     NotFinished,
+    /// The lanes' outputs are not those of the plan, or the plan's input repeats an item.
     #[serde(rename = "ARCHESTRA_DREAMER_LANES")]
     Lanes,
-}
-
-/// `lanesPlan`'s input.
-#[derive(Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-pub struct LanesPlanRequest {
-    pub entries: Vec<UnseenEntry>,
-    pub insights: Vec<InsightFacts>,
-    pub now: Day,
-    /// Left out: the pipeline's own.
-    #[serde(default)]
-    #[cfg_attr(test, ts(optional = nullable))]
-    pub config: LaneConfig,
-}
-
-#[derive(Serialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[serde(rename_all = "snake_case")]
-pub enum LanesPlanOutcome {
-    Plan(LanePlan),
-    /// A repository's insights exceed the budget and carry no vectors: those to embed.
-    EmbeddingsRequired(Vec<InsightId>),
+    /// An insight or an entry is too large for one Grouper call on its own.
+    #[serde(rename = "ARCHESTRA_DREAMER_LANE_TOO_LARGE")]
+    LaneTooLarge,
 }
 
 /// `corpusEvaluate`'s input: the corpus of the window, queried per scope.

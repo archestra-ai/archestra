@@ -135,6 +135,27 @@ describe("embedBatchRaw", () => {
     expect(JSON.stringify(rows)).not.toContain("0.5");
   });
 
+  test("one text past a full batch goes in a second call, in input order", async ({
+    makeOrganization,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const org = await makeOrganization();
+    await configureEmbedding({
+      org,
+      makeSecret,
+      makeLlmProviderApiKey,
+      model: "text-embedding-3-small",
+    });
+    const provider = serveEmbeddings((text) => vectorOf(text));
+
+    const texts = Array.from({ length: 101 }, (_, i) => `entry ${i}`);
+    const vectors = await embedBatchRaw(org.id, texts, { source: SOURCE });
+
+    expect(provider.inputs.map((batch) => batch.length)).toEqual([100, 1]);
+    expect(vectors).toEqual(texts.map((text) => vectorOf(text)));
+  });
+
   test("throws a typed error when no embedding model is configured", async ({
     makeOrganization,
   }) => {

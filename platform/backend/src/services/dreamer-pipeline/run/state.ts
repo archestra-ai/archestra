@@ -8,8 +8,9 @@ import type { CuratorProgress } from "../stages/curate/progress";
 /**
  * A run saved by any other version of the job fails rather than resumes.
  * 5: the curator's receipts carry line budgets, other files and handoff scopes.
+ * 6: a Grouper lane is one call, with its own unseen and earlier entries.
  */
-export const STATE_VERSION = 5;
+export const STATE_VERSION = 6;
 
 /** A record entry the run read: its record, its id there, and its content hash. */
 export type EntryRef = z.infer<typeof EntryRefSchema>;
@@ -104,7 +105,7 @@ const CuratorStageSchema = JobBaseSchema.extend({
 
 const DoneStateSchema = z.object({
   // What a finished run saw reads the same since version 4.
-  version: z.union([z.literal(4), z.literal(STATE_VERSION)]),
+  version: z.union([z.literal(4), z.literal(5), z.literal(STATE_VERSION)]),
   stage: z.literal("done"),
   seen: z.array(z.string()),
 });

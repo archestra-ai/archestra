@@ -172,7 +172,7 @@ class ReleaseStepTests(unittest.TestCase):
             "release list --repo archestra-ai/archestra --json tagName,isDraft "
             f'--jq .[] | select(.isDraft and .tagName == "{TAG}") | .tagName',
             f"release create {TAG} --repo archestra-ai/archestra --target {SHA} "
-            f"--title Archestra Desktop v{VERSION} --notes-file {notes} --draft",
+            f"--title desktop: v{VERSION} --notes-file {notes} --draft",
             f"release upload {TAG} " + " ".join(f"dist/{name}" for name in RELEASE_FILES)
             + " dist/SHA256SUMS --repo archestra-ai/archestra",
             f"release edit {TAG} --repo archestra-ai/archestra --draft=false --latest=false",

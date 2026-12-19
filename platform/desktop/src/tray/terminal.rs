@@ -221,14 +221,45 @@ fn escape_powershell_single_quoted(text: &str) -> String {
     out
 }
 
+/// Escapes `"` (and any preceding backslashes) according to Windows
+/// `CommandLineToArgvW` rules so embedded `"` or `\"` cannot break out of a
+/// double-quoted argument passed to `CreateProcessW`.
+#[cfg(any(windows, test))]
+fn escape_windows_double_quoted(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut backslashes = 0usize;
+    for ch in text.chars() {
+        if ch == '\\' {
+            backslashes += 1;
+        } else if ch == '"' {
+            for _ in 0..(backslashes * 2 + 1) {
+                out.push('\\');
+            }
+            out.push('"');
+            backslashes = 0;
+        } else {
+            for _ in 0..backslashes {
+                out.push('\\');
+            }
+            backslashes = 0;
+            out.push(ch);
+        }
+    }
+    for _ in 0..backslashes {
+        out.push('\\');
+    }
+    out
+}
+
 /// The words after `powershell.exe` that run `command` and keep the window.
 /// `& '<command>'` calls the shell function of that name when the profile
 /// has one, else the program: a name or a path, in single quotes, which
 /// keep a space, `&` or `$` as they are (any PowerShell single-quote
-/// character is doubled, and `"` is backslash-escaped for `CreateProcessW`).
+/// character is doubled, and `"` / preceding `\` are escaped for
+/// `CreateProcessW`).
 #[cfg(any(windows, test))]
 fn powershell_words(command: &str) -> String {
-    let escaped = escape_powershell_single_quoted(command).replace('"', "\\\"");
+    let escaped = escape_windows_double_quoted(&escape_powershell_single_quoted(command));
     format!("-NoLogo -NoExit -Command \"& '{escaped}'\"")
 }
 
@@ -323,13 +354,33 @@ fn split_windows_args(input: &str) -> Vec<String> {
 
     while let Some(ch) = chars.next() {
         match ch {
-            '"' => {
-                in_quotes = !in_quotes;
+            '\\' => {
+                let mut backslashes = 1usize;
+                while chars.peek() == Some(&'\\') {
+                    chars.next();
+                    backslashes += 1;
+                }
+                if chars.peek() == Some(&'"') {
+                    // Per CommandLineToArgvW: 2n backslashes + `"` -> n backslashes and
+                    // toggle quote; 2n+1 backslashes + `"` -> n backslashes and literal `"`.
+                    for _ in 0..(backslashes / 2) {
+                        current.push('\\');
+                    }
+                    chars.next();
+                    if backslashes % 2 == 1 {
+                        current.push('"');
+                    } else {
+                        in_quotes = !in_quotes;
+                    }
+                } else {
+                    for _ in 0..backslashes {
+                        current.push('\\');
+                    }
+                }
                 started = true;
             }
-            '\\' if chars.peek() == Some(&'"') => {
-                chars.next();
-                current.push('"');
+            '"' => {
+                in_quotes = !in_quotes;
                 started = true;
             }
             c if c.is_whitespace() && !in_quotes => {
@@ -807,12 +858,14 @@ fn macos_open_args(
     match kind {
         MacTerminalKind::OpenScript => vec![OsString::from("-a"), app, script],
         MacTerminalKind::Ghostty => {
-            let mut working_dir = OsString::from("--working-directory=");
-            working_dir.push(folder.as_os_str());
             let mut args = vec![OsString::from("-na"), app, OsString::from("--args")];
             args.extend(extra_args.iter().map(OsString::from));
-            args.push(working_dir);
-            args.push(OsString::from("-e"));
+            if !has_command_separator(extra_args) {
+                let mut working_dir = OsString::from("--working-directory=");
+                working_dir.push(folder.as_os_str());
+                args.push(working_dir);
+                args.push(OsString::from("-e"));
+            }
             args.push(script);
             args
         }
@@ -1330,7 +1383,7 @@ fn spawn_detached_in_folder(
         if let Ok(status) = child.wait()
             && !status.success()
         {
-            tracing::debug!(terminal = %label, %status, "terminal exited with non-zero status");
+            tracing::warn!(terminal = %label, %status, "terminal exited with non-zero status");
         }
     });
     Ok(())
@@ -1485,10 +1538,14 @@ mod tests {
             powershell_words("C:\\Users\\O\u{2019}Brien\\codex.exe"),
             "-NoLogo -NoExit -Command \"& 'C:\\Users\\O\u{2019}\u{2019}Brien\\codex.exe'\""
         );
-        // Embedded `"` cannot break out of `-Command "..."`.
+        // Embedded `"` and `\"` cannot break out of `-Command "..."`.
         assert_eq!(
             powershell_words(r#"C:\Users\a"b\codex.exe"#),
             r#"-NoLogo -NoExit -Command "& 'C:\Users\a\"b\codex.exe'""#
+        );
+        assert_eq!(
+            powershell_words(r#"C:\Users\a\"b\codex.exe"#),
+            r#"-NoLogo -NoExit -Command "& 'C:\Users\a\\\"b\codex.exe'""#
         );
     }
 
@@ -1602,6 +1659,10 @@ mod tests {
         assert_eq!(
             parse_windows_terminal_spec(r#""\\server\share\term.exe""#, |_| false),
             Some((r"\\server\share\term.exe".into(), Vec::new()))
+        );
+        assert_eq!(
+            parse_windows_terminal_spec(r#""C:\dir\\" --flag"#, |_| false),
+            Some((r"C:\dir\".into(), vec!["--flag".into()]))
         );
     }
 
@@ -1732,6 +1793,22 @@ mod tests {
                 OsString::from("--args"),
                 OsString::from("--font-size=16"),
                 OsString::from("--working-directory=/Users/ada"),
+                OsString::from("-e"),
+                script.as_os_str().to_os_string(),
+            ]
+        );
+        assert_eq!(
+            macos_open_args(
+                Path::new("/Applications/Ghostty.app"),
+                MacTerminalKind::Ghostty,
+                &["-e".into()],
+                script,
+                folder
+            ),
+            vec![
+                OsString::from("-na"),
+                OsString::from("/Applications/Ghostty.app"),
+                OsString::from("--args"),
                 OsString::from("-e"),
                 script.as_os_str().to_os_string(),
             ]

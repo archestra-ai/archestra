@@ -4,8 +4,9 @@
 //!
 //! 1. Miner: `plan_review` of a `Session` from its last `MinerCheckpoint`, a `miner_prompt` for
 //!    the part, `parse_miner_answer` into the session's `Record`.
-//! 2. Grouper: `lanes::plan_lanes` splits the run into lanes; a `GrouperState` per lane puts the
-//!    unseen `Entry`s into insights, one call at a time; `grouper::merge` reconciles the lanes.
+//! 2. Grouper: `lanes::plan_lanes` splits the run into lanes that each fit one call; a
+//!    `GrouperState` per lane puts its unseen `Entry`s into insights; `grouper::merge`
+//!    reconciles the lanes.
 //! 3. Curator: an agent per scope (`curator_agent_system_prompt`) whose proposals go through
 //!    `sink`; `checkout` indexes the scope's repository for it, and `evidence` renders the
 //!    insights' evidence files it reads.
@@ -19,7 +20,6 @@ mod miner;
 mod prompts;
 mod render;
 mod repo;
-mod search;
 mod session;
 mod text;
 
@@ -92,7 +92,7 @@ impl Default for Thresholds {
 
 /// A short hash of the prompt texts and the numbers of the steps: runs with the same version
 /// ran the same pipeline. A test fails when it is out of date.
-pub const PIPELINE_VERSION: &str = "ac146ccab078";
+pub const PIPELINE_VERSION: &str = "888130a7ef61";
 
 /// The Miner's part of `PIPELINE_VERSION`: a record or checkpoint of another `MINER_VERSION`
 /// is reviewed again from scratch, so changing any other step keeps the Miner's cache.
@@ -129,9 +129,7 @@ impl DreamerError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::grouper::{
-        CLOSEST, EARLIER_MAX, INSIGHT_SESSIONS, NEEDED_CHARS, PER_CALL, QUOTES_MAX,
-    };
+    use crate::grouper::{INSIGHT_SESSIONS, NEEDED_CHARS, PER_CALL, QUOTES_MAX};
     use crate::miner::{CHECKPOINT_FORMAT, MIN_MINUTES, MIN_PROMPTS};
     use crate::prompts::{
         CURATOR_AGENT, CURATOR_AGENT_PERSONAL, CURATOR_AGENT_REPO, GROUPER, MINER, SYSTEM,
@@ -174,8 +172,6 @@ mod tests {
             ("MIN_MINUTES", MIN_MINUTES),
             ("INSIGHT_SESSIONS", INSIGHT_SESSIONS),
             ("PER_CALL", PER_CALL),
-            ("CLOSEST", CLOSEST),
-            ("EARLIER_MAX", EARLIER_MAX),
             ("NEEDED_CHARS", NEEDED_CHARS),
             ("QUOTES_MAX", QUOTES_MAX),
             ("TEAM_PEOPLE", TEAM_PEOPLE),

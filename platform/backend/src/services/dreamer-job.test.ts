@@ -36,6 +36,7 @@ import { useMswServer } from "@/test/msw";
 import type { DreamerPromptHash } from "@/types/dreamer";
 import { dreamerService, enqueueDreamerRun } from "./dreamer";
 import { handleDreamerRun } from "./dreamer-job";
+import { LANE_TOO_LARGE_MESSAGE } from "./dreamer-pipeline/stages/prepare";
 import { getDreamerSettings } from "./dreamer-settings";
 
 const BASE_URL = "https://llm.test/v1";
@@ -636,6 +637,7 @@ async function setup(fixtures: Fixtures, options?: { model?: boolean }) {
     sessionId: string;
     day: string;
     what: string;
+    quote?: string;
     prompts?: number;
     repo?: string;
   }) => {
@@ -666,7 +668,7 @@ async function setup(fixtures: Fixtures, options?: { model?: boolean }) {
           {
             id: "p0",
             what: params.what,
-            quote: "the deploy login again",
+            quote: params.quote ?? "the deploy login again",
             skill: null,
             needed: "Renew the login first",
           },
@@ -885,6 +887,21 @@ async function threeSessions(world: World) {
     day: daysAgo(14),
     what: BOBS_PROBLEM,
   });
+}
+
+const MANY_QUOTE = "my own words about the flaky step";
+
+/** `n` sessions of Alice's in one repository, each with its record of one problem. */
+async function manySessions(world: World, n: number) {
+  for (let k = 0; k < n; k++) {
+    await world.record({
+      user: world.alice,
+      sessionId: `m${String(k).padStart(7, "0")}-${k}`,
+      day: daysAgo(10 + (k % 5)),
+      what: `The ${k % 2 === 0 ? "even" : "odd"} flaky step ${k} failed`,
+      quote: MANY_QUOTE,
+    });
+  }
 }
 
 describe("handleDreamerRun", () => {
@@ -2054,7 +2071,7 @@ describe("handleDreamerRun", () => {
     expect(entries).toHaveLength(6);
   });
 
-  test("insights over the prompt budget without an embedding model fail the run, and say what to set", async ({
+  test("an insight too long for one Grouper call alone fails the run, and says so plainly", async ({
     world,
   }) => {
     await world.record({
@@ -2073,10 +2090,80 @@ describe("handleDreamerRun", () => {
 
     expect(await runRow(id)).toMatchObject({
       status: "failed",
-      error: expect.stringContaining("Choose an embedding model"),
+      error: LANE_TOO_LARGE_MESSAGE,
       state: null,
     });
     expect(model.grouper()).toEqual([]);
+  });
+
+  test("more unseen entries than one Grouper call takes, without an embedding model: the run goes on, one call per lane split by id", async ({
+    world,
+  }) => {
+    await manySessions(world, 61);
+    const model = serveModel((_, model) =>
+      model === GROUPER_MODEL ? "{}" : undefined,
+    );
+
+    const id = await world.run();
+
+    expect(await runRow(id)).toMatchObject({ status: "done" });
+    // 61 entries halve into lanes of 31 and 30, each one call.
+    expect(model.grouper()).toHaveLength(2);
+  });
+
+  test("more unseen entries than one Grouper call takes are embedded by their compact texts, and every lane is one call", async ({
+    world,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    await manySessions(world, 61);
+    const secret = await makeSecret({ secret: { apiKey: "test-key" } });
+    const key = await makeLlmProviderApiKey(world.organization.id, secret.id, {
+      provider: "openai",
+      baseUrl: BASE_URL,
+    });
+    await OrganizationModel.patch(world.organization.id, {
+      embeddingChatApiKeyId: key.id,
+      embeddingModel: "text-embedding-3-small",
+      embeddingDimensions: 2,
+    });
+    const embedded: string[][] = [];
+    server.use(
+      http.post(`${BASE_URL}/embeddings`, async ({ request }) => {
+        const body = (await request.json()) as { input: string[] };
+        embedded.push(body.input);
+        // Two topics: the even sessions' entries and the odd ones'.
+        const floats = new Float32Array(
+          body.input.flatMap((text) => (/even/.test(text) ? [1, 0] : [0, 1])),
+        );
+        return HttpResponse.json({
+          object: "list",
+          data: body.input.map((_, index) => ({
+            object: "embedding",
+            embedding: Buffer.from(floats.buffer, index * 8, 8).toString(
+              "base64",
+            ),
+            index,
+          })),
+          model: "text-embedding-3-small",
+          usage: { prompt_tokens: 10, total_tokens: 10 },
+        });
+      }),
+    );
+    const model = serveModel((_, model) =>
+      model === GROUPER_MODEL ? "{}" : undefined,
+    );
+
+    const id = await world.run();
+
+    expect(await runRow(id)).toMatchObject({ status: "done" });
+    expect(embedded.flat()).toHaveLength(61);
+    // The person's own words are never sent to embed.
+    expect(embedded.flat().some((text) => text.includes(MANY_QUOTE))).toBe(
+      false,
+    );
+    // One lane, one call, per topic: 31 even entries and 30 odd ones.
+    expect(model.grouper()).toHaveLength(2);
   });
 
   test("a worker whose run went stale while it waited writes nothing more: the run stays failed", async ({
@@ -3302,6 +3389,25 @@ describe("the Curator stage, resumed", () => {
     expect(await db.select().from(schema.dreamerProposalsTable)).toHaveLength(
       1,
     );
+  });
+
+  test("a finished run saved by the previous version still tells the next run what it saw", async ({
+    world,
+  }) => {
+    await threeSessions(world);
+    serveModel((_, model) => (model === GROUPER_MODEL ? "{}" : undefined));
+    const first = await world.run();
+    const { state } = await runRow(first);
+    expect(state).toMatchObject({ stage: "done" });
+    await db
+      .update(schema.dreamerRunsTable)
+      .set({ state: { ...(state as object), version: 5 } })
+      .where(eq(schema.dreamerRunsTable.id, first));
+    await fourthSession(world);
+
+    const second = await world.run();
+
+    expect(await runRow(second)).toMatchObject({ status: "done" });
   });
 
   test("a run whose saved state is of another version fails, and says nothing of its contents", async ({

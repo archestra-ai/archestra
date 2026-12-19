@@ -2785,6 +2785,16 @@ const config = {
      * dev stack) has no such folder and offers no download.
      */
     downloadDir: process.env.ARCHESTRA_CLI_DIR?.trim() || "/app/archestra-cli",
+    /**
+     * Serve the newest `archestra-desktop-v*` release on GitHub instead of
+     * the one the image pins, as soon as it is published. For an internal
+     * deployment that tracks main (staging); a customer deployment keeps the
+     * pinned release, which works without GitHub. A release older than the
+     * pinned one is never served.
+     */
+    followLatestRelease:
+      process.env.ARCHESTRA_CLI_FOLLOW_LATEST_RELEASE?.trim().toLowerCase() ===
+      "true",
   },
   mcpServer: {
     /**

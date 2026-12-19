@@ -4,6 +4,7 @@
 //! insights it skipped.
 
 pub mod ipc;
+mod model_args;
 mod relay;
 mod tools;
 

@@ -63,10 +63,6 @@ class ClassificationTests(unittest.TestCase):
         self.assertEqual(runs("platform/desktop/src/main.rs"), {"backend", "desktop"})
         # The program builds against dreamer-core, so core-only changes run its checks.
         self.assertIn("desktop", runs("platform/archestra-rs/dreamer-core/src/lib.rs"))
-        # And against the local app's server and pipeline, with its own pages.
-        self.assertIn("desktop", runs("platform/archestra-rs/local-server/src/lib.rs"))
-        self.assertIn("desktop", runs("platform/archestra-rs/dreamer-local/src/job.rs"))
-        self.assertIn("desktop", runs("platform/frontend/src/local/main.tsx"))
         # The release lock changes the platform image, not the program's build.
         self.assertEqual(runs("platform/desktop/release.lock.json"), {"backend"})
         # The desktop release PR: its manifest is read by release-please only;

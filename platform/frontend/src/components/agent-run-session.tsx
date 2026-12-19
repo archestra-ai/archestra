@@ -67,9 +67,11 @@ import {
   useScopedCapabilities,
 } from "@/lib/auth/auth.query";
 import { copyToClipboard } from "@/lib/clipboard";
+import { useIsMobile } from "@/lib/hooks/use-mobile";
 import { usePageTitle } from "@/lib/hooks/use-page-title";
 import { llmSessionHref } from "@/lib/interactions/llm-log-links";
 import { useProject } from "@/lib/projects/projects.query";
+import { cn } from "@/lib/utils/tailwind";
 
 export function AgentRunChatSession({
   taskId,
@@ -121,6 +123,9 @@ export function AgentRunChatSession({
   const [portCommandCopied, setPortCommandCopied] = useState(false);
   const run = query.data;
   const now = useRuntimeClock(true);
+  const isMobile = useIsMobile();
+  // On a phone the full run page shows the recording compact.
+  const compactRecording = !embedded && isMobile;
 
   // The trace link opens the run's LLM session (`llmSessionId`). It is shown
   // to the owner only, and `log:read` lets them open it. `sessionId` stays
@@ -474,7 +479,16 @@ export function AgentRunChatSession({
         ) : null}
       </div>
       <div className="relative flex min-h-0 min-w-0 flex-1">
-        <section className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 px-4 pt-3 pb-4 md:px-6 md:pb-6">
+        <section
+          className={cn(
+            "flex min-h-0 min-w-0 flex-1 flex-col",
+            embedded
+              ? "gap-3 px-4 pt-3 pb-4 md:px-6 md:pb-6"
+              : // The page's version line sits right under the terminal:
+                // its own padding is the gap there, the same as above.
+                "gap-3 px-4 pt-3 pb-4 md:gap-4 md:px-6 md:pt-4 md:pb-0",
+          )}
+        >
           {run && live && <AgentRunLiveness run={run} />}
           {isOwner && !live && run?.workspace && (
             <InlineNotice
@@ -497,7 +511,8 @@ export function AgentRunChatSession({
             <AgentRunTerminal
               taskId={run?.taskId ?? activeTaskId}
               active
-              title={live ? "Live terminal" : "Output"}
+              title=""
+              compactControls
               showManualCommand={false}
               showDisconnectedStatus={false}
               onCommandChange={setConnectionCommand}
@@ -515,7 +530,7 @@ export function AgentRunChatSession({
               ref={logsRef}
               key={run.taskId}
               run={run}
-              title={live ? "Live terminal" : "Output"}
+              compact={compactRecording}
               sessionId={isOwner ? run.sessionId : undefined}
               actions={live && !isOwner ? <ReadOnlyTerminalBadge /> : null}
             />

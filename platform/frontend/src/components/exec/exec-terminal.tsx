@@ -96,6 +96,11 @@ interface ExecTerminalProps {
    * caller's status line shares that row instead of stacking above it.
    */
   toolbarStart?: ReactNode;
+  /**
+   * No title row above the terminal: the Type and Select text switch sits,
+   * as icons, in the status bar under it, and the terminal takes the height.
+   */
+  compactControls?: boolean;
   /** Heading for the copyable equivalent command, when the session reports one. */
   manualCommandTitle?: string;
   /** Whether to render the equivalent command below the terminal. */
@@ -125,6 +130,7 @@ export function ExecTerminal({
   isActive,
   title = "Interactive Shell",
   toolbarStart,
+  compactControls = false,
   manualCommandTitle = "Manual Command",
   showManualCommand = true,
   disconnectedLabel = "Session terminated",
@@ -454,7 +460,8 @@ export function ExecTerminal({
   }, [command]);
 
   const terminalAreaClassName = cn(
-    "flex-1 min-h-0 p-4 pb-2",
+    "flex-1 min-h-0",
+    compactControls ? "p-2 pb-1 md:p-4 md:pb-2" : "p-4 pb-2",
     status === "connecting" ||
       status === "error" ||
       (status === "disconnected" && showDisconnectedStatus)
@@ -494,56 +501,67 @@ export function ExecTerminal({
     </>
   );
 
+  const interactionToggle = (
+    <ButtonGroup aria-label="Terminal interaction" className="shrink-0">
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button
+            variant={
+              compactControls ? "ghost" : focusTerminal ? "secondary" : "ghost"
+            }
+            size={compactControls ? "icon-xs" : "sm"}
+            className={cn(compactControls && COMPACT_TOGGLE_CLASS)}
+            aria-label="Type in terminal"
+            aria-pressed={focusTerminal}
+            onClick={() => handleFocusTerminalChange(true)}
+          >
+            <SquareTerminal />
+            {!compactControls && <span>Type</span>}
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent>
+          Click inside the terminal to type and use the running app's controls.
+        </TooltipContent>
+      </Tooltip>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button
+            variant={
+              compactControls ? "ghost" : focusTerminal ? "ghost" : "secondary"
+            }
+            size={compactControls ? "icon-xs" : "sm"}
+            className={cn(compactControls && COMPACT_TOGGLE_CLASS)}
+            aria-label="Select terminal text"
+            aria-pressed={!focusTerminal}
+            onClick={() => handleFocusTerminalChange(false)}
+          >
+            <TextSelect />
+            {!compactControls && <span>Select text</span>}
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent>
+          Select and copy text with the browser. Typing and clicks are not sent
+          to the running app.
+        </TooltipContent>
+      </Tooltip>
+    </ButtonGroup>
+  );
+
   return (
     <div className="flex flex-col gap-4 flex-1 min-h-0">
       <div className="flex flex-col gap-2 flex-1 min-h-0">
-        <div className="flex items-center justify-between gap-3 flex-shrink-0">
-          {toolbarStart ? (
-            <div className="min-w-0 flex-1">{toolbarStart}</div>
-          ) : title ? (
-            <h3 className="text-sm font-semibold">{title}</h3>
-          ) : (
-            <div />
-          )}
-          <ButtonGroup aria-label="Terminal interaction" className="shrink-0">
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  variant={focusTerminal ? "secondary" : "ghost"}
-                  size="sm"
-                  aria-label="Type in terminal"
-                  aria-pressed={focusTerminal}
-                  onClick={() => handleFocusTerminalChange(true)}
-                >
-                  <SquareTerminal />
-                  <span>Type</span>
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>
-                Click inside the terminal to type and use the running app's
-                controls.
-              </TooltipContent>
-            </Tooltip>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  variant={focusTerminal ? "ghost" : "secondary"}
-                  size="sm"
-                  aria-label="Select terminal text"
-                  aria-pressed={!focusTerminal}
-                  onClick={() => handleFocusTerminalChange(false)}
-                >
-                  <TextSelect />
-                  <span>Select text</span>
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>
-                Select and copy text with the browser. Typing and clicks are not
-                sent to the running app.
-              </TooltipContent>
-            </Tooltip>
-          </ButtonGroup>
-        </div>
+        {!compactControls && (
+          <div className="flex items-center justify-between gap-3 flex-shrink-0">
+            {toolbarStart ? (
+              <div className="min-w-0 flex-1">{toolbarStart}</div>
+            ) : title ? (
+              <h3 className="text-sm font-semibold">{title}</h3>
+            ) : (
+              <div />
+            )}
+            {interactionToggle}
+          </div>
+        )}
         <div className="flex flex-col flex-1 min-h-0 rounded-md border bg-slate-950 overflow-hidden">
           {status === "connecting" &&
             (progress ? (
@@ -583,7 +601,12 @@ export function ExecTerminal({
             <div className={terminalAreaClassName}>{terminalArea}</div>
           )}
           {status === "connected" && (
-            <div className="flex items-center justify-between px-3 py-2 border-t border-slate-800">
+            <div
+              className={cn(
+                "flex items-center justify-between px-3 border-t border-slate-800",
+                compactControls ? "py-1" : "py-2",
+              )}
+            >
               <div className="flex items-center gap-1.5 text-emerald-400 text-xs font-mono">
                 <span className="relative flex h-2 w-2">
                   <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
@@ -591,7 +614,7 @@ export function ExecTerminal({
                 </span>
                 Connected
               </div>
-              <div />
+              {compactControls ? interactionToggle : <div />}
             </div>
           )}
         </div>
@@ -667,6 +690,9 @@ function withoutTmuxExitNotice(data: string): string {
   return visibleOutput.replace(/\r?\n$/, "");
 }
 
+/** The switch in the terminal's dark status bar, where the page's colors do not apply. */
+const COMPACT_TOGGLE_CLASS =
+  "text-slate-400 hover:bg-slate-800 hover:text-slate-200 aria-pressed:bg-slate-800 aria-pressed:text-slate-100";
 // biome-ignore lint/suspicious/noControlCharactersInRegex: ESC begins every SGR mouse report.
 const SGR_MOUSE_REPORT_PATTERN = /\x1b\[<(\d+);\d+;\d+[Mm]/g;
 const TMUX_EXIT_NOTICE = "[exited]";

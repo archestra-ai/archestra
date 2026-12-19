@@ -1,0 +1,10 @@
+{
+  "userId": "me",
+  "admin": true,
+  "people": [
+    {
+      "userId": "me",
+      "name": "You"
+    }
+  ]
+}

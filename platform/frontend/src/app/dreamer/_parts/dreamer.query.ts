@@ -191,7 +191,13 @@ export function useApplyDreamerProposal() {
     mutationFn: (id: string) =>
       post<DreamerApply>({ url: `/api/dreamer/proposals/${id}/apply` }),
     onSuccess: (apply) => {
-      if (apply?.state === "done") toast.success("Pull request opened");
+      // The local app writes a personal change at once; the app's waits for
+      // the person's computer, and only a pull request is done here.
+      if (apply?.state === "done") {
+        toast.success(
+          apply.sink === "archestra_cli" ? "Applied" : "Pull request opened",
+        );
+      }
       queryClient.invalidateQueries({ queryKey: dreamerKeys.proposals });
       queryClient.invalidateQueries({ queryKey: dreamerKeys.insights });
     },
@@ -237,10 +243,16 @@ export function useDeleteDreamerRecord() {
       }>({ url: `/api/dreamer/records/${id}` });
       throwOnApiError(error);
     },
-    onSuccess: () => {
+    onSuccess: (_data, id) => {
       toast.success("Record deleted");
+      // Its own page is being left: asking for it again would only get a 404.
+      const detail = [...dreamerKeys.records, "detail", id];
       // Its tasks and problems leave every insight and proposal.
-      queryClient.invalidateQueries({ queryKey: dreamerKeys.all });
+      queryClient.invalidateQueries({
+        queryKey: dreamerKeys.all,
+        predicate: (query) =>
+          JSON.stringify(query.queryKey) !== JSON.stringify(detail),
+      });
     },
   });
 }
@@ -353,6 +365,45 @@ export function useSaveDreamerSettings() {
   });
 }
 
+/** The local app's settings (`src/local`): models by id, and one model key. */
+export function useDreamerLocalSettings() {
+  return useQuery({
+    queryKey: dreamerKeys.localSettings,
+    queryFn: async () =>
+      (await read<shared.DreamerLocalSettings>({
+        url: "/api/dreamer/settings",
+      })) ?? null,
+  });
+}
+
+/**
+ * The models the local app's steps can run on: OpenRouter's list, read once
+ * a model select opens.
+ */
+export function useDreamerLocalModels({ enabled }: { enabled: boolean }) {
+  return useQuery({
+    enabled,
+    queryKey: dreamerKeys.localModels,
+    queryFn: async () =>
+      (await read<shared.DreamerLocalModel[]>({
+        url: "/api/dreamer/models",
+      })) ?? [],
+    staleTime: 60 * 60 * 1000,
+  });
+}
+
+export function useSaveDreamerLocalSettings() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: shared.PutDreamerLocalSettingsBody) =>
+      put<shared.DreamerLocalSettings>("/api/dreamer/settings", body),
+    onSuccess: (data) => {
+      toast.success("Settings saved");
+      queryClient.setQueryData(dreamerKeys.localSettings, data);
+    },
+  });
+}
+
 export function useDreamerRepoAccess() {
   return useQuery({
     queryKey: dreamerKeys.repoAccess,
@@ -420,6 +471,8 @@ const dreamerKeys = {
   insights: ["dreamer", "insights"] as const,
   records: ["dreamer", "records"] as const,
   settings: ["dreamer", "settings"] as const,
+  localSettings: ["dreamer", "local-settings"] as const,
+  localModels: ["dreamer", "local-models"] as const,
   repoAccess: ["dreamer", "settings", "repo-access"] as const,
   people: ["dreamer", "people"] as const,
   trajectories: ["dreamer", "trajectories"] as const,

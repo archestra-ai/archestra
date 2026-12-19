@@ -1,0 +1,32 @@
+[
+  {
+    "id": "00000000-0000-4000-8000-000000000008",
+    "scopeKey": "repo:github.com/acme/nocturne-demo",
+    "turnCount": 3,
+    "inputTokens": 300,
+    "outputTokens": 30,
+    "outcome": {
+      "kind": "done",
+      "skipped": [
+        {
+          "insight_id": "00000000-0000-4000-8000-000000000005",
+          "category": "no_matching_sink",
+          "detail": "no repository file carries a habit of one shell"
+        }
+      ]
+    },
+    "createdAt": "2026-12-18T09:00:00.000Z"
+  },
+  {
+    "id": "00000000-0000-4000-8000-000000000009",
+    "scopeKey": "personal:me",
+    "turnCount": 3,
+    "inputTokens": 300,
+    "outputTokens": 30,
+    "outcome": {
+      "kind": "done",
+      "skipped": []
+    },
+    "createdAt": "2026-12-18T09:00:00.000Z"
+  }
+]

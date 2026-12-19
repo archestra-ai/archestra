@@ -20,6 +20,16 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed={ICON}");
     println!("cargo:rerun-if-changed={MANIFEST}");
+    println!("cargo:rerun-if-env-changed=ARCHESTRA_LOCAL_UI_DIR");
+    if let Some(dir) = env::var_os("ARCHESTRA_LOCAL_UI_DIR").filter(|dir| !dir.is_empty()) {
+        let dir = Path::new(&dir);
+        assert!(
+            dir.is_absolute() && dir.join("index.html").is_file(),
+            "ARCHESTRA_LOCAL_UI_DIR must be the absolute path of a built dist-local \
+             (`pnpm --dir frontend build:local`): {}",
+            dir.display()
+        );
+    }
     // The script runs on the build computer: the target is in the variables.
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;

@@ -1865,12 +1865,16 @@ fn an_app_that_was_removed_shows_its_setup_left_behind_and_a_disconnect_removes_
         json!({})
     );
     let installed = world.computer.json(&plugins.join("installed_plugins.json"));
+    // By name: on Unix serde_json keeps the order of the file (a crate of the
+    // local app turns on its `preserve_order`), elsewhere it sorts.
+    let mut names: Vec<&String> = installed["plugins"]
+        .as_object()
+        .expect("plugins")
+        .keys()
+        .collect();
+    names.sort();
     assert_eq!(
-        installed["plugins"]
-            .as_object()
-            .expect("plugins")
-            .keys()
-            .collect::<Vec<_>>(),
+        names,
         [
             "Acme Review@acme-skills",
             "acme-skills@acme-skills",

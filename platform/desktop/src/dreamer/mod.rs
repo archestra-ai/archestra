@@ -42,6 +42,10 @@ pub enum DreamerCommand {
     /// proposals whose Apply or Undo button was clicked, for as long as its
     /// stdin is open. Each that it applied prints a line `applied`.
     Watch,
+    /// `archestra dreamer serve`: the local app, with no deployment.
+    Serve(crate::local::ServeOptions),
+    /// `archestra dreamer run --local`: one run of the local app.
+    RunLocal(crate::local::RunOptions),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -68,9 +72,17 @@ pub enum DreamerError {
     Ambiguous(String),
     #[error("{0}")]
     Change(String),
+    #[error(transparent)]
+    Local(#[from] crate::local::LocalError),
 }
 
 pub fn run(command: &DreamerCommand) -> Result<ExitCode, DreamerError> {
+    // The local app needs no context: it reaches no deployment.
+    match command {
+        DreamerCommand::Serve(options) => return Ok(crate::local::serve(options)?),
+        DreamerCommand::RunLocal(options) => return Ok(crate::local::run(options)?),
+        _ => {}
+    }
     let home = std::env::home_dir().ok_or(DreamerError::NoHome)?;
     if *command == DreamerCommand::Watch {
         watch(&home);
@@ -127,7 +139,10 @@ async fn run_in(
                 }
             }
         }
-        DreamerCommand::TrayList | DreamerCommand::Watch => Ok(ExitCode::SUCCESS),
+        DreamerCommand::TrayList
+        | DreamerCommand::Watch
+        | DreamerCommand::Serve(_)
+        | DreamerCommand::RunLocal(_) => Ok(ExitCode::SUCCESS),
     }
 }
 
@@ -337,7 +352,7 @@ async fn apply_and_report(home: &Path, api: &Api, proposal: &Proposal) -> Result
 
 /// Writes the files, between the two commits of the history: the person's
 /// own edits before, the proposal after. Returns the proposal's commit.
-fn write_with_history(
+pub(crate) fn write_with_history(
     home: &Path,
     proposal: &Proposal,
     writes: &[change::Write],
@@ -437,7 +452,7 @@ pub(crate) async fn apply_waiting(
 }
 
 /// Undoes the proposal's last apply here, from the Dreamer history.
-fn undo_with_history(home: &Path, proposal: &Proposal) -> Result<(), String> {
+pub(crate) fn undo_with_history(home: &Path, proposal: &Proposal) -> Result<(), String> {
     let message = format!(
         "Undo {} to {}\n\nProposal: {}",
         kind(proposal),

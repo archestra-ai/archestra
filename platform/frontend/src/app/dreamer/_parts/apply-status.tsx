@@ -19,6 +19,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { useAppName } from "@/lib/hooks/use-app-name";
+import { useLocalMode } from "@/lib/local-mode.context";
 import { cn } from "@/lib/utils/tailwind";
 import {
   type DreamerProposal,
@@ -42,7 +43,8 @@ export function ApplyStatus({
 }) {
   const applyProposal = useApplyDreamerProposal();
   const undoProposal = useUndoDreamerProposal();
-  const view = applyViewOf(proposal);
+  const local = useLocalMode();
+  const view = applyViewOf(local ? localProposal(proposal) : proposal);
   const actions: Actions = {
     applying: applyProposal.isPending,
     apply: () => applyProposal.mutate(proposal.id),
@@ -50,10 +52,24 @@ export function ApplyStatus({
     undoing: undoProposal.isPending,
   };
   const Status = variant === "row" ? RowStatus : DetailStatus;
-  return <Status view={view} actions={actions} />;
+  return <Status view={view} actions={actions} local={local} />;
 }
 
 // === internal ===
+
+/**
+ * The local app applies only personal changes, to the files on this
+ * computer: a repository change has no Sink there and no pull request.
+ */
+function localProposal<
+  T extends Pick<DreamerProposal, "sink" | "apply" | "fromViewer">,
+>(proposal: T): T {
+  return {
+    ...proposal,
+    sink: proposal.sink === "archestra_cli" ? proposal.sink : null,
+    apply: proposal.apply?.sink === "archestra_cli" ? proposal.apply : null,
+  };
+}
 
 /**
  * `canApply`/`canUndo`: the viewer may act through a Sink that still takes
@@ -135,9 +151,9 @@ type Actions = {
   undo: () => void;
 };
 
-type StatusProps = { view: ApplyView; actions: Actions };
+type StatusProps = { view: ApplyView; actions: Actions; local: boolean };
 
-function RowStatus({ view, actions }: StatusProps) {
+function RowStatus({ view, actions, local }: StatusProps) {
   const button = (label: string, onClick: () => void, outline: boolean) => (
     <Button
       size="sm"
@@ -159,9 +175,13 @@ function RowStatus({ view, actions }: StatusProps) {
     case "waiting":
       return (
         <span className="text-muted-foreground">
-          {view.sink === "archestra_cli"
-            ? `Waiting for ${view.whose} computer`
-            : "Opening…"}
+          {local
+            ? view.undoing
+              ? "Undoing…"
+              : "Applying…"
+            : view.sink === "archestra_cli"
+              ? `Waiting for ${view.whose} computer`
+              : "Opening…"}
         </span>
       );
     case "unconfirmed":
@@ -198,8 +218,7 @@ function RowStatus({ view, actions }: StatusProps) {
   }
 }
 
-function DetailStatus({ view, actions }: StatusProps) {
-  const appName = useAppName();
+function DetailStatus({ view, actions, local }: StatusProps) {
   const button = (
     Icon: LucideIcon,
     pending: boolean,
@@ -258,13 +277,11 @@ function DetailStatus({ view, actions }: StatusProps) {
       return (
         <p className="flex items-center gap-2 text-sm text-muted-foreground">
           <Loader2 className="size-4 animate-spin" />
-          <span>
-            {view.sink === "pull_request"
-              ? "Opening pull request…"
-              : view.undoing
-                ? `Undoing. Waiting for the ${appName} tray icon on ${view.whose} computer.`
-                : `Waiting for the ${appName} tray icon on ${view.whose} computer.`}
-          </span>
+          {local ? (
+            <span>{view.undoing ? "Undoing…" : "Applying…"}</span>
+          ) : (
+            <WaitingText view={view} />
+          )}
         </p>
       );
     case "unconfirmed":
@@ -329,6 +346,24 @@ function DetailStatus({ view, actions }: StatusProps) {
         </InlineNotice>
       );
   }
+}
+
+/** What an apply that waits for the tray icon of a computer waits for. */
+function WaitingText({
+  view,
+}: {
+  view: Extract<ApplyView, { kind: "waiting" }>;
+}) {
+  const appName = useAppName();
+  return (
+    <span>
+      {view.sink === "pull_request"
+        ? "Opening pull request…"
+        : view.undoing
+          ? `Undoing. Waiting for the ${appName} tray icon on ${view.whose} computer.`
+          : `Waiting for the ${appName} tray icon on ${view.whose} computer.`}
+    </span>
+  );
 }
 
 const PULL_REQUEST_STATES = {

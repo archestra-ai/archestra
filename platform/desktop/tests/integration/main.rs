@@ -12,6 +12,8 @@ mod connect_commands;
 mod connect_removal;
 mod dev_commands;
 mod harness;
+#[cfg(all(unix, feature = "dev-commands"))]
+mod local_app;
 mod mock_control_plane;
 mod mock_deployment;
 #[cfg(feature = "dev-commands")]

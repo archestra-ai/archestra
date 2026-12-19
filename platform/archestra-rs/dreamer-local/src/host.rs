@@ -16,7 +16,8 @@ use dreamer_core::sink::{
 };
 use dreamer_curator_agent::ipc::{
     self, BearerToken, ChatTurnReply, ChatTurnRequest, HostToolName, HostToolRequest,
-    ResolveTargetArgs, ResolveTargetResult, SubmitProposalArgs, SubmitProposalResult, WireUsage,
+    ResolveTargetArgs, ResolveTargetResult, SubmitProposalArgs, SubmitProposalResult, TurnPurpose,
+    WireMessage, WireUsage,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -24,8 +25,10 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 
 use crate::artifacts::Artifacts;
-use crate::llm::{ChatRequest, Llm, Metered, Stage};
+use crate::llm::{ChatReply, ChatRequest, Llm, LlmError, Metered, Stage};
 use crate::local::Snapshot;
+use crate::store::Store;
+use crate::store::types::NewTurn;
 
 /// A frame larger than this is not read: a model turn with the whole history stays far below.
 const MAX_FRAME: u64 = 64 << 20;
@@ -412,11 +415,13 @@ fn code_of(error: &impl Serialize) -> String {
 // ---------------------------------------------------------------------------------------------
 // The socket
 
-/// A scope's Curator turns and sink outcomes under `curator/<scope>/`, written as each comes.
+/// A scope's Curator turns and sink outcomes under `curator/<scope>/`, written as each comes;
+/// with a store, each turn and host answer also goes to the scope's trajectory there.
 pub struct TurnLog {
     artifacts: Artifacts,
     dir: String,
     turns: AtomicUsize,
+    trajectory: Option<(Arc<dyn Store>, String)>,
 }
 
 impl TurnLog {
@@ -425,6 +430,85 @@ impl TurnLog {
             artifacts,
             dir,
             turns: AtomicUsize::new(0),
+            trajectory: None,
+        }
+    }
+
+    /// The same log, also writing to the trajectory with this id in this store.
+    pub fn storing(self, trajectory: Option<(Arc<dyn Store>, String)>) -> Self {
+        Self { trajectory, ..self }
+    }
+
+    /// A turn as `DreamerTrajectoryTurnSchema` keeps it: what it added after the agent's last
+    /// answer, and what the model answered. A store that fails loses only the trajectory.
+    fn store_turn(
+        &self,
+        purpose: TurnPurpose,
+        messages: &[WireMessage],
+        result: &Result<ChatReply, LlmError>,
+    ) {
+        let Some((store, id)) = &self.trajectory else {
+            return;
+        };
+        let since = messages
+            .iter()
+            .rposition(|m| matches!(m, WireMessage::Assistant { .. }))
+            .map_or(0, |i| i + 1);
+        let input: Vec<Value> = messages[since..]
+            .iter()
+            .filter_map(|m| match m {
+                WireMessage::User { content } => Some(json!({"role": "user", "content": content})),
+                WireMessage::Tool {
+                    tool_call_id,
+                    name,
+                    content,
+                    is_error,
+                } => Some(json!({
+                    "role": "tool",
+                    "toolCallId": tool_call_id,
+                    "name": name,
+                    "content": content,
+                    "isError": is_error,
+                })),
+                WireMessage::System { .. } | WireMessage::Assistant { .. } => None,
+            })
+            .collect();
+        let output = match result {
+            Ok(reply) => json!({
+                "kind": "answered",
+                "content": reply.content,
+                "toolCalls": reply.tool_calls.iter().map(|c| json!({
+                    "id": c.id,
+                    "name": c.name,
+                    "arguments": c.arguments,
+                })).collect::<Vec<_>>(),
+                "usage": {
+                    "inputTokens": reply.usage.input_tokens,
+                    "outputTokens": reply.usage.output_tokens,
+                },
+            }),
+            Err(_) => json!({"kind": "failed", "reason": "model_failed"}),
+        };
+        let turn = NewTurn {
+            purpose: match purpose {
+                TurnPurpose::Agent => "agent",
+                TurnPurpose::Compaction => "compaction",
+            }
+            .to_owned(),
+            input: (!input.is_empty()).then_some(Value::Array(input)),
+            output,
+        };
+        if let Err(e) = store.add_turn(id, &turn) {
+            eprintln!("\ncannot keep a curator turn: {e}");
+        }
+    }
+
+    fn store_host_result(&self, call_id: &str, result: &Value) {
+        let Some((store, id)) = &self.trajectory else {
+            return;
+        };
+        if let Err(e) = store.add_host_result(id, call_id, result) {
+            eprintln!("\ncannot keep a host tool's answer: {e}");
         }
     }
 
@@ -524,12 +608,19 @@ impl<L: Llm> Relay<L> {
         }
         match frame.get("hostTool").is_some() {
             true => {
+                let call_id = frame
+                    .get("toolCallId")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
                 // The sink is pure, but grounding lookups run `git grep`: off the runtime.
                 let host = Arc::clone(&self.host);
                 let reply = tokio::task::spawn_blocking(move || host_tool(&host, frame))
                     .await
                     .map_err(|e| format!("the host tool panicked: {e}"))?;
                 self.log.sink(&lock(&self.host).log);
+                if let (Some(call_id), Ok(reply)) = (&call_id, &reply) {
+                    self.log.store_host_result(call_id, &reply["result"]);
+                }
                 reply
             }
             false => self.model_turn(frame).await,
@@ -540,6 +631,7 @@ impl<L: Llm> Relay<L> {
         let request: ChatTurnRequest =
             serde_json::from_value(frame).map_err(|_| "invalid model turn frame".to_owned())?;
         let tools: Vec<&str> = request.tools.iter().map(|t| t.name.as_str()).collect();
+        let (purpose, messages) = (request.purpose, request.messages.clone());
         let mut turn = json!({
             "messages": request.messages,
             "tools": tools,
@@ -558,6 +650,7 @@ impl<L: Llm> Relay<L> {
             Err(e) => json!({ "error": e.to_string() }),
         };
         self.log.turn(&turn);
+        self.log.store_turn(purpose, &messages, &result);
         let reply = result.map_err(|e| format!("the model call failed: {e}"))?;
         let reply = ChatTurnReply {
             content: reply.content,

@@ -9,6 +9,7 @@ import { StandardDialog } from "@/components/standard-dialog";
 import { Button } from "@/components/ui/button";
 import { DataTable } from "@/components/ui/data-table";
 import { Textarea } from "@/components/ui/textarea";
+import { useLocalMode } from "@/lib/local-mode.context";
 import { useRouter } from "@/lib/navigation";
 import { ApplyStatus } from "./apply-status";
 import { type DreamerProposal, useDreamerProposals } from "./dreamer.query";
@@ -41,8 +42,17 @@ export function ProposalsTab({
   onClearFilters,
 }: RunListProps) {
   const router = useRouter();
+  const local = useLocalMode();
   const query = listQuery({ runId, owner });
-  const columns = useMemo(() => columnsFor(query), [query]);
+  // The local app has one person: a people count says nothing there. Its
+  // table is the short one of its design: no weight or budget either.
+  const columns = useMemo(
+    () =>
+      columnsFor(query).filter(
+        (column) => !local || !LOCAL_HIDDEN.includes(column.id ?? ""),
+      ),
+    [query, local],
+  );
   const proposals = useDreamerProposals({
     runId,
     owner,
@@ -75,7 +85,11 @@ export function ProposalsTab({
       onClearFilters={onClearFilters}
       emptyIcon={Lightbulb}
       emptyMessage="No proposals yet"
-      emptyDescription="A run finds them in the sessions people sent."
+      emptyDescription={
+        local
+          ? "A run finds them in your Claude Code sessions."
+          : "A run finds them in the sessions people sent."
+      }
       filteredEmptyMessage="No proposals match your filters"
       onRowClick={(proposal) =>
         router.push(`/dreamer/proposals/${proposal.id}${query}`)
@@ -85,6 +99,9 @@ export function ProposalsTab({
 }
 
 // === internal ===
+
+/** The columns the local app leaves out. */
+const LOCAL_HIDDEN = ["weight", "budget", "people"];
 
 const columnsFor = (query: string): ColumnDef<DreamerProposal>[] => [
   proposalColumn(query),
@@ -128,8 +145,8 @@ const columnsFor = (query: string): ColumnDef<DreamerProposal>[] => [
 
 /**
  * What can be done with the proposal: its apply (see ApplyStatus); before
- * one, Dismiss (labels it Bad, with why); and Open. A click here does not
- * open the row.
+ * one, Dismiss (labels it Bad, with why); and Open. In the local app a team
+ * proposal is view only. A click here does not open the row.
  */
 function StatusCell({
   proposal,
@@ -139,6 +156,22 @@ function StatusCell({
   query: string;
 }) {
   const [dismissing, setDismissing] = useState(false);
+  const local = useLocalMode();
+  if (local && proposal.scope === "team") {
+    return (
+      <fieldset
+        aria-label="Actions"
+        className="m-0 flex min-w-0 flex-wrap items-center gap-1.5 border-0 p-0"
+        onClick={(event) => event.stopPropagation()}
+        onKeyDown={(event) => event.stopPropagation()}
+      >
+        <span className="text-muted-foreground">View only</span>
+        <Button asChild size="sm" variant="ghost">
+          <Link href={`/dreamer/proposals/${proposal.id}${query}`}>Open</Link>
+        </Button>
+      </fieldset>
+    );
+  }
   return (
     // Only keeps a click on a button or in a dialog from opening the row.
     <fieldset

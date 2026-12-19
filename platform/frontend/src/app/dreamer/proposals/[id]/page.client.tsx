@@ -3,6 +3,7 @@
 import Link from "@/components/link";
 import { LoadingState } from "@/components/loading";
 import { QueryLoadError } from "@/components/query-load-error";
+import { useLocalMode } from "@/lib/local-mode.context";
 import { notFound, useSearchParams } from "@/lib/navigation";
 import { ApplyStatus } from "../../_parts/apply-status";
 import { ChangeDiff } from "../../_parts/change-diff";
@@ -37,6 +38,7 @@ export function ProposalPage({ id }: { id: string }) {
   const proposal = useDreamerProposal(id);
   const runs = useDreamerRuns();
   const people = useDreamerPeople();
+  const local = useLocalMode();
   // The list it was opened from: a run's, or (without one) what is up for
   // review.
   const searchParams = useSearchParams();
@@ -88,6 +90,12 @@ export function ProposalPage({ id }: { id: string }) {
             <>
               <ChangeDiff proposal={data} />
               <ApplyStatus proposal={data} variant="detail" />
+              {local && data.scope === "team" ? (
+                <p className="text-sm text-muted-foreground">
+                  A repository change is not applied from here: make it in the
+                  repository.
+                </p>
+              ) : null}
             </>
           )}
         </DreamerSection>

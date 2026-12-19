@@ -402,6 +402,9 @@ pub fn run(home: &Path, args: TrayArgs) -> ExitCode {
     };
     super::list_among_the_apps(home);
     super::start_the_bridge(home);
+    // The local app: its line opens it. One that does not start greys
+    // its line; the tray icon goes on.
+    crate::local::tray::start(home);
     match show(mtm, &app, home) {
         Ok(()) => {
             app.run();
@@ -1292,6 +1295,8 @@ fn restart() {
 /// on as their own processes.
 fn quit() {
     info!("the tray icon ends");
+    // `terminate` ends the process: server.json goes first.
+    crate::local::tray::forget();
     if let Some(mtm) = MainThreadMarker::new() {
         NSApplication::sharedApplication(mtm).terminate(None);
     }

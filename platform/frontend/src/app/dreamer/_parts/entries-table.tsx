@@ -1,11 +1,15 @@
 "use client";
 
-import type { DreamerEntry } from "@archestra/shared/dreamer";
+import {
+  DREAMER_LOCAL_OWNER,
+  type DreamerEntry,
+} from "@archestra/shared/dreamer";
 import type { ColumnDef } from "@tanstack/react-table";
 import { useMemo } from "react";
 import Link from "@/components/link";
 import { DataTable } from "@/components/ui/data-table";
 import { useSession } from "@/lib/auth/auth.query";
+import { useLocalMode } from "@/lib/local-mode.context";
 import { MonoChip } from "./dreamer-ui";
 import { formatDay } from "./dreamer.utils";
 
@@ -14,9 +18,29 @@ import { formatDay } from "./dreamer.utils";
  * links to its record when the record is the reader's.
  */
 export function EntriesTable({ entries }: { entries: DreamerEntry[] }) {
-  const { data: session } = useSession();
-  const userId = session?.user.id;
+  // The local app has no sign-in: its one person owns every record.
+  return useLocalMode() ? (
+    <EntriesTableOf entries={entries} userId={DREAMER_LOCAL_OWNER} />
+  ) : (
+    <SignedInEntriesTable entries={entries} />
+  );
+}
 
+// === internal ===
+
+function SignedInEntriesTable({ entries }: { entries: DreamerEntry[] }) {
+  const { data: session } = useSession();
+  return <EntriesTableOf entries={entries} userId={session?.user.id} />;
+}
+
+function EntriesTableOf({
+  entries,
+  userId,
+}: {
+  entries: DreamerEntry[];
+  /** The reader: their sessions link to their records. */
+  userId: string | undefined;
+}) {
   const columns = useMemo<ColumnDef<DreamerEntry>[]>(
     () => [
       {

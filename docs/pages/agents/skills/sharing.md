@@ -18,8 +18,6 @@ To install skills, Archestra serves them from one git repository, the shared mar
 
 Shared skills install when you [connect your agent](/docs/get-started/connect). Go to **Connect** and choose your client. The card below it lists the shared skills the setup installs. Run the setup command in a terminal and approve the setup in your browser. Skills are all or nothing: you can turn **Skills** off under **Setup options** on the approval page, but not pick single skills.
 
-![The Connect page with Claude Code selected and its card listing the shared skills to install](/docs/automated_screenshots/platform-agent-skills-sharing_connection-setup.webp)
-
 The setup installs every skill shared with you, and picks up skills added later.
 
 A setup that also installs [plugins](/docs/agents/plugins), and every Claude Desktop setup, installs a [snapshot link](#snapshot-links) instead. A snapshot with plugins expires after 30 days.
@@ -29,8 +27,6 @@ A setup that also installs [plugins](/docs/agents/plugins), and every Claude Des
 Use this to add shared skills to a client by hand. Every deployment has one URL: `https://<your-archestra-host>/skills/marketplace.git`. It never expires.
 
 1. Go to **Connect**, choose **Any Client**, and find **Install shared skills**. Copy the URL.
-
-   ![The Install shared skills step for Any Client, with the marketplace URL and the manual credential command](/docs/automated_screenshots/platform-agent-skills-sharing_marketplace-link.webp)
 
 2. Add it to your client:
 

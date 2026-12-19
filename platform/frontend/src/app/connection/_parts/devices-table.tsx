@@ -5,7 +5,7 @@
 // it runs, its session uploads), so a row is the whole computer, and its one
 // action, Revoke, ends all of it.
 
-import { Info } from "lucide-react";
+import { Info, Monitor } from "lucide-react";
 import { useEffect, useState } from "react";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 import { QueryLoadError } from "@/components/query-load-error";
@@ -239,7 +239,11 @@ function DeviceRow({
           {/* The dot on the logo, as an agent has it. */}
           <span className="relative shrink-0">
             <span className="flex size-10 items-center justify-center rounded-[10px] border bg-muted">
-              <OsLogo os={device.platform} className="size-5" />
+              {device.platform ? (
+                <OsLogo os={device.platform} className="size-5" />
+              ) : (
+                <Monitor aria-hidden className="size-5 text-muted-foreground" />
+              )}
               <span className="sr-only">
                 {devicePlatformLabel(device.platform)}
               </span>

@@ -174,6 +174,25 @@ describe("DELETE /api/connected-devices/:id", () => {
       authenticateArchestraCliConnectToken(connectToken),
     ).rejects.toMatchObject({ statusCode: 401 });
     expect(await list()).toEqual([]);
+    // The audit row says which computer it was, with no setup to name it.
+    await vi.waitFor(async () => {
+      const rows = await db
+        .select()
+        .from(schema.auditLogsTable)
+        .where(
+          and(
+            eq(schema.auditLogsTable.resourceId, grantId),
+            eq(schema.auditLogsTable.outcome, "success"),
+          ),
+        );
+      expect(rows).toHaveLength(1);
+      expect(rows[0]?.before).toMatchObject({
+        id: grantId,
+        name: "old-mini",
+        userId: user.id,
+        agents: [],
+      });
+    });
   });
 
   test("unlinks a device that has no sign-in of the app", async () => {

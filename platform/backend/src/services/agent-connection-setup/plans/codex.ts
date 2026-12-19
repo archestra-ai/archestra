@@ -148,10 +148,15 @@ const CODEX_HEADERS_HELPER_MIN_VERSION = "0.152.0";
 // ===================================================================
 // Internal helpers
 
+/**
+ * Whether the Codex on the computer runs the helper. A version the program
+ * could not read is taken as new enough: Codex releases often, and leaving
+ * its tools out on a guess would drop tools that work.
+ */
 function hasHeadersHelper(appVersion: string | null): boolean {
-  return Boolean(
-    appVersion &&
-    programVersionAtLeast(appVersion, CODEX_HEADERS_HELPER_MIN_VERSION),
+  return (
+    appVersion === null ||
+    programVersionAtLeast(appVersion, CODEX_HEADERS_HELPER_MIN_VERSION)
   );
 }
 

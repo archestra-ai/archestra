@@ -49,6 +49,15 @@ export async function listConnectedDevices(params: {
     DesktopDeviceModel.findByUserId(params.userId),
   ]);
   const rows = new Map(grantRows.map((row) => [row.grantId, row]));
+  // A live grant with no row (issued by a backend copy from before the table)
+  // gets its row from its setups, so it is listed and can be revoked.
+  const missing = live
+    .map((grant) => grant.grantId)
+    .filter((grantId) => !rows.has(grantId));
+  for (const row of await ArchestraCliGrantModel.restore(missing)) {
+    if (row.organizationId === params.organizationId)
+      rows.set(row.grantId, row);
+  }
 
   const devices: ConnectedDeviceRecord[] = [];
   // Newest use first, so a computer that signed in twice pairs a device of
@@ -86,7 +95,7 @@ export async function listConnectedDevices(params: {
       grantId: grant.grantId,
       desktopDeviceId: paired?.id ?? null,
       name: name ?? paired?.name ?? UNNAMED,
-      platform: platform ?? "linux",
+      platform: platform ?? null,
       signedInAt: row.createdAt,
       lastActiveAt: latest(grant.lastIssuedAt, paired?.lastPolledAt ?? null),
       agents: connectedAgents(own),
@@ -157,18 +166,21 @@ export async function findConnectedDeviceForAudit(
   id: string,
   organizationId: string,
 ): Promise<Record<string, unknown> | null> {
+  // A computer is a grant (its id), which may have no setup at all, or a
+  // device of no grant.
+  const grant = await ArchestraCliGrantModel.findOrRestore(id);
+  if (!grant || grant.organizationId !== organizationId) {
+    return DesktopDeviceModel.findByIdForAudit(id, organizationId);
+  }
   const setups = (await ConnectionSetupModel.findByGrantId(id)).filter(
     (setup) => setup.organizationId === organizationId,
   );
-  if (setups.length === 0) {
-    return DesktopDeviceModel.findByIdForAudit(id, organizationId);
-  }
   const named = setups.find((setup) => setup.deviceName?.trim());
   return {
     id,
-    name: named?.deviceName?.trim() ?? UNNAMED,
-    platform: (named ?? setups[0]).platform,
-    userId: setups[0].userId,
+    name: grant.deviceName?.trim() || named?.deviceName?.trim() || UNNAMED,
+    platform: grant.platform ?? named?.platform ?? setups[0]?.platform ?? null,
+    userId: grant.userId,
     agents: connectedAgents(setups).map((agent) => agent.clientId),
   };
 }

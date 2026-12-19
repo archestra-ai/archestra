@@ -1,7 +1,12 @@
 import { vi } from "vitest";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
+import ArchestraCliGrantModel from "@/models/archestra-cli-grant";
 import DesktopDeviceModel from "@/models/desktop-device";
-import { revokeArchestraCliGrant } from "@/services/archestra-cli-grant";
+import {
+  archestraCliAccount,
+  archestraCliGrantOrganizationId,
+  revokeArchestraCliGrant,
+} from "@/services/archestra-cli-grant";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { connectTestDevice } from "@/test/desktop-mcp";
 import type { User } from "@/types";
@@ -101,6 +106,39 @@ describe("GET /api/connected-devices", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  test("lists a live sign-in that has no row of its own, and gives it one from its setups", async () => {
+    // Issued by a backend copy from before the table, during a rolling deploy.
+    const { grantId } = await signInTestApp({
+      organizationId,
+      userId: user.id,
+      deviceName: "work-laptop",
+    });
+    await ArchestraCliGrantModel.delete(grantId);
+
+    const [device] = await read();
+
+    expect(device).toMatchObject({ id: grantId, name: "work-laptop" });
+    expect(await ArchestraCliGrantModel.findByGrantId(grantId)).toMatchObject({
+      userId: user.id,
+      organizationId,
+      deviceName: "work-laptop",
+    });
+  });
+
+  test("a sign-in with no row still names its account", async () => {
+    const { grantId } = await signInTestApp({
+      organizationId,
+      userId: user.id,
+      deviceName: "work-laptop",
+    });
+    await ArchestraCliGrantModel.delete(grantId);
+
+    expect(await archestraCliAccount(grantId)).toMatchObject({
+      email: user.email,
+    });
+    expect(await archestraCliGrantOrganizationId(grantId)).toBe(organizationId);
   });
 
   test("makes one device of a computer's sign-in and what its app reports", async () => {

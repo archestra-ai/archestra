@@ -410,7 +410,7 @@ export async function archestraCliAccount(grantId: string): Promise<{
   name: string;
   organizationName: string | null;
 }> {
-  const grant = await ArchestraCliGrantModel.findByGrantId(grantId);
+  const grant = await ArchestraCliGrantModel.findOrRestore(grantId);
   const user = grant ? await UserModel.getById(grant.userId) : null;
   if (!grant || !user) {
     throw signInNotValid();
@@ -539,7 +539,7 @@ export async function archestraCliGrantOrganizationId(
 
 async function grantOrganizationId(grantId: string): Promise<string | null> {
   return (
-    (await ArchestraCliGrantModel.findByGrantId(grantId))?.organizationId ??
+    (await ArchestraCliGrantModel.findOrRestore(grantId))?.organizationId ??
     null
   );
 }

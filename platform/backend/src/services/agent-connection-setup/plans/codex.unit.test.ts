@@ -371,22 +371,27 @@ describe("buildCodexPlan", () => {
   // Under a grant the program's login is the only one: a Codex that cannot
   // get the gateway's token from the program gets no tools, never a sign-in.
   test("with a grant a Codex before the helper gets no tools and no sign-in, and the run says why", () => {
-    for (const appVersion of ["0.151.9", null]) {
-      const built = plan(context(), { appVersion });
-      expect(
-        built.steps.filter((s) => s.part === "tools" || s.id === "codex.mcp"),
-      ).toEqual([]);
-      expect(built.ending.signIn).toBeNull();
-      const note = step(built, "codex.mcp.too-old", "note");
-      expect(note.level).toBe("warn");
-      expect(note.text).toContain("Codex 0.152.0 or later");
-      expect(note.text.startsWith("This is Codex 0.151.9. ")).toBe(
-        appVersion !== null,
-      );
-    }
+    const built = plan(context(), { appVersion: "0.151.9" });
+    expect(
+      built.steps.filter((s) => s.part === "tools" || s.id === "codex.mcp"),
+    ).toEqual([]);
+    expect(built.ending.signIn).toBeNull();
+    const note = step(built, "codex.mcp.too-old", "note");
+    expect(note.level).toBe("warn");
+    expect(note.text).toContain("Codex 0.152.0 or later");
+    expect(note.text.startsWith("This is Codex 0.151.9. ")).toBe(true);
     // A setup with no tools has nothing to warn about.
-    const proxyOnly = plan(context({ mcp: null }), { appVersion: null });
+    const proxyOnly = plan(context({ mcp: null }), { appVersion: "0.151.9" });
     expect(proxyOnly.steps.map((s) => s.id)).not.toContain("codex.mcp.too-old");
+  });
+
+  // Codex releases often: a version the program could not read gets the
+  // helper rather than losing tools that work.
+  test("with a grant a Codex of a version the program could not read gets the helper", () => {
+    const built = plan(context(), { appVersion: null });
+    expect(built.steps.map((s) => s.id)).toContain("codex.mcp");
+    expect(built.steps.map((s) => s.id)).not.toContain("codex.mcp.too-old");
+    expect(built.ending.signIn).toBeNull();
   });
 
   test("with a grant an address that cmd cannot take as one word gets no tools and no sign-in", () => {

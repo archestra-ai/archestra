@@ -199,6 +199,16 @@ pub struct Paged<T> {
     pub pagination: Pagination,
 }
 
+impl<T> Paged<T> {
+    /// A list with nothing in it.
+    pub fn empty(page: Page) -> Self {
+        Self {
+            data: Vec::new(),
+            pagination: Pagination::of(0, page),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Pagination {

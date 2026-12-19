@@ -1,0 +1,185 @@
+//! The server as the embedding program starts it: bind 127.0.0.1, open the store, fail a run
+//! a previous process left running, and serve until told to stop.
+
+use std::future::Future;
+use std::io;
+use std::net::{Ipv4Addr, SocketAddr};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use axum::Router;
+use axum::extract::Request;
+use axum::http::StatusCode;
+use axum::middleware;
+use axum::routing::{any, post};
+use dreamer_local::job::{INTERRUPTED, LocalPaths};
+use dreamer_local::llm::ModelAccess;
+use dreamer_local::pipeline::SessionFilter;
+use dreamer_local::store::{SqliteStore, Store, StoreError};
+use serde::{Deserialize, Serialize};
+use tokio::net::TcpListener;
+
+use crate::assets;
+use crate::auth::{self, Auth, LAUNCH_PATH, SESSION_PATH};
+use crate::error::ApiError;
+use crate::nocturne::{self, Applier, Nocturne, Runner};
+
+/// What the server works with.
+pub struct Options {
+    /// The local app's folder (`~/.archestra/local`): the database, the key and the runs.
+    pub data_dir: PathBuf,
+    /// The person's home: `.claude/` is read from it, and the sessions by default.
+    pub home: PathBuf,
+    /// How runs reach their models; `ModelAccess::OpenRouter` with the key file under
+    /// `data_dir` (`LocalPaths::key_file`) in a release build.
+    pub model: ModelAccess,
+    pub applier: Arc<dyn Applier>,
+    /// Session files a run may read (the program's skip list); all when none.
+    pub sessions: Option<SessionFilter>,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum StartError {
+    #[error("cannot listen on 127.0.0.1: {0}")]
+    Bind(#[source] io::Error),
+    #[error("cannot open the database: {0}")]
+    Store(#[from] StoreError),
+    #[error("the system's random numbers failed: {0}")]
+    Random(getrandom::Error),
+}
+
+/// The pages and routes on `port`, with their auth: a router to serve, or to call without a
+/// socket in tests.
+pub struct App {
+    auth: Arc<Auth>,
+    router: Router,
+}
+
+impl App {
+    /// Opens the store under `options.data_dir` and fails a run a previous process left
+    /// running. `port` is the one the server listens on: its `Host` and `Origin` name it.
+    pub fn new(options: Options, port: u16) -> Result<Self, StartError> {
+        let paths = LocalPaths::under(&options.data_dir);
+        let store: Arc<dyn Store> = Arc::new(SqliteStore::open(&paths.db)?);
+        let failed = store.fail_unfinished_runs(INTERRUPTED)?;
+        if failed > 0 {
+            tracing::warn!(failed, "runs a previous process left running are failed");
+        }
+        let auth = Arc::new(Auth::new(port).map_err(StartError::Random)?);
+        let nocturne = Arc::new(Nocturne {
+            runner: Runner::new(
+                Arc::clone(&store),
+                options.home,
+                paths.runs_dir,
+                options.sessions,
+            ),
+            store,
+            applier: options.applier,
+            model: options.model,
+        });
+        let local = Router::new()
+            .route(SESSION_PATH, post(auth::start_session))
+            .route(LAUNCH_PATH, post(auth::mint_launch))
+            .with_state(Arc::clone(&auth));
+        let router = Router::new()
+            .nest("/api/dreamer", nocturne::routes(nocturne))
+            .merge(local)
+            .route("/api", any(no_route))
+            .route("/api/{*rest}", any(no_route))
+            .fallback(assets::serve)
+            .layer(middleware::from_fn_with_state(
+                Arc::clone(&auth),
+                auth::guard,
+            ));
+        Ok(Self { auth, router })
+    }
+
+    pub fn router(&self) -> Router {
+        self.router.clone()
+    }
+
+    pub fn port(&self) -> u16 {
+        self.auth.port()
+    }
+
+    /// A new launch token, which signs one browser tab in, once.
+    pub fn launch_token(&self) -> Result<String, StartError> {
+        self.auth.launch().map_err(StartError::Random)
+    }
+
+    /// A new link that signs one browser tab in, once.
+    pub fn launch_url(&self) -> Result<String, StartError> {
+        Ok(format!(
+            "http://127.0.0.1:{}/?launch={}",
+            self.port(),
+            self.launch_token()?
+        ))
+    }
+
+    /// What another process needs to make a launch link: for `server.json`.
+    pub fn info(&self) -> ServerInfo {
+        ServerInfo {
+            port: self.port(),
+            mint: self.auth.mint_secret().to_owned(),
+        }
+    }
+}
+
+/// A bound server, not yet serving.
+pub struct Server {
+    listener: TcpListener,
+    app: App,
+}
+
+impl Server {
+    /// Binds `127.0.0.1:<port>` (a port the system picks when none) and opens the store.
+    pub async fn bind(options: Options, port: Option<u16>) -> Result<Self, StartError> {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port.unwrap_or(0)))
+            .await
+            .map_err(StartError::Bind)?;
+        let port = listener.local_addr().map_err(StartError::Bind)?.port();
+        let app = App::new(options, port)?;
+        Ok(Self { listener, app })
+    }
+
+    pub fn app(&self) -> &App {
+        &self.app
+    }
+
+    pub fn local_addr(&self) -> io::Result<SocketAddr> {
+        self.listener.local_addr()
+    }
+
+    /// Serves until `shutdown` ends.
+    pub async fn run(self, shutdown: impl Future<Output = ()> + Send + 'static) -> io::Result<()> {
+        axum::serve(self.listener, self.app.router)
+            .with_graceful_shutdown(shutdown)
+            .await
+    }
+}
+
+/// An `/api` path with no handler: a page that calls a route the server lacks.
+async fn no_route(request: Request) -> ApiError {
+    tracing::warn!(method = %request.method(), path = %request.uri().path(), "no /api route");
+    ApiError::new(StatusCode::NOT_FOUND, "No such route")
+}
+
+/// `~/.archestra/local/server.json`: the running server's port and the secret that makes
+/// launch links there. Mode 0600; the session tokens are never in it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServerInfo {
+    pub port: u16,
+    pub mint: String,
+}
+
+impl ServerInfo {
+    /// Writes `path` readable by its owner alone, replacing what was there.
+    pub fn write(&self, path: &Path) -> io::Result<()> {
+        let text = serde_json::to_vec_pretty(self).map_err(io::Error::other)?;
+        dreamer_local::artifacts::write_atomic(path, &text)
+    }
+
+    pub fn read(path: &Path) -> io::Result<Self> {
+        serde_json::from_slice(&std::fs::read(path)?).map_err(io::Error::other)
+    }
+}

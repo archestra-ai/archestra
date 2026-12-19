@@ -398,6 +398,12 @@ fn a_build_no_team_signed_leaves_the_releases_keychain_sign_in() {
         run(connect_token(home.path(), &remote)),
         Err(GrantError::SignedOut(_))
     ));
+    // A revoke of a setup of the grant is not taken as done: it stays to
+    // send, for the release.
+    assert!(matches!(
+        run(remote.credential(&marker("setup"))),
+        Err(RemoteError::Grant(_))
+    ));
     run(sign_out(home.path(), &remote)).unwrap();
     forget(home.path(), &origin).unwrap();
     assert!(matches!(

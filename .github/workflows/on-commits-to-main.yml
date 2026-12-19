@@ -129,6 +129,11 @@ jobs:
   # Infra's deploy queues per environment and never cancels a running
   # `helm upgrade`; a queued deploy superseded by a newer commit ends as
   # cancelled, which is not a failure here.
+  #
+  # The archestra-platform-deploy App holds no private key: its workload
+  # federation policy trusts only this workflow file on main, for push and
+  # workflow_dispatch, so the job trades its OIDC token for the App token.
+  # The App's client ID is a variable of the platform-deploy environment.
   deploy-to-staging-and-demo:
     name: Deploy to staging and demo
     needs: [staging-revision, deploy-dev-platform-images]
@@ -145,15 +150,15 @@ jobs:
     timeout-minutes: 55 # The App token lasts an hour.
     environment:
       name: platform-deploy
-      deployment: false # A secrets and branch gate; infra records the deploy.
-    permissions: {}
+      deployment: false # A branch gate; infra records the deploy.
+    permissions:
+      id-token: write # mints the App token through workload federation
     steps:
       - name: Generate infra dispatch token
         id: generate-token
-        uses: archestra-ai/.github/actions/github-app-token@v1.50.0
+        uses: archestra-ai/.github/actions/github-app-token@v1.54.0
         with:
-          app-id: ${{ secrets.ARCHESTRA_PLATFORM_DEPLOY_GITHUB_APP_ID }}
-          private-key: ${{ secrets.ARCHESTRA_PLATFORM_DEPLOY_GITHUB_APP_PRIVATE_KEY }}
+          client-id: ${{ vars.ARCHESTRA_PLATFORM_DEPLOY_GITHUB_APP_CLIENT_ID }}
           owner: archestra-ai
           repositories: infra
           permission-actions: write

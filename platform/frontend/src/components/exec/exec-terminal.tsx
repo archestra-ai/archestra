@@ -28,6 +28,7 @@ import {
   ExecTerminalProgress,
   ExecTerminalStatus,
 } from "./exec-terminal-progress";
+import { attachTerminalTouchScroll } from "./exec-terminal-touch-scroll";
 import styles from "./exec-terminal.module.css";
 import {
   disposeTerminal,
@@ -298,6 +299,16 @@ export function ExecTerminal({
       if (terminal.textarea) {
         terminal.textarea.disabled = !focusTerminalRef.current;
       }
+      // A finger drag scrolls the terminal (tmux's history inside an agent
+      // run) the way a wheel does on desktop.
+      const detachTouchScroll = attachTerminalTouchScroll({
+        element: terminalRef.current,
+        wheelTarget: () =>
+          terminal.element?.querySelector<HTMLElement>(".xterm-screen") ??
+          terminal.element ??
+          null,
+        enabled: () => focusTerminalRef.current,
+      });
       const copyTerminalText = (text: string) => {
         void copyToClipboard(text).catch(() => {
           toast.error("Could not copy terminal text to clipboard");
@@ -490,6 +501,7 @@ export function ExecTerminal({
       });
 
       return () => {
+        detachTouchScroll();
         resizeObserver.disconnect();
         closeSession?.();
       };

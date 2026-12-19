@@ -108,6 +108,8 @@ describe("AgentRunState", () => {
       "text-blue-700",
       "bg-blue-500/10",
     );
+    // One chip: the plain "Running" label is for screen readers only.
+    expect(screen.getByText("Running")).toHaveClass("sr-only");
 
     rerender(
       <AgentRunState

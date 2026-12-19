@@ -52,17 +52,28 @@ export function AgentRunState({
 
   if (!marks.chip) return pill;
 
+  // One chip, not a label beside a chip: "Waiting for input" already says
+  // the run is running, and "Failed" that it ended. Screen readers still
+  // hear the plain state first.
   const chipClassName = cn(
-    "h-5 rounded-md px-1.5 text-[10px]",
+    "h-5 gap-1 rounded-md px-1.5 text-[10px]",
     CHIP_CLASS[marks.chip.tone],
   );
   const chipLabel = marks.chip.label;
+  const chipDot = (
+    <span
+      aria-hidden
+      className={cn("size-1.5 rounded-full", CHIP_DOT_CLASS[marks.chip.tone])}
+    />
+  );
+  const plainState = <span className="sr-only">{marks.label}</span>;
 
   if (marks.chip.tone !== "failed" || !statusReason || !detailsInteractive) {
     return (
-      <span className="inline-flex shrink-0 items-center gap-1.5">
-        {pill}
+      <span className="inline-flex shrink-0 items-center">
+        {plainState}
         <Badge variant="outline" className={chipClassName}>
+          {chipDot}
           {chipLabel}
         </Badge>
       </span>
@@ -70,8 +81,8 @@ export function AgentRunState({
   }
 
   return (
-    <span className="inline-flex shrink-0 items-center gap-1.5">
-      {pill}
+    <span className="inline-flex shrink-0 items-center">
+      {plainState}
       <Badge
         asChild
         variant="outline"
@@ -85,6 +96,7 @@ export function AgentRunState({
           aria-label={`View ${chipLabel.toLowerCase()} details`}
           onClick={() => setDetailsOpen(true)}
         >
+          {chipDot}
           <span>{chipLabel}</span>
           <span aria-hidden className="h-2.5 w-px bg-border" />
           <span className="text-[9px] font-normal text-muted-foreground">
@@ -134,6 +146,12 @@ const CHIP_CLASS = {
   attention:
     "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300",
   failed: "border-destructive/20 bg-destructive/5 text-destructive",
+};
+
+const CHIP_DOT_CLASS = {
+  input: "bg-blue-500",
+  attention: "bg-amber-500",
+  failed: "bg-destructive",
 };
 
 function formatRunStatusReason(reason: string): string {

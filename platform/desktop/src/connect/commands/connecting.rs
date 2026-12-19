@@ -96,6 +96,14 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
     let runtime = runtime()?;
     let remote = deployment(args, system, terminal, &home, &runtime)?;
     let deployment = host_of(remote.base_url());
+    // A build that no team signed does not replace the sign-in that the
+    // release keeps in the Keychain: it says so before it changes anything
+    // or asks for an approval.
+    if !args.list
+        && let Some(kept) = crate::grant::kept_by_the_release(&home, remote.base_url())
+    {
+        return Err(failed(format!("{kept} {NOTHING_CHANGED}")));
+    }
     // A list changes nothing, on this computer and in Archestra.
     let mut links_open = false;
     if !args.list {
@@ -135,15 +143,6 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
                 "archestra could not update itself: {reason}. Download the program from the Connect page of {deployment}, then try again."
             ))),
         };
-    }
-    // A build that no team signed does not replace the sign-in that the
-    // release keeps in the Keychain: it says so before any approval.
-    if !args.list
-        && manifest.cli_grant
-        && crate::grant::kept_by_the_release(&home, remote.base_url())
-    {
-        let kept = crate::grant::GrantError::KeptByTheRelease(remote.base_url().to_owned());
-        return Err(failed(format!("{kept} {NOTHING_CHANGED}")));
     }
     if args.login {
         if !manifest.cli_grant {

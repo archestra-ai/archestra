@@ -378,9 +378,8 @@ fn a_sign_out_revokes_the_refresh_token_and_forgets_the_grant() {
 
 /// A test binary is signed ad hoc, as a local build is. On macOS, to it a
 /// sign-in that the release kept in the Keychain does not exist: it is
-/// signed out and revokes nothing. Its login does not replace that sign-in
-/// unasked; `logout --local` forgets its file, and then the login goes to
-/// the file.
+/// signed out, and revokes, replaces and removes nothing. Once the person
+/// deletes that file, its own login goes to the file.
 #[cfg(target_os = "macos")]
 #[test]
 fn a_build_no_team_signed_leaves_the_releases_keychain_sign_in() {
@@ -394,21 +393,21 @@ fn a_build_no_team_signed_leaves_the_releases_keychain_sign_in() {
 
     assert!(signed_in(home.path(), &origin).is_none());
     assert!(every_sign_in(home.path()).is_empty());
-    assert!(kept_by_the_release(home.path(), &origin));
+    assert!(kept_by_the_release(home.path(), &origin).is_some());
     assert!(matches!(
         run(connect_token(home.path(), &remote)),
         Err(GrantError::SignedOut(_))
     ));
     run(sign_out(home.path(), &remote)).unwrap();
+    forget(home.path(), &origin).unwrap();
     assert!(matches!(
         run(redeem(home.path(), &remote, "device")),
-        Err(GrantError::KeptByTheRelease(_))
+        Err(GrantError::KeptByTheRelease { .. })
     ));
     assert!(path.exists(), "the release's sign-in stays");
     assert!(fake.lock().unwrap().revoked.is_empty());
 
-    forget(home.path(), &origin).unwrap();
-    assert!(!path.exists());
+    fs::remove_file(&path).unwrap();
     run(redeem(home.path(), &remote, "device")).unwrap();
     let own = GrantFile::read(home.path(), &origin).unwrap().unwrap();
     assert_eq!(own.store, Store::File);

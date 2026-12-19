@@ -131,11 +131,12 @@ pub enum GrantError {
     #[error("archestra could not keep the sign-in in the {0}")]
     Store(#[from] secrets::SecretError),
     /// An unsigned build met the release's sign-in in the Keychain, which it
-    /// does not use: it does not replace that sign-in unasked.
+    /// does not use: it neither replaces nor removes that sign-in.
     #[error(
-        "The installed Archestra keeps the sign-in to {0} in the macOS Keychain, and this build does not use the Keychain. Sign in with the installed Archestra, or run `archestra logout --local` with this build to forget that sign-in on this computer first."
+        "The installed Archestra keeps the sign-in to {origin} in the macOS Keychain, and this build does not use the Keychain. Sign in and out with the installed Archestra. To drop that sign-in on this computer anyway, delete {}: it stays active in Archestra until it ends.",
+        path.display()
     )]
-    KeptByTheRelease(String),
+    KeptByTheRelease { origin: String, path: PathBuf },
     #[error("archestra could not read or write {}: {source}", path.display())]
     File { path: PathBuf, source: io::Error },
     #[error(transparent)]
@@ -154,14 +155,19 @@ pub fn signed_in(home: &Path, origin: &str) -> Option<SignedIn> {
     })
 }
 
-/// This program does not use the sign-in to `origin` that the computer has:
-/// one that the release kept in the Keychain, seen from a build that no team
-/// signed ([`GrantFile::usable_here`]).
-pub fn kept_by_the_release(home: &Path, origin: &str) -> bool {
+/// The sign-in to `origin` that the computer has is one this program does
+/// not use: one that the release kept in the Keychain, seen from a build
+/// that no team signed ([`GrantFile::usable_here`]). The error says what to
+/// do.
+pub fn kept_by_the_release(home: &Path, origin: &str) -> Option<GrantError> {
     GrantFile::read_any(home, origin)
         .ok()
         .flatten()
-        .is_some_and(|file| !file.usable_here())
+        .filter(|file| !file.usable_here())
+        .map(|_| GrantError::KeptByTheRelease {
+            origin: origin.to_owned(),
+            path: grant_path(home, origin),
+        })
 }
 
 /// Every deployment this computer is signed in to.
@@ -195,8 +201,8 @@ pub async fn redeem(
 ) -> Result<Account, GrantError> {
     let origin = remote.base_url().to_owned();
     let _lock = lock(home, &origin)?;
-    if kept_by_the_release(home, &origin) {
-        return Err(GrantError::KeptByTheRelease(origin));
+    if let Some(kept) = kept_by_the_release(home, &origin) {
+        return Err(kept);
     }
     let mut held = GrantFile::read(home, &origin)?;
     let current = match held.as_mut() {
@@ -415,10 +421,8 @@ pub async fn sign_out(home: &Path, remote: &Remote) -> Result<(), GrantError> {
 }
 
 /// Forgets the grant on this computer only.
-/// A sign-in that this program does not use goes too: its file, not its
-/// Keychain item, which this program does not touch.
 pub fn forget(home: &Path, origin: &str) -> Result<(), GrantError> {
-    match GrantFile::read_any(home, origin)? {
+    match GrantFile::read(home, origin)? {
         Some(file) => forget_file(home, &file),
         None => Ok(()),
     }
@@ -510,6 +514,12 @@ impl GrantFile {
     /// Keeps the refresh token where the file says. A system store that
     /// refuses makes it the file's.
     fn keep_refresh_token(&mut self, token: &str) -> Result<(), GrantError> {
+        // A sign-in that a build with no store kept in the file goes to the
+        // system store with its next token, once a program that uses the
+        // store has it.
+        if self.store == Store::File && secrets::preferred() == Store::System {
+            self.store = Store::System;
+        }
         if self.store == Store::System {
             match secrets::write(&self.origin, token) {
                 Ok(()) => {

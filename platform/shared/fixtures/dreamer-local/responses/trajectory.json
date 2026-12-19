@@ -1,0 +1,86 @@
+{
+  "id": "55555555-5555-4555-8555-555555555551",
+  "scopeKey": "personal:me",
+  "turnCount": 2,
+  "inputTokens": 1200,
+  "outputTokens": 300,
+  "outcome": {
+    "kind": "done",
+    "skipped": [
+      {
+        "insight_id": "33333333-3333-4333-8333-333333333332",
+        "category": "not_actionable",
+        "detail": "Running tests by hand is expected."
+      }
+    ]
+  },
+  "createdAt": "2026-12-18T09:12:30.000Z",
+  "runId": "11111111-1111-4111-8111-111111111111",
+  "turns": [
+    {
+      "id": "66666666-6666-4666-8666-666666666661",
+      "ordinal": 0,
+      "purpose": "agent",
+      "input": [
+        {
+          "role": "user",
+          "content": "Curate the insights of this scope."
+        }
+      ],
+      "output": {
+        "kind": "answered",
+        "content": "",
+        "toolCalls": [
+          {
+            "id": "call-1",
+            "name": "submit_proposal",
+            "arguments": {
+              "insight_ids": [
+                "33333333-3333-4333-8333-333333333331"
+              ]
+            }
+          }
+        ],
+        "usage": {
+          "inputTokens": 800,
+          "outputTokens": 200
+        }
+      },
+      "hostResults": [
+        {
+          "callId": "call-1",
+          "tool": "submit_proposal",
+          "result": {
+            "status": "accepted"
+          }
+        }
+      ],
+      "createdAt": "2026-12-18T09:12:30.000Z"
+    },
+    {
+      "id": "66666666-6666-4666-8666-666666666662",
+      "ordinal": 1,
+      "purpose": "agent",
+      "input": [
+        {
+          "role": "tool",
+          "toolCallId": "call-1",
+          "name": "submit_proposal",
+          "content": "accepted",
+          "isError": false
+        }
+      ],
+      "output": {
+        "kind": "answered",
+        "content": "Done.",
+        "toolCalls": [],
+        "usage": {
+          "inputTokens": 400,
+          "outputTokens": 100
+        }
+      },
+      "hostResults": [],
+      "createdAt": "2026-12-18T09:12:30.000Z"
+    }
+  ]
+}

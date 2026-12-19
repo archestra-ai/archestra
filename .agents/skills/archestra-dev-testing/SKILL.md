@@ -55,8 +55,12 @@ you cannot name the bug, there is no test to write.
 
 ## Local checks and merge queue
 
-Ordinary PRs and merge groups skip application tests. CI and container build
-changes run focused security policy tests. For deployable changes,
+Ordinary PR pushes skip application tests. The queue runs affected backend
+Vitest files for source changes and the full backend suite for shared inputs,
+setup changes and deletions. Unrelated groups skip backend tests. Every night
+on the default branch, CI runs full backend and frontend unit tests and Rust
+tests for the platform, desktop and AI Labs. CI, Cargo workspace manifest and
+container build changes run focused policy tests. For deployable changes,
 the `main` queue builds staging images alongside static checks and codegen.
 A required build failure blocks the merge. After merge, `main` deploys the
 same image digests to staging and demo. A missing receipt triggers a rebuild

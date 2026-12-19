@@ -40,7 +40,11 @@ Two release tracks: **RCs** publish from `main` (`1.5.0-rc.N`), **stable** relea
 
 GitHub Actions compares the merge group's base and head. A change to the platform version in `.github/release-please/.release-please-manifest.json` runs the full suite before the release PR merges, including RCs on `main` and stable versions on `release/X.Y`. A desktop-only package version bump in `platform/desktop/Cargo.toml` on `main` runs the desktop and CI script suites. Scheduled image builds still supply security scans.
 
-Ordinary PR pushes skip the full application suite and platform production build. Changes to `.github/`, Dockerfiles, Docker ignore files or `platform/docker/` run focused CI security tests on the PR and in the queue. The queue runs static checks, policy checks and code generation. Code generation can compile native dependencies on a cache miss. A successful merge can reach staging with a regression that the next release catches. Each existing stable branch uses its own copy of the workflows.
+Ordinary PR pushes skip the full application suite and platform production build. Changes to CI, container recipes or `platform/archestra-rs/Cargo.toml` run focused policy tests, including a check that both Docker build stages include every Rust workspace member.
+
+The queue runs static checks, policy checks, code generation and affected backend unit tests. Vitest traces imports from changed backend TypeScript files. Shared packages, native code, migrations, test setup, deleted modules or an empty selection trigger the full backend unit suite. Unrelated groups skip it. Import tracing can miss dynamic dependencies and files read at runtime.
+
+**On Pull Requests** also runs on the default branch nightly at 02:23 UTC. It runs full backend and frontend unit tests, PostgreSQL and native runtime tests, and Rust tests for the platform, desktop and AI Labs. A failure can surface after staging deployment. Each stable branch uses its own copy of the workflows for merge groups.
 
 For earlier feedback, run focused tests locally or add `run-e2e` to the PR. Remove and re-add the label to test a new commit. **Platform E2E Tests** runs nightly and on manual dispatch with additional Firefox, WebKit, SAML, recovery and musl coverage. Migration PRs trigger upgrade simulations. Changes to the proxy benchmarks, timing instrumentation, benchmark workflow or docs updater trigger **LLM Proxy Benchmark**. The daily AI agent benchmark uses the signed staging slim image by digest.
 

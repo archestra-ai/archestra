@@ -1,4 +1,4 @@
-"""Select release tests and path-scoped static checks for GitHub Actions."""
+"""Select release suites, affected backend tests and static checks for GitHub Actions."""
 
 import json
 import os
@@ -42,16 +42,48 @@ def classify(event_name, event, sha):
     return {"platform": platform, "desktop": platform or desktop}
 
 
-def static_checks(base, head):
+BACKEND_INPUTS = CI_INPUTS + (
+    "platform/backend/", "platform/shared/", "platform/archestra-rs/", "platform/patches/",
+    "platform/scripts/", "platform/desktop/tests/fixtures/", "platform/e2e-tests/fixtures/",
+    "platform/pnpm-", "platform/vitest.", ".github/scripts/verify-backend-napi.cjs",
+)
+BACKEND_FILES = {
+    "docs/openapi.json", "platform/package.json", "platform/.npmrc", "platform/.env.example",
+    "platform/rust-toolchain.toml", "platform/turbo.json",
+}
+
+
+def backend_scope(changed):
+    # Vitest can trace imports of existing TypeScript modules. Shared packages,
+    # native code, fixtures, setup, migrations and deleted modules can affect
+    # tests without appearing in the head's import graph.
+    scope = "skip"
+    for path in changed:
+        if not path.startswith(BACKEND_INPUTS) and path not in BACKEND_FILES:
+            continue
+        if (not path.startswith("platform/backend/src/") or not path.endswith(".ts")
+                or path.startswith(("platform/backend/src/test/", "platform/backend/src/database/migrations/"))
+                or not Path(path).is_file()):
+            return "full"
+        scope = "related"
+    return scope
+
+
+def changed_checks(base, head, event_name, platform):
     # Include both names of renames so moving out of a workspace still checks it.
     changed = subprocess.check_output(
         ["git", "diff", "--no-renames", "--name-only", "-z", base, head]
     ).decode("utf-8", errors="surrogateescape").split("\0")
     common = any(path.startswith(CI_INPUTS) for path in changed)
     toolchain = "platform/rust-toolchain.toml" in changed
+    backend = "skip"
+    if event_name == "merge_group":
+        backend = "full" if platform else backend_scope(changed)
     return {
+        "backend": backend,
         "ci_security": any(
-            path.startswith((".github/", "platform/docker/"))
+            path == "platform/archestra-rs/Cargo.toml"
+            or path.startswith((".github/", "platform/docker/"))
             or Path(path).name.startswith("Dockerfile") or path.endswith((".Dockerfile", ".dockerignore"))
             for path in changed
         ),
@@ -69,6 +101,7 @@ if __name__ == "__main__":
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
     decisions = classify(os.environ["GITHUB_EVENT_NAME"], event, os.environ["GITHUB_SHA"])
     if os.environ.get("CHECK_STATIC_INPUTS") == "true":
-        decisions.update(static_checks(os.environ["BASE_SHA"], os.environ["GITHUB_SHA"]))
+        decisions.update(changed_checks(os.environ["BASE_SHA"], os.environ["GITHUB_SHA"],
+                                        os.environ["GITHUB_EVENT_NAME"], decisions["platform"]))
     for name, run in decisions.items():
         print(f"{name}={str(run).lower()}")

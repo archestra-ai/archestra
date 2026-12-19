@@ -10,6 +10,9 @@ on:
   # otherwise the queue waits for PR-only statuses that never appear on the
   # temporary merge-group SHA.
   merge_group:
+  # Reuse the release test runners on the default branch without running a release.
+  schedule:
+    - cron: "23 2 * * *"
 
 permissions: {}
 
@@ -25,6 +28,7 @@ jobs:
     # The failing check blocks the merge. Toggle Release Freeze also posts a
     # change-request review on open release PRs when the freeze turns on.
     # It also blocks a new stable line (X.Y.0) that ships without its upgrade guide.
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -90,6 +94,7 @@ jobs:
 
   license-compliance-check:
     name: License Compliance Check
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -135,7 +140,7 @@ jobs:
   ci-script-tests:
     name: CI Script Tests
     needs: [changed-inputs]
-    if: always()
+    if: always() && github.event_name != 'schedule'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -156,7 +161,7 @@ jobs:
           [[ "$CI_SECURITY" == true || "$CI_SECURITY" == false ]] || { echo "::error::Missing CI security decision."; exit 1; }
           case "$RESULT:$PLATFORM:$DESKTOP" in
             success:true:true|success:false:true) echo "Release candidate detected." ;;
-            success:false:false) echo "Application tests deferred to release." ;;
+            success:false:false) echo "No release candidate detected." ;;
             *) echo "::error::Missing or inconsistent release decision."; exit 1 ;;
           esac
 
@@ -227,7 +232,7 @@ jobs:
     # Skipping is the honest outcome there: the canonical repo is public and
     # runs this on the same commits before anything merges. The public API can
     # compare any two Git refs, including the merge queue's synthetic head.
-    if: ${{ !github.event.repository.private }}
+    if: github.event_name != 'schedule' && !github.event.repository.private
     runs-on: ubuntu-latest
     permissions:
       contents: read # Required for dependency-review-action to read the PR dependency graph via the API.
@@ -486,8 +491,8 @@ jobs:
   platform-rust-checks:
     name: Platform Rust Checks
     needs: [changed-inputs]
-    if: github.event_name == 'merge_group' && (needs.changed-inputs.outputs.platform == 'true' || needs.changed-inputs.outputs.platform_rust == 'true')
-    runs-on: ${{ github.event_name == 'merge_group' && vars.MAC_MINI_CI == 'on' && fromJSON('["self-hosted", "mac-mini-1"]') || vars.GCE_RUNNERS == 'on' && !github.event.pull_request.head.repo.fork && 'archestra-gce-8core-spot' || 'ubuntu-24.04-8core' }} # zizmor: ignore[self-hosted-runner] merge-queue only, behind the MAC_MINI_CI kill switch.
+    if: github.event_name == 'schedule' || (github.event_name == 'merge_group' && (needs.changed-inputs.outputs.platform == 'true' || needs.changed-inputs.outputs.platform_rust == 'true'))
+    runs-on: ${{ github.event_name == 'merge_group' && vars.MAC_MINI_CI == 'on' && fromJSON('["self-hosted", "mac-mini-1"]') || vars.GCE_RUNNERS == 'on' && !github.event.pull_request.head.repo.fork && 'archestra-gce-8core-spot' || 'ubuntu-24.04-8core' }} # zizmor: ignore[self-hosted-runner] Mac mini only for merge groups behind MAC_MINI_CI. GCE runners are single-use.
     timeout-minutes: 15
     permissions:
       contents: read
@@ -543,7 +548,7 @@ jobs:
           cargo check --workspace --locked --target x86_64-unknown-linux-musl
 
       - name: Platform Rust tests
-        if: needs.changed-inputs.outputs.platform == 'true'
+        if: github.event_name == 'schedule' || needs.changed-inputs.outputs.platform == 'true'
         working-directory: ./platform/archestra-rs
         run: cargo test --workspace --locked
 
@@ -560,7 +565,7 @@ jobs:
   openappa-native-tests:
     name: OpenAPPA Native Tests
     needs: [changed-inputs]
-    if: github.event_name == 'merge_group' && needs.changed-inputs.outputs.platform == 'true'
+    if: github.event_name == 'schedule' || (github.event_name == 'merge_group' && needs.changed-inputs.outputs.platform == 'true')
     runs-on: ${{ vars.GCE_RUNNERS == 'on' && !github.event.pull_request.head.repo.fork && 'archestra-gce-8core-spot' || 'ubuntu-24.04-8core' }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch.
     # The napi build dominates: ~3 min cold, an incremental no-op against the
     # warm cargo cache the backend shards maintain.
@@ -674,9 +679,9 @@ jobs:
   ai-labs-rust-checks:
     name: AI Labs Rust Checks
     needs: [changed-inputs]
-    if: github.event_name == 'merge_group' && (needs.changed-inputs.outputs.platform == 'true' || needs.changed-inputs.outputs.ai_labs == 'true')
+    if: github.event_name == 'schedule' || (github.event_name == 'merge_group' && (needs.changed-inputs.outputs.platform == 'true' || needs.changed-inputs.outputs.ai_labs == 'true'))
     # mac-mini routing (see comment above platform-rust-checks)
-    runs-on: ${{ github.event_name == 'merge_group' && vars.MAC_MINI_CI == 'on' && fromJSON('["self-hosted", "mac-mini-1"]') || vars.GCE_RUNNERS == 'on' && !github.event.pull_request.head.repo.fork && 'archestra-gce-8core-spot' || 'ubuntu-24.04-8core' }} # zizmor: ignore[self-hosted-runner] merge-queue only, behind the MAC_MINI_CI kill switch.
+    runs-on: ${{ github.event_name == 'merge_group' && vars.MAC_MINI_CI == 'on' && fromJSON('["self-hosted", "mac-mini-1"]') || vars.GCE_RUNNERS == 'on' && !github.event.pull_request.head.repo.fork && 'archestra-gce-8core-spot' || 'ubuntu-24.04-8core' }} # zizmor: ignore[self-hosted-runner] Mac mini only for merge groups behind MAC_MINI_CI. GCE runners are single-use.
     timeout-minutes: 15
     permissions:
       contents: read
@@ -697,6 +702,7 @@ jobs:
       # credentials unpersisted and scope the read-only job token to this
       # pinned action via Git's runtime configuration.
       - name: Check new Cargo dependency release ages
+        if: github.event_name == 'merge_group'
         uses: archestra-ai/.github/actions/cargo-release-age@v1.51.0
         env:
           GH_TOKEN: ${{ github.token }}
@@ -725,13 +731,13 @@ jobs:
       # persisted triage format. Its golden fixture must remain byte-identical
       # with the Rust analyzer tests below; it has no package dependencies.
       - name: Set up Node.js for triage parity
-        if: needs.changed-inputs.outputs.platform == 'true'
+        if: github.event_name == 'schedule' || needs.changed-inputs.outputs.platform == 'true'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24.24.0"
 
       - name: Run Node triage parity test
-        if: needs.changed-inputs.outputs.platform == 'true'
+        if: github.event_name == 'schedule' || needs.changed-inputs.outputs.platform == 'true'
         run: node --test ../.agents/skills/archestra-dev-bench-analysis/bin/render-triage.test.mjs
 
       - name: Rust formatting
@@ -744,7 +750,7 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: Rust tests
-        if: needs.changed-inputs.outputs.platform == 'true'
+        if: github.event_name == 'schedule' || needs.changed-inputs.outputs.platform == 'true'
         run: cargo test --workspace --locked
 
   # The archestra program (platform/desktop) runs on the computers of
@@ -753,11 +759,11 @@ jobs:
   # tests it, so a change for one cannot break another with no signal. It is
   # a Cargo workspace of its own, apart from platform/archestra-rs.
   # Lint affected PRs and merge groups. Both desktop and platform releases
-  # run the tests on all three operating systems.
+  # run the tests on all three operating systems, as does the nightly run.
   desktop-checks:
     name: Desktop Checks (${{ matrix.os }})
     needs: [changed-inputs]
-    if: needs.changed-inputs.outputs.desktop == 'true' || needs.changed-inputs.outputs.desktop_static == 'true'
+    if: github.event_name == 'schedule' || needs.changed-inputs.outputs.desktop == 'true' || needs.changed-inputs.outputs.desktop_static == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -787,7 +793,7 @@ jobs:
       # lockfile is checked by the organization's Supply-Chain Policy check.
       - name: Find the lockfile in the base
         id: base-lockfile
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && github.event_name != 'schedule'
         env:
           BASE_SHA: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
           GH_TOKEN: ${{ github.token }}
@@ -849,7 +855,7 @@ jobs:
       # The tests run small MCP servers in Python, which each runner has
       # (`python` on Windows, `python3` elsewhere).
       - name: Rust tests
-        if: needs.changed-inputs.outputs.desktop == 'true'
+        if: github.event_name == 'schedule' || needs.changed-inputs.outputs.desktop == 'true'
         run: cargo test --locked
 
       # On Linux only: the dev commands serve the backend's parity tests and
@@ -857,7 +863,7 @@ jobs:
       # them on every system. A second full suite on macOS and Windows cost
       # three to four minutes of the queue's longest job.
       - name: Rust tests with the dev commands
-        if: runner.os == 'Linux' && needs.changed-inputs.outputs.desktop == 'true'
+        if: runner.os == 'Linux' && (github.event_name == 'schedule' || needs.changed-inputs.outputs.desktop == 'true')
         run: cargo test --locked --features dev-commands
 
   # The archestra program on a Linux computer with no Node and no Python,
@@ -931,7 +937,7 @@ jobs:
     runs-on: ubuntu-latest
     # Skip under the required name on PRs. On merge_group, always() makes a
     # failed, cancelled, or skipped job turn the gate red, except jobs skipped
-    # explicitly deferred until release or outside the scope of desktop lint.
+    # outside the scope of desktop lint or deferred to nightly and release runs.
     if: always() && github.event_name == 'merge_group'
     needs: [changed-inputs, desktop-checks, desktop-clean-image]
     permissions: {}
@@ -952,7 +958,7 @@ jobs:
           if [ "$RUN_CHECKS" = "false" ]; then
             [ "$CLEAN_IMAGE_RESULT" = skipped ] || exit 1
             case "$RUN_STATIC:$CHECKS_RESULT" in
-              true:success|false:skipped) echo "Desktop tests deferred to release."; exit 0 ;;
+              true:success|false:skipped) echo "Desktop Rust tests run nightly and on release."; exit 0 ;;
               *) exit 1 ;;
             esac
           fi
@@ -967,12 +973,12 @@ jobs:
   # Rust formatting, compilation, lint and dependency policy checks.
   changed-inputs:
     name: Detect Changed Inputs
-    if: github.event_name == 'merge_group' || github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read # Required to checkout the repository and fetch the merge group base.
     outputs:
+      backend: ${{ steps.diff.outputs.backend }}
       platform: ${{ steps.diff.outputs.platform }}
       ci_security: ${{ steps.diff.outputs.ci_security }}
       desktop_static: ${{ steps.diff.outputs.desktop_static }}
@@ -981,6 +987,7 @@ jobs:
       desktop: ${{ steps.diff.outputs.desktop }}
     steps:
       - name: Checkout repository
+        if: github.event_name != 'schedule'
         uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
@@ -997,9 +1004,14 @@ jobs:
           CHECK_STATIC_INPUTS: "true"
         run: |
           set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            echo "backend=full" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           git -c credential.helper= \
               -c credential.helper='!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f' \
               fetch --depth=1 origin "${BASE_SHA}"
+          unset GH_TOKEN
           decisions=$(python3 .github/scripts/queue-job-inputs.py)
           echo "${decisions}"
           echo "${decisions}" >> "${GITHUB_OUTPUT}"
@@ -1012,12 +1024,13 @@ jobs:
   backend-test-dependencies:
     name: Prepare Backend Test Dependencies
     needs: [changed-inputs]
-    if: github.event_name == 'merge_group' && needs.changed-inputs.outputs.platform == 'true'
+    if: github.event_name == 'schedule' || (github.event_name == 'merge_group' && needs.changed-inputs.outputs.backend != 'skip')
     runs-on: ${{ vars.GCE_RUNNERS == 'on' && !github.event.pull_request.head.repo.fork && 'archestra-gce-8core-spot' || 'ubuntu-24.04-8core' }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch; never for fork PRs.
     timeout-minutes: 30
     permissions:
       contents: read
     outputs:
+      shards: ${{ steps.selection.outputs.shards }}
       artifact-name: ${{ steps.bundle.outputs.artifact-name }}
     defaults:
       run:
@@ -1028,6 +1041,17 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 1
+
+      - name: Fetch the exact queue base for affected tests
+        if: needs.changed-inputs.outputs.backend == 'related'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+        run: |
+          # shellcheck disable=SC2016
+          git -c credential.helper= \
+              -c credential.helper='!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f' \
+              fetch --no-tags --depth=1 origin "$BASE_SHA"
 
       - name: Setup environment
         uses: $/.github/actions/setup-env
@@ -1056,13 +1080,31 @@ jobs:
           # The Dreamer's curator agent: a plain binary the backend spawns, not a package.
           (cd archestra-rs && cargo build --release --locked -p dreamer-curator-agent)
 
+      - name: Select backend test files and shard count
+        id: selection
+        working-directory: ./platform/backend
+        env:
+          SCOPE: ${{ needs.changed-inputs.outputs.backend }}
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+        run: |
+          set -euo pipefail
+          case "$SCOPE" in
+            full)
+              : > ../backend-test-files
+              echo 'shards=[1,2,3,4]' >> "$GITHUB_OUTPUT" ;;
+            related)
+              git diff --relative --name-only --no-renames -z "$BASE_SHA" "$GITHUB_SHA" -- src/ |
+                node src/test/ci-affected-tests.ts ;;
+            *) echo "::error::Invalid backend test scope"; exit 1 ;;
+          esac
+
       - name: Verify native addons and pack shard dependencies
         id: bundle
         env:
           RUN_ATTEMPT: ${{ github.run_attempt }}
         run: |
           node ../.github/scripts/verify-backend-napi.cjs
-          tar -czf /tmp/backend-test-napi.tar.gz \
+          tar -czf /tmp/backend-test-napi.tar.gz backend-test-files \
             archestra-rs/{app-runtime-rs,dreamer-rs,image-rs,openappa-rs,router-rs}/index.linux-x64-gnu.node \
             archestra-rs/target/release/dreamer-curator-agent
           echo "artifact-name=backend-test-napi-${RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
@@ -1083,7 +1125,7 @@ jobs:
   backend-usage-limits-tests:
     name: Backend Usage Limits Tests (PostgreSQL)
     needs: [changed-inputs, backend-test-dependencies]
-    if: github.event_name == 'merge_group' && needs.changed-inputs.outputs.platform == 'true'
+    if: github.event_name == 'schedule' || (github.event_name == 'merge_group' && needs.changed-inputs.outputs.platform == 'true')
     runs-on: ${{ vars.GCE_RUNNERS == 'on' && !github.event.pull_request.head.repo.fork && 'archestra-gce-8core-spot' || 'ubuntu-24.04-8core' }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch; never for fork PRs.
     timeout-minutes: 15
     permissions:
@@ -1149,15 +1191,11 @@ jobs:
           ARCHESTRA_LLM_LIMITS_TEST_DATABASE_URL: postgresql://archestra:archestra_ci_password@localhost:5432/archestra_limits_test
         run: pnpm test:llm-limits:postgres
 
-  # Backend unit tests, sharded across parallel runners. Vitest's --shard
-  # slices the file list deterministically (SHA1 of each path), so the
-  # four jobs partition the suite exactly once. These shards are the slowest
-  # job of a merge-queue run, so four keep that run short at half the runner
-  # usage of the eight-job layout.
+  # Select once before splitting the suite so every runner sees the same files.
   backend-unit-tests:
-    name: Backend Unit Tests (shard ${{ matrix.shard }}/4)
+    name: Backend Unit Tests (shard ${{ matrix.shard }}/${{ strategy.job-total }})
     needs: [changed-inputs, backend-test-dependencies]
-    if: github.event_name == 'merge_group' && needs.changed-inputs.outputs.platform == 'true'
+    if: github.event_name == 'schedule' || (github.event_name == 'merge_group' && needs.changed-inputs.outputs.backend != 'skip')
     runs-on: ${{ vars.GCE_RUNNERS == 'on' && !github.event.pull_request.head.repo.fork && 'archestra-gce-16core-spot' || 'ubuntu-24.04-16core' }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch; never for fork PRs.
     # A merge-queue shard can take about 15 minutes, including setup and
     # cleanup. Leave room for cold caches while bounding hung test workers.
@@ -1172,7 +1210,7 @@ jobs:
       # failure picture in one pass.
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: ${{ fromJSON(needs.backend-test-dependencies.outputs.shards) }}
     services:
       # The OpenAPPA ledger suites need the real PostgreSQL ledger the native
       # runtime writes to; the rest of the suite stays on PGlite.
@@ -1256,14 +1294,22 @@ jobs:
           restore-keys: |
             backend-node-compile-${{ runner.os }}-${{ runner.arch }}-node24-shard-${{ matrix.shard }}-
 
-      - name: Run backend unit tests (shard ${{ matrix.shard }} of 4)
+      - name: Run backend unit tests (shard ${{ matrix.shard }} of ${{ strategy.job-total }})
         working-directory: ./platform/backend
         env:
           NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
-          SHARD: ${{ matrix.shard }}
+          SCOPE: ${{ needs.changed-inputs.outputs.backend }}
+          SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
           # No query string: the native runtime's driver rejects `?schema=`.
           ARCHESTRA_OPENAPPA_TEST_DATABASE_URL: postgresql://archestra:archestra_ci_password@localhost:5432/archestra_openappa_test
-        run: pnpm exec vitest run --shard="${SHARD}/4"
+        run: |
+          set -euo pipefail
+          files=()
+          if [ "$SCOPE" = related ]; then
+            mapfile -d '' -t files < ../backend-test-files
+            (( ${#files[@]} > 0 )) || { echo "::error::Empty affected test list"; exit 1; }
+          fi
+          pnpm exec vitest run --shard="$SHARD" "${files[@]}"
 
   # Claude Code's setup tests on the archestra program (platform/desktop)
   # as well as on today's installer script, with a parity test of the two:
@@ -1277,7 +1323,7 @@ jobs:
   backend-connect-setup-tests:
     name: Backend Connect Setup Tests (archestra program)
     needs: [changed-inputs]
-    if: github.event_name == 'merge_group' && needs.changed-inputs.outputs.platform == 'true'
+    if: github.event_name == 'schedule' || (github.event_name == 'merge_group' && needs.changed-inputs.outputs.platform == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -1338,9 +1384,8 @@ jobs:
   backend-unit-tests-gate:
     name: Backend Unit Tests
     runs-on: ubuntu-latest
-    # Skip under the required name on PRs. On merge_group, always() makes
-    # failed, cancelled, or skipped shards turn the gate red — except shards
-    # skipped for a non-release group.
+    # Only accept intentional skips. Full Vitest coverage on a broad diff
+    # still leaves the separate PostgreSQL and CLI jobs to nightly/release.
     if: always() && github.event_name == 'merge_group'
     needs: [changed-inputs, backend-test-dependencies, backend-unit-tests, backend-usage-limits-tests, backend-connect-setup-tests]
     permissions: {}
@@ -1348,26 +1393,41 @@ jobs:
       - name: Check shard results
         env:
           INPUTS_RESULT: ${{ needs.changed-inputs.result }}
-          RUN_SHARDS: ${{ needs.changed-inputs.outputs.platform }}
+          PLATFORM: ${{ needs.changed-inputs.outputs.platform }}
+          SCOPE: ${{ needs.changed-inputs.outputs.backend }}
           DEPENDENCIES_RESULT: ${{ needs.backend-test-dependencies.result }}
           SHARDS_RESULT: ${{ needs.backend-unit-tests.result }}
           LIMITS_RESULT: ${{ needs.backend-usage-limits-tests.result }}
           CONNECT_SETUP_RESULT: ${{ needs.backend-connect-setup-tests.result }}
         run: |
-          # A failed or cancelled input check never licenses a skip.
-          if [ "$INPUTS_RESULT" != "success" ]; then
-            echo "::error::Backend test input detection did not succeed (result: $INPUTS_RESULT)."
+          case "$INPUTS_RESULT:$PLATFORM:$SCOPE" in
+            success:true:full) tests=success; extras=success ;;
+            success:false:related|success:false:full) tests=success; extras=skipped ;;
+            success:false:skip) tests=skipped; extras=skipped ;;
+            *) echo "::error::Missing or inconsistent backend test decision"; exit 1 ;;
+          esac
+          if [[ "$DEPENDENCIES_RESULT" != "$tests" || "$SHARDS_RESULT" != "$tests" ||
+                "$LIMITS_RESULT" != "$extras" || "$CONNECT_SETUP_RESULT" != "$extras" ]]; then
+            echo "::error::Unexpected backend results for $SCOPE (preparation $DEPENDENCIES_RESULT, shards $SHARDS_RESULT, usage limits $LIMITS_RESULT, connect setup $CONNECT_SETUP_RESULT)."
             exit 1
           fi
-          if [ "$RUN_SHARDS" = "false" ] && [ "$DEPENDENCIES_RESULT" = "skipped" ] && [ "$SHARDS_RESULT" = "skipped" ] && [ "$LIMITS_RESULT" = "skipped" ] && [ "$CONNECT_SETUP_RESULT" = "skipped" ]; then
-            echo "Backend tests deferred to release."
-            exit 0
-          fi
-          if [ "$RUN_SHARDS" != "true" ] || [ "$DEPENDENCIES_RESULT" != "success" ] || [ "$SHARDS_RESULT" != "success" ] || [ "$LIMITS_RESULT" != "success" ] || [ "$CONNECT_SETUP_RESULT" != "success" ]; then
-            echo "::error::Backend test preparation, shards, usage-limits tests or connect setup tests did not succeed (preparation: $DEPENDENCIES_RESULT, shards: $SHARDS_RESULT, usage limits: $LIMITS_RESULT, connect setup: $CONNECT_SETUP_RESULT)."
-            exit 1
-          fi
-          echo "✅ All backend unit test shards, the usage-limits tests and the connect setup tests passed."
+
+  # Release groups already run frontend Vitest in platform-lint-and-unit-tests.
+  nightly-frontend-unit-tests:
+    name: Frontend Unit Tests
+    if: github.event_name == 'schedule'
+    runs-on: ${{ vars.GCE_RUNNERS == 'on' && 'archestra-gce-16core-spot' || 'ubuntu-24.04-16core' }} # zizmor: ignore[self-hosted-runner] scheduled default-branch runs on single-use GCE runners behind the GCE_RUNNERS switch.
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/setup-env
+      - name: Run all frontend unit tests
+        working-directory: ./platform/frontend
+        run: pnpm exec vitest run
 
   frontend-integration-tests:
     name: Frontend Integration Tests (MSW runner)

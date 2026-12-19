@@ -66,6 +66,40 @@ class CheckOrderTests(unittest.TestCase):
                     break
             return status, [json.loads(line) for line in calls.read_text().splitlines()]
 
+    def test_nightly_backend_selection_needs_no_base_and_runs_all_shards(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            backend = Path(tmp, "backend")
+            backend.mkdir()
+            output = Path(tmp, "output")
+            env = os.environ | {"GITHUB_EVENT_NAME": "schedule", "GITHUB_OUTPUT": str(output)}
+            [detect] = check_scripts("changed-inputs", "GITHUB_OUTPUT")
+            subprocess.run(["bash", "-e", "-c", detect], cwd=backend, env=env, check=True)
+            self.assertEqual(output.read_text().strip(), "backend=full")
+            [select] = check_scripts("backend-test-dependencies", "shards=")
+            subprocess.run(["bash", "-e", "-c", select], cwd=backend,
+                           env=env | {"SCOPE": "full"}, check=True)
+            self.assertIn("shards=[1,2,3,4]", output.read_text().splitlines())
+
+    def test_backend_shard_keeps_paths_literal_and_rejects_empty_selections(self):
+        [script] = check_scripts("backend-unit-tests", "vitest run")
+        with tempfile.TemporaryDirectory() as tmp:
+            backend = Path(tmp, "backend")
+            backend.mkdir()
+            args = ["src/space and * shell.test.ts", "src/multiple\nlines.test.ts"]
+            manifest = Path(tmp, "backend-test-files")
+            manifest.write_bytes(("\0".join(args) + "\0").encode())
+
+            def run(scope):
+                return subprocess.run(["bash", "-e", "-c", "pnpm() { printf '%s\\0' \"$@\"; }\n" + script],
+                                      cwd=backend, env=os.environ | {"SCOPE": scope, "SHARD": "1/1"},
+                                      capture_output=True, text=True)
+
+            vitest = ["exec", "vitest", "run", "--shard=1/1"]
+            self.assertEqual(run("related").stdout.split("\0"), vitest + args + [""])
+            self.assertEqual(run("full").stdout.split("\0"), vitest + [""])
+            manifest.write_bytes(b"")
+            self.assertNotEqual(run("related").returncode, 0)
+
     def test_ordinary_groups_check_all_packages_together(self):
         scripts = check_scripts("platform-lint-and-unit-tests", r"pnpm check:white-label")
         status, calls = self.run_scripts(scripts, "", release=False)

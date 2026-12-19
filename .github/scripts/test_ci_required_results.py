@@ -43,7 +43,7 @@ class RequiredResultTests(unittest.TestCase):
         return subprocess.run(
             ["bash", "-e", "-c", gate_script("on-pull-requests.yml", "backend-unit-tests-gate")],
             env=os.environ | {
-                "INPUTS_RESULT": "success", "RUN_SHARDS": "true",
+                "INPUTS_RESULT": "success", "PLATFORM": "true", "SCOPE": "full",
                 "DEPENDENCIES_RESULT": "success", "SHARDS_RESULT": "success",
                 "LIMITS_RESULT": "success", "CONNECT_SETUP_RESULT": "success",
             } | overrides,
@@ -60,7 +60,7 @@ class RequiredResultTests(unittest.TestCase):
 
     def test_backend_skip_requires_explicit_input_decision(self):
         skipped = {
-            "RUN_SHARDS": "false", "DEPENDENCIES_RESULT": "skipped",
+            "PLATFORM": "false", "SCOPE": "skip", "DEPENDENCIES_RESULT": "skipped",
             "SHARDS_RESULT": "skipped", "LIMITS_RESULT": "skipped",
             "CONNECT_SETUP_RESULT": "skipped",
         }
@@ -76,7 +76,20 @@ class RequiredResultTests(unittest.TestCase):
                 self.assertNotEqual(
                     self.backend(**skipped | {"INPUTS_RESULT": result}).returncode, 0
                 )
-        self.assertNotEqual(self.backend(RUN_SHARDS="").returncode, 0)
+        self.assertNotEqual(self.backend(**skipped | {"SCOPE": ""}).returncode, 0)
+        self.assertNotEqual(self.backend(**skipped | {"PLATFORM": "true"}).returncode, 0)
+
+    def test_ordinary_backend_groups_require_selection_and_tests_but_no_release_jobs(self):
+        for scope in ("related", "full"):
+            ordinary = {"PLATFORM": "false", "SCOPE": scope, "LIMITS_RESULT": "skipped",
+                        "CONNECT_SETUP_RESULT": "skipped"}
+            self.assertEqual(self.backend(**ordinary).returncode, 0)
+            for variable in ("INPUTS_RESULT", "DEPENDENCIES_RESULT", "SHARDS_RESULT"):
+                for result in ("failure", "cancelled", "skipped", ""):
+                    with self.subTest(scope=scope, variable=variable, result=result):
+                        self.assertNotEqual(self.backend(**ordinary, **{variable: result}).returncode, 0)
+        for scope in ("related", "skip", "", "unknown"):
+            self.assertNotEqual(self.backend(SCOPE=scope).returncode, 0)
 
     def desktop(self, **overrides):
         return subprocess.run(

@@ -424,6 +424,11 @@ pub async fn token_for(
     }
 }
 
+/// The environment variable that hands `archestra login` a setup code. A
+/// program that runs the login for the person passes the code here, not on
+/// the command line, where other users of the computer could read it (`ps`).
+pub const SETUP_CODE_ENV: &str = "ARCHESTRA_SETUP_CODE";
+
 /// Signs this computer in to `base_url` with `archestra login`, in this
 /// terminal: the one sign-in of the computer, which also connects the apps
 /// it finds. With a setup code it needs no browser. `true`: the computer
@@ -439,8 +444,10 @@ pub(crate) fn sign_in_with_login(
     };
     let mut command = std::process::Command::new(program);
     command.args(["login", "--url", base_url]);
+    // Never on the command line: see SETUP_CODE_ENV.
+    command.env_remove(SETUP_CODE_ENV);
     if let Some(code) = setup_code {
-        command.args(["--setup-code", code]);
+        command.env(SETUP_CODE_ENV, code);
     }
     if !open_browser {
         command.arg("--no-open");

@@ -8,6 +8,7 @@
 //! started gives them nothing. No code is shown to compare.
 
 use std::io;
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use serde_json::{Value, json};
@@ -141,6 +142,15 @@ impl Loopback {
         deadline: Instant,
         cancelled: &dyn Fn() -> bool,
     ) -> io::Result<Answer> {
+        // Each connection is served on its own: one that sends nothing (a
+        // browser's speculative preconnect, a local process that holds a
+        // socket open) never holds up the callback behind it.
+        let expected = Arc::new(Expected {
+            state: self.state.clone(),
+            landing: self.landing.clone(),
+        });
+        let (answers, mut answered) = tokio::sync::mpsc::channel::<Answer>(4);
+        let mut served = tokio::task::JoinSet::new();
         loop {
             if cancelled() {
                 return Ok(Answer::Cancelled);
@@ -150,75 +160,98 @@ impl Loopback {
                 return Ok(Answer::Expired);
             }
             let tick = (deadline - now).min(TICK);
-            let accepted = tokio::select! {
-                accepted = self.listener.accept() => accepted,
-                () = tokio::time::sleep(tick) => continue,
-            };
-            let Ok((stream, _)) = accepted else {
-                continue;
-            };
-            if let Some(answer) = self.serve(stream).await {
-                return Ok(answer);
+            tokio::select! {
+                accepted = self.listener.accept() => {
+                    let Ok((stream, _)) = accepted else {
+                        continue;
+                    };
+                    let expected = Arc::clone(&expected);
+                    let answers = answers.clone();
+                    served.spawn(async move {
+                        if let Some(answer) = serve(&expected, stream).await {
+                            let _ = answers.send(answer).await;
+                        }
+                    });
+                }
+                Some(answer) = answered.recv() => return Ok(answer),
+                () = tokio::time::sleep(tick) => {}
             }
         }
     }
+}
 
-    /// Answers one request of the browser. The answer of the sign-in, if it
-    /// is one.
-    async fn serve(&self, mut stream: TcpStream) -> Option<Answer> {
-        let target = match tokio::time::timeout(READ_LIMIT, read_target(&mut stream)).await {
-            Ok(Some(target)) => target,
-            _ => {
-                respond(
-                    &mut stream,
-                    400,
-                    "This request is not one this sign-in reads.",
-                )
-                .await;
-                return None;
-            }
-        };
-        let Some(query) = callback_query(&target) else {
-            respond(&mut stream, 404, "Nothing here.").await;
-            return None;
-        };
-        let field = |name: &str| {
-            query
-                .iter()
-                .find(|(key, _)| key == name)
-                .map(|(_, value)| value.clone())
-        };
-        if field("state").as_deref() != Some(self.state.as_str()) {
+/// What a callback of this sign-in must carry, and where the browser goes
+/// on to.
+struct Expected {
+    state: String,
+    landing: Option<Landing>,
+}
+
+/// Answers one request of the browser. The answer of the sign-in, if it is
+/// one.
+async fn serve(expected: &Expected, mut stream: TcpStream) -> Option<Answer> {
+    let target = match tokio::time::timeout(READ_LIMIT, read_target(&mut stream)).await {
+        Ok(Some(target)) => target,
+        _ => {
             respond(
                 &mut stream,
                 400,
-                "This page belongs to another sign-in. Go back to the one you started.",
+                "This request is not one this sign-in reads.",
             )
             .await;
             return None;
         }
-        if let Some(code) = field("code").filter(|code| !code.is_empty()) {
-            match &self.landing {
-                Some(landing) => redirect(&mut stream, &landing.approved).await,
-                None => respond(&mut stream, 200, "Approved. You can close this tab.").await,
-            }
-            return Some(Answer::Code(code));
-        }
-        if field("error").is_some() {
-            match &self.landing {
-                Some(landing) => redirect(&mut stream, &landing.denied).await,
-                None => respond(&mut stream, 200, "Not approved. You can close this tab.").await,
-            }
-            return Some(Answer::Denied);
-        }
+    };
+    let Some(query) = callback_query(&target) else {
+        respond(&mut stream, 404, "Nothing here.").await;
+        return None;
+    };
+    let field = |name: &str| {
+        query
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.clone())
+    };
+    let state_matches = field("state").is_some_and(|state| same_text(&state, &expected.state));
+    if !state_matches {
         respond(
             &mut stream,
             400,
-            "This request is not one this sign-in reads.",
+            "This page belongs to another sign-in. Go back to the one you started.",
         )
         .await;
-        None
+        return None;
     }
+    if let Some(code) = field("code").filter(|code| !code.is_empty()) {
+        match &expected.landing {
+            Some(landing) => redirect(&mut stream, &landing.approved).await,
+            None => respond(&mut stream, 200, "Approved. You can close this tab.").await,
+        }
+        return Some(Answer::Code(code));
+    }
+    if field("error").is_some() {
+        match &expected.landing {
+            Some(landing) => redirect(&mut stream, &landing.denied).await,
+            None => respond(&mut stream, 200, "Not approved. You can close this tab.").await,
+        }
+        return Some(Answer::Denied);
+    }
+    respond(
+        &mut stream,
+        400,
+        "This request is not one this sign-in reads.",
+    )
+    .await;
+    None
+}
+
+/// Compares two texts in a time that does not depend on where they differ.
+fn same_text(a: &str, b: &str) -> bool {
+    a.len() == b.len()
+        && a.bytes()
+            .zip(b.bytes())
+            .fold(0u8, |differ, (x, y)| differ | (x ^ y))
+            == 0
 }
 
 /// The deadline of a request that expires at `expires_at` (an ISO 8601
@@ -405,6 +438,43 @@ mod tests {
             assert_eq!(response.status().as_u16(), 303);
             assert_eq!(response.headers()["location"], location);
         }
+    }
+
+    #[tokio::test]
+    async fn a_connection_that_sends_nothing_does_not_hold_up_the_callback() {
+        let loopback = Loopback::bind().await.expect("binds");
+        let address = loopback
+            .redirect_uri()
+            .trim_start_matches("http://")
+            .trim_end_matches("/callback")
+            .to_owned();
+        let url = format!(
+            "{}?code=c1&state={}",
+            loopback.redirect_uri(),
+            loopback.state()
+        );
+        let browser = tokio::spawn(async move {
+            // A preconnect that never sends a request, open the whole time.
+            let _idle = TcpStream::connect(&address).await.expect("connects");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            get(&url).await
+        });
+        let started = Instant::now();
+        let answer = loopback
+            .wait(Instant::now() + Duration::from_secs(10), &|| false)
+            .await
+            .expect("waits");
+        assert_eq!(answer, Answer::Code("c1".to_owned()));
+        assert!(started.elapsed() < READ_LIMIT, "{:?}", started.elapsed());
+        browser.await.expect("the browser");
+    }
+
+    #[test]
+    fn states_compare_whole() {
+        assert!(same_text("abc", "abc"));
+        assert!(!same_text("abc", "abd"));
+        assert!(!same_text("abc", "abcd"));
+        assert!(!same_text("", "a"));
     }
 
     #[tokio::test]

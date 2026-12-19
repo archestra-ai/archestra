@@ -1135,6 +1135,15 @@ fn line_of(
 fn titled(mtm: MainThreadMarker, title: &str) -> Retained<NSMenuItem> {
     let item = NSMenuItem::new(mtm);
     item.setTitle(&NSString::from_str(title));
+    // macOS 27 can hide menu images by default. They carry connection
+    // status, including on rows that gain an image during a refresh.
+    if item.respondsToSelector(sel!(setPreferredImageVisibility:)) {
+        // SAFETY: NSMenuItemImageVisibilityVisible is an NSInteger in AppKit.
+        const VISIBLE: isize = 1;
+        unsafe {
+            let _: () = msg_send![&*item, setPreferredImageVisibility: VISIBLE];
+        }
+    }
     item
 }
 

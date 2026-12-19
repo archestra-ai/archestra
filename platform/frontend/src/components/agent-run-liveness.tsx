@@ -13,36 +13,44 @@ import { cn } from "@/lib/utils/tailwind";
 export function AgentRunLiveness({
   run,
   className,
+  urgentOnly = false,
 }: {
-  run: Pick<
-    AgentRun,
-    | "attentionState"
-    | "endedAt"
-    | "hardDeadlineAt"
-    | "lastModelActivityAt"
-    | "startedAt"
-    | "state"
-  >;
+  run: AgentRunLivenessRun;
   className?: string;
+  urgentOnly?: boolean;
 }) {
   const now = useCurrentTime(run.endedAt === null);
   if (run.endedAt !== null) return null;
 
   const presentation = getLivenessPresentation(run, now);
+  const deadlineAt = new Date(run.hardDeadlineAt).getTime();
+  const deadlineSoon =
+    deadlineAt >= now && deadlineAt - now <= DEADLINE_WARNING_MS;
+  const waitingForInput =
+    run.attentionState === "input_required" ||
+    run.state === "TASK_STATE_INPUT_REQUIRED";
+  const needsAttention =
+    presentation.needsAttention || (urgentOnly && waitingForInput);
+  if (urgentOnly && !needsAttention && !deadlineSoon) return null;
+
   const Icon = presentation.icon;
   const deadline = new Date(run.hardDeadlineAt);
 
   return (
     <InlineNotice
       role="status"
-      variant={presentation.needsAttention ? "warning" : "neutral"}
+      variant={needsAttention ? "warning" : "neutral"}
       className={cn("shrink-0", className)}
     >
       <Icon aria-hidden />
       {/* A status line, not an action: the deadline stays on the title's
           row, so the notice keeps to one compact row on a phone. */}
       <span className="flex items-baseline justify-between gap-x-3">
-        <span className="font-medium">{presentation.title}</span>
+        <span className="font-medium">
+          {urgentOnly && waitingForInput && !presentation.needsAttention
+            ? "Waiting for input"
+            : presentation.title}
+        </span>
         {Number.isNaN(deadline.getTime()) ? (
           <span className="shrink-0">{presentation.deadlineLabel}</span>
         ) : (
@@ -56,9 +64,41 @@ export function AgentRunLiveness({
         )}
       </span>
       <InlineNoticeText className="hidden @3xl:block">
-        {presentation.detail}
+        {urgentOnly && waitingForInput && !presentation.needsAttention
+          ? "The run is waiting for your response."
+          : presentation.detail}
       </InlineNoticeText>
     </InlineNotice>
+  );
+}
+
+export function AgentRunLivenessSummary({ run }: { run: AgentRunLivenessRun }) {
+  const now = useCurrentTime(run.endedAt === null);
+  if (run.endedAt !== null) return null;
+
+  const presentation = getLivenessPresentation(run, now);
+  const waitingForInput =
+    (run.attentionState === "input_required" ||
+      run.state === "TASK_STATE_INPUT_REQUIRED") &&
+    !presentation.needsAttention;
+  const Icon = presentation.icon;
+  return (
+    <span className="block">
+      <span className="flex items-start gap-1.5">
+        <Icon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+        <span className="font-medium">
+          {waitingForInput ? "Waiting for input" : presentation.title}
+        </span>
+      </span>
+      <span className="mt-1 block">
+        {waitingForInput
+          ? "The run is waiting for your response."
+          : presentation.detail}
+      </span>
+      <span className="mt-1 block tabular-nums">
+        {presentation.deadlineLabel}
+      </span>
+    </span>
   );
 }
 
@@ -164,3 +204,15 @@ export function modelActivityBaseline(
 ): Date {
   return new Date(run.lastModelActivityAt ?? run.startedAt);
 }
+
+const DEADLINE_WARNING_MS = 15 * 60_000;
+
+type AgentRunLivenessRun = Pick<
+  AgentRun,
+  | "attentionState"
+  | "endedAt"
+  | "hardDeadlineAt"
+  | "lastModelActivityAt"
+  | "startedAt"
+  | "state"
+>;

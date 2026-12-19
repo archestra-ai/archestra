@@ -72,6 +72,7 @@ export function ProposalsTab({
     <DataTable
       columns={columns}
       data={sorted}
+      fixedWidthColumnIds={FIXED_WIDTH}
       flexibleColumnIds={["proposal"]}
       hideSelectedCount
       urlPagination
@@ -94,6 +95,17 @@ export function ProposalsTab({
 }
 
 // === internal ===
+
+/** The columns that keep their size; the proposal's title takes the rest. */
+const FIXED_WIDTH = [
+  "goesTo",
+  "weight",
+  "budget",
+  "pieces",
+  "people",
+  "status",
+  "rating",
+];
 
 /** The columns the local app leaves out. */
 const LOCAL_HIDDEN = ["weight", "budget", "people"];
@@ -126,7 +138,7 @@ const columnsFor = (query: string): ColumnDef<DreamerProposal>[] => [
   {
     id: "people",
     header: "People",
-    size: 110,
+    size: 80,
     cell: ({ row }) => <span>{row.original.peopleCount}</span>,
   },
   {

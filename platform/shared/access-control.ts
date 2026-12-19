@@ -2276,6 +2276,8 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.DeleteDreamerLabel]: {},
   // Only the record's person may delete it; the service checks.
   [RouteId.DeleteDreamerRecord]: {},
+  // Deletes everyone's: organization admins only.
+  [RouteId.CleanDreamerData]: { organizationSettings: ["update"] },
   [RouteId.GetDreamerSettings]: {},
   [RouteId.GetDreamerPeople]: {},
   [RouteId.PutDreamerSettings]: {},

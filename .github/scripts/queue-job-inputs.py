@@ -91,7 +91,15 @@ def changed_checks(base, head, event_name, platform):
         "ai_labs": common or any(path.startswith(("ai-labs/", ".agents/skills/archestra-dev-bench-analysis/"))
                                  for path in changed),
         "desktop_static": common or toolchain or any(
-            path.startswith(("platform/desktop/", "platform/archestra-rs/dreamer-core/"))
+            path.startswith((
+                "platform/desktop/",
+                # The crates the program builds against, the local app's among them.
+                "platform/archestra-rs/dreamer-core/", "platform/archestra-rs/dreamer-local/",
+                "platform/archestra-rs/dreamer-curator-agent/", "platform/archestra-rs/local-server/",
+                # The local app's own entry, which the program embeds.
+                "platform/frontend/src/local/", "platform/frontend/vite.local.config.ts",
+                "platform/frontend/local.html",
+            ))
             and path != "platform/desktop/release.lock.json" for path in changed
         ),
     }

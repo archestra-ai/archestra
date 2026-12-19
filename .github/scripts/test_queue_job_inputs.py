@@ -142,6 +142,17 @@ class ClassificationTests(unittest.TestCase):
             self.platform.write_text(json.dumps({"platform": version}))
             self.assertEqual(self.classify(branch, backend="full"), {"platform", "desktop", "ci_security"})
 
+    def test_local_app_inputs_run_the_desktop_checks(self):
+        page = self.root / "platform/frontend/src/local/main.tsx"
+        page.parent.mkdir(parents=True)
+        page.write_text("changed")
+        self.assertEqual(self.classify(), {"desktop_static"})
+        page.unlink()
+        server = self.root / "platform/archestra-rs/local-server/src/lib.rs"
+        server.parent.mkdir(parents=True)
+        server.write_text("changed")
+        self.assertEqual(self.classify(backend="full"), {"platform_rust", "desktop_static"})
+
     def test_desktop_only_release(self):
         self.desktop.write_text('[package]\nversion = "0.1.1"')
         self.assertEqual(self.classify(), {"desktop", "desktop_static"})

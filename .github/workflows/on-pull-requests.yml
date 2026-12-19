@@ -839,6 +839,22 @@ jobs:
       - name: Install clippy
         run: rustup component add clippy
 
+      # The pages of the local app (macOS and Linux), embedded in the
+      # program as release builds embed them: the build and the tests see
+      # the same files. Windows has no local app.
+      - name: Setup node and pnpm for the local app's pages
+        if: runner.os != 'Windows'
+        uses: $/.github/actions/setup-env
+        with:
+          working-directory: ./platform
+
+      - name: Build the local app's pages
+        if: runner.os != 'Windows'
+        working-directory: ./platform
+        run: |
+          pnpm --dir frontend build:local
+          echo "ARCHESTRA_LOCAL_UI_DIR=$PWD/frontend/dist-local" >> "$GITHUB_ENV"
+
       - name: Rust formatting
         run: cargo fmt --check
 

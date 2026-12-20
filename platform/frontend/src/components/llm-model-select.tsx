@@ -11,6 +11,8 @@ import type { PopoverContentProps } from "@radix-ui/react-popover";
 import { Layers, Sparkles } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import Image from "@/components/image";
+import { Select as KitSelect } from "@/components/kit/select";
+import { Switch as KitSwitch } from "@/components/kit/switch";
 import {
   ModelCapabilityBadges,
   ModelContextLengthIndicator,
@@ -230,6 +232,13 @@ type SharedProps = {
    * ordering. Used when the caller imposes its own order (e.g. by price).
    */
   preserveOrder?: boolean;
+  /**
+   * "kit" draws the picker as the kit `Select`, for `/next` pages: provider
+   * logo, the model name, pricing or description as a second line, and one
+   * short tag ("Free", "Latest", or the option's text badge). The popover
+   * placement props don't apply.
+   */
+  variant?: "default" | "kit";
 };
 
 type SingleSelectProps = SharedProps & {
@@ -393,6 +402,71 @@ export function LlmModelSearchableSelect(props: LlmModelSearchableSelectProps) {
     />
   );
 
+  if (props.variant === "kit") {
+    const kitOptions = [
+      ...(includeAllOption
+        ? [{ value: "all", label: allLabel, icon: <Layers /> }]
+        : []),
+      ...visibleOptions.map((option) => ({
+        value: option.value,
+        label: option.model,
+        description: showPricing ? formatPricing(option) : option.description,
+        icon: (
+          <Image
+            src={providerLogoUrl(option.provider)}
+            alt=""
+            width={16}
+            height={16}
+            className="shrink-0 rounded dark:invert"
+          />
+        ),
+        keywords: [providerCatalog.label(option.provider), modelIdOf(option)],
+        badge: kitBadge(option),
+      })),
+    ];
+    const shared = {
+      options: kitOptions,
+      placeholder,
+      searchPlaceholder,
+      emptyMessage,
+      disabled,
+      className,
+      searchable: true,
+    };
+    const select = props.multiple ? (
+      <KitSelect
+        {...shared}
+        multiple
+        value={props.value}
+        onValueChange={(next) =>
+          props.onValueChange(
+            props.maxSelected ? next.slice(0, props.maxSelected) : next,
+          )
+        }
+      />
+    ) : (
+      <KitSelect
+        {...shared}
+        value={props.value}
+        onValueChange={props.onValueChange}
+        allowCustom={allowCustom}
+        aria-label={props.ariaLabel}
+      />
+    );
+    if (!freeFilterable) return select;
+    return (
+      <div className="flex flex-col gap-2">
+        <KitSwitch
+          checked={freeOnly}
+          onCheckedChange={setFreeOnly}
+          disabled={disabled}
+          label="Free models only"
+        />
+        {select}
+      </div>
+    );
+  }
+
   if (!freeFilterable) {
     return selectElement;
   }
@@ -416,6 +490,14 @@ export function LlmModelSearchableSelect(props: LlmModelSearchableSelectProps) {
       {selectElement}
     </div>
   );
+}
+
+/** The one short tag the kit list shows for a model. */
+function kitBadge(option: LlmModelSelectOption) {
+  if (option.isFree) return "Free";
+  if (isOpenRouterLatestAlias(option.provider, modelIdOf(option)))
+    return "Latest";
+  return typeof option.badge === "string" ? option.badge : undefined;
 }
 
 function formatPricing(option: LlmModelSelectOption) {

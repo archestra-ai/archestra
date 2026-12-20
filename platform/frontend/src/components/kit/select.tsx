@@ -22,6 +22,8 @@ type SelectOption = {
   group?: string;
   /** Extra words that should find this option, e.g. its owner's name. */
   keywords?: string[];
+  /** A short muted tag after the label, such as "Not synced". */
+  badge?: string;
   disabled?: boolean;
 };
 
@@ -45,6 +47,12 @@ type SelectBaseProps = {
   loading?: boolean;
   /** Replaces the trigger's text, e.g. a summary of several values. */
   valueLabel?: React.ReactNode;
+  /**
+   * Single choice only: the typed search can be picked as a value that is
+   * not in the list ('Use "gpt-5-mini"'), for ids the list may not know yet.
+   * A value outside the options then shows as typed in the trigger.
+   */
+  allowCustom?: boolean;
   onOpenChange?: (open: boolean) => void;
   disabled?: boolean;
   id?: string;
@@ -72,6 +80,9 @@ type SelectProps = SelectBaseProps &
 
 /** Past this many options the search field turns on by itself. */
 const SEARCH_THRESHOLD = 7;
+
+/** Keeps the custom row's cmdk value apart from any option's value. */
+const CUSTOM_PREFIX = "\u0000custom:";
 
 /**
  * The kit's one select: a 32px field that opens a list of options, with an
@@ -101,6 +112,7 @@ function Select(props: SelectProps) {
     onSearchChange,
     loading = false,
     valueLabel,
+    allowCustom = false,
     onOpenChange,
     disabled,
     id,
@@ -122,9 +134,11 @@ function Select(props: SelectProps) {
     : props.value
       ? [props.value]
       : [];
+  const customAllowed = allowCustom && !props.multiple;
   const showSearch =
-    searchable ??
-    (onSearchChange !== undefined || options.length > SEARCH_THRESHOLD);
+    customAllowed ||
+    (searchable ??
+      (onSearchChange !== undefined || options.length > SEARCH_THRESHOLD));
 
   const setOpen = (next: boolean) => {
     // Open on the current choice rather than the first row.
@@ -167,7 +181,24 @@ function Select(props: SelectProps) {
   const selectedOptions = options.filter((option) =>
     selected.includes(option.value),
   );
+  // A custom value shows as typed until the list learns it.
+  const customValue =
+    customAllowed && selected.length === 1 && selectedOptions.length === 0
+      ? selected[0]
+      : undefined;
+  if (customValue !== undefined)
+    selectedOptions.push({ value: customValue, label: customValue });
   const single = selectedOptions.length === 1 ? selectedOptions[0] : undefined;
+  const typed = search.trim();
+  const offerCustom =
+    customAllowed &&
+    typed !== "" &&
+    !loading &&
+    !options.some(
+      (option) =>
+        option.value === typed ||
+        option.label.toLowerCase() === typed.toLowerCase(),
+    );
   const empty = selected.length === 0 && valueLabel === undefined;
 
   return (
@@ -283,6 +314,16 @@ function Select(props: SelectProps) {
                   {emptyMessage}
                 </CommandPrimitive.Empty>
               )}
+              {offerCustom && (
+                <CommandPrimitive.Item
+                  data-slot="select-custom"
+                  value={`${CUSTOM_PREFIX}${typed}`}
+                  onSelect={() => pick(typed)}
+                  className={selectOptionVariants()}
+                >
+                  <span className="min-w-0 flex-1 truncate">Use "{typed}"</span>
+                </CommandPrimitive.Item>
+              )}
               {!loading &&
                 groupOptions(shown).map(({ heading, options: groupItems }) => (
                   <CommandPrimitive.Group
@@ -315,6 +356,11 @@ function Select(props: SelectProps) {
                               </span>
                             )}
                           </span>
+                          {option.badge && (
+                            <span className="shrink-0 rounded-sm bg-secondary px-1 text-xs text-muted-foreground">
+                              {option.badge}
+                            </span>
+                          )}
                           <CheckIcon
                             aria-hidden
                             className={cn(

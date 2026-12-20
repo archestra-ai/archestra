@@ -9,10 +9,15 @@ import { cn } from "@/lib/utils/tailwind";
  * The kit's one chip: a fact in a few words, with an optional icon. It
  * replaces the app's badge and the page header's chips.
  *
- * Three tones. `neutral` is the header chip's look (card fill, border, muted
+ * Tones. `neutral` is the header chip's look (card fill, border, muted
  * text) and the badge's muted outline ("Optional"). `muted` is the badge's
  * filled secondary look, for tags and counts. `destructive` is a fact that
- * needs attention, such as an expiry in the past.
+ * needs attention, such as an expiry in the past. `success`, `warning` and
+ * `info` are statuses ("Active", "Cooling down", "Evaluating"): they always
+ * carry words, never colour alone.
+ *
+ * `dot` puts a 6px status dot before the words, in the tone's colour;
+ * `dot="hollow"` is a ring, for something switched off ("Off").
  *
  * Two heights, text 12px in both: `sm` 24px for facts beside a title or in a
  * row, `md` 32px for chips that sit beside `md` buttons, such as a list's
@@ -31,6 +36,10 @@ const chipVariants = cva(
         muted: "border-transparent bg-secondary text-secondary-foreground",
         destructive:
           "border-destructive/40 bg-card font-medium text-destructive",
+        success: "border-success/30 bg-success-bg text-success",
+        warning:
+          "border-warning-icon/40 bg-warning-bg text-warning [&_[data-slot=chip-dot]]:text-warning-icon",
+        info: "border-info/30 bg-info-bg text-info",
       },
       size: {
         sm: "h-6 [&_svg:not([class*='size-'])]:size-3.5",
@@ -62,6 +71,8 @@ type ChipProps = Omit<React.ComponentProps<"span">, "onClick" | "children"> &
   VariantProps<typeof chipVariants> & {
     /** A leading icon, such as a lucide icon with `aria-hidden`. */
     icon?: React.ReactNode;
+    /** A status dot before the words; "hollow" for off. */
+    dot?: boolean | "hollow";
     children: React.ReactNode;
     /** Makes the chip's body a button. */
     onClick?: () => void;
@@ -73,6 +84,7 @@ function Chip({
   tone = "neutral",
   size = "sm",
   icon,
+  dot,
   children,
   onClick,
   remove,
@@ -82,6 +94,16 @@ function Chip({
   const resolvedSize = size ?? "sm";
   const content = (
     <>
+      {dot && (
+        <span
+          aria-hidden
+          data-slot="chip-dot"
+          className={cn(
+            "size-1.5 shrink-0 rounded-full",
+            dot === "hollow" ? "border border-current" : "bg-current",
+          )}
+        />
+      )}
       {icon}
       <span className="min-w-0 truncate">{children}</span>
     </>

@@ -30,3 +30,24 @@ describe("Chip", () => {
     expect(onRemove).toHaveBeenCalledOnce();
   });
 });
+
+describe("Chip status tones", () => {
+  it("says a status in words, with a dot or a hollow ring", () => {
+    const { container } = render(
+      <>
+        <Chip tone="success" dot>
+          Active
+        </Chip>
+        <Chip tone="neutral" dot="hollow">
+          Off
+        </Chip>
+      </>,
+    );
+    expect(
+      screen.getByText("Active").closest("[data-slot=chip]"),
+    ).toHaveAttribute("data-tone", "success");
+    const dots = container.querySelectorAll("[data-slot=chip-dot]");
+    expect(dots).toHaveLength(2);
+    expect(dots[0]).toHaveAttribute("aria-hidden");
+  });
+});

@@ -18,6 +18,10 @@ import {
 import { useMemo } from "react";
 import { PromptInputButton } from "@/components/ai-elements/prompt-input";
 import Image from "@/components/image";
+import {
+  Select as KitSelect,
+  type SelectOption,
+} from "@/components/kit/select";
 import { PROVIDER_CONFIG } from "@/components/llm-provider-api-key-form";
 import { SubscriptionBrandIcon } from "@/components/subscription-brand-icon";
 import { SubscriptionReconnectNotice } from "@/components/subscription-reconnect-notice";
@@ -78,7 +82,13 @@ interface LlmProviderApiKeyDropdownProps {
   currentProvider?: SupportedProvider;
   /** Restricts new selections while retaining an invalid current selection. */
   providerFilter?: (provider: SupportedProvider) => boolean;
-  triggerVariant?: "prompt-input" | "button" | "select";
+  /**
+   * "kit" draws the picker as the kit `Select` (its trigger and list), for
+   * `/next` pages: `open` is then the select's own, and `onOpenChange` only
+   * hears about it. Reconnect-required keys say so in the list instead of a
+   * notice over it.
+   */
+  triggerVariant?: "prompt-input" | "button" | "select" | "kit";
   triggerClassName?: string;
   /**
    * Accessible name for the trigger. The trigger otherwise takes its name from
@@ -120,7 +130,16 @@ interface LlmProviderApiKeyDropdownProps {
   }>;
 }
 
-export function LlmProviderApiKeyDropdown({
+export function LlmProviderApiKeyDropdown(
+  props: LlmProviderApiKeyDropdownProps,
+) {
+  if (props.triggerVariant === "kit") {
+    return <KitLlmProviderApiKeySelect {...props} />;
+  }
+  return <PopoverLlmProviderApiKeyDropdown {...props} />;
+}
+
+function PopoverLlmProviderApiKeyDropdown({
   availableKeys,
   selectedApiKeyId,
   disabled = false,
@@ -558,6 +577,203 @@ export function LlmProviderApiKeyDropdown({
         </Command>
       </PopoverContent>
     </Popover>
+  );
+}
+
+// === Kit variant
+
+const ALL_VALUE = "\u0000all";
+const ORG_DEFAULT_VALUE = "\u0000organization-default";
+const ADD_KEY_VALUE = "\u0000add-key";
+const POOL_PREFIX = "\u0000pool:";
+const ROUTER_PREFIX = "\u0000router:";
+
+/**
+ * The same choices as the popover (auto routers, organization default,
+ * pools, personal and organization subscriptions, API keys by provider, and
+ * "Add provider key") as kit `Select` options, with the same groups.
+ */
+function KitLlmProviderApiKeySelect({
+  availableKeys,
+  selectedApiKeyId,
+  disabled = false,
+  onOpenChange,
+  onSelectKey,
+  onAddApiKey,
+  currentProvider,
+  providerFilter,
+  triggerClassName,
+  triggerAriaLabel,
+  searchPlaceholder = "Search keys",
+  emptyTriggerLabel,
+  triggerTestId,
+  allOptionLabel,
+  allOptionSelected = false,
+  onSelectAllOption,
+  allowOrganizationDefault = false,
+  organizationDefaultSelected = false,
+  organizationDefaultDescription,
+  onSelectOrganizationDefault,
+  pools = [],
+  selectedPoolId = null,
+  onSelectPool,
+  autoRouters = [],
+}: LlmProviderApiKeyDropdownProps) {
+  const providerCatalog = useModelProviderCatalog();
+  const { enterprisePlanName } = providerCatalog;
+  const selectableKeys = availableKeys.filter(
+    (key) =>
+      !providerFilter ||
+      providerFilter(key.provider) ||
+      key.id === selectedApiKeyId,
+  );
+  const keyDisabled = (key: DropdownLlmProviderApiKey) =>
+    providerFilter?.(key.provider) === false;
+  const subscriptionKeys = selectableKeys.filter(isPersonalSubscription);
+  const organizationKeys = selectableKeys.filter(isOrganizationSubscription);
+  const apiKeys = selectableKeys.filter(
+    (key) => !isPersonalSubscription(key) && !isOrganizationSubscription(key),
+  );
+  const keysByProvider = groupKeysByProvider(apiKeys);
+  const providers = sortProviders({
+    providers: Object.keys(keysByProvider) as SupportedProvider[],
+    currentProvider,
+  });
+
+  const options: SelectOption[] = [];
+  if (allOptionLabel && onSelectAllOption) {
+    options.push({ value: ALL_VALUE, label: allOptionLabel });
+  }
+  for (const router of autoRouters) {
+    options.push({
+      value: `${ROUTER_PREFIX}${router.id}`,
+      label: router.label,
+      description:
+        router.description ?? "Picks a fast, normal or smart model per session",
+      icon: <Sparkles />,
+      keywords: ["auto", "auto routing"],
+    });
+  }
+  if (allowOrganizationDefault && onSelectOrganizationDefault) {
+    options.push({
+      value: ORG_DEFAULT_VALUE,
+      label: "Organization default",
+      description:
+        organizationDefaultDescription ??
+        "No model or key set, so the organization default applies",
+    });
+  }
+  if (onSelectPool) {
+    for (const pool of pools) {
+      options.push({
+        value: `${POOL_PREFIX}${pool.id}`,
+        label: pool.name,
+        icon: <LayersIcon />,
+        group: "Model pools",
+        keywords: ["model pool", ...pool.providers],
+      });
+    }
+  }
+  for (const key of subscriptionKeys) {
+    options.push({
+      value: key.id,
+      label: key.name,
+      icon: (
+        <SubscriptionBrandIcon
+          kind={key.subscriptionKind}
+          provider={key.provider}
+        />
+      ),
+      group: "Personal subscriptions",
+      badge: key.requiresReauthentication
+        ? "Reconnect required"
+        : key.connectRequired
+          ? "Connect"
+          : "Per-user",
+      keywords: [key.provider, "personal subscription", "per-user"],
+      disabled: keyDisabled(key),
+    });
+  }
+  for (const key of organizationKeys) {
+    options.push({
+      value: key.id,
+      label: organizationSubscriptionName(key, enterprisePlanName),
+      description: organizationSubscriptionSubtitle(key),
+      icon: <SubscriptionBrandIcon kind={null} provider={key.provider} />,
+      group: ORGANIZATION_SUBSCRIPTIONS_HEADING,
+      keywords: [
+        key.provider,
+        key.name,
+        key.githubOrganization ?? "",
+        key.githubOrganizationName ?? "",
+        "enterprise plan",
+      ],
+      disabled: keyDisabled(key),
+    });
+  }
+  for (const provider of providers) {
+    for (const key of keysByProvider[provider] ?? []) {
+      options.push({
+        value: key.id,
+        label: key.name,
+        icon: <ProviderIcon provider={provider} />,
+        group: providerCatalog.label(provider),
+        keywords: [provider],
+        disabled: keyDisabled(key),
+      });
+    }
+  }
+  if (onAddApiKey) {
+    options.push({
+      value: ADD_KEY_VALUE,
+      label: "Add provider key",
+      icon: <Plus />,
+      group: "API keys",
+    });
+  }
+
+  const selectedRouter = autoRouters.find((router) => router.selected);
+  const selectedPool = selectedRouter
+    ? undefined
+    : pools.find((pool) => pool.id === selectedPoolId);
+  const value = selectedRouter
+    ? `${ROUTER_PREFIX}${selectedRouter.id}`
+    : selectedPool && onSelectPool
+      ? `${POOL_PREFIX}${selectedPool.id}`
+      : selectedApiKeyId &&
+          options.some((option) => option.value === selectedApiKeyId)
+        ? selectedApiKeyId
+        : organizationDefaultSelected && allowOrganizationDefault
+          ? ORG_DEFAULT_VALUE
+          : allOptionSelected && allOptionLabel
+            ? ALL_VALUE
+            : null;
+
+  return (
+    <KitSelect
+      options={options}
+      value={value}
+      onValueChange={(next) => {
+        if (next === ALL_VALUE) onSelectAllOption?.();
+        else if (next === ORG_DEFAULT_VALUE) onSelectOrganizationDefault?.();
+        else if (next === ADD_KEY_VALUE) onAddApiKey?.();
+        else if (next.startsWith(POOL_PREFIX))
+          onSelectPool?.(next.slice(POOL_PREFIX.length));
+        else if (next.startsWith(ROUTER_PREFIX))
+          autoRouters
+            .find((router) => `${ROUTER_PREFIX}${router.id}` === next)
+            ?.onSelect();
+        else onSelectKey(next);
+      }}
+      onOpenChange={onOpenChange}
+      placeholder={emptyTriggerLabel ?? "Select a provider key"}
+      searchPlaceholder={searchPlaceholder}
+      emptyMessage="No credentials found."
+      disabled={disabled}
+      className={triggerClassName}
+      aria-label={triggerAriaLabel}
+      data-testid={triggerTestId}
+    />
   );
 }
 

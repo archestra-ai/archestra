@@ -1,7 +1,7 @@
 "use client";
 
 import * as TooltipPrimitive from "@radix-ui/react-tooltip";
-import type * as React from "react";
+import * as React from "react";
 
 /**
  * A hint on hover and keyboard focus: `<Tooltip content="…"><Button/></Tooltip>`.
@@ -16,6 +16,18 @@ import type * as React from "react";
  * The look is the app's current tooltip; the surface (border, shadow, motion)
  * changes here and nowhere else.
  */
+/** Inside a row's actions cell tooltips are off (see `Td actions`). */
+const TooltipsOffContext = React.createContext(false);
+
+/** Turns off every kit `Tooltip` inside it. */
+function NoTooltips({ children }: { children: React.ReactNode }) {
+  return (
+    <TooltipsOffContext.Provider value={true}>
+      {children}
+    </TooltipsOffContext.Provider>
+  );
+}
+
 function Tooltip({
   content,
   side = "top",
@@ -27,7 +39,8 @@ function Tooltip({
   align?: "start" | "center" | "end";
   children: React.ReactElement;
 }) {
-  if (content === null || content === undefined || content === "") {
+  const off = React.useContext(TooltipsOffContext);
+  if (off || content === null || content === undefined || content === "") {
     return children;
   }
   return (
@@ -51,7 +64,7 @@ function Tooltip({
   );
 }
 
-export { Tooltip };
+export { NoTooltips, Tooltip };
 
 // ===
 

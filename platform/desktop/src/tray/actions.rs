@@ -1503,6 +1503,18 @@ fn is_connected(home: &Path, name: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// A connect of `context` connects its host: the host is not the connected
+/// one, or it gives this computer a credential and this computer has none
+/// (it was revoked), so the run signs in again. The deployment is asked
+/// only in the second case.
+fn connects_host(context: &Context, seams: &Seams<'_>) -> bool {
+    let home = seams.env.home();
+    !is_connected(home, &context.name)
+        || (crate::grant::signed_in(home, &crate::connect::remote::origin_of(&context.base_url))
+            .is_none()
+            && seams.program.offers_credential(&context.base_url) == Some(true))
+}
+
 /// `archestra connect [<app>] --yes --context <name>`. The end is read from
 /// the receipts: a connect that the person did not approve in the browser
 /// also ends with 0.
@@ -1532,7 +1544,7 @@ fn connect_run(
     // A connect of a host that is not connected yet: the icon and the line
     // of the host say so until it ends. A connect on the connected host
     // works on its clients only, whose lines are on or off.
-    let _joining = (!is_connected(home, &context.name)).then(|| seams.runs.join(&context.base_url));
+    let _joining = connects_host(context, seams).then(|| seams.runs.join(&context.base_url));
     // A client that the deployment keeps the setup of connects with no
     // approval: its status shows none.
     let start = match app {
@@ -1960,7 +1972,7 @@ fn operate(operation: &Operation<'_>, said: Option<Said>, seams: &Seams<'_>) -> 
         // "Connect all" connects a host that is disconnected, with its
         // clients; on the connected host it works on the clients only.
         Operation::ConnectAll(_) => {
-            (!is_connected(home, &context.name)).then(|| seams.runs.join(&context.base_url))
+            connects_host(context, seams).then(|| seams.runs.join(&context.base_url))
         }
     };
     let tracked = seams.runs.statuses().put(
@@ -6757,8 +6769,9 @@ mod tests {
     /// The connect of a link to a host that is not connected (the Connect
     /// button of the deployment's page, the first thing on a new computer)
     /// shows on the icon and on the line of its host from the start to the
-    /// end of the run. On the connected host, a connect works on the clients
-    /// only: the icon and the host keep their state.
+    /// end of the run, as does one that signs in again to a connected host
+    /// whose credential was revoked. On the connected host, a connect works
+    /// on the clients only: the icon and the host keep their state.
     #[test]
     fn the_connect_of_a_link_shows_on_the_icon_and_the_host_it_connects() {
         let home = home();
@@ -6770,14 +6783,16 @@ mod tests {
             contexts::save(home.path(), &contexts).expect("contexts");
         };
         // What the icon and the host say while the connect of the link runs.
-        let during_the_run = || {
+        let during_the_run = |offers_credential: bool| {
             let (started, wait) = std::sync::mpsc::channel();
             let (go, gone) = std::sync::mpsc::channel::<()>();
-            let program = Scripted::new(home.path()).then(move |_, _| {
-                started.send(()).expect("started");
-                gone.recv().expect("the test goes on");
-                said(0, &[])
-            });
+            let program = Scripted::new(home.path())
+                .offering_credential(offers_credential)
+                .then(move |_, _| {
+                    started.send(()).expect("started");
+                    gone.recv().expect("the test goes on");
+                    said(0, &[])
+                });
             let person = Person::default();
             std::thread::scope(|scope| {
                 // Here, so that a failed check drops it and the run ends:
@@ -6805,7 +6820,7 @@ mod tests {
 
         set_disconnected(true);
         assert_eq!(
-            during_the_run(),
+            during_the_run(false),
             (
                 Some((base_url.to_owned(), HostRun::Connecting)),
                 model::Health::Connecting
@@ -6814,8 +6829,14 @@ mod tests {
         assert_eq!(test.runs.host(), None);
 
         set_disconnected(false);
-        let (host, _) = during_the_run();
+        let (host, _) = during_the_run(false);
         assert_eq!(host, None);
+
+        // The connected host gives this computer a credential and this
+        // computer has none (it was revoked): the connect signs in again,
+        // and the icon and the host say so.
+        let (host, _) = during_the_run(true);
+        assert_eq!(host, Some((base_url.to_owned(), HostRun::Connecting)));
     }
 
     /// An update of the tray icon that did not install is tried again in

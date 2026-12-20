@@ -60,6 +60,9 @@ export type FilterCategory = {
  * below the row once the search box has narrowed to 160px; the search box
  * keeps its place. `trailing` sits at the end
  * of the row, for bulk actions.
+ *
+ * A list the server cannot search (a record's run history) leaves `search`
+ * out; the Filter button then leads the row.
  */
 export function FilterBar({
   search,
@@ -67,7 +70,7 @@ export function FilterBar({
   trailing,
   className,
 }: {
-  search: {
+  search?: {
     value: string;
     /** Called once typing pauses, with the whole term. */
     onChange: (value: string) => void;
@@ -102,7 +105,7 @@ export function FilterBar({
 
   return (
     <div className={cn("flex min-w-0 flex-wrap items-center gap-2", className)}>
-      <SearchBox {...search} />
+      {search && <SearchBox {...search} />}
       <Popover
         open={open}
         onOpenChange={(next) => {

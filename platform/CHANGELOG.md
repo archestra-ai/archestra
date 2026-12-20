@@ -1,5 +1,33 @@
 # Changelog
 
+## [1.5.7](https://github.com/archestra-ai/archestra/compare/platform-v1.5.6...platform-v1.5.7) (2026-12-20)
+
+
+### Bug Fixes
+
+* **agent-runtime:** pick up a rotated GitHub user token in running runs (backport release/1.5) ([#12631](https://github.com/archestra-ai/archestra/issues/12631)) ([e6faebf](https://github.com/archestra-ai/archestra/commit/e6faebf07b8ad191d19e58e49fd007b788a48f01))
+* **agent-runtime:** stop pods of failed runs, unblock retries, and keep a typed image tag honest (ba ([#12564](https://github.com/archestra-ai/archestra/issues/12564)) ([55cfc03](https://github.com/archestra-ai/archestra/commit/55cfc03b4f581475b3f96f2897524c5f15daa0f8))
+* **agents:** allow saving a copied agent without re-picking its model (backport release/1.5) ([#12693](https://github.com/archestra-ai/archestra/issues/12693)) ([4e5fe1e](https://github.com/archestra-ai/archestra/commit/4e5fe1edbb95f1ed72b7f5497a16e114d2795196))
+* **backend:** send pinned outbound requests through the environment proxy (backport release/1.5) ([#12579](https://github.com/archestra-ai/archestra/issues/12579)) ([f29dd90](https://github.com/archestra-ai/archestra/commit/f29dd90b8c5e2b9a6a938879015e0e5000bb9407))
+* **chat:** declutter mobile run terminal (backport release/1.5) ([#12610](https://github.com/archestra-ai/archestra/issues/12610)) ([ce6bf58](https://github.com/archestra-ai/archestra/commit/ce6bf58495f7ca97b0a5a88e1029298c46002cad))
+* **chat:** give the run terminal the whole page and drop its headings (backport release/1.5) ([#12653](https://github.com/archestra-ai/archestra/issues/12653)) ([e76f160](https://github.com/archestra-ai/archestra/commit/e76f160169cbf0942bb49b5cc64544bb3e7b04f3))
+* **chat:** give the run title its own line and tidy the run header (backport release/1.5) ([#12661](https://github.com/archestra-ai/archestra/issues/12661)) ([dff9e44](https://github.com/archestra-ai/archestra/commit/dff9e44c6a00b395314e6de5e272b24db21d97ad))
+* **chat:** scroll the run terminal with a finger drag on phones (backport release/1.5) ([#12666](https://github.com/archestra-ai/archestra/issues/12666)) ([8b4a728](https://github.com/archestra-ai/archestra/commit/8b4a7283c5c330ff28b7c25bf3699913620bc0a7))
+* **projects:** keep header readable beside resized panel (backport release/1.5) ([#12632](https://github.com/archestra-ai/archestra/issues/12632)) ([11f9e23](https://github.com/archestra-ai/archestra/commit/11f9e2335c97e09e650d528440adffd46648f814))
+
+
+### Dependencies
+
+* bump the base-images group across 4 directories with 5 updates ([#12499](https://github.com/archestra-ai/archestra/issues/12499)) ([3eab47a](https://github.com/archestra-ai/archestra/commit/3eab47ae691bd4764a739f06634a20f92df8405b))
+* bump the rust-dependencies group in /platform/archestra-rs with 2 updates ([#12498](https://github.com/archestra-ai/archestra/issues/12498)) ([6945296](https://github.com/archestra-ai/archestra/commit/69452967efd5d85e0f90445870e95ea0824b7a54))
+* bump the sandbox-base-images group across 1 directory with 2 updates ([#12496](https://github.com/archestra-ai/archestra/issues/12496)) ([1fc6296](https://github.com/archestra-ai/archestra/commit/1fc6296522db43e7c0d5fd2bc7cb538c9bae3e5b))
+
+
+### Miscellaneous Chores
+
+* update client versions (release/1.5) ([#12582](https://github.com/archestra-ai/archestra/issues/12582)) ([945da25](https://github.com/archestra-ai/archestra/commit/945da25ab77f513d40bbcbfde84d84a52e39fd73))
+* update client versions (release/1.5) ([#12614](https://github.com/archestra-ai/archestra/issues/12614)) ([8b6fe28](https://github.com/archestra-ai/archestra/commit/8b6fe28a76ff73582a63f90e97729c2ab1954289))
+
 ## [1.5.6](https://github.com/archestra-ai/archestra/compare/platform-v1.5.5...platform-v1.5.6) (2026-12-18)
 
 

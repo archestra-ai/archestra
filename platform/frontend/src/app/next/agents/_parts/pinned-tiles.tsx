@@ -97,7 +97,7 @@ export function PinnedAgentTiles({
                 </>
               )
             }
-            hover={
+            actions={
               <>
                 <span className="min-w-0 truncate text-xs text-muted-foreground">
                   {agent.lastUsedAt

@@ -14,7 +14,9 @@ import { cn } from "@/lib/utils/tailwind";
  * filled secondary look, for tags and counts. `destructive` is a fact that
  * needs attention, such as an expiry in the past. `success`, `warning` and
  * `info` are statuses ("Active", "Cooling down", "Evaluating"): they always
- * carry words, never colour alone.
+ * carry words, never colour alone. Statuses and `muted` have no border; a
+ * border is for what can be pressed. A status describes its row, so it sits
+ * beside the row's name, never in the column of the row's buttons.
  *
  * `dot` puts a 6px status dot before the words, in the tone's colour;
  * `dot="hollow"` is a ring, for something switched off ("Off").
@@ -34,12 +36,14 @@ const chipVariants = cva(
       tone: {
         neutral: "bg-card text-muted-foreground",
         muted: "border-transparent bg-secondary text-secondary-foreground",
+        // Statuses are a tinted fill, never an outline: a border reads as a
+        // button.
         destructive:
-          "border-destructive/40 bg-card font-medium text-destructive",
-        success: "border-success/30 bg-success-bg text-success",
+          "border-transparent bg-destructive/10 font-medium text-destructive",
+        success: "border-transparent bg-success-bg text-success",
         warning:
-          "border-warning-icon/40 bg-warning-bg text-warning [&_[data-slot=chip-dot]]:text-warning-icon",
-        info: "border-info/30 bg-info-bg text-info",
+          "border-transparent bg-warning-bg text-warning [&_[data-slot=chip-dot]]:text-warning-icon",
+        info: "border-transparent bg-info-bg text-info",
       },
       size: {
         sm: "h-6 [&_svg:not([class*='size-'])]:size-3.5",

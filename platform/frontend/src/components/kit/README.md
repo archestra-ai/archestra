@@ -47,7 +47,7 @@ Colours come from `palette.css` (active under `html.kit-palette`).
 | `Kbd` | `kbd.tsx` | A key in a shortcut hint |
 | `CodeBlock`, `CopyButton` | `copy-button.tsx` | Code to copy (masked secrets, pending, Retry); the one copy icon button |
 | `Steps`, `Step`, `Stepper` | `steps.tsx` | Numbered steps down the page; where a multi-step dialog is |
-| `TileGrid`, `Tile` | `tile.tsx` | Equal cards in a grid (pinned items, ways to give an agent work) |
+| `TileGrid`, `Tile` | `tile.tsx` | Equal compact cards in a grid (pinned items, ways to give an agent work): chips at rest, actions on hover |
 
 ## Controls
 

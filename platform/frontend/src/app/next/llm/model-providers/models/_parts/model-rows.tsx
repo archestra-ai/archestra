@@ -115,16 +115,18 @@ export function ModelsTable({
   return (
     <Table>
       <TableHeader>
-        <Th sort={{ direction: sort, onSort }}>
-          <div className="flex items-center gap-2">
+        <Th
+          sort={{ direction: sort, onSort }}
+          leading={
             <TableSelectAll
               label="Select all models on this page"
               checked={pageAllSelected}
               anySelected={anySelected}
               onCheckedChange={onSelectPage}
             />
-            Model
-          </div>
+          }
+        >
+          Model
         </Th>
         <Th className={cn("w-[144px]", COLUMN.source)}>Source</Th>
         <Th className={cn("w-[152px]", COLUMN.price)}>In / out per 1M</Th>

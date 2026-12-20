@@ -21,6 +21,7 @@ import {
 /** The labels of the organization, fetched once per canonical repo. */
 export class FeedbackCache {
   private readonly cache = new Map<string, Promise<DreamerCuratorFeedback>>();
+  private personalHandoffs: Promise<Array<string | null>> | undefined;
   constructor(
     private readonly organizationId: string,
     /** Rejected edits kept per repo; the default when absent. */
@@ -40,6 +41,14 @@ export class FeedbackCache {
     }
     return found;
   }
+
+  /** The repos (or none) with a dismissed personal handoff. */
+  personalHandoffRepos() {
+    this.personalHandoffs ??= dreamerFeedback.personalHandoffDismissalRepos(
+      this.organizationId,
+    );
+    return this.personalHandoffs;
+  }
 }
 
 /**
@@ -47,7 +56,9 @@ export class FeedbackCache {
  * the organization's feedback on the scope's repository, or on the
  * repositories (or none) of a person's entries. A person's draft citing
  * several repositories has none, so a personal scope over several holds
- * back what was dismissed on none too.
+ * back what was dismissed on none too. A person's own handoff dismissed on
+ * any repository holds for every scope that can hand off to that person: its
+ * issue is the person's, not the repository's.
  */
 export async function scopeFeedback(params: {
   feedback: FeedbackCache;
@@ -93,6 +104,20 @@ export async function scopeFeedback(params: {
   if (!repo && sources.length > 1 && !sources.includes(null)) {
     const none = dismissalsOn(await feedback.get(null), null, owner);
     dismissals.push(...none.dismissals);
+  }
+  // A repository scope hands off to the one person its citations come from.
+  const people = new Set(
+    owner ? [owner] : insights.flatMap((insight) => insight.owners),
+  );
+  for (const sourceRepo of await feedback.personalHandoffRepos()) {
+    if (sources.includes(sourceRepo)) continue;
+    const found = await feedback.get(sourceRepo);
+    const theirs = found.dismissed.filter((item) =>
+      isPersonalHandoffOf(item, people),
+    );
+    dismissals.push(
+      ...dismissalsOn({ ...found, dismissed: theirs }, sourceRepo).dismissals,
+    );
   }
   return {
     dismissals,
@@ -151,6 +176,20 @@ function dismissalsOn(
 }
 
 // === internal ===
+
+function isPersonalHandoffOf(
+  item: DreamerDismissedIntent,
+  people: ReadonlySet<string>,
+): boolean {
+  const owners = unique(item.pieces.map((piece) => piece.userId));
+  return (
+    item.targetType === "proposal" &&
+    item.changeKind === "handoff" &&
+    item.target === "personal" &&
+    owners.length === 1 &&
+    people.has(owners[0])
+  );
+}
 
 /**
  * Where a dismissed proposal went, as the sink names a destination (D48: a

@@ -33,11 +33,11 @@ jobs:
     name: Release Please
     if: ${{ inputs.handoff-fixture || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/') }}
     runs-on: ubuntu-latest
-    # Holds the archestra-releaser App's key; main and release/* only, so the
-    # handoff fixture is dispatched from one of those branches too.
+    # main and release/* only (archestra-releaser's federation policies trust
+    # no other branch), so the handoff fixture is dispatched from one of those too.
     environment:
       name: releaser
-      deployment: false # A secrets and branch gate; nothing is deployed.
+      deployment: false # A branch gate; nothing is deployed.
     permissions:
       contents: write # Required to update manifests and release metadata in the repository.
       pull-requests: write # Required for release-please PR creation and updates.
@@ -68,12 +68,11 @@ jobs:
 
       - name: Generate a token
         id: generate-token
-        uses: $/.github/actions/github-app-token
+        uses: archestra-ai/.github/actions/github-app-token@v1.54.0
         with:
+          client-id: ${{ vars.ARCHESTRA_PLATFORM_RELEASER_GITHUB_APP_CLIENT_ID }}
           permission-actions: ${{ inputs.handoff-fixture && 'read' || '' }}
           permission-contents: ${{ inputs.handoff-fixture && 'read' || '' }}
-          app-id: ${{ secrets.APP_ID }}
-          private-key: ${{ secrets.APP_PRIVATE_KEY }}
 
       - name: Validate branch release policy
         if: ${{ !inputs.handoff-fixture }}
@@ -138,13 +137,12 @@ jobs:
       - name: Generate a publisher token
         if: ${{ !inputs.handoff-fixture }}
         id: publisher-token
-        uses: $/.github/actions/github-app-token
+        uses: archestra-ai/.github/actions/github-app-token@v1.54.0
         with:
+          client-id: ${{ vars.ARCHESTRA_PLATFORM_RELEASER_GITHUB_APP_CLIENT_ID }}
           owner: archestra-ai
           repositories: release-publisher
           permission-actions: read # Read the publisher's runs.
-          app-id: ${{ secrets.APP_ID }}
-          private-key: ${{ secrets.APP_PRIVATE_KEY }}
 
       # Draft releases don't create the underlying git tag, but downstream build jobs
       # check out the tag ref (checkout_ref) and release-please needs the tag to exist
@@ -345,10 +343,10 @@ jobs:
     if: ${{ needs.release-please.outputs.platform_should_publish == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # Holds the archestra-releaser App's key; main and release/* only.
+    # main and release/* only: archestra-releaser's federation policies trust no other branch.
     environment:
       name: releaser
-      deployment: false # A secrets and branch gate; nothing is deployed.
+      deployment: false # A branch gate; nothing is deployed.
     permissions:
       contents: read # Check out the handoff scripts.
       actions: read # Download the selection release-please retained in this run.
@@ -378,12 +376,11 @@ jobs:
 
       - name: Generate a token
         id: generate-token
-        uses: $/.github/actions/github-app-token
+        uses: archestra-ai/.github/actions/github-app-token@v1.54.0
         with:
+          client-id: ${{ vars.ARCHESTRA_PLATFORM_RELEASER_GITHUB_APP_CLIENT_ID }}
           # Read scanned queue artifacts from other runs.
           permission-actions: read
-          app-id: ${{ secrets.APP_ID }}
-          private-key: ${{ secrets.APP_PRIVATE_KEY }}
 
       - name: Download verified release selection
         uses: $/.github/actions/github-download-artifact
@@ -604,10 +601,10 @@ jobs:
     # attestations first.
     if: ${{ needs.release-please.outputs.platform_should_publish == 'true' }}
     runs-on: ubuntu-latest
-    # Holds the archestra-releaser App's key; main and release/* only.
+    # main and release/* only: archestra-releaser's federation policies trust no other branch.
     environment:
       name: releaser
-      deployment: false # A secrets and branch gate; nothing is deployed.
+      deployment: false # A branch gate; nothing is deployed.
     timeout-minutes: 30
     needs:
       - release-please
@@ -619,6 +616,7 @@ jobs:
       - publish-platform-helm-chart
     permissions:
       contents: read # Check out the publication policy script.
+      id-token: write # Mints the GitHub App token through workload federation.
     outputs:
       images: ${{ steps.request.outputs.images }}
       latest: ${{ steps.request.outputs.latest }}
@@ -636,12 +634,11 @@ jobs:
 
       - name: Generate a release token
         id: release-token
-        uses: archestra-ai/.github/actions/github-app-token@v1.13.0
+        uses: archestra-ai/.github/actions/github-app-token@v1.54.0
         with:
+          client-id: ${{ vars.ARCHESTRA_PLATFORM_RELEASER_GITHUB_APP_CLIENT_ID }}
           # Draft releases are listed only with push access.
           permission-contents: write
-          app-id: ${{ secrets.APP_ID }}
-          private-key: ${{ secrets.APP_PRIVATE_KEY }}
 
       - name: Check publication is still allowed
         id: publication-policy
@@ -764,9 +761,10 @@ jobs:
       id-token: write # sign the image contents attestations (release-publish.yml)
       attestations: write # store them
       packages: read # pull the staged images to scan them
-    uses: archestra-ai/.github/.github/workflows/release-publish.yml@43e4115a56f2afd000a95ef49211a6a08587f0a7 # v1.37.2
+    uses: archestra-ai/.github/.github/workflows/release-publish.yml@e4b8b7cb0f96d4bc4b66bf76f0ce2d770402ce9b # v2.0.0
     with:
-      # Holds the archestra-releaser App's key; main and release/* only.
+      client-id: ${{ vars.ARCHESTRA_PLATFORM_RELEASER_GITHUB_APP_CLIENT_ID }}
+      # main and release/* only: archestra-releaser's federation policies trust no other branch.
       environment: releaser
       project: archestra
       version: ${{ needs.release-please.outputs.platform_version }}
@@ -778,9 +776,9 @@ jobs:
       # copy of the document: main holds the statements for every release line.
       vex-document: vex/openvex.json
       vex-ref: main
-    secrets:
-      APP_ID: ${{ secrets.APP_ID }}
-      APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY }}
+      # Read from main (vex-ref), like the VEX document: v2.0.0 runs the image
+      # benchmark at release, and main holds the waivers for these images.
+      benchmark-waivers: .github/image-benchmark-waivers.json
 
   verify-handoff-fixture:
     name: Verify non-publishing artifact handoff

@@ -61,7 +61,6 @@ workflows:
         - 'docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069'
     '.github/workflows/docs.yml':
         - 'actions/checkout@v7.0.1'
-        - 'actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1'
         - 'actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f'
         - 'actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a'
         - 'actions/upload-artifact@v7.0.2'
@@ -127,11 +126,10 @@ workflows:
         - 'archestra-ai/.github@v1.31.1'
     '.github/workflows/release-please.yml':
         - 'actions/checkout@v7.0.1'
-        - 'actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1'
         - 'actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c'
         - 'actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f'
-        - 'archestra-ai/.github@v1.13.0'
         - 'archestra-ai/.github@v1.32.0'
+        - 'archestra-ai/.github@v1.54.0'
         - 'googleapis/release-please-action@v5.0.0'
     '.github/workflows/toggle-release-freeze.yml':
         - 'actions/checkout@v7.0.1'
@@ -176,6 +174,11 @@ dependencies:
     'actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510':
         ref: 'v3.3.0'
         commit: 'sha1-64ab729a6294000f5aa4a4bc0b73d1f32bc45510'
+        owner_id: 44036562
+        repo_id: 642580244
+    'actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e':
+        ref: 'v3.5.0'
+        commit: 'sha1-acaece7d8da19e4b5d04e168913c70a76932682e'
         owner_id: 44036562
         repo_id: 642580244
     'actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1':
@@ -254,13 +257,6 @@ dependencies:
         uses:
             - 'google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093'
             - 'google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db'
-    'archestra-ai/.github@v1.13.0':
-        ref: 'v1.13.0'
-        commit: 'sha1-3a014e2fa0a740f1ec68f6379b602470a418cd6e'
-        owner_id: 216022683
-        repo_id: 1192166927
-        uses:
-            - 'actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510'
     'archestra-ai/.github@v1.24.0':
         ref: 'v1.24.0'
         commit: 'sha1-dbb529ba77ba07dd8f71f16ccb1b2317f4587312'
@@ -293,6 +289,13 @@ dependencies:
         repo_id: 1192166927
         uses:
             - 'archestra-ai/.github@e1f11ef9880c79e409b0c027cbaceafa66f8f4b6'
+    'archestra-ai/.github@v1.54.0':
+        ref: 'v1.54.0'
+        commit: 'sha1-a91c5000fe788baa09b4f7761d275f21841e5faf'
+        owner_id: 216022683
+        repo_id: 1192166927
+        uses:
+            - 'actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e'
     'astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9':
         ref: 'v9.0.0'
         commit: 'sha1-c771a70e6277c0a99b617c7a806ffedaca235ff9'

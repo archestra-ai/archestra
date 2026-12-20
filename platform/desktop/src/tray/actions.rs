@@ -482,6 +482,10 @@ pub struct Runs {
     /// When the menu opened, while it is open: it holds the start again for
     /// at most [`MENU_HOLD_MAX`], as a desktop may not say that it closed.
     menu_opened_at: Mutex<Option<Instant>>,
+    /// The last check that the Archestra of the current context answered:
+    /// its address, and whether it gives this computer a credential
+    /// ([`Runs::note_check`]).
+    credential_offered: Mutex<Option<(String, bool)>>,
     /// What held the last pending update, as the log said it: each change
     /// is one line ([`Runs::note_pending`]).
     held_by: Mutex<Option<&'static str>>,
@@ -551,6 +555,30 @@ impl Runs {
         self.lock()
             .iter()
             .any(|(job, _)| matches!(job, Job::Connect(None)))
+    }
+
+    /// Keeps what the last check that got an answer says: whether the
+    /// Archestra gives this computer a credential. A run reads it with no
+    /// request of its own ([`connects_host`]).
+    pub fn note_check(&self, check: Option<&Check>) {
+        if let Some(check) = check.filter(|check| check.reachable) {
+            *self
+                .credential_offered
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) =
+                Some((check.base_url.clone(), check.sign_in));
+        }
+    }
+
+    /// Whether the Archestra at `base_url` gives this computer a credential,
+    /// as the last check found. `None`: no check of it got an answer.
+    fn credential_offered(&self, base_url: &str) -> Option<bool> {
+        self.credential_offered
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .filter(|(of, _)| of == base_url)
+            .map(|(_, offered)| *offered)
     }
 
     /// The part of the app `id` that a run turns on or off. The line of the
@@ -1454,6 +1482,9 @@ pub fn follow_link(text: &str, seams: &Seams<'_>) {
                 .and_then(|contexts| contexts.by_address(&base_url).cloned());
             match added {
                 Some(context) if ran.succeeded() => {
+                    // The link added the host: its connect connects it, also
+                    // when the add made it the connected one at once.
+                    let _joining = seams.runs.join(&context.base_url);
                     connect_run(app, &context, link_run.as_deref(), seams)
                 }
                 _ => link_failed(
@@ -1504,15 +1535,14 @@ fn is_connected(home: &Path, name: &str) -> bool {
 }
 
 /// A connect of `context` connects its host: the host is not the connected
-/// one, or it gives this computer a credential and this computer has none
-/// (it was revoked), so the run signs in again. The deployment is asked
-/// only in the second case.
+/// one, or it gives this computer a credential, as the last check found,
+/// and this computer has none (it was revoked), so the run signs in again.
 fn connects_host(context: &Context, seams: &Seams<'_>) -> bool {
     let home = seams.env.home();
     !is_connected(home, &context.name)
-        || (crate::grant::signed_in(home, &crate::connect::remote::origin_of(&context.base_url))
-            .is_none()
-            && seams.program.offers_credential(&context.base_url) == Some(true))
+        || (seams.runs.credential_offered(&context.base_url) == Some(true)
+            && crate::grant::signed_in(home, &crate::connect::remote::origin_of(&context.base_url))
+                .is_none())
 }
 
 /// `archestra connect [<app>] --yes --context <name>`. The end is read from
@@ -6783,16 +6813,14 @@ mod tests {
             contexts::save(home.path(), &contexts).expect("contexts");
         };
         // What the icon and the host say while the connect of the link runs.
-        let during_the_run = |offers_credential: bool| {
+        let during_the_run = || {
             let (started, wait) = std::sync::mpsc::channel();
             let (go, gone) = std::sync::mpsc::channel::<()>();
-            let program = Scripted::new(home.path())
-                .offering_credential(offers_credential)
-                .then(move |_, _| {
-                    started.send(()).expect("started");
-                    gone.recv().expect("the test goes on");
-                    said(0, &[])
-                });
+            let program = Scripted::new(home.path()).then(move |_, _| {
+                started.send(()).expect("started");
+                gone.recv().expect("the test goes on");
+                said(0, &[])
+            });
             let person = Person::default();
             std::thread::scope(|scope| {
                 // Here, so that a failed check drops it and the run ends:
@@ -6820,7 +6848,7 @@ mod tests {
 
         set_disconnected(true);
         assert_eq!(
-            during_the_run(false),
+            during_the_run(),
             (
                 Some((base_url.to_owned(), HostRun::Connecting)),
                 model::Health::Connecting
@@ -6829,14 +6857,68 @@ mod tests {
         assert_eq!(test.runs.host(), None);
 
         set_disconnected(false);
-        let (host, _) = during_the_run(false);
+        let (host, _) = during_the_run();
         assert_eq!(host, None);
 
-        // The connected host gives this computer a credential and this
-        // computer has none (it was revoked): the connect signs in again,
-        // and the icon and the host say so.
-        let (host, _) = during_the_run(true);
+        // The last check found that the connected host gives this computer
+        // a credential, and this computer has none (it was revoked): the
+        // connect signs in again, and the icon and the host say so. No
+        // request is made for it.
+        test.runs.note_check(Some(&super::super::snapshot::Check {
+            sign_in: true,
+            ..check_with_update("aa")
+        }));
+        let (host, _) = during_the_run();
         assert_eq!(host, Some((base_url.to_owned(), HostRun::Connecting)));
+    }
+
+    /// A link to a deployment that this computer does not know adds it,
+    /// then connects it: the icon and the new host say so for the whole
+    /// connect, also when the add made it the connected one at once.
+    #[test]
+    fn the_connect_of_a_link_that_adds_its_host_shows_on_the_icon_and_the_host() {
+        let home = tempfile::tempdir().expect("home");
+        let test = Test::new(home.path());
+        let base_url = "https://new.example.com";
+        let (started, wait) = std::sync::mpsc::channel();
+        let (go, gone) = std::sync::mpsc::channel::<()>();
+        let program = Scripted::new(home.path())
+            // `archestra context add`: the first host of the computer is the
+            // connected one.
+            .then(move |home, _| {
+                let mut contexts = Contexts::empty();
+                let id = contexts.add(base_url, Some("new"));
+                contexts.current = Some(id);
+                contexts::save(home, &contexts).expect("contexts");
+                said(0, &[])
+            })
+            .then(move |_, _| {
+                started.send(()).expect("started");
+                gone.recv().expect("the test goes on");
+                said(0, &[])
+            });
+        let person = Person::default();
+        std::thread::scope(|scope| {
+            // Here, so that a failed check drops it and the run ends: the
+            // test fails and does not wait for ever.
+            let go = go;
+            let worker = scope.spawn(|| {
+                follow_link(
+                    "archestra://connect?url=https%3A%2F%2Fnew.example.com",
+                    &test.seams(&program, &person),
+                );
+            });
+            wait.recv().expect("the connect started");
+            assert!(is_connected(home.path(), "new"));
+            assert_eq!(
+                test.runs.host(),
+                Some((base_url.to_owned(), HostRun::Connecting))
+            );
+            go.send(()).expect("the run ends");
+            worker.join().expect("the run");
+        });
+        assert_eq!(test.runs.host(), None);
+        assert_eq!(program.runs().len(), 2, "{:?}", program.runs());
     }
 
     /// An update of the tray icon that did not install is tried again in

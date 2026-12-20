@@ -30,12 +30,14 @@ export const dreamerCore = {
     piece: EncodedPiece,
     thresholds: Wire.Thresholds,
     checkpoint: Wire.MinerCheckpoint | null,
+    triage: Wire.TriagePolicy,
   ) =>
     parsed<Wire.MinerPlan>(
       napi.minerPlan(
         piece,
         JSON.stringify(thresholds),
         checkpoint ? JSON.stringify(checkpoint) : undefined,
+        triage,
       ),
     ),
   minerPrompt: (

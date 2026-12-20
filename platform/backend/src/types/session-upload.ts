@@ -1,4 +1,5 @@
 import type * as Wire from "@archestra/dreamer-rs/wire";
+import type { DreamerTriage } from "@archestra/shared/dreamer";
 import { z } from "zod";
 
 // Limits on what an upload may carry. Defined first: the schemas below read
@@ -50,6 +51,12 @@ export type CodingSessionPieceState = {
   checkpoint: Wire.MinerCheckpoint | null;
   record: Wire.Record | null;
   skipped: string | null;
+  /**
+   * The triage of the review in flight, kept until its record is published:
+   * a request re-planned (a batch's revalidation, an answer applied) reuses
+   * it instead of asking again. Never kept for a piece skipped as private.
+   */
+  triage?: DreamerTriage;
 };
 
 // === Request bodies ===

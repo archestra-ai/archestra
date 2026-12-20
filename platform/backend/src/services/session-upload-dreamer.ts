@@ -2,7 +2,11 @@ import { createHash } from "node:crypto";
 import { promisify } from "node:util";
 import { gunzip } from "node:zlib";
 import type * as Wire from "@archestra/dreamer-rs/wire";
-import type { DreamerProblem, DreamerTask } from "@archestra/shared/dreamer";
+import type {
+  DreamerProblem,
+  DreamerTask,
+  DreamerTriage,
+} from "@archestra/shared/dreamer";
 import CodingSessionModel from "@/models/coding-session";
 import {
   type DreamerPiece,
@@ -14,8 +18,10 @@ import type { DreamerRunLease } from "@/models/dreamer-write";
 import { coreThresholds } from "@/services/dreamer-settings";
 import type { DreamerEntryIdFloor, DreamerPromptHash } from "@/types/dreamer";
 import type { CodingSessionMinerState } from "@/types/session-upload";
+import { type DreamerDecisions, dreamerDecisions } from "./dreamer-decisions";
 import { dreamerCore, type EncodedPiece } from "./dreamer-pipeline/core";
 import type { Ask } from "./dreamer-pipeline/run/calls";
+import { triagePiece } from "./dreamer-triage";
 
 /**
  * The Miner: the dreamer's review of an uploaded coding session, with the
@@ -36,6 +42,11 @@ import type { Ask } from "./dreamer-pipeline/run/calls";
  * Miner gave it, and one no longer in the session (it was cut at other
  * compactions) any record. Prompts and answers are never logged.
  *
+ * With a decision model in the dreamer settings, each review is triaged
+ * first (`triagePiece`), once per text: a piece likely private is skipped as
+ * the Miner skips one, and one with neither friction nor a repeatable chore
+ * gets an empty record, still part of the corpus, with no Miner call.
+ *
  * Every write is the run's (`lease`): a worker that lost the run writes
  * nothing and gets `DreamerLostClaim`.
  *
@@ -51,7 +62,7 @@ export async function mineSession(params: {
   const session = await loadSession(params.codingSessionId, params.lease);
   if (!session) return "skipped";
   for (const piece of session.pieces) {
-    const pending = await planPiece(session, piece);
+    const pending = await planPiece(session, piece, params.signal);
     if (!pending) continue;
     const outcome = await answer({
       ask: params.ask,
@@ -71,6 +82,8 @@ export type MinerSessionOutcome = "succeeded" | "skipped";
 const ATTEMPTS = 2;
 /** The characters of the first prompt that name a session with no title. */
 const TITLE_CHARS = 120;
+/** A signal that never aborts, for planning outside the Miner's own calls. */
+const NEVER = new AbortController().signal;
 
 const gunzipAsync = promisify(gunzip);
 
@@ -178,6 +191,7 @@ type LoadedSession = {
   thresholds: Wire.Thresholds;
   /** The run the review is for: every write of it is fenced by it. */
   lease: DreamerRunLease;
+  decisions: DreamerDecisions;
 };
 
 async function loadSession(
@@ -193,14 +207,19 @@ async function loadSession(
     minerVersion: dreamerCore.minerVersion(),
     pieces: { ...row.minerState?.pieces },
   };
+  const [thresholds, decisions] = await Promise.all([
+    coreThresholds(row.organizationId),
+    dreamerDecisions(row.organizationId),
+  ]);
   return {
     row,
     pieces,
     promptHashes: promptHashesOf(row.sessionId, pieces),
     state,
     version: state.minerVersion,
-    thresholds: await coreThresholds(row.organizationId),
+    thresholds,
     lease,
+    decisions,
   };
 }
 
@@ -216,15 +235,20 @@ type PendingReview = {
   prompt: Wire.Prompt;
   prev: Wire.Record | null;
   floor: Wire.NextIds | null;
+  /** Published on the piece's record with the Miner's answer. */
+  triage: DreamerTriage | null;
 };
 
 /**
- * What the piece needs: null when no model call (up to date, private,
- * tombstoned, with no valid day, or too short, whose Miner record then goes).
+ * What the piece needs: null when no Miner call (up to date, private,
+ * tombstoned, with no valid day, or too short, whose Miner record then goes;
+ * or triaged as private or low signal, which is applied here).
  */
 async function planPiece(
   session: LoadedSession,
   piece: Wire.Session,
+  // A batch plans with no signal: its triage call is bounded by its own timeout.
+  signal: AbortSignal = NEVER,
 ): Promise<PendingReview | null> {
   const { row, state } = session;
   const before = state.pieces[piece.id];
@@ -246,6 +270,7 @@ async function planPiece(
     encoded,
     session.thresholds,
     before?.checkpoint ?? null,
+    session.decisions.kind === "enabled" ? "active" : "off",
   );
 
   switch (plan.plan) {
@@ -265,7 +290,7 @@ async function planPiece(
     case "continue":
     case "fresh": {
       const prev = plan.plan === "continue" ? (before?.record ?? null) : null;
-      return {
+      const pending: PendingReview = {
         piece,
         encoded,
         ref,
@@ -279,7 +304,73 @@ async function planPiece(
           plan.plan === "fresh"
             ? idFloorOf(before?.record ?? null, read.idFloor)
             : null,
+        triage: null,
       };
+      return triaged(session, pending, signal);
+    }
+  }
+}
+
+/**
+ * The review after its triage: null when the triage settled it (skipped as
+ * private, or an empty record), else the review with its triage, which is
+ * kept in the miner state until the Miner's record carries it.
+ */
+async function triaged(
+  session: LoadedSession,
+  pending: PendingReview,
+  signal: AbortSignal,
+): Promise<PendingReview | null> {
+  if (session.decisions.kind === "disabled") return pending;
+  const { piece, prev } = pending;
+  const before = session.state.pieces[piece.id];
+  const result = await triagePiece({
+    client: session.decisions.client,
+    // What the Miner reads of the part, without the record it goes on from.
+    rendered: prev
+      ? dreamerCore.minerPrompt(pending.encoded, pending.plan.part, null).user
+      : pending.prompt.user,
+    renderVersion: session.version,
+    kept: before?.triage,
+    // An empty record would erase what the Miner found before.
+    mayLeaveEmpty:
+      !prev || (prev.tasks.length === 0 && prev.problems.length === 0),
+    lease: session.lease,
+    signal,
+  });
+  switch (result.verdict) {
+    case "private":
+      await applyOutcome(session, pending, { skip: "private" });
+      return null;
+    case "low_signal":
+      await applyOutcome(
+        session,
+        { ...pending, triage: result.triage },
+        {
+          record: {
+            tasks: [],
+            problems: [],
+            next_ids: pending.floor ??
+              prev?.next_ids ?? { task: 0, problem: 0 },
+          },
+        },
+      );
+      return null;
+    case "mine": {
+      if (result.asked) {
+        session.state.pieces[piece.id] = {
+          checkpoint: before?.checkpoint ?? null,
+          record: before?.record ?? null,
+          skipped: null,
+          triage: result.triage,
+        };
+        await dreamerEvidence.saveMinerState({
+          piece: pending.ref,
+          minerState: { codingSessionId: session.row.id, state: session.state },
+          lease: session.lease,
+        });
+      }
+      return { ...pending, triage: result.triage };
     }
   }
 }
@@ -381,6 +472,7 @@ async function applyOutcome(
         })),
         friction: frictionOf(piece),
         promptHashes: pending.promptHashes,
+        triage: pending.triage,
       },
     });
     if (published === "tombstoned" || published === "stale") return false;

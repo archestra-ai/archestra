@@ -3,6 +3,7 @@ import type {
   DreamerProblem,
   DreamerRecordFields,
   DreamerTask,
+  DreamerTriage,
 } from "@archestra/shared/dreamer";
 import { and, eq, inArray, type SQL, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
@@ -169,6 +170,8 @@ export const dreamerEvidence = {
         entryIdFloor: floor,
         promptHashes,
         friction: record.friction,
+        // A review without triage clears the last one's: it no longer describes the record.
+        triage: record.triage ?? null,
       };
       await tx
         .insert(table)
@@ -186,6 +189,23 @@ export const dreamerEvidence = {
       if (!before) return "created";
       await leaveInsights(tx, before.id, [...tasks.kept, ...problems.kept]);
       return "updated";
+    });
+  },
+
+  /**
+   * Save the session's miner state alone, while the worker holds the run:
+   * what a piece's review learned before it publishes anything (its triage).
+   */
+  async saveMinerState(params: {
+    piece: DreamerPiece;
+    minerState: DreamerMinerStateWrite;
+    lease: DreamerRunLease;
+  }): Promise<void> {
+    await dreamerTransaction(async (tx) => {
+      await holdRunTask(tx, params.lease.task);
+      await lockKey(tx, sessionLockKey(params.piece));
+      await holdRun(tx, params.lease);
+      await saveMinerState(tx, params.minerState);
     });
   },
 
@@ -625,6 +645,8 @@ export type DreamerPublishedRecord = Omit<
   friction: number;
   /** Of each prompt the Miner reviewed. */
   promptHashes: DreamerPromptHash[];
+  /** The pre-Miner triage of the review, when one ran. */
+  triage?: DreamerTriage | null;
 };
 
 /**

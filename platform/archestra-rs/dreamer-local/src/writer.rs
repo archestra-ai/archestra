@@ -10,6 +10,7 @@ use dreamer_core::fit::Edit;
 use dreamer_core::sink::{ChangeKind, Destination, Routed};
 use serde_json::{Value, json};
 
+use crate::dreamer_decisions::Triage;
 use crate::local::OWNER;
 use crate::store::types::{
     Citation, EntryRef, InsightQuote, NewInsight, NewProposal, NewRecord, NoChange, StoredProblem,
@@ -46,6 +47,7 @@ pub(crate) struct MinedRecord<'a> {
     pub title: &'a str,
     pub prompts_reviewed: u32,
     pub friction: u32,
+    pub triage: Option<&'a Triage>,
 }
 
 /// One insight of the run as the writer stores it: its entries by the run's entry ids.
@@ -122,6 +124,7 @@ impl Writer {
                     })
                     .collect(),
                 friction: i64::from(m.friction),
+                triage: m.triage.cloned(),
             })
             .collect();
         let ids = self.target.store.put_records(&rows)?;

@@ -9,11 +9,19 @@ use std::sync::{Arc, Mutex};
 use dreamer_core::{AgentScope, curator_agent_system_prompt};
 use dreamer_curator_agent::ipc::{WireMessage, WireToolCall};
 use dreamer_local::artifacts::{Artifacts, slug};
+use dreamer_local::decision::{DecisionClient, DecisionProvider, DecisionSettings};
+use dreamer_local::llm::ApiKey;
 use dreamer_local::llm::{ChatReply, ChatRequest, Llm, LlmError, Metered, Stage, Usage};
 use dreamer_local::local::{RepoRef, SessionQuery, today};
-use dreamer_local::pipeline::{self, Config, Models, Steering};
+use dreamer_local::pipeline::{self, Config, Hooks, Models, Steering};
 use dreamer_local::report;
+use dreamer_local::store::types::NewRun;
+use dreamer_local::store::{SqliteStore, Store};
+use dreamer_local::writer::RunStore;
 use serde_json::{Value, json};
+use support::{FakeDecisions, Reply};
+
+mod support;
 
 const SENTINEL: &str = "- Run the suite with `DEMO_STRICT_MODE=1`: it fails fast on flaky mocks.";
 
@@ -73,6 +81,16 @@ fn fixture_repo(dir: &Path) {
 
 /// Two prompts five minutes apart, in `cwd`, on `day`.
 fn session_file(path: &Path, cwd: &Path, day: &str) {
+    session_saying(
+        path,
+        cwd,
+        day,
+        ["run the tests", "no, use strict mode, the mocks are flaky"],
+    );
+}
+
+/// `session_file` with the person's own two prompts.
+fn session_saying(path: &Path, cwd: &Path, day: &str, prompts: [&str; 2]) {
     let line = |kind: &str, time: &str, content: Value| {
         json!({
             "type": kind,
@@ -83,17 +101,13 @@ fn session_file(path: &Path, cwd: &Path, day: &str) {
         .to_string()
     };
     let lines = [
-        line("user", "10:00:00", json!("run the tests")),
+        line("user", "10:00:00", json!(prompts[0])),
         line(
             "assistant",
             "10:01:00",
             json!([{"type": "text", "text": "They pass."}]),
         ),
-        line(
-            "user",
-            "10:05:00",
-            json!("no, use strict mode, the mocks are flaky"),
-        ),
+        line("user", "10:05:00", json!(prompts[1])),
         line(
             "assistant",
             "10:06:00",
@@ -536,4 +550,191 @@ async fn min_people_one_does_not_carry_what_the_repository_already_covers() {
     assert_eq!(scopes.len(), 1, "{scopes:?}");
     assert_eq!(scopes[0]["scope"], json!("repo:github.com/acme/demo"));
     assert_eq!(report["counts"]["insights_skipped_by_curator"], json!(1));
+}
+
+/// Probabilities a fake decision model answers to the triage questions, by what the person said.
+fn triage_answer(transcript: &str) -> Value {
+    let (friction, chore, sensitive) = match transcript {
+        t if t.contains("my bank account") => (0.9, 0.0, 0.9),
+        t if t.contains("thanks, that is all") => (0.05, 0.05, 0.0),
+        _ => (0.8, 0.1, 0.0),
+    };
+    json!({
+        "model": "jev-1.16.0",
+        "answers": {
+            "friction": {"type": "noul", "noul": friction},
+            "chore": {"type": "noul", "noul": chore},
+            "sensitive": {"type": "noul", "noul": sensitive},
+        },
+        "usage": {"input_tokens": 100, "output_tokens": 0},
+    })
+}
+
+/// Two more sessions than `fixture`'s, older so they are read after its two: one private, one
+/// with nothing to learn from.
+fn add_triaged_sessions(fixture: &Fixture) {
+    let project = fixture.tmp.path().join("sessions/-demo");
+    let now = today();
+    let older = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    for (name, prompts) in [
+        (
+            "sess-c",
+            ["my bank account number is in the env file", "fix it"],
+        ),
+        ("sess-d", ["print the version", "thanks, that is all"]),
+    ] {
+        let path = project.join(format!("{name}.jsonl"));
+        session_saying(&path, &fixture.repo, &now.minus(3).to_string(), prompts);
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(older)
+            .unwrap();
+    }
+}
+
+fn jev(server: &FakeDecisions) -> Arc<DecisionClient> {
+    Arc::new(
+        DecisionClient::new(DecisionSettings {
+            provider: DecisionProvider::Jev,
+            model: "jev-1.16.0".into(),
+            key: ApiKey::parse("k").unwrap(),
+            base_url: Some(server.origin.clone()),
+        })
+        .unwrap(),
+    )
+}
+
+/// The question names of each request the fake decision model got, in order.
+fn asked(server: &FakeDecisions) -> Vec<Vec<String>> {
+    server
+        .requests()
+        .iter()
+        .map(|r| {
+            r.body["questions"]
+                .as_object()
+                .unwrap()
+                .keys()
+                .cloned()
+                .collect()
+        })
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn triage_skips_a_private_piece_and_keeps_an_empty_record_for_one_with_no_signal() {
+    let mut fixture = fixture(None);
+    add_triaged_sessions(&fixture);
+    let server = FakeDecisions::start_with(|body| {
+        Reply::Json(
+            200,
+            triage_answer(body["state"]["transcript"].as_str().unwrap_or_default()),
+        )
+    })
+    .await;
+    fixture.config.decisions = Some(jev(&server));
+    let Fixture { tmp, config, .. } = fixture;
+    let out = tmp.path().join("out");
+    let db = tmp.path().join("nocturne.db");
+    let store: Arc<dyn Store> = Arc::new(SqliteStore::open(&db).unwrap());
+    let run_id = store
+        .start_run(NewRun {
+            pipeline_version: "test".into(),
+            sessions_limit: None,
+        })
+        .unwrap()
+        .id;
+    let llm = Arc::new(Metered::new(Scripted::new(
+        &out,
+        vec![
+            resolve("c1", json!({"kind": "personal_rule"})),
+            submit("c2", "rule", json!({"kind": "personal_rule"})),
+        ],
+    )));
+    let hooks = Hooks {
+        store: Some(RunStore { store, run_id }),
+        ..Hooks::default()
+    };
+    let run = pipeline::run_with(&config, Arc::clone(&llm), hooks)
+        .await
+        .unwrap();
+
+    let report = serde_json::to_value(&run).unwrap();
+    let counts = &report["counts"];
+    assert_eq!(counts["pieces"], json!(4), "{counts}");
+    assert_eq!(counts["triaged_private"], json!(1), "{counts}");
+    assert_eq!(counts["skipped_private"], json!(1), "{counts}");
+    assert_eq!(counts["triaged_low_signal"], json!(1), "{counts}");
+    assert_eq!(counts["records"], json!(3), "{counts}");
+    assert_eq!(counts["pieces_too_short"], json!(0), "{counts}");
+    // Only the two pieces with friction reach the Miner; each piece is asked about once.
+    assert_eq!(llm.stats()[&Stage::Miner].calls, 2);
+    let triage_calls = asked(&server)
+        .iter()
+        .filter(|q| q.contains(&"friction".to_owned()))
+        .count();
+    assert_eq!(triage_calls, 4);
+
+    // Kept for every piece but the private one, whose words are nowhere in the run's folder.
+    let kept: Value =
+        serde_json::from_str(&std::fs::read_to_string(out.join("triage.json")).unwrap()).unwrap();
+    let mut outcomes: Vec<(String, String)> = kept
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| {
+            (
+                t["piece"].as_str().unwrap().to_owned(),
+                t["triage"]["outcome"]["kind"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    outcomes.sort();
+    let pieces: Vec<&str> = outcomes.iter().map(|(p, _)| p.as_str()).collect();
+    assert!(
+        pieces.iter().all(|p| !p.starts_with("sess-c")),
+        "{pieces:?}"
+    );
+    let kinds: Vec<&str> = outcomes.iter().map(|(_, k)| k.as_str()).collect();
+    assert_eq!(kinds, ["mine", "mine", "low_signal"], "{outcomes:?}");
+    let mut folders = vec![out.clone()];
+    while let Some(dir) = folders.pop() {
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            let path = entry.path();
+            match path.is_dir() {
+                true => folders.push(path),
+                false => assert!(
+                    !std::fs::read_to_string(&path)
+                        .unwrap_or_default()
+                        .contains("my bank account"),
+                    "{}",
+                    path.display()
+                ),
+            }
+        }
+    }
+
+    // Stored with the records: the low-signal piece's record is empty, the private one has none.
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    let mut rows = conn
+        .prepare("SELECT session_id, problems, triage FROM dreamer_records ORDER BY session_id")
+        .unwrap();
+    let stored: Vec<(String, String, Option<String>)> = rows
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(stored.len(), 3, "{stored:?}");
+    for (session, problems, triage) in &stored {
+        let triage: Value = serde_json::from_str(triage.as_deref().unwrap()).unwrap();
+        let low = session.starts_with("sess-d");
+        assert_eq!(
+            triage["outcome"]["kind"] == json!("low_signal"),
+            low,
+            "{session}"
+        );
+        assert_eq!(problems == "[]", low, "{session}: {problems}");
+        assert_eq!(triage["renderVersion"], json!(dreamer_core::MINER_VERSION));
+    }
 }

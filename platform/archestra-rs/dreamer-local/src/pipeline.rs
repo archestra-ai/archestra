@@ -35,6 +35,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::artifacts::{Artifacts, slug, write_atomic};
 use crate::decision::DecisionClient;
+use crate::dreamer_decisions::Triage;
 use crate::host::{Relay, ScopeHost, ScopeLog};
 use crate::llm::{ChatRequest, Llm, Metered, Stage};
 use crate::local::{
@@ -43,6 +44,7 @@ use crate::local::{
 };
 use crate::store::StoreError;
 use crate::store::types::NoChange;
+use crate::triage::{PieceTriage, triage_piece};
 use crate::writer::{MinedRecord, RunInsight, RunStore, Writer, scope_key};
 
 #[derive(Clone, Debug, Serialize)]
@@ -134,6 +136,10 @@ pub struct Hooks {
     pub sessions: Option<SessionFilter>,
 }
 
+fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
+
 /// Counts of the run, by stage.
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Counts {
@@ -147,6 +153,12 @@ pub struct Counts {
     pub miner_prompt_chars: usize,
     pub records: usize,
     pub skipped_private: usize,
+    /// Of `skipped_private`, the pieces the triage found private before the Miner.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub triaged_private: usize,
+    /// Pieces the triage gave an empty record with no Miner call; counted in `records`.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub triaged_low_signal: usize,
     pub miner_failures: usize,
     pub entries: usize,
     pub lanes: usize,
@@ -227,6 +239,8 @@ struct Mined {
     title: String,
     prompts_reviewed: u32,
     outcome: PieceOutcome,
+    /// The piece's triage, when the run has a decision model and did not find it private.
+    triage: Option<Triage>,
 }
 
 enum PieceOutcome {
@@ -304,13 +318,17 @@ async fn run_stages<L: Llm>(
     // Plan every piece first, so the size of the paid work is known before the first call.
     let mut mined = Vec::new();
     let mut prompts = Vec::new();
+    // With a decision model, triage decides which short pieces are worth the Miner.
+    let policy = match config.decisions {
+        Some(_) => TriagePolicy::Active,
+        None => TriagePolicy::Off,
+    };
     for piece in &set.pieces {
-        let plan = plan_review(&piece.session, &thresholds, None, TriagePolicy::Off);
+        let plan = plan_review(&piece.session, &thresholds, None, policy);
         let mut prompts_reviewed = 0;
         let outcome = match plan {
             MinerPlan::Fresh { part, .. } | MinerPlan::Continue { part, .. } => {
                 let prompt = miner_prompt(&piece.session, part, None);
-                counts.miner_prompt_chars += prompt.system.len() + prompt.user.len();
                 let labels = PromptLabels::of(&piece.session, part);
                 prompts_reviewed = labels.to.saturating_sub(labels.from);
                 prompts.push(MinerJob {
@@ -336,9 +354,17 @@ async fn run_stages<L: Llm>(
             title: piece.session.title.clone(),
             prompts_reviewed,
             outcome,
+            triage: None,
         });
     }
     counts.pieces_too_short = mined.len() - prompts.len();
+    if let Some(client) = &config.decisions {
+        prompts = triage_all(&llm, config, client, prompts, &mut mined, &mut counts).await;
+    }
+    counts.miner_prompt_chars = prompts
+        .iter()
+        .map(|job| job.prompt.system.len() + job.prompt.user.len())
+        .sum();
     llm.note(&format!(
         "{} session files, {} pieces, {} to mine ({} prompt chars)",
         counts.session_files,
@@ -361,6 +387,9 @@ async fn run_stages<L: Llm>(
     }
     if let Some(w) = &mut writer {
         store_records(w, &mined)?;
+    }
+    if config.decisions.is_some() {
+        write_triage(&config.artifacts, &mined);
     }
 
     // Entries, keyed per piece: the core's `<session prefix>:<id>` repeats across the
@@ -679,6 +708,7 @@ fn store_records(w: &mut Writer, mined: &[Mined]) -> Result<(), StoreError> {
                 title: &m.title,
                 prompts_reviewed: m.prompts_reviewed,
                 friction: m.friction.tool_errors + 2 * m.friction.user_interruptions,
+                triage: m.triage.as_ref(),
             }),
             PieceOutcome::Private => w.withdraw_private(&m.key.0)?,
             PieceOutcome::Failed | PieceOutcome::TooShort => {}
@@ -958,6 +988,88 @@ impl<L: Llm> Curation<'_, L> {
 
 fn scope_name(repo: Option<&CanonicalRepo>) -> String {
     repo.map_or_else(|| "personal".to_owned(), |r| format!("repo:{}", r.as_str()))
+}
+
+/// Triages each piece the Miner would review, `config.jobs` at a time: a private piece is
+/// skipped as the Miner skips one, a low-signal one gets an empty record with no Miner call.
+/// The jobs left for the Miner.
+async fn triage_all<L: Llm>(
+    llm: &Arc<Metered<L>>,
+    config: &Config,
+    client: &Arc<DecisionClient>,
+    jobs: Vec<MinerJob>,
+    mined: &mut [Mined],
+    counts: &mut Counts,
+) -> Vec<MinerJob> {
+    let gate = Arc::new(Semaphore::new(config.jobs.get()));
+    let mut tasks = JoinSet::new();
+    for job in jobs {
+        let (gate, client) = (Arc::clone(&gate), Arc::clone(client));
+        tasks.spawn(async move {
+            let _permit = gate
+                .acquire_owned()
+                .await
+                .expect("the gate is never closed");
+            let triage = triage_piece(&client, &job.prompt.user).await;
+            (job, triage)
+        });
+    }
+    let mut triaged = tasks.join_all().await;
+    triaged.sort_by_key(|(job, _)| job.index);
+    let mut left = Vec::new();
+    let (mut private, mut low_signal) = (0, 0);
+    for (job, triage) in triaged {
+        let m = &mut mined[job.index];
+        match triage {
+            PieceTriage::Private => {
+                m.outcome = PieceOutcome::Private;
+                private += 1;
+            }
+            PieceTriage::LowSignal(triage) => {
+                m.outcome = PieceOutcome::Record(Record {
+                    tasks: Vec::new(),
+                    problems: Vec::new(),
+                    next_ids: NextIds::default(),
+                });
+                m.triage = Some(triage);
+                low_signal += 1;
+            }
+            PieceTriage::Mine(triage) => {
+                m.triage = Some(triage);
+                left.push(job);
+            }
+        }
+    }
+    counts.triaged_private = private;
+    counts.triaged_low_signal = low_signal;
+    llm.note(&format!(
+        "triage: {private} private, {low_signal} low signal, {} to mine",
+        left.len()
+    ));
+    left
+}
+
+/// One piece's triage as `triage.json` keeps it.
+#[derive(Serialize)]
+struct TriageArtifact<'a> {
+    piece: &'a str,
+    triage: &'a Triage,
+}
+
+/// The triage of every piece a run kept; none of a piece found private, by the triage or the
+/// Miner, whose content the run let go.
+fn write_triage(artifacts: &Artifacts, mined: &[Mined]) {
+    let kept: Vec<TriageArtifact<'_>> = mined
+        .iter()
+        .filter(|m| !matches!(m.outcome, PieceOutcome::Private))
+        .filter_map(|m| {
+            Some(TriageArtifact {
+                piece: &m.key.0,
+                triage: m.triage.as_ref()?,
+            })
+        })
+        .collect();
+    artifacts.write("triage.json", &kept);
 }
 
 struct MinerJob {

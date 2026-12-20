@@ -12,6 +12,7 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
@@ -229,6 +230,19 @@ pub struct DecisionClient {
     http: reqwest::Client,
     /// Transient failures in a row; at `BREAKER_TRIPS` every later call fails fast.
     failures_in_a_row: AtomicU32,
+    spend: Mutex<DecisionSpend>,
+}
+
+/// What a run's decision calls cost so far.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
+pub struct DecisionSpend {
+    /// Calls sent, answered or not.
+    pub calls: u64,
+    pub answered: u64,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    /// Of the answers with a known cost.
+    pub cost_usd: f64,
 }
 
 impl DecisionClient {
@@ -252,6 +266,7 @@ impl DecisionClient {
             endpoint,
             http,
             failures_in_a_row: AtomicU32::new(0),
+            spend: Mutex::new(DecisionSpend::default()),
         })
     }
 
@@ -261,6 +276,10 @@ impl DecisionClient {
 
     pub fn model(&self) -> &str {
         &self.model
+    }
+
+    pub fn spend(&self) -> DecisionSpend {
+        *self.spend.lock().unwrap_or_else(|p| p.into_inner())
     }
 
     /// One call: `questions` about `state`, answered with checked probabilities.
@@ -284,7 +303,7 @@ impl DecisionClient {
             }
             Err(_) => {}
         }
-        result.map(|(answers, envelope)| Answered {
+        let answered = result.map(|(answers, envelope)| Answered {
             answers,
             answered_model: envelope.model,
             usage: DecisionUsage {
@@ -293,7 +312,16 @@ impl DecisionClient {
             },
             cost_usd: cost_usd(envelope.usage, self.endpoint.input_price_per_million),
             latency: started.elapsed(),
-        })
+        });
+        let mut spend = self.spend.lock().unwrap_or_else(|p| p.into_inner());
+        spend.calls += 1;
+        if let Ok(a) = &answered {
+            spend.answered += 1;
+            spend.input_tokens += a.usage.input_tokens.unwrap_or(0);
+            spend.output_tokens += a.usage.output_tokens.unwrap_or(0);
+            spend.cost_usd += a.cost_usd.unwrap_or(0.0);
+        }
+        answered
     }
 
     async fn exchange(

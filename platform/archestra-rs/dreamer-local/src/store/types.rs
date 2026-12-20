@@ -140,6 +140,8 @@ pub struct NewRecord {
     pub tasks: Vec<StoredTask>,
     pub problems: Vec<StoredProblem>,
     pub friction: i64,
+    /// The pre-Miner triage of the piece; none when none ran.
+    pub triage: Option<crate::dreamer_decisions::Triage>,
 }
 
 /// `DreamerRecordSummarySchema`.

@@ -22,7 +22,10 @@ use super::{Store, StoreError, new_id, now_iso};
 use crate::local::OWNER;
 
 /// Each migration once, in order; the database's `user_version` is how many ran.
-const MIGRATIONS: &[&str] = &[include_str!("migrations/0001_init.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("migrations/0001_init.sql"),
+    include_str!("migrations/0002_record_triage.sql"),
+];
 
 pub struct SqliteStore {
     conn: Mutex<Connection>,
@@ -704,11 +707,12 @@ impl Store for SqliteStore {
         for r in records {
             let id: String = tx
                 .query_row(
-                    "INSERT INTO dreamer_records (id, user_id, session_id, repo, project, day, title, prompts_reviewed, miner_version, tasks, problems, friction, created_at, updated_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13)
+                    "INSERT INTO dreamer_records (id, user_id, session_id, repo, project, day, title, prompts_reviewed, miner_version, tasks, problems, friction, created_at, updated_at, triage)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, ?14)
                      ON CONFLICT (user_id, session_id) DO UPDATE SET repo = excluded.repo, project = excluded.project, day = excluded.day,
                        title = excluded.title, prompts_reviewed = excluded.prompts_reviewed, miner_version = excluded.miner_version,
-                       tasks = excluded.tasks, problems = excluded.problems, friction = excluded.friction, updated_at = excluded.updated_at
+                       tasks = excluded.tasks, problems = excluded.problems, friction = excluded.friction, updated_at = excluded.updated_at,
+                       triage = excluded.triage
                      RETURNING id",
                     params![
                         new_id(),
@@ -723,7 +727,8 @@ impl Store for SqliteStore {
                         to_json(&r.tasks)?,
                         to_json(&r.problems)?,
                         r.friction,
-                        now
+                        now,
+                        r.triage.as_ref().map(to_json).transpose()?
                     ],
                     |row| row.get(0),
                 )

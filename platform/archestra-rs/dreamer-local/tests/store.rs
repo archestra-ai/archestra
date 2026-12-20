@@ -52,6 +52,7 @@ fn record(session: &str, day: &str) -> NewRecord {
             needed: None,
         }],
         friction: 0,
+        triage: None,
     }
 }
 

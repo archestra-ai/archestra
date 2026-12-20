@@ -410,6 +410,11 @@
       "name": "updated_at",
       "type": "text",
       "notNull": true
+    },
+    {
+      "name": "triage",
+      "type": "text",
+      "notNull": false
     }
   ],
   "dreamer_runs": [

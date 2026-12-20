@@ -35,6 +35,5 @@
   "dreamer_settings.decision_llm_api_key_id": "The local app takes its decision provider and key from flags, not a stored key.",
   "dreamer_settings.decision_model_id": "The local app takes its decision model from a flag.",
   "dreamer_settings.instructions": "The local app takes steering instructions from flags; an organization's are never copied to a device.",
-  "dreamer_user_settings": "Per-person steering is cloud-only; the local app takes it from a flag.",
-  "dreamer_records.triage": "Until the local app records its own triage."
+  "dreamer_user_settings": "Per-person steering is cloud-only; the local app takes it from a flag."
 }

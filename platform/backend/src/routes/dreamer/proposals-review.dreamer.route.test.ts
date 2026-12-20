@@ -384,6 +384,32 @@ describe("proposals up for review, and what their labels feed back", () => {
       );
     });
 
+    test("a personal handoff citing two people's sessions is shown to neither", async () => {
+      await sendSessions();
+      const runId = await run();
+      const mixed = await propose({
+        runId,
+        scope: "personal",
+        changeKind: "handoff",
+        target: "personal",
+        citations: [cite(ctx.alice, "s1"), cite(ctx.bob, "b1")],
+        intentKey: "topic:sentry-cli",
+        fingerprint: "brief:sentry-cli",
+        body: legacyHandoffBody({
+          title: "sentry-cli fails its signature check",
+          owner: "human",
+          problem: "The installed binary is rejected by macOS.",
+          recommended_action: "Reinstall sentry-cli from the official script.",
+        }),
+      });
+
+      for (const user of [ctx.alice, ctx.bob, ctx.carol]) {
+        expect(await ids(user)).toEqual([]);
+        const detail = await get(user, `/api/dreamer/proposals/${mixed}`);
+        expect(detail.statusCode).toBe(404);
+      }
+    });
+
     test("a newer handoff hides an older one of its issue only, never a sibling of another problem", async () => {
       await sendSessions();
       const citations = [cite(ctx.alice, "s1"), cite(ctx.bob, "b1")];

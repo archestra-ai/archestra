@@ -7,7 +7,6 @@ import {
   Boxes,
   CircleDollarSign,
   DoorOpen,
-  FileText,
   FolderKanban,
   Gauge,
   Layers,
@@ -16,7 +15,6 @@ import {
   MessageCircle,
   MessagesSquare,
   Network,
-  Plug,
   Puzzle,
   Route,
   Settings,
@@ -212,6 +210,14 @@ export const contentNavGroups: NavGroup[] = [
         icon: Puzzle,
         customIsActive: (pathname: string) => pathname.startsWith("/plugins"),
       },
+      {
+        // Knowledge Bases, Connectors and Files share a tab bar
+        // (KnowledgePageLayout), so one row covers all three.
+        title: "Knowledge Base",
+        url: "/knowledge/knowledge-bases",
+        icon: Library,
+        customIsActive: (pathname: string) => pathname.startsWith("/knowledge"),
+      },
     ],
   },
   {
@@ -294,37 +300,6 @@ export const contentNavGroups: NavGroup[] = [
           pathname.startsWith("/llm/cost-exports"),
         permissionUrls: ["/llm/limits", "/llm/cost-exports"],
         nested: true,
-      },
-    ],
-  },
-  {
-    id: "knowledge",
-    label: "Knowledge",
-    // Three tabs of one page, each a row of its own so each is one click away.
-    items: [
-      {
-        title: "Connectors",
-        url: "/knowledge/connectors",
-        icon: Plug,
-        tooltipLabel: "Knowledge connectors",
-        customIsActive: (pathname: string) =>
-          pathname.startsWith("/knowledge/connectors"),
-      },
-      {
-        title: "Files",
-        url: "/knowledge/files",
-        icon: FileText,
-        tooltipLabel: "Knowledge files",
-        customIsActive: (pathname: string) =>
-          pathname.startsWith("/knowledge/files"),
-      },
-      {
-        title: "Knowledge bases",
-        url: "/knowledge/knowledge-bases",
-        icon: Library,
-        customIsActive: (pathname: string) =>
-          pathname === "/knowledge" ||
-          pathname.startsWith("/knowledge/knowledge-bases"),
       },
     ],
   },

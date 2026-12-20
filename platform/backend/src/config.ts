@@ -4539,10 +4539,9 @@ const config = {
   /**
    * Dreamer: each person's CLI sends a record of each of their coding
    * sessions to `/api/dreamer`, and people read and rate what the dreamer job
-   * finds in them. Off unless the deployment turns it on.
+   * finds in them.
    */
   dreamer: {
-    enabled: process.env.ARCHESTRA_DREAMER_ENABLED === "true",
     /**
      * The emails of the people who see every insight and proposal, with all
      * their entries, as if each were shared. Comma separated.

@@ -445,7 +445,7 @@ impl Rooms {
             Ok(list) => list.me.user_name,
             Err(failure) if failure.is_status(404) => {
                 return fail(format!(
-                    "rooms are not turned on in the Archestra at {url}; its administrator sets ARCHESTRA_ROOMS_ENABLED=true there"
+                    "the Archestra at {url} has no rooms yet; it is older than rooms"
                 ));
             }
             Err(failure) => return Err(failure.into()),

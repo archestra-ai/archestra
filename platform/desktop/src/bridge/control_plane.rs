@@ -18,7 +18,7 @@ use crate::bridge::config::ControlPlaneConfig;
 /// item has this channel.
 pub(crate) const BRIDGE_CHANNEL: &str = "archestra-bridge";
 
-/// The device key is this prefix + the `deviceCode` of the sign-in.
+/// Every device key starts with this prefix.
 pub const DEVICE_KEY_PREFIX: &str = "archestra_dev_";
 
 const CLIENT_NAME: &str = "archestra-mcp-bridge";
@@ -210,6 +210,9 @@ pub(crate) struct ControlPlane {
     base_url: String,
     tunnel_id: String,
     auth: Auth,
+    /// The home of the grant of a device of the grant; `None`: the home of
+    /// the user who runs the program.
+    home: Option<std::path::PathBuf>,
 }
 
 /// What a request of the tunnel carries.
@@ -238,7 +241,19 @@ impl ControlPlane {
             base_url: config.base_url.clone(),
             tunnel_id: config.tunnel_id.clone(),
             auth,
+            home: None,
         }
+    }
+
+    /// The same, with the grant of `home` in place of the user's home.
+    pub(crate) fn with_home(mut self, home: Option<&std::path::Path>) -> Self {
+        if let Some(home) = home {
+            if let Auth::Grant(remote) = self.auth {
+                self.auth = Auth::Grant(Box::new(remote.with_home(home)));
+            }
+            self.home = Some(home.to_path_buf());
+        }
+        self
     }
 
     /// The bearer token of a request. A sign-in that ended is a refusal, as
@@ -289,7 +304,9 @@ impl ControlPlane {
         if response.status() != reqwest::StatusCode::UNAUTHORIZED {
             return Ok(response);
         }
-        let (Auth::Grant(remote), Some(home)) = (&self.auth, std::env::home_dir()) else {
+        let (Auth::Grant(remote), Some(home)) =
+            (&self.auth, self.home.clone().or_else(std::env::home_dir))
+        else {
             return Ok(response);
         };
         match crate::grant::connect_token_after_refusal(&home, remote, &token).await {
@@ -566,58 +583,7 @@ async fn decode_json<T: serde::de::DeserializeOwned>(
     Ok(serde_json::from_slice(&body)?)
 }
 
-/// The answer of `POST /api/desktop-devices/sign-in`.
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct SignInStart {
-    pub device_code: String,
-    pub user_code: String,
-    pub verification_path: String,
-    /// Seconds between two polls for the result.
-    pub interval: f64,
-    /// The setup code was known: the setup dialog in Archestra shows the
-    /// request, so no approval page is opened.
-    #[serde(default)]
-    pub approve_in_archestra: bool,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum SignInStatus {
-    Pending,
-    Approved,
-    Denied,
-    Expired,
-}
-
-/// The answer of `POST /api/desktop-devices/sign-in/poll`.
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct SignInPoll {
-    pub status: SignInStatus,
-    pub tunnel_id: Option<String>,
-}
-
-pub(crate) async fn start_sign_in(
-    http: &reqwest::Client,
-    base_url: &str,
-    device_name: &str,
-    platform: &str,
-    setup_code: Option<&str>,
-) -> Result<SignInStart, ControlPlaneError> {
-    let mut body = json!({ "deviceName": device_name, "platform": platform });
-    if let Some(setup_code) = setup_code {
-        body["setupCode"] = json!(setup_code);
-    }
-    post_json(
-        http,
-        format!("{base_url}/api/desktop-devices/sign-in"),
-        &body,
-    )
-    .await
-}
-
-/// The device that the CLI grant registered, with no approval.
+/// A device that Archestra registered with the CLI grant.
 #[derive(Debug, Clone, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct GrantDevice {
@@ -644,20 +610,6 @@ pub(crate) async fn register_with_grant(
         body["withoutKey"] = json!(true);
     }
     post_json(http, format!("{base_url}/api/desktop-devices/grant"), &body).await
-}
-
-pub(crate) async fn poll_sign_in(
-    http: &reqwest::Client,
-    base_url: &str,
-    device_code: &str,
-) -> Result<SignInPoll, ControlPlaneError> {
-    let body = json!({ "deviceCode": device_code });
-    post_json(
-        http,
-        format!("{base_url}/api/desktop-devices/sign-in/poll"),
-        &body,
-    )
-    .await
 }
 
 async fn post_json<T: serde::de::DeserializeOwned>(
@@ -966,34 +918,5 @@ mod tests {
             serde_json::to_value(ResponseType::JsonrpcNotify).expect("serializes"),
             json!("jsonrpc_notify")
         );
-    }
-
-    #[test]
-    fn sign_in_answers_decode() {
-        let start: SignInStart = serde_json::from_value(json!({
-            "id": "s1",
-            "deviceCode": "code",
-            "userCode": "ABCD-1234",
-            "verificationPath": "/devices/approve?id=s1",
-            "expiresAt": "2026-11-10T12:10:00Z",
-            "interval": 2,
-        }))
-        .expect("decodes");
-        assert_eq!(start.device_code, "code");
-        assert_eq!(start.verification_path, "/devices/approve?id=s1");
-        // An older Archestra sends no such field: the approval page, as before.
-        assert!(!start.approve_in_archestra);
-        assert!((start.interval - 2.0).abs() < f64::EPSILON);
-
-        let poll: SignInPoll =
-            serde_json::from_value(json!({"status": "approved", "tunnelId": "tunnel_ab"}))
-                .expect("decodes");
-        assert_eq!(poll.status, SignInStatus::Approved);
-        assert_eq!(poll.tunnel_id.as_deref(), Some("tunnel_ab"));
-
-        let poll: SignInPoll =
-            serde_json::from_value(json!({"status": "pending"})).expect("decodes");
-        assert_eq!(poll.status, SignInStatus::Pending);
-        assert_eq!(poll.tunnel_id, None);
     }
 }

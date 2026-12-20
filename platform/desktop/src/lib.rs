@@ -31,6 +31,7 @@ pub mod install;
 pub mod layout;
 pub mod links;
 pub mod local;
+pub mod loopback;
 pub(crate) mod pipes;
 pub mod program;
 pub mod rooms;

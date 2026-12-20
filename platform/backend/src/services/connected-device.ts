@@ -1,13 +1,21 @@
 import { ARCHESTRA_CLI_OAUTH_CLIENT_ID } from "@archestra/shared";
 import { connectAgentLabel } from "@archestra/shared/connection-setup";
 import type { Transaction } from "@/database";
-import { ConnectionSetupModel, OAuthRefreshTokenModel } from "@/models";
+import {
+  ArchestraCliGrantModel,
+  ConnectionSetupModel,
+  OAuthRefreshTokenModel,
+} from "@/models";
 import DesktopDeviceModel from "@/models/desktop-device";
-import { revokeArchestraCliGrant } from "@/services/archestra-cli-grant";
+import {
+  ARCHESTRA_CLI_ACCESS_TOKEN_TTL_SECONDS,
+  revokeArchestraCliGrant,
+} from "@/services/archestra-cli-grant";
 import {
   type DesktopDeviceView,
   listDesktopDevicesForUser,
 } from "@/services/desktop-mcp/desktop-device";
+import { grantDeviceKeyHash } from "@/services/desktop-mcp/desktop-device-grant-auth";
 import {
   type ConnectedDeviceRecord,
   type ConnectionSetup,
@@ -17,45 +25,68 @@ import {
 /**
  * The computers the `archestra` app is signed in on for one user, most
  * recently active first. A computer is one sign-in of the app (a CLI
- * grant): its setups say which computer and which agents, and the device
- * the app registered with that sign-in says whether it is online, its
- * version and its MCP servers.
+ * grant, with its row in `archestra_cli_grants`): the grant says which
+ * computer, its setups which agents (none on a computer with nothing to
+ * set up), and the desktop device registered for the grant whether it is
+ * online, its version and its MCP servers.
  *
- * The device row has no link to the sign-in: both carry the hostname and
- * the system the same program reported, and that pairs them. A device with
- * no sign-in of the app (one from the earlier sign-in of the MCP bridge
- * alone) is a computer of its own.
+ * A device that its grant registered with no key is that grant's. A device
+ * with a key is paired with a grant by the hostname and the system the same
+ * program reported, else it is a computer of its own.
  */
 export async function listConnectedDevices(params: {
   organizationId: string;
   userId: string;
 }): Promise<ConnectedDeviceRecord[]> {
-  const [grants, setups, [desktop]] = await Promise.all([
+  const [live, grantRows, setups, [desktop], desktopRow] = await Promise.all([
     OAuthRefreshTokenModel.listLiveGrants({
       clientId: ARCHESTRA_CLI_OAUTH_CLIENT_ID,
       userId: params.userId,
     }),
+    ArchestraCliGrantModel.listForUser(params),
     ConnectionSetupModel.listOfGrantsForUser(params),
     listDesktopDevicesForUser(params),
+    DesktopDeviceModel.findByUserId(params.userId),
   ]);
+  const rows = new Map(grantRows.map((row) => [row.grantId, row]));
+  // A live grant with no row (issued by a backend copy from before the table)
+  // gets its row from its setups, so it is listed and can be revoked.
+  const missing = live
+    .map((grant) => grant.grantId)
+    .filter((grantId) => !rows.has(grantId));
+  for (const row of await ArchestraCliGrantModel.restore(missing)) {
+    if (row.organizationId === params.organizationId)
+      rows.set(row.grantId, row);
+  }
 
   const devices: ConnectedDeviceRecord[] = [];
-  // Newest use first, so a computer that signed in twice pairs its device
-  // with the sign-in it uses now.
-  const live = [...grants].sort(
+  // Newest use first, so a computer that signed in twice pairs a device of
+  // no grant with the sign-in it uses now.
+  const grants = [...live].sort(
     (a, b) => b.lastIssuedAt.getTime() - a.lastIssuedAt.getTime(),
   );
   let unpaired: DesktopDeviceView | null = desktop ?? null;
-  for (const grant of live) {
-    // Newest first. A grant of another organization has no setup here.
+  // The grant that registered the device with no key: its key hash names
+  // the grant ([`grantDeviceKeyHash`]).
+  const deviceGrantId =
+    grants.find(
+      (grant) => desktopRow?.keyHash === grantDeviceKeyHash(grant.grantId),
+    )?.grantId ?? null;
+  for (const grant of grants) {
+    // A grant of another organization has no row here.
+    const row = rows.get(grant.grantId);
+    if (!row) continue;
+    // Newest first.
     const own = setups.filter((setup) => setup.oauthGrantId === grant.grantId);
     const named = own.find((setup) => setup.deviceName?.trim());
-    const newest = own[0];
-    if (!newest) continue;
-    const name = named?.deviceName?.trim() ?? null;
-    const platform = (named ?? newest).platform;
+    const name = row.deviceName?.trim() || named?.deviceName?.trim() || null;
+    const platform =
+      row.platform ?? (named ?? own[0])?.platform ?? unpaired?.platform;
     const paired =
-      unpaired && name && sameComputer(unpaired, { name, platform })
+      unpaired &&
+      (deviceGrantId
+        ? deviceGrantId === grant.grantId
+        : name && platform && sameComputer(unpaired, { name, platform }))
         ? unpaired
         : null;
     if (paired) unpaired = null;
@@ -64,13 +95,12 @@ export async function listConnectedDevices(params: {
       grantId: grant.grantId,
       desktopDeviceId: paired?.id ?? null,
       name: name ?? paired?.name ?? UNNAMED,
-      platform,
-      signedInAt: new Date(
-        Math.min(...own.map((setup) => setup.createdAt.getTime())),
-      ),
+      platform: platform ?? null,
+      signedInAt: row.createdAt,
       lastActiveAt: latest(grant.lastIssuedAt, paired?.lastPolledAt ?? null),
       agents: connectedAgents(own),
       ...reported(paired),
+      online: (paired?.online ?? false) || holdsLiveToken(grant.lastIssuedAt),
     });
   }
   if (unpaired) {
@@ -136,18 +166,21 @@ export async function findConnectedDeviceForAudit(
   id: string,
   organizationId: string,
 ): Promise<Record<string, unknown> | null> {
+  // A computer is a grant (its id), which may have no setup at all, or a
+  // device of no grant.
+  const grant = await ArchestraCliGrantModel.findOrRestore(id);
+  if (!grant || grant.organizationId !== organizationId) {
+    return DesktopDeviceModel.findByIdForAudit(id, organizationId);
+  }
   const setups = (await ConnectionSetupModel.findByGrantId(id)).filter(
     (setup) => setup.organizationId === organizationId,
   );
-  if (setups.length === 0) {
-    return DesktopDeviceModel.findByIdForAudit(id, organizationId);
-  }
   const named = setups.find((setup) => setup.deviceName?.trim());
   return {
     id,
-    name: named?.deviceName?.trim() ?? UNNAMED,
-    platform: (named ?? setups[0]).platform,
-    userId: setups[0].userId,
+    name: grant.deviceName?.trim() || named?.deviceName?.trim() || UNNAMED,
+    platform: grant.platform ?? named?.platform ?? setups[0]?.platform ?? null,
+    userId: grant.userId,
     agents: connectedAgents(setups).map((agent) => agent.clientId),
   };
 }
@@ -165,6 +198,20 @@ function sameComputer(
   return (
     a.platform === b.platform &&
     a.name.trim().toLowerCase() === b.name.trim().toLowerCase()
+  );
+}
+
+/**
+ * A signed-in computer is online while its MCP bridge polls, or while it
+ * holds a token of its sign-in that has not expired: its apps and the
+ * program get a fresh one at least that often while they are in use. A
+ * computer whose bridge is off is not shown offline next to a "Last active"
+ * of seconds ago.
+ */
+function holdsLiveToken(lastIssuedAt: Date): boolean {
+  return (
+    Date.now() - lastIssuedAt.getTime() <=
+    ARCHESTRA_CLI_ACCESS_TOKEN_TTL_SECONDS * 1000
   );
 }
 

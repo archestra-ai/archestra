@@ -22,7 +22,6 @@ import {
   contentNavGroups,
   settingsNavItem,
   isNavItemPermitted,
-  isNavItemTurnedOn,
 } from "@/app/_parts/studio-nav";
 import { useNavPermissionMap } from "@/app/_parts/use-settings-area-access";
 import { useSettingsTabs } from "@/app/settings/settings-tabs";
@@ -72,7 +71,6 @@ import { conversationHref } from "@/lib/chat/conversation-href";
 import { getDateBucketLabel } from "@/lib/chat/group-conversations-by-date";
 import { buildPinnedSidebarItems } from "@/lib/chat/pinned-sidebar-items";
 import { useFeature } from "@/lib/config/config.query";
-import { readDocumentBoot } from "@/lib/document-boot";
 import { useEnvironments } from "@/lib/environment.query";
 import { useConnectNavigation } from "@/lib/hooks/use-connect-navigation";
 import { usePlatform } from "@/lib/hooks/use-platform";
@@ -171,7 +169,6 @@ function useNavigationDestinations(
         if (item.url === "/connection") {
           return showConnect;
         }
-        if (!isNavItemTurnedOn(item, readDocumentBoot().env)) return false;
         if (item.url === "/openappa" && openappaEnabled !== true) return false;
         return isNavItemPermitted(item, permissionMap);
       })

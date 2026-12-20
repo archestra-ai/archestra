@@ -48,7 +48,8 @@ export const BatchClientConnectionStartSchema = z.strictObject({
           .optional(),
       }),
     )
-    .min(1)
+    // None only for a sign-in: a computer with no app to connect still
+    // signs in, for the MCP bridge and the uploads.
     .max(INSTALLER_CLIENT_IDS.length)
     .refine(
       (clients) =>
@@ -71,6 +72,15 @@ export const BatchClientConnectionStartSchema = z.strictObject({
    * sends it.
    */
   signIn: z.boolean().optional(),
+  /**
+   * From a login command copied from Archestra: the person's approval of a
+   * sign-in. The start answers approved, with no browser approval. 16
+   * random bytes, base64url.
+   */
+  setupCode: z
+    .string()
+    .regex(/^[A-Za-z0-9_-]{22}$/)
+    .optional(),
 });
 
 export type BatchClientConnectionStart = z.infer<
@@ -124,19 +134,23 @@ export type ConnectionRequestClient = z.infer<
 /** What the approval page shows about a pending request. */
 export const ClientConnectionReviewSchema = z.object({
   id: z.string(),
-  /** The first app of a batch request. */
-  clientId: ConnectionSetupClientIdSchema,
+  /** The first app of a batch request; null for a sign-in that names none. */
+  clientId: ConnectionSetupClientIdSchema.nullable(),
   platform: ConnectionSetupPlatformSchema,
   exclude: z.array(z.enum(CONNECT_SETUP_PARTS)),
   gateway: z.string().nullable(),
   plugins: z.array(z.string()).nullable(),
   deviceName: z.string().nullable(),
-  userCode: z.string(),
   expiresAt: z.string(),
   kind: z.enum(["single", "batch"]),
   clients: z.array(ConnectionRequestClientSchema),
   /** The approval signs the program in, and shows no app. */
   signIn: z.boolean(),
+  /**
+   * The program started the request from another address than the one the
+   * reviewing browser comes from: a hint that someone else started it.
+   */
+  startedElsewhere: z.boolean(),
 });
 
 export type ClientConnectionReview = z.infer<

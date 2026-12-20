@@ -12,6 +12,15 @@ export const REDACTED_LOG_PATHS = [
   "cookie",
   "rawToken",
   "deviceCode",
+  // The `archestra` program's loopback sign-in: its PKCE verifier, its half
+  // of the request's secret, the setup code of a copied command, the
+  // address that carries the authorization code, and the device key. A bare
+  // `code` key is left out: it would hide every error's code.
+  "codeVerifier",
+  "exchangeKey",
+  "setupCode",
+  "redirectTo",
+  "deviceKey",
   "passthroughHeaders",
   "secretEnv",
   // The launch spec's system prompt parts hold the Agent's instructions,

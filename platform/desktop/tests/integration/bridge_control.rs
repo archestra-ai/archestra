@@ -76,6 +76,7 @@ async fn a_start_with_no_connection_runs_the_servers_of_the_config_file() {
         open_browser: false,
         setup_code: None,
         background: false,
+        home: None,
     })
     .await
     .expect("prepare");

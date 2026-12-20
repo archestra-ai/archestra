@@ -36,7 +36,6 @@ import {
   contentNavGroups,
   isInsideLlmProxy,
   isNavItemPermitted,
-  isNavItemTurnedOn,
   type NavGroup,
   type NavItem,
 } from "@/app/_parts/studio-nav";
@@ -67,7 +66,6 @@ import { useIsAuthenticated } from "@/lib/auth/use-is-authenticated";
 import { isEmptyNewChat, NEW_CHAT_HREF } from "@/lib/chat/new-chat";
 import config from "@/lib/config/config";
 import { useDocsScreenshotMode } from "@/lib/docs-screenshot-mode";
-import { readDocumentBoot } from "@/lib/document-boot";
 import { useGithubStars } from "@/lib/github/github.query";
 import { useAppIconLogo } from "@/lib/hooks/use-app-name";
 import { useConnectNavigation } from "@/lib/hooks/use-connect-navigation";
@@ -112,7 +110,6 @@ export function AppSidebar() {
   const permissionMap = useNavPermissionMap();
   const appIconLogo = useAppIconLogo();
   const { visible: showConnect } = useConnectNavigation();
-  const bootEnv = readDocumentBoot().env;
 
   const memory = useSidebarAreaMemory();
   const search = searchParams.toString();
@@ -137,9 +134,9 @@ export function AppSidebar() {
       chatsNavItems.filter((item) => {
         if (item.url === "/chat") return false;
         if (item.url === "/connection") return showConnect;
-        return isNavItemTurnedOn(item, bootEnv);
+        return true;
       }),
-    [showConnect, bootEnv],
+    [showConnect],
   );
 
   // Advertising a page this deployment turned off sends the reader looking for
@@ -152,13 +149,12 @@ export function AppSidebar() {
             .map((group) => ({
               ...group,
               items: group.items
-                .filter((item) => isNavItemTurnedOn(item, bootEnv))
                 .filter((item) => isNavItemPermitted(item, permissionMap))
                 .map((item) => withLandingUrl(item, permissionMap)),
             }))
             .filter((group) => group.items.length > 0)
         : [],
-    [permissionMap, bootEnv],
+    [permissionMap],
   );
 
   const showStudio = studioGroups.length > 0;

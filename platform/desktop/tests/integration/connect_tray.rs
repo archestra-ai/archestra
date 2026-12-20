@@ -444,7 +444,7 @@ fn the_status_of_a_connect_follows_the_command_to_the_sign_in() {
             .map(|row| format!("{} | {}", row.label, row.state))
             .collect()
     };
-    // The code to compare while the approval waits.
+    // The approval waits, with no code to compare.
     let waiting = drawn
         .iter()
         .find(|view| {
@@ -454,15 +454,14 @@ fn the_status_of_a_connect_follows_the_command_to_the_sign_in() {
         })
         .expect("the approval waits");
     assert_eq!(waiting.title, "Approve in your browser");
-    assert_eq!(
-        waiting.body.as_deref(),
-        Some("To connect Claude Code, check that the page shows this code, then approve there.")
-    );
     assert!(
-        waiting.code.as_deref().is_some_and(|code| !code.is_empty()),
+        waiting
+            .body
+            .as_deref()
+            .is_some_and(|body| body.ends_with("opens your browser to connect Claude Code.")),
         "{waiting:?}"
     );
-    assert_eq!(waiting.rows[0].note, None, "the code is under the body");
+    assert_eq!(waiting.rows[0].note, None, "the browser opened the page");
     assert!(drawn.iter().any(|view| {
         view.title == "Connect to the MCP gateway"
             && view.body.as_deref()

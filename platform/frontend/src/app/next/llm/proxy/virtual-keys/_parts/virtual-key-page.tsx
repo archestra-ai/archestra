@@ -49,6 +49,7 @@ import {
   PageTitle,
   TitleInput,
 } from "@/components/kit/page-header";
+import { RecordStepper } from "@/components/kit/record-stepper";
 import { CardRow, RowCard } from "@/components/kit/row-card";
 import { SaveBar } from "@/components/kit/save-bar";
 import { Section, SectionStack } from "@/components/kit/section";
@@ -85,6 +86,7 @@ import {
   useFetchVirtualApiKeyValue,
   useUpdateVirtualApiKey,
 } from "@/lib/virtual-api-keys.query";
+import { useListNeighbours } from "../../_parts/list-order";
 
 type VirtualKey = NonNullable<
   archestraApiTypes.GetVirtualApiKeyResponses["200"]
@@ -105,6 +107,7 @@ export function VirtualKeyPage({
   virtualKey?: VirtualKey;
 }) {
   const isNew = !virtualKey;
+  const neighbours = useListNeighbours(virtualKey?.id);
   const nameInput = useRef<HTMLInputElement>(null);
   // Rename moves focus to the name once the menu has closed.
   const renameRequested = useRef(false);
@@ -466,50 +469,55 @@ export function VirtualKeyPage({
         back={{ label: "LLM Proxy", href: "/next/llm/proxy" }}
         actions={
           virtualKey && (
-            <Menu>
-              <MenuTrigger asChild>
-                <Button
-                  variant="ghost"
-                  icon
-                  type="button"
-                  aria-label="More actions"
-                >
-                  <MoreHorizontal />
-                </Button>
-              </MenuTrigger>
-              <MenuContent
-                align="end"
-                onCloseAutoFocus={(event) => {
-                  if (!renameRequested.current) return;
-                  renameRequested.current = false;
-                  event.preventDefault();
-                  nameInput.current?.focus();
-                  nameInput.current?.select();
-                }}
-              >
-                <MenuItem
-                  icon={<Pencil />}
-                  onSelect={() => {
-                    renameRequested.current = true;
+            <>
+              {neighbours && <RecordStepper {...neighbours} />}
+              <Menu>
+                <MenuTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    icon
+                    type="button"
+                    aria-label="More actions"
+                  >
+                    <MoreHorizontal />
+                  </Button>
+                </MenuTrigger>
+                <MenuContent
+                  align="end"
+                  onCloseAutoFocus={(event) => {
+                    if (!renameRequested.current) return;
+                    renameRequested.current = false;
+                    event.preventDefault();
+                    nameInput.current?.focus();
+                    nameInput.current?.select();
                   }}
                 >
-                  Rename
-                </MenuItem>
-                <MenuItem asChild>
-                  <Link href={`/llm/proxy/virtual-keys?edit=${virtualKey.id}`}>
-                    Open the current page
-                  </Link>
-                </MenuItem>
-                <MenuSeparator />
-                <MenuItem
-                  destructive
-                  icon={<Trash2 />}
-                  onSelect={() => setConfirmDelete(true)}
-                >
-                  Delete
-                </MenuItem>
-              </MenuContent>
-            </Menu>
+                  <MenuItem
+                    icon={<Pencil />}
+                    onSelect={() => {
+                      renameRequested.current = true;
+                    }}
+                  >
+                    Rename
+                  </MenuItem>
+                  <MenuItem asChild>
+                    <Link
+                      href={`/llm/proxy/virtual-keys?edit=${virtualKey.id}`}
+                    >
+                      Open the current page
+                    </Link>
+                  </MenuItem>
+                  <MenuSeparator />
+                  <MenuItem
+                    destructive
+                    icon={<Trash2 />}
+                    onSelect={() => setConfirmDelete(true)}
+                  >
+                    Delete
+                  </MenuItem>
+                </MenuContent>
+              </Menu>
+            </>
           )
         }
       />

@@ -77,6 +77,7 @@ import {
   useFetchVirtualApiKeyValue,
 } from "@/lib/virtual-api-keys.query";
 import { useLabelsFilterCategory } from "./_parts/labels-filter";
+import { useRememberListOrder } from "./_parts/list-order";
 import { useSubjectFilterCategory } from "./_parts/subject-filter";
 
 type KeyRow = NonNullable<
@@ -124,6 +125,21 @@ export default function NextLlmProxyPage() {
   });
   const rows = query.data?.data ?? [];
   const total = query.data?.pagination.total ?? 0;
+  useRememberListOrder({
+    filters: {
+      search: search || undefined,
+      keyType,
+      providerApiKeyId,
+      labels,
+      access,
+      sharedWith,
+      owner,
+    },
+    offset,
+    ids: rows.map((row) => row.id),
+    total,
+    ready: query.isSuccess,
+  });
   const filtered = Boolean(
     search || keyType || providerApiKeyId || labels || hasActiveScopeFilters,
   );

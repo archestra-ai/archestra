@@ -13,6 +13,7 @@ Colours come from `palette.css` (active under `html.kit-palette`).
 | Component | File | Use |
 | --- | --- | --- |
 | `PageBar` | `page-header.tsx` | Full-width top row: a list page's title, or a back pill, plus actions |
+| `RecordStepper` | `record-stepper.tsx` | "2 / 7 ↓ ↑" in a `PageBar` to step through the list a record came from; J and K too |
 | `PageTitle`, `TitleInput` | `page-header.tsx` | A record's 24px name (editable in place), error and chips |
 | `PAGE_COLUMN_CLASS` | `page-header.tsx` | The centred content column |
 | `Section`, `SectionStack` | `section.tsx` | A named part of a record's page; closed lists show their add row, closed facts a `FactCard` |

@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import config from "@/config";
 import RoomModel from "@/models/room";
 import RoomFileModel from "@/models/room-file";
 import RoomMessageModel, {
@@ -41,11 +40,6 @@ type RoomMessageRow = NonNullable<
  * room that does not exist.
  */
 class RoomsService {
-  /** Turned on per deployment. */
-  get isAvailable(): boolean {
-    return config.rooms.enabled;
-  }
-
   async create(params: {
     caller: RoomCaller;
     room: CreateRoomBody;

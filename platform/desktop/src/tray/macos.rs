@@ -564,6 +564,7 @@ fn check_now_and_then(shared: Arc<Shared>, woken: Receiver<()>) {
             let check = current_base_url(&shared.home)
                 .map(|base_url| snapshot::check(&shared.home, &base_url));
             let wait = snapshot::check_wait(check.as_ref(), fastrand::f64());
+            shared.runs.note_check(check.as_ref());
             // A computer connected and signed in before a connect linked
             // the MCP bridge: it links itself with the sign-in. First, so
             // that an app that waits for its connect does not hold it back;

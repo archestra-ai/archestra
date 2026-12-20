@@ -875,6 +875,7 @@ mod tests {
                     id: "claude-code",
                     label: "Claude Code",
                     status: AppStatus::Connecting,
+                    connected_here: false,
                     setup: None,
                     run: vec![Step {
                         label: "Approval in the browser".to_owned(),
@@ -890,6 +891,7 @@ mod tests {
                     id: "codex",
                     label: "Codex",
                     status: AppStatus::NotConnected,
+                    connected_here: false,
                     setup: None,
                     run: Vec::new(),
                     part_run: None,
@@ -1350,8 +1352,10 @@ mod tests {
         }
         let mut found = Vec::new();
         pictures(&before, &mut found);
-        let working = Icon {
-            sign: Some(Sign::Working),
+        // A client in a run is off until the run connects it: only the
+        // line of the host says that a connection is in work.
+        let connecting = Icon {
+            sign: Some(Sign::Off),
             ..Icon::app("claude-code")
         };
         let off = Icon {
@@ -1367,7 +1371,7 @@ mod tests {
                 ("my__staging", Icon::sign(Sign::Off), true),
                 // An app's line says its state only: nothing to click,
                 // and not greyed, in a run too.
-                ("Claude Code", working, true),
+                ("Claude Code", connecting, true),
                 ("Codex", off, true),
                 // The MCP bridge that stopped: a click starts it.
                 ("Start local MCPs", Icon::sign(Sign::Off), true),

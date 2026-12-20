@@ -255,7 +255,7 @@ assert.equal(allowed('pull_request', {label:'not-backport release/1.3'}), false)
 """
         subprocess.run(["node", "-e", program, condition], check=True)
 
-    def test_expensive_checks_run_in_merge_queue_with_release_exceptions(self):
+    def test_expensive_checks_run_in_merge_queue_with_openappa_exception(self):
         workflow = Path(__file__).parents[1] / "workflows/on-pull-requests.yml"
         lines = workflow.read_text().splitlines()
         jobs = [
@@ -288,7 +288,7 @@ for (const [job, condition] of Object.entries(conditions)) {
   for (const [login, ref, headRepo, expected] of [
     ['archestra-ci[bot]', 'backport/release-1.3/pr-42', 'archestra-ai/archestra', false],
     ['archestra-ci[bot]', 'release-please--branches--main', 'archestra-ai/archestra', false],
-    ['archestra-releaser[bot]', 'release-please--branches--main', 'archestra-ai/archestra', job === 'platform-lint-and-unit-tests'],
+    ['archestra-releaser[bot]', 'release-please--branches--main', 'archestra-ai/archestra', false],
     ['contributor', 'fix/example', 'archestra-ai/archestra', false],
     ['openappa-archestra-updater[bot]', 'chore/openappa-v1.2.4', 'archestra-ai/archestra', job === 'openappa-native-tests'],
     ['openappa-archestra-updater[bot]', 'chore/openappa-v1.2.4', 'contributor/fork', false],

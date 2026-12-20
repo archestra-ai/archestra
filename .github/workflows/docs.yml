@@ -133,19 +133,12 @@ jobs:
 
   docs-screenshots:
     name: Docs Screenshots
-    # Release-please PRs come from this repository's own branch, so the capture
-    # can push to it; manual runs open a pull request instead.
-    if: >-
-      (github.event_name == 'workflow_dispatch' && !inputs.validation_only) ||
-      (github.event_name == 'pull_request' &&
-       github.event.pull_request.user.login == 'archestra-releaser[bot]' &&
-       github.event.pull_request.head.repo.full_name == github.repository &&
-       startsWith(github.event.pull_request.head.ref, 'release-please--'))
+    # Manual runs only: a release PR carries no generated screenshots.
+    if: github.event_name == 'workflow_dispatch' && !inputs.validation_only
     runs-on: ${{ vars.GCE_RUNNERS == 'on' && !github.event.pull_request.head.repo.fork && ((github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'archestra-gce-8core-spot' || 'archestra-gce-8core') || 'ubuntu-24.04-8core' }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch; never for fork PRs.
     timeout-minutes: 60
     permissions:
-      contents: write # Required to push updated screenshots.
-      pull-requests: write # Required to open the screenshot pull request on manual runs.
+      contents: read # Check out the branch to capture.
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7.0.1
@@ -153,69 +146,37 @@ jobs:
           persist-credentials: false
           fetch-depth: 1
 
-      # Pushes made with GITHUB_TOKEN don't re-trigger workflows; the app token's do.
-      - name: Generate GitHub App token
-        id: generate-token
-        uses: $/.github/actions/github-app-token
-        with:
-          app-id: ${{ secrets.ARCHESTRA_RELEASER_GITHUB_APP_ID }}
-          private-key: ${{ secrets.ARCHESTRA_RELEASER_GITHUB_APP_PRIVATE_KEY }}
-
-      - name: Checkout with push credentials
-        uses: actions/checkout@v7.0.1
-        with:
-          persist-credentials: true # zizmor: ignore[artipacked] the job pushes updated screenshots.
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          token: ${{ steps.generate-token.outputs.token }}
-          fetch-depth: 2
-
       - uses: $/.github/actions/capture-docs-screenshots
         with:
           only: ${{ inputs.only }}
 
-      - name: Commit updated screenshots
-        id: publish-screenshots
-        env:
-          GH_TOKEN: ${{ steps.generate-token.outputs.token }}
-          EVENT_NAME: ${{ github.event_name }}
-          BASE_BRANCH: ${{ github.ref_name }}
-          RUN_ID: ${{ github.run_id }}
-          HEAD_BRANCH: ${{ github.head_ref }}
+      # This run may be on any branch, and the Archestra Automation Bot's
+      # workload federation policy trusts main only, so this job holds no
+      # token. Publish Docs Screenshots (docs-screenshots-publish.yml), which
+      # always runs from main, opens the pull request with these files.
+      - name: Collect the updated screenshots
+        id: collect
         run: |
-          # Validate image-only capture commits without publishing another batch
-          # of volatile values (keys, approval codes, relative timestamps).
-          if [ "$(python3 .github/scripts/should-commit-docs-screenshots.py "$EVENT_NAME")" = "false" ]; then
-            echo "Screenshot commit validated; retaining its captured images."
-            exit 0
-          fi
-          if [ -z "$(git status --porcelain -- docs/assets)" ]; then
+          set -euo pipefail
+          out="$RUNNER_TEMP/docs-screenshots"
+          mkdir -p "$out"
+          # New and re-captured images; a capture never deletes one.
+          git ls-files -z --modified --others --exclude-standard -- docs/assets |
+            while IFS= read -r -d '' file; do
+              if [ -f "$file" ]; then cp --parents -- "$file" "$out"; fi
+            done
+          if [ -z "$(find "$out" -type f -print -quit)" ]; then
             echo "Screenshots are up to date."
             exit 0
           fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add docs/assets
-          git diff --cached --stat
-          if [ "$EVENT_NAME" = "pull_request" ]; then
-            git commit -m "docs: update screenshots"
-            # Reject a concurrent release update rather than publishing stale captures.
-            python3 .github/scripts/push-docs-screenshots.py "$HEAD_BRANCH"
-          else
-            branch="docs/screenshots-${RUN_ID}"
-            git switch -c "$branch"
-            git commit -m "docs: update screenshots"
-            git push origin "$branch"
-            gh pr create \
-              --base "$BASE_BRANCH" \
-              --head "$branch" \
-              --title "docs: update screenshots" \
-              --body "Re-captured every docs screenshot of the app in light and dark mode (workflow run ${RUN_ID})."
-          fi
+          git diff --stat -- docs/assets
+          echo "changed=true" >> "$GITHUB_OUTPUT"
 
-      - name: Retain screenshots when the release head is queued
-        if: steps.publish-screenshots.outputs.queued == 'true'
+      - name: Hand the screenshots to the publisher
+        if: steps.collect.outputs.changed == 'true'
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: queued-docs-screenshots
-          path: docs/assets
-          retention-days: 7
+          name: docs-screenshots
+          path: ${{ runner.temp }}/docs-screenshots
+          if-no-files-found: error
+          retention-days: 3

@@ -46,9 +46,11 @@ jobs:
       contents: write # List draft releases (push access only).
       actions: write # Read the release run; the sweep dispatches this workflow on each request's branch.
       attestations: read # Verify the published digests' attestations.
-    uses: archestra-ai/.github/.github/workflows/release-finalize.yml@f25ce262a4bbb0a43ee907bcd2b0769829972057 # v1.32.1
+      id-token: write # The shared workflow mints the release App token through workload federation.
+    uses: archestra-ai/.github/.github/workflows/release-finalize.yml@e4b8b7cb0f96d4bc4b66bf76f0ce2d770402ce9b # v2.0.0
     with:
-      # Holds the archestra-releaser App's key; main and release/* only.
+      client-id: ${{ vars.ARCHESTRA_PLATFORM_RELEASER_GITHUB_APP_CLIENT_ID }}
+      # main and release/* only: archestra-releaser's federation policies trust no other branch.
       environment: releaser
       project: archestra
       release-workflow: .github/workflows/release-please.yml
@@ -61,9 +63,6 @@ jobs:
         archestra-platform oci://ghcr.io/archestra-ai/helm-charts
       # `publish` checks the publication policy first, which decides `latest`.
       upload: false
-    secrets:
-      APP_ID: ${{ secrets.APP_ID }}
-      APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY }}
 
   publish:
     name: Publish release
@@ -78,7 +77,7 @@ jobs:
     # Holds RELEASE_FREEZE; main and release/* only.
     environment:
       name: releaser
-      deployment: false # A secrets and branch gate; nothing is deployed.
+      deployment: false # A branch gate; nothing is deployed.
     permissions:
       contents: write # Read draft releases, attach the chart and publish the release.
       actions: read # Download the release run's request and chart.

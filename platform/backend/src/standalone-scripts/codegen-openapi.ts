@@ -13,6 +13,8 @@ import {
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+const COMMITTED_SPEC_VERSION = "latest";
+
 async function generateOpenApiSpec() {
   logger.info("📄 Generating OpenAPI specification...");
 
@@ -37,6 +39,11 @@ async function generateOpenApiSpec() {
 
   // Generate the OpenAPI spec
   const spec = enrichOpenApiWithRbac(fastify.swagger());
+
+  // The committed spec describes the branch, not a release: a release version
+  // here would make every release PR regenerate this file. A running server
+  // still reports its own version at /openapi.json.
+  spec.info.version = COMMITTED_SPEC_VERSION;
 
   // Output path - write to docs/openapi.json
   const outputPath = path.join(__dirname, "../../../../docs/openapi.json");

@@ -19,6 +19,8 @@
 //! scalars and rounds the sum once, so small proposals cannot each round to nothing.
 
 use std::collections::BTreeSet;
+use std::fmt;
+use std::num::NonZeroU32;
 use std::ops::RangeInclusive;
 
 use serde::{Deserialize, Serialize};
@@ -548,6 +550,56 @@ fn overlap_after(spans: &[(usize, &RangeInclusive<usize>)], k: usize) -> Result<
     }
 }
 
+/// Lines `start..=end` of a file, counted from 1 as `git blame -L <start>,<end>` takes them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct LineRange {
+    pub start: NonZeroU32,
+    pub end: NonZeroU32,
+}
+
+impl fmt::Display for LineRange {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{},{}", self.start, self.end)
+    }
+}
+
+/// The lines of `base` that `edits` rewrite or delete, merged and in order: what a later commit
+/// could have touched under them. The lines a replace keeps, its anchor's own lines around the
+/// anchor included, are not changed, nor is anything of an append, which adds after every line;
+/// a replace that only inserts lines changes none. A rewrite that drops its last newline changes
+/// the line it joins. Each anchor is found in `base` exactly once, as the fit did: the edits are
+/// the ones fit against it.
+pub fn changed_line_ranges(base: &str, edits: &[Edit]) -> Result<Vec<LineRange>, FitRejection> {
+    let view = TargetLedger::new(base.to_owned(), &[], ContextCap(None), TokenBudget(0));
+    let mut changed = BTreeSet::new();
+    for (index, edit) in edits.iter().enumerate() {
+        let (anchor, with) = match edit {
+            Edit::Replace { anchor, with } => (anchor.as_str(), with.as_str()),
+            Edit::Append { .. } => continue,
+        };
+        let start = locate(&view.base, anchor, index)?;
+        let (span, old, new) = view.rewrite(start, anchor, with);
+        let old_lines: Vec<&str> = old.split_inclusive('\n').map(trim_newline).collect();
+        let new_lines: Vec<&str> = new.split_inclusive('\n').map(trim_newline).collect();
+        // Too large to compare is unreachable for an edit fit accepted; were it reached, the
+        // whole span counts, which can only ask about more lines, never fewer.
+        let kept = kept_old_lines(&old_lines, &new_lines).unwrap_or_default();
+        let first = *span.start();
+        changed.extend(span.filter(|line| !kept.contains(&(line - first))));
+    }
+    let mut ranges: Vec<LineRange> = Vec::new();
+    for line in changed {
+        // The ledger counts lines from 0; git, from 1.
+        let at = NonZeroU32::MIN.saturating_add(saturate(line));
+        match ranges.last_mut() {
+            Some(last) if last.end.get().checked_add(1) == Some(at.get()) => last.end = at,
+            _ => ranges.push(LineRange { start: at, end: at }),
+        }
+    }
+    Ok(ranges)
+}
+
 /// The estimated tokens of `s`: every Unicode scalar counts, whitespace and newlines included,
 /// so only the empty string is free.
 pub fn estimate_tokens(s: &str) -> u32 {
@@ -743,6 +795,75 @@ mod tests {
 
     fn counts(r: Result<FitOutcome, FitRejection>) -> Result<(u32, i32), FitRejection> {
         r.map(|o| (o.changed_tokens, o.net_tokens))
+    }
+
+    /// `(start, end)` pairs, 1-based, for the assertions.
+    fn changed(base: &str, edits: &[Edit]) -> Vec<(u32, u32)> {
+        changed_line_ranges(base, edits)
+            .unwrap()
+            .iter()
+            .map(|r| (r.start.get(), r.end.get()))
+            .collect()
+    }
+
+    #[test]
+    fn changed_lines_are_the_rewritten_and_deleted_ones_counted_from_one() {
+        let base = lines(6);
+        // A rewrite inside the first line: line 1, never line 0.
+        assert_eq!(changed(&base, &[replace("line 0", "line zero")]), [(1, 1)]);
+        assert_eq!(
+            changed_line_ranges(&base, &[replace("line 0", "line zero")]).unwrap()[0].to_string(),
+            "1,1"
+        );
+        // A deletion of two lines.
+        assert_eq!(changed(&base, &[replace("line 2\nline 3\n", "")]), [(3, 4)]);
+        // The lines a replacement keeps, before and after its change, are not changed.
+        assert_eq!(
+            changed(
+                &base,
+                &[replace(
+                    "line 1\nline 2\nline 3\n",
+                    "line 1\nline two\nline 3\n"
+                )]
+            ),
+            [(3, 3)]
+        );
+        // Inserting lines rewrites none; appending changes nothing of the base.
+        assert_eq!(
+            changed(&base, &[replace("line 4\n", "line 4\nnew line\n")]),
+            Vec::<(u32, u32)>::new()
+        );
+        assert_eq!(
+            changed(&base, &[append("more\n")]),
+            Vec::<(u32, u32)>::new()
+        );
+    }
+
+    #[test]
+    fn a_dropped_newline_changes_the_line_it_joins() {
+        let base = lines(4);
+        assert_eq!(changed(&base, &[replace("line 1\n", "line 1 ")]), [(2, 3)]);
+        // The last line of a file without a final newline.
+        assert_eq!(changed("a\nb", &[replace("b", "c")]), [(2, 2)]);
+    }
+
+    #[test]
+    fn a_mixed_draft_gives_the_ranges_of_its_replaces_merged_in_order() {
+        let base = lines(8);
+        let edits = [
+            append("tail\n"),
+            replace("line 6", "line six"),
+            replace("line 2\n", "line two\n"),
+            replace("line 3\n", ""),
+            replace("line 0\n", "line 0\nbetween\n"),
+        ];
+        assert!(fit_one(&base, NONE, 120, &edits).is_ok());
+        assert_eq!(changed(&base, &edits), [(3, 4), (7, 7)]);
+        // Another file of the same draft is its own base: an edit not in it is not this file's.
+        assert_eq!(
+            changed_line_ranges("other\n", &[replace("line 6", "x")]),
+            Err(FitRejection::StaleAnchor { edit: 0 })
+        );
     }
 
     #[test]

@@ -131,6 +131,13 @@ export const AUDITABLE_ROUTES: Record<string, AuditableRouteConfig> = {
     action: "organization.updated",
     fetchById: (id) => DreamerSettingsModel.findRepoAccessForAudit(id),
   },
+  // The steering and decision key of every run: audited like an org setting.
+  "/api/dreamer/settings/admin": {
+    resourceType: "organization",
+    resourceIdSource: "organizationContext",
+    action: "organization.updated",
+    fetchById: (id) => DreamerSettingsModel.findAdminSettingsForAudit(id),
+  },
   "/api/guardrails-policy": {
     resourceType: "guardrailsPolicy",
     action: "guardrailsPolicy.updated",

@@ -16,11 +16,15 @@ import {
   DreamerRunSchema,
   DreamerTrajectorySchema,
   DreamerTrajectorySummarySchema,
+  DreamerAdminSettingsSchema,
   DreamerSettingsSchema,
+  DreamerUserSettingsSchema,
   ListDreamerRecordsQuerySchema,
   ListDreamerRunItemsQuerySchema,
   PutDreamerLabelBodySchema,
+  PutDreamerAdminSettingsBodySchema,
   PutDreamerSettingsBodySchema,
+  PutDreamerUserSettingsBodySchema,
 } from "@archestra/shared/dreamer";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
@@ -29,8 +33,11 @@ import { dreamerService } from "@/services/dreamer";
 import {
   getDreamerRepoAccess,
   getDreamerSettings,
+  getDreamerUserSettings,
+  putDreamerAdminSettings,
   putDreamerRepoAccess,
   putDreamerSettings,
+  putDreamerUserSettings,
 } from "@/services/dreamer-settings";
 import {
   ApiError,
@@ -164,6 +171,72 @@ const dreamerRoutes: FastifyPluginAsyncZod = async (fastify) => {
     async (request, reply) =>
       reply.send(
         await putDreamerRepoAccess({
+          organizationId: request.organizationId,
+          userId: request.user.id,
+          body: request.body,
+        }),
+      ),
+  );
+
+  fastify.put(
+    "/api/dreamer/settings/admin",
+    {
+      schema: {
+        operationId: RouteId.PutDreamerAdminSettings,
+        hide: true,
+        description:
+          "Replace the organization's steering for the Curator and the key (a shared Jev, OpenRouter or OpenAI key of the organization) and model of Dreamer's decisions; null decision: none is made. The next run uses them.",
+        tags: ["Dreamer"],
+        body: PutDreamerAdminSettingsBodySchema,
+        response: constructResponseSchema(DreamerAdminSettingsSchema),
+      },
+    },
+    async (request, reply) =>
+      reply.send(
+        await putDreamerAdminSettings({
+          organizationId: request.organizationId,
+          body: request.body,
+        }),
+      ),
+  );
+
+  fastify.get(
+    "/api/dreamer/user-settings",
+    {
+      schema: {
+        operationId: RouteId.GetDreamerUserSettings,
+        hide: true,
+        description:
+          "Get the caller's own steering for the Curator of their personal changes.",
+        tags: ["Dreamer"],
+        response: constructResponseSchema(DreamerUserSettingsSchema),
+      },
+    },
+    async (request, reply) =>
+      reply.send(
+        await getDreamerUserSettings({
+          organizationId: request.organizationId,
+          userId: request.user.id,
+        }),
+      ),
+  );
+
+  fastify.put(
+    "/api/dreamer/user-settings",
+    {
+      schema: {
+        operationId: RouteId.PutDreamerUserSettings,
+        hide: true,
+        description:
+          "Replace the caller's own steering for the Curator of their personal changes; the next run reads it.",
+        tags: ["Dreamer"],
+        body: PutDreamerUserSettingsBodySchema,
+        response: constructResponseSchema(DreamerUserSettingsSchema),
+      },
+    },
+    async (request, reply) =>
+      reply.send(
+        await putDreamerUserSettings({
           organizationId: request.organizationId,
           userId: request.user.id,
           body: request.body,

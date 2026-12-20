@@ -1,13 +1,26 @@
 import type * as Wire from "@archestra/dreamer-rs/wire";
 import {
+  DREAMER_DECISION_PROVIDERS,
+  type DreamerAdminSettings,
   type DreamerRepoAccess,
   type DreamerSettings,
   type DreamerThresholds,
+  type DreamerUserSettings,
   MIN_TEAM_PEOPLE,
+  type PutDreamerAdminSettingsBody,
   type PutDreamerSettingsBody,
+  type PutDreamerUserSettingsBody,
 } from "@archestra/shared/dreamer";
-import { LlmProviderApiKeyModelLinkModel, OrganizationModel } from "@/models";
-import DreamerSettingsModel from "@/models/dreamer-settings";
+import {
+  LlmProviderApiKeyModel,
+  LlmProviderApiKeyModelLinkModel,
+  ModelModel,
+  OrganizationModel,
+} from "@/models";
+import DreamerSettingsModel, {
+  adminSettingsOf,
+} from "@/models/dreamer-settings";
+import DreamerUserSettingsModel from "@/models/dreamer-user-settings";
 import GithubAppConfigModel from "@/models/github-app-config";
 import GithubPatModel from "@/models/github-pat";
 import { CredentialAccess } from "@/services/credential-access";
@@ -34,6 +47,7 @@ export async function getDreamerSettings(
     grouperLlmApiKeyId: row?.grouperLlmApiKeyId ?? null,
     grouperModelId: row?.grouperModelId ?? null,
     minerBatch: row?.minerBatch ?? false,
+    ...adminSettingsOf(row),
     thresholds: storedThresholds(row?.thresholds, defaults),
     defaultThresholds: defaults,
     updatedAt: row?.updatedAt ?? null,
@@ -188,6 +202,67 @@ export async function putDreamerRepoAccess(params: {
   return getDreamerRepoAccess(organizationId);
 }
 
+/**
+ * The decision key must be a shared key of the organization (a run has no
+ * user to borrow an own key from) of a provider that serves decisions, and
+ * the model, when chosen, one of that provider's.
+ */
+export async function putDreamerAdminSettings(params: {
+  organizationId: string;
+  body: PutDreamerAdminSettingsBody;
+}): Promise<DreamerAdminSettings> {
+  const { organizationId, body } = params;
+  if (body.decision) {
+    const { llmApiKeyId, modelId } = body.decision;
+    const key = await LlmProviderApiKeyModel.findById(llmApiKeyId);
+    if (
+      key?.organizationId !== organizationId ||
+      key.userId !== null ||
+      !isDecisionProvider(key.provider)
+    ) {
+      throw new ApiError(
+        400,
+        "Choose a shared Jev, OpenRouter or OpenAI key of this organization.",
+      );
+    }
+    const model = modelId ? await ModelModel.findById(modelId) : null;
+    if (modelId && model?.provider !== key.provider) {
+      throw new ApiError(400, "Choose a model of the decision key's provider.");
+    }
+  }
+  await DreamerSettingsModel.putAdminSettings({
+    organizationId,
+    instructions: storedInstructions(body.instructions),
+    decisionLlmApiKeyId: body.decision?.llmApiKeyId ?? null,
+    decisionModelId: body.decision?.modelId ?? null,
+  });
+  return DreamerSettingsModel.findAdminSettingsForAudit(organizationId);
+}
+
+export async function getDreamerUserSettings(params: {
+  organizationId: string;
+  userId: string;
+}): Promise<DreamerUserSettings> {
+  const row = await DreamerUserSettingsModel.find(params);
+  return {
+    instructions: row?.instructions ?? null,
+    updatedAt: row?.updatedAt ?? null,
+  };
+}
+
+export async function putDreamerUserSettings(params: {
+  organizationId: string;
+  userId: string;
+  body: PutDreamerUserSettingsBody;
+}): Promise<DreamerUserSettings> {
+  const row = await DreamerUserSettingsModel.put({
+    organizationId: params.organizationId,
+    userId: params.userId,
+    instructions: storedInstructions(params.body.instructions),
+  });
+  return { instructions: row.instructions, updatedAt: row.updatedAt };
+}
+
 /** The organization's thresholds, as `dreamer_core::Thresholds` reads them. */
 export async function coreThresholds(
   organizationId: string,
@@ -220,6 +295,15 @@ function storedThresholds(
     insightSessions: t.insightSessions,
     teamPeople: Math.max(MIN_TEAM_PEOPLE, t.teamPeople),
   };
+}
+
+/** Trimmed by the body schema; nothing left is no steering. */
+function storedInstructions(instructions: string | null): string | null {
+  return instructions || null;
+}
+
+function isDecisionProvider(provider: string): boolean {
+  return (DREAMER_DECISION_PROVIDERS as readonly string[]).includes(provider);
 }
 
 function pipelineThresholds(): DreamerThresholds {

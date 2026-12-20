@@ -2285,6 +2285,11 @@ export const requiredEndpointPermissionsMap: Partial<
   // organization admins decide which App and which repositories.
   [RouteId.GetDreamerRepoAccess]: { organizationSettings: ["read"] },
   [RouteId.PutDreamerRepoAccess]: { organizationSettings: ["update"] },
+  // Steering every Curator reads and the key every decision spends.
+  [RouteId.PutDreamerAdminSettings]: { organizationSettings: ["update"] },
+  // The caller's own steering; the route scopes it to the caller.
+  [RouteId.GetDreamerUserSettings]: {},
+  [RouteId.PutDreamerUserSettings]: {},
   // Config endpoint - any authenticated user can access
   [RouteId.GetConfig]: {},
   // Bundles the signed-in user's own startup reads; each part is self-scoped.

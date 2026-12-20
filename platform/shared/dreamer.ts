@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { SupportedProvider } from "./model-constants";
 import { PaginationQuerySchema } from "./pagination";
 
 // Limits on what a record may carry.
@@ -251,12 +252,73 @@ export type PutDreamerSettingsBody = z.infer<
   typeof PutDreamerSettingsBodySchema
 >;
 
-export const DreamerSettingsSchema = DreamerSettingsFieldsSchema.extend({
+/** The longest steering a person or the organization gives the Curator. */
+export const DREAMER_INSTRUCTIONS_MAX = 4_000;
+
+/** Steering for the Curator, trimmed; the service stores empty as null. */
+const DreamerInstructionsInputSchema = z
+  .string()
+  .trim()
+  .max(DREAMER_INSTRUCTIONS_MAX)
+  .nullable();
+
+/** The providers that serve Dreamer's decisions in the Jev wire format. */
+export const DREAMER_DECISION_PROVIDERS = [
+  "jev",
+  "openrouter",
+  "openai",
+] as const satisfies readonly SupportedProvider[];
+
+/**
+ * The organization's shared key for Dreamer's decisions, and a model of its
+ * provider (null: the provider's default). Null: no decision call is made.
+ */
+export const DreamerDecisionSchema = z
+  .object({
+    llmApiKeyId: z.string().uuid(),
+    modelId: z.string().uuid().nullable(),
+  })
+  .nullable();
+export type DreamerDecision = z.infer<typeof DreamerDecisionSchema>;
+
+/** The settings only organization admins write. */
+export const DreamerAdminSettingsSchema = z.object({
+  /** Organization-wide steering every Curator reads; null for none. */
+  instructions: z.string().nullable(),
+  decision: DreamerDecisionSchema,
+});
+export type DreamerAdminSettings = z.infer<typeof DreamerAdminSettingsSchema>;
+
+export const PutDreamerAdminSettingsBodySchema =
+  DreamerAdminSettingsSchema.extend({
+    instructions: DreamerInstructionsInputSchema,
+  });
+export type PutDreamerAdminSettingsBody = z.infer<
+  typeof PutDreamerAdminSettingsBodySchema
+>;
+
+export const DreamerSettingsSchema = DreamerSettingsFieldsSchema.extend(
+  DreamerAdminSettingsSchema.shape,
+).extend({
   /** The pipeline's own thresholds. */
   defaultThresholds: DreamerThresholdsSchema,
   updatedAt: z.date().nullable(),
 });
 export type DreamerSettings = z.infer<typeof DreamerSettingsSchema>;
+
+/** A person's own steering for the Curator of their personal scope. */
+export const DreamerUserSettingsSchema = z.object({
+  instructions: z.string().nullable(),
+  updatedAt: z.date().nullable(),
+});
+export type DreamerUserSettings = z.infer<typeof DreamerUserSettingsSchema>;
+
+export const PutDreamerUserSettingsBodySchema = z.object({
+  instructions: DreamerInstructionsInputSchema,
+});
+export type PutDreamerUserSettingsBody = z.infer<
+  typeof PutDreamerUserSettingsBodySchema
+>;
 
 // === Local settings ===
 

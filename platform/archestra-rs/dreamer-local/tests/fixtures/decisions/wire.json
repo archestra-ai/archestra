@@ -260,6 +260,17 @@
       "detail": "Key [redacted] has no access to this model"
     },
     {
+      "name": "a dated model id and an opaque token",
+      "status": 404,
+      "body": {
+        "error": {
+          "code": 404,
+          "message": "No endpoints for gpt-6-luna-decisions-20261006 (request 9f8e7d6c5b4a39281706f5e4d3c2b1a0)"
+        }
+      },
+      "detail": "No endpoints for gpt-6-luna-decisions-20261006 (request [redacted])"
+    },
+    {
       "name": "the key asked with",
       "status": 402,
       "key": "or-test-key-ABCDEFGH",

@@ -801,8 +801,8 @@ fn sanitized_detail(message: String, key: &ApiKey) -> Option<String> {
 }
 
 /// Each word (a run of ASCII letters, digits, `-` and `_`) that reads as a credential, as
-/// `[redacted]`: the word after `Bearer`, one starting `sk-`, or a long one mixing letters
-/// and digits.
+/// `[redacted]`: the word after `Bearer`, one starting `sk-`, or one with a long run mixing
+/// letters and digits between its `-` and `_` (a token; a dated model id has only short ones).
 fn redact_credentials(message: &str) -> String {
     let is_word = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
     let mut out = String::with_capacity(message.len());
@@ -828,9 +828,12 @@ fn redact_credentials(message: &str) -> String {
 }
 
 fn looks_like_a_credential(word: &str) -> bool {
-    let has = |p: fn(&char) -> bool| word.chars().any(|c| p(&c));
-    (word.starts_with("sk-") && word.len() >= 12)
-        || (word.len() >= 24 && has(char::is_ascii_digit) && has(char::is_ascii_alphabetic))
+    let token = |part: &str| {
+        part.len() >= 24
+            && part.chars().any(|c| c.is_ascii_digit())
+            && part.chars().any(|c| c.is_ascii_alphabetic())
+    };
+    (word.starts_with("sk-") && word.len() >= 12) || word.split(['-', '_']).any(token)
 }
 
 #[cfg(test)]

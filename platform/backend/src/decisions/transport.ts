@@ -322,8 +322,9 @@ function sanitizedDetail(message: string, apiKey: string): string | undefined {
       ? message.split(apiKey).join(REDACTED)
       : message;
   // Each word (ASCII letters, digits, `-`, `_`) that reads as a credential:
-  // the word after `Bearer`, one starting `sk-`, or a long one mixing letters
-  // and digits.
+  // the word after `Bearer`, one starting `sk-`, or one with a long run mixing
+  // letters and digits between its `-` and `_` (a token; a dated model id has
+  // only short ones).
   let afterBearer = false;
   const redacted = unkeyed.replace(
     /([^A-Za-z0-9_-]*)([A-Za-z0-9_-]+)/g,
@@ -347,7 +348,11 @@ function sanitizedDetail(message: string, apiKey: string): string | undefined {
 function looksLikeCredential(word: string): boolean {
   return (
     (word.startsWith("sk-") && word.length >= 12) ||
-    (word.length >= 24 && /\d/.test(word) && /[A-Za-z]/.test(word))
+    word
+      .split(/[-_]/)
+      .some(
+        (part) => part.length >= 24 && /\d/.test(part) && /[A-Za-z]/.test(part),
+      )
   );
 }
 

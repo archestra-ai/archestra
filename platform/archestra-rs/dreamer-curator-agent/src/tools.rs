@@ -893,7 +893,7 @@ impl Tool for ResolveTargetTool {
     fn definition(&self) -> ToolDefinition {
         definition(
             "resolve_target",
-            "Resolve where a change for the cited evidence would land. For a file: the destination, its current text and hash, base_tokens (T), context_cap_tokens (E, null for scripts and configs), remaining_budget_tokens (estimated tokens, about 4 characters each, you may insert or rewrite; deletions cost 0) and remaining_growth_tokens (how many tokens the file may grow by, net; your own deletions in the same change free room). For repo_handoff or personal_handoff: the scope. Or an abstain reason. Call it before submit_proposal for every target, each additional file included.",
+            "Resolve where a change for the cited evidence would land. For a file: the destination, its current text and hash, base_tokens (T), context_cap_tokens (E, null for scripts and configs), remaining_budget_tokens (estimated tokens, about 4 characters each, you may insert or rewrite; deletions cost 0) and remaining_growth_tokens (how many tokens the file may grow by, net; deleting stale lines on the same topic in the same change frees room, never deleting unrelated guidance). For repo_handoff or personal_handoff: the scope. Or an abstain reason. Call it before submit_proposal for every target, each additional file included.",
             json!({
                 "type": "object",
                 "properties": {

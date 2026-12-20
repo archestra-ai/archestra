@@ -54,6 +54,14 @@ assert.deepEqual(
   JSON.parse(dreamer.minerPlan(pieceJson, null, JSON.stringify(plan.checkpoint))),
   { plan: "up_to_date" },
 );
+// Under raised thresholds the piece is too short, unless a triage screens pieces first.
+const raised = JSON.stringify({ min_prompts: 3 });
+assert.equal(JSON.parse(dreamer.minerPlan(pieceJson, raised, null)).plan, "too_short");
+assert.equal(JSON.parse(dreamer.minerPlan(pieceJson, raised, null, "off")).plan, "too_short");
+assert.equal(JSON.parse(dreamer.minerPlan(pieceJson, raised, null, "active")).plan, "fresh");
+assert.throws(() => dreamer.minerPlan(pieceJson, raised, null, "on"), {
+  code: "ARCHESTRA_DREAMER_INVALID_INPUT",
+});
 
 // A piece whose one prompt is the session's third: only U2 is its label.
 const minedPiece = JSON.stringify({
@@ -347,6 +355,15 @@ const ungrounded = sink("sinkSubmit", { draft: { ...draft, grounding: [] }, rece
 assert.equal(ungrounded.rejected.code, "no_grounding");
 assert.deepEqual(ungrounded.ledger, ledger);
 assert.equal(sink("sinkResolve", { target, citations: [] }).abstain.code, "no_citations");
+// A host that does not say which pieces hold problems is refused, not trusted.
+const { insight_problems: _, ...unknownProblems } = context;
+assert.throws(
+  () =>
+    dreamer.sinkResolve(
+      JSON.stringify({ ledger, context: unknownProblems, team_people: 2, target, citations }),
+    ),
+  { code: "ARCHESTRA_DREAMER_INVALID_INPUT" },
+);
 
 // --- Checkout index, base path and grounding lookups
 const index = JSON.parse(

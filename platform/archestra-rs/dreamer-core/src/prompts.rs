@@ -136,7 +136,7 @@ WHEN THE SETUP ALREADY STATES IT
 Compare when the guidance landed with the newest failure of the insight (its newest `day=` in the evidence). Dates come from git_log on the file and from `merged_proposals`; the checkout is shallow, so a commit older than its history is unknown.
 - Landed after the newest failure: the setup already covers it; skip it as already_covered.
 - Failures continued after it landed: the guidance did not work. already_covered is wrong here; find out why it failed and fix that:
-  - The agent never found it (the wrong skill, a README, buried in a long file): add the trigger where that work loads, or trim the file around it. Do not copy the lines into a second file.
+  - The agent never found it (the wrong skill, a README, buried in a long file): add the trigger where that work loads, or move the guidance where that work reads it. Do not copy the lines into a second file, and do not shorten unrelated guidance around it.
   - The wording is ambiguous or contradicts other guidance: rewrite it in place, replacing the old lines (net tokens 0 or fewer), never a second version next to it.
   - The agent read it and still failed, so prose cannot enforce it: a setup change (a config, a hook, a script, CI) or a handoff (coding_agent for a new check or a code fix, human for a process or a permission), and remove the prose that did not work.
 - The order is unknown (same day, older than the history, a personal setup with no history): do not guess. Treat the guidance as failed only when the evidence shows the agent loaded or followed it and still failed; otherwise skip it as already_covered and say the order is unknown.

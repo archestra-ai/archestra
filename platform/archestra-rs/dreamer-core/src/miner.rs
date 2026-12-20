@@ -25,8 +25,8 @@ pub(crate) const MIN_MINUTES: usize = 1; // and when it lasted this many minutes
 pub(crate) const CHECKPOINT_FORMAT: usize = 2;
 
 /// Whether a model triage screens pieces before the Miner reviews them. With one, the Miner's
-/// length floor would second-guess it: any piece with a prompt goes on to the triage, which is
-/// cheaper than a review and judges by content, not by length.
+/// length floor would second-guess it: any piece with a prompt and a sane clock goes on to the
+/// triage, which is cheaper than a review and judges by content, not by length.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
@@ -34,7 +34,8 @@ pub enum TriagePolicy {
     /// No triage: a piece below the thresholds is too short.
     #[default]
     Off,
-    /// A triage runs first: only a piece with no prompt is too short.
+    /// A triage runs first: only a piece with no prompt, or that ends before it starts, is too
+    /// short. The stored thresholds do not apply.
     Active,
 }
 
@@ -258,7 +259,7 @@ pub fn plan_review(
             session.prompts < thresholds.min_prompts
                 || session.minutes() < thresholds.min_minutes as f64
         }
-        TriagePolicy::Active => session.prompts == 0,
+        TriagePolicy::Active => session.prompts == 0 || session.minutes() < 0.0,
     };
     if too_short {
         return MinerPlan::TooShort;
@@ -736,11 +737,18 @@ mod tests {
             plan_review(&one, &Thresholds::default(), None, TriagePolicy::Active),
             MinerPlan::Fresh { .. }
         ));
+        let backwards = Session {
+            start: Some("2026-01-02T11:00:00Z".into()),
+            end: Some("2026-01-02T10:00:00Z".into()),
+            ..one.clone()
+        };
         let none = Session { prompts: 0, ..one };
-        assert_eq!(
-            plan_review(&none, &Thresholds::default(), None, TriagePolicy::Active),
-            MinerPlan::TooShort
-        );
+        for short in [none, backwards] {
+            assert_eq!(
+                plan_review(&short, &Thresholds::default(), None, TriagePolicy::Active),
+                MinerPlan::TooShort
+            );
+        }
     }
 
     #[test]

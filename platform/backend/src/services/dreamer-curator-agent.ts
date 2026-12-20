@@ -41,7 +41,7 @@ import {
   DreamerStoreFailed,
   dreamerChatTurn,
 } from "./dreamer-llm";
-import { DreamerRunError } from "./dreamer-run-support";
+import { DreamerRunError, plainToken } from "./dreamer-run-support";
 
 /** What the host decides per scope; the relay adds the socket and the token. */
 export type CuratorScopeInput = Required<
@@ -769,7 +769,10 @@ async function relayChatTurn(
   if (turn.finishReason === "length") throw new TruncatedTurn(turn.usage);
   const toolCalls = turn.toolCalls.map(({ toolCallId, toolName, input }) => {
     if (typeof input !== "object" || input === null || Array.isArray(input)) {
-      throw new ProtocolError(`the model called ${toolName} without an object`);
+      // A failure's detail reaches the run's error: a name only when it is a plain one.
+      throw new ProtocolError(
+        `the model called ${plainToken(toolName) ?? "a tool"} without an object`,
+      );
     }
     return {
       id: toolCallId,

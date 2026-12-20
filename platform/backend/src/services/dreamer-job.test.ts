@@ -3675,6 +3675,50 @@ describe("the Curator stage, failing", () => {
     ]);
   });
 
+  test("a person's own scope that fails while a repository's finishes: the run is done, its error counts the person's scope and never names them", async ({
+    world,
+  }) => {
+    await ownDeploySkill(world, "# Deploy\n\nRun deploy.sh.\n");
+    await threeSessions(world);
+    for (const [sessionId, days] of [
+      ["gggg8888-0008", 16],
+      ["hhhh9999-0009", 15],
+    ] as const) {
+      await world.record({
+        user: world.alice,
+        sessionId,
+        day: daysAgo(days),
+        what: "The deploy login expired",
+        repo: "",
+      });
+    }
+    serveModel(undefined, () => [FINISH]);
+    // The person's own scope, briefed with no repository, is refused.
+    server.use(
+      http.post(`${BASE_URL}/chat/completions`, async ({ request }) => {
+        const body = (await request.clone().json()) as ProviderRequest;
+        if (body.model !== MODEL) return;
+        if (agentTurn(body).brief.canonical_repo !== null) return;
+        return HttpResponse.json({ error: { message: "no" } }, { status: 400 });
+      }),
+    );
+
+    const id = await world.run();
+
+    const row = await runRow(id);
+    expect(row).toMatchObject({ status: "done" });
+    expect(row.error).not.toContain(world.alice.id);
+    expect(await scopeFailures(world, id)).toEqual([
+      expect.objectContaining({
+        scope: { kind: "personal", userId: world.alice.id },
+        turn: 0,
+        purpose: "agent",
+        beforeAnsweredTurn: true,
+        reason: "model_failed",
+      }),
+    ]);
+  });
+
   test("a model answer cut at its output limit runs none of its calls", async ({
     world,
   }) => {

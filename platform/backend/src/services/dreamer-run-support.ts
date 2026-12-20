@@ -19,12 +19,12 @@ export function unexpectedFailure(error: unknown): string {
 
 /** The error's name (its type when it is no `Error`), when it is a plain token. */
 export function errorName(error: unknown): string | undefined {
-  return token(error instanceof Error ? error.name : typeof error);
+  return plainToken(error instanceof Error ? error.name : typeof error);
 }
 
 /** The error's string `code`, when it is a plain token. */
 export function errorCode(error: unknown): string | undefined {
-  return token((error as { code?: unknown } | null)?.code);
+  return plainToken((error as { code?: unknown } | null)?.code);
 }
 
 /**
@@ -39,10 +39,8 @@ export function serialized(save: () => Promise<void>): () => Promise<void> {
   };
 }
 
-// === internal ===
-
 /** A name or code that cannot carry session text or a secret. */
-function token(part: unknown): string | undefined {
+export function plainToken(part: unknown): string | undefined {
   return typeof part === "string" && /^[A-Za-z0-9_.-]{1,60}$/.test(part)
     ? part
     : undefined;

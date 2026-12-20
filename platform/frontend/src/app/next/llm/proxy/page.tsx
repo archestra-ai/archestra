@@ -397,7 +397,7 @@ export default function NextLlmProxyPage() {
             }
           />
         ) : (
-          <div className="rounded-lg border bg-card">
+          <div className="@container rounded-lg border bg-card">
             {rows.length > 0 && (
               <table
                 className="w-full table-fixed text-sm"
@@ -433,10 +433,12 @@ export default function NextLlmProxyPage() {
                         Name
                       </div>
                     </th>
-                    <Th className="w-[128px]">Models</Th>
-                    <Th className="w-[136px]">Budget</Th>
-                    <Th className="w-[112px]">Last used</Th>
-                    <Th className="w-[104px]">Expires</Th>
+                    <Th className={cn("w-[128px]", COLUMN.models)}>Models</Th>
+                    <Th className={cn("w-[136px]", COLUMN.budget)}>Budget</Th>
+                    <Th className={cn("w-[112px]", COLUMN.lastUsed)}>
+                      Last used
+                    </Th>
+                    <Th className={cn("w-[104px]", COLUMN.expires)}>Expires</Th>
                     <th
                       scope="col"
                       className="h-10 w-[96px] rounded-tr-lg border-b bg-muted/40 pr-4 text-right font-medium"
@@ -483,11 +485,11 @@ export default function NextLlmProxyPage() {
             )}
 
             {pageCount > 1 && (
-              <div className="flex items-center gap-6 px-4 py-3">
-                <span className="flex-1 text-sm text-muted-foreground">
+              <div className="flex flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3">
+                <span className="flex-1 text-sm whitespace-nowrap text-muted-foreground">
                   {total} connections
                 </span>
-                <div className="flex items-center gap-2">
+                <div className="hidden items-center gap-2 @xl:flex">
                   <p className="text-sm whitespace-nowrap text-muted-foreground">
                     Rows per page
                   </p>
@@ -504,7 +506,7 @@ export default function NextLlmProxyPage() {
                     }))}
                   />
                 </div>
-                <div className="flex w-[100px] items-center justify-center text-sm font-medium">
+                <div className="flex items-center justify-center text-sm font-medium whitespace-nowrap">
                   Page {pageIndex + 1} of {pageCount}
                 </div>
                 <div className="flex items-center gap-2">
@@ -589,6 +591,17 @@ export default function NextLlmProxyPage() {
     </div>
   );
 }
+
+/**
+ * Columns leave as the table's card narrows, least useful first, so the
+ * table never scrolls sideways and Name keeps at least ~200px.
+ */
+const COLUMN = {
+  models: "hidden @lg:table-cell",
+  budget: "hidden @2xl:table-cell",
+  expires: "hidden @3xl:table-cell",
+  lastUsed: "hidden @3xl:table-cell",
+};
 
 function Th({
   className,
@@ -716,10 +729,10 @@ function KeyTableRow({
           </div>
         </div>
       </td>
-      <td className="border-b border-divider px-3">
+      <td className={cn("border-b border-divider px-3", COLUMN.models)}>
         <ModelsCell row={row} />
       </td>
-      <td className="border-b border-divider px-3">
+      <td className={cn("border-b border-divider px-3", COLUMN.budget)}>
         <div className="min-w-0">
           <div className="truncate whitespace-nowrap">
             {cap ? (
@@ -741,7 +754,7 @@ function KeyTableRow({
           )}
         </div>
       </td>
-      <td className="border-b border-divider px-3">
+      <td className={cn("border-b border-divider px-3", COLUMN.lastUsed)}>
         <span
           className={cn(
             "block truncate",
@@ -753,7 +766,7 @@ function KeyTableRow({
             : "Never"}
         </span>
       </td>
-      <td className="border-b border-divider px-3">
+      <td className={cn("border-b border-divider px-3", COLUMN.expires)}>
         <span
           className={cn(
             "block truncate",
@@ -770,7 +783,7 @@ function KeyTableRow({
       </td>
       <td className="border-b border-divider pr-4">
         <div className="flex justify-end">
-          <div className="flex opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+          <div className="flex opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100">
             {canCopy && (
               <Button
                 icon

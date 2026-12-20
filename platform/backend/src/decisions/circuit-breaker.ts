@@ -1,3 +1,5 @@
+import { registerProcessLocalCache } from "@/process-local-cache-registry";
+
 declare const circuitPermitBrand: unique symbol;
 
 /** Opaque single-use permit minted by `ScorerCircuitBreaker.acquire`. */
@@ -183,6 +185,20 @@ export class ScorerCircuitBreaker {
   }
 }
 
+/**
+ * Who asks a decision model. Each caller trips only its own breaker:
+ * background traffic failing in bulk must never fail-fast the interactive
+ * auto-router's requests on the same endpoint and key.
+ */
+export type DecisionCaller = "auto-routing" | "dreamer";
+
+/** The process-local breaker of `caller`; a separate instance, so callers share neither state nor capacity. */
+export function decisionCircuitBreaker(
+  caller: DecisionCaller,
+): ScorerCircuitBreaker {
+  return BREAKERS[caller];
+}
+
 // === Internal ===
 
 const DEFAULT_FAILURE_THRESHOLD = 3;
@@ -216,3 +232,9 @@ interface PermitMetadata {
 function createPermit(): CircuitPermit {
   return {} as CircuitPermit;
 }
+
+// Last: the constructor reads the defaults above.
+const BREAKERS: Readonly<Record<DecisionCaller, ScorerCircuitBreaker>> = {
+  "auto-routing": registerProcessLocalCache(new ScorerCircuitBreaker()),
+  dreamer: registerProcessLocalCache(new ScorerCircuitBreaker()),
+};

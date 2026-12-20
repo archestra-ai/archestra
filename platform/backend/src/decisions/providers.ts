@@ -10,18 +10,18 @@
  * - OpenAI: questions and answers are arrays of named items, yes/no questions
  *   are `predicate`s and score levels are `{label, description}` objects.
  *
- * The scorer's spec stays in the System One format; requests and answers are
+ * Questions stay in the System One format; requests and answers are
  * translated at this edge, so a reading means the same thing on every
  * provider.
  */
-import type { SupportedProvider } from "@archestra/shared";
+import type { JevModelId, SupportedProvider } from "@archestra/shared";
 import { isAzureOpenAiEntraIdEnabled } from "@/clients/azure-openai-credentials";
 import {
   buildAzureDecisionsUrl,
   normalizeAzureApiKey,
 } from "@/clients/azure-url";
 import config from "@/config";
-import type { ScorerSpec } from "./spec";
+import type { DecisionQuestions, DecisionState } from "./questions";
 
 export const DECISION_PROVIDERS = [
   "jev",
@@ -49,7 +49,7 @@ export function isKeylessDecisionProvider(provider: DecisionProvider): boolean {
   return provider === "azure" && isAzureOpenAiEntraIdEnabled();
 }
 
-type DecisionWire = "system-one" | "gemini" | "openai";
+export type DecisionWire = "system-one" | "gemini" | "openai";
 
 export interface DecisionEndpoint {
   url: string;
@@ -84,7 +84,9 @@ export function decisionEndpoint(params: {
         headers: bearer,
         // https://help.typesafe.ai/articles/5187202169-how-much-does-jev-cost
         inputPricePerMillion:
-          url === TYPESAFE_ENDPOINT && model === "jev-1.13.0" ? 0.042 : null,
+          url === TYPESAFE_ENDPOINT && isListPricedJevModel(model)
+            ? 0.042
+            : null,
       };
     }
     case "openrouter":
@@ -137,8 +139,8 @@ export function decisionEndpoint(params: {
 export function decisionRequestBody(params: {
   wire: DecisionWire;
   model: string;
-  state: Record<string, string>;
-  questions: ScorerSpec["questions"];
+  state: DecisionState;
+  questions: DecisionQuestions;
 }): Record<string, unknown> {
   const { wire, model, state, questions } = params;
   switch (wire) {
@@ -226,6 +228,16 @@ function openAiAnswer(answer: Record<string, unknown>): unknown {
     return { ...answer, probabilities };
   }
   return answer;
+}
+
+/** Jev models TypeSafe bills at its standard input rate; a new version is added once its rate is checked. */
+const LIST_PRICED_JEV_MODELS: ReadonlySet<string> = new Set<JevModelId>([
+  "jev-1.13.0",
+  "jev-1.16.0",
+]);
+
+function isListPricedJevModel(model: string): boolean {
+  return LIST_PRICED_JEV_MODELS.has(model);
 }
 
 function trimSlash(url: string): string {

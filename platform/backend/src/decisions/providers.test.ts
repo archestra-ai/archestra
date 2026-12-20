@@ -1,10 +1,10 @@
 import { describe, expect, test } from "vitest";
+import { JEV_SESSION_SPEC } from "@/auto-routing/signals/spec";
 import {
   decisionEndpoint,
   decisionRequestBody,
   normalizeDecisionResponse,
-} from "./decision-providers";
-import { JEV_SESSION_SPEC } from "./spec";
+} from "./providers";
 
 const STATE = { prompt: "Refactor the billing module", tools: "bash\nedit" };
 

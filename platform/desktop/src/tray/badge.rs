@@ -497,18 +497,25 @@ mod tests {
     /// badge on a logo: one size of dot on every line of the menu.
     #[test]
     fn a_sign_alone_is_as_wide_as_a_badge() {
-        // The columns with some of the dot in full.
-        let width = |image: &[u8], size: usize| {
-            (0..size)
-                .filter(|x| (0..size).any(|y| pixel(image, size, *x, y)[3] == 0xff))
-                .count()
+        // The area of the dot, in pixels: the dots fall on the pixels
+        // apart, in the middle and in the corner.
+        let area = |image: &[u8]| {
+            image
+                .chunks_exact(4)
+                .map(|pixel| f32::from(pixel[3]) / 255.0)
+                .sum::<f32>()
         };
         for size in [16, 24, 32, 48] {
             let mut clear = vec![0; size * size * 4];
             draw_sign(&mut clear, size, Sign::On, false);
-            let alone = sign_image(size, Sign::On, false);
-            assert_eq!(width(&alone, size), width(&clear, size), "{size}");
-            assert!(width(&alone, size) * 2 < size, "{size}");
+            let alone = area(&sign_image(size, Sign::On, false));
+            assert!((alone - area(&clear)).abs() < 0.5, "{size}");
+            // Under half the side wide.
+            let side = size as f32;
+            assert!(
+                alone < std::f32::consts::PI * (side / 4.0).powi(2),
+                "{size}"
+            );
         }
     }
 

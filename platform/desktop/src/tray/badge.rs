@@ -121,16 +121,16 @@ struct Place {
     clear: f32,
 }
 
-/// The badge in the lower right corner of an icon of `size` pixels. The
-/// dot is a little less than half as wide as the icon: 7 pixels at 16, 11
-/// at 24. Larger, it hides the mark of the logo.
+/// The badge in the lower right corner of an icon of `size` pixels, flush
+/// with its edges: the dot is under a third as wide as the icon, 5 pixels
+/// at 16, 7 at 24, as the badges of other menu bar and tray icons.
 fn corner(size: usize) -> Place {
     let side = size as f32;
     let radius = side * RADIUS;
     Place {
         centre: side - radius,
         radius,
-        clear: radius + (side * 0.07).max(1.0),
+        clear: radius + (side * 0.06).max(1.0),
     }
 }
 
@@ -236,7 +236,7 @@ fn paint(rgba: &mut [u8], size: usize, badge: Badge, place: Place) {
 }
 
 /// The radius of the dot, as a part of the side of the icon.
-const RADIUS: f32 = 0.22;
+const RADIUS: f32 = 0.15;
 
 /// The pixmap of a StatusNotifierItem (`size` × `size` pixels, ARGB in
 /// network byte order) with the badge of `health`, in the faded frame of its

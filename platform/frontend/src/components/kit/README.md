@@ -66,7 +66,7 @@ Colours come from `palette.css` (active under `html.kit-palette`).
 | `Popover` and parts | `popover.tsx` | A floating panel anchored to a trigger |
 | `Tooltip` | `tooltip.tsx` | Secondary facts on hover or focus |
 | `Dialog`, `ConfirmDialog` | `dialog.tsx` | A modal (sm to xl, `fixedHeight` for steps); the one confirm shape, with `confirmDelayMs` and `confirmDisabled` |
-| `FilterBar` and parts | `filter-bar.tsx` | Search, one Filter button, removable chips |
+| `FilterBar` and parts | `filter-bar.tsx` | Search, one Filter button, removable chips; without `search` for lists the server can't search (a record's runs) |
 
 ## Lists
 
@@ -86,7 +86,8 @@ take `variant="kit"` or `variant="card"` to draw with these parts on `/next`:
 
 Shared list helpers for `/next` lists: `components/list-filters/`
 (`useLabelsFilterCategory`, `useSubjectFilterCategory`,
-`useStatusFilterCategory`) and `lib/hooks/use-list-order.ts`
+`useStatusFilterCategory`, `useAccessFilterCategories` for the access,
+shared-with and owner filters) and `lib/hooks/use-list-order.ts`
 (`useRememberListOrder`, `useListNeighbours` for `RecordStepper`).
 
 ## Still drawn with the old UI

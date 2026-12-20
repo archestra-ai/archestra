@@ -1,12 +1,12 @@
+import type * as Wire from "@archestra/dreamer-rs/wire";
 import { isSubscriptionCredential, JEV_MODEL_IDS } from "@archestra/shared";
 import {
   DREAMER_DECISION_PROVIDERS,
   type DreamerDecisionCost,
   type DreamerDecisionProvider,
 } from "@archestra/shared/dreamer";
-import { DREAMER_DEFAULT_JEV_DECISION_MODEL } from "@archestra/shared/dreamer-decisions";
-import { askDecisionQuestions, type DecisionAnswers } from "@/decisions/ask";
-import type { DecisionQuestions, DecisionState } from "@/decisions/questions";
+import { askDecisionQuestions } from "@/decisions/ask";
+import type { DecisionState } from "@/decisions/questions";
 import type { DecisionCallResult } from "@/decisions/transport";
 import logger from "@/logging";
 import {
@@ -19,6 +19,7 @@ import DreamerSettingsModel from "@/models/dreamer-settings";
 import type { DreamerRunLease } from "@/models/dreamer-write";
 import { getSecretValueForLlmProviderApiKey } from "@/secrets-manager";
 import type { LlmProviderApiKey } from "@/types";
+import { DREAMER_DECISION_SPEC } from "./dreamer-pipeline/core";
 import { errorName } from "./dreamer-run-support";
 
 /**
@@ -168,12 +169,12 @@ export interface DreamerDecisionClient {
    * One call, counted in the run's `decision` tokens when answered. Provider
    * failures come back typed; `DreamerLostClaim` is thrown.
    */
-  ask<const Qs extends DecisionQuestions>(params: {
-    questions: Qs;
+  ask(params: {
+    questions: Wire.Questions;
     state: DecisionState;
     lease: DreamerRunLease;
     signal: AbortSignal;
-  }): Promise<DecisionCallResult<DecisionAnswers<Qs>>>;
+  }): Promise<DecisionCallResult<Wire.Answers>>;
 }
 
 /** Work that needs the decision key's secret, which could not be read now. */
@@ -215,7 +216,7 @@ async function modelOf(
   modelId: string | null,
 ): Promise<string | null> {
   if (modelId === null) {
-    return provider === "jev" ? DREAMER_DEFAULT_JEV_DECISION_MODEL : null;
+    return provider === "jev" ? DREAMER_DECISION_SPEC.default_jev_model : null;
   }
   const model = await ModelModel.findById(modelId);
   return model?.provider === provider ? model.modelId : null;

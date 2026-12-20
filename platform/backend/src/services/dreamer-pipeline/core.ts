@@ -151,7 +151,26 @@ export const dreamerCore = {
     parsed<Wire.ApplyEditsOutcome>(napi.applyEdits(JSON.stringify(input))),
   personAlias: (userId: string) =>
     parsed<Wire.PersonAlias>(napi.personAlias(userId)),
+  decisionSpec: () => parsed<Wire.DecisionSpec>(napi.decisionSpec()),
+  parseDecisionAnswers: (input: Wire.AnswersRequest) =>
+    parsed<Wire.AnswersOutcome>(
+      napi.parseDecisionAnswers(JSON.stringify(input)),
+    ),
+  triagePlan: (input: Wire.TriageRequest) =>
+    parsed<Wire.TriagePlan>(napi.triagePlan(JSON.stringify(input))),
+  triageSettle: (input: Wire.TriageSettle) =>
+    parsed<Wire.PieceTriage>(napi.triageSettle(JSON.stringify(input))),
+  scoreAsk: (input: Wire.ScoreAskRequest) =>
+    parsed<Wire.ScoreAsk>(napi.scoreAsk(JSON.stringify(input))),
+  scoreSettle: (input: Wire.ScoreSettle) =>
+    parsed<Wire.DecisionScore>(napi.scoreSettle(JSON.stringify(input))),
+  /** The positions of `keys` in the review order. */
+  reviewOrder: (keys: Wire.ReviewKey<string>[]) =>
+    napi.reviewOrder(JSON.stringify(keys)),
 };
+
+/** The numbers of the Dreamer's decisions a host reads. */
+export const DREAMER_DECISION_SPEC = dreamerCore.decisionSpec();
 
 /** A proposal's edit as the core reads it: an empty `old` adds `new` at the end. */
 export function wireEdit(edit: Wire.EditPart): Wire.Edit {

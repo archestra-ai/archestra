@@ -139,6 +139,9 @@ workflows:
     '.github/workflows/nightly-platform-image-byte-scan.yml':
         - 'actions/checkout@v7.0.1'
         - 'docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550'
+    '.github/workflows/nightly-rc-release.yml':
+        - 'actions/checkout@v7.0.1'
+        - 'archestra-ai/.github@v1.50.0'
     '.github/workflows/nightly-release-image-scan.yml':
         - 'actions/checkout@v7.0.1'
         - 'archestra-ai/.github@4bdcab608c379908ba10ad970a9b4c4ad73be342'

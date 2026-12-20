@@ -317,14 +317,17 @@ class WorkflowHandoffTests(unittest.TestCase):
         self.assertIn("skip-github-pull-request: true", callers["create-releases"])
         self.assertIn("skip-github-release: true", callers["release-pr"])
         for job in callers.values():
-            # A called job presents the shared file as job_workflow_ref, which the
-            # Workload Identity trust for this file does not accept.
-            self.assertIn("    permissions: {}", job)
-            self.assertNotIn("id-token", job)
-            # The key lives only in the releaser environment (main, release/*).
+            # The called job's only permission: minting the release App token
+            # through workload federation (the App trusts this caller file). Its
+            # OIDC token names the shared file as job_workflow_ref, which no
+            # Workload Identity trust accepts, so it gets no cloud identity.
+            self.assertIn("    permissions:\n      id-token: write ", job)
+            self.assertEqual(job.count("      id-token: write"), 1)
+            self.assertNotIn("contents:", job)
+            # No stored key: a client ID and the main/release/* environment gate.
+            self.assertIn("      client-id: ${{ vars.ARCHESTRA_PLATFORM_RELEASER_GITHUB_APP_CLIENT_ID }}\n", job)
             self.assertIn("      environment: releaser\n", job)
-            self.assertIn("APP_ID: ${{ secrets.APP_ID }}", job)
-            self.assertNotIn("ARCHESTRA_RELEASER_GITHUB_APP", job)
+            self.assertNotIn("secrets.", job)
             self.assertIn("target-branch: ${{ github.ref_name }}", job)
         self.assertIn("needs: [release-policy, release-please]", callers["release-pr"])
 

@@ -1643,18 +1643,19 @@ fn connect_run(
     } else {
         End::not_connected(&labels, again, failure(&tracked))
     };
-    // A connect of the host that failed, and left it not connected (or
-    // the host that the link added, which the add made the connected one
-    // already): its line says why, as after a connect of the host from the
-    // menu. A host that connected while a client of the run failed did not
-    // fail.
+    // A connect of the host that failed, and left it not connected: its
+    // line says why, as after a connect of the host from the menu. A host
+    // that connected while a client of the run failed did not fail. A host
+    // that the link added is the connected one already: the end of the run
+    // says why, and its line keeps no failure, whose Try again would
+    // disconnect it.
     let failed = !ran.succeeded() || failure(&tracked).is_some();
     if joining.is_some()
         && failed
         && !ran.cancelled
         && connected.is_empty()
         && sign_in_needed.is_empty()
-        && (new_host || connects_host(context, seams))
+        && connects_host(context, seams)
     {
         let why = failure(&tracked).unwrap_or_else(|| outcome.text.clone());
         seams
@@ -6950,10 +6951,11 @@ mod tests {
         assert_eq!(test.runs.host_failure(), None);
     }
 
-    /// A link that adds its host, whose connect then fails, says why on the
-    /// line of the new host, although the add made it the connected one.
+    /// A link that adds its host, whose connect then fails: the end of the
+    /// run says why. The add made the host the connected one, so its line
+    /// keeps no failure (its Try again would disconnect it).
     #[test]
-    fn a_failed_connect_of_a_link_that_adds_its_host_says_why_on_it() {
+    fn a_failed_connect_of_a_link_that_adds_its_host_says_why_in_its_end() {
         let home = tempfile::tempdir().expect("home");
         let test = Test::new(home.path());
         let program = Scripted::new(home.path())
@@ -6975,9 +6977,15 @@ mod tests {
             "archestra://connect?url=https%3A%2F%2Fnew.example.com",
             &test.seams(&program, &person),
         );
-        let (base_url, why) = test.runs.host_failure().expect("a failure");
-        assert_eq!(base_url, "https://new.example.com");
-        assert!(why.contains("did not answer"), "{why}");
+        assert_eq!(test.runs.host_failure(), None);
+        let end = test
+            .runs
+            .statuses()
+            .get(NO_APP)
+            .expect("kept")
+            .status()
+            .view();
+        assert!(format!("{end:?}").contains("did not answer"), "{end:?}");
     }
 
     /// "Connect all" on a host that is disconnected connects the host: when

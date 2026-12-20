@@ -1368,6 +1368,9 @@ pub fn auto_link_bridge(
     let Some(_running) = seams.runs.begin(Job::Bridge, Cancel::default()) else {
         return false;
     };
+    // The link connects this computer to the host: the icon and the line
+    // of the host say so, as for a start from the menu.
+    let _joining = seams.runs.join(&base_url);
     let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()

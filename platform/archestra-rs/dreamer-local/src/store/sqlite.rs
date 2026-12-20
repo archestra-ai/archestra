@@ -450,11 +450,17 @@ fn proposal_rows(
 
 /// Each proposal's Sink: a personal one may be applied here unless it is labeled bad or a
 /// newer proposal of the same intent supersedes it.
-/// The order proposals are listed and stepped through, as the cloud lists them: the heaviest
-/// first (one whose body has no weight last), then the one more pieces support, then by id.
+/// The order proposals are listed and stepped through, as the cloud lists them: the highest
+/// review score first, the weight standing in for a proposal without one (one whose body has
+/// neither last), then the one more pieces support, then by id.
 fn review_order(a: &Proposal, b: &Proposal) -> Ordering {
-    let weight = |p: &Proposal| p.body.get("weight").and_then(Value::as_f64);
-    let by_weight = match (weight(a), weight(b)) {
+    let score = |p: &Proposal| {
+        p.body
+            .pointer("/decision_score/review_score")
+            .and_then(Value::as_f64)
+            .or_else(|| p.body.get("weight").and_then(Value::as_f64))
+    };
+    let by_weight = match (score(a), score(b)) {
         (Some(a), Some(b)) => b.total_cmp(&a),
         (Some(_), None) => Ordering::Less,
         (None, Some(_)) => Ordering::Greater,

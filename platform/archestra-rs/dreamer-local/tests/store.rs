@@ -104,6 +104,14 @@ fn weighted(proposal: NewProposal, weight: f64) -> NewProposal {
     }
 }
 
+/// Weighted, with a review score its decision call gave.
+fn scored(proposal: NewProposal, weight: f64, review_score: f64) -> NewProposal {
+    NewProposal {
+        body: json!({ "weight": weight, "decision_score": { "review_score": review_score } }),
+        ..proposal
+    }
+}
+
 fn insight(store: &SqliteStore, run: &str, records: &[String]) -> String {
     store
         .put_insights(
@@ -324,4 +332,35 @@ fn proposals_are_listed_heaviest_first_then_by_support_then_by_id() {
         .filter(|id| [&light, &zero_b].contains(&id))
         .collect();
     assert_eq!(listed(None, OwnerFilter::Shared), team);
+}
+
+#[test]
+fn a_review_score_ranks_a_proposal_in_place_of_its_weight() {
+    let store = SqliteStore::in_memory().unwrap();
+    let records = store
+        .put_records(&[record("sess-a", "2026-12-01")])
+        .unwrap();
+    let run_id = run(&store);
+    let i = insight(&store, &run_id, &records);
+    let ids = store
+        .put_proposals(
+            &run_id,
+            &[
+                scored(proposal("personal", "heavy-scored-zero", &i), 5.0, 0.0),
+                weighted(proposal("personal", "light-unscored", &i), 1.0),
+                scored(proposal("personal", "light-scored-high", &i), 0.5, 2.0),
+            ],
+        )
+        .unwrap();
+    done(&store, &run_id);
+    let [zero, unscored, high] = [0, 1, 2].map(|n| ids[n].clone());
+    for run in [None, Some(run_id.as_str())] {
+        let listed: Vec<String> = store
+            .proposals(run, OwnerFilter::All)
+            .unwrap()
+            .into_iter()
+            .map(|p| p.id)
+            .collect();
+        assert_eq!(listed, [high.clone(), unscored.clone(), zero.clone()]);
+    }
 }

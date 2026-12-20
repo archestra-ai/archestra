@@ -11,9 +11,6 @@ const config: KnipConfig = {
     // The Node.js installer of the old per-agent setup: no route serves it,
     // and it stays, with its tests, to be ported to the Archestra app.
     "src/services/agent-connection-setup/bootstrap/client-connection-installer.ts!",
-    // The typed decision-model API Dreamer's decision stages call; drop this
-    // entry once they import it.
-    "src/decisions/ask.ts!",
     // Standalone scripts run via `tsx` from package.json scripts (not picked up by tsdown plugin)
     "src/standalone-scripts/**/*.ts!",
     // The `!` script entries below are package.json scripts too, so the dev

@@ -55,7 +55,6 @@ export interface DecisionAsk<Qs extends DecisionQuestions> {
   signal?: AbortSignal;
 }
 
-/** @public consumed by Dreamer's decision stages */
 export function askDecisionQuestions<const Qs extends DecisionQuestions>(
   ask: DecisionAsk<Qs>,
 ): Promise<DecisionCallResult<DecisionAnswers<Qs>>> {

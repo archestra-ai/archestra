@@ -21,7 +21,11 @@ import {
 } from "drizzle-orm";
 import db, { schema, type Transaction, withDbTransaction } from "@/database";
 import type { TaskClaim } from "@/types";
-import type { DreamerCitation, DreamerPromptHash } from "@/types/dreamer";
+import type {
+  DreamerCitation,
+  DreamerPromptHash,
+  DreamerTokenStage,
+} from "@/types/dreamer";
 import {
   type DreamerEvidenceVersion,
   dreamerWithdrawnSql,
@@ -173,6 +177,21 @@ class DreamerRunModel {
           sessionsSkipped: 0,
           sessionsFailed: 0,
         })
+        .where(eq(schema.dreamerRunsTable.id, params.id));
+    });
+  }
+
+  /**
+   * Count a System-1 decision call's tokens under `decision`; not in
+   * `calls_done`, which counts the stages' model calls.
+   */
+  static async addDecisionCall(
+    params: DreamerRunLease & { usage: TokenUsage },
+  ): Promise<void> {
+    await fenced(params, async (tx) => {
+      await tx
+        .update(schema.dreamerRunsTable)
+        .set(plusCalls("decision", { calls: 0, usage: params.usage }))
         .where(eq(schema.dreamerRunsTable.id, params.id));
     });
   }
@@ -748,7 +767,7 @@ export type DreamerCalls = { calls: number; usage: TokenUsage };
 type TokenUsage = { inputTokens: number; outputTokens: number };
 
 /** `calls_done` and the stage's `stage_tokens` with `counted` added. */
-function plusCalls(stage: DreamerRunStage, { calls, usage }: DreamerCalls) {
+function plusCalls(stage: DreamerTokenStage, { calls, usage }: DreamerCalls) {
   const table = schema.dreamerRunsTable;
   const column = table.stageTokens;
   const stageTokens = sql`jsonb_set(

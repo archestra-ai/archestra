@@ -98,7 +98,13 @@ export type {
   DreamerCuratorScopeRef,
 } from "@archestra/shared/dreamer";
 
+/**
+ * What the tokens of a run are counted under: its stages, and its System-1
+ * decision calls (triage, review scores), which no chat turn counts.
+ */
+export type DreamerTokenStage = DreamerRunStage | "decision";
+
 /** The tokens a run spent per stage. */
 export type DreamerStageTokens = Partial<
-  Record<DreamerRunStage, { input: number; output: number }>
+  Record<DreamerTokenStage, { input: number; output: number }>
 >;

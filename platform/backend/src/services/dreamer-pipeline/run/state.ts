@@ -13,7 +13,7 @@ import type { CuratorProgress } from "../stages/curate/progress";
  * 7: curator receipts in tokens, landed proposals pinned with their records,
  *    handoffs keyed by their issue, repo skills by a free name.
  */
-export const STATE_VERSION = 7;
+export const STATE_VERSION = 8;
 
 /** A record entry the run read: its record, its id there, and its content hash. */
 export type EntryRef = z.infer<typeof EntryRefSchema>;
@@ -117,6 +117,7 @@ const DoneStateSchema = z.object({
     z.literal(4),
     z.literal(5),
     z.literal(6),
+    z.literal(7),
     z.literal(STATE_VERSION),
   ]),
   stage: z.literal("done"),

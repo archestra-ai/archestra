@@ -1,3 +1,4 @@
+import type { DreamerTriage } from "@archestra/shared/dreamer";
 import { sql } from "drizzle-orm";
 import {
   date,
@@ -10,7 +11,6 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
-import type { DreamerTriage } from "@archestra/shared/dreamer";
 import type {
   DreamerEntryIdFloor,
   DreamerPromptHash,

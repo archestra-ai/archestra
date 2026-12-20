@@ -746,8 +746,10 @@ function Agents() {
             rowLabel: (row) => `Select ${row.value.name}`,
             allLabel: "Select all agents on this page",
             canSelect: canSelectRow,
-            disabledReason: () =>
-              "Requires permission to update external A2A agents",
+            disabledReason: (row) =>
+              row.type === "agent"
+                ? "Managed as code: delete it in its source"
+                : "Requires permission to delete external A2A agents",
           }),
         ]),
     {

@@ -1,0 +1,22 @@
+{
+  "cases": [
+    {
+      "name": "ranks by the review score when there is one, a score of 0 included",
+      "items": [
+        { "id": "scored-zero", "weight": 5, "review_score": 0, "support_pieces": 1 },
+        { "id": "unscored", "weight": 0.5, "support_pieces": 1 },
+        { "id": "scored-high", "weight": 0.1, "review_score": 2, "support_pieces": 1 }
+      ],
+      "expected": ["scored-high", "unscored", "scored-zero"]
+    },
+    {
+      "name": "breaks ties by support, then by id",
+      "items": [
+        { "id": "b", "weight": 1, "support_pieces": 1 },
+        { "id": "a", "weight": 1, "support_pieces": 1 },
+        { "id": "c", "weight": 1, "support_pieces": 3 }
+      ],
+      "expected": ["c", "a", "b"]
+    }
+  ]
+}

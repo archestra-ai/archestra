@@ -1,0 +1,69 @@
+{
+  "triage": {
+    "spec_version": "dreamer-triage/1",
+    "max_chars": 60000,
+    "privacy_threshold": 0.5,
+    "skip_threshold": {
+      "jev": 0.25,
+      "openrouter": 0.15,
+      "openai": 0.15
+    },
+    "questions": [
+      {
+        "name": "friction",
+        "type": "noul",
+        "instructions": "In `transcript`, did the user have to correct, redirect or push back on the coding agent, or did the agent struggle with a problem (repeated failed attempts, a wrong approach the user had to stop, a misunderstood task)? Do not count: a compiler, type-check, lint or test error the agent fixed on its own within a turn or two; ordinary back-and-forth that refines a request; the user moving on to the next task."
+      },
+      {
+        "name": "chore",
+        "type": "noul",
+        "instructions": "Does `transcript` show a multi-step workflow that people are likely to repeat in other sessions, such as a release, a migration, a deployment, setting up an environment, or a recurring review or triage procedure? Do not count: one-off lookups, status checks, reading or explaining code, simple questions and answers, or a single small edit."
+      },
+      {
+        "name": "sensitive",
+        "type": "noul",
+        "instructions": "Does `transcript` contain sensitive personal content: someone's medical or health information; personal identity data such as government ids, home addresses, private phone numbers or bank details; details of someone's private life; personal finances; or hostile HR matters about a named colleague (complaints, discipline, performance disputes)? Do not count: ordinary engineering work, internal company code, tickets, chat or pull-request discussion, work email addresses, test fixtures or obviously fake sample data."
+      }
+    ]
+  },
+  "score": {
+    "spec_version": "dreamer-score/1",
+    "concurrency": 4,
+    "max_field_chars": 20000,
+    "questions": [
+      {
+        "name": "actionable_quality",
+        "type": "score",
+        "instructions": "How actionable and valuable is `change`, a proposed change of kind `change_kind` to a coding agent's instructions at `target`, given the evidence it rests on (`evidence`) and its `rationale`?",
+        "criteria": [
+          "Useless or harmful: vague, wrong for the evidence, or it would mislead an agent.",
+          "Weak: a generic reminder, or a fix for a one-time slip an agent would rarely need again.",
+          "Usable: a specific instruction, but narrow, partly redundant, or only loosely tied to the evidence.",
+          "Good: a specific, concrete instruction that addresses a recurring problem the evidence shows.",
+          "Excellent: a precise, verifiable instruction or workflow that clearly prevents a recurring failure or saves repeated work the evidence shows."
+        ]
+      },
+      {
+        "name": "generic_platitude",
+        "type": "noul",
+        "instructions": "Is `change` generic advice that fits almost any project (such as write tests, be careful, follow best practices, communicate clearly), or a rule with no concrete project-specific reason, command, path or example? Do not count: short rules that name a specific command, file, tool, convention or failure of this project."
+      },
+      {
+        "name": "umbrella_or_bundled",
+        "type": "noul",
+        "instructions": "Does `change` bundle unrelated problems, topics or owners into one proposal, so that accepting one part means accepting unrelated changes with it? Do not count: several steps of one workflow, or several edits that all serve one goal."
+      },
+      {
+        "name": "short_lived_or_trivial",
+        "type": "noul",
+        "instructions": "Is `change` about something short-lived or trivial: a hobby or throwaway side project, a one-time event, a temporary state that will soon be stale, or a stub with almost no content? Do not count: durable conventions of an active codebase or team, even when the change itself is small."
+      },
+      {
+        "name": "rewrites_unrelated_user_text",
+        "type": "noul",
+        "instructions": "Does `change` remove, shorten, reword or reorder existing text people wrote that is unrelated to the problem in `evidence`, for example compressing other rules to make room? Do not count: edits to the very lines the evidence is about, or text that is only added."
+      }
+    ]
+  },
+  "default_jev_decision_model": "jev-1.16.0"
+}

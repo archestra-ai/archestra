@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import type {
   DreamerDecisionScore,
   DreamerProposalBody,
@@ -218,24 +220,18 @@ describe("listProposals", () => {
     ).toEqual(["mid", "dismissed"]);
   });
 
-  it("ranks by the review score when there is one, a score of 0 included", () => {
+  // The same cases the backend's shared order and the local app's are checked on.
+  it.each(REVIEW_ORDER.cases)("$name", ({ items, expected }) => {
     expect(
-      listed([
-        { id: "scored-zero", weight: 5, reviewScore: 0 },
-        { id: "unscored", weight: 0.5 },
-        { id: "scored-high", weight: 0.1, reviewScore: 2 },
-      ]),
-    ).toEqual(REVIEW_ORDER_EXPECTED);
-  });
-
-  it("breaks ties by support, then by id", () => {
-    expect(
-      listed([
-        { id: "b", weight: 1 },
-        { id: "a", weight: 1 },
-        { id: "c", weight: 1, supportPieces: 3 },
-      ]),
-    ).toEqual(["c", "a", "b"]);
+      listed(
+        items.map((item) => ({
+          id: item.id,
+          weight: item.weight,
+          reviewScore: item.review_score,
+          supportPieces: item.support_pieces,
+        })),
+      ),
+    ).toEqual(expected);
   });
 });
 
@@ -474,8 +470,26 @@ function handoffProposal(): DreamerProposal {
   };
 }
 
-/** The backend's review-list test pins the same order for the same proposals. */
-const REVIEW_ORDER_EXPECTED = ["scored-high", "unscored", "scored-zero"];
+const REVIEW_ORDER: {
+  cases: Array<{
+    name: string;
+    items: Array<{
+      id: string;
+      weight: number;
+      review_score?: number;
+      support_pieces: number;
+    }>;
+    expected: string[];
+  }>;
+} = JSON.parse(
+  readFileSync(
+    path.resolve(
+      import.meta.dirname,
+      "../../../../../archestra-rs/dreamer-local/tests/fixtures/decisions/review-order.json",
+    ),
+    "utf8",
+  ),
+);
 
 function score(reviewScore: number): DreamerDecisionScore {
   return {

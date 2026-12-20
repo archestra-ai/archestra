@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, test } from "vitest";
 import {
   type FakeDecisionReply,
@@ -5,54 +6,49 @@ import {
 } from "@/test/fake-decision-server";
 import { askDecisionQuestions } from "./ask";
 import type { DecisionProvider } from "./providers";
+import type { NoulQuestion, ScoreQuestion } from "./questions";
 
-const QUESTIONS = {
-  friction: {
-    type: "noul",
-    instructions: "Did the user have to correct the agent?",
-  },
-  quality: {
-    type: "score",
-    instructions: "How reusable is this lesson?",
-    criteria: ["Not reusable.", "Somewhat reusable.", "Broadly reusable."],
-  },
-} as const;
+/**
+ * Requests and answers in each wire's shape, shared with the local app's
+ * decision client (`archestra-rs/dreamer-local`), so both speak one format.
+ */
+const WIRE: {
+  questions: { friction: NoulQuestion; quality: ScoreQuestion };
+  state: { transcript: string };
+  expected: {
+    friction: number;
+    quality: number[];
+    usage: { inputTokens: number; outputTokens: number };
+  };
+  wires: Array<{
+    provider: DecisionProvider;
+    base: string;
+    path: string;
+    request: unknown;
+    answer: Record<string, unknown>;
+  }>;
+  malformed: Array<{ name: string; answers: Record<string, unknown> }>;
+} = JSON.parse(
+  readFileSync(
+    new URL(
+      "../../../archestra-rs/dreamer-local/tests/fixtures/decisions/wire.json",
+      import.meta.url,
+    ),
+    "utf8",
+  ),
+);
 
-const STATE = { transcript: "user: no, run the tests first" };
+const QUESTIONS = WIRE.questions;
+const STATE = WIRE.state;
+const SYSTEM_ONE_ANSWER = wireOf("jev").answer as {
+  answers: Record<string, unknown>;
+};
 
-// Answers in each wire's shape, as the providers answer them.
-const SYSTEM_ONE_ANSWER = {
-  model: "jev-1.16.0",
-  answers: {
-    friction: { type: "noul", noul: 0.8 },
-    quality: {
-      type: "score",
-      score: 1.1,
-      probabilities: { "0": 0.2, "1": 0.5, "2": 0.3 },
-    },
-  },
-  usage: { input_tokens: 120, output_tokens: 0, cost: 0.000005 },
-};
-const OPENAI_ANSWER = {
-  model: "gpt-6-luna",
-  answers: [
-    { type: "predicate", name: "friction", probability: 0.8 },
-    {
-      type: "score",
-      name: "quality",
-      probabilities: [
-        { label: "0", probability: 0.2 },
-        { label: "1", probability: 0.5 },
-        { label: "2", probability: 0.3 },
-      ],
-    },
-  ],
-  usage: { input_tokens: 120, output_tokens: 0 },
-};
-const GEMINI_ANSWER = {
-  answers: SYSTEM_ONE_ANSWER.answers,
-  usage: { total_input_tokens: 120, total_output_tokens: 0 },
-};
+function wireOf(provider: DecisionProvider) {
+  const found = WIRE.wires.find((wire) => wire.provider === provider);
+  if (!found) throw new Error(`no ${provider} wire in the fixture`);
+  return found;
+}
 
 let close: (() => Promise<void>) | null = null;
 afterEach(async () => {
@@ -85,54 +81,7 @@ function ask(
 }
 
 describe("askDecisionQuestions", () => {
-  test.each([
-    {
-      provider: "jev" as const,
-      base: "/v1/systemone",
-      path: "/v1/systemone",
-      answer: SYSTEM_ONE_ANSWER,
-      request: { model: "test-model", state: STATE, questions: QUESTIONS },
-    },
-    {
-      provider: "openai" as const,
-      base: "/v1",
-      path: "/v1/decisions",
-      answer: OPENAI_ANSWER,
-      request: {
-        model: "test-model",
-        input: [
-          { role: "user", content: [{ type: "input_json", data: STATE }] },
-        ],
-        questions: [
-          {
-            type: "predicate",
-            name: "friction",
-            instructions: QUESTIONS.friction.instructions,
-          },
-          {
-            type: "score",
-            name: "quality",
-            instructions: QUESTIONS.quality.instructions,
-            levels: QUESTIONS.quality.criteria.map((description, level) => ({
-              label: String(level),
-              description,
-            })),
-          },
-        ],
-      },
-    },
-    {
-      provider: "gemini" as const,
-      base: "/v1beta",
-      path: "/v1beta/decisions",
-      answer: GEMINI_ANSWER,
-      request: {
-        model: "test-model",
-        input: JSON.stringify(STATE),
-        questions: QUESTIONS,
-      },
-    },
-  ])(
+  test.each(WIRE.wires)(
     "$provider: asks in its wire format and answers typed probabilities",
     async ({ provider, base, path, answer, request }) => {
       const server = await serve(() => ({
@@ -147,13 +96,16 @@ describe("askDecisionQuestions", () => {
       expect(server.requests[0].path).toBe(path);
       expect(server.requests[0].body).toEqual(request);
       if (!result.ok) throw new Error(result.failure.reason);
-      expect(result.value.friction).toEqual({ type: "noul", probability: 0.8 });
+      expect(result.value.friction).toEqual({
+        type: "noul",
+        probability: WIRE.expected.friction,
+      });
       expect(result.value.quality.type).toBe("score");
       expect(result.value.quality.distribution).toHaveLength(3);
       result.value.quality.distribution.forEach((p, level) => {
-        expect(p).toBeCloseTo([0.2, 0.5, 0.3][level]);
+        expect(p).toBeCloseTo(WIRE.expected.quality[level]);
       });
-      expect(result.usage).toEqual({ inputTokens: 120, outputTokens: 0 });
+      expect(result.usage).toEqual(WIRE.expected.usage);
       expect(result.latencyMs).toBeGreaterThanOrEqual(0);
     },
   );
@@ -181,33 +133,7 @@ describe("askDecisionQuestions", () => {
     expect(sum).toBeCloseTo(1, 10);
   });
 
-  test.each([
-    {
-      name: "a missing score level",
-      answers: {
-        ...SYSTEM_ONE_ANSWER.answers,
-        quality: { type: "score", probabilities: { "0": 0.5, "1": 0.5 } },
-      },
-    },
-    {
-      name: "a missing question",
-      answers: { friction: SYSTEM_ONE_ANSWER.answers.friction },
-    },
-    {
-      name: "a probability out of range",
-      answers: {
-        ...SYSTEM_ONE_ANSWER.answers,
-        friction: { type: "noul", noul: 1.5 },
-      },
-    },
-    {
-      name: "a refusal",
-      answers: {
-        ...SYSTEM_ONE_ANSWER.answers,
-        friction: { type: "refusal", refusal: "no" },
-      },
-    },
-  ])("fails as invalid_response on $name", async ({ answers }) => {
+  test.each(WIRE.malformed)("fails as invalid_response on $name", async ({ answers }) => {
     const server = await serve(() => ({
       kind: "json",
       status: 200,

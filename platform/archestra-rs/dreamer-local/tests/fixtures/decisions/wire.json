@@ -1,0 +1,213 @@
+{
+  "questions": {
+    "friction": {
+      "type": "noul",
+      "instructions": "Did the user have to correct the agent?"
+    },
+    "quality": {
+      "type": "score",
+      "instructions": "How reusable is this lesson?",
+      "criteria": ["Not reusable.", "Somewhat reusable.", "Broadly reusable."]
+    }
+  },
+  "state": { "transcript": "user: no, run the tests first" },
+  "expected": {
+    "friction": 0.8,
+    "quality": [0.2, 0.5, 0.3],
+    "usage": { "inputTokens": 120, "outputTokens": 0 }
+  },
+  "wires": [
+    {
+      "provider": "jev",
+      "base": "/v1/systemone",
+      "path": "/v1/systemone",
+      "request": {
+        "model": "test-model",
+        "state": { "transcript": "user: no, run the tests first" },
+        "questions": {
+          "friction": {
+            "type": "noul",
+            "instructions": "Did the user have to correct the agent?"
+          },
+          "quality": {
+            "type": "score",
+            "instructions": "How reusable is this lesson?",
+            "criteria": [
+              "Not reusable.",
+              "Somewhat reusable.",
+              "Broadly reusable."
+            ]
+          }
+        }
+      },
+      "answer": {
+        "model": "jev-1.16.0",
+        "answers": {
+          "friction": { "type": "noul", "noul": 0.8 },
+          "quality": {
+            "type": "score",
+            "score": 1.1,
+            "probabilities": { "0": 0.2, "1": 0.5, "2": 0.3 }
+          }
+        },
+        "usage": { "input_tokens": 120, "output_tokens": 0, "cost": 0.000005 }
+      }
+    },
+    {
+      "provider": "openrouter",
+      "base": "/api/v1",
+      "path": "/api/alpha/decisions",
+      "request": {
+        "model": "test-model",
+        "state": { "transcript": "user: no, run the tests first" },
+        "questions": {
+          "friction": {
+            "type": "noul",
+            "instructions": "Did the user have to correct the agent?"
+          },
+          "quality": {
+            "type": "score",
+            "instructions": "How reusable is this lesson?",
+            "criteria": [
+              "Not reusable.",
+              "Somewhat reusable.",
+              "Broadly reusable."
+            ]
+          }
+        }
+      },
+      "answer": {
+        "model": "typesafe/jev-1.16",
+        "answers": {
+          "friction": { "type": "noul", "noul": 0.8 },
+          "quality": {
+            "type": "score",
+            "score": 1.1,
+            "probabilities": { "0": 0.2, "1": 0.5, "2": 0.3 }
+          }
+        },
+        "usage": { "input_tokens": 120, "output_tokens": 0, "cost": 0.000005 }
+      }
+    },
+    {
+      "provider": "openai",
+      "base": "/v1",
+      "path": "/v1/decisions",
+      "request": {
+        "model": "test-model",
+        "input": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "input_json",
+                "data": { "transcript": "user: no, run the tests first" }
+              }
+            ]
+          }
+        ],
+        "questions": [
+          {
+            "type": "predicate",
+            "name": "friction",
+            "instructions": "Did the user have to correct the agent?"
+          },
+          {
+            "type": "score",
+            "name": "quality",
+            "instructions": "How reusable is this lesson?",
+            "levels": [
+              { "label": "0", "description": "Not reusable." },
+              { "label": "1", "description": "Somewhat reusable." },
+              { "label": "2", "description": "Broadly reusable." }
+            ]
+          }
+        ]
+      },
+      "answer": {
+        "model": "gpt-6-luna",
+        "answers": [
+          { "type": "predicate", "name": "friction", "probability": 0.8 },
+          {
+            "type": "score",
+            "name": "quality",
+            "probabilities": [
+              { "label": "0", "probability": 0.2 },
+              { "label": "1", "probability": 0.5 },
+              { "label": "2", "probability": 0.3 }
+            ]
+          }
+        ],
+        "usage": { "input_tokens": 120, "output_tokens": 0 }
+      }
+    },
+    {
+      "provider": "gemini",
+      "base": "/v1beta",
+      "path": "/v1beta/decisions",
+      "request": {
+        "model": "test-model",
+        "input": "{\"transcript\":\"user: no, run the tests first\"}",
+        "questions": {
+          "friction": {
+            "type": "noul",
+            "instructions": "Did the user have to correct the agent?"
+          },
+          "quality": {
+            "type": "score",
+            "instructions": "How reusable is this lesson?",
+            "criteria": [
+              "Not reusable.",
+              "Somewhat reusable.",
+              "Broadly reusable."
+            ]
+          }
+        }
+      },
+      "answer": {
+        "answers": {
+          "friction": { "type": "noul", "noul": 0.8 },
+          "quality": {
+            "type": "score",
+            "score": 1.1,
+            "probabilities": { "0": 0.2, "1": 0.5, "2": 0.3 }
+          }
+        },
+        "usage": { "total_input_tokens": 120, "total_output_tokens": 0 }
+      }
+    }
+  ],
+  "malformed": [
+    {
+      "name": "a missing score level",
+      "answers": {
+        "friction": { "type": "noul", "noul": 0.8 },
+        "quality": { "type": "score", "probabilities": { "0": 0.5, "1": 0.5 } }
+      }
+    },
+    {
+      "name": "a missing question",
+      "answers": { "friction": { "type": "noul", "noul": 0.8 } }
+    },
+    {
+      "name": "a probability out of range",
+      "answers": {
+        "friction": { "type": "noul", "noul": 1.5 },
+        "quality": {
+          "type": "score",
+          "probabilities": { "0": 0.2, "1": 0.5, "2": 0.3 }
+        }
+      }
+    },
+    {
+      "name": "a refusal",
+      "answers": {
+        "friction": { "type": "refusal", "refusal": "no" },
+        "quality": {
+          "type": "score",
+          "probabilities": { "0": 0.2, "1": 0.5, "2": 0.3 }
+        }
+      }
+    }
+  ]
+}

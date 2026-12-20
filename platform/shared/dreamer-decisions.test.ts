@@ -1,9 +1,19 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
+  DREAMER_DEFAULT_JEV_DECISION_MODEL,
+  DREAMER_SCORE_CONCURRENCY,
+  DREAMER_SCORE_MAX_FIELD_CHARS,
+  DREAMER_SCORE_QUESTIONS,
+  DREAMER_SCORE_SPEC_VERSION,
   DREAMER_TRIAGE_MAX_CHARS,
+  DREAMER_TRIAGE_PRIVACY_THRESHOLD,
+  DREAMER_TRIAGE_QUESTIONS,
+  DREAMER_TRIAGE_SPEC_VERSION,
   dreamerActionableQuality,
   dreamerReviewOrder,
   dreamerReviewScore,
+  dreamerTriageSkipThreshold,
   dreamerTriageVerdict,
   exceedsChars,
   headChars,
@@ -94,5 +104,77 @@ describe("dreamerReviewOrder", () => {
       "also-broken",
       "broken",
     ]);
+  });
+});
+
+/**
+ * The local app (`archestra-rs/dreamer-local`) mirrors this module in Rust;
+ * both check themselves against the same fixtures.
+ */
+describe("the local app's copy", () => {
+  const fixture = (name: string) =>
+    JSON.parse(
+      readFileSync(
+        new URL(
+          `../archestra-rs/dreamer-local/tests/fixtures/decisions/${name}`,
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+    );
+  const named = (questions: Record<string, object>) =>
+    Object.entries(questions).map(([name, question]) => ({
+      name,
+      ...question,
+    }));
+
+  it("asks the same questions under the same thresholds", () => {
+    expect(fixture("spec.json")).toEqual({
+      triage: {
+        spec_version: DREAMER_TRIAGE_SPEC_VERSION,
+        max_chars: DREAMER_TRIAGE_MAX_CHARS,
+        privacy_threshold: DREAMER_TRIAGE_PRIVACY_THRESHOLD,
+        skip_threshold: {
+          jev: dreamerTriageSkipThreshold("jev"),
+          openrouter: dreamerTriageSkipThreshold("openrouter"),
+          openai: dreamerTriageSkipThreshold("openai"),
+        },
+        questions: named(DREAMER_TRIAGE_QUESTIONS),
+      },
+      score: {
+        spec_version: DREAMER_SCORE_SPEC_VERSION,
+        concurrency: DREAMER_SCORE_CONCURRENCY,
+        max_field_chars: DREAMER_SCORE_MAX_FIELD_CHARS,
+        questions: named(DREAMER_SCORE_QUESTIONS),
+      },
+      default_jev_decision_model: DREAMER_DEFAULT_JEV_DECISION_MODEL,
+    });
+  });
+
+  const cases: Array<{
+    name: string;
+    items: Array<{
+      id: string;
+      weight: number;
+      review_score?: number;
+      support_pieces: number;
+    }>;
+    expected: string[];
+  }> = fixture("review-order.json").cases;
+
+  it.each(cases)("lists in the same order: $name", ({ items, expected }) => {
+    const sorted = items
+      .map((item) => ({
+        id: item.id,
+        supportPieces: item.support_pieces,
+        body: {
+          weight: item.weight,
+          ...(item.review_score === undefined
+            ? {}
+            : { decision_score: { review_score: item.review_score } }),
+        },
+      }))
+      .sort(dreamerReviewOrder);
+    expect(sorted.map(({ id }) => id)).toEqual(expected);
   });
 });

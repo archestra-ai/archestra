@@ -4,20 +4,22 @@ import type { DreamerChangeKind } from "@archestra/shared/dreamer";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Lightbulb } from "lucide-react";
 import { useMemo } from "react";
+import Link from "@/components/link";
 import { QueryLoadError } from "@/components/query-load-error";
 import { DataTable } from "@/components/ui/data-table";
 import { useLocalMode } from "@/lib/local-mode.context";
 import { useRouter } from "@/lib/navigation";
 import { type DreamerProposal, useDreamerProposals } from "./dreamer.query";
 import {
-  budgetLabel,
+  CHANGE_KIND_LABELS,
+  countLabel,
+  isDecided,
   listProposals,
   listQuery,
-  ofLabel,
   proposalStatusLabel,
-  weightLabel,
+  proposalTitle,
+  SCOPE_LABELS,
 } from "./dreamer.utils";
-import { goesToColumn, proposalColumn, ratingColumn } from "./proposal-columns";
 
 /** A run's list of items: proposals or insights. */
 export type RunListProps = {
@@ -44,8 +46,7 @@ export function ProposalsTab({
   const router = useRouter();
   const local = useLocalMode();
   const query = listQuery({ runId, owner, kind });
-  // The local app has one person: a people count says nothing there. Its
-  // table is the short one of its design: no weight or budget either.
+  // The local app has one person: a people count says nothing there.
   const columns = useMemo(
     () =>
       columnsFor(query).filter(
@@ -79,6 +80,10 @@ export function ProposalsTab({
       data={listed}
       fixedWidthColumnIds={FIXED_WIDTH}
       flexibleColumnIds={["proposal"]}
+      columnDropOrder={["people", "for"]}
+      getRowClassName={(proposal) =>
+        isDecided(proposal) ? "text-muted-foreground" : undefined
+      }
       hideSelectedCount
       urlPagination
       isLoading={!ready || proposals.isPending}
@@ -101,52 +106,45 @@ export function ProposalsTab({
 
 // === internal ===
 
-/** The columns that keep their size; the proposal's title takes the rest. */
-const FIXED_WIDTH = [
-  "goesTo",
-  "weight",
-  "budget",
-  "pieces",
-  "people",
-  "status",
-  "rating",
-];
+/** The columns that keep their size; the proposal takes the rest. */
+const FIXED_WIDTH = ["for", "people", "status"];
 
 /** The columns the local app leaves out. */
-const LOCAL_HIDDEN = ["weight", "budget", "people"];
+const LOCAL_HIDDEN = ["people"];
 
 const columnsFor = (query: string): ColumnDef<DreamerProposal>[] => [
-  proposalColumn(query),
-  goesToColumn,
   {
-    id: "weight",
-    header: "Weight",
-    size: 90,
-    cell: ({ row }) => <span>{weightLabel(row.original.body.weight)}</span>,
-  },
-  {
-    id: "budget",
-    header: "Budget",
-    size: 100,
-    cell: ({ row }) => (
-      <span>{budgetLabel(row.original.body.budget_tokens)}</span>
+    id: "proposal",
+    header: "Proposal",
+    cell: ({ row: { original: proposal } }) => (
+      <div className="flex min-w-0 flex-col gap-1 py-1 wrap-anywhere">
+        <Link
+          href={`/dreamer/proposals/${proposal.id}${query}`}
+          // The row opens the proposal on click too; let the link do it alone.
+          onClick={(event) => event.stopPropagation()}
+          className="text-pretty underline-offset-4 hover:underline"
+        >
+          {proposalTitle(proposal)}
+        </Link>
+        <span className="text-xs text-muted-foreground">
+          {CHANGE_KIND_LABELS[proposal.changeKind]} · {proposal.target}
+        </span>
+      </div>
     ),
   },
   {
-    id: "pieces",
-    header: "Pieces",
-    size: 110,
-    cell: ({ row }) => (
-      <span>
-        {ofLabel(row.original.supportPieces, row.original.corpusPieces)}
-      </span>
-    ),
+    id: "for",
+    header: "For",
+    size: 120,
+    cell: ({ row }) => <span>{SCOPE_LABELS[row.original.scope]}</span>,
   },
   {
     id: "people",
-    header: "People",
-    size: 80,
-    cell: ({ row }) => <span>{row.original.peopleCount}</span>,
+    header: "Seen by",
+    size: 120,
+    cell: ({ row }) => (
+      <span>{countLabel(row.original.peopleCount, "person", "people")}</span>
+    ),
   },
   {
     id: "status",
@@ -154,5 +152,4 @@ const columnsFor = (query: string): ColumnDef<DreamerProposal>[] => [
     size: 120,
     cell: ({ row }) => <span>{proposalStatusLabel(row.original)}</span>,
   },
-  ratingColumn,
 ];

@@ -9,34 +9,29 @@ import {
   SCOPE_LABELS,
 } from "./dreamer.utils";
 
-/**
- * A proposal's name wherever proposals are listed, as a link to its page;
- * `query` is the list's, so the page steps through the same list.
- */
-export function proposalColumn(query = ""): ColumnDef<DreamerProposal> {
-  return {
+/** The proposals an insight led to, each a link to its page. */
+export const INSIGHT_PROPOSAL_COLUMNS: ColumnDef<DreamerProposal>[] = [
+  {
     id: "proposal",
     header: "Proposal",
     cell: ({ row }) => (
       <TitleCell
         title={proposalTitle(row.original)}
         subtitle={`${CHANGE_KIND_LABELS[row.original.changeKind]} · ${SCOPE_LABELS[row.original.scope]}`}
-        href={`/dreamer/proposals/${row.original.id}${query}`}
+        href={`/dreamer/proposals/${row.original.id}`}
       />
     ),
-  };
-}
-
-export const goesToColumn: ColumnDef<DreamerProposal> = {
-  id: "goesTo",
-  header: "Goes to",
-  size: 240,
-  cell: ({ row }) => <MonoChip>{row.original.target}</MonoChip>,
-};
-
-export const ratingColumn: ColumnDef<DreamerProposal> = {
-  id: "rating",
-  header: "Rating",
-  size: 110,
-  cell: ({ row }) => <RatingCell label={row.original.label} />,
-};
+  },
+  {
+    id: "goesTo",
+    header: "Goes to",
+    size: 240,
+    cell: ({ row }) => <MonoChip>{row.original.target}</MonoChip>,
+  },
+  {
+    id: "rating",
+    header: "Rating",
+    size: 110,
+    cell: ({ row }) => <RatingCell label={row.original.label} />,
+  },
+];

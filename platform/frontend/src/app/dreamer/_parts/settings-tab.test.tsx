@@ -134,9 +134,6 @@ describe("SettingsTab", () => {
     renderTab();
     await screen.findByLabelText("Miner model");
 
-    for (const name of ["Stage", "Key", "Model"]) {
-      expect(screen.getByRole("columnheader", { name })).toBeInTheDocument();
-    }
     expect(
       screen
         .getAllByLabelText(/ (key|model)$/)
@@ -164,12 +161,13 @@ describe("SettingsTab", () => {
     ];
     renderTab();
     const key = await screen.findByLabelText("Grouper key");
-    expect(key).toHaveTextContent("Same as Curator");
-    const save = screen.getByRole("button", { name: "Save" });
+    // The Curator has no key of its own, so both run on the default one.
+    expect(key).toHaveTextContent("Organization default");
 
     fireEvent.click(key);
     fireEvent.click(await screen.findByRole("option", { name: /Shared key/ }));
     expect(key).toHaveTextContent("Shared key");
+    const save = screen.getByRole("button", { name: "Save" });
     // A key of its own needs a model of its own.
     expect(save).toBeDisabled();
 
@@ -192,6 +190,63 @@ describe("SettingsTab", () => {
     );
   });
 
+  it("shows the Curator's key and model for a Grouper that runs on them, and keeps them when the Curator's change", async () => {
+    responses["/api/llm-models/available"] = [
+      {
+        id: "curator-model",
+        dbId: GROUPER_MODEL_ID,
+        displayName: "Curator model one",
+        provider: "openrouter",
+      },
+    ];
+    responses["/api/dreamer/settings"] = {
+      ...SETTINGS,
+      runLlmApiKeyId: MINER_KEY_ID,
+      runModelId: GROUPER_MODEL_ID,
+    };
+    renderTab();
+    const model = await screen.findByLabelText("Grouper model");
+    await waitFor(() => expect(model).toHaveTextContent("Curator model one"));
+    expect(screen.getByLabelText("Grouper key")).toHaveTextContent(
+      "Shared key",
+    );
+
+    fireEvent.click(screen.getByLabelText("Curator key"));
+    fireEvent.click(
+      await screen.findByRole("option", { name: /Organization default/ }),
+    );
+    expect(model).toHaveTextContent("Curator model one");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(put).toHaveBeenCalledWith(
+        expect.objectContaining({
+          body: expect.objectContaining({
+            runLlmApiKeyId: null,
+            runModelId: null,
+            grouperLlmApiKeyId: MINER_KEY_ID,
+            grouperModelId: GROUPER_MODEL_ID,
+          }),
+        }),
+      ),
+    );
+  });
+
+  it("offers Save and Cancel only once something changed", async () => {
+    renderTab();
+    const minPrompts = await screen.findByLabelText(
+      "Prompts a session needs for a record",
+    );
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+
+    fireEvent.change(minPrompts, { target: { value: "7" } });
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    expect(minPrompts).toHaveValue(THRESHOLDS.minPrompts);
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+  });
+
   it("offers batching only with an OpenRouter key", async () => {
     responses["/api/llm-provider-api-keys/available"] = [minerKey("anthropic")];
     renderTab();
@@ -208,7 +263,7 @@ describe("SettingsTab", () => {
     responses["/api/dreamer/settings"] = { ...SETTINGS, minerBatch: true };
     renderTab();
     const batch = await screen.findByLabelText("Batch Miner calls");
-    expect(screen.getByRole("note")).toBeInTheDocument();
+    expect(screen.getByText(/OpenRouter keeps batch inputs/)).toBeVisible();
 
     fireEvent.click(batch);
     expect(screen.queryByLabelText("Batch Miner calls")).toBeNull();
@@ -220,14 +275,14 @@ describe("SettingsTab", () => {
     const minPrompts = await screen.findByLabelText(
       "Prompts a session needs for a record",
     );
-    const save = screen.getByRole("button", { name: "Save" });
+    const save = () => screen.getByRole("button", { name: "Save" });
 
     for (const value of ["1001", ""]) {
       fireEvent.change(minPrompts, { target: { value } });
-      expect(save).toBeDisabled();
+      expect(save()).toBeDisabled();
     }
     fireEvent.change(minPrompts, { target: { value: "1000" } });
-    expect(save).toBeEnabled();
+    expect(save()).toBeEnabled();
   });
 
   it("shows the knowledge base's embedding model", async () => {
@@ -305,14 +360,11 @@ describe("SettingsTab", () => {
       );
     });
 
-    it("sends only the part that changed, and nothing when none did", async () => {
+    it("sends only the part that changed", async () => {
       renderTab();
       const repos = await screen.findByLabelText("Repositories");
-      const save = screen.getByRole("button", { name: "Save" });
-      expect(save).toBeDisabled();
-
       fireEvent.change(repos, { target: { value: "github.com/acme/app" } });
-      fireEvent.click(save);
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
       await waitFor(() => expect(savedUrls()).toEqual([ACCESS_URL]));
     });

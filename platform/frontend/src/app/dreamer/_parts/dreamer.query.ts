@@ -224,14 +224,18 @@ export function useUndoDreamerProposal() {
   });
 }
 
-/** Mark an insight or proposal Good or Bad for everyone; Bad needs feedback. */
+/**
+ * Mark an insight or proposal Good or Bad for everyone, with feedback when
+ * there is any. Its form says when it is saved, so a success has no toast.
+ */
 export function useSetDreamerLabel() {
   const queryClient = useQueryClient();
   return useMutation({
+    // One at a time: the last label set stands, so they go in order.
+    scope: { id: "dreamer-label" },
     mutationFn: (body: z.input<typeof shared.PutDreamerLabelBodySchema>) =>
       put<DreamerLabel>("/api/dreamer/labels", body),
     onSuccess: () => {
-      toast.success("Rating saved");
       queryClient.invalidateQueries({ queryKey: dreamerKeys.insights });
       queryClient.invalidateQueries({ queryKey: dreamerKeys.proposals });
     },

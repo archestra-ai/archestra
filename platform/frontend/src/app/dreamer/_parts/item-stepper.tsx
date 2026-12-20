@@ -1,9 +1,14 @@
 "use client";
 
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, type LucideIcon } from "lucide-react";
 import { useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { useRouter, useSearchParams } from "@/lib/navigation";
 
 /**
@@ -53,48 +58,71 @@ export function ItemStepper({
   if (index < 0) return null;
 
   return (
-    <div className="flex flex-col items-end gap-1.5">
-      <div className="flex items-center gap-2">
-        <Button
-          variant="outline"
-          size="icon-lg"
-          disabled={!previousHref}
-          onClick={() => previousHref && router.push(previousHref)}
-          aria-label="Previous"
-          title="Previous (Shift+←)"
-        >
-          <ChevronLeft className="size-5" />
-        </Button>
-        <span className="min-w-16 text-center text-sm text-muted-foreground tabular-nums">
-          {index + 1} of {ids.length}
-        </span>
-        <Button
-          variant="outline"
-          size="icon-lg"
-          disabled={!nextHref}
-          onClick={() => nextHref && router.push(nextHref)}
-          aria-label="Next"
-          title="Next (Shift+→)"
-        >
-          <ChevronRight className="size-5" />
-        </Button>
-      </div>
-      <div className="flex items-center gap-1 text-xs text-muted-foreground">
-        <Kbd>⇧</Kbd>
-        <Kbd>←</Kbd>
-        <span className="mr-2">previous</span>
-        <Kbd>⇧</Kbd>
-        <Kbd>→</Kbd>
-        <span>next</span>
-      </div>
+    <div className="flex items-center gap-2">
+      <span className="mr-1 text-sm text-muted-foreground tabular-nums">
+        {index + 1} of {ids.length}
+      </span>
+      <StepButton
+        label="Previous"
+        shortcut="←"
+        icon={ChevronLeft}
+        href={previousHref}
+      />
+      <StepButton
+        label="Next"
+        shortcut="→"
+        icon={ChevronRight}
+        href={nextHref}
+      />
     </div>
   );
 }
 
 // === internal ===
 
-/** Shift+arrow selects text in a field; leave it to the field. */
+/** A step to another item; its keys show on hover. */
+function StepButton({
+  label,
+  shortcut,
+  icon: Icon,
+  href,
+}: {
+  label: string;
+  shortcut: string;
+  icon: LucideIcon;
+  /** Undefined at the end of the list. */
+  href: string | undefined;
+}) {
+  const router = useRouter();
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          variant="outline"
+          size="icon-sm"
+          disabled={!href}
+          onClick={() => href && router.push(href)}
+          aria-label={label}
+        >
+          <Icon className="size-4" />
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent className="flex items-center gap-1">
+        <span>{label}</span>
+        <Kbd>⇧</Kbd>
+        <Kbd>{shortcut}</Kbd>
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+/**
+ * Shift+arrow selects text in a field; leave it to the field. An empty text
+ * area has nothing to select: rating an item puts the cursor in one, and the
+ * keys still step on from there.
+ */
 function isTyping(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
-  return target.isContentEditable || target.matches("input, textarea, select");
+  if (target instanceof HTMLTextAreaElement) return target.value !== "";
+  return target.isContentEditable || target.matches("input, select");
 }

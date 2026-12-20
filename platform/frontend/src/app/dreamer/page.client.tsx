@@ -1,5 +1,6 @@
 "use client";
 
+import { format } from "date-fns/format";
 import { ChevronDown, Loader2, Play, Route, Square } from "lucide-react";
 import {
   CollectionFilters,
@@ -19,6 +20,7 @@ import {
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
 import { useLocalMode } from "@/lib/local-mode.context";
 import {
+  type DreamerRun,
   isRunActive,
   useDreamerPeople,
   useDreamerRuns,
@@ -147,15 +149,13 @@ export default function DreamerPage() {
         <div className="flex items-center gap-2">
           {lastRun && (
             <span
-              className="flex max-w-28 items-center gap-1.5 truncate text-sm text-muted-foreground sm:max-w-80"
+              className="flex max-w-40 items-center gap-1.5 truncate text-sm text-muted-foreground sm:max-w-80"
               title={runStatusLabel(lastRun)}
             >
               {isRunActive(lastRun) && (
                 <Loader2 className="size-3.5 shrink-0 animate-spin" />
               )}
-              <span className="truncate">
-                #{lastRun.seq} · {runStatusLabel(lastRun)}
-              </span>
+              <span className="truncate">{lastRunLabel(lastRun)}</span>
             </span>
           )}
           {activeRun ? (
@@ -289,6 +289,16 @@ export default function DreamerPage() {
 }
 
 // === internal ===
+
+/**
+ * When the last run was; what it is doing or could not do, while it goes on
+ * and when it failed or left something out.
+ */
+function lastRunLabel(run: DreamerRun): string {
+  return run.status === "done" && !run.error
+    ? `Last run ${format(new Date(run.startedAt), "d MMM, HH:mm")}`
+    : `#${run.seq} · ${runStatusLabel(run)}`;
+}
 
 type TabId = "proposals" | "insights" | "records" | "settings";
 

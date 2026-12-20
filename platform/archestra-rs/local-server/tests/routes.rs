@@ -205,10 +205,11 @@ async fn every_route_answers_from_a_fake_run() {
     assert_eq!(local.applier.calls.lock().unwrap().len(), 3);
     *local.applier.fail.lock().unwrap() = None;
 
-    // Labels: bad needs a reason, and takes the Sink away.
+    // Labels: bad takes the Sink away, with a reason or without one.
     let label = |label: &str, feedback: &str| json!({"targetType": "proposal", "targetId": personal, "label": label, "feedback": feedback});
-    let (status, _) = client.put("/api/dreamer/labels", label("bad", " ")).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, labeled) = client.put("/api/dreamer/labels", label("bad", " ")).await;
+    assert_eq!(status, StatusCode::OK, "{labeled}");
+    assert_eq!(labeled["feedback"], "");
     let (status, labeled) = client
         .put("/api/dreamer/labels", label("bad", "wrong file"))
         .await;

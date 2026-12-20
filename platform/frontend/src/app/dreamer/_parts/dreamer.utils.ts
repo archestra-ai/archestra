@@ -110,6 +110,13 @@ export function ofLabel(n: number, m: number | null): string {
   return m === null ? `${n}` : `${n} of ${m}`;
 }
 
+/** What an item's pieces are, and how many of the run's it comes from. */
+export function piecesHint(pieces: number, corpus: number | null): string {
+  const of = corpus === null ? "" : ` of the ${corpus}`;
+  const looked = corpus === null ? "" : " the run looked at";
+  return `It comes from ${pieces}${of} pieces${looked}: session records, one per stretch of a session between compactions.`;
+}
+
 /** "3 problems · 1 task"; a kind with none is left out. */
 export function entryCountsLabel(item: {
   problemCount: number;
@@ -190,15 +197,27 @@ export function proposalDiff(proposal: DreamerProposal): DiffFile[] {
 }
 
 /**
- * The proposals of the kind (undefined for all), in the server's order:
- * the heaviest first, as a proposal's page steps through them.
+ * The proposals of the kind (undefined for all): those still to decide on,
+ * then the decided ones, each in the server's order, the heaviest first. A
+ * proposal's page steps through them in this order.
  */
 export function listProposals<
-  T extends Pick<DreamerProposal, "body" | "changeKind">,
+  T extends Pick<DreamerProposal, "apply" | "label" | "changeKind">,
 >(proposals: T[], kind: DreamerChangeKind | undefined): T[] {
-  return proposals.filter(
+  const listed = proposals.filter(
     (proposal) => kind === undefined || proposal.changeKind === kind,
   );
+  return [
+    ...listed.filter((proposal) => !isDecided(proposal)),
+    ...listed.filter(isDecided),
+  ];
+}
+
+/** Whether something became of the proposal: it was applied or dismissed. */
+export function isDecided(
+  proposal: Pick<DreamerProposal, "apply" | "label">,
+): boolean {
+  return proposalStatusLabel(proposal) !== "New";
 }
 
 /**

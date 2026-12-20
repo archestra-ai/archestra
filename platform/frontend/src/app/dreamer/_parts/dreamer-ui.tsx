@@ -8,6 +8,22 @@ import {
 import { cn } from "@/lib/utils/tailwind";
 import type { DreamerLabel } from "./dreamer.query";
 
+/** A part of a proposal's page, under its name. */
+export function ProposalSection({
+  title,
+  children,
+}: {
+  title: string;
+  children: ReactNode;
+}) {
+  return (
+    <section className="flex min-w-0 flex-col gap-3">
+      <h2 className="text-base font-semibold">{title}</h2>
+      {children}
+    </section>
+  );
+}
+
 /** A part of a detail page, under its small uppercase name. */
 export function DreamerSection({
   label,
@@ -166,7 +182,7 @@ export function RatingCell({ label }: { label: DreamerLabel | null }) {
 
 // === internal ===
 
-/** A fact's name, dotted to say it has a hint, which hover or focus shows. */
+/** A fact's name; hover or focus shows its hint. */
 function FactLabel({ label, hint }: { label: string; hint: ReactNode }) {
   return (
     <Tooltip>
@@ -174,7 +190,7 @@ function FactLabel({ label, hint }: { label: string; hint: ReactNode }) {
         <span
           // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- the hint must open from the keyboard too
           tabIndex={0}
-          className="cursor-help text-muted-foreground underline decoration-dotted underline-offset-4"
+          className="cursor-help text-muted-foreground"
         >
           {label}
         </span>

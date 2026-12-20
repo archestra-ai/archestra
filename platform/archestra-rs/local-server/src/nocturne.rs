@@ -464,15 +464,11 @@ struct PutLabel {
 }
 
 async fn put_label(State(n): Shared, Json(body): Json<PutLabel>) -> ApiResult<LabelWithTarget> {
-    let feedback = body.feedback.trim();
-    if body.label == LabelValue::Bad && feedback.is_empty() {
-        return Err(ApiError::bad_request("Say what is wrong with it"));
-    }
     Ok(Json(n.store.set_label(
         body.target_type,
         &body.target_id,
         body.label,
-        feedback,
+        body.feedback.trim(),
     )?))
 }
 

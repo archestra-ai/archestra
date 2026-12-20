@@ -8,7 +8,7 @@ import type { FastifyReply } from "fastify";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { isRateLimited } from "@/agents/utils";
-import { CacheKey, cacheManager } from "@/cache-manager";
+import { CacheKey } from "@/cache-manager";
 import config from "@/config";
 import { ApiError, constructResponseSchema } from "@/types";
 import {

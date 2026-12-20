@@ -882,7 +882,12 @@ export const DreamerCuratorScopeOutcomeSchema = z.discriminatedUnion("kind", [
     kind: z.literal("done"),
     skipped: z.array(DreamerCuratorSkippedSchema),
   }),
-  z.object({ kind: z.literal("failed"), reason: z.string() }),
+  z.object({
+    kind: z.literal("failed"),
+    reason: z.string(),
+    /** Where and why; absent in outcomes kept before failures were attributed. */
+    failure: z.lazy(() => DreamerCuratorScopeFailureSchema).optional(),
+  }),
 ]);
 export type DreamerCuratorScopeOutcome = z.infer<
   typeof DreamerCuratorScopeOutcomeSchema
@@ -1027,3 +1032,52 @@ export const DreamerTriageSchema = z.object({
   cost: DreamerDecisionCostSchema.nullable(),
 });
 export type DreamerTriage = z.infer<typeof DreamerTriageSchema>;
+
+/** A curator scope as a failure names it: a repository's by its key, a person's by their id. */
+export const DreamerCuratorScopeRefSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("repo"), scopeKey: z.string() }),
+  z.object({ kind: z.literal("personal"), userId: z.string() }),
+]);
+export type DreamerCuratorScopeRef = z.infer<
+  typeof DreamerCuratorScopeRefSchema
+>;
+
+/** Why a curator scope ended without finishing. */
+export const DreamerCuratorFailureReasonSchema = z.enum([
+  "model_failed",
+  "truncated",
+  "timed_out",
+  "aborted",
+  "exited",
+  "invalid_output",
+  "protocol",
+  "host_tool_failed",
+  "foreign_frame",
+]);
+export type DreamerCuratorFailureReason = z.infer<
+  typeof DreamerCuratorFailureReasonSchema
+>;
+
+/** Where in its conversation, and why, a curator scope failed. */
+export const DreamerCuratorScopeFailureSchema = z.object({
+  scope: DreamerCuratorScopeRefSchema,
+  /**
+   * Zero-based ordinal of the model turn the failure is of: the call in
+   * flight or the last one, left unanswered; the answered turn whose
+   * host-tool call failed; or, with every call answered, the next one.
+   */
+  turn: z.number().int().nonnegative(),
+  /** The purpose of that turn; null when every call asked was answered. */
+  purpose: DreamerCuratorTurnPurposeSchema.nullable(),
+  /** No model turn of the attempt, replayed or asked, had been answered. */
+  beforeAnsweredTurn: z.boolean(),
+  reason: DreamerCuratorFailureReasonSchema,
+  /**
+   * How, in the host's own words (status codes, error names, exit codes),
+   * bounded: never a provider's or the model's text, which may quote prompts.
+   */
+  detail: z.string().max(200).nullable(),
+});
+export type DreamerCuratorScopeFailure = z.infer<
+  typeof DreamerCuratorScopeFailureSchema
+>;

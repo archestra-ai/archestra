@@ -1,6 +1,5 @@
 import type {
   DreamerCuratorScopeOutcome,
-  DreamerCuratorTurnPurpose,
   DreamerNoChangeSchema,
   DreamerProblem,
   DreamerRunStage,
@@ -91,53 +90,13 @@ export type DreamerTombstoneReason = "deleted" | "skipped";
 
 // === Curator failures ===
 
-/** The curator scope a failure is of; a personal scope by its person, never shown beyond admins. */
-export type DreamerCuratorScopeRef =
-  | { kind: "repo"; scopeKey: string }
-  | { kind: "personal"; userId: string };
-
-/** Why a curator scope ended without finishing. */
-export type DreamerCuratorFailureReason =
-  | "model_failed"
-  | "truncated"
-  | "timed_out"
-  | "aborted"
-  | "exited"
-  | "invalid_output"
-  | "protocol"
-  | "host_tool_failed"
-  | "foreign_frame";
-
-/** Where in its conversation, and why, a curator scope failed. */
-export type DreamerCuratorScopeFailure = {
-  scope: DreamerCuratorScopeRef;
-  /**
-   * Zero-based ordinal of the model turn the failure is of: the call in
-   * flight or the last one, left unanswered; the answered turn whose
-   * host-tool call failed; or, with every call answered, the next one.
-   */
-  turn: number;
-  /** The purpose of that turn; null when every call asked was answered. */
-  purpose: DreamerCuratorTurnPurpose | null;
-  /** No model turn of the attempt, replayed or asked, had been answered. */
-  beforeAnsweredTurn: boolean;
-  reason: DreamerCuratorFailureReason;
-  /**
-   * How, in the host's own words (status codes, error names, exit codes),
-   * bounded: never a provider's or the model's text, which may quote prompts.
-   */
-  detail: string | null;
-};
-
-/**
- * A scope's outcome as the run keeps it: a failure carries where and why.
- * Absent in outcomes kept before failures were attributed.
- */
-export type DreamerCuratorKeptOutcome =
-  | Exclude<DreamerCuratorScopeOutcome, { kind: "failed" }>
-  | (Extract<DreamerCuratorScopeOutcome, { kind: "failed" }> & {
-      failure?: DreamerCuratorScopeFailure;
-    });
+/** A scope's outcome as the run keeps it: a failure carries where and why. */
+export type DreamerCuratorKeptOutcome = DreamerCuratorScopeOutcome;
+export type {
+  DreamerCuratorFailureReason,
+  DreamerCuratorScopeFailure,
+  DreamerCuratorScopeRef,
+} from "@archestra/shared/dreamer";
 
 /** The tokens a run spent per stage. */
 export type DreamerStageTokens = Partial<

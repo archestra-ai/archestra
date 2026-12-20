@@ -1390,10 +1390,7 @@ describe("McpClient", () => {
   });
 
   describe("tool discovery for an OAuth install", () => {
-    const makeOAuthInstall = async (
-      userId: string,
-      secretValue: Record<string, unknown>,
-    ) => {
+    const makeOAuthGrant = async (secretValue: Record<string, unknown>) => {
       const oauthCatalog = await InternalMcpCatalogModel.create({
         name: `oauth-discovery-${randomUUID()}`,
         serverType: "remote",
@@ -1412,6 +1409,14 @@ describe("McpClient", () => {
         secretValue,
         `oauth-discovery-secret-${randomUUID()}`,
       );
+      return { oauthCatalog, secret };
+    };
+
+    const makeOAuthInstall = async (
+      userId: string,
+      secretValue: Record<string, unknown>,
+    ) => {
+      const { oauthCatalog, secret } = await makeOAuthGrant(secretValue);
       const mcpServer = await McpServerModel.create({
         name: oauthCatalog.name,
         catalogId: oauthCatalog.id,
@@ -1487,6 +1492,41 @@ describe("McpClient", () => {
         });
       } finally {
         refreshSpy.mockRestore();
+      }
+    });
+
+    test("refreshes a personal grant during validation before the installation exists", async () => {
+      const { oauthCatalog, secret } = await makeOAuthGrant({
+        access_token: "expiring-token",
+        refresh_token: "refresh-token",
+        expires_at: Date.now() + 1000,
+      });
+      const refresh = vi
+        .spyOn(oauthRoutes, "refreshOAuthToken")
+        .mockImplementation(async () => {
+          await secretManager().updateSecret(secret.id, {
+            access_token: "new-token",
+            expires_at: Date.now() + 3_600_000,
+          });
+          return { ok: true };
+        });
+      mockListTools.mockResolvedValueOnce({
+        tools: [{ name: "search", inputSchema: { type: "object" } }],
+      });
+
+      try {
+        const result = await McpServerModel.validateConnection(
+          oauthCatalog.name,
+          oauthCatalog.id,
+          secret.id,
+        );
+        expect(result.isValid, result.errorMessage).toBe(true);
+        expect(await lastAuthorizationHeader()).toBe("Bearer new-token");
+        expect(
+          refresh.mock.calls[0][0].context?.installationId,
+        ).toBeUndefined();
+      } finally {
+        refresh.mockRestore();
       }
     });
 

@@ -537,7 +537,7 @@ mod tests {
                 file("unsent/package.json"),
                 text(
                     "AGENTS.md",
-                    "# Run the whole suite before you push anything\n\n- Run **`pnpm lint`** before every single push.\nKeep it short.\n-\n> \n1.\n2)\n```bash\n~~~\n---\n***\n| Step | Command |\n| --- | :---: |\n",
+                    "# Run the whole suite before you push anything\n\n- Run **`pnpm lint`** before every single push.\nKeep it short.\n-\n> \n1.\n2)\n```bash\n```\n~~~\n~~~\n---\n***\n| Step | Command |\n| --- | :---: |\n",
                 ),
                 text(
                     "notes/package.md",

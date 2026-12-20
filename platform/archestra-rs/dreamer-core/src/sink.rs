@@ -19,6 +19,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 
@@ -2156,18 +2157,16 @@ fn check_added_text(
     if !doc {
         return Ok(());
     }
-    let lines = |text: &str| -> Vec<(String, String)> {
-        doc_lines(text)
-            .map(|(n, l)| (n, l.trim().to_owned()))
-            .collect()
-    };
-    let base: BTreeSet<String> = lines(fresh.base.text())
-        .into_iter()
-        .map(|(n, _)| n)
-        .collect();
-    for (before, after) in &added {
-        let mut kept: Vec<String> = lines(before).into_iter().map(|(n, _)| n).collect();
-        for (normal, line) in lines(after) {
+    let base_text = fresh.base.text();
+    let base: BTreeSet<String> = doc_lines(base_text).map(|(n, _)| n).collect();
+    let whole = |text: &str| doc_lines_within(text, 0..text.len());
+    let in_place = edits
+        .iter()
+        .map(|e| edit_lines(base_text, e))
+        .chain(references.iter().map(|r| (Vec::new(), whole(&r.text))));
+    for (before, after) in in_place {
+        let mut kept: Vec<String> = before.into_iter().map(|(n, _)| n).collect();
+        for (normal, line) in after {
             // A line the anchor already had, however re-spelled, is an edit, not an addition.
             if let Some(i) = kept.iter().position(|k| k == &normal) {
                 kept.swap_remove(i);
@@ -2193,6 +2192,50 @@ fn check_added_text(
         }
     }
     Ok(())
+}
+
+/// A prose line as duplicates compare it, and the line as written, trimmed.
+type DocLine = (String, String);
+
+/// What an edit's anchor held and what its new text says, as prose lines read where they sit:
+/// in the fence state the whole document gives them, so a line put inside an existing example
+/// is code, and prose after a fence the edit closes is prose. An anchor the base does not hold
+/// is read on its own.
+fn edit_lines(base: &str, edit: &Edit) -> (Vec<DocLine>, Vec<DocLine>) {
+    match edit {
+        Edit::Replace { anchor, with } => match base.find(anchor.as_str()) {
+            Some(at) => {
+                let end = at + anchor.len();
+                let edited = format!("{}{with}{}", &base[..at], &base[end..]);
+                (
+                    doc_lines_within(base, at..end),
+                    doc_lines_within(&edited, at..at + with.len()),
+                )
+            }
+            None => (
+                doc_lines_within(anchor, 0..anchor.len()),
+                doc_lines_within(with, 0..with.len()),
+            ),
+        },
+        // Appended as `fit` appends: on a line of its own.
+        Edit::Append { text } => {
+            let separator = match base.is_empty() || base.ends_with('\n') {
+                true => "",
+                false => "\n",
+            };
+            let edited = format!("{base}{separator}{text}");
+            let start = base.len() + separator.len();
+            (Vec::new(), doc_lines_within(&edited, start..edited.len()))
+        }
+    }
+}
+
+/// The prose lines of `text` on the lines `span` touches, read with the whole text's fences.
+fn doc_lines_within(text: &str, span: Range<usize>) -> Vec<DocLine> {
+    doc_lines_at(text)
+        .filter(|(line, _, _)| line.start < span.end && span.start < line.end)
+        .map(|(_, normal, raw)| (normal, raw.trim().to_owned()))
+        .collect()
 }
 
 /// `items` less one of each of `removed` (a multiset difference), in order.
@@ -2229,16 +2272,34 @@ pub(crate) fn doc_line(raw: &str) -> Option<String> {
 /// The prose lines of a doc as `doc_line` reads them, each with its raw line. Code inside a
 /// fence is skipped: the same `}` or `pnpm install` in two examples is no repeated advice.
 pub(crate) fn doc_lines(text: &str) -> impl Iterator<Item = (String, &str)> {
-    let mut in_fence = false;
-    text.lines().filter_map(move |raw| {
-        if fence(commands::strip_list_marker(raw.trim())) {
-            in_fence = !in_fence;
-            return None;
+    doc_lines_at(text).map(|(_, normal, raw)| (normal, raw))
+}
+
+/// `doc_lines`, each with the byte range of its raw line in `text`.
+fn doc_lines_at(text: &str) -> impl Iterator<Item = (Range<usize>, String, &str)> {
+    let mut open: Option<Fence> = None;
+    let mut at = 0;
+    text.split_inclusive('\n').filter_map(move |chunk| {
+        let start = at;
+        at += chunk.len();
+        let raw = chunk.strip_suffix('\n').unwrap_or(chunk);
+        let raw = raw.strip_suffix('\r').unwrap_or(raw);
+        let line = commands::strip_list_marker(raw.trim());
+        match open {
+            Some(fence) => {
+                if fence.closed_by(line) {
+                    open = None;
+                }
+                None
+            }
+            None => match Fence::opened_by(line) {
+                Some(fence) => {
+                    open = Some(fence);
+                    None
+                }
+                None => doc_line(raw).map(|n| (start..start + raw.len(), n, raw)),
+            },
         }
-        if in_fence {
-            return None;
-        }
-        doc_line(raw).map(|n| (n, raw))
     })
 }
 
@@ -2255,11 +2316,31 @@ fn bare_marker(line: &str) -> bool {
 /// A fence line: three or more backticks or tildes, then an optional info string, which a
 /// backtick fence's may not hold a backtick in (CommonMark).
 fn fence(line: &str) -> bool {
-    let fenced = |mark: char| {
-        let rest = line.trim_start_matches(mark);
-        line.len() - rest.len() >= 3 && (mark == '~' || !rest.contains('`'))
-    };
-    fenced('`') || fenced('~')
+    Fence::opened_by(line).is_some()
+}
+
+/// An open code fence: its character and how many of it opened it.
+#[derive(Clone, Copy)]
+struct Fence {
+    mark: char,
+    len: usize,
+}
+
+impl Fence {
+    fn opened_by(line: &str) -> Option<Self> {
+        ['`', '~'].into_iter().find_map(|mark| {
+            let rest = line.trim_start_matches(mark);
+            // Both marks are one byte.
+            let len = line.len() - rest.len();
+            (len >= 3 && (mark == '~' || !rest.contains('`'))).then_some(Self { mark, len })
+        })
+    }
+
+    /// CommonMark: the same character, at least as many of it, and nothing after.
+    fn closed_by(self, line: &str) -> bool {
+        let rest = line.trim_start_matches(self.mark);
+        line.len() - rest.len() >= self.len && rest.trim().is_empty()
+    }
 }
 
 /// The lines the edits leave changed in `base`: an append's text, a replacement with the rest
@@ -4402,6 +4483,57 @@ mod tests {
             with: format!("Run **pnpm install** only after the lockfile is merged.\n{fact}"),
         }];
         assert!(at(respell, &own).is_ok());
+    }
+
+    #[test]
+    fn a_fence_closes_only_on_its_own_character_at_least_as_long() {
+        let prose = |text: &str| -> Vec<String> { doc_lines(text).map(|(n, _)| n).collect() };
+        assert_eq!(prose("```\n~~~\nhidden\n```\nshown\n"), ["shown"]);
+        assert_eq!(prose("````md\n```\nhidden\n````\nshown\n"), ["shown"]);
+        assert_eq!(
+            prose("```\nhidden\n``` not a closer\nhidden too\n"),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn an_edits_lines_are_read_in_the_fences_of_the_whole_file() {
+        let ctx = indexed(ctx(), &[(SKILL, "- Keep it short.\n")]);
+        let mut fenced = ctx.clone();
+        fenced.frozen[0] = frozen(
+            "AGENTS.md",
+            "# Agents\n\n```text\nold example line\n```\n\nSome prose.\n",
+        );
+        let at = |replace: &str| {
+            let d = ProposalDraft {
+                grounding: ground(GroundingKind::Env, "ARCHESTRA_DREAMER_CURATOR_ISOLATION"),
+                ..draft(
+                    ChangeKind::Rule,
+                    repo_file("AGENTS.md"),
+                    vec![
+                        Edit::Replace {
+                            anchor: "old example line\n".into(),
+                            with: replace.into(),
+                        },
+                        Edit::Append {
+                            text: "Set `ARCHESTRA_DREAMER_CURATOR_ISOLATION` before tests.\n"
+                                .into(),
+                        },
+                    ],
+                )
+            };
+            route(&d, &mut SinkLedger::default(), &fenced)
+        };
+        // Inside the existing example: code, whatever it repeats.
+        assert!(at("Keep it short.\n").is_ok());
+        // A fence the replacement closes leaves what follows it prose.
+        assert_eq!(
+            at("```\nKeep it short.\n```\n"),
+            Err(Rejected::DuplicatesExisting {
+                line: "Keep it short.".into(),
+                file: SKILL.into(),
+            })
+        );
     }
 
     /// Fingerprints and intent keys are stored: the kind's name in their preimage is pinned.

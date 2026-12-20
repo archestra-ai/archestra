@@ -295,6 +295,7 @@ const context = {
     b1: live("bob", "2026-12-14"),
   },
   insights: { "i-1": ["a1", "a2", "b1"] },
+  insight_problems: { "i-1": ["b1"] },
   corpus: { eligible_pieces: 20, uploaders: 2 },
   weight: {},
   batch_budget_tokens: 600,

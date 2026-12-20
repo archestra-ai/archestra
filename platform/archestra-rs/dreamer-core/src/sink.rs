@@ -530,6 +530,9 @@ pub struct BatchContext {
     #[serde(default)]
     #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub insight_prompts: BTreeMap<InsightId, BTreeMap<PieceKey, BTreeSet<PromptHash>>>,
+    /// Per insight, its pieces that hold at least one of its `problem` entries. Required, so a
+    /// host that does not know them fails at parse rather than passing every rule as unbacked.
+    pub insight_problems: BTreeMap<InsightId, BTreeSet<PieceKey>>,
     pub corpus: CorpusStats,
     pub weight: WeightConfig,
     /// `max(B)` over the batch's insights: the cumulative cap per target.
@@ -874,6 +877,14 @@ pub enum Rejected {
     },
     #[error("a proposal names the insights it acts on")]
     NoInsights,
+    #[error(
+        "a rule acts on exactly one insight, not {count}: submit one rule per insight, or make it a skill"
+    )]
+    RuleOfSeveralInsights { count: usize },
+    #[error(
+        "a rule or a skill edit rests on a failure: cite at least one piece with a problem entry of a named insight"
+    )]
+    NoProblemCited,
     #[error("insight {insight:?} is not one of this scope's")]
     UnknownInsight { insight: InsightId },
     #[error("piece {piece:?} is not evidence of a named insight")]
@@ -1860,7 +1871,9 @@ fn fit_file(
 /// The draft acts on named insights of the scope, with their evidence only: every cited piece
 /// is a named insight's, every named insight has a cited piece, and for a repository change
 /// each named insight's own cited pieces come from enough people, so one person's quirk does not
-/// ride along a team's finding. The named insights, each once, in draft order.
+/// ride along a team's finding. A rule is one topic, so one insight; a rule or a skill edit
+/// changes guidance agents already follow, so it must answer to a failure, not codify a habit
+/// that works. The named insights, each once, in draft order.
 fn check_insights(
     draft: &ProposalDraft,
     scope: &ScopeKey,
@@ -1900,6 +1913,29 @@ fn check_insights(
         return Err(Rejected::CitationOutsideInsights {
             piece: (*piece).clone(),
         });
+    }
+    let problem_cited = || {
+        ids.iter().any(|id| {
+            ctx.insight_problems
+                .get(id)
+                .is_some_and(|ps| ps.iter().any(|p| cited.contains(p)))
+        })
+    };
+    match (draft.change, ids.len()) {
+        (ChangeKind::Rule, count) if count > 1 => {
+            return Err(Rejected::RuleOfSeveralInsights { count });
+        }
+        (ChangeKind::Rule | ChangeKind::SkillEdit, _) if !problem_cited() => {
+            return Err(Rejected::NoProblemCited);
+        }
+        (
+            ChangeKind::Rule
+            | ChangeKind::SkillEdit
+            | ChangeKind::NewSkill
+            | ChangeKind::Setup
+            | ChangeKind::Handoff,
+            _,
+        ) => {}
     }
     // A personal destination cites its owner alone (`personal_inventory`).
     if let ScopeKey::Personal { .. } = scope {
@@ -2482,6 +2518,11 @@ mod tests {
                 (InsightId("i-n".into()), keyset(&["a1", "n1"])),
             ]),
             insight_prompts: BTreeMap::new(),
+            insight_problems: BTreeMap::from([
+                (InsightId("i-1".into()), keyset(&["a1", "a2", "b1"])),
+                (InsightId("i-o".into()), keyset(&["o1"])),
+                (InsightId("i-n".into()), keyset(&["a1", "n1"])),
+            ]),
             corpus: CorpusStats {
                 eligible_pieces: 20,
                 uploaders: 2,
@@ -4978,6 +5019,12 @@ mod tests {
             (InsightId("i-early".into()), keyset(&["a1", "a2"])),
             (InsightId("i-late".into()), keyset(&["a3"])),
         ]);
+        // Each time the login had expired: a problem.
+        ctx.insight_problems.extend([
+            (InsightId("i-a".into()), keyset(&["a1", "a2", "a3"])),
+            (InsightId("i-early".into()), keyset(&["a1", "a2"])),
+            (InsightId("i-late".into()), keyset(&["a3"])),
+        ]);
         ctx
     }
 
@@ -5025,6 +5072,105 @@ mod tests {
             ..rule
         };
         assert!(route(&rule, &mut SinkLedger::default(), &ctx).is_ok());
+    }
+
+    #[test]
+    fn a_rule_acts_on_one_insight_with_any_number_of_its_pieces() {
+        let ctx = three_days_of_alice();
+        let rule = |insights: &[&str], cited: &[&str]| ProposalDraft {
+            citations: keys(cited),
+            target: TargetRef::PersonalRule {
+                owner: owner("alice"),
+            },
+            edits: append("Run `make deploy-login` before a release.\n"),
+            ..own_skill(ChangeKind::Rule, "deploy", insights)
+        };
+        assert!(
+            route(
+                &rule(&["i-a"], &["a1", "a2", "a3"]),
+                &mut SinkLedger::default(),
+                &ctx
+            )
+            .is_ok()
+        );
+        // A personal destination is held to it too, and a repeated id is still one insight.
+        assert_eq!(
+            route(
+                &rule(&["i-early", "i-late"], &["a1", "a2", "a3"]),
+                &mut SinkLedger::default(),
+                &ctx
+            ),
+            Err(Rejected::RuleOfSeveralInsights { count: 2 })
+        );
+        assert!(
+            route(
+                &rule(&["i-early", "i-early"], &["a1", "a2"]),
+                &mut SinkLedger::default(),
+                &ctx
+            )
+            .is_ok()
+        );
+        // A skill may gather the insights of one workflow.
+        let skill = own_skill(
+            ChangeKind::NewSkill,
+            "deploy",
+            &["i-a", "i-early", "i-late"],
+        );
+        assert!(route(&skill, &mut SinkLedger::default(), &ctx).is_ok());
+    }
+
+    #[test]
+    fn a_rule_or_a_skill_edit_answers_to_a_cited_failure() {
+        let mut ctx = ctx();
+        // Of i-1's pieces only b1 holds a problem; a1 and a2 hold only tasks.
+        ctx.insight_problems = BTreeMap::from([(InsightId("i-1".into()), keyset(&["b1"]))]);
+        let skill_edit = || {
+            draft(
+                ChangeKind::SkillEdit,
+                TargetRef::RepoSkill {
+                    repo: repo(),
+                    skill_path: SKILL.into(),
+                },
+                vec![Edit::Replace {
+                    anchor: "2. Wait for CI.\n".into(),
+                    with: "2. Wait for CI.\n3. Run `pnpm enqueue`.\n".into(),
+                }],
+            )
+        };
+        assert!(route(&skill_edit(), &mut SinkLedger::default(), &ctx).is_ok());
+        // Two people's tasks alone codify a habit that already works.
+        let mut tasks_only = ctx.clone();
+        tasks_only.insight_problems = BTreeMap::new();
+        assert_eq!(
+            route(&skill_edit(), &mut SinkLedger::default(), &tasks_only),
+            Err(Rejected::NoProblemCited)
+        );
+        let rule = draft(
+            ChangeKind::Rule,
+            repo_file("AGENTS.md"),
+            append("Run `pnpm enqueue` to merge.\n"),
+        );
+        assert_eq!(
+            route(&rule, &mut SinkLedger::default(), &tasks_only),
+            Err(Rejected::NoProblemCited)
+        );
+        // A problem of an insight the draft does not name does not count.
+        tasks_only.insight_problems = BTreeMap::from([(InsightId("i-n".into()), keyset(&["a1"]))]);
+        assert_eq!(
+            route(&rule, &mut SinkLedger::default(), &tasks_only),
+            Err(Rejected::NoProblemCited)
+        );
+        // A new skill may capture a chore that never failed.
+        let mut chores = three_days_of_alice();
+        chores.insight_problems = BTreeMap::new();
+        assert!(
+            route(
+                &own_skill(ChangeKind::NewSkill, "deploy", &["i-a"]),
+                &mut SinkLedger::default(),
+                &chores
+            )
+            .is_ok()
+        );
     }
 
     #[test]

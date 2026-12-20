@@ -22,8 +22,8 @@ use dreamer_core::sink::{
 };
 use dreamer_core::weight::{PieceFriction, TokenBudget, WeightConfig, WeightInputs, weight};
 use dreamer_core::{
-    AgentScope, CanonicalRepo, Entry, EntryOrigin, GrouperLaneInput, GrouperState, InsightKind,
-    MinerOutcome, MinerPlan, NextIds, Prompt, PromptLabels, Record, Role, Thresholds,
+    AgentScope, CanonicalRepo, Entry, EntryKind, EntryOrigin, GrouperLaneInput, GrouperState,
+    InsightKind, MinerOutcome, MinerPlan, NextIds, Prompt, PromptLabels, Record, Role, Thresholds,
     curator_agent_system_prompt, miner_prompt, parse_miner_answer, plan_review,
 };
 use dreamer_curator_agent::ipc::{BearerToken, CuratorInput, InsightBrief, JsonObject, SkipReason};
@@ -850,6 +850,19 @@ impl<L: Llm> Curation<'_, L> {
                 .collect(),
             // No dismissals run locally: what prompts an insight comes from is never compared.
             insight_prompts: BTreeMap::new(),
+            insight_problems: members
+                .iter()
+                .map(|p| {
+                    let problems = p
+                        .evidence
+                        .entries
+                        .iter()
+                        .filter(|e| e.kind == EntryKind::Problem)
+                        .map(|e| e.piece.clone())
+                        .collect();
+                    (p.evidence.id.clone(), problems)
+                })
+                .collect(),
             corpus: CorpusStats {
                 eligible_pieces: stats.eligible_pieces,
                 uploaders: stats.users,

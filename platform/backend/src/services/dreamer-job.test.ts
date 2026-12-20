@@ -3789,19 +3789,30 @@ describe("the Curator stage, later edits", () => {
     const model = serveModel(
       undefined,
       ({ n, brief }) =>
-        [[resolve(brief, DEPLOY_SKILL)], [replace(brief)], [append(brief)]][
-          n
-        ] ?? [FINISH],
+        [
+          [resolve(brief, DEPLOY_SKILL)],
+          [replace(brief)],
+          [resolve(brief, DEPLOY_SKILL)],
+          [append(brief)],
+        ][n] ?? [FINISH],
     );
 
     const id = await world.run();
 
     expect(await runRow(id)).toMatchObject({ status: "done" });
-    const [, rejected, accepted] = model.turns.at(-1)?.results ?? [];
+    const [before, rejected, after, accepted] =
+      model.turns.at(-1)?.results ?? [];
     expect(rejected).toMatchObject({ status: "rejected" });
     expect(String(rejected?.reason)).toMatch(
       /^touched_lines_edited_after_evidence\b/,
     );
+    // The rejected draft spent nothing of the file's room.
+    const room = (result: typeof before) => ({
+      budget: result?.remaining_budget_tokens,
+      growth: result?.remaining_growth_tokens,
+    });
+    expect(room(before).budget).toBeGreaterThan(0);
+    expect(room(after)).toEqual(room(before));
     expect(accepted).toMatchObject({ status: "accepted" });
     // The rejected draft's edit is no proposal; the append is.
     const proposals = await db.select().from(schema.dreamerProposalsTable);

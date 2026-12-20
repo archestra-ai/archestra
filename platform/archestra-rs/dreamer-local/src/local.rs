@@ -391,8 +391,8 @@ pub struct Snapshot {
     /// Markdown docs: README files, docs folders, skills and rule files.
     doc_paths: Vec<RepoPath>,
     /// The commits at the clone's shallow boundary: blame stops there, so their dates are not
-    /// when a line changed. Empty for a full history.
-    pub shallow: Vec<CommitId>,
+    /// when a line changed. Empty for a full history, `None` when they could not be read.
+    pub shallow: Option<Vec<CommitId>>,
     _dir: tempfile::TempDir,
 }
 
@@ -449,7 +449,7 @@ impl Snapshot {
             checkout::index(repo.canonical.clone(), &tracked);
         Ok(Self {
             index: checkout,
-            shallow: shallow_commits(&root)?,
+            shallow: shallow_commits(&root),
             root,
             commit,
             pin,
@@ -561,14 +561,24 @@ fn bounded_git(dir: &Path, args: &[&str]) -> Option<String> {
     }
 }
 
-/// The commits listed as the repository's shallow boundary; none for a full clone.
-fn shallow_commits(root: &Path) -> Result<Vec<CommitId>, InputError> {
-    let file = root.join(git(root, &["rev-parse", "--git-path", "shallow"])?.trim());
-    Ok(std::fs::read_to_string(file)
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|line| CommitId::parse(line.trim()))
-        .collect())
+/// The commits listed as the repository's shallow boundary: none for a full clone (no shallow
+/// file), `None` when they cannot be read.
+fn shallow_commits(root: &Path) -> Option<Vec<CommitId>> {
+    let file = root.join(
+        git(root, &["rev-parse", "--git-path", "shallow"])
+            .ok()?
+            .trim(),
+    );
+    match std::fs::read_to_string(file) {
+        Ok(listed) => Some(
+            listed
+                .lines()
+                .filter_map(|line| CommitId::parse(line.trim()))
+                .collect(),
+        ),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(Vec::new()),
+        Err(_) => None,
+    }
 }
 
 /// A file's text when it is bounded UTF-8 text: a manifest or doc too large or binary is left out
@@ -860,7 +870,7 @@ mod tests {
         assert!(porcelain.is_some());
         dreamer_core::later_edit::check(&dreamer_core::later_edit::BlameCheck {
             evidence_day: Day::try_from(evidence).unwrap(),
-            shallow: snapshot.shallow.clone(),
+            shallow: snapshot.shallow.clone().unwrap(),
             blames: vec![dreamer_core::later_edit::RangeBlame { path, porcelain }],
         })
         .is_err()
@@ -877,7 +887,7 @@ mod tests {
         commit_at(&seed, "# Agents\nnew rule\n", "2026-03-01T23:30:00-01:00");
 
         let full = snapshot_of(&seed);
-        assert!(full.shallow.is_empty());
+        assert_eq!(full.shallow, Some(Vec::new()));
         assert!(later_than(&full, 2, "2026-03-01"));
         assert!(!later_than(&full, 2, "2026-03-02"));
         // The first commit is a root of the history, not a boundary: its date is known.
@@ -897,7 +907,7 @@ mod tests {
             ],
         );
         let cut = snapshot_of(&shallow);
-        assert_eq!(cut.shallow.len(), 1);
+        assert_eq!(cut.shallow.as_ref().map(Vec::len), Some(1));
         // Every line blames to the boundary commit, whose date is not the line's.
         assert!(!later_than(&cut, 2, "2026-01-01"));
     }

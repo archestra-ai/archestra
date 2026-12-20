@@ -160,12 +160,15 @@ export class GroundingFacts {
  */
 export class CheckoutBlame {
   private readonly ranges = new Map<string, Promise<string | null>>();
-  private shallow: Promise<string[]> | undefined;
+  private shallow: Promise<string[] | null> | undefined;
 
   constructor(private readonly repo: ScopeCheckout) {}
 
   /** The rejection of a line edited after the plan's evidence, or null. */
   async check(plan: Wire.BlamePlan): Promise<Wire.Rejected | null> {
+    const shallow = await (this.shallow ??= shallowCommits(this.repo.root));
+    // Without the boundary, a boundary commit's date would pass as known.
+    if (shallow === null) return null;
     const blames = await Promise.all(
       plan.files.flatMap((file) =>
         file.ranges.map(async (range) => ({
@@ -176,7 +179,7 @@ export class CheckoutBlame {
     );
     return dreamerCore.laterEditCheck({
       evidence_day: plan.evidence_day,
-      shallow: await (this.shallow ??= shallowCommits(this.repo.root)),
+      shallow,
       blames,
     });
   }
@@ -212,16 +215,19 @@ export class CheckoutBlame {
   }
 }
 
-/** The commits at the checkout's shallow boundary; none for a full history. */
-async function shallowCommits(root: string): Promise<string[]> {
+/**
+ * The commits at the checkout's shallow boundary: none for a full history
+ * (no shallow file), null when they cannot be read.
+ */
+async function shallowCommits(root: string): Promise<string[] | null> {
   try {
     const file = await git(root, ["rev-parse", "--git-path", "shallow"]);
     const listed = await readFile(path.resolve(root, file.trim()), "utf8");
     return listed
       .split("\n")
       .filter((line) => /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(line));
-  } catch {
-    return [];
+  } catch (error) {
+    return errorCode(error) === "ENOENT" ? [] : null;
   }
 }
 

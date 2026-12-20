@@ -329,7 +329,9 @@ impl ScopeHost {
     /// Whether a commit edited lines the routed draft rewrites after the newest failure it
     /// cites; blamed at the pinned commit, each range once per scope.
     fn later_edit(&mut self, routed: &Routed) -> Result<(), sink::Rejected> {
-        let Some(snapshot) = &self.snapshot else {
+        // Without the shallow boundary, a boundary commit's date would pass as known.
+        let Some((snapshot, Some(shallow))) = self.snapshot.as_ref().map(|s| (s, &s.shallow))
+        else {
             return Ok(());
         };
         // Edits the fit accepted always locate their anchors; were one not to, its lines would be
@@ -353,7 +355,7 @@ impl ScopeHost {
         }
         later_edit::check(&BlameCheck {
             evidence_day: plan.evidence_day,
-            shallow: snapshot.shallow.clone(),
+            shallow: shallow.clone(),
             blames,
         })
     }

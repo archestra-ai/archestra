@@ -792,6 +792,21 @@ fn write_cost(out: &mut String, report: &Value) -> fmt::Result {
         }
         write_cost_row(out, stage, &row, &notes)?;
     }
+    // The decision calls are no stage of the meter's, but the total counts their cost.
+    if let Some(d) = report.get("decisions") {
+        let row = [
+            num(d, "calls"),
+            num(d, "input_tokens"),
+            0.0,
+            num(d, "output_tokens"),
+            0.0,
+            num(d, "cost_usd"),
+        ];
+        for (t, v) in total.iter_mut().zip(row) {
+            *t += v;
+        }
+        write_cost_row(out, "decisions", &row, "")?;
+    }
     write_cost_row(out, "total", &total, "")?;
     out.push_str(
         "</tbody></table><p class=\"muted\">Call time sums each call's latency; calls overlap.</p>\

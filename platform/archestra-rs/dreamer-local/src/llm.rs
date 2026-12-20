@@ -22,6 +22,8 @@ use rig_core::completion::{Message, ToolDefinition};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::decision::DecisionSpend;
+
 const MODELS_URL: &str = "https://openrouter.ai/api/v1/models";
 /// One call with nitpicker's retries; a hung connection would otherwise hold its stage forever.
 const CALL_TIMEOUT: Duration = Duration::from_secs(600);
@@ -644,6 +646,19 @@ pub struct StageStats {
 /// The run's spend so far. Folded from `0.0`: an empty `f64` sum is `-0.0`, which prints as `$-0.0000`.
 pub fn total_cost(stages: &BTreeMap<Stage, StageStats>) -> f64 {
     stages.values().fold(0.0, |sum, s| sum + s.cost_usd)
+}
+
+/// The run's whole spend: its stages' at list prices and its decision calls' known cost; none
+/// when no call had a known price.
+pub fn run_cost(
+    stages: &BTreeMap<Stage, StageStats>,
+    decisions: Option<&DecisionSpend>,
+) -> Option<f64> {
+    let stages_priced = stages
+        .values()
+        .any(|s| s.calls > s.failed_calls + s.calls_without_cost);
+    let decisions_cost = decisions.map_or(0.0, |d| d.cost_usd);
+    (stages_priced || decisions_cost > 0.0).then(|| total_cost(stages) + decisions_cost)
 }
 
 /// Where a run is, as the meter counts it: told to a `ProgressSink` at every step.

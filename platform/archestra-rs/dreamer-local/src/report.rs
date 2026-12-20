@@ -13,7 +13,7 @@ use serde::Serialize;
 use crate::artifacts::write_atomic;
 use crate::dreamer_decisions::{ReviewKey, review_order};
 use crate::host::Proposal;
-use crate::llm::{Stage, StageStats};
+use crate::llm::{Stage, StageStats, run_cost};
 use crate::pipeline::{InsightSummary, Models, RunResult};
 
 pub const REPORT_JSON: &str = "report.json";
@@ -32,7 +32,7 @@ struct Report<'a> {
     run_folder: &'a str,
     models: &'a Models,
     stages: &'a BTreeMap<Stage, StageStats>,
-    /// The calls' cost at the models' list prices.
+    /// The calls' cost at the models' list prices, the decision calls' known cost included.
     total_cost_usd: f64,
     #[serde(flatten)]
     run: &'a RunResult,
@@ -49,7 +49,7 @@ pub fn write(
         run_folder: out.file_name().and_then(|n| n.to_str()).unwrap_or_default(),
         models,
         stages,
-        total_cost_usd: crate::llm::total_cost(stages),
+        total_cost_usd: run_cost(stages, run.decisions.as_ref().map(|d| &d.spend)).unwrap_or(0.0),
         run,
     };
     let value = serde_json::to_value(&report).map_err(std::io::Error::other)?;

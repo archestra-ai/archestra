@@ -16,7 +16,7 @@ use dreamer_local::decision::{
     DecisionClient, DecisionProvider, DecisionSettings, read_decision_key, scrub_key_env,
 };
 use dreamer_local::job::{PIPELINE_VERSION, StoreProgress, run_end};
-use dreamer_local::llm::{ApiKey, Metered, OpenRouter, models, total_cost};
+use dreamer_local::llm::{ApiKey, Metered, OpenRouter, models, run_cost};
 use dreamer_local::local::{RepoRef, SessionQuery};
 use dreamer_local::pipeline::{self, Config, Hooks, Models, Steering};
 use dreamer_local::report;
@@ -358,13 +358,17 @@ async fn run(cli: RunArgs, home: PathBuf, llm: OpenRouter, decided: Decided) -> 
     };
     let result = pipeline::run_with(&config, Arc::clone(&llm), hooks).await;
     let stages = llm.stats();
+    let decision_spend = config.decisions.as_ref().map(|c| c.spend());
+    let spent = run_cost(&stages, decision_spend.as_ref()).unwrap_or(0.0);
     if let Some(s) = &stored
-        && let Err(e) = s.store.end_run(&s.run_id, &run_end(&result, &stages))
+        && let Err(e) = s.store.end_run(
+            &s.run_id,
+            &run_end(&result, &stages, decision_spend.as_ref()),
+        )
     {
         eprintln!("cannot keep the run's end: {e}");
     }
     let Ok(run) = result.inspect_err(|e| {
-        let spent = total_cost(&stages);
         eprintln!("the run failed: {e} (spent ${spent:.4})");
     }) else {
         return ExitCode::FAILURE;
@@ -372,7 +376,6 @@ async fn run(cli: RunArgs, home: PathBuf, llm: OpenRouter, decided: Decided) -> 
     let out = config.artifacts.root();
     match report::write(out, &config.models, &stages, &run, cli.top) {
         Ok(written) => {
-            let spent = total_cost(&stages);
             let c = &run.counts;
             eprintln!(
                 "{} records, {} entries, {} insights, {} proposals routed, {} rejected, {} abstained; spent ${spent:.4}",

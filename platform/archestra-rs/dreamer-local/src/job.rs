@@ -10,7 +10,8 @@ use std::sync::{Arc, Mutex};
 use tokio_util::sync::CancellationToken;
 
 use crate::artifacts::Artifacts;
-use crate::llm::{Metered, ModelAccess, ProgressSink, Stage, StageProgress, StageStats};
+use crate::decision::DecisionSpend;
+use crate::llm::{Metered, ModelAccess, ProgressSink, Stage, StageProgress, StageStats, run_cost};
 use crate::local::{RepoRef, SessionQuery};
 use crate::pipeline::{
     self, Config, Hooks, Models, RunError, RunResult, ScopeOutcome, SessionFilter, Steering,
@@ -177,13 +178,16 @@ async fn drive(
     {
         eprintln!("cannot write the run's report: {e}");
     }
-    run_end(&result, &stages)
+    let decisions = config.decisions.as_ref().map(|c| c.spend());
+    run_end(&result, &stages, decisions.as_ref())
 }
 
-/// How a run ended, as its row keeps it: its counts, tokens and spend.
+/// How a run ended, as its row keeps it: its counts, tokens and spend, its decision calls'
+/// included.
 pub fn run_end(
     result: &Result<RunResult, RunError>,
     stages: &BTreeMap<Stage, StageStats>,
+    decisions: Option<&DecisionSpend>,
 ) -> RunEnd {
     let mut end = match result {
         Ok(run) => {
@@ -208,7 +212,7 @@ pub fn run_end(
         Err(e) => RunEnd::failed(e.to_string()),
     };
     end.stage_tokens = Some(stage_tokens(stages));
-    end.cost_usd = cost(stages);
+    end.cost_usd = run_cost(stages, decisions);
     end
 }
 
@@ -255,14 +259,6 @@ fn stage_tokens(stages: &BTreeMap<Stage, StageStats>) -> serde_json::Value {
         })
         .collect::<serde_json::Map<_, _>>()
         .into()
-}
-
-/// The run's spend at list prices; none when no call had a known price.
-fn cost(stages: &BTreeMap<Stage, StageStats>) -> Option<f64> {
-    let priced = stages
-        .values()
-        .any(|s| s.calls > s.failed_calls + s.calls_without_cost);
-    priced.then(|| crate::llm::total_cost(stages))
 }
 
 /// Writes where the run is to its row as the meter counts it.
@@ -333,5 +329,34 @@ mod tests {
         assert!(
             matches!(&all, CuratorNotice::Failed(n) if n == "The curator could not finish: no socket")
         );
+    }
+
+    #[test]
+    fn a_runs_spend_counts_its_decision_calls() {
+        let triage_only = DecisionSpend {
+            calls: 3,
+            answered: 3,
+            input_tokens: 300,
+            output_tokens: 0,
+            cost_usd: 0.25,
+        };
+        let no_stage = BTreeMap::new();
+        // Stopped after paid triage, before any stage call.
+        let stopped = run_end(&Err(RunError::Stopped), &no_stage, Some(&triage_only));
+        assert_eq!(stopped.cost_usd, Some(0.25));
+        assert_eq!(
+            run_end(&Err(RunError::Stopped), &no_stage, None).cost_usd,
+            None
+        );
+        let miner = BTreeMap::from([(
+            Stage::Miner,
+            StageStats {
+                calls: 1,
+                cost_usd: 0.5,
+                ..StageStats::default()
+            },
+        )]);
+        assert_eq!(run_cost(&miner, Some(&triage_only)), Some(0.75));
+        assert_eq!(run_cost(&miner, None), Some(0.5));
     }
 }

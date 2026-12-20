@@ -3341,6 +3341,86 @@ describe("the Curator stage", () => {
     ]);
   });
 
+  test("a person's own handoff is published to their own scope, and once dismissed, a later run is told so and refuses it again", async ({
+    world,
+  }) => {
+    for (const [sessionId, days] of [
+      ["aaaa1111-0001", 16],
+      ["bbbb2222-0002", 15],
+    ] as const) {
+      await world.record({
+        user: world.alice,
+        sessionId,
+        day: daysAgo(days),
+        what: "The deploy login expired",
+        repo: "",
+      });
+    }
+    const target = { kind: "personal_handoff" };
+    const handOff = (brief: AgentBrief) =>
+      submit(brief, {
+        change: "handoff",
+        target,
+        edits: [],
+        // No repository to ground a command in: the sessions' evidence alone.
+        grounding: [{ kind: "evidence", value: "login" }],
+        handoff: {
+          title: "Deploy login expires mid-release",
+          owner: "human",
+          problem: "The deploy login expires during releases.",
+          recommended_action: "Renew the login before every release.",
+          done_condition: "A release finishes without a login prompt.",
+        },
+      });
+    const script: AgentScript = ({ n, brief }) =>
+      [[resolve(brief, target)], [handOff(brief)]][n] ?? [FINISH];
+    serveModel(undefined, script);
+
+    const first = await world.run();
+
+    const [proposal] = await db.select().from(schema.dreamerProposalsTable);
+    expect(
+      await db
+        .select({
+          scope: schema.dreamerProposalsTable.scope,
+          changeKind: schema.dreamerProposalsTable.changeKind,
+          target: schema.dreamerProposalsTable.target,
+        })
+        .from(schema.dreamerProposalsTable)
+        .where(eq(schema.dreamerProposalsTable.runId, first)),
+    ).toEqual([
+      { scope: "personal", changeKind: "handoff", target: "personal" },
+    ]);
+    await DreamerLabelModel.upsert({
+      organizationId: world.organization.id,
+      targetType: "proposal",
+      targetId: proposal.id,
+      label: "bad",
+      feedback: "Not this",
+      userId: world.alice.id,
+    });
+    await world.record({
+      user: world.alice,
+      sessionId: "dddd4444-0004",
+      day: daysAgo(13),
+      what: "The deploy login expired on Friday",
+      repo: "",
+    });
+    const model = serveModel(undefined, script);
+
+    const second = await world.run();
+
+    const [, resubmitted] = model.turns.at(-1)?.results ?? [];
+    expect(resubmitted).toMatchObject({ status: "rejected" });
+    expect(String(resubmitted.reason)).toMatch(/^handoff_dismissed\b/);
+    expect(
+      await db
+        .select()
+        .from(schema.dreamerProposalsTable)
+        .where(eq(schema.dreamerProposalsTable.runId, second)),
+    ).toEqual([]);
+  });
+
   test("a new skill's reference files keep to the budget", async ({
     world,
   }) => {

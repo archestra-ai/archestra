@@ -11,7 +11,9 @@ use dreamer_curator_agent::ipc::{WireMessage, WireToolCall};
 use dreamer_local::artifacts::{Artifacts, slug};
 use dreamer_local::decision::{DecisionClient, DecisionProvider, DecisionSettings};
 use dreamer_local::llm::ApiKey;
-use dreamer_local::llm::{ChatReply, ChatRequest, Llm, LlmError, Metered, Stage, Usage};
+use dreamer_local::llm::{
+    ChatReply, ChatRequest, Llm, LlmError, Metered, Stage, Usage, total_cost,
+};
 use dreamer_local::local::{RepoRef, SessionQuery, today};
 use dreamer_local::pipeline::{self, Config, Hooks, Models, Steering};
 use dreamer_local::report;
@@ -896,7 +898,7 @@ async fn stored_run(
 }
 
 /// A decision model that answers every triage with `probabilities` (friction, chore, sensitive)
-/// and no score.
+/// at a reported cost, and no score.
 async fn triaging_all(probabilities: (f64, f64, f64)) -> FakeDecisions {
     let (friction, chore, sensitive) = probabilities;
     FakeDecisions::start(Reply::Json(
@@ -905,7 +907,8 @@ async fn triaging_all(probabilities: (f64, f64, f64)) -> FakeDecisions {
             "friction": {"type": "noul", "noul": friction},
             "chore": {"type": "noul", "noul": chore},
             "sensitive": {"type": "noul", "noul": sensitive},
-        }}),
+        },
+        "usage": {"input_tokens": 100, "output_tokens": 0, "cost": 0.01}}),
     ))
     .await
 }
@@ -938,13 +941,24 @@ async fn a_low_signal_triage_does_not_empty_a_record_an_earlier_run_mined() {
 
     let server = triaging_all((0.0, 0.0, 0.0)).await;
     fixture.config.decisions = Some(jev(&server));
-    let (llm, second) =
-        stored_run(&fixture.config, &store, &fixture.tmp.path().join("out-2")).await;
-    let counts = second.unwrap().counts;
+    let out = fixture.tmp.path().join("out-2");
+    let (llm, second) = stored_run(&fixture.config, &store, &out).await;
+    let run = second.unwrap();
 
-    assert_eq!(counts.triaged_low_signal, 0);
+    assert_eq!(run.counts.triaged_low_signal, 0);
     assert_eq!(llm.stats()[&Stage::Miner].calls, 2);
     assert_eq!(stored_problems(&store), mined);
+
+    // The report's total counts the triage calls' cost along with the stages'.
+    let decided = run.decisions.as_ref().unwrap().spend.cost_usd;
+    assert!(decided > 0.0);
+    let written = report::write(&out, &fixture.config.models, &llm.stats(), &run, 10).unwrap();
+    let report: Value = serde_json::from_slice(&std::fs::read(written.json).unwrap()).unwrap();
+    let total = report["total_cost_usd"].as_f64().unwrap();
+    assert!(
+        (total - (total_cost(&llm.stats()) + decided)).abs() < 1e-12,
+        "{total}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

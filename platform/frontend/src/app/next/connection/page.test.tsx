@@ -340,6 +340,24 @@ describe("Connect under /next (no sign-in request)", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
+  it("connects this computer also where the deployment serves only the program, as a local stack does", () => {
+    mockApp({ manifest: appManifest({ appTargets: [] }) });
+    openConnectPage();
+
+    const setup = screen.getByRole("region", {
+      name: /^Bring the agents on your computer into/,
+    });
+    expect(
+      within(setup).getByRole("link", { name: "Connect this computer" }),
+    ).toHaveAttribute(
+      "href",
+      `archestra://connect?url=${encodeURIComponent(window.location.origin)}`,
+    );
+    expect(
+      within(setup).queryByRole("link", { name: "Download the profile" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("says when the deployment does not offer the app", () => {
     mockApp({ manifest: null });
     openConnectPage();

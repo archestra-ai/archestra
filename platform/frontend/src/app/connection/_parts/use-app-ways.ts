@@ -2,11 +2,9 @@
 
 import {
   connectComputerLink,
-  offersProgramLinks,
   type ProgramTarget,
   programDownload,
 } from "../connect-program.utils";
-import { detectPlatform } from "../platform.utils";
 import { openProgramLink } from "./program-link";
 import type { ConnectOverview } from "./use-connect-overview";
 import { useProgramTarget } from "./use-program-target";
@@ -17,11 +15,8 @@ export interface AppWays {
   target: ProgramTarget;
   /** What the page downloads for this system; null where it offers no app. */
   file: { href: string; fileName: string } | null;
-  /**
-   * The link that has the app on this computer sign in and connect; null
-   * where the served app takes no links.
-   */
-  connectLink: string | null;
+  /** The link that has the app on this computer sign in and connect. */
+  connectLink: string;
   /** Opens that link, and watches for the app's sign-in. */
   connect: () => void;
 }
@@ -33,16 +28,14 @@ export function useAppWays(overview: ConnectOverview): AppWays {
     manifest && appOffered
       ? programDownload({ target, appTargets: manifest.appTargets })
       : null;
-  const connectLink =
-    manifest && offersProgramLinks({ manifest, platform: detectPlatform() })
-      ? connectComputerLink(window.location.origin)
-      : null;
+  // Every program the page serves takes the link: on a Mac it writes the
+  // app that registers it, also when it came as the bare program.
+  const connectLink = connectComputerLink(window.location.origin);
   return {
     target,
     file,
     connectLink,
     connect: () => {
-      if (!connectLink) return;
       openProgramLink(connectLink);
       overview.watchForApp();
     },

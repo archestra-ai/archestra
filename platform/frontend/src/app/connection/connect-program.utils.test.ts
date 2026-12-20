@@ -1,11 +1,8 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import type { ConnectManifest } from "@/lib/connect-program.query";
 import {
-  CONTEXT_FILE_DOWNLOAD_PATH,
   connectComputerLink,
   defaultProgramTarget,
-  offersProgramLinks,
   PROGRAM_TARGETS,
   programDownload,
   programTargetOs,
@@ -18,70 +15,6 @@ describe("connectComputerLink", () => {
     );
     expect(connectComputerLink("https://acme.example.com")).toBe(
       "archestra://connect?url=https%3A%2F%2Facme.example.com",
-    );
-  });
-});
-
-describe("offersProgramLinks", () => {
-  it("offers the links on Windows and Linux with a program that opens them", () => {
-    for (const platform of ["windows", "linux"] as const) {
-      expect(offersProgramLinks({ manifest: manifest(), platform })).toBe(true);
-      expect(
-        offersProgramLinks({
-          manifest: manifest({ programVersion: "0.3.1" }),
-          platform,
-        }),
-      ).toBe(true);
-    }
-  });
-
-  it("keeps the command alone on macOS where the deployment serves no app", () => {
-    expect(
-      offersProgramLinks({ manifest: manifest(), platform: "macos" }),
-    ).toBe(false);
-  });
-
-  it("offers the links on macOS where the deployment serves the app, which takes them", () => {
-    for (const appTargets of [
-      ["darwin-arm64", "darwin-x86_64"],
-      ["darwin-x86_64"],
-    ] as const) {
-      expect(
-        offersProgramLinks({
-          manifest: manifest({ appTargets: [...appTargets] }),
-          platform: "macos",
-        }),
-      ).toBe(true);
-    }
-    expect(
-      offersProgramLinks({
-        manifest: manifest({
-          appTargets: ["darwin-arm64"],
-          programVersion: null,
-        }),
-        platform: "macos",
-      }),
-    ).toBe(false);
-  });
-
-  it("keeps the command alone with an older program, or without one", () => {
-    expect(
-      offersProgramLinks({
-        manifest: manifest({
-          programVersion: "0.1.9",
-          minProgramVersion: "0.1.0",
-        }),
-        platform: "windows",
-      }),
-    ).toBe(false);
-    expect(
-      offersProgramLinks({
-        manifest: manifest({ programVersion: null }),
-        platform: "linux",
-      }),
-    ).toBe(false);
-    expect(offersProgramLinks({ manifest: null, platform: "windows" })).toBe(
-      false,
     );
   });
 });
@@ -103,7 +36,6 @@ describe("program downloads", () => {
     expect(PROGRAM_TARGETS.map((target) => programTargetOs(target.id))).toEqual(
       ["macos", "macos", "linux", "linux", "windows", "windows"],
     );
-    expect(CONTEXT_FILE_DOWNLOAD_PATH).toBe("/api/archestra-cli/context");
   });
 
   it("downloads the app for a Mac the deployment serves it for, and the program file otherwise", () => {
@@ -152,43 +84,3 @@ describe("program downloads", () => {
     ).toBe("windows-arm64");
   });
 });
-
-// ===
-
-function app(
-  overrides: Partial<ConnectManifest["apps"][number]> = {},
-): ConnectManifest["apps"][number] {
-  return {
-    id: "claude-code",
-    label: "Claude Code",
-    enabled: true,
-    hasPlan: true,
-    revision: 1,
-    minProgramVersion: null,
-    command: "claude",
-    detect: [],
-    footprint: [],
-    quitsApp: false,
-    ...overrides,
-  };
-}
-
-function manifest(overrides: Partial<ConnectManifest> = {}): ConnectManifest {
-  return {
-    format: 1,
-    deploymentId: null,
-    appName: "Example Platform",
-    programVersion: "0.2.0",
-    programSha256: null,
-    appTargets: [],
-    minProgramVersion: "0.2.0",
-    mcpToolPrefix: "archestra__",
-    resultFields: ["parts", "signIn"],
-    startFields: ["exclude"],
-    setupRefresh: true,
-    platformVersion: "1.6.0",
-    icon: null,
-    apps: [app(), app({ id: "cursor", label: "Cursor", hasPlan: false })],
-    ...overrides,
-  };
-}

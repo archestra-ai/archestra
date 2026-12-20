@@ -602,13 +602,6 @@ export const CONNECTION_SETUP_REVISION: Record<InstallerClientId, number> = {
 /** The first program version with `connect`; the Connect page shows its commands from it on. */
 export const CONNECT_MIN_PROGRAM_VERSION = "0.2.0";
 
-/**
- * The first program version that opens `archestra://` links, which it
- * registers on its first run. The Connect page and the Disconnect dialog offer
- * the links from it on.
- */
-export const CONNECT_LINKS_MIN_PROGRAM_VERSION = "0.2.0";
-
 /** The program version each app's plan needs, when it needs more than the minimum. */
 export const CONNECT_APP_MIN_PROGRAM_VERSION: Partial<
   Record<InstallerClientId, string>

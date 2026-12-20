@@ -16,8 +16,6 @@ import type { ConnectOverview } from "../../../connection/_parts/use-connect-ove
 import { ClientIcon } from "../../../connection/client-icon";
 import type { ConnectClient } from "../../../connection/clients";
 import {
-  CONTEXT_FILE_DOWNLOAD_PATH,
-  contextFileName,
   PROGRAM_NAME,
   programTargetOs,
 } from "../../../connection/connect-program.utils";
@@ -82,45 +80,26 @@ export function ConnectSetup({ overview }: { overview: ConnectOverview }) {
         </>
       ),
     },
-    connectLink
-      ? {
-          id: "connect",
-          icon: <LogIn aria-hidden />,
-          title: "Connect this computer",
-          description: `Signs the app in to ${PROGRAM_NAME} with one approval in this browser.`,
-          done: false,
-          action: (variant) => (
-            <Button variant={variant} asChild>
-              <a
-                href={connectLink}
-                onClick={(event) => {
-                  event.preventDefault();
-                  connect();
-                }}
-              >
-                Connect this computer
-              </a>
-            </Button>
-          ),
-        }
-      : {
-          id: "connect",
-          icon: <LogIn aria-hidden />,
-          title: "Add this deployment to the app",
-          description: `Open its profile with the app to sign it in to ${PROGRAM_NAME}.`,
-          done: false,
-          action: (variant) => (
-            <Button variant={variant} asChild>
-              <a
-                href={CONTEXT_FILE_DOWNLOAD_PATH}
-                download={contextFileName()}
-                onClick={() => overview.watchForApp()}
-              >
-                Download the profile
-              </a>
-            </Button>
-          ),
-        },
+    {
+      id: "connect",
+      icon: <LogIn aria-hidden />,
+      title: "Connect this computer",
+      description: `Signs the app in to ${PROGRAM_NAME} with one approval in this browser.`,
+      done: false,
+      action: (variant) => (
+        <Button variant={variant} asChild>
+          <a
+            href={connectLink}
+            onClick={(event) => {
+              event.preventDefault();
+              connect();
+            }}
+          >
+            Connect this computer
+          </a>
+        </Button>
+      ),
+    },
   ];
 
   return (

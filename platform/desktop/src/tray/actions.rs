@@ -1643,16 +1643,18 @@ fn connect_run(
     } else {
         End::not_connected(&labels, again, failure(&tracked))
     };
-    // A connect of the host that failed, and left it not connected: its
-    // line says why, as after a connect of the host from the menu. A host
-    // that connected while a client of the run failed did not fail.
+    // A connect of the host that failed, and left it not connected (or
+    // the host that the link added, which the add made the connected one
+    // already): its line says why, as after a connect of the host from the
+    // menu. A host that connected while a client of the run failed did not
+    // fail.
     let failed = !ran.succeeded() || failure(&tracked).is_some();
     if joining.is_some()
         && failed
         && !ran.cancelled
         && connected.is_empty()
         && sign_in_needed.is_empty()
-        && connects_host(context, seams)
+        && (new_host || connects_host(context, seams))
     {
         let why = failure(&tracked).unwrap_or_else(|| outcome.text.clone());
         seams
@@ -2092,7 +2094,9 @@ fn operate(operation: &Operation<'_>, said: Option<Said>, seams: &Seams<'_>) -> 
     // A connect of the host that failed: its line says why.
     let connects = match operation {
         Operation::Connect(_) | Operation::SignIn(_) => true,
-        Operation::ConnectAll(_) => host.is_some(),
+        // Only when it left the host not connected: a host that connected
+        // while a client failed did not fail.
+        Operation::ConnectAll(_) => host.is_some() && connects_host(context, seams),
         Operation::Disconnect(_) => false,
     };
     if connects && !ran.succeeded() && !ran.cancelled {
@@ -6941,6 +6945,61 @@ mod tests {
             "archestra://connect?url=https%3A%2F%2Facme.example.com&app=codex",
             &test.seams(&program, &person),
         );
+        assert_eq!(program.runs().len(), 1, "{:?}", program.runs());
+        assert!(is_connected(home.path(), "acme"));
+        assert_eq!(test.runs.host_failure(), None);
+    }
+
+    /// A link that adds its host, whose connect then fails, says why on the
+    /// line of the new host, although the add made it the connected one.
+    #[test]
+    fn a_failed_connect_of_a_link_that_adds_its_host_says_why_on_it() {
+        let home = tempfile::tempdir().expect("home");
+        let test = Test::new(home.path());
+        let program = Scripted::new(home.path())
+            .then(|home, _| {
+                let mut contexts = Contexts::empty();
+                let id = contexts.add("https://new.example.com", Some("new"));
+                contexts.current = Some(id);
+                contexts::save(home, &contexts).expect("contexts");
+                said(0, &[])
+            })
+            .then(|_, _| {
+                said(
+                    1,
+                    &[r#"{"event":"line","level":"warn","text":"`new.example.com` did not answer."}"#],
+                )
+            });
+        let person = Person::default();
+        follow_link(
+            "archestra://connect?url=https%3A%2F%2Fnew.example.com",
+            &test.seams(&program, &person),
+        );
+        let (base_url, why) = test.runs.host_failure().expect("a failure");
+        assert_eq!(base_url, "https://new.example.com");
+        assert!(why.contains("did not answer"), "{why}");
+    }
+
+    /// "Connect all" on a host that is disconnected connects the host: when
+    /// it connected the host and a client failed, the host did not fail.
+    #[test]
+    fn connect_all_that_connected_its_host_does_not_fail_it() {
+        let home = home();
+        let test = Test::new(home.path());
+        let mut contexts = contexts::load(home.path()).ready().expect("contexts");
+        contexts.disconnected = true;
+        contexts::save(home.path(), &contexts).expect("contexts");
+        let program = Scripted::new(home.path()).then(|home, _| {
+            let mut contexts = contexts::load(home).ready().expect("contexts");
+            contexts.disconnected = false;
+            contexts::save(home, &contexts).expect("contexts");
+            said(
+                1,
+                &[r#"{"event":"line","level":"warn","text":"Codex could not be connected to `acme`."}"#],
+            )
+        });
+        let person = Person::default();
+        perform(&Action::ConnectAll, &test.seams(&program, &person));
         assert_eq!(program.runs().len(), 1, "{:?}", program.runs());
         assert!(is_connected(home.path(), "acme"));
         assert_eq!(test.runs.host_failure(), None);

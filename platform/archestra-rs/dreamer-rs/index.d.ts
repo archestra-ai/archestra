@@ -33,6 +33,9 @@ export declare function corpusEvaluate(inputJson: string): string
 /** The system prompt `dreamer-curator-agent` gets for a scope: `"repo"` or `"personal"`. */
 export declare function curatorAgentSystemPrompt(scope: string): string
 
+/** The `DecisionSpec` JSON: the numbers of the Dreamer's decisions a host reads. */
+export declare function decisionSpec(): string
+
 /** The `Thresholds` JSON of the pipeline's own numbers. */
 export declare function defaultThresholds(): string
 
@@ -108,6 +111,12 @@ export declare function minerPrompt(sessionJson: string, partJson: string, prevR
 export declare function minerVersion(): string
 
 /**
+ * `AnswersRequest` JSON to `AnswersOutcome` JSON: a decision model's answers, read against
+ * the questions asked into typed answers, or why they are malformed.
+ */
+export declare function parseDecisionAnswers(requestJson: string): string
+
+/**
  * The Miner's answer to the prompt of `part_json` of `session_json` as `{ "record": Record }`
  * or `{ "skip": reason }` JSON. A fresh review of a piece that had a record passes that
  * record's `next_ids` as `id_floor_json` (`{ "task", "problem" }`), so no id is given twice.
@@ -128,6 +137,15 @@ export declare function readClaudeCodeSession(id: string, file: Buffer): string
 
 /** The `Entry[]` JSON of a `Record`, with an `EntryOrigin` JSON. */
 export declare function recordEntries(recordJson: string, originJson: string): string
+
+/** The positions of a `ReviewKey[]` JSON in the review order the proposals are listed in. */
+export declare function reviewOrder(keysJson: string): Array<number>
+
+/** `ScoreAskRequest` JSON to `ScoreAsk` JSON: the call that scores a routed proposal. */
+export declare function scoreAsk(requestJson: string): string
+
+/** `ScoreSettle` JSON to the `DecisionScore` JSON a proposal's body keeps. */
+export declare function scoreSettle(settleJson: string): string
 
 /**
  * The `Session[]` JSON of a `Session` JSON cut at its compactions: each piece is a session of
@@ -156,6 +174,15 @@ export declare function sinkResolve(inputJson: string): string
  * Fingerprints are SHA-256.
  */
 export declare function sinkSubmit(inputJson: string): string
+
+/**
+ * `TriageRequest` JSON to `TriagePlan` JSON: the piece's triage when it needs no call, else
+ * the call to make.
+ */
+export declare function triagePlan(requestJson: string): string
+
+/** `TriageSettle` JSON to `PieceTriage` JSON: what a planned triage call decides. */
+export declare function triageSettle(settleJson: string): string
 
 /** `WeighAnswer` JSON of a `WeightInputs` JSON: `w(I)` and its token budget `B`. */
 export declare function weigh(inputsJson: string, configJson?: string | undefined | null): string

@@ -5,6 +5,7 @@
 use dreamer_core::CanonicalRepo;
 use dreamer_core::checkout::TrackedFile;
 use dreamer_core::corpus::{Day, PieceFacts, PieceKey, Scope, ScopeStats, Window};
+use dreamer_core::decisions::{Answers, CitedInsight, Questions};
 use dreamer_core::eligibility::{Dismissal, EligibilityInput, RepoEvidence, TeamFloor, Workflow};
 use dreamer_core::fit::{Applied, Edit, FitRejection, GrowthLimit};
 use dreamer_core::lanes::{Embeddings, ItemVector, LanesInput};
@@ -295,6 +296,32 @@ pub struct ApplyEditsRequest {
 pub enum ApplyEditsOutcome {
     Applied(Applied),
     Rejected(FitRejection),
+}
+
+/// `scoreAsk`'s input: a routed proposal and the insights it cites.
+#[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ScoreAskRequest {
+    pub routed: Routed,
+    pub insights: Vec<CitedInsight>,
+}
+
+/// `parseDecisionAnswers`' outcome: the typed answers, or why the response is malformed.
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum AnswersOutcome {
+    Answers(Answers),
+    Malformed(String),
+}
+
+/// `parseDecisionAnswers`' input: the questions asked and the answers, keyed by name.
+#[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct AnswersRequest {
+    pub questions: Questions,
+    #[cfg_attr(test, ts(type = "Record<string, unknown>"))]
+    pub answers: serde_json::Map<String, serde_json::Value>,
 }
 
 #[cfg(test)]

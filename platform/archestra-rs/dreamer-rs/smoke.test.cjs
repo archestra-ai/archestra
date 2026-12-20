@@ -537,5 +537,60 @@ assert.throws(
   { code: "ARCHESTRA_DREAMER_NOT_FINISHED" },
 );
 
+// --- Decisions
+const spec = JSON.parse(dreamer.decisionSpec());
+assert.equal(spec.default_jev_model, "jev-1.16.0");
+const triage = JSON.parse(
+  dreamer.triagePlan(
+    JSON.stringify({
+      provider: "jev",
+      model: spec.default_jev_model,
+      render_version: "r",
+      rendered: "user: hi",
+      kept: null,
+      may_leave_empty: true,
+    }),
+  ),
+);
+assert.equal(triage.kind, "ask");
+const answers = JSON.parse(
+  dreamer.parseDecisionAnswers(
+    JSON.stringify({
+      questions: triage.questions,
+      answers: Object.fromEntries(
+        Object.keys(triage.questions).map((name) => [name, { type: "noul", noul: 0.1 }]),
+      ),
+    }),
+  ),
+).answers;
+const cost = { latencyMs: 1, inputTokens: 1, outputTokens: 0, costUsd: null };
+const settled = JSON.parse(
+  dreamer.triageSettle(
+    JSON.stringify({
+      identity: triage.identity,
+      may_leave_empty: true,
+      answer: { answered: { answers, cost } },
+    }),
+  ),
+);
+assert.equal(settled.verdict, "low_signal");
+assert.throws(() => dreamer.scoreAsk("{}"), { code: "ARCHESTRA_DREAMER_INVALID_INPUT" });
+assert.throws(
+  () =>
+    dreamer.scoreSettle(
+      JSON.stringify({ provider: "jev", model: "m", weight: 1, answers: {}, cost }),
+    ),
+  { code: "ARCHESTRA_DREAMER_INVALID_INPUT" },
+);
+assert.deepEqual(
+  dreamer.reviewOrder(
+    JSON.stringify([
+      { id: "a", weight: 0.2, review_score: null, support_pieces: 1 },
+      { id: "b", weight: 0.1, review_score: 0.5, support_pieces: 1 },
+    ]),
+  ),
+  [1, 0],
+);
+
 assert.deepEqual([...called].sort(), Object.keys(native).sort(), "every export is invoked");
 console.log("dreamer-rs smoke ok");

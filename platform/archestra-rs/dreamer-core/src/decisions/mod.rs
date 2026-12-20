@@ -326,14 +326,23 @@ mod tests {
 
     #[test]
     fn a_score_sum_within_the_tolerance_inclusive_is_renormalised() {
-        let q = score_question(5);
-        let at_the_bound = json!({"0": 0.33, "1": 0.33, "2": 0.33, "3": 0.0, "4": 0.0});
-        let read = parse(&q, score(at_the_bound)).unwrap();
-        let levels = read.score("quality").unwrap();
-        assert!((levels.iter().sum::<f64>() - 1.0).abs() < 1e-12);
-        assert!((levels[0] - 1.0 / 3.0).abs() < 1e-12);
-        let past = json!({"0": 0.5, "1": 0.52, "2": 0.0, "3": 0.0, "4": 0.0});
-        assert!(parse(&q, score(past)).is_err());
+        let q = score_question(3);
+        for edge in [
+            json!({"0": 0.33, "1": 0.33, "2": 0.33}),
+            json!({"0": 0.34, "1": 0.34, "2": 0.33}),
+        ] {
+            let read = parse(&q, score(edge.clone())).unwrap();
+            let levels = read.score("quality").unwrap();
+            assert!((levels.iter().sum::<f64>() - 1.0).abs() < 1e-12, "{edge}");
+        }
+        let read = parse(&q, score(json!({"0": 0.2, "1": 0.5, "2": 0.305}))).unwrap();
+        assert!((read.score("quality").unwrap()[0] - 0.2 / 1.005).abs() < 1e-12);
+        for past in [
+            json!({"0": 0.33, "1": 0.33, "2": 0.32}),
+            json!({"0": 0.34, "1": 0.34, "2": 0.34}),
+        ] {
+            assert!(parse(&q, score(past.clone())).is_err(), "{past}");
+        }
     }
 
     #[test]

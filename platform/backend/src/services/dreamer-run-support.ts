@@ -40,7 +40,7 @@ export function serialized(save: () => Promise<void>): () => Promise<void> {
 }
 
 /** A name or code that cannot carry session text or a secret. */
-export function plainToken(part: unknown): string | undefined {
+function plainToken(part: unknown): string | undefined {
   return typeof part === "string" && /^[A-Za-z0-9_.-]{1,60}$/.test(part)
     ? part
     : undefined;

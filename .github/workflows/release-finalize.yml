@@ -209,6 +209,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read # Check out the release tooling.
+      id-token: write # Mints the GitHub App token through workload federation.
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7.0.1
@@ -216,13 +217,14 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
-      # The App token makes the new pull request run ordinary CI.
+      # The App token makes the new pull request run ordinary CI. The
+      # Archestra Platform Releaser's workload federation policies trust this
+      # file on main and on each supported release branch.
       - name: Generate releaser token
         id: token
-        uses: archestra-ai/.github/actions/github-app-token@v1.50.0
+        uses: archestra-ai/.github/actions/github-app-token@v1.54.0
         with:
-          app-id: ${{ secrets.ARCHESTRA_RELEASER_GITHUB_APP_ID }}
-          private-key: ${{ secrets.ARCHESTRA_RELEASER_GITHUB_APP_PRIVATE_KEY }}
+          client-id: ${{ vars.ARCHESTRA_PLATFORM_RELEASER_GITHUB_APP_CLIENT_ID }}
           permission-contents: write
           permission-pull-requests: write
 

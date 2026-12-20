@@ -36,7 +36,7 @@ import urllib.parse
 import urllib.request
 
 # The GitHub App whose installation token the workflow pushes and opens with.
-AUTHOR = "archestra-releaser[bot]"
+AUTHOR = "archestra-automation-bot[bot]"
 BRANCH = re.compile(r"automation/docs-refresh/(main|release/[0-9]+\.[0-9]+)")
 BASE = re.compile(r"main|release/[0-9]+\.[0-9]+")
 MARKER = re.compile(r"\n*<!-- docs-refresh: (\{.*\}) -->\s*$", re.S)

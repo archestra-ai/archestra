@@ -2650,6 +2650,12 @@ export function AgentForm({
   // to pick.
   const hasCompleteLlmSelection =
     runtimeCards || Boolean(llmApiKeyId) === Boolean(llmModel);
+  // A saved agent can hold half a pair: a copy keeps its source's model but
+  // not the source's key. An edit that leaves the pair alone does not send it,
+  // and the backend keeps it, so only a new agent or a moved pair must be
+  // complete. The model control still asks for the missing half.
+  const llmSelectionBlocksSave =
+    !hasCompleteLlmSelection && (!persistedAgent || llmSelectionChanged);
   // Nothing provides a default command any more, so a new runtime or a new
   // image names its own. A saved runtime without one keeps its image's command.
   const needsRuntimeContainer =
@@ -3222,7 +3228,7 @@ export function AgentForm({
       toast.error("Complete the runtime setup before saving");
       return;
     }
-    if (!hasCompleteLlmSelection) {
+    if (llmSelectionBlocksSave) {
       toast.error(
         companyKeyId
           ? "Select a model for the selected API key"
@@ -3251,7 +3257,7 @@ export function AgentForm({
   }, [
     agent,
     name,
-    hasCompleteLlmSelection,
+    llmSelectionBlocksSave,
     requiredSubscriptionSatisfied,
     needsRuntimeContainer,
     runtimeModelIncompatibility,
@@ -3375,7 +3381,7 @@ export function AgentForm({
     !updateAgent.isPending &&
     (!showActivationSkills || readOnly || activationSkillsReady) &&
     requiredSubscriptionSatisfied &&
-    hasCompleteLlmSelection &&
+    !llmSelectionBlocksSave &&
     !needsRuntimeContainer &&
     !runtimeModelIncompatibility &&
     !accountLockProblem &&

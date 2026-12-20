@@ -33,6 +33,7 @@ const PACKED_DIR = vi.hoisted(
 // directory stands in for the image's /app/mfiles-vaf-add-on).
 vi.mock("@/config", async () =>
   (await import("@/test/mocks/config")).configModuleMock({
+    api: { version: "1.6.0-rc.7" },
     kb: {
       mfilesConnectorEnabled: true,
       mfilesVafAddOnPackageDir: PACKED_DIR,
@@ -109,7 +110,7 @@ describe("Archestra VAF Add On packed into the platform image", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  test("script bootstrap installs the packed package with the version's release tag as fallback ref", async () => {
+  test("script bootstrap installs the packed package with the platform release's tag as fallback ref", async () => {
     const response = await app.inject({
       method: "GET",
       url: "/api/mfiles-vaf-add-on/script",
@@ -120,7 +121,7 @@ describe("Archestra VAF Add On packed into the platform image", () => {
       "PackageUrl = 'http://localhost:3000/api/mfiles-vaf-add-on/package'",
     );
     expect(response.body).toContain(
-      `Ref = 'm-files-vaf-add-on-v${PACKED_VERSION}'`,
+      "Ref = 'platform-v1.6.0-rc.7'",
     );
     expect(response.body).not.toContain("BuildFromSource");
     expect(fetch).not.toHaveBeenCalled();

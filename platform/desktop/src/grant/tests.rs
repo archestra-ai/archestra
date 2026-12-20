@@ -275,6 +275,52 @@ fn a_dev_build_ends_its_sign_in_after_the_hour_also_where_the_deployment_gives_n
     assert_eq!(fake.lock().unwrap().revoked.len(), 1);
 }
 
+/// A dev build that gets this program as an update stops using the store at
+/// once: what an earlier build kept there (its sign-in, a setup's token) is
+/// neither read, written over nor removed, and nothing asks the person.
+#[test]
+fn an_updated_dev_build_never_calls_the_store_for_what_an_earlier_build_kept() {
+    let (origin, _fake) = serve();
+    let home = tempfile::tempdir().unwrap();
+    let remote = Remote::new(&origin).unwrap().with_home(home.path());
+    // What an earlier build kept: a sign-in in the store, and a setup's token.
+    secrets::memory::use_system_store_in_this_thread();
+    sign_in_for_tests(home.path(), &origin, "earlier@example.com");
+    let mut earlier = GrantFile::read(home.path(), &origin).unwrap().unwrap();
+    earlier.store = Store::System;
+    earlier.refresh_token = None;
+    fs::write(
+        grant_path(home.path(), &origin),
+        serde_json::to_vec(&earlier).unwrap(),
+    )
+    .unwrap();
+    secrets::write(&origin, "cli_rt_earlier").unwrap();
+    let kept = keep_token("s-earlier", "archestra_cst_earlier");
+    assert!(kept.starts_with(KEPT));
+
+    secrets::memory::be_a_dev_build_in_this_thread();
+    assert!(signed_in(home.path(), &origin).is_none());
+    assert!(matches!(
+        run(connect_token(home.path(), &remote)),
+        Err(GrantError::SignedOut(_))
+    ));
+    assert_eq!(secrets::read(&origin).unwrap(), None);
+    assert!(secrets::write(&origin, "cli_rt_dev").is_err());
+    secrets::delete(&origin).unwrap();
+    assert_eq!(kept_token(&kept).unwrap(), None);
+    forget_kept(&kept);
+    // The store still holds what the earlier build kept, untouched.
+    let items = secrets::memory::items();
+    assert_eq!(
+        items.get(&origin).map(String::as_str),
+        Some("cli_rt_earlier")
+    );
+    assert_eq!(
+        items.get(&kept_account("s-earlier")).map(String::as_str),
+        Some("archestra_cst_earlier")
+    );
+}
+
 #[test]
 fn a_marker_names_its_setup() {
     let token = marker("6b7c5c1e-0000-4000-8000-000000000001");

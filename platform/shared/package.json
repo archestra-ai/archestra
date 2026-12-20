@@ -24,6 +24,7 @@
     "./connection-setup": "./connection-setup.ts",
     "./citation-quotes": "./citation-quotes.ts",
     "./dreamer": "./dreamer.ts",
+    "./dreamer-decisions": "./dreamer-decisions.ts",
     "./e2e-test-ids": "./e2e-test-ids.ts",
     "./error-reporting": "./error-reporting.ts",
     "./fixed-roles": "./fixed-roles.ts",

@@ -111,7 +111,7 @@ jobs:
       client-id: ${{ vars.ARCHESTRA_PLATFORM_RELEASER_GITHUB_APP_CLIENT_ID }}
       target-branch: ${{ github.ref_name }}
       skip-github-pull-request: true
-      # archestra-releaser (Archestra Platform Releaser) trusts this file on
+      # Archestra Platform Releaser trusts this file on
       # main and each supported release/X.Y; the environment keeps every other
       # branch out.
       environment: releaser
@@ -122,7 +122,7 @@ jobs:
     # The fixture skips release-policy and create-releases.
     if: ${{ !cancelled() && (inputs.handoff-fixture || needs.create-releases.result == 'success') }}
     runs-on: ubuntu-latest
-    # main and release/* only (archestra-releaser's federation policies trust
+    # main and release/* only (archestra-platform-releaser's federation policies trust
     # no other branch), so the handoff fixture is dispatched from one of those too.
     environment:
       name: releaser
@@ -349,7 +349,7 @@ jobs:
     if: ${{ needs.release-please.outputs.platform_should_publish == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # main and release/* only: archestra-releaser's federation policies trust no other branch.
+    # main and release/* only: archestra-platform-releaser's federation policies trust no other branch.
     environment:
       name: releaser
       deployment: false # A branch gate; nothing is deployed.
@@ -432,7 +432,7 @@ jobs:
       client-id: ${{ vars.ARCHESTRA_PLATFORM_RELEASER_GITHUB_APP_CLIENT_ID }}
       target-branch: ${{ github.ref_name }}
       skip-github-release: true
-      # archestra-releaser (Archestra Platform Releaser) trusts this file on
+      # Archestra Platform Releaser trusts this file on
       # main and each supported release/X.Y; the environment keeps every other
       # branch out.
       environment: releaser
@@ -631,7 +631,7 @@ jobs:
     # attestations first.
     if: ${{ needs.release-please.outputs.platform_should_publish == 'true' }}
     runs-on: ubuntu-latest
-    # main and release/* only: archestra-releaser's federation policies trust no other branch.
+    # main and release/* only: archestra-platform-releaser's federation policies trust no other branch.
     environment:
       name: releaser
       deployment: false # A branch gate; nothing is deployed.
@@ -794,7 +794,7 @@ jobs:
     uses: archestra-ai/.github/.github/workflows/release-publish.yml@e4b8b7cb0f96d4bc4b66bf76f0ce2d770402ce9b # v2.0.0
     with:
       client-id: ${{ vars.ARCHESTRA_PLATFORM_RELEASER_GITHUB_APP_CLIENT_ID }}
-      # main and release/* only: archestra-releaser's federation policies trust no other branch.
+      # main and release/* only: archestra-platform-releaser's federation policies trust no other branch.
       environment: releaser
       project: archestra
       version: ${{ needs.release-please.outputs.platform_version }}
@@ -927,7 +927,7 @@ jobs:
     uses: archestra-ai/.github/.github/workflows/release-publish.yml@e4b8b7cb0f96d4bc4b66bf76f0ce2d770402ce9b # v2.0.0
     with:
       client-id: ${{ vars.ARCHESTRA_PLATFORM_RELEASER_GITHUB_APP_CLIENT_ID }}
-      # main and release/* only: archestra-releaser's federation policies trust no other branch.
+      # main and release/* only: archestra-platform-releaser's federation policies trust no other branch.
       environment: releaser
       project: archestra
       version: 0.0.0-smoke.${{ github.run_id }}

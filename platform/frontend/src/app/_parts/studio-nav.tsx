@@ -8,16 +8,13 @@ import {
   CircleDollarSign,
   Database,
   DoorOpen,
-  Files,
   FolderKanban,
   Gauge,
-  KeyRound,
   Layers,
   type LucideIcon,
   MessageCircle,
   MessagesSquare,
   Network,
-  Plug,
   Puzzle,
   Route,
   Settings,
@@ -103,12 +100,8 @@ export interface NavGroup {
   /** Stable React key, and the group's name in code regardless of its label. */
   id: string;
   /**
-   * Section heading above the group's rows, in title case — the acronyms keep
-   * their caps because that is how they are spelled, not a style applied to
-   * them.
-   *
-   * Omitted for the closing group, which holds the app-wide rows that belong
-   * to no section — it is separated by space alone.
+   * Section heading above the group's rows. The studio sidebar uses none: its
+   * rows name themselves, so groups are separated by space alone.
    */
   label?: string;
   items: NavItem[];
@@ -184,7 +177,6 @@ export const chatsNavItems: NavItem[] = [
 export const contentNavGroups: NavGroup[] = [
   {
     id: "agents",
-    label: "Agents",
     items: [
       {
         title: "Agents",
@@ -223,7 +215,6 @@ export const contentNavGroups: NavGroup[] = [
   },
   {
     id: "mcp",
-    label: "MCP",
     items: [
       {
         title: "MCP Registry",
@@ -245,7 +236,6 @@ export const contentNavGroups: NavGroup[] = [
   },
   {
     id: "llm",
-    label: "LLM",
     items: [
       {
         // Subscriptions & API Keys and Models share a tab bar, so one row
@@ -262,18 +252,12 @@ export const contentNavGroups: NavGroup[] = [
         dotKey: "nav:model-providers",
       },
       {
-        // Exact match: the pages nested below are rows of their own, so a
-        // prefix match would light this row on Virtual Keys too.
+        // Covers its keys' pages too: virtual keys are listed on LLM Proxy.
         title: "LLM Proxy",
         url: "/llm/proxy",
         icon: Network,
-        customIsActive: (pathname: string) => pathname === "/llm/proxy",
-      },
-      {
-        title: "Virtual Keys",
-        url: "/llm/proxy/virtual-keys",
-        icon: KeyRound,
-        nested: true,
+        customIsActive: (pathname: string) =>
+          pathname === "/llm/proxy" || pathname.startsWith("/llm/proxy/"),
       },
       {
         title: "Model Pools",
@@ -312,33 +296,19 @@ export const contentNavGroups: NavGroup[] = [
   },
   {
     id: "knowledge",
-    // Its rows are the three Knowledge tabs. "Knowledge Bases" keeps the name
-    // the rest of the product uses (page title, docs, API) rather than
-    // shortening to "Bases" under the heading.
-    label: "Knowledge",
+    // One row: knowledge bases, connectors and files are tabs of one page.
     items: [
       {
-        title: "Connectors",
-        tooltipLabel: "Knowledge Connectors",
-        url: "/knowledge/connectors",
-        icon: Plug,
-        customIsActive: (pathname: string) =>
-          pathname.startsWith("/knowledge/connectors"),
-      },
-      {
-        title: "Files",
-        tooltipLabel: "Knowledge Files",
-        url: "/knowledge/files",
-        icon: Files,
-        customIsActive: (pathname: string) =>
-          pathname.startsWith("/knowledge/files"),
-      },
-      {
-        title: "Knowledge Bases",
-        url: "/knowledge/knowledge-bases",
+        title: "Knowledge Base",
+        url: "/knowledge",
         icon: Database,
         customIsActive: (pathname: string) =>
-          pathname.startsWith("/knowledge/knowledge-bases"),
+          pathname === "/knowledge" || pathname.startsWith("/knowledge/"),
+        permissionUrls: [
+          "/knowledge/knowledge-bases",
+          "/knowledge/connectors",
+          "/knowledge/files",
+        ],
       },
     ],
   },
@@ -346,7 +316,6 @@ export const contentNavGroups: NavGroup[] = [
     // Looking back at what happened: what was used and what it cost, and
     // every event.
     id: "insights",
-    label: "Insights",
     items: [
       {
         title: "Usage",

@@ -74,6 +74,7 @@ import { useAppIconLogo } from "@/lib/hooks/use-app-name";
 import { useConnectNavigation } from "@/lib/hooks/use-connect-navigation";
 import { useOnce } from "@/lib/hooks/use-once";
 import { usePathname, useSearchParams } from "@/lib/navigation";
+import { sidebarPathname } from "@/lib/next-pages";
 import type { NavDotKey } from "@/lib/onboarding/nav-onboarding";
 import { useNavOnboarding } from "@/lib/onboarding/use-nav-onboarding";
 import { cn } from "@/lib/utils/tailwind";
@@ -511,7 +512,8 @@ const NavSecondary = ({
 };
 
 export function AppSidebar() {
-  const pathname = usePathname();
+  // A redesigned page under /next selects its old page's item.
+  const pathname = sidebarPathname(usePathname());
   const searchParams = useSearchParams();
   const isAuthenticated = useIsAuthenticated();
   // SPDX-SnippetBegin

@@ -34,10 +34,12 @@ for (const shot of selected) {
         { name: DOCS_SCREENSHOT_COOKIE, value: "1", url: ARCHESTRA_URL },
       ]);
       // next-themes reads the theme before first paint. The sidebar is always
-      // collapsed, so every shot gives the page the full width.
+      // collapsed, so every shot gives the page the full width. The docs show
+      // the old pages until they are reshot on the redesigned ones (/next).
       await page.addInitScript((value) => {
         window.localStorage.setItem("theme", value);
         window.localStorage.setItem("archestra-sidebar-open", "false");
+        window.localStorage.setItem("archestra-old-pages", "1");
       }, theme);
 
       await shot.beforeNavigate?.(page, seed);

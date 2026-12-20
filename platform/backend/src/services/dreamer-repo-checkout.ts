@@ -704,8 +704,8 @@ async function removeTree(root: string): Promise<void> {
 }
 
 /**
- * A detached working tree at `commitSha` with its history (`fetchHistory`)
- * and all its blobs, so the agent reads history offline. The token travels
+ * A detached working tree at `commitSha` with the last `HISTORY_DEPTH`
+ * commits, deepened when it fits (`deepenHistory`), and all their blobs, so the agent reads history offline. The token travels
  * only in the environment of the fetch, never in the repository's config.
  * A clone that would grow past `maxBytes` stops: the fetch when its objects
  * do, the checkout before it starts.
@@ -721,7 +721,7 @@ async function clone(params: {
 }): Promise<void> {
   const { directory, git, maxBytes } = params;
   const local = { timeoutMs: LOCAL_GIT_TIMEOUT_MS };
-  await fetchHistory(params);
+  await fetchCommit({ ...params, depth: HISTORY_DEPTH });
   // A listing can dwarf the blobs it sizes: it is tallied as it streams.
   const room = maxBytes - (await treeBytes(directory));
   const tally = new BlobBytesTally();
@@ -731,6 +731,16 @@ async function clone(params: {
   });
   if (tally.bytes > room)
     throw new Error("The checkout would exceed the cache's room for a clone");
+  // The working tree's room is kept: history only takes what is left.
+  if (params.historySince !== null)
+    await deepenHistory({
+      ...params,
+      since: params.historySince,
+      maxBytes: Math.min(
+        Math.floor(maxBytes * HISTORY_MAX_BYTES_SHARE),
+        maxBytes - tally.bytes,
+      ),
+    });
   await git(
     [
       "-C",
@@ -753,35 +763,31 @@ async function clone(params: {
 }
 
 /**
- * A new repository in `directory` holding `commitSha` with its last
- * `HISTORY_DEPTH` commits, deepened to every commit since `historySince`.
- * A shallow boundary commit's lines blame to it whatever their real date,
- * so the deepening goes one commit past the first boundary within reach.
- * The deepening is bounded by its own share of the room and time: past
- * either, the clone is fetched again to the depth alone, and lines edited
- * before its boundary stay unknown to blame.
+ * Deepens the clone in `directory`, at `HISTORY_DEPTH`, to every commit
+ * since `since`. A shallow boundary commit's lines blame to it whatever
+ * their real date, so the deepening goes one commit past the first
+ * boundary within reach. The repository may grow to `maxBytes`, within
+ * `DEEPEN_TIMEOUT_MS`: past either, the clone is fetched again to the depth
+ * alone, and lines edited before its boundary stay unknown to blame.
  */
-async function fetchHistory(params: {
+async function deepenHistory(params: {
   directory: string;
   url: string;
   commitSha: string;
-  historySince: Date | null;
+  since: Date;
   git: GitRun;
   maxBytes: number;
 }): Promise<void> {
-  const { directory, historySince } = params;
-  await fetchCommit({ ...params, depth: HISTORY_DEPTH });
-  if (historySince === null) return;
+  const { directory, since, maxBytes } = params;
   // `--shallow-since` sets the boundary rather than deepening it: a history
   // already past the moment is kept as it is.
-  if (await reachesBack({ ...params, since: historySince })) return;
-  const maxBytes = Math.floor(params.maxBytes * HISTORY_MAX_BYTES_SHARE);
+  if (await reachesBack(params)) return;
   if ((await treeBytes(directory)) > maxBytes) return;
   const deepen = { ...params, maxBytes, timeoutMs: DEEPEN_TIMEOUT_MS };
   try {
     await fetchMore({
       ...deepen,
-      shallow: `--shallow-since=${historySince.toISOString()}`,
+      shallow: `--shallow-since=${since.toISOString()}`,
     });
     await fetchMore({ ...deepen, shallow: "--deepen=1" });
     // The fetch is checked as it grows only now and then: a fast one is
@@ -791,7 +797,7 @@ async function fetchHistory(params: {
   } catch (error) {
     if (error instanceof GitError && error.authRequired) throw error;
     logger.info(
-      { err: error, since: historySince.toISOString() },
+      { err: error, since: since.toISOString() },
       "[dreamer] The checkout's history stays at its depth",
     );
     // A stopped fetch leaves partial packs: the clone starts over.

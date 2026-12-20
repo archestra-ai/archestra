@@ -75,4 +75,18 @@ function Button({
   );
 }
 
-export { Button, buttonVariants, type ButtonProps };
+/**
+ * A bare `<button>` with no look of its own, for surfaces that are buttons
+ * but don't read as one: a whole choice card, a tile, a "?" glyph. Anything
+ * that looks like a button (a label, an icon in a box) is a `Button`.
+ * Defaults `type` to "button", so it never submits a form by accident.
+ */
+function PlainButton({
+  type = "button",
+  ...props
+}: React.ComponentProps<"button">) {
+  // oxlint-disable-next-line archestra/no-raw-button, react/button-has-type -- the kit's one bare button; `type` defaults to "button"
+  return <button type={type} {...props} />;
+}
+
+export { Button, buttonVariants, PlainButton, type ButtonProps };

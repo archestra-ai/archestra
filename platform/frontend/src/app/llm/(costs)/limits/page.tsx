@@ -3,15 +3,11 @@
 import type { archestraApiTypes } from "@archestra/shared";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
-  Activity,
-  ArrowRightLeft,
   Bot,
   Boxes,
   Building2,
   CircleDollarSign,
-  Coins,
   Edit,
-  Info,
   Key,
   KeyRound,
   Lock,
@@ -19,7 +15,6 @@ import {
   MessageSquareText,
   Plus,
   RotateCcw,
-  ShieldCheck,
   Trash2,
   User,
   Users,
@@ -27,15 +22,10 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSetCostsAction } from "@/app/llm/(costs)/layout";
-import { AdvancedLabelsSection } from "@/components/advanced-labels-section";
-import { AdvancedSection } from "@/components/advanced-section";
 import { AgentIcon } from "@/components/agent-icon";
-import type { ProfileLabel, ProfileLabelsRef } from "@/components/agent-labels";
-import { AgentSelector } from "@/components/agent-selector";
 import { ModelSelectorLogo } from "@/components/ai-elements/model-selector";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 import { EntityLabelFilter } from "@/components/entity-label-filter";
-import { EnvironmentSelector } from "@/components/environment-selector";
 import { EstimatedAmount } from "@/components/estimated-amount";
 import {
   CollectionFilters,
@@ -43,60 +33,29 @@ import {
   FilterSelect,
   filterControlClass,
 } from "@/components/filter-bar";
-import { FormDialog } from "@/components/form-dialog";
 import { useSelectedLabels } from "@/components/label-select";
 import { LabelTags } from "@/components/label-tags";
-import {
-  type LimitCleanupInterval as BudgetCleanupInterval,
-  CLEANUP_INTERVAL_LABELS,
-  DEFAULT_LIMIT_CLEANUP_INTERVAL,
-  LimitCleanupIntervalSelect,
-} from "@/components/limit-cleanup-interval-select";
-import Link from "@/components/link";
-import { LlmModelPicker } from "@/components/llm-model-picker";
+import { CLEANUP_INTERVAL_LABELS } from "@/components/limit-cleanup-interval-select";
 import { QueryLoadError } from "@/components/query-load-error";
-import { RemoteUserSelect } from "@/components/remote-user-select";
 import { TableRowActions } from "@/components/table-row-actions";
-import { TeamSelect } from "@/components/team-select";
 import { Badge } from "@/components/ui/badge";
 import { BulkActions } from "@/components/ui/bulk-actions-bar";
 import { BulkActionsScope } from "@/components/ui/bulk-actions-context";
 import { createSelectColumn } from "@/components/ui/bulk-select-column";
-import { Button } from "@/components/ui/button";
 import { DataTable } from "@/components/ui/data-table";
-import {
-  DialogBody,
-  DialogForm,
-  DialogStickyFooter,
-} from "@/components/ui/dialog";
-import { FieldDescription } from "@/components/ui/field-description";
-import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { PermissionButton } from "@/components/ui/permission-button";
-import { SearchableSelect } from "@/components/ui/searchable-select";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
-import { VirtualKeySearchableSelect } from "@/components/virtual-key-searchable-select";
 import { useAgentOptionsByIds } from "@/lib/agent-options.query";
 import { reportBulkOutcome } from "@/lib/bulk-action";
 import {
   type DefaultUserLimit,
-  useCreateDefaultUserLimit,
   useDefaultUserLimits,
   useDeleteDefaultUserLimit,
-  useUpdateDefaultUserLimit,
   useUserLimitUsageTop,
 } from "@/lib/default-user-limit.query";
 import {
@@ -114,178 +73,31 @@ import {
 import { useTeamLimitAccess } from "@/lib/limits-access";
 import {
   useBulkDeleteLimits,
-  useCreateLimit,
   useDeleteLimit,
   useLimits,
   useResetLimitUsage,
-  useUpdateLimit,
 } from "@/lib/limits.query";
 import { useLlmModelOptions } from "@/lib/llm-models.query";
 import { useMemberOptionsReferences } from "@/lib/member-options.query";
 import { useOauthClients } from "@/lib/oauth-clients.query";
-import { useOrganization } from "@/lib/organization.query";
 import { logoNameForProvider } from "@/lib/provider-logos";
 import { useTeams } from "@/lib/teams/team.query";
 import { cn } from "@/lib/utils/tailwind";
 import { useAllVirtualApiKeys } from "@/lib/virtual-api-keys.query";
 
-type LimitData = archestraApiTypes.GetLimitsResponses["200"][number];
-type LimitCleanupInterval = BudgetCleanupInterval | "minute";
 type LimitEntityType = archestraApiTypes.CreateLimitData["body"]["entityType"];
-/** What "Apply to" offers: every limit target, plus the default user limit. */
-type FormEntityType = LimitEntityType | typeof DEFAULT_USER_LIMIT_SCOPE;
 type TableRow = LimitTableRow<LimitData>;
-type UsageStatus = "safe" | "warning" | "danger";
-type UsageSummary = {
-  percentage: number;
-  status: UsageStatus;
-  actualUsage: number;
-  actualLimit: number;
-};
 
 const canBulkDeleteLimit = (limit: LimitData) => limit.entityType !== "user";
 
 const ORG_SET_LIMIT_HINT =
   "Your team’s ceiling is managed by an organization limit manager or a parent team admin.";
 
-type LimitFormState = {
-  behavior: "hard" | "soft";
-  limitType: "token_cost" | "requests" | "tokens";
-  entityType: FormEntityType;
-  entityId: string;
-  limitValue: string;
-  cleanupInterval: LimitCleanupInterval;
-  hasExplicitInterval: boolean;
-  models: string[];
-  isAllModels: boolean;
-  labels: ProfileLabel[];
-  reason: string;
-};
-
-const DEFAULT_FORM_STATE: LimitFormState = {
-  behavior: "hard",
-  limitType: "token_cost",
-  entityType: "organization",
-  entityId: "",
-  limitValue: "",
-  cleanupInterval: DEFAULT_LIMIT_CLEANUP_INTERVAL,
-  hasExplicitInterval: false,
-  models: [],
-  isAllModels: true,
-  labels: [],
-  reason: "",
-};
-
 const MAX_VISIBLE_MODEL_BADGES = 3;
 
-const ENTITY_TYPE_ITEMS: Array<{
-  value: FormEntityType;
-  label: string;
-  description: string;
-  icon: React.ReactNode;
-}> = [
-  {
-    value: "organization",
-    label: "Organization",
-    description: "A shared spend limit across your organization.",
-    icon: <Building2 className="h-4 w-4 shrink-0 text-muted-foreground" />,
-  },
-  {
-    value: "team",
-    label: "Team",
-    description:
-      "Caps the combined spend of every agent and LLM proxy in a team.",
-    icon: <Users className="h-4 w-4 shrink-0 text-muted-foreground" />,
-  },
-  {
-    value: "agent",
-    label: "Agent",
-    description: "Caps spend for a single agent.",
-    icon: (
-      <AgentIcon
-        icon={null}
-        fallbackType="agent"
-        className="h-4 w-4 shrink-0 text-muted-foreground"
-      />
-    ),
-  },
-  {
-    value: "user",
-    label: "User",
-    description: "Caps one user's spend across the whole organization.",
-    icon: <User className="h-4 w-4 shrink-0 text-muted-foreground" />,
-  },
-  {
-    value: DEFAULT_USER_LIMIT_SCOPE,
-    label: "Default user limit",
-    description: "Caps each user's spend, in all environments or in one.",
-    icon: <UsersRound className="h-4 w-4 shrink-0 text-muted-foreground" />,
-  },
-  {
-    value: "virtual_key",
-    label: "Virtual Key",
-    description:
-      "Caps spend for requests made with a specific virtual API key.",
-    icon: <Key className="h-4 w-4 shrink-0 text-muted-foreground" />,
-  },
-  {
-    value: "llm_oauth_client",
-    label: "LLM OAuth Client",
-    description:
-      "Caps spend for requests made by an application through an LLM OAuth client.",
-    icon: <KeyRound className="h-4 w-4 shrink-0 text-muted-foreground" />,
-  },
-  {
-    value: "environment",
-    label: "Environment",
-    description:
-      "Caps the combined spend of all users in a deployment environment (e.g. production).",
-    icon: <Boxes className="h-4 w-4 shrink-0 text-muted-foreground" />,
-  },
-];
-
-function formatCurrency(value: number, fractionDigits = 0) {
-  return new Intl.NumberFormat("en-US", {
-    style: "currency",
-    currency: "USD",
-    minimumFractionDigits: fractionDigits,
-    maximumFractionDigits: fractionDigits,
-  }).format(value);
-}
-
-function getLimitValuePlaceholder(
-  unit: LimitFormState["limitType"],
-  interval: LimitCleanupInterval,
-) {
-  const examples: Record<
-    LimitCleanupInterval,
-    [spend: number, requests: number, tokens: number]
-  > = {
-    minute: [1, 60, 100_000],
-    "1h": [10, 1_000, 1_000_000],
-    "12h": [50, 5_000, 5_000_000],
-    "24h": [100, 10_000, 10_000_000],
-    calendar_day: [100, 10_000, 10_000_000],
-    "1w": [500, 50_000, 50_000_000],
-    calendar_week_sunday: [500, 50_000, 50_000_000],
-    calendar_week_monday: [500, 50_000, 50_000_000],
-    "1m": [2_000, 200_000, 200_000_000],
-    calendar_month: [2_000, 200_000, 200_000_000],
-  };
-  const [spend, requests, tokens] = examples[interval];
-  const amount =
-    unit === "token_cost" ? spend : unit === "requests" ? requests : tokens;
-  return `e.g. ${amount.toLocaleString("en-US")}`;
-}
-
 import {
-  ALL_ENVIRONMENTS_SCOPE,
-  availableDefaultLimitScopes,
   DEFAULT_USER_LIMIT_SCOPE,
   defaultLimitDeleteDescription,
-  defaultLimitEnvironmentId,
-  defaultLimitNotice,
-  defaultLimitScope,
   defaultLimitScopeName,
   defaultLimitWhoIsLimited,
   type LimitTableRow,
@@ -293,9 +105,31 @@ import {
   mergeLimitRows,
 } from "./_parts/default-limit-rows.utils";
 import {
+  LimitFormDialog,
+  type LimitFormTarget,
+  LimitKindLabel,
+} from "./_parts/limit-form-dialog";
+import {
   type LimitFilterModel,
   LimitModelFilter,
 } from "./_parts/limit-model-filter";
+import {
+  formatCurrency,
+  formatLimitAmount,
+  formatNextLimitReset,
+  formatResetDate,
+  getLimitInterval,
+  getLimitModels,
+  getNextCalendarResetDate,
+  getUsageStatus,
+  isCalendarCleanupInterval,
+  isResettableLimit,
+  type LimitData,
+  limitMetricLabel,
+  USAGE_STATUSES,
+  type UsageStatus,
+  type UsageSummary,
+} from "./_parts/limit-rules.utils";
 import {
   UserLimitsOverview,
   type UserLimitsOverviewHandle,
@@ -307,6 +141,8 @@ import {
   pluralUsers,
   STATUS_META,
 } from "./_parts/user-limits-shared";
+
+export { getLimitModels };
 
 export default function LimitsPage() {
   const setActionButton = useSetCostsAction();
@@ -336,8 +172,6 @@ export default function LimitsPage() {
     ],
     [access.teams, access.globalCreate, access.globalRead, allTeams],
   );
-  const createTeams = access.globalCreate ? teams : access.managedTeams;
-  const { data: organization } = useOrganization();
   const { data: members = EMPTY_ENTITY_OPTIONS } = useMemberOptionsReferences({
     ids: limits
       .filter((limit) => limit.entityType === "user")
@@ -383,13 +217,9 @@ export default function LimitsPage() {
   // environment, so both lists must be in before either is shown.
   const isDefaultLimitsLoading = isDefaultsLoading || isEnvironmentsLoading;
   const { data: modelsWithApiKeys = [] } = useLlmModelOptions();
-  const createLimit = useCreateLimit();
-  const updateLimit = useUpdateLimit();
   const deleteLimit = useDeleteLimit();
   const resetLimitUsage = useResetLimitUsage();
   const bulkDeleteLimits = useBulkDeleteLimits();
-  const createDefaultLimit = useCreateDefaultUserLimit();
-  const updateDefaultLimit = useUpdateDefaultUserLimit();
   const deleteDefaultLimit = useDeleteDefaultUserLimit();
   const overviewRef = useRef<UserLimitsOverviewHandle>(null);
 
@@ -429,11 +259,8 @@ export default function LimitsPage() {
   const [defaultToDelete, setDefaultToDelete] =
     useState<DefaultUserLimit | null>(null);
   const [isBulkDeleteDialogOpen, setIsBulkDeleteDialogOpen] = useState(false);
-  const [isCreateDialogOpen, setIsCreateDialogOpen] = useState(false);
-  const [formState, setFormState] =
-    useState<LimitFormState>(DEFAULT_FORM_STATE);
-  const labelsRef = useRef<ProfileLabelsRef>(null);
-  const limitValueRef = useRef<HTMLInputElement>(null);
+  // The open "Create limit" dialog; each Add starts the form over.
+  const [createSession, setCreateSession] = useState<number | null>(null);
 
   const editId = searchParams.get("edit");
   // The list is unfiltered and unpaginated, so every limit the `edit` param can
@@ -462,17 +289,6 @@ export default function LimitsPage() {
     [limits],
   );
 
-  const modelOptions = useMemo(
-    () =>
-      modelsWithApiKeys.map((model) => ({
-        value: model.modelId,
-        model: model.modelId,
-        provider: model.provider,
-        pricePerMillionInput: model.pricePerMillionInput ?? "0",
-        pricePerMillionOutput: model.pricePerMillionOutput ?? "0",
-      })),
-    [modelsWithApiKeys],
-  );
   const filterModels = useMemo(
     () =>
       modelsWithApiKeys.map((model) => ({
@@ -505,19 +321,11 @@ export default function LimitsPage() {
     return counts;
   }, [llmLimits, defaultUserLimits, filterModels]);
 
-  const canCreateGlobally = access.globalCreate;
-  const firstManagedTeamId = access.managedTeams[0]?.id;
   const handleCreateOpen = useCallback(() => {
     closeEditDialog();
     setEditingDefault(null);
-    setFormState({
-      ...DEFAULT_FORM_STATE,
-      entityType: canCreateGlobally ? "organization" : "team",
-      entityId: canCreateGlobally ? "" : (firstManagedTeamId ?? ""),
-      labels: [],
-    });
-    setIsCreateDialogOpen(true);
-  }, [closeEditDialog, canCreateGlobally, firstManagedTeamId]);
+    setCreateSession(Date.now());
+  }, [closeEditDialog]);
 
   const allowsCreate = access.allows("create");
   useEffect(() => {
@@ -535,66 +343,20 @@ export default function LimitsPage() {
     return () => setActionButton(null);
   }, [handleCreateOpen, setActionButton, allowsCreate]);
 
-  const buildEditFormState = useCallback((limit: LimitData): LimitFormState => {
-    const models = getLimitModels(limit);
-    const isAllModels = models.length === 0;
-
-    return {
-      behavior: limit.behavior ?? "hard",
-      limitType:
-        limit.limitType === "requests_per_minute"
-          ? "requests"
-          : limit.limitType === "tokens_per_minute"
-            ? "tokens"
-            : (limit.limitType as LimitFormState["limitType"]),
-      entityType: limit.entityType,
-      entityId: limit.entityType === "organization" ? "" : limit.entityId,
-      limitValue: String(limit.limitValue),
-      cleanupInterval: getLimitInterval(limit),
-      hasExplicitInterval: true,
-      models: isAllModels ? [] : models,
-      isAllModels,
-      // A limit read before labels existed carries none; the labels field
-      // shows open now, so it needs a list.
-      labels: limit.labels ?? [],
-      reason: limit.reason ?? "",
-    };
-  }, []);
-
-  // Seed the edit form exactly once per opened limit — row clicks and deep
-  // links share this path. Refetching must not wipe in-progress edits.
-  const seededEditIdRef = useRef<string | null>(null);
+  // A deep link or a row click opened a limit: it replaces a default or a
+  // new limit open in the same dialog.
+  const editingLimitId = editingLimit?.id;
   useEffect(() => {
-    if (!editingLimit) {
-      seededEditIdRef.current = null;
-      return;
-    }
-    if (seededEditIdRef.current === editingLimit.id) {
-      return;
-    }
-    seededEditIdRef.current = editingLimit.id;
-    // A deep link or a row click opened a limit: it replaces a default being
-    // edited in the same dialog.
+    if (!editingLimitId) return;
     setEditingDefault(null);
-    setFormState(buildEditFormState(editingLimit));
-  }, [editingLimit, buildEditFormState]);
+    setCreateSession(null);
+  }, [editingLimitId]);
 
   const openDefaultEditDialog = useCallback(
     (limit: DefaultUserLimit) => {
       closeEditDialog();
-      setIsCreateDialogOpen(false);
+      setCreateSession(null);
       setEditingDefault(limit);
-      const models = limit.model ?? [];
-      setFormState({
-        ...DEFAULT_FORM_STATE,
-        entityType: DEFAULT_USER_LIMIT_SCOPE,
-        entityId: defaultLimitScope(limit),
-        limitValue: String(limit.limitValue),
-        cleanupInterval: limit.cleanupInterval,
-        hasExplicitInterval: true,
-        models,
-        isAllModels: models.length === 0,
-      });
     },
     [closeEditDialog],
   );
@@ -605,14 +367,6 @@ export default function LimitsPage() {
   const organizationDefaultAmount = organizationDefault
     ? formatLimit(organizationDefault.limitValue)
     : undefined;
-  const defaultLimitScopes = useMemo(
-    () =>
-      availableDefaultLimitScopes({
-        defaults: defaultUserLimits,
-        environments,
-      }),
-    [defaultUserLimits, environments],
-  );
 
   const getEntityLabel = useCallback(
     (limit: Pick<LimitData, "entityType" | "entityId">) => {
@@ -680,21 +434,6 @@ export default function LimitsPage() {
     return <Icon className={iconClassName} />;
   }, []);
 
-  const getUsageStatus = useCallback((limit: LimitData): UsageSummary => {
-    const actualUsage =
-      limit.throughputUsage?.currentUsage ??
-      (limit.modelUsage ?? []).reduce((sum, usage) => sum + usage.cost, 0);
-    const actualLimit = limit.limitValue;
-    const percentage = actualLimit > 0 ? (actualUsage / actualLimit) * 100 : 0;
-    if (percentage >= 90) {
-      return { percentage, status: "danger", actualUsage, actualLimit };
-    }
-    if (percentage >= 75) {
-      return { percentage, status: "warning", actualUsage, actualLimit };
-    }
-    return { percentage, status: "safe", actualUsage, actualLimit };
-  }, []);
-
   const filteredLimits = useMemo(() => {
     return llmLimits.filter((limit) => {
       const usageStatus = getUsageStatus(limit).status;
@@ -744,7 +483,6 @@ export default function LimitsPage() {
     modelFilter,
     statusFilter,
     unitsFilter,
-    getUsageStatus,
     selectedLabels,
   ]);
 
@@ -1046,7 +784,6 @@ export default function LimitsPage() {
       getEntityIcon,
       getEntityLabel,
       getEntityScopeLabel,
-      getUsageStatus,
       modelByModelId,
       openEditDialog,
       openDefaultEditDialog,
@@ -1065,7 +802,7 @@ export default function LimitsPage() {
     };
     for (const limit of llmLimits) counts[getUsageStatus(limit).status] += 1;
     return counts;
-  }, [llmLimits, getUsageStatus]);
+  }, [llmLimits]);
   const appliedToCounts = useMemo(() => {
     const counts: Record<string, number> = {};
     for (const limit of llmLimits) {
@@ -1098,27 +835,15 @@ export default function LimitsPage() {
       }),
     [updateQueryParams],
   );
-  const shouldShowDefaultUserLimitNotice =
-    access.globalRead &&
-    formState.entityType === "user" &&
-    defaultUserLimits.length > 0;
-
-  const isDefaultForm = formState.entityType === DEFAULT_USER_LIMIT_SCOPE;
-  const isEditing = Boolean(editingLimit || editingDefault);
-  const isSaving =
-    createLimit.isPending ||
-    updateLimit.isPending ||
-    createDefaultLimit.isPending ||
-    updateDefaultLimit.isPending;
-  // Editing shows the one scope the default has; creating offers what is free.
-  const defaultScopeItems = editingDefault
-    ? [
-        {
-          value: defaultLimitScope(editingDefault),
-          label: defaultLimitScopeName(editingDefault, environments),
-        },
-      ]
-    : defaultLimitScopes;
+  // At most one of these is set: a limit from the URL wins over a default,
+  // and either over a new limit.
+  const formTarget: LimitFormTarget | null = editingLimit
+    ? { kind: "limit", limit: editingLimit }
+    : editingDefault
+      ? { kind: "default", limit: editingDefault }
+      : createSession !== null
+        ? { kind: "create", session: createSession }
+        : null;
 
   function closeDialog() {
     if (editingDefault) {
@@ -1126,64 +851,7 @@ export default function LimitsPage() {
     } else if (editingLimit) {
       closeEditDialog();
     } else {
-      setIsCreateDialogOpen(false);
-    }
-  }
-
-  async function handleSubmit() {
-    if (!canSubmit || isSaving) return;
-    if (formState.entityType === DEFAULT_USER_LIMIT_SCOPE) {
-      // `canSubmit` rules the per-minute interval out; this narrows the type.
-      if (formState.cleanupInterval === "minute") return;
-      const defaultBody = {
-        limitValue: Number(formState.limitValue),
-        cleanupInterval: formState.cleanupInterval,
-        model: formState.isAllModels ? null : formState.models,
-      };
-      // The hooks resolve to null on a failed request: keep the dialog open.
-      const saved = editingDefault
-        ? await updateDefaultLimit.mutateAsync({
-            id: editingDefault.id,
-            ...defaultBody,
-          })
-        : await createDefaultLimit.mutateAsync({
-            ...defaultBody,
-            environmentId: defaultLimitEnvironmentId(formState.entityId),
-          });
-      if (saved) closeDialog();
-      return;
-    }
-    const finalLabels =
-      labelsRef.current?.saveUnsavedLabel() ?? formState.labels;
-    const body = {
-      entityType: formState.entityType,
-      entityId:
-        formState.entityType === "organization"
-          ? (organization?.id ?? "")
-          : formState.entityId,
-      limitType: formState.limitType,
-      limitValue: Number(formState.limitValue),
-      behavior: formState.behavior,
-      cleanupInterval: formState.cleanupInterval,
-      model: formState.isAllModels ? null : formState.models,
-      labels: finalLabels,
-      reason: formState.reason.trim() || null,
-    };
-
-    if (editingLimit) {
-      const result = await updateLimit.mutateAsync({
-        id: editingLimit.id,
-        ...body,
-      });
-      if (result) {
-        closeEditDialog();
-      }
-      return;
-    }
-
-    const result = await createLimit.mutateAsync(body);
-    if (result) {
-      setIsCreateDialogOpen(false);
+      setCreateSession(null);
     }
   }
 
@@ -1210,25 +878,6 @@ export default function LimitsPage() {
       { onSuccess: () => setLimitToReset(null) },
     );
   }
-
-  const validAmount =
-    /^\d+$/.test(formState.limitValue) &&
-    Number.isSafeInteger(Number(formState.limitValue)) &&
-    Number(formState.limitValue) > 0 &&
-    Number(formState.limitValue) <= 2147483647;
-  const canSubmit =
-    validAmount &&
-    ((formState.limitType === "token_cost" &&
-      formState.cleanupInterval !== "minute") ||
-      ["organization", "team", "virtual_key"].includes(formState.entityType)) &&
-    (formState.isAllModels || formState.models.length > 0) &&
-    (isDefaultForm
-      ? // The scope must still be free: another admin may have taken it, or
-        // its environment may be gone, since the dialog opened.
-        !isDefaultLimitsLoading &&
-        defaultScopeItems.some((scope) => scope.value === formState.entityId)
-      : formState.entityType === "organization" ||
-        formState.entityId.length > 0);
 
   // Gate the page on the limits list itself. The entity selectors (teams,
   // members, virtual keys, agents, environments, models) degrade locally if
@@ -1482,601 +1131,7 @@ export default function LimitsPage() {
         }
       />
 
-      <FormDialog
-        open={isCreateDialogOpen || isEditing}
-        onOpenChange={(open) => !open && closeDialog()}
-        title={isEditing ? "Edit limit" : "Create limit"}
-        initialFocusRef={isEditing ? limitValueRef : undefined}
-        description={
-          isEditing
-            ? "Adjust the amount, models or interval."
-            : "Choose who this limit applies to and how much they can use."
-        }
-        size="medium"
-      >
-        <DialogForm
-          className="flex min-h-0 flex-1 flex-col"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void handleSubmit();
-          }}
-        >
-          <DialogBody className="space-y-4">
-            <InlineNotice variant="warning">
-              <Info aria-hidden="true" />
-              <InlineNoticeText>
-                Requests are blocked when any applicable hard limit is reached;
-                soft limits only record metrics. A key with allowance remaining
-                is still blocked if its team or organization reaches a hard
-                limit.
-              </InlineNoticeText>
-            </InlineNotice>
-
-            {shouldShowDefaultUserLimitNotice && (
-              <InlineNotice variant="info">
-                <Info aria-hidden="true" />
-                <InlineNoticeText>
-                  {formState.behavior === "soft"
-                    ? "This soft custom user spend limit observes usage alongside the default user spend limit."
-                    : "This custom user spend limit will override the default user spend limit for the selected user."}
-                </InlineNoticeText>
-              </InlineNotice>
-            )}
-
-            {/* Nothing left to pick means nothing to explain. */}
-            {isDefaultForm && defaultScopeItems.length > 0 && (
-              <InlineNotice variant="info">
-                <Info aria-hidden="true" />
-                <InlineNoticeText>
-                  {defaultLimitNotice({
-                    scope: formState.entityId,
-                    environmentName: environments.find(
-                      (environment) => environment.id === formState.entityId,
-                    )?.name,
-                    organizationDefaultAmount,
-                  })}
-                </InlineNoticeText>
-              </InlineNotice>
-            )}
-
-            <div className="space-y-4">
-              <div className="space-y-2">
-                <Label>Apply to</Label>
-                {isEditing && (
-                  <FieldDescription>
-                    Create a new limit to change who it applies to.
-                  </FieldDescription>
-                )}
-                <div className="flex flex-col gap-2 sm:flex-row">
-                  <SearchableSelect
-                    value={formState.entityType}
-                    onValueChange={(value) =>
-                      setFormState((current) => {
-                        const entityType = value as FormEntityType;
-                        if (entityType !== DEFAULT_USER_LIMIT_SCOPE) {
-                          return { ...current, entityType, entityId: "" };
-                        }
-                        // Start on "All environments" while it is free, and
-                        // on the organization default's interval unless the
-                        // person already picked one.
-                        return {
-                          ...current,
-                          entityType,
-                          entityId:
-                            defaultLimitScopes[0]?.value ===
-                            ALL_ENVIRONMENTS_SCOPE
-                              ? ALL_ENVIRONMENTS_SCOPE
-                              : "",
-                          cleanupInterval:
-                            organizationDefault && !current.hasExplicitInterval
-                              ? organizationDefault.cleanupInterval
-                              : current.cleanupInterval,
-                        };
-                      })
-                    }
-                    placeholder="Select scope"
-                    ariaLabel="Limit scope"
-                    disabled={isEditing}
-                    items={ENTITY_TYPE_ITEMS.filter(
-                      (item) =>
-                        item.value === formState.entityType ||
-                        // Which defaults exist is only known with
-                        // organization-wide read access.
-                        (item.value === DEFAULT_USER_LIMIT_SCOPE
-                          ? access.globalRead &&
-                            formState.limitType === "token_cost" &&
-                            formState.cleanupInterval !== "minute"
-                          : (formState.limitType === "token_cost" &&
-                              formState.cleanupInterval !== "minute") ||
-                            ["organization", "team", "virtual_key"].includes(
-                              item.value,
-                            )),
-                    ).map((item) => ({
-                      value: item.value,
-                      label: item.label,
-                      disabled: !access.globalCreate && item.value !== "team",
-                      searchText: `${item.label} ${item.description}`,
-                      content: (
-                        <span className="flex flex-col gap-0.5">
-                          <span className="flex items-center gap-2">
-                            {item.icon}
-                            {item.label}
-                          </span>
-                          <span className="pl-6 text-xs text-muted-foreground">
-                            {!access.globalCreate && item.value !== "team"
-                              ? "Requires organization-wide Limits permission."
-                              : formState.limitType === "token_cost"
-                                ? item.description
-                                : "Shared allowance across matching requests."}
-                          </span>
-                        </span>
-                      ),
-                      selectedContent: (
-                        <span className="flex items-center gap-2">
-                          {item.icon}
-                          {item.label}
-                        </span>
-                      ),
-                    }))}
-                    className="w-full sm:flex-1"
-                    showSearchIcon={false}
-                  />
-
-                  {isDefaultForm && (
-                    <SearchableSelect
-                      value={formState.entityId}
-                      onValueChange={(value) =>
-                        setFormState((current) => ({
-                          ...current,
-                          entityId: value,
-                        }))
-                      }
-                      placeholder="Select environment"
-                      ariaLabel="Environment"
-                      items={defaultScopeItems}
-                      className="w-full sm:flex-1"
-                      disabled={
-                        isEditing ||
-                        isDefaultLimitsLoading ||
-                        defaultScopeItems.length === 0
-                      }
-                    />
-                  )}
-
-                  {formState.entityType === "team" && (
-                    <TeamSelect
-                      ariaLabel="Team"
-                      value={formState.entityId || null}
-                      onValueChange={(value) =>
-                        setFormState((current) => ({
-                          ...current,
-                          entityId: value ?? "",
-                        }))
-                      }
-                      placeholder="Select team"
-                      teams={editingLimit ? teams : createTeams}
-                      className="w-full sm:flex-1"
-                      disabled={Boolean(editingLimit)}
-                    />
-                  )}
-
-                  {formState.entityType === "user" && (
-                    <RemoteUserSelect
-                      value={formState.entityId}
-                      onValueChange={(value) =>
-                        setFormState((current) => ({
-                          ...current,
-                          entityId: value,
-                        }))
-                      }
-                      placeholder="Select user"
-                      disabled={Boolean(editingLimit)}
-                      className="w-full sm:flex-1"
-                    />
-                  )}
-
-                  {formState.entityType === "virtual_key" && (
-                    <VirtualKeySearchableSelect
-                      value={formState.entityId}
-                      onValueChange={(value) =>
-                        setFormState((current) => ({
-                          ...current,
-                          entityId: value,
-                        }))
-                      }
-                      virtualKeys={virtualKeys}
-                      disabled={Boolean(editingLimit)}
-                      placeholder="Select virtual key"
-                      className="w-full sm:flex-1"
-                    />
-                  )}
-
-                  {formState.entityType === "agent" && (
-                    <AgentSelector
-                      mode="single"
-                      flat
-                      disabled={Boolean(editingLimit)}
-                      remote={{
-                        filters: {
-                          agentType: "agent",
-                          searchMode: "name_or_description",
-                        },
-                      }}
-                      value={formState.entityId}
-                      onValueChange={(value) =>
-                        setFormState((current) => ({
-                          ...current,
-                          entityId: value,
-                        }))
-                      }
-                      placeholder="Select agent"
-                      className="w-full sm:flex-1"
-                    />
-                  )}
-
-                  {formState.entityType === "llm_oauth_client" && (
-                    <SearchableSelect
-                      value={formState.entityId}
-                      onValueChange={(value) =>
-                        setFormState((current) => ({
-                          ...current,
-                          entityId: value,
-                        }))
-                      }
-                      placeholder="Select OAuth client"
-                      disabled={Boolean(editingLimit)}
-                      items={oauthClients.map((client) => ({
-                        value: client.id,
-                        label: client.name,
-                        description: client.clientId,
-                      }))}
-                      className="w-full sm:flex-1"
-                    />
-                  )}
-
-                  {formState.entityType === "environment" && (
-                    <EnvironmentSelector
-                      mode="scope"
-                      value={formState.entityId}
-                      disabled={Boolean(editingLimit)}
-                      onChange={(value) =>
-                        setFormState((current) => ({
-                          ...current,
-                          entityId: value,
-                        }))
-                      }
-                      className="w-full sm:flex-1"
-                    />
-                  )}
-                </div>
-                {isDefaultForm &&
-                  !isEditing &&
-                  !isDefaultLimitsLoading &&
-                  defaultScopeItems.length === 0 && (
-                    <FieldDescription>
-                      Every default user limit is already set. Edit one from the
-                      table.
-                    </FieldDescription>
-                  )}
-              </div>
-
-              <div className="space-y-2">
-                <Label>Select models</Label>
-                {modelOptions.length === 0 ? (
-                  <FieldDescription>
-                    No model pricing configured.{" "}
-                    <Link
-                      href="/llm/models"
-                      className="underline underline-offset-4"
-                    >
-                      Add pricing
-                    </Link>
-                  </FieldDescription>
-                ) : (
-                  <LlmModelPicker
-                    multiple
-                    sortDirection="desc"
-                    value={formState.isAllModels ? ["all"] : formState.models}
-                    onValueChange={(values) => {
-                      const isAllModels = values.includes("all");
-                      setFormState((current) => ({
-                        ...current,
-                        models: isAllModels ? [] : values,
-                        isAllModels,
-                      }));
-                    }}
-                    models={modelOptions}
-                    editable
-                    includeAllOption
-                  />
-                )}
-              </div>
-            </div>
-
-            <div className="space-y-4 border-t pt-4">
-              <div className="grid items-start gap-4 sm:grid-cols-[8rem_minmax(0,1fr)_minmax(0,1.4fr)]">
-                <div className="flex flex-col gap-2">
-                  <Label className="h-5" htmlFor="limit-kind">
-                    Limit kind
-                  </Label>
-                  <Select
-                    value={formState.limitType}
-                    // A default user limit is always a spend limit.
-                    disabled={isEditing || isDefaultForm}
-                    onValueChange={(value) =>
-                      setFormState((current) => ({
-                        ...current,
-                        limitType: value as LimitFormState["limitType"],
-                        limitValue: "",
-                        cleanupInterval: current.hasExplicitInterval
-                          ? current.cleanupInterval
-                          : value === "token_cost"
-                            ? DEFAULT_LIMIT_CLEANUP_INTERVAL
-                            : "minute",
-                      }))
-                    }
-                  >
-                    <SelectTrigger
-                      id="limit-kind"
-                      aria-label="Limit kind"
-                      className="w-full"
-                    >
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="token_cost">
-                        <LimitKindLabel limitType="token_cost" />
-                      </SelectItem>
-                      <SelectItem value="tokens">
-                        <LimitKindLabel limitType="tokens" />
-                      </SelectItem>
-                      <SelectItem value="requests">
-                        <LimitKindLabel limitType="requests" />
-                      </SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                <div className="flex flex-col gap-2">
-                  <div className="flex h-5 items-center">
-                    <Label htmlFor="limit-value">Limit value</Label>
-                  </div>
-                  <Input
-                    id="limit-value"
-                    ref={limitValueRef}
-                    aria-label="Limit value"
-                    aria-describedby={
-                      formState.limitValue && !validAmount
-                        ? "limit-value-error"
-                        : undefined
-                    }
-                    aria-invalid={Boolean(formState.limitValue) && !validAmount}
-                    required
-                    value={formState.limitValue}
-                    onChange={(event) =>
-                      setFormState((current) => ({
-                        ...current,
-                        limitValue: /^\d{1,3}(,\d{3})+$/.test(
-                          event.target.value,
-                        )
-                          ? event.target.value.replace(/,/g, "")
-                          : event.target.value,
-                      }))
-                    }
-                    placeholder={getLimitValuePlaceholder(
-                      formState.limitType,
-                      formState.cleanupInterval,
-                    )}
-                    inputMode="numeric"
-                  />
-                  {formState.limitValue && !validAmount ? (
-                    <p
-                      id="limit-value-error"
-                      className="text-xs text-destructive"
-                    >
-                      Enter a whole number from 1 to 2,147,483,647. Decimal and
-                      negative amounts are not supported.
-                    </p>
-                  ) : null}
-                </div>
-
-                <div className="flex flex-col gap-2">
-                  <Label className="h-5" htmlFor="limit-interval">
-                    Interval
-                  </Label>
-                  <div>
-                    {isDefaultForm ? (
-                      // No per-minute option: a default resets per interval.
-                      <LimitCleanupIntervalSelect
-                        id="limit-interval"
-                        ariaLabel="Interval"
-                        value={
-                          formState.cleanupInterval === "minute"
-                            ? DEFAULT_LIMIT_CLEANUP_INTERVAL
-                            : formState.cleanupInterval
-                        }
-                        onExplicitSelection={() =>
-                          setFormState((current) => ({
-                            ...current,
-                            hasExplicitInterval: true,
-                          }))
-                        }
-                        onValueChange={(value) =>
-                          setFormState((current) => ({
-                            ...current,
-                            cleanupInterval: value,
-                            hasExplicitInterval: true,
-                          }))
-                        }
-                      />
-                    ) : (
-                      <LimitCleanupIntervalSelect
-                        id="limit-interval"
-                        ariaLabel="Interval"
-                        includeMinute
-                        minuteDisabled={
-                          Boolean(editingLimit) &&
-                          !["organization", "team", "virtual_key"].includes(
-                            formState.entityType,
-                          )
-                        }
-                        value={formState.cleanupInterval}
-                        onExplicitSelection={() =>
-                          setFormState((current) => ({
-                            ...current,
-                            hasExplicitInterval: true,
-                          }))
-                        }
-                        onValueChange={(value) =>
-                          setFormState((current) => ({
-                            ...current,
-                            cleanupInterval: value,
-                            hasExplicitInterval: true,
-                          }))
-                        }
-                      />
-                    )}
-                  </div>
-                </div>
-              </div>
-              {editingLimit && (
-                <FieldDescription>
-                  Create a new limit to change between spend, tokens and
-                  requests.
-                </FieldDescription>
-              )}
-              {isDefaultForm ? (
-                <FieldDescription>
-                  Each user's spend resets to $0 at the start of every interval.
-                </FieldDescription>
-              ) : (
-                <FieldDescription>
-                  Per-minute allowance recovers continuously. Rolling intervals
-                  reset after elapsed time; calendar intervals reset at the next
-                  day, week or month boundary.
-                </FieldDescription>
-              )}
-              {!(
-                formState.limitType === "token_cost" &&
-                formState.cleanupInterval !== "minute"
-              ) &&
-                !["organization", "team", "virtual_key"].includes(
-                  formState.entityType,
-                ) && (
-                  <InlineNotice variant="info">
-                    <Info />
-                    <InlineNoticeText>
-                      Choose an organization, team or virtual key for this
-                      allowance.
-                    </InlineNoticeText>
-                  </InlineNotice>
-                )}
-              {formState.limitType === "tokens" && (
-                <FieldDescription>
-                  Counts token usage reported by the provider. Requests in
-                  flight can exceed this limit.
-                </FieldDescription>
-              )}
-            </div>
-
-            {/* A default user limit stores no reason, behavior or labels. */}
-            {!isDefaultForm && (
-              <>
-                <div className="space-y-2">
-                  <Label htmlFor="limit-reason">Reason (optional)</Label>
-                  <FieldDescription>
-                    Shown with the limit so others know why it is there.
-                  </FieldDescription>
-                  <Input
-                    id="limit-reason"
-                    placeholder="For example, keep Opus experiments in check"
-                    maxLength={500}
-                    value={formState.reason}
-                    onChange={(event) =>
-                      setFormState((current) => ({
-                        ...current,
-                        reason: event.target.value,
-                      }))
-                    }
-                  />
-                </div>
-
-                <AdvancedSection keepMounted>
-                  <div className="space-y-2">
-                    <Label htmlFor="limit-behavior">Behavior</Label>
-                    <FieldDescription id="limit-behavior-description">
-                      Choose whether reaching this limit blocks requests or only
-                      records metrics.
-                    </FieldDescription>
-                    <Select
-                      value={formState.behavior}
-                      onValueChange={(value) =>
-                        setFormState((current) => ({
-                          ...current,
-                          behavior: value as LimitFormState["behavior"],
-                        }))
-                      }
-                    >
-                      <SelectTrigger
-                        id="limit-behavior"
-                        aria-label="Behavior"
-                        aria-describedby="limit-behavior-description"
-                        className="w-full"
-                      >
-                        <SelectValue>
-                          <span className="flex items-center gap-2">
-                            {formState.behavior === "hard" ? (
-                              <ShieldCheck className="size-4" />
-                            ) : (
-                              <Activity className="size-4" />
-                            )}
-                            {formState.behavior === "hard"
-                              ? "Hard limit"
-                              : "Soft limit"}
-                          </span>
-                        </SelectValue>
-                      </SelectTrigger>
-                      <SelectContent className="w-[var(--radix-select-trigger-width)]">
-                        <SelectItem
-                          value="hard"
-                          textValue="Hard limit"
-                          icon={<ShieldCheck className="size-4" />}
-                          description="Block requests when the limit is reached."
-                        >
-                          Hard limit
-                        </SelectItem>
-                        <SelectItem
-                          value="soft"
-                          textValue="Soft limit"
-                          icon={<Activity className="size-4" />}
-                          description="Keep requests flowing and record exceeded limits in metrics."
-                        >
-                          Soft limit
-                        </SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <AdvancedLabelsSection
-                    ref={labelsRef}
-                    labels={formState.labels}
-                    onLabelsChange={(labels) =>
-                      setFormState((current) => ({ ...current, labels }))
-                    }
-                  />
-                </AdvancedSection>
-              </>
-            )}
-          </DialogBody>
-          <DialogStickyFooter className="mt-0">
-            <Button type="button" variant="outline" onClick={closeDialog}>
-              Cancel
-            </Button>
-            <Button type="submit" disabled={!canSubmit || isSaving}>
-              {isEditing ? "Save changes" : "Create limit"}
-            </Button>
-          </DialogStickyFooter>
-        </DialogForm>
-      </FormDialog>
+      <LimitFormDialog target={formTarget} onClose={closeDialog} />
 
       <DeleteConfirmDialog
         open={!!limitToReset}
@@ -2166,129 +1221,6 @@ export default function LimitsPage() {
     </div>
   );
 }
-
-export function getLimitModels(limit: { model?: unknown }): string[] {
-  return Array.isArray(limit.model)
-    ? limit.model.filter((model): model is string => typeof model === "string")
-    : [];
-}
-
-function formatNextLimitReset(
-  lastCleanup: LimitData["lastCleanup"],
-  cleanupInterval: LimitCleanupInterval,
-): string {
-  if (cleanupInterval === "minute") return "";
-  if (isCalendarCleanupInterval(cleanupInterval)) {
-    return formatResetDate(
-      getNextCalendarResetDate(new Date(), cleanupInterval),
-    );
-  }
-
-  if (!lastCleanup) {
-    return "Resets on next check";
-  }
-
-  const nextReset = addCleanupInterval(new Date(lastCleanup), cleanupInterval);
-  if (Number.isNaN(nextReset.getTime())) {
-    return "Reset schedule unavailable";
-  }
-
-  return formatResetDate(nextReset);
-}
-
-function formatResetDate(date: Date): string {
-  return `Resets ${date.toLocaleDateString(undefined, {
-    month: "short",
-    day: "numeric",
-    year:
-      date.getFullYear() === new Date().getFullYear() ? undefined : "numeric",
-  })}`;
-}
-
-function addCleanupInterval(
-  date: Date,
-  cleanupInterval: LimitCleanupInterval,
-): Date {
-  const next = new Date(date);
-  switch (cleanupInterval) {
-    case "minute":
-      return new Date(Math.floor(date.getTime() / 60000) * 60000 + 60000);
-    case "1h":
-      next.setHours(next.getHours() + 1);
-      return next;
-    case "12h":
-      next.setHours(next.getHours() + 12);
-      return next;
-    case "24h":
-      next.setDate(next.getDate() + 1);
-      return next;
-    case "1w":
-      next.setDate(next.getDate() + 7);
-      return next;
-    case "1m":
-      next.setMonth(next.getMonth() + 1);
-      return next;
-    case "calendar_day":
-    case "calendar_week_sunday":
-    case "calendar_week_monday":
-    case "calendar_month":
-      return getNextCalendarResetDate(next, cleanupInterval);
-  }
-}
-
-/** Spend limits on an hourly or longer window can be started over by hand. */
-function isResettableLimit(limit: LimitData): boolean {
-  return (
-    limit.limitType === "token_cost" && getLimitInterval(limit) !== "minute"
-  );
-}
-
-function isCalendarCleanupInterval(
-  cleanupInterval: LimitCleanupInterval,
-): cleanupInterval is Extract<
-  LimitCleanupInterval,
-  | "calendar_day"
-  | "calendar_week_sunday"
-  | "calendar_week_monday"
-  | "calendar_month"
-> {
-  return cleanupInterval.startsWith("calendar_");
-}
-
-function getNextCalendarResetDate(
-  date: Date,
-  cleanupInterval: Extract<
-    LimitCleanupInterval,
-    | "calendar_day"
-    | "calendar_week_sunday"
-    | "calendar_week_monday"
-    | "calendar_month"
-  >,
-): Date {
-  const next = new Date(date);
-  next.setHours(0, 0, 0, 0);
-
-  switch (cleanupInterval) {
-    case "calendar_day":
-      next.setDate(next.getDate() + 1);
-      return next;
-    case "calendar_week_sunday": {
-      const daysUntilSunday = (7 - next.getDay()) % 7 || 7;
-      next.setDate(next.getDate() + daysUntilSunday);
-      return next;
-    }
-    case "calendar_week_monday": {
-      const daysUntilMonday = (8 - next.getDay()) % 7 || 7;
-      next.setDate(next.getDate() + daysUntilMonday);
-      return next;
-    }
-    case "calendar_month":
-      next.setMonth(next.getMonth() + 1, 1);
-      return next;
-  }
-}
-
-const USAGE_STATUSES: UsageStatus[] = ["safe", "warning", "danger"];
 
 // The labels keep this page's existing thresholds (see getUsageStatus).
 // Disabled reference queries keep stable defaults so dialog state changes do
@@ -2654,56 +1586,6 @@ function DefaultLimitStatus({
       </span>
     </p>
   );
-}
-
-function LimitKindLabel({ limitType }: { limitType: LimitData["limitType"] }) {
-  const isRequests =
-    limitType === "requests" || limitType === "requests_per_minute";
-  const Icon =
-    limitType === "token_cost"
-      ? CircleDollarSign
-      : isRequests
-        ? ArrowRightLeft
-        : Coins;
-  const label =
-    limitType === "token_cost" ? "Spend" : isRequests ? "Requests" : "Tokens";
-  return (
-    <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-      <Icon
-        aria-hidden="true"
-        className="size-3.5 shrink-0 text-muted-foreground"
-      />
-      <span>{label}</span>
-    </span>
-  );
-}
-
-function limitMetricLabel(limit: LimitData) {
-  return limit.limitType === "token_cost"
-    ? "Spend"
-    : limit.limitType === "requests_per_minute" ||
-        limit.limitType === "requests"
-      ? "Requests"
-      : "Tokens";
-}
-function formatLimitAmount(
-  limit: LimitData,
-  value: number,
-  fractionDigits = 0,
-) {
-  if (limit.limitType === "token_cost")
-    return formatCurrency(value, fractionDigits);
-  return `${value.toLocaleString()} ${limitMetricLabel(limit).toLowerCase()}`;
-}
-
-function getLimitInterval(limit: LimitData): LimitCleanupInterval {
-  if (
-    limit.limitType === "requests_per_minute" ||
-    limit.limitType === "tokens_per_minute"
-  ) {
-    return "minute";
-  }
-  return limit.cleanupInterval ?? DEFAULT_LIMIT_CLEANUP_INTERVAL;
 }
 
 /** A small icon beside a limit's name whose text shows on hover or focus. */

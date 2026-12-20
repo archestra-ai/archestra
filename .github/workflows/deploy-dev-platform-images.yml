@@ -120,7 +120,7 @@ jobs:
           PREVIOUS_SHA: ${{ steps.previous-main-image.outputs.sha || steps.deployed-platform-image.outputs.sha }}
           PREVIOUS_DIGEST: ${{ steps.previous-main-image.outputs.digest || steps.deployed-platform-image.outputs.digest }}
         run: |
-          timeout 35 python3 .github/scripts/staging-images.py previous-assets >> "$GITHUB_OUTPUT" ||
+          timeout 90 python3 .github/scripts/staging-images.py previous-assets >> "$GITHUB_OUTPUT" ||
             echo "::warning::Could not restore all optional inputs from the previous build."
 
   publish-dev-platform-image:

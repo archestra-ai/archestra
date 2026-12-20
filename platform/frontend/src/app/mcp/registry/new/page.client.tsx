@@ -39,6 +39,31 @@ import {
 type SourceSubStep = "source" | "configure";
 
 export default function NewMcpCatalogItemPage() {
+  return (
+    <PageLayout
+      // Both short enough to sit whole beside the step indicator.
+      title="Add MCP Server"
+      description="Available to install once added."
+      backLink={<PageBackLink href="/mcp/registry">MCP Registry</PageBackLink>}
+      actionButton={<SetupStepper activeStep="configuration" />}
+      maxWidth="wizard"
+      contentOverflowX="clip"
+    >
+      <NewMcpServerBody />
+    </PageLayout>
+  );
+}
+
+/**
+ * Choose where the server comes from, then its configuration form. On save
+ * it opens the new server's setup at the connection test.
+ */
+export function NewMcpServerBody({
+  basePath = "/mcp/registry",
+}: {
+  /** Where the registry's pages live: the old routes or /next. */
+  basePath?: string;
+}) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const createMutation = useCreateInternalMcpCatalogItem();
@@ -90,7 +115,7 @@ export default function NewMcpCatalogItemPage() {
         if (!createdItem) return;
         // Continue the setup wizard on the created item: test the connection,
         // review tools, configure guardrails.
-        router.push(`/mcp/registry/${createdItem.id}/edit?step=test`);
+        router.push(`${basePath}/${createdItem.id}/edit?step=test`);
       },
       onError: (error) => {
         // Network-policy rejections point at the Server URL — show them
@@ -132,132 +157,117 @@ export default function NewMcpCatalogItemPage() {
   };
 
   return (
-    <PageLayout
-      // Both short enough to sit whole beside the step indicator.
-      title="Add MCP Server"
-      description="Available to install once added."
-      backLink={<PageBackLink href="/mcp/registry">MCP Registry</PageBackLink>}
-      actionButton={<SetupStepper activeStep="configuration" />}
-      maxWidth="wizard"
-      contentOverflowX="clip"
-    >
-      <div className="space-y-6">
-        {/* Resolve the catalog setting before rendering so a disabled org never
+    <div className="space-y-6">
+      {/* Resolve the catalog setting before rendering so a disabled org never
             flashes the source chooser before falling back to the form. */}
-        {isOrganizationPending ? null : (
-          <>
-            {catalogEnabled && step === "source" && !browsingCatalog && (
-              <div className="grid gap-4 sm:grid-cols-2">
-                <UnstyledButton
-                  type="button"
-                  className="text-left"
-                  onClick={() => {
-                    setPrefilledValues(undefined);
-                    setStep("configure");
-                  }}
-                >
-                  <Card className="h-full transition-colors hover:border-primary/50 hover:bg-muted/40">
-                    <CardHeader>
-                      <div className="mb-1 flex h-10 w-10 items-center justify-center rounded-lg bg-muted">
-                        <PencilRuler className="h-5 w-5" />
-                      </div>
-                      <CardTitle>Start from scratch</CardTitle>
-                      <CardDescription>
-                        Configure a custom MCP server manually — remote URL,
-                        self-hosted command, or an MCP server installed on a
-                        user&apos;s device.
-                      </CardDescription>
-                    </CardHeader>
-                  </Card>
-                </UnstyledButton>
-                <UnstyledButton
-                  type="button"
-                  className="text-left"
-                  onClick={() => setBrowsingCatalog(true)}
-                >
-                  <Card className="h-full transition-colors hover:border-primary/50 hover:bg-muted/40">
-                    <CardHeader>
-                      <div className="mb-1 flex h-10 w-10 items-center justify-center rounded-lg bg-muted">
-                        <Search className="h-5 w-5" />
-                      </div>
-                      <CardTitle>Select from Online Catalog</CardTitle>
-                      <CardDescription>
-                        Pick a server from the public catalog to pre-fill the
-                        configuration.
-                      </CardDescription>
-                    </CardHeader>
-                  </Card>
-                </UnstyledButton>
-              </div>
-            )}
+      {isOrganizationPending ? null : (
+        <>
+          {catalogEnabled && step === "source" && !browsingCatalog && (
+            <div className="grid gap-4 sm:grid-cols-2">
+              <UnstyledButton
+                type="button"
+                className="text-left"
+                onClick={() => {
+                  setPrefilledValues(undefined);
+                  setStep("configure");
+                }}
+              >
+                <Card className="h-full transition-colors hover:border-primary/50 hover:bg-muted/40">
+                  <CardHeader>
+                    <div className="mb-1 flex h-10 w-10 items-center justify-center rounded-lg bg-muted">
+                      <PencilRuler className="h-5 w-5" />
+                    </div>
+                    <CardTitle>Start from scratch</CardTitle>
+                    <CardDescription>
+                      Configure a custom MCP server manually — remote URL,
+                      self-hosted command, or an MCP server installed on a
+                      user&apos;s device.
+                    </CardDescription>
+                  </CardHeader>
+                </Card>
+              </UnstyledButton>
+              <UnstyledButton
+                type="button"
+                className="text-left"
+                onClick={() => setBrowsingCatalog(true)}
+              >
+                <Card className="h-full transition-colors hover:border-primary/50 hover:bg-muted/40">
+                  <CardHeader>
+                    <div className="mb-1 flex h-10 w-10 items-center justify-center rounded-lg bg-muted">
+                      <Search className="h-5 w-5" />
+                    </div>
+                    <CardTitle>Select from Online Catalog</CardTitle>
+                    <CardDescription>
+                      Pick a server from the public catalog to pre-fill the
+                      configuration.
+                    </CardDescription>
+                  </CardHeader>
+                </Card>
+              </UnstyledButton>
+            </div>
+          )}
 
-            {catalogEnabled && step === "source" && browsingCatalog && (
-              <div className="space-y-3">
-                <ArchestraCatalogTab onSelectServer={handleSelectFromCatalog} />
-              </div>
-            )}
+          {catalogEnabled && step === "source" && browsingCatalog && (
+            <div className="space-y-3">
+              <ArchestraCatalogTab onSelectServer={handleSelectFromCatalog} />
+            </div>
+          )}
 
-            {(!catalogEnabled || step === "configure") && (
-              <div className="flex flex-col">
-                <McpCatalogForm
-                  mode="create"
-                  wizardPanel
-                  onSubmit={onSubmit}
-                  formValues={prefilledValues ?? cloneValues}
-                  inheritSecretsFrom={inheritsSecrets ? cloneSource : undefined}
-                  notice={
-                    cloneSource ? (
-                      <Alert>
-                        <Copy className="h-4 w-4" />
-                        <AlertDescription>
-                          Cloning "{cloneSource.name}" — its configuration is
-                          pre-filled here.{" "}
-                          {inheritsSecrets
-                            ? "Its saved secrets are copied to the new entry."
-                            : "Its saved secrets are not copied; enter your own."}{" "}
-                          Adjust anything you like, then save to create a new
-                          registry entry.
-                        </AlertDescription>
-                      </Alert>
-                    ) : undefined
-                  }
-                  footer={({ hasBlockingErrors }) => (
-                    <WizardFooter>
-                      {cloneSourceId || !catalogEnabled ? (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          type="button"
-                          asChild
-                        >
-                          <Link href="/mcp/registry">Cancel</Link>
-                        </Button>
-                      ) : (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          type="button"
-                          onClick={() => setStep("source")}
-                        >
-                          <ArrowLeft className="h-4 w-4" />
-                          Back
-                        </Button>
-                      )}
-                      <Button
-                        type="submit"
-                        size="sm"
-                        disabled={createMutation.isPending || hasBlockingErrors}
-                      >
-                        {createMutation.isPending ? "Adding..." : "Add Server"}
+          {(!catalogEnabled || step === "configure") && (
+            <div className="flex flex-col">
+              <McpCatalogForm
+                mode="create"
+                wizardPanel
+                onSubmit={onSubmit}
+                formValues={prefilledValues ?? cloneValues}
+                inheritSecretsFrom={inheritsSecrets ? cloneSource : undefined}
+                notice={
+                  cloneSource ? (
+                    <Alert>
+                      <Copy className="h-4 w-4" />
+                      <AlertDescription>
+                        Cloning "{cloneSource.name}" — its configuration is
+                        pre-filled here.{" "}
+                        {inheritsSecrets
+                          ? "Its saved secrets are copied to the new entry."
+                          : "Its saved secrets are not copied; enter your own."}{" "}
+                        Adjust anything you like, then save to create a new
+                        registry entry.
+                      </AlertDescription>
+                    </Alert>
+                  ) : undefined
+                }
+                footer={({ hasBlockingErrors }) => (
+                  <WizardFooter>
+                    {cloneSourceId || !catalogEnabled ? (
+                      <Button variant="outline" size="sm" type="button" asChild>
+                        <Link href={basePath}>Cancel</Link>
                       </Button>
-                    </WizardFooter>
-                  )}
-                />
-              </div>
-            )}
-          </>
-        )}
-      </div>
-    </PageLayout>
+                    ) : (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        type="button"
+                        onClick={() => setStep("source")}
+                      >
+                        <ArrowLeft className="h-4 w-4" />
+                        Back
+                      </Button>
+                    )}
+                    <Button
+                      type="submit"
+                      size="sm"
+                      disabled={createMutation.isPending || hasBlockingErrors}
+                    >
+                      {createMutation.isPending ? "Adding..." : "Add Server"}
+                    </Button>
+                  </WizardFooter>
+                )}
+              />
+            </div>
+          )}
+        </>
+      )}
+    </div>
   );
 }

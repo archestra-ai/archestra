@@ -45,3 +45,18 @@ describe("Field", () => {
     expect(ref.current?.name).toBe("name");
   });
 });
+
+describe("Input prefix and suffix", () => {
+  it("keeps fixed text inside the field and wires the input to its Field", () => {
+    render(
+      <Field label="Budget" error="Too high">
+        <Input prefix="$" suffix="/ day" inputMode="decimal" />
+      </Field>,
+    );
+    const input = screen.getByRole("textbox", { name: "Budget" });
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    const group = input.closest("[data-slot=input-group]");
+    expect(group).toHaveTextContent("$");
+    expect(group).toHaveTextContent("/ day");
+  });
+});

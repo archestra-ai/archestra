@@ -53,6 +53,8 @@ export const REDACTED_LOG_PATHS = [
       "Api-Key",
       "API-Key",
       "x-api-key",
+      "x-appa-principal",
+      "X-Appa-Principal",
       "x-archestra-virtual-key",
       "x-authenticateresponse",
       "X-AuthenticateResponse",

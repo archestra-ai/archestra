@@ -33,7 +33,7 @@ requeue = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(requeue)
 
 BRANCH_PREFIX = "automation/ci-fixer/flaky-test-"
-AUTHOR = "archestra-lobster-env[bot]"
+AUTHOR = "archestra-coding-agents[bot]"
 TEST_FILE = re.compile(
     r"(^|/)(tests?|__tests__|__mocks__|test-utils|fixtures)/"
     r"|^platform/e2e-tests/|^platform/backend/src/test/"

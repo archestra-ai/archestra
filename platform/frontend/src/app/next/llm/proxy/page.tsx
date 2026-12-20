@@ -15,6 +15,7 @@ import {
   Copy,
   KeyRound,
   LogIn,
+  Boxes,
   Network,
   Pencil,
   Plus,
@@ -24,8 +25,8 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/kit/button";
 import { Checkbox } from "@/components/kit/checkbox";
+import { Chip } from "@/components/kit/chip";
 import { ConfirmDialog } from "@/components/kit/dialog";
-import { EmptyCard } from "@/components/kit/empty-card";
 import {
   FilterBar,
   type FilterCategory,
@@ -42,9 +43,17 @@ import {
   MenuTrigger,
 } from "@/components/kit/menu";
 import { PAGE_COLUMN_CLASS, PageBar } from "@/components/kit/page-header";
+import { Section } from "@/components/kit/section";
 import { Select } from "@/components/kit/select";
+import {
+  type SetupStep,
+  SetupSteps,
+  setupOpen,
+} from "@/components/kit/setup-steps";
 import { LabelTags } from "@/components/label-tags";
 import Link from "@/components/link";
+import { useLabelsFilterCategory } from "@/components/list-filters/labels-filter";
+import { useSubjectFilterCategory } from "@/components/list-filters/subject-filter";
 import { isProviderApiKeyId } from "@/components/provider-key-filter-select";
 import { formatProviderKeySummary } from "@/components/provider-key-mappings-field";
 import { RESOURCE_ACCESS_FILTER_PARAMS } from "@/components/resource-access-filter";
@@ -66,6 +75,7 @@ import {
 } from "@/lib/entity-labels.query";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
 import { useModelProviderCatalog } from "@/lib/integration-overrides";
+import { useLlmModels } from "@/lib/llm-models.query";
 import { useLlmProviderApiKeys } from "@/lib/llm-provider-api-keys.query";
 import { useModelPools } from "@/lib/model-pools.query";
 import { formatRelativeTimeFromNow } from "@/lib/utils/date-time";
@@ -76,9 +86,7 @@ import {
   useDeleteVirtualApiKey,
   useFetchVirtualApiKeyValue,
 } from "@/lib/virtual-api-keys.query";
-import { useLabelsFilterCategory } from "./_parts/labels-filter";
 import { useRememberListOrder } from "./_parts/list-order";
-import { useSubjectFilterCategory } from "./_parts/subject-filter";
 
 type KeyRow = NonNullable<
   archestraApiTypes.GetAllVirtualApiKeysResponses["200"]
@@ -314,240 +322,263 @@ export default function NextLlmProxyPage() {
     labelsCategory,
   ];
 
+  // With nothing to list, the setup section's "Connect your first app"
+  // step takes the list's place.
+  const noConnections =
+    rows.length === 0 && !query.isPending && !query.isLoadingError && !filtered;
+  const setupSteps = useProxySetupSteps(
+    query.isPending ? undefined : !noConnections,
+  );
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <PageBar
         title="LLM Proxy"
-        actions={
-          <>
-            <CreateConnectionMenu />
-            <ResourceListActions resource="llmVirtualKey" />
-          </>
-        }
+        actions={<ResourceListActions resource="llmVirtualKey" />}
       />
 
       <div
         className={cn(
           PAGE_COLUMN_CLASS,
-          "flex min-h-0 flex-1 flex-col gap-3 pt-8",
+          "flex min-h-0 flex-1 flex-col gap-8 pt-8",
         )}
       >
-        {showFilterRow && (
-          <FilterBar
-            search={{
-              value: search,
-              onChange: (value) =>
-                updateQueryParams({ search: value || null, page: "1" }),
-              placeholder: "Search by name",
-              loading: query.isFetching,
-            }}
-            categories={filterCategories}
-            trailing={
-              anySelected && (
-                <>
-                  <span className="text-sm text-muted-foreground">
-                    {selectedRows.length} selected
-                  </span>
-                  <Button
-                    variant="ghost"
-                    type="button"
-                    onClick={() => setSelected({})}
-                  >
-                    Clear
-                  </Button>
-                  <Button
-                    type="button"
-                    className="border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive"
-                    onClick={() => setBulkDeleting(true)}
-                  >
-                    <Trash2 />
-                    <span>Delete</span>
-                  </Button>
-                </>
-              )
+        {setupSteps && <SetupSteps steps={setupSteps} />}
+        {!noConnections && (
+          <Section
+            title="Ways to connect apps"
+            aside={
+              <div className="ml-auto">
+                <CreateConnectionMenu
+                  variant={setupOpen(setupSteps) ? "secondary" : "primary"}
+                />
+              </div>
             }
-          />
-        )}
-
-        {query.isLoadingError ? (
-          <LoadError
-            title="Couldn't load connections"
-            error={query.error}
-            onRetry={() => void query.refetch()}
-          />
-        ) : rows.length === 0 && !query.isPending && !filtered ? (
-          <EmptyCard
-            icon={Network}
-            title="Connect your first app"
-            description="A virtual key lets an app call your models through the proxy, with its own budget and access."
-            action={
-              <Button variant="primary" asChild>
-                <Link href="/next/llm/proxy/virtual-keys/new">
-                  <Plus />
-                  <span>Create virtual key</span>
-                </Link>
-              </Button>
-            }
-            secondaryAction={
-              <Button asChild>
-                <Link href="/next/llm/proxy/virtual-keys/new?type=passthrough">
-                  <span>Use your own provider key</span>
-                </Link>
-              </Button>
-            }
-          />
-        ) : (
-          <div className="@container rounded-lg border bg-card">
-            {rows.length > 0 && (
-              <table
-                className="w-full table-fixed text-sm"
-                style={{ borderCollapse: "separate", borderSpacing: 0 }}
-              >
-                <thead>
-                  <tr className="text-left text-muted-foreground">
-                    <th
-                      scope="col"
-                      className="h-10 rounded-tl-lg border-b bg-muted/40 px-3 font-medium"
-                    >
-                      <div className="group/head flex items-center gap-2">
-                        <span className="flex size-7 shrink-0 items-center justify-center">
-                          <Checkbox
-                            aria-label="Select all"
-                            checked={allSelected}
-                            onCheckedChange={(on) =>
-                              setSelected(
-                                on
-                                  ? Object.fromEntries(
-                                      selectable.map((row) => [row.id, true]),
-                                    )
-                                  : {},
-                              )
-                            }
-                            className={cn(
-                              "transition-opacity",
-                              !anySelected &&
-                                "opacity-0 group-hover/head:opacity-100 focus-visible:opacity-100",
-                            )}
-                          />
+          >
+            <div className="flex min-h-0 flex-1 flex-col gap-3">
+              {showFilterRow && (
+                <FilterBar
+                  search={{
+                    value: search,
+                    onChange: (value) =>
+                      updateQueryParams({ search: value || null, page: "1" }),
+                    placeholder: "Search by name",
+                    loading: query.isFetching,
+                  }}
+                  categories={filterCategories}
+                  trailing={
+                    anySelected && (
+                      <>
+                        <span className="text-sm text-muted-foreground">
+                          {selectedRows.length} selected
                         </span>
-                        Name
-                      </div>
-                    </th>
-                    <Th className={cn("w-[128px]", COLUMN.models)}>Models</Th>
-                    <Th className={cn("w-[136px]", COLUMN.budget)}>Budget</Th>
-                    <Th className={cn("w-[112px]", COLUMN.lastUsed)}>
-                      Last used
-                    </Th>
-                    <Th className={cn("w-[104px]", COLUMN.expires)}>Expires</Th>
-                    <th
-                      scope="col"
-                      className="h-10 w-[96px] rounded-tr-lg border-b bg-muted/40 pr-4 text-right font-medium"
+                        <Button
+                          variant="ghost"
+                          type="button"
+                          onClick={() => setSelected({})}
+                        >
+                          Clear
+                        </Button>
+                        <Button
+                          type="button"
+                          className="border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                          onClick={() => setBulkDeleting(true)}
+                        >
+                          <Trash2 />
+                          <span>Delete</span>
+                        </Button>
+                      </>
+                    )
+                  }
+                />
+              )}
+
+              {query.isLoadingError ? (
+                <LoadError
+                  title="Couldn't load connections"
+                  error={query.error}
+                  onRetry={() => void query.refetch()}
+                />
+              ) : (
+                <div className="@container rounded-lg border bg-card">
+                  {rows.length > 0 && (
+                    <table
+                      className="w-full table-fixed text-sm"
+                      style={{ borderCollapse: "separate", borderSpacing: 0 }}
                     >
-                      <span className="sr-only">Actions</span>
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.map((row) => (
-                    <KeyTableRow
-                      key={row.id}
-                      row={row}
-                      checked={!!selected[row.id]}
-                      anySelected={anySelected}
-                      canEdit={can("update", row.id)}
-                      canDelete={can("delete", row.id)}
-                      currentUserId={currentUserId}
-                      onCheck={(on) =>
-                        setSelected((prev) => ({ ...prev, [row.id]: on }))
-                      }
-                      onDelete={() => setDeleting(row)}
-                    />
-                  ))}
-                </tbody>
-              </table>
-            )}
+                      <thead>
+                        <tr className="text-left text-muted-foreground">
+                          <th
+                            scope="col"
+                            className="h-10 rounded-tl-lg border-b bg-muted/40 px-3 font-medium"
+                          >
+                            <div className="group/head flex items-center gap-2">
+                              <span className="flex size-7 shrink-0 items-center justify-center">
+                                <Checkbox
+                                  aria-label="Select all"
+                                  checked={allSelected}
+                                  onCheckedChange={(on) =>
+                                    setSelected(
+                                      on
+                                        ? Object.fromEntries(
+                                            selectable.map((row) => [
+                                              row.id,
+                                              true,
+                                            ]),
+                                          )
+                                        : {},
+                                    )
+                                  }
+                                  className={cn(
+                                    "transition-opacity",
+                                    !anySelected &&
+                                      "opacity-0 group-hover/head:opacity-100 focus-visible:opacity-100",
+                                  )}
+                                />
+                              </span>
+                              Name
+                            </div>
+                          </th>
+                          <Th className={cn("w-[128px]", COLUMN.models)}>
+                            Models
+                          </Th>
+                          <Th className={cn("w-[136px]", COLUMN.budget)}>
+                            Budget
+                          </Th>
+                          <Th className={cn("w-[112px]", COLUMN.lastUsed)}>
+                            Last used
+                          </Th>
+                          <Th className={cn("w-[104px]", COLUMN.expires)}>
+                            Expires
+                          </Th>
+                          <th
+                            scope="col"
+                            className="h-10 w-[96px] rounded-tr-lg border-b bg-muted/40 pr-4 text-right font-medium"
+                          >
+                            <span className="sr-only">Actions</span>
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {rows.map((row) => (
+                          <KeyTableRow
+                            key={row.id}
+                            row={row}
+                            checked={!!selected[row.id]}
+                            anySelected={anySelected}
+                            canEdit={can("update", row.id)}
+                            canDelete={can("delete", row.id)}
+                            currentUserId={currentUserId}
+                            onCheck={(on) =>
+                              setSelected((prev) => ({ ...prev, [row.id]: on }))
+                            }
+                            onDelete={() => setDeleting(row)}
+                          />
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
 
-            {rows.length === 0 && !query.isPending && filtered && (
-              <div className="flex flex-col items-center justify-center gap-1 py-12 text-center">
-                <p className="text-sm font-medium">No connections match</p>
-                <p className="text-sm text-muted-foreground">
-                  Try another search or filter.
-                </p>
-                <Button
-                  type="button"
+                  {rows.length === 0 && !query.isPending && filtered && (
+                    <div className="flex flex-col items-center justify-center gap-1 py-12 text-center">
+                      <p className="text-sm font-medium">
+                        No connections match
+                      </p>
+                      <p className="text-sm text-muted-foreground">
+                        Try another search or filter.
+                      </p>
+                      <Button
+                        type="button"
 
-                  className="mt-3"
-                  onClick={clearFilters}
-                >
-                  Clear filters
-                </Button>
-              </div>
-            )}
+                        className="mt-3"
+                        onClick={clearFilters}
+                      >
+                        Clear filters
+                      </Button>
+                    </div>
+                  )}
 
-            {pageCount > 1 && (
-              <div className="flex flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3">
-                <span className="flex-1 text-sm whitespace-nowrap text-muted-foreground">
-                  {total} connections
-                </span>
-                <div className="hidden items-center gap-2 @xl:flex">
-                  <p className="text-sm whitespace-nowrap text-muted-foreground">
-                    Rows per page
-                  </p>
-                  <Select
-                    aria-label="Rows per page"
-                    className="w-[90px]"
-                    value={String(pageSize)}
-                    onValueChange={(value) =>
-                      setPagination({ pageIndex: 0, pageSize: Number(value) })
-                    }
-                    options={PAGE_SIZES.map((size) => ({
-                      value: String(size),
-                      label: String(size),
-                    }))}
-                  />
+                  {pageCount > 1 && (
+                    <div className="flex flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3">
+                      <span className="flex-1 text-sm whitespace-nowrap text-muted-foreground">
+                        {total} connections
+                      </span>
+                      <div className="hidden items-center gap-2 @xl:flex">
+                        <p className="text-sm whitespace-nowrap text-muted-foreground">
+                          Rows per page
+                        </p>
+                        <Select
+                          aria-label="Rows per page"
+                          className="w-[90px]"
+                          value={String(pageSize)}
+                          onValueChange={(value) =>
+                            setPagination({
+                              pageIndex: 0,
+                              pageSize: Number(value),
+                            })
+                          }
+                          options={PAGE_SIZES.map((size) => ({
+                            value: String(size),
+                            label: String(size),
+                          }))}
+                        />
+                      </div>
+                      <div className="flex items-center justify-center text-sm font-medium whitespace-nowrap">
+                        Page {pageIndex + 1} of {pageCount}
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <PageButton
+                          label="Go to first page"
+                          disabled={pageIndex === 0}
+                          onClick={() =>
+                            setPagination({ pageIndex: 0, pageSize })
+                          }
+                        >
+                          <ChevronsLeft />
+                        </PageButton>
+                        <PageButton
+                          label="Go to previous page"
+                          disabled={pageIndex === 0}
+                          onClick={() =>
+                            setPagination({
+                              pageIndex: pageIndex - 1,
+                              pageSize,
+                            })
+                          }
+                        >
+                          <ChevronLeft />
+                        </PageButton>
+                        <PageButton
+                          label="Go to next page"
+                          disabled={pageIndex >= pageCount - 1}
+                          onClick={() =>
+                            setPagination({
+                              pageIndex: pageIndex + 1,
+                              pageSize,
+                            })
+                          }
+                        >
+                          <ChevronRight />
+                        </PageButton>
+                        <PageButton
+                          label="Go to last page"
+                          disabled={pageIndex >= pageCount - 1}
+                          onClick={() =>
+                            setPagination({
+                              pageIndex: pageCount - 1,
+                              pageSize,
+                            })
+                          }
+                        >
+                          <ChevronsRight />
+                        </PageButton>
+                      </div>
+                    </div>
+                  )}
                 </div>
-                <div className="flex items-center justify-center text-sm font-medium whitespace-nowrap">
-                  Page {pageIndex + 1} of {pageCount}
-                </div>
-                <div className="flex items-center gap-2">
-                  <PageButton
-                    label="Go to first page"
-                    disabled={pageIndex === 0}
-                    onClick={() => setPagination({ pageIndex: 0, pageSize })}
-                  >
-                    <ChevronsLeft />
-                  </PageButton>
-                  <PageButton
-                    label="Go to previous page"
-                    disabled={pageIndex === 0}
-                    onClick={() =>
-                      setPagination({ pageIndex: pageIndex - 1, pageSize })
-                    }
-                  >
-                    <ChevronLeft />
-                  </PageButton>
-                  <PageButton
-                    label="Go to next page"
-                    disabled={pageIndex >= pageCount - 1}
-                    onClick={() =>
-                      setPagination({ pageIndex: pageIndex + 1, pageSize })
-                    }
-                  >
-                    <ChevronRight />
-                  </PageButton>
-                  <PageButton
-                    label="Go to last page"
-                    disabled={pageIndex >= pageCount - 1}
-                    onClick={() =>
-                      setPagination({ pageIndex: pageCount - 1, pageSize })
-                    }
-                  >
-                    <ChevronsRight />
-                  </PageButton>
-                </div>
-              </div>
-            )}
-          </div>
+              )}
+            </div>
+          </Section>
         )}
       </div>
 
@@ -599,8 +630,8 @@ export default function NextLlmProxyPage() {
 const COLUMN = {
   models: "hidden @lg:table-cell",
   budget: "hidden @2xl:table-cell",
-  expires: "hidden @3xl:table-cell",
-  lastUsed: "hidden @3xl:table-cell",
+  expires: "hidden @[46rem]:table-cell",
+  lastUsed: "hidden @[46rem]:table-cell",
 };
 
 function Th({
@@ -853,6 +884,13 @@ function ModelsCell({ row }: { row: KeyRow }) {
   const routers = useAvailableAutoRouters({
     enabled: standard && canReadRouters === true,
   });
+  const available = useLlmModels({ enabled: canReadPools === true });
+  // With no model anywhere, every standard key fails, whatever it lists.
+  const noModelsAnywhere =
+    standard &&
+    canReadPools === true &&
+    available.isSuccess &&
+    available.data.length === 0;
   if (!standard) {
     return (
       <span
@@ -876,7 +914,17 @@ function ModelsCell({ row }: { row: KeyRow }) {
     ...onKey(pools.data ?? []),
     ...onKey(routers.data ?? []),
   ];
-  if (names.length === 0) {
+  if (names.length === 0 || noModelsAnywhere) {
+    if (noModelsAnywhere) {
+      return (
+        <span
+          className="block truncate font-medium text-destructive"
+          title="No models are added yet, so this key's requests fail. Add a model provider first."
+        >
+          No models
+        </span>
+      );
+    }
     // Pools or routers the viewer cannot read, or not loaded yet, may still
     // be on the key.
     if (!pools.isSuccess || !routers.isSuccess) {
@@ -902,7 +950,11 @@ function ModelsCell({ row }: { row: KeyRow }) {
   );
 }
 
-function CreateConnectionMenu() {
+function CreateConnectionMenu({
+  variant = "primary",
+}: {
+  variant?: "primary" | "secondary";
+}) {
   const { data: canCreate } = useHasPermissions({ llmVirtualKey: ["create"] });
   const { data: canManageOauth } = useHasPermissions({
     oauthClient: ["create"],
@@ -910,7 +962,7 @@ function CreateConnectionMenu() {
   return (
     <Menu>
       <MenuTrigger asChild>
-        <Button variant="primary" type="button" disabled={canCreate === false}>
+        <Button variant={variant} type="button" disabled={canCreate === false}>
           <Plus />
           <span>Create connection</span>
           <ChevronDown className="opacity-70" />
@@ -921,6 +973,7 @@ function CreateConnectionMenu() {
           href="/next/llm/proxy/virtual-keys/new"
           icon={<KeyRound />}
           title="Virtual key"
+          recommended
           description="Your app calls models with keys you manage"
         />
         <CreateItem
@@ -959,17 +1012,23 @@ function CreateItem({
   title,
   description,
   disabled = false,
+  recommended = false,
 }: {
   href: string;
   icon: React.ReactNode;
   title: string;
   description: string;
   disabled?: boolean;
+  /** The choice most people want, marked with a chip. */
+  recommended?: boolean;
 }) {
   return (
     <MenuItem asChild disabled={disabled} icon={icon} description={description}>
       <Link href={href}>
-        <span className="font-medium">{title}</span>
+        <span className="flex items-center gap-2">
+          <span className="font-medium">{title}</span>
+          {recommended && <Chip tone="muted">Recommended</Chip>}
+        </span>
       </Link>
     </MenuItem>
   );
@@ -1004,3 +1063,47 @@ const ACCESS_OPTIONS: Record<
 };
 
 const ACCESS_OPTION_IDS: AccessOptionId[] = ["mine", "shared", "others"];
+
+/**
+ * The proxy's golden path: models first, then the first connection. Null
+ * until both answers are in, so nothing is claimed early.
+ */
+function useProxySetupSteps(
+  hasConnections: boolean | undefined,
+): SetupStep[] | null {
+  const { data: canReadModels } = useHasPermissions({ llmModel: ["read"] });
+  const models = useLlmModels();
+  if (
+    canReadModels !== true ||
+    models.isPending ||
+    models.isError ||
+    hasConnections === undefined
+  ) {
+    return null;
+  }
+  return [
+    {
+      id: "models",
+      icon: <Boxes />,
+      title: "Add models",
+      description:
+        "Connect a model provider so apps have models to call through the proxy.",
+      done: (models.data?.length ?? 0) > 0,
+      action: (variant) => (
+        <Button variant={variant} asChild>
+          <Link href="/next/llm/model-providers">Add models</Link>
+        </Button>
+      ),
+      manageHref: "/next/llm/model-providers",
+    },
+    {
+      id: "connect",
+      icon: <Network />,
+      title: "Connect your first app",
+      description:
+        "A virtual key lets an app call your models through the proxy, with its own budget and access.",
+      done: hasConnections,
+      action: (variant) => <CreateConnectionMenu variant={variant} />,
+    },
+  ];
+}

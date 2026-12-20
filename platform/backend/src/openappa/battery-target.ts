@@ -2,6 +2,11 @@ import type { BatteryExternal, BatteryPackage } from "@archestra/openappa-rs";
 import type { BatteryTargetName } from "@/types/openappa-batteries";
 import { type ToolEntry, toolEntries, toolHeaderLines } from "./policy-text";
 
+// The native package loader reserves this name for the bundled battery.
+export const WORKSPACE_BATTERY = "google-workspace";
+export const DRIVE_ACCOUNT = "google-workspace.drive-account";
+export const WORKSPACE_DIRECTORY = "APPA_PROVIDER_GOOGLE_WORKSPACE_DIRECTORY";
+
 /** A battery as this deployment composes it: its base, and the target before it. */
 export type DeployedBattery = {
   /** Null when the battery deploys as its base alone. */
@@ -28,7 +33,7 @@ export function deployBattery(params: {
   const multiUser = battery.multiUser;
   const deploysMultiUser =
     multiUser !== undefined &&
-    sandboxEnabled &&
+    (sandboxEnabled || battery.name === WORKSPACE_BATTERY) &&
     multiUser.targetCredentials.length > 0 &&
     multiUser.credentials.every(isBound);
   return deployedFromRow(battery, deploysMultiUser ? "multi-user" : null);

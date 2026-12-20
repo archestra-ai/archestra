@@ -117,10 +117,10 @@ export function CostExportsFirstUse({
   );
 }
 
-// === internal ===
+// === The sample file, also shown on the /next page ===
 
 /** A daily export in the default folder, for the sample file's path. */
-const SAMPLE_EXPORT = {
+export const SAMPLE_EXPORT = {
   name: "",
   blobProviderId: "",
   schedule: "daily",
@@ -130,14 +130,14 @@ const SAMPLE_EXPORT = {
 } as const;
 
 /** The FOCUS columns the sample shows, with what each one holds. */
-const SAMPLE_COLUMNS = [
+export const SAMPLE_COLUMNS = [
   { focus: "SubAccountName", meaning: "Team", numeric: false },
   { focus: "ResourceName", meaning: "Agent", numeric: false },
   { focus: "SkuId", meaning: "Model", numeric: false },
   { focus: "BilledCost", meaning: "USD", numeric: true },
 ];
 
-const SAMPLE_ROWS = [
+export const SAMPLE_ROWS = [
   {
     team: "Platform",
     agent: "Support agent",

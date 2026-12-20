@@ -165,6 +165,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
+      id-token: write # Mints the GitHub App token through workload federation.
     env:
       BRANCH: ${{ github.ref_name }}
       HEAD: automation/docs-refresh/${{ github.ref_name }}
@@ -192,12 +193,11 @@ jobs:
           name: docs-refresh-benchmark
           path: artifacts/benchmark
       # The App token makes the push and the pull request trigger ordinary CI.
-      - name: Generate releaser token
+      - name: Generate automation token
         id: token
-        uses: archestra-ai/.github/actions/github-app-token@v1.50.0
+        uses: archestra-ai/.github/actions/github-app-token@v1.54.0
         with:
-          app-id: ${{ secrets.ARCHESTRA_RELEASER_GITHUB_APP_ID }}
-          private-key: ${{ secrets.ARCHESTRA_RELEASER_GITHUB_APP_PRIVATE_KEY }}
+          client-id: ${{ vars.ARCHESTRA_AUTOMATION_BOT_GITHUB_APP_CLIENT_ID }}
           permission-contents: write
           permission-pull-requests: write
       - name: Checkout the branch

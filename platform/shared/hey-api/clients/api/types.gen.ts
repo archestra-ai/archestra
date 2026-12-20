@@ -151719,6 +151719,9 @@ export type GetSiteNotificationResponses = {
         createdAt: string;
         isActive: boolean;
         dismissible: boolean;
+        tone: 'info' | 'warning' | 'critical';
+        linkText: string | null;
+        linkUrl: string | null;
     } | null;
 };
 
@@ -151730,6 +151733,9 @@ export type CreateSiteNotificationData = {
         expiresAt?: string;
         isActive?: boolean;
         dismissible?: boolean;
+        tone?: 'info' | 'warning' | 'critical';
+        linkText?: string | null;
+        linkUrl?: string | null;
     };
     path?: never;
     query?: never;
@@ -151815,6 +151821,9 @@ export type CreateSiteNotificationResponses = {
         createdAt: string;
         isActive: boolean;
         dismissible: boolean;
+        tone: 'info' | 'warning' | 'critical';
+        linkText: string | null;
+        linkUrl: string | null;
     };
 };
 
@@ -151906,6 +151915,9 @@ export type GetSiteNotificationSettingsResponses = {
         createdAt: string;
         isActive: boolean;
         dismissible: boolean;
+        tone: 'info' | 'warning' | 'critical';
+        linkText: string | null;
+        linkUrl: string | null;
     } | null;
 };
 
@@ -152005,6 +152017,9 @@ export type UpdateSiteNotificationData = {
         expiresAt?: string | null;
         isActive?: boolean;
         dismissible?: boolean;
+        tone?: 'info' | 'warning' | 'critical';
+        linkText?: string | null;
+        linkUrl?: string | null;
     };
     path: {
         id: string;
@@ -152092,6 +152107,9 @@ export type UpdateSiteNotificationResponses = {
         createdAt: string;
         isActive: boolean;
         dismissible: boolean;
+        tone: 'info' | 'warning' | 'critical';
+        linkText: string | null;
+        linkUrl: string | null;
     };
 };
 

@@ -22,6 +22,7 @@ import {
   NavigationStatusProvider,
   useNavigationStatus,
 } from "@/components/navigation-status-provider";
+import { SiteAnnouncementHost } from "@/components/site-announcement-slot";
 import {
   SidebarCircleToggle,
   SidebarPlaceholder,
@@ -57,11 +58,7 @@ import {
   SidebarResizeHandle,
   useSidebarWidthState,
 } from "./sidebar-resize-handle";
-import {
-  EnvSiteNotificationBar,
-  ReleaseCandidateNotificationBar,
-  SiteNotificationBar,
-} from "./site-notification-bar";
+import { SiteAnnouncements } from "./site-announcements";
 
 interface AppShellProps {
   children: React.ReactNode;
@@ -241,15 +238,6 @@ function AppShellSurface({
           >
             <div className="shrink-0">
               <ConnectivityBar />
-              <EnvSiteNotificationBar />
-              {notification && (
-                <SiteNotificationBar
-                  content={notification.content}
-                  notificationId={notification.id}
-                  dismissible={notification.dismissible}
-                />
-              )}
-              <ReleaseCandidateNotificationBar version={appConfig?.version} />
               <ImpersonationBanner />
               <header className="h-14 border-b border-border flex md:hidden items-center justify-between gap-4 px-4 bg-card/50 backdrop-blur supports-backdrop-filter:bg-card/50">
                 <NavAwareSidebarTrigger />
@@ -269,14 +257,26 @@ function AppShellSurface({
               data-page-scroll-container
               className="flex-1 min-h-0 min-w-0 flex flex-col overflow-visible md:overflow-y-auto"
             >
-              <div
-                className={cn(
-                  "flex-1 flex flex-col",
-                  isViewportLocked && "min-h-0",
-                )}
+              {/* The announcement goes into the page's own column, above
+                  its title (see SiteAnnouncementSlot), and scrolls with
+                  the page. */}
+              <SiteAnnouncementHost
+                announcements={
+                  <SiteAnnouncements
+                    notification={notification}
+                    version={appConfig?.version}
+                  />
+                }
               >
-                {children}
-              </div>
+                <div
+                  className={cn(
+                    "flex-1 flex flex-col",
+                    isViewportLocked && "min-h-0",
+                  )}
+                >
+                  {children}
+                </div>
+              </SiteAnnouncementHost>
               {/* The new-chat screen shows its own version line under the
                   composer (`ChatPageContent` in `app/chat/page.client.tsx`)
                   and hides this one with the `hide-version` body class, but

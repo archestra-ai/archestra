@@ -31,4 +31,32 @@ describe("Menu", () => {
     expect(onDelete).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
   });
+
+  it("keeps a refused item reachable, says why, and does nothing", async () => {
+    const user = userEvent.setup();
+    const onDelete = vi.fn();
+    render(
+      <Menu>
+        <MenuTrigger asChild>
+          <Button aria-label="More actions">…</Button>
+        </MenuTrigger>
+        <MenuContent>
+          <MenuItem
+            destructive
+            reason="Built-in gateways can't be deleted"
+            onSelect={onDelete}
+          >
+            Delete
+          </MenuItem>
+        </MenuContent>
+      </Menu>,
+    );
+    await user.click(screen.getByRole("button", { name: "More actions" }));
+    const item = screen.getByRole("menuitem", { name: /Delete/ });
+    expect(item).toHaveAttribute("aria-disabled", "true");
+    expect(item).toHaveTextContent("Built-in gateways can't be deleted");
+    await user.click(item);
+    expect(onDelete).not.toHaveBeenCalled();
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+  });
 });

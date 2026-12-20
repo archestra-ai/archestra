@@ -20,6 +20,7 @@ import { getModelProvidersNavigationUrl } from "@/app/_parts/model-providers-nav
 import {
   chatsNavItems,
   contentNavGroups,
+  settingsNavItem,
   isNavItemPermitted,
   isNavItemTurnedOn,
 } from "@/app/_parts/studio-nav";
@@ -163,6 +164,7 @@ function useNavigationDestinations(
       // would offer the same destination twice.
       ...chatsNavItems.filter((item) => item.url !== "/chat"),
       ...contentNavGroups.flatMap((group) => group.items),
+      settingsNavItem,
     ];
     return items
       .filter((item) => {

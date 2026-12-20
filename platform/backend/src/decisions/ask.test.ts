@@ -150,6 +150,121 @@ describe("askDecisionQuestions", () => {
     },
   );
 
+  test.each([
+    {
+      name: "an extra level",
+      probabilities: { "0": 0.2, "1": 0.5, "2": 0.3, "3": 0 },
+    },
+    {
+      name: "a sum just under the tolerance",
+      probabilities: { "0": 0.33, "1": 0.33, "2": 0.32 },
+    },
+    {
+      name: "a sum just over the tolerance",
+      probabilities: { "0": 0.34, "1": 0.34, "2": 0.34 },
+    },
+  ])("refuses a score with $name", async ({ probabilities }) => {
+    const server = await serve(() => ({
+      kind: "json",
+      status: 200,
+      body: {
+        answers: {
+          ...SYSTEM_ONE_ANSWER.answers,
+          quality: { type: "score", probabilities },
+        },
+      },
+    }));
+
+    const result = await ask("jev", server.origin);
+
+    expect(result).toMatchObject({
+      ok: false,
+      failure: { reason: "invalid_response" },
+    });
+  });
+
+  test.each([
+    { name: "0.99", probabilities: { "0": 0.33, "1": 0.33, "2": 0.33 } },
+    { name: "1.01", probabilities: { "0": 0.34, "1": 0.34, "2": 0.33 } },
+  ])(
+    "takes a score summing to exactly $name, the tolerance's edge",
+    async ({ probabilities }) => {
+      const server = await serve(() => ({
+        kind: "json",
+        status: 200,
+        body: {
+          answers: {
+            ...SYSTEM_ONE_ANSWER.answers,
+            quality: { type: "score", probabilities },
+          },
+        },
+      }));
+
+      const result = await ask("jev", server.origin);
+
+      if (!result.ok) throw new Error(result.failure.reason);
+      const sum = result.value.quality.distribution.reduce((a, b) => a + b, 0);
+      expect(sum).toBeCloseTo(1, 10);
+    },
+  );
+
+  test("refuses an OpenAI answer list that answers one question twice", async () => {
+    const answer = wireOf("openai").answer as { answers: unknown[] };
+    const server = await serve(() => ({
+      kind: "json",
+      status: 200,
+      body: {
+        ...answer,
+        answers: [
+          ...answer.answers,
+          { type: "predicate", name: "friction", probability: 0.1 },
+        ],
+      },
+    }));
+
+    const result = await ask(
+      "openai",
+      `${server.origin}${wireOf("openai").base}`,
+    );
+
+    expect(result).toMatchObject({
+      ok: false,
+      failure: { reason: "invalid_response" },
+    });
+  });
+
+  test("refuses an OpenAI score that lists one level twice", async () => {
+    const server = await serve(() => ({
+      kind: "json",
+      status: 200,
+      body: {
+        answers: [
+          { type: "predicate", name: "friction", probability: 0.8 },
+          {
+            type: "score",
+            name: "quality",
+            probabilities: [
+              { label: "0", probability: 0.9 },
+              { label: "0", probability: 0.2 },
+              { label: "1", probability: 0.5 },
+              { label: "2", probability: 0.3 },
+            ],
+          },
+        ],
+      },
+    }));
+
+    const result = await ask(
+      "openai",
+      `${server.origin}${wireOf("openai").base}`,
+    );
+
+    expect(result).toMatchObject({
+      ok: false,
+      failure: { reason: "invalid_response" },
+    });
+  });
+
   test("returns HTTP failures with their status and Retry-After instead of throwing", async () => {
     const server = await serve(() => ({
       kind: "json",

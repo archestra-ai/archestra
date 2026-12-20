@@ -72,9 +72,37 @@ export function askDecisionQuestions<const Qs extends DecisionQuestions>(
   });
 }
 
+/**
+ * A score answer's levels, keyed `"0"`..`"levels - 1"`, normalized to sum to
+ * 1; null unless exactly those keys are present and their sum, added in level
+ * order, lies within `[1 - 0.01, 1 + 0.01]` (answers' probabilities are
+ * rounded; anything further from 1 is a broken answer). An extra level would
+ * shift every level's meaning, so it is refused, not dropped.
+ */
+export function scoreDistribution(
+  probabilities: Readonly<Record<string, number>>,
+  levels: number,
+): number[] | null {
+  if (Object.keys(probabilities).length !== levels) return null;
+  const values = Array.from(
+    { length: levels },
+    (_, level) => probabilities[String(level)],
+  );
+  if (values.some((p) => p === undefined)) return null;
+  const sum = values.reduce((total, p) => total + p, 0);
+  if (
+    !(
+      sum >= 1 - PROBABILITY_SUM_TOLERANCE &&
+      sum <= 1 + PROBABILITY_SUM_TOLERANCE
+    )
+  ) {
+    return null;
+  }
+  return values.map((p) => p / sum);
+}
+
 // === Internal ===
 
-/** Answers' probabilities are rounded; anything further from 1 is a broken answer. */
 const PROBABILITY_SUM_TOLERANCE = 0.01;
 
 const NoulWireSchema = z.object({
@@ -128,21 +156,16 @@ function parseAnswer(question: DecisionQuestion, raw: unknown): AnswerParse {
       if (!answer.success) {
         return { ok: false, problem: "is not a score", cause: answer.error };
       }
-      const levels = question.criteria.map(
-        (_, level) => answer.data.probabilities[String(level)] ?? Number.NaN,
+      const distribution = scoreDistribution(
+        answer.data.probabilities,
+        question.criteria.length,
       );
-      const sum = levels.reduce((total, p) => total + p, 0);
-      // NaN (a missing level) fails this comparison too.
-      if (!(Math.abs(sum - 1) <= PROBABILITY_SUM_TOLERANCE)) {
-        return {
-          ok: false,
-          problem: `is not a distribution over ${levels.length} levels`,
-        };
-      }
-      return {
-        ok: true,
-        value: { type: "score", distribution: levels.map((p) => p / sum) },
-      };
+      return distribution
+        ? { ok: true, value: { type: "score", distribution } }
+        : {
+            ok: false,
+            problem: `is not a distribution over ${question.criteria.length} levels`,
+          };
     }
   }
 }

@@ -201,6 +201,9 @@ export function normalizeDecisionResponse(
       const answers: Record<string, unknown> = {};
       for (const answer of body.answers) {
         if (!isRecord(answer) || typeof answer.name !== "string") continue;
+        // Two answers to one question contradict each other: the list is
+        // passed through as it came, for the scorer's schema to reject.
+        if (Object.hasOwn(answers, answer.name)) return body;
         answers[answer.name] = openAiAnswer(answer);
       }
       return { ...body, answers };
@@ -222,6 +225,8 @@ function openAiAnswer(answer: Record<string, unknown>): unknown {
     const probabilities: Record<string, unknown> = {};
     for (const level of answer.probabilities) {
       if (isRecord(level) && typeof level.label === "string") {
+        // As a repeated question: left as a list, which no score parses.
+        if (Object.hasOwn(probabilities, level.label)) return answer;
         probabilities[level.label] = level.probability;
       }
     }

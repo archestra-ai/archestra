@@ -1,5 +1,6 @@
 import { z } from "zod";
 import config from "@/config";
+import { scoreDistribution } from "@/decisions/ask";
 import {
   DEFAULT_DECISION_PROVIDER,
   type DecisionProvider,
@@ -46,8 +47,6 @@ const MAX_TOOL_NAMES_BYTES = 64 * 1024;
 const CREDENTIAL =
   /(sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|xox[abp]-[A-Za-z0-9-]{10,}|[Bb][Ee][Aa][Rr][Ee][Rr]\s+[A-Za-z0-9._-]{20,})/g;
 const SECRET = new RegExp(`${CREDENTIAL.source}|[A-Za-z0-9+/=_-]{40,}`, "g");
-/** Jev's probabilities are rounded; anything further from 1 is a broken answer. */
-const PROBABILITY_SUM_TOLERANCE = 0.01;
 
 const SessionAnswersSchema = z.object({
   tier_needed: z.object({
@@ -293,12 +292,8 @@ function signalSourceError(failure: DecisionFailure): SignalSourceError {
 function tierDistribution(
   probabilities: Record<string, number>,
 ): [number, number, number] | null {
-  const level = (key: string) => probabilities[key] ?? Number.NaN;
-  const [fast, normal, smart] = [level("0"), level("1"), level("2")];
-  const sum = fast + normal + smart;
-  // NaN (a missing level) fails this comparison too.
-  if (!(Math.abs(sum - 1) <= PROBABILITY_SUM_TOLERANCE)) return null;
-  return [fast / sum, normal / sum, smart / sum];
+  const levels = scoreDistribution(probabilities, 3);
+  return levels ? [levels[0], levels[1], levels[2]] : null;
 }
 
 function sessionState(input: PreRunInput): Record<string, string> {

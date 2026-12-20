@@ -120,6 +120,9 @@ export const dreamerEvidence = {
       tombstoned,
       version: evidenceVersionOf(record),
       idFloor: record?.entryIdFloor ?? null,
+      hasFindings:
+        record !== null &&
+        (record.tasks.length > 0 || record.problems.length > 0),
     };
   },
 
@@ -626,6 +629,8 @@ export type DreamerPieceRead = {
   version: DreamerEvidenceVersion;
   /** The record's next free entry numbers; null without a record. */
   idFloor: DreamerEntryIdFloor | null;
+  /** The stored record has a task or a problem, whoever wrote it. */
+  hasFindings: boolean;
 };
 
 type DreamerPublishOutcome =

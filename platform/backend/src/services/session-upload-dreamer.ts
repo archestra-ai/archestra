@@ -340,9 +340,9 @@ async function triaged(
       : pending.prompt.user,
     renderVersion: session.version,
     kept: before?.triage,
-    // An empty record would erase what the Miner found before.
-    mayLeaveEmpty:
-      !prev || (prev.tasks.length === 0 && prev.problems.length === 0),
+    // An empty record would erase what the stored record holds, whatever
+    // the checkpoint says (a new Miner version forgets it).
+    mayLeaveEmpty: !pending.read.hasFindings,
     lease: session.lease,
     signal,
   });

@@ -830,6 +830,40 @@ describe("mineSession with a decision model", () => {
     expect(record.tasks).toMatchObject([{ id: "t0", did: "built the page" }]);
   });
 
+  test("a piece with findings that a new Miner reviews from scratch is mined, never emptied, though triage finds no signal", async ({
+    owner,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    let answers: TriageAnswers = ANSWERS.friction;
+    const decisions = await serveDecisions(
+      owner,
+      { makeSecret, makeLlmProviderApiKey },
+      () => answers,
+    );
+    const model = serveModel(
+      '{"tasks": [{"id": "", "did": "built the page"}]}',
+    );
+    const id = await upload({ ...owner, prompts: 3 });
+    await mine(id);
+    const [session] = await db
+      .select({ minerState: schema.codingSessionsTable.minerState })
+      .from(schema.codingSessionsTable)
+      .where(eq(schema.codingSessionsTable.id, id));
+    const state = session.minerState;
+    if (!state?.pieces.s1.checkpoint) throw new Error("no checkpoint");
+    state.pieces.s1.checkpoint.miner_version = "an older miner";
+    await CodingSessionModel.saveMinerState({ id, minerState: state });
+
+    answers = ANSWERS.lowSignal;
+    await mine(id);
+
+    expect(decisions.requests).toHaveLength(2);
+    expect(model.prompts).toHaveLength(2);
+    const [record] = await db.select().from(schema.dreamerRecordsTable);
+    expect(record.tasks).toMatchObject([{ did: "built the page" }]);
+  });
+
   test("a decision key whose secret cannot be read fails the session, keeping a piece mined below the ordinary thresholds", async ({
     owner,
     makeSecret,

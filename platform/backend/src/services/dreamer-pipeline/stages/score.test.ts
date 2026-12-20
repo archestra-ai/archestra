@@ -10,7 +10,7 @@ import {
   startFakeDecisionServer,
 } from "@/test/fake-decision-server";
 import { useMswServer } from "@/test/msw";
-import { DREAMER_DECISION_SPEC } from "../core";
+import { dreamerDecisionSpec } from "../core";
 import type { RunContext } from "../run/context";
 import { type CuratorStage, STATE_VERSION } from "../run/state";
 import type { ScopeProgress } from "./curate/progress";
@@ -250,7 +250,7 @@ function keptScore(reviewScore: number): DreamerDecisionScore {
   return {
     provider: "jev",
     model: "jev-1.16.0",
-    spec_version: DREAMER_DECISION_SPEC.score_spec_version,
+    spec_version: dreamerDecisionSpec().score_spec_version,
     review_score: reviewScore,
     actionable_quality: 0.5,
     distribution: [0, 0.25, 0.5, 0.25, 0],

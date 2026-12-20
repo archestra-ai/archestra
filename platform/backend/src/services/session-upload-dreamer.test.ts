@@ -32,7 +32,7 @@ import { useMswServer } from "@/test/msw";
 import type { DreamerCitation } from "@/types/dreamer";
 import { dreamerService } from "./dreamer";
 import { DreamerDecisionsUnavailable } from "./dreamer-decisions";
-import { DREAMER_DECISION_SPEC } from "./dreamer-pipeline/core";
+import { dreamerDecisionSpec } from "./dreamer-pipeline/core";
 import { askOf, resolveModel } from "./dreamer-pipeline/run/calls";
 import {
   applyMinerAnswers,
@@ -793,7 +793,7 @@ describe("mineSession with a decision model", () => {
       ...owner,
       prompts: 3,
       text: (n) =>
-        `prompt ${n} ${"ł".repeat(DREAMER_DECISION_SPEC.triage_max_chars / 2)}`,
+        `prompt ${n} ${"ł".repeat(dreamerDecisionSpec().triage_max_chars / 2)}`,
     });
 
     await mine(id);

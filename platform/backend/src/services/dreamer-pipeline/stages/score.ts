@@ -7,7 +7,8 @@ import {
   decisionCostOf,
   dreamerDecisions,
 } from "../../dreamer-decisions";
-import { DREAMER_DECISION_SPEC, dreamerCore } from "../core";
+import { errorName } from "../../dreamer-run-support";
+import { dreamerDecisionSpec, dreamerCore } from "../core";
 import type { RunContext } from "../run/context";
 import { pool } from "../run/pool";
 import type { CuratorStage, RunInsight } from "../run/state";
@@ -43,7 +44,7 @@ export async function score(params: {
   let saved = Promise.resolve();
   await pool({
     items: pending,
-    limit: DREAMER_DECISION_SPEC.score_concurrency,
+    limit: dreamerDecisionSpec().score_concurrency,
     signal,
     fn: async ({ key, routed }, itemSignal) => {
       const answer = await scoreOne({
@@ -86,7 +87,17 @@ async function scoreOne(params: {
         ]
       : [];
   });
-  const ask = dreamerCore.scoreAsk({ routed, insights });
+  let ask: Wire.ScoreAsk;
+  try {
+    ask = dreamerCore.scoreAsk({ routed, insights });
+  } catch (error) {
+    // A proposal the core cannot read is listed by its weight, as one whose call failed.
+    logger.warn(
+      { runId: params.run.runId, errorName: errorName(error) },
+      "Dreamer run: a proposal was left unscored",
+    );
+    return null;
+  }
   const result = await client.ask({
     questions: ask.questions,
     state: ask.state,
@@ -139,7 +150,7 @@ function currentScores(
   return Object.fromEntries(
     Object.entries(kept ?? {}).filter(
       ([, score]) =>
-        score.spec_version === DREAMER_DECISION_SPEC.score_spec_version &&
+        score.spec_version === dreamerDecisionSpec().score_spec_version &&
         score.provider === target.provider &&
         score.model === target.model,
     ),

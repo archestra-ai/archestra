@@ -4,14 +4,16 @@
  * and get back probabilities, never text. Every call goes through the
  * caller's own circuit breaker.
  */
-import type * as Wire from "@archestra/dreamer-rs/wire";
-import { dreamerCore } from "@/services/dreamer-pipeline/core";
 import type { DecisionCaller } from "./circuit-breaker";
 import type { DecisionProvider } from "./providers";
-import type { DecisionState } from "./questions";
-import { callDecisionModel, type DecisionCallResult } from "./transport";
+import type { DecisionQuestions, DecisionState } from "./questions";
+import {
+  type AnswersParse,
+  callDecisionModel,
+  type DecisionCallResult,
+} from "./transport";
 
-export interface DecisionAsk {
+export interface DecisionAsk<T> {
   caller: DecisionCaller;
   provider: DecisionProvider;
   model: string;
@@ -19,15 +21,16 @@ export interface DecisionAsk {
   /** The key's own endpoint; the provider's configured one when null. */
   baseUrl: string | null;
   state: DecisionState;
-  questions: Wire.Questions;
+  questions: DecisionQuestions;
+  /** Reads and checks the answers, by question name; Dreamer's are the dreamer core's. */
+  parseAnswers: (answers: Record<string, unknown>) => AnswersParse<T>;
   timeoutMs: number;
   signal?: AbortSignal;
 }
 
-/** Answers read and checked by the dreamer core (`parse_answers`), by question name. */
-export function askDecisionQuestions(
-  ask: DecisionAsk,
-): Promise<DecisionCallResult<Wire.Answers>> {
+export function askDecisionQuestions<T>(
+  ask: DecisionAsk<T>,
+): Promise<DecisionCallResult<T>> {
   return callDecisionModel({
     provider: ask.provider,
     model: ask.model,
@@ -35,15 +38,7 @@ export function askDecisionQuestions(
     baseUrl: ask.baseUrl,
     questions: ask.questions,
     state: () => ask.state,
-    parseAnswers: (answers) => {
-      const outcome = dreamerCore.parseDecisionAnswers({
-        questions: ask.questions,
-        answers,
-      });
-      return "answers" in outcome
-        ? { ok: true, value: outcome.answers }
-        : { ok: false, message: outcome.malformed };
-    },
+    parseAnswers: ask.parseAnswers,
     timeoutMs: ask.timeoutMs,
     signal: ask.signal,
     breaker: { caller: ask.caller, scope: `provider:${ask.provider}` },

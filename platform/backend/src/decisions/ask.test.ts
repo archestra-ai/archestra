@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import type * as Wire from "@archestra/dreamer-rs/wire";
 import { afterEach, describe, expect, test } from "vitest";
+import { dreamerDecisionAnswers } from "@/services/dreamer-pipeline/core";
 import {
   type FakeDecisionReply,
   startFakeDecisionServer,
@@ -85,6 +86,7 @@ function ask(
     baseUrl,
     state: STATE,
     questions: QUESTIONS,
+    parseAnswers: dreamerDecisionAnswers(QUESTIONS),
     timeoutMs: extra?.timeoutMs ?? 5_000,
     signal: extra?.signal,
   });

@@ -19,7 +19,10 @@ import DreamerSettingsModel from "@/models/dreamer-settings";
 import type { DreamerRunLease } from "@/models/dreamer-write";
 import { getSecretValueForLlmProviderApiKey } from "@/secrets-manager";
 import type { LlmProviderApiKey } from "@/types";
-import { DREAMER_DECISION_SPEC } from "./dreamer-pipeline/core";
+import {
+  dreamerDecisionAnswers,
+  dreamerDecisionSpec,
+} from "./dreamer-pipeline/core";
 import { errorName } from "./dreamer-run-support";
 
 /**
@@ -76,6 +79,7 @@ export async function dreamerDecisions(
           baseUrl,
           state,
           questions,
+          parseAnswers: dreamerDecisionAnswers(questions),
           timeoutMs: DECISION_TIMEOUT_MS,
           signal,
         });
@@ -216,7 +220,7 @@ async function modelOf(
   modelId: string | null,
 ): Promise<string | null> {
   if (modelId === null) {
-    return provider === "jev" ? DREAMER_DECISION_SPEC.default_jev_model : null;
+    return provider === "jev" ? dreamerDecisionSpec().default_jev_model : null;
   }
   const model = await ModelModel.findById(modelId);
   return model?.provider === provider ? model.modelId : null;

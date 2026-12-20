@@ -1,5 +1,6 @@
 import * as napi from "@archestra/dreamer-rs";
 import type * as Wire from "@archestra/dreamer-rs/wire";
+import type { AnswersParse } from "@/decisions/transport";
 
 /**
  * A session piece as the core reads it, encoded once for every call about
@@ -169,8 +170,24 @@ export const dreamerCore = {
     napi.reviewOrder(JSON.stringify(keys)),
 };
 
-/** The numbers of the Dreamer's decisions a host reads. */
-export const DREAMER_DECISION_SPEC = dreamerCore.decisionSpec();
+/** The numbers of the Dreamer's decisions a host reads, asked of the core once. */
+export function dreamerDecisionSpec(): Wire.DecisionSpec {
+  spec ??= dreamerCore.decisionSpec();
+  return spec;
+}
+let spec: Wire.DecisionSpec | undefined;
+
+/** A decision call's answers to `questions`, read and checked by the core. */
+export function dreamerDecisionAnswers(
+  questions: Wire.Questions,
+): (answers: Record<string, unknown>) => AnswersParse<Wire.Answers> {
+  return (answers) => {
+    const outcome = dreamerCore.parseDecisionAnswers({ questions, answers });
+    return "answers" in outcome
+      ? { ok: true, value: outcome.answers }
+      : { ok: false, message: outcome.malformed };
+  };
+}
 
 /** A proposal's edit as the core reads it: an empty `old` adds `new` at the end. */
 export function wireEdit(edit: Wire.EditPart): Wire.Edit {

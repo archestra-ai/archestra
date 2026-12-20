@@ -1,0 +1,90 @@
+import { createMemoryRouter, type RouteObject } from "react-router";
+import { afterEach, describe, expect, it } from "vitest";
+import { nextPages, sidebarPathname } from "./next-pages";
+
+describe("redesigned pages under /next", () => {
+  afterEach(() => window.localStorage.clear());
+
+  it("sends an old page that has a /next version there, keeping its query", async () => {
+    const router = await routerAt("/agents?search=bot");
+    expect(where(router)).toBe("/next/agents?search=bot");
+  });
+
+  it("follows a page that moved to another path", async () => {
+    const router = await routerAt("/llm/models");
+    expect(where(router)).toBe("/next/llm/model-providers/models");
+  });
+
+  it("leaves pages without a /next version alone", async () => {
+    const router = await routerAt("/settings/teams");
+    expect(where(router)).toBe("/settings/teams");
+  });
+
+  it("opens the old page with ?old, and keeps it when its own query changes", async () => {
+    const router = await routerAt("/agents/7?old");
+    expect(where(router)).toBe("/agents/7?old");
+    await router.navigate("/agents/7?tab=runs");
+    expect(where(router)).toBe("/agents/7?tab=runs");
+    await router.navigate("/agents");
+    expect(where(router)).toBe("/next/agents");
+  });
+
+  it("keeps the old pages for a browser that asked for them", async () => {
+    window.localStorage.setItem("archestra-old-pages", "1");
+    const router = await routerAt("/agents");
+    expect(where(router)).toBe("/agents");
+  });
+
+  it("links a /next page to its old page, and selects its sidebar item", () => {
+    nextPages.register(pages());
+    expect(nextPages.oldPageFor("/next/agents/7")).toBe("/agents/7");
+    expect(nextPages.oldPageFor("/next/llm/model-providers/models")).toBe(
+      "/llm/models",
+    );
+    expect(nextPages.oldPageFor("/next/only-new")).toBeNull();
+    expect(sidebarPathname("/next/agents/7")).toBe("/agents/7");
+    expect(sidebarPathname("/settings/teams")).toBe("/settings/teams");
+  });
+});
+
+// === Internal helpers
+
+function pages(): RouteObject[] {
+  const page = { Component: () => null };
+  return [
+    { path: "agents", ...page },
+    { path: "agents/:id", ...page },
+    { path: "llm/models", ...page },
+    { path: "settings/teams", ...page },
+    {
+      children: [
+        { path: "next/agents", ...page },
+        { path: "next/agents/:id", ...page },
+        { path: "next/llm/model-providers/models", ...page },
+        { path: "next/only-new", ...page },
+      ],
+    },
+  ];
+}
+
+async function routerAt(url: string) {
+  const routes = pages();
+  nextPages.register(routes);
+  const router = createMemoryRouter(routes, { initialEntries: [url] });
+  await new Promise<void>((resolve) => {
+    if (router.state.initialized && router.state.navigation.state === "idle")
+      return resolve();
+    const stop = router.subscribe((state) => {
+      if (state.initialized && state.navigation.state === "idle") {
+        stop();
+        resolve();
+      }
+    });
+  });
+  return router;
+}
+
+function where(router: ReturnType<typeof createMemoryRouter>) {
+  const { pathname, search } = router.state.location;
+  return `${pathname}${search}`;
+}

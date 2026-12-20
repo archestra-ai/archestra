@@ -652,13 +652,14 @@ export const requiredEndpointPermissionsMap: Partial<
   // skill admin) are conditional on what the setup includes and enforced in
   // the route handler.
   [RouteId.StartClientConnection]: {},
-  [RouteId.PollClientConnection]: {},
+  [RouteId.ExchangeClientConnectionCode]: {},
+  [RouteId.RetiredClientConnectionPoll]: {},
   // Any signed-in user may review a request and approve their own setup.
   // The decision service verifies setup ownership and revalidates its scope.
   [RouteId.GetClientConnection]: {},
   [RouteId.DecideClientConnection]: {},
-  // Public calls of the `archestra` program, authenticated by a ticket, the
-  // device code, a setup's legacy token or the CLI grant's connect token.
+  // Public calls of the `archestra` program, authenticated by an authorization
+  // code with its PKCE verifier, a ticket, the device code, a setup's legacy token or the CLI grant's connect token.
   [RouteId.RedeemClientConnectionGrant]: {},
   [RouteId.GetClientConnectionAccount]: {},
   [RouteId.GetClientConnectionPlan]: {},
@@ -681,12 +682,11 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.GetDreamerDeviceWaitingProposals]: {},
   [RouteId.PutDreamerDeviceApply]: {},
   [RouteId.PutDreamerDeviceUndo]: {},
-  // Desktop devices. The tunnel client's own calls are public: sign-in start and
-  // poll carry a polling proof, the program download and its install scripts
-  // are not secret, and the tunnel endpoints authenticate with the device key.
-  [RouteId.StartDesktopDeviceSignIn]: {},
+  // Desktop devices. The program's own calls are public: registering the
+  // device carries a connect token of its CLI grant, the program download and
+  // its install scripts are not secret, and the tunnel endpoints authenticate
+  // with the device key or a connect token of the grant.
   [RouteId.RegisterDesktopDeviceWithGrant]: {},
-  [RouteId.PollDesktopDeviceSignIn]: {},
   [RouteId.DownloadArchestraCli]: {},
   [RouteId.DownloadArchestraCliApp]: {},
   [RouteId.GetArchestraCliInfo]: {},
@@ -702,11 +702,10 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.PollDesktopTunnel]: {},
   [RouteId.RespondDesktopTunnel]: {},
   [RouteId.DeleteDesktopTunnel]: {},
-  // Any signed-in user may approve a sign-in for, see, and remove their own device.
-  [RouteId.GetDesktopDeviceSignIn]: {},
-  [RouteId.DecideDesktopDeviceSignIn]: {},
+  // Any signed-in user may get a setup code for, see, and remove their own device.
   [RouteId.CreateDesktopDeviceSetupCode]: {},
-  [RouteId.GetDesktopDeviceSetupSignIn]: {},
+  [RouteId.RetiredDesktopDeviceSignIn]: {},
+  [RouteId.RetiredDesktopDeviceSignInPoll]: {},
   [RouteId.GetDesktopDevices]: {},
   [RouteId.UpdateDesktopDeviceServer]: {},
   [RouteId.RestartDesktopDeviceServer]: {},

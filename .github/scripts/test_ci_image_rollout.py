@@ -371,6 +371,24 @@ class StagingImageHandoffTests(unittest.TestCase):
             del receipt["cache"]
             self.assertEqual(staging.previous_cache(self.sha, platform), "")
 
+    def test_cache_falls_back_to_the_newest_queue_build_among_recent_main_commits(self):
+        cache = "sha256:" + "e" * 64
+        direct, failed, reused, queued, older = (c * 40 for c in "12345")
+        receipts = {failed: ValueError("No successful staging gate"), reused: {"images": {}},
+                    queued: {"cache": cache}, older: {"cache": "sha256:" + "f" * 64}}
+
+        def load(sha, request, fetch):
+            outcome = receipts.get(sha, staging.MissingReceipt(sha))
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
+        listing = [{"sha": sha} for sha in (direct, failed, reused, queued, older)]
+        with mock.patch.object(staging, "load_receipt", side_effect=load):
+            self.assertEqual(staging.recent_cache(direct, lambda path: listing), cache)
+            self.assertEqual(staging.recent_cache(direct, lambda path: listing[:3]), "")
+            self.assertEqual(staging.recent_cache(direct, lambda path: [{"sha": "main"}, *listing]), "")
+            self.assertEqual(staging.recent_cache("main", lambda path: listing), "")
+
 
 class ImageReuseTests(unittest.TestCase):
     def setUp(self):

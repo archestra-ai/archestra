@@ -413,34 +413,18 @@ class BackportTests(unittest.TestCase):
 
 
 class WorkflowPolicyTests(unittest.TestCase):
-    def test_event_gate_only_allows_trusted_merged_backport_requests(self):
-        workflow = Path(__file__).parents[1] / "workflows/backport.yml"
-        condition = next(line.split("if: ", 1)[1] for line in workflow.read_text().splitlines()
+    def test_only_main_branch_events_of_this_repository_run(self):
+        # The Archestra Backport Bot signs in through workload federation,
+        # which trusts this file on main only: a pull request run never
+        # matches, so labels added after a merge wait for the scheduled scan.
+        workflow = (Path(__file__).parents[1] / "workflows/backport.yml").read_text()
+        triggers = workflow.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
+        self.assertEqual(re.findall(r"^  (\w+):", triggers, re.MULTILINE),
+                         ["push", "schedule", "workflow_dispatch"])
+        self.assertIn("    branches: [main]", triggers)
+        condition = next(line.split("if: ", 1)[1] for line in workflow.splitlines()
                          if line.startswith("    if: "))
-        program = r"""
-const vm = require('node:vm');
-const assert = require('node:assert/strict');
-const condition = process.argv[1];
-function allowed(eventName, {merged = true, base = 'main', label = 'backport release/1.3', repo = 'archestra-ai/archestra', headRepo = 'archestra-ai/archestra'} = {}) {
-  const github = {repository: repo, event_name: eventName, event: {repository:{default_branch:'main'}}};
-  if (eventName === 'pull_request') {
-    github.event.pull_request = {merged, base:{ref:base}, head:{repo:headRepo === null ? null : {full_name:headRepo}}};
-    github.event.label = {name:label};
-  }
-  return vm.runInNewContext(condition, {github, startsWith:(value, prefix) => value.startsWith(prefix)});
-}
-for (const eventName of ['push', 'schedule', 'workflow_dispatch', 'pull_request']) {
-  assert.equal(allowed(eventName), true, eventName);
-  assert.equal(allowed(eventName, {repo:'contributor/fork'}), false, eventName);
-}
-assert.equal(allowed('pull_request', {merged:false}), false);
-// Fork label events carry no secrets; the scheduled poll backports those PRs.
-assert.equal(allowed('pull_request', {headRepo:'contributor/fork'}), false);
-assert.equal(allowed('pull_request', {base:'release/1.3'}), false);
-assert.equal(allowed('pull_request', {label:'bug'}), false);
-assert.equal(allowed('pull_request', {label:'not-backport release/1.3'}), false);
-"""
-        subprocess.run(["node", "-e", program, condition], check=True)
+        self.assertEqual(condition, "github.repository == 'archestra-ai/archestra'")
 
     def test_reviewer_assignment_skips_ci_bot_on_scheduled_and_manual_runs(self):
         workflow = Path(__file__).parents[1] / "workflows/random-issue-pr-assignee.yml"
@@ -471,7 +455,7 @@ function pr(number, login, ref, extra = {}) {
     for (const actor of ['maintainer', 'archestra-automation-prs[bot]']) {
       const prs = [
         pr(1, 'archestra-automation-prs[bot]', 'backport/release-1.4/pr-42', {base: {ref: 'release/1.4'}}),
-        pr(2, 'archestra-releaser[bot]', 'release-please--branches--main'),
+        pr(2, 'archestra-platform-releaser[bot]', 'release-please--branches--main'),
         pr(3, 'archestra-automation-prs[bot]', 'other/change'),
         pr(4, 'contributor', 'fix/example'),
         pr(5, 'contributor', 'backport/manual', {base: {ref: 'release/1.4'}}),

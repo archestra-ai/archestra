@@ -113,7 +113,7 @@ pub(crate) async fn sign_in_here(
     let device_before = existing
         .as_ref()
         .map(|config| config.control_plane.tunnel_id.clone());
-    let control_plane = sign_in(&http, base_url, &options)
+    let control_plane = sign_in(&http, base_url, &options, Some(home))
         .await
         .map_err(|error| failed(error.to_string()))?;
     // The save holds the lock of the links of the MCP bridge

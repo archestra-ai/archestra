@@ -107,6 +107,7 @@ async fn the_sync_of_the_mcp_bridge_still_names_this_program_and_shows_the_updat
         open_browser: false,
         setup_code: None,
         background: false,
+        home: None,
     })
     .await
     .expect("prepare");

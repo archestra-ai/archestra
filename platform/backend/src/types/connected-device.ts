@@ -13,7 +13,8 @@ export const ConnectedDeviceSchema = z.object({
   id: z.string(),
   /** The hostname the app reported. */
   name: z.string(),
-  platform: ConnectionSetupPlatformSchema,
+  /** Null when no program on the computer said which system it runs. */
+  platform: ConnectionSetupPlatformSchema.nullable(),
   /** When the app signed in on the computer. */
   signedInAt: z.date(),
   /**

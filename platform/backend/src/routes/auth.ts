@@ -58,6 +58,7 @@ import { issueManagedOauthClientAccessToken } from "@/services/oauth-client-cred
 import { revokeManagedOauthClientAccessToken } from "@/services/oauth-client-revocation";
 import {
   dropRevokedRefreshToken,
+  keepRefreshedPairOfLiveGrant,
   shieldRefreshTokenGrant,
   shieldRevocationRequest,
 } from "@/services/oauth-refresh-replay";
@@ -752,6 +753,30 @@ const authRoutes: FastifyPluginAsyncZod = async (fastify) => {
 
       const response = await betterAuth.handler(req);
       const rawResponseBody = await readBetterAuthResponseBody(response);
+
+      // A refresh that better-auth rotated while the user's grant for the
+      // client ended (a revoke of the computer that had the agent) must not
+      // leave the new pair standing.
+      if (
+        response.ok &&
+        body?.grant_type === "refresh_token" &&
+        !(await keepRefreshedPairOfLiveGrant({
+          presentedRefreshToken:
+            typeof body.refresh_token === "string"
+              ? body.refresh_token
+              : undefined,
+          responseBody: rawResponseBody,
+        }))
+      ) {
+        return reply
+          .status(400)
+          .header("cache-control", "no-store")
+          .header("pragma", "no-cache")
+          .send({
+            error: "invalid_grant",
+            error_description: "the grant was revoked",
+          });
+      }
 
       // Bind a shareable-App connector token to its canonical resource URI
       // (RFC 8707) so it is accepted only at its own connector — before deriving

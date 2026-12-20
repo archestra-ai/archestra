@@ -18,7 +18,7 @@ import {
   Trash2,
   TriangleAlert,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { AgentNameCell } from "@/components/agent-name-cell";
 import {
   openRowOnPlainClick,
@@ -54,6 +54,20 @@ import { useBulkSelection } from "@/lib/hooks/use-bulk-selection";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
 import { formatRelativeTimeFromNow } from "@/lib/utils/date-time";
 import { cn } from "@/lib/utils/tailwind";
+import {
+  behindLabel,
+  type Health,
+  HEALTH_ORDER,
+  healthOf,
+  isRunning,
+  periodLabel,
+  periodMs,
+  periodsBehind,
+  retryLabel,
+  SETTLE_MS,
+  utcDateTime,
+} from "./cost-export-health.utils";
+import { useNow } from "./use-now";
 
 /**
  * Cost exports by run health: failing first, filterable by destination and
@@ -507,7 +521,6 @@ export function CostExportsTable(props: {
 
 // === internal ===
 
-type Health = "failing" | "waiting" | "healthy" | "paused";
 type Row = {
   costExport: CostExport;
   health: Health;
@@ -516,10 +529,6 @@ type Row = {
 
 const ALL = "all";
 
-/** A run is queued or in progress, or its Run now request is in flight. */
-function isRunning(costExport: CostExport, runningId: string | null): boolean {
-  return costExport.running || runningId === costExport.id;
-}
 const LINK =
   "whitespace-nowrap rounded-sm font-medium text-foreground underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:text-muted-foreground disabled:no-underline";
 const EDIT: Permissions = {
@@ -527,13 +536,6 @@ const EDIT: Permissions = {
   usage: ["read"],
 };
 const DELETE: Permissions = { costExport: ["delete"] };
-const HOUR_MS = 60 * 60 * 1000;
-const DAY_MS = 24 * HOUR_MS;
-/** A period is written this long after it ends (mirrors the backend). */
-const SETTLE_MS = 15 * 60 * 1000;
-
-/** Default order: what needs attention first, deliberate pauses last. */
-const HEALTH_ORDER: Health[] = ["failing", "waiting", "healthy", "paused"];
 
 type Tone = "neutral" | "success" | "info" | "warning" | "danger";
 const TONE_CLASSES: Record<Tone, string> = {
@@ -555,78 +557,6 @@ const HEALTH: Record<Health, { label: string; icon: LucideIcon; tone: Tone }> =
     healthy: { label: "Healthy", icon: CircleCheck, tone: "success" },
     paused: { label: "Paused", icon: CircleSlash, tone: "warning" },
   };
-
-function healthOf(costExport: CostExport): Health {
-  if (!costExport.enabled) return "paused";
-  if (costExport.lastRunStatus === "failed") return "failing";
-  if (!costExport.lastRunAt) return "waiting";
-  return "healthy";
-}
-
-function periodMs(costExport: CostExport): number {
-  return costExport.schedule === "daily" ? DAY_MS : HOUR_MS;
-}
-
-/** Start of the period `at` falls in, in UTC. */
-function periodStart(at: number, costExport: CostExport): number {
-  const date = new Date(at);
-  date.setUTCMinutes(0, 0, 0);
-  if (costExport.schedule === "daily") date.setUTCHours(0);
-  return date.getTime();
-}
-
-/** Completed periods that are due but not yet written. */
-function periodsBehind(costExport: CostExport, now: number): number {
-  const latestEnd = periodStart(now - SETTLE_MS, costExport);
-  const through = new Date(costExport.exportedThrough).getTime();
-  return Math.max(0, Math.floor((latestEnd - through) / periodMs(costExport)));
-}
-
-function useNow(): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(id);
-  }, []);
-  return now;
-}
-
-const UTC_DATE_TIME = new Intl.DateTimeFormat(undefined, {
-  month: "short",
-  day: "numeric",
-  hour: "2-digit",
-  minute: "2-digit",
-  hourCycle: "h23",
-  timeZone: "UTC",
-});
-const UTC_TIME = new Intl.DateTimeFormat(undefined, {
-  hour: "2-digit",
-  minute: "2-digit",
-  hourCycle: "h23",
-  timeZone: "UTC",
-});
-const UTC_DATE = new Intl.DateTimeFormat(undefined, {
-  month: "short",
-  day: "numeric",
-  timeZone: "UTC",
-});
-
-function utcDateTime(at: number | string): string {
-  return `${UTC_DATE_TIME.format(new Date(at))} UTC`;
-}
-
-/** "14:00–15:00 UTC" for an hour, "Nov 10 UTC" for a day. */
-function periodLabel(start: number, costExport: CostExport): string {
-  if (costExport.schedule === "daily") {
-    return `${UTC_DATE.format(new Date(start))} UTC`;
-  }
-  return `${UTC_TIME.format(new Date(start))}–${UTC_TIME.format(new Date(start + HOUR_MS))} UTC`;
-}
-
-function behindLabel(count: number, costExport: CostExport): string {
-  const unit = costExport.schedule === "daily" ? "day" : "hour";
-  return `${count} ${unit}${count === 1 ? "" : "s"} behind`;
-}
 
 // ===================================================================
 // Cells
@@ -841,14 +771,6 @@ function WrittenThroughCell({ row, now }: { row: Row; now: number }) {
       </div>
     </div>
   );
-}
-
-/** When the scheduler next retries a failing export (it backs off). */
-function retryLabel(nextRetryAt: string | null, now: number): string {
-  if (!nextRetryAt || new Date(nextRetryAt).getTime() <= now) {
-    return "Retrying soon";
-  }
-  return `Retry ${formatRelativeTimeFromNow(nextRetryAt, { strict: true })}`;
 }
 
 function NextFileCell({

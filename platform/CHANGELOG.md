@@ -1,5 +1,39 @@
 # Changelog
 
+## [1.6.0-rc.7](https://github.com/archestra-ai/archestra/compare/platform-v1.6.0-rc.6...platform-v1.6.0-rc.7) (2026-12-20)
+
+
+### Features
+
+* **archestra-cli:** serve the newest desktop release from GitHub on staging ([#12642](https://github.com/archestra-ai/archestra/issues/12642)) ([6d33f1b](https://github.com/archestra-ai/archestra/commit/6d33f1bafc8b8e6f3eb735a78e8bfd4fe451b7e8))
+* **dreamer:** accept padded targets, date landed guidance, group by meaning ([#12635](https://github.com/archestra-ai/archestra/issues/12635)) ([619dcff](https://github.com/archestra-ai/archestra/commit/619dcffcace758b7089069a4908a1133526b8ae4))
+* **dreamer:** clean all runs data from settings and filter proposals by type ([#12677](https://github.com/archestra-ai/archestra/issues/12677)) ([2c8d0d2](https://github.com/archestra-ai/archestra/commit/2c8d0d22947a38358a005385e398d280c03f37b9))
+* **dreamer:** clear proposal status in the list, title on its page ([#12676](https://github.com/archestra-ai/archestra/issues/12676)) ([998729d](https://github.com/archestra-ai/archestra/commit/998729dba551cd83e97742e0e70192d85692c732))
+* **dreamer:** give the Grouper its own key and tidy Nocturne settings ([#12678](https://github.com/archestra-ai/archestra/issues/12678)) ([227bb37](https://github.com/archestra-ai/archestra/commit/227bb37a51d428c52ca382beb586d73639c2a52e))
+* **dreamer:** redesign the Nocturne proposals, proposal and settings pages ([#12684](https://github.com/archestra-ai/archestra/issues/12684)) ([1359c66](https://github.com/archestra-ai/archestra/commit/1359c661144c8812e0e982801cae530302349e5a))
+* **dreamer:** token budgets, focused handoffs and new-skill limits ([#12681](https://github.com/archestra-ai/archestra/issues/12681)) ([8907a7d](https://github.com/archestra-ai/archestra/commit/8907a7d3f1cd36a22203acbce219d02eae38259b))
+* **dreamer:** turn Nocturne on for every deployment ([#12699](https://github.com/archestra-ai/archestra/issues/12699)) ([2ab3af7](https://github.com/archestra-ai/archestra/commit/2ab3af7c5949df4466af8e4e67575140231eb10a))
+* **frontend:** /next LLM, MCP and agent pages from the kit, with page tabs and setup steps ([#12688](https://github.com/archestra-ai/archestra/issues/12688)) ([6cc0c4a](https://github.com/archestra-ai/archestra/commit/6cc0c4a8034418c043ebc8cee6e8afac9fa06e68))
+* **frontend:** LLM Proxy pages under /next built from a curated kit ([#12685](https://github.com/archestra-ai/archestra/issues/12685)) ([4e66fa0](https://github.com/archestra-ai/archestra/commit/4e66fa06ffe4f391f141fd4f3aaa7413bb795ee4))
+* **local:** Connect page and the app's sidebar in the local app ([#12672](https://github.com/archestra-ai/archestra/issues/12672)) ([191ed0f](https://github.com/archestra-ai/archestra/commit/191ed0f6aeb92d23560ab1eaa675b4ba88033fb0))
+* **openappa:** use each member's Google Drive account for private reads ([#12602](https://github.com/archestra-ai/archestra/issues/12602)) ([7fa89cc](https://github.com/archestra-ai/archestra/commit/7fa89cc3e1e3eb1bc0923b1e5b62416e82848614))
+
+
+### Bug Fixes
+
+* **account:** keep a delegation's status clear of its actions, and its count beside the title on phones ([#12667](https://github.com/archestra-ai/archestra/issues/12667)) ([49ee501](https://github.com/archestra-ai/archestra/commit/49ee501d5d820fd17f9a10770dfdbd71777ad714))
+* **agents:** allow saving a copied agent without re-picking its model ([#12690](https://github.com/archestra-ai/archestra/issues/12690)) ([fc44a6f](https://github.com/archestra-ai/archestra/commit/fc44a6fccff073886dbd5e3ebe3dd9504f5e7873))
+* **chat:** scroll the run terminal with a finger drag on phones ([#12663](https://github.com/archestra-ai/archestra/issues/12663)) ([394939c](https://github.com/archestra-ai/archestra/commit/394939c5848eca98ba492999f0622c94cc7a189b))
+* **connect:** list agents only on signed-in devices and grey out offline ones ([#12620](https://github.com/archestra-ai/archestra/issues/12620)) ([6224df6](https://github.com/archestra-ai/archestra/commit/6224df68650d7fe964731d9db5b0a9dfbce92e48))
+* **desktop:** use the macOS Keychain only in team-signed builds ([#12595](https://github.com/archestra-ai/archestra/issues/12595)) ([c4ce62a](https://github.com/archestra-ai/archestra/commit/c4ce62a8ab28b58abf0a401577a58bc6206baf1a))
+
+
+### Miscellaneous Chores
+
+* **m-files:** stop publishing the VAF add-on as its own release ([#12712](https://github.com/archestra-ai/archestra/issues/12712)) ([cbc5e43](https://github.com/archestra-ai/archestra/commit/cbc5e436aa10a4d2d7d0592fe0f76a496ac48a54))
+* update agent runtime CLIs ([#12687](https://github.com/archestra-ai/archestra/issues/12687)) ([1659d8e](https://github.com/archestra-ai/archestra/commit/1659d8e0b3d4c76c6e4d0464af1dc6f57cfef972))
+* update platform/scripts/check-workspace.ts ([#12675](https://github.com/archestra-ai/archestra/issues/12675)) ([0cec3b1](https://github.com/archestra-ai/archestra/commit/0cec3b176dff2ad6e054de221deb1239d1f65672))
+
 ## [1.6.0-rc.6](https://github.com/archestra-ai/archestra/compare/platform-v1.6.0-rc.5...platform-v1.6.0-rc.6) (2026-12-19)
 
 

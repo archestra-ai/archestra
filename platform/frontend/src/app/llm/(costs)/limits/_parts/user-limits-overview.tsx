@@ -49,6 +49,14 @@ export type UserLimitsOverviewHandle = {
   openRoster: (options: RosterOpen) => void;
 };
 
+/** What the line above the table shows, for a page that draws its own. */
+export type UserLimitsSummaryProps = {
+  /** The users closest to their limit (the API's first page). */
+  rows: UserLimitUsage[];
+  summary: UserLimitUsageSummary | undefined;
+  onOpen: (options: RosterOpen) => void;
+};
+
 /**
  * Who is at or near their personal limit, in one line above the limits table,
  * with a drawer listing every user's usage. The limits themselves, default
@@ -57,14 +65,25 @@ export type UserLimitsOverviewHandle = {
 export function UserLimitsOverview({
   enabled = true,
   limitsTable,
+  renderSummary,
+  className,
   ref,
 }: {
   enabled?: boolean;
   limitsTable: ReactNode;
+  /** Draws the line above the table in place of "Affected by Limits". */
+  renderSummary?: (props: UserLimitsSummaryProps) => ReactNode;
+  /** Replaces the spacing between the line and the table. */
+  className?: string;
   ref?: Ref<UserLimitsOverviewHandle>;
 }) {
   return enabled ? (
-    <OrganizationUserLimitsOverview limitsTable={limitsTable} ref={ref} />
+    <OrganizationUserLimitsOverview
+      limitsTable={limitsTable}
+      renderSummary={renderSummary}
+      className={className}
+      ref={ref}
+    />
   ) : (
     limitsTable
   );
@@ -72,9 +91,13 @@ export function UserLimitsOverview({
 
 function OrganizationUserLimitsOverview({
   limitsTable,
+  renderSummary,
+  className,
   ref,
 }: {
   limitsTable: ReactNode;
+  renderSummary?: (props: UserLimitsSummaryProps) => ReactNode;
+  className?: string;
   ref?: Ref<UserLimitsOverviewHandle>;
 }) {
   const { data: defaults = [] } = useDefaultUserLimits();
@@ -121,14 +144,26 @@ function OrganizationUserLimitsOverview({
       : undefined) ?? orgDefault;
 
   return (
-    <div className="space-y-4">
-      <AffectedByLimits
-        rows={top?.data ?? []}
-        summary={summary}
-        onOpen={openRoster}
-      />
+    <div className={className ?? "space-y-4"}>
+      {renderSummary ? (
+        renderSummary({
+          rows: top?.data ?? [],
+          summary,
+          onOpen: openRoster,
+        })
+      ) : (
+        <AffectedByLimits
+          rows={top?.data ?? []}
+          summary={summary}
+          onOpen={openRoster}
+        />
+      )}
 
-      <div className="space-y-3">{limitsTable}</div>
+      {renderSummary ? (
+        limitsTable
+      ) : (
+        <div className="space-y-3">{limitsTable}</div>
+      )}
 
       <RosterSheet
         open={sheetOpen}

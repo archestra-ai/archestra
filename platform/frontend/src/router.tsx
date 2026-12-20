@@ -2,6 +2,7 @@ import { createBrowserRouter, type RouteObject } from "react-router";
 import { RouteErrorPage } from "@/app/_parts/route-error-page";
 import { AppRoot } from "@/app/app-root";
 import NotFoundPage from "@/app/not-found";
+import { nextPages } from "@/lib/next-pages";
 import {
   configureRouterNavigation,
   loadInitialRoutes,
@@ -31,6 +32,7 @@ function appRoutes(): RouteObject[] {
       RouteModule
     >,
   );
+  nextPages.register(pages);
   return [
     {
       path: "/",

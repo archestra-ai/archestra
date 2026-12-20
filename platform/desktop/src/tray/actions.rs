@@ -5164,7 +5164,7 @@ mod tests {
             let tracked = test.runs.statuses().running(NO_APP).expect("the run");
             tracked.update(|status| {
                 status.apply(
-                    r#"{"event":"approval","state":"waiting","url":"https://staging.example.com/approve?code=ABCD-1234","code":"ABCD-1234"}"#,
+                    r#"{"event":"approval","state":"waiting","url":"https://staging.example.com/approve?request=r1"}"#,
                 );
             });
             assert_eq!(
@@ -5172,7 +5172,7 @@ mod tests {
                 (
                     "staging · Connecting".to_owned(),
                     vec![
-                        "Approve connection in the browser (ABCD-1234 is your device code) -> Some(OpenApprovalPage)".to_owned(),
+                        "Approve connection in the browser -> Some(OpenApprovalPage)".to_owned(),
                         cancel(),
                     ]
                 )
@@ -5181,7 +5181,7 @@ mod tests {
             perform(&Action::OpenApprovalPage, &test.seams(&program, &person));
             assert_eq!(
                 *person.opened.lock().unwrap(),
-                ["https://staging.example.com/approve?code=ABCD-1234"]
+                ["https://staging.example.com/approve?request=r1"]
             );
             perform(
                 &Action::Cancel {
@@ -5301,14 +5301,16 @@ mod tests {
         };
         let both: Vec<String> = [
             vec![
-                r#"{"event":"approval","state":"waiting","url":"https://acme.example.com/a","code":"ABCD-1234"}"#.to_owned(),
+                r#"{"event":"approval","state":"waiting","url":"https://acme.example.com/a"}"#
+                    .to_owned(),
                 r#"{"event":"approval","state":"approved"}"#.to_owned(),
             ],
             connected("claude-code", "Claude Code"),
             connected("codex", "Codex"),
             vec![
                 r#"{"event":"line","level":"say","text":""}"#.to_owned(),
-                r#"{"event":"line","level":"say","text":"Connect Cursor on the Connect page."}"#.to_owned(),
+                r#"{"event":"line","level":"say","text":"Connect Cursor on the Connect page."}"#
+                    .to_owned(),
                 r#"{"event":"end","code":0}"#.to_owned(),
             ],
         ]
@@ -5320,17 +5322,12 @@ mod tests {
         let person = Person::default();
         let seams = test.seams(&program, &person);
         perform(&Action::ConnectAll, &seams);
-        // One approval, with one code, for all of them, and no sign-in.
+        // One approval for all of them, and no sign-in.
         let drawn = person.drawn.lock().unwrap().clone();
-        assert_eq!(
-            (drawn[0].title.as_str(), drawn[0].code.as_deref()),
-            ("Approve in your browser", Some("ABCD-1234"))
-        );
+        assert_eq!(drawn[0].title, "Approve in your browser");
         assert_eq!(
             drawn[0].body.as_deref(),
-            Some(
-                "To connect your clients, check that the page shows this code, then approve there."
-            )
+            Some("Acme AI opens your browser to connect your clients.")
         );
         assert!(drawn[0].can_cancel);
         let last = drawn.last().expect("the end");
@@ -5376,11 +5373,7 @@ mod tests {
                 }
                 Ran {
                     code: None,
-                    lines: said(
-                        0,
-                        &["Make sure the code ABCD-1234 matches the code in the browser."],
-                    )
-                    .lines,
+                    lines: said(0, &["Approve it in the browser on this computer."]).lines,
                     cancelled: true,
                 }
             })
@@ -7103,7 +7096,7 @@ mod tests {
 
     /// The events of a connect of Claude Code whose sign-in did not finish.
     const SIGN_IN_FAILED_EVENTS: &[&str] = &[
-        r#"{"event":"approval","state":"waiting","url":"https://acme.example.com/connection/approve?request=r1","code":"ABCD-1234"}"#,
+        r#"{"event":"approval","state":"waiting","url":"https://acme.example.com/connection/approve?request=r1"}"#,
         r#"{"event":"line","level":"say","text":"Approve the connection in the browser."}"#,
         r#"{"event":"approval","state":"approved"}"#,
         r#"{"event":"app","app":"claude-code","label":"Claude Code","state":"started","parts":[{"part":"tools","label":"Tools"}]}"#,
@@ -7136,11 +7129,8 @@ mod tests {
         assert_eq!(person.notices().len(), 1);
         let drawn = person.drawn.lock().unwrap().clone();
         assert_eq!(drawn.len(), SIGN_IN_FAILED_EVENTS.len() + 1);
-        assert_eq!(
-            (drawn[0].title.as_str(), drawn[0].code.as_deref()),
-            ("Approve in your browser", Some("ABCD-1234"))
-        );
-        assert_eq!(drawn[0].rows[0].note, None, "the code is under the body");
+        assert_eq!(drawn[0].title, "Approve in your browser");
+        assert_eq!(drawn[0].rows[0].note, None, "the browser opened");
         assert_eq!(drawn[6].title, "Connect to the MCP gateway");
         let last = drawn.last().expect("the end");
         assert!(!last.running);

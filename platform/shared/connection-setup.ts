@@ -292,6 +292,11 @@ export interface OAuthAgentIdentity {
   clientIdPattern?: string;
   clientNamePattern?: string;
   redirectUri?: string;
+  /**
+   * A hosted connector, such as claude.ai's: its sign-in is on no one
+   * computer, so revoking a computer leaves it.
+   */
+  hosted?: boolean;
 }
 
 /**
@@ -333,7 +338,10 @@ export const OAUTH_AGENTS = {
         clientNamePattern: "^Claude Desktop \\(.*\\)$",
         redirectUri: "http://127.0.0.1:53280/callback",
       },
-      { clientId: "https://claude.ai/oauth/mcp-oauth-client-metadata" },
+      {
+        clientId: "https://claude.ai/oauth/mcp-oauth-client-metadata",
+        hosted: true,
+      },
     ],
   },
   // DCR as "Cursor". The app and the command-line agent of Cursor 3.30
@@ -395,6 +403,11 @@ export type OAuthAgentId = keyof typeof OAUTH_AGENTS;
 export const OAUTH_RECOGNISED_CLIENT_IDS = Object.keys(
   OAUTH_AGENTS,
 ) as OAuthAgentId[];
+
+/** The agent a Connect client signs in to the gateway as: ChatGPT as Codex. */
+export function oauthAgentIdOf(clientId: string): string {
+  return clientId === "chatgpt" ? "codex" : clientId;
+}
 
 export function isOAuthRecognisedClient(id: string): id is OAuthAgentId {
   return Object.hasOwn(OAUTH_AGENTS, id);

@@ -57910,6 +57910,9 @@ export type StartClientConnectionData = {
         gateway?: string;
         plugins?: Array<string>;
         deviceName?: string;
+        redirectUri: string;
+        codeChallenge: string;
+        state: string;
     } | {
         clients: Array<{
             clientId: 'claude-code' | 'cursor' | 'codex' | 'chatgpt' | 'claude-desktop' | 'copilot-cli' | 'opencode' | 'kilo' | 'pi' | 'kimi-code' | 'grok-build';
@@ -57921,6 +57924,10 @@ export type StartClientConnectionData = {
         deviceName?: string;
         programVersion?: string;
         signIn?: boolean;
+        setupCode?: string;
+        redirectUri: string;
+        codeChallenge: string;
+        state: string;
     };
     path?: never;
     query?: never;
@@ -58001,26 +58008,33 @@ export type StartClientConnectionResponses = {
      */
     200: {
         id: string;
-        deviceCode: string;
-        userCode: string;
+        exchangeKey: string;
         verificationPath: string;
         expiresAt: string;
-        interval: number;
+    } | {
+        status: 'approved';
+        deviceCode: string;
+        clients: Array<{
+            clientId: 'claude-code' | 'cursor' | 'codex' | 'chatgpt' | 'claude-desktop' | 'copilot-cli' | 'opencode' | 'kilo' | 'pi' | 'kimi-code' | 'grok-build';
+            expiresAt: string;
+        }>;
     };
 };
 
 export type StartClientConnectionResponse = StartClientConnectionResponses[keyof StartClientConnectionResponses];
 
-export type PollClientConnectionData = {
+export type ExchangeClientConnectionCodeData = {
     body: {
-        deviceCode: string;
+        code: string;
+        codeVerifier: string;
+        exchangeKey: string;
     };
     path?: never;
     query?: never;
-    url: '/api/client-connections/poll';
+    url: '/api/client-connections/token';
 };
 
-export type PollClientConnectionErrors = {
+export type ExchangeClientConnectionCodeErrors = {
     /**
      * Default Response
      */
@@ -58086,14 +58100,15 @@ export type PollClientConnectionErrors = {
     };
 };
 
-export type PollClientConnectionError = PollClientConnectionErrors[keyof PollClientConnectionErrors];
+export type ExchangeClientConnectionCodeError = ExchangeClientConnectionCodeErrors[keyof ExchangeClientConnectionCodeErrors];
 
-export type PollClientConnectionResponses = {
+export type ExchangeClientConnectionCodeResponses = {
     /**
      * Default Response
      */
     200: {
-        status: 'pending' | 'approved' | 'denied' | 'expired';
+        status: 'approved';
+        deviceCode: string;
         clients?: Array<{
             clientId: 'claude-code' | 'cursor' | 'codex' | 'chatgpt' | 'claude-desktop' | 'copilot-cli' | 'opencode' | 'kilo' | 'pi' | 'kimi-code' | 'grok-build';
             expiresAt: string;
@@ -58101,7 +58116,7 @@ export type PollClientConnectionResponses = {
     };
 };
 
-export type PollClientConnectionResponse = PollClientConnectionResponses[keyof PollClientConnectionResponses];
+export type ExchangeClientConnectionCodeResponse = ExchangeClientConnectionCodeResponses[keyof ExchangeClientConnectionCodeResponses];
 
 export type RedeemClientConnectionGrantData = {
     body: {
@@ -59351,7 +59366,6 @@ export type GetClientConnectionResponses = {
         gateway: string | null;
         plugins: Array<string> | null;
         deviceName: string | null;
-        userCode: string;
         expiresAt: string;
         kind: 'single' | 'batch';
         clients: Array<{
@@ -59375,6 +59389,7 @@ export type GetClientConnectionResponses = {
             revokedInArchestra: boolean;
         }>;
         signIn: boolean;
+        startedElsewhere: boolean;
     };
 };
 
@@ -59480,6 +59495,7 @@ export type DecideClientConnectionResponses = {
         clientId: 'claude-code' | 'cursor' | 'codex' | 'chatgpt' | 'claude-desktop' | 'copilot-cli' | 'opencode' | 'kilo' | 'pi' | 'kimi-code' | 'grok-build';
         platform: 'macos' | 'linux' | 'windows';
         clientIds?: Array<'claude-code' | 'cursor' | 'codex' | 'chatgpt' | 'claude-desktop' | 'copilot-cli' | 'opencode' | 'kilo' | 'pi' | 'kimi-code' | 'grok-build'>;
+        redirectTo: string;
     };
 };
 
@@ -62688,104 +62704,10 @@ export type RegisterDesktopDeviceWithGrantResponses = {
 
 export type RegisterDesktopDeviceWithGrantResponse = RegisterDesktopDeviceWithGrantResponses[keyof RegisterDesktopDeviceWithGrantResponses];
 
-export type StartDesktopDeviceSignInData = {
-    body: {
-        deviceName: string;
-        platform: 'macos' | 'linux' | 'windows';
-        setupCode?: string;
-    };
-    path?: never;
-    query?: never;
-    url: '/api/desktop-devices/sign-in';
-};
-
-export type StartDesktopDeviceSignInErrors = {
-    /**
-     * Default Response
-     */
-    400: {
-        error: {
-            message: string;
-            type: 'api_validation_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    401: {
-        error: {
-            message: string;
-            type: 'api_authentication_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    403: {
-        error: {
-            message: string;
-            type: 'api_authorization_error';
-            internal_code?: string;
-            details?: {
-                [key: string]: unknown;
-            };
-        };
-    };
-    /**
-     * Default Response
-     */
-    404: {
-        error: {
-            message: string;
-            type: 'api_not_found_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    409: {
-        error: {
-            message: string;
-            type: 'api_conflict_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    500: {
-        error: {
-            message: string;
-            type: 'api_internal_server_error';
-            internal_code?: string;
-        };
-    };
-};
-
-export type StartDesktopDeviceSignInError = StartDesktopDeviceSignInErrors[keyof StartDesktopDeviceSignInErrors];
-
-export type StartDesktopDeviceSignInResponses = {
-    /**
-     * Default Response
-     */
-    200: {
-        id: string;
-        deviceCode: string;
-        userCode: string;
-        verificationPath: string;
-        expiresAt: string;
-        interval: number;
-        approveInArchestra: boolean;
-    };
-};
-
-export type StartDesktopDeviceSignInResponse = StartDesktopDeviceSignInResponses[keyof StartDesktopDeviceSignInResponses];
-
 export type CreateDesktopDeviceSetupCodeData = {
-    body?: never;
+    body: {
+        purpose?: 'login' | 'bridge';
+    } | null;
     path?: never;
     query?: never;
     url: '/api/desktop-devices/setup-codes';
@@ -62870,368 +62792,6 @@ export type CreateDesktopDeviceSetupCodeResponses = {
 };
 
 export type CreateDesktopDeviceSetupCodeResponse = CreateDesktopDeviceSetupCodeResponses[keyof CreateDesktopDeviceSetupCodeResponses];
-
-export type GetDesktopDeviceSetupSignInData = {
-    body?: never;
-    path: {
-        setupCode: string;
-    };
-    query?: never;
-    url: '/api/desktop-devices/setup-codes/{setupCode}/sign-in';
-};
-
-export type GetDesktopDeviceSetupSignInErrors = {
-    /**
-     * Default Response
-     */
-    400: {
-        error: {
-            message: string;
-            type: 'api_validation_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    401: {
-        error: {
-            message: string;
-            type: 'api_authentication_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    403: {
-        error: {
-            message: string;
-            type: 'api_authorization_error';
-            internal_code?: string;
-            details?: {
-                [key: string]: unknown;
-            };
-        };
-    };
-    /**
-     * Default Response
-     */
-    404: {
-        error: {
-            message: string;
-            type: 'api_not_found_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    409: {
-        error: {
-            message: string;
-            type: 'api_conflict_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    500: {
-        error: {
-            message: string;
-            type: 'api_internal_server_error';
-            internal_code?: string;
-        };
-    };
-};
-
-export type GetDesktopDeviceSetupSignInError = GetDesktopDeviceSetupSignInErrors[keyof GetDesktopDeviceSetupSignInErrors];
-
-export type GetDesktopDeviceSetupSignInResponses = {
-    /**
-     * Default Response
-     */
-    200: {
-        id: string;
-        deviceName: string;
-        platform: 'macos' | 'linux' | 'windows';
-        userCode: string;
-        expiresAt: string;
-    } | null;
-};
-
-export type GetDesktopDeviceSetupSignInResponse = GetDesktopDeviceSetupSignInResponses[keyof GetDesktopDeviceSetupSignInResponses];
-
-export type PollDesktopDeviceSignInData = {
-    body: {
-        deviceCode: string;
-    };
-    path?: never;
-    query?: never;
-    url: '/api/desktop-devices/sign-in/poll';
-};
-
-export type PollDesktopDeviceSignInErrors = {
-    /**
-     * Default Response
-     */
-    400: {
-        error: {
-            message: string;
-            type: 'api_validation_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    401: {
-        error: {
-            message: string;
-            type: 'api_authentication_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    403: {
-        error: {
-            message: string;
-            type: 'api_authorization_error';
-            internal_code?: string;
-            details?: {
-                [key: string]: unknown;
-            };
-        };
-    };
-    /**
-     * Default Response
-     */
-    404: {
-        error: {
-            message: string;
-            type: 'api_not_found_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    409: {
-        error: {
-            message: string;
-            type: 'api_conflict_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    500: {
-        error: {
-            message: string;
-            type: 'api_internal_server_error';
-            internal_code?: string;
-        };
-    };
-};
-
-export type PollDesktopDeviceSignInError = PollDesktopDeviceSignInErrors[keyof PollDesktopDeviceSignInErrors];
-
-export type PollDesktopDeviceSignInResponses = {
-    /**
-     * Default Response
-     */
-    200: {
-        status: 'pending' | 'approved' | 'denied' | 'expired';
-        tunnelId?: string;
-    };
-};
-
-export type PollDesktopDeviceSignInResponse = PollDesktopDeviceSignInResponses[keyof PollDesktopDeviceSignInResponses];
-
-export type GetDesktopDeviceSignInData = {
-    body?: never;
-    path: {
-        id: string;
-    };
-    query?: never;
-    url: '/api/desktop-devices/sign-in/{id}';
-};
-
-export type GetDesktopDeviceSignInErrors = {
-    /**
-     * Default Response
-     */
-    400: {
-        error: {
-            message: string;
-            type: 'api_validation_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    401: {
-        error: {
-            message: string;
-            type: 'api_authentication_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    403: {
-        error: {
-            message: string;
-            type: 'api_authorization_error';
-            internal_code?: string;
-            details?: {
-                [key: string]: unknown;
-            };
-        };
-    };
-    /**
-     * Default Response
-     */
-    404: {
-        error: {
-            message: string;
-            type: 'api_not_found_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    409: {
-        error: {
-            message: string;
-            type: 'api_conflict_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    500: {
-        error: {
-            message: string;
-            type: 'api_internal_server_error';
-            internal_code?: string;
-        };
-    };
-};
-
-export type GetDesktopDeviceSignInError = GetDesktopDeviceSignInErrors[keyof GetDesktopDeviceSignInErrors];
-
-export type GetDesktopDeviceSignInResponses = {
-    /**
-     * Default Response
-     */
-    200: {
-        deviceName: string;
-        platform: 'macos' | 'linux' | 'windows';
-        userCode: string;
-        expiresAt: string;
-    };
-};
-
-export type GetDesktopDeviceSignInResponse = GetDesktopDeviceSignInResponses[keyof GetDesktopDeviceSignInResponses];
-
-export type DecideDesktopDeviceSignInData = {
-    body: {
-        decision: 'approve' | 'deny';
-    };
-    path: {
-        id: string;
-    };
-    query?: never;
-    url: '/api/desktop-devices/sign-in/{id}/decision';
-};
-
-export type DecideDesktopDeviceSignInErrors = {
-    /**
-     * Default Response
-     */
-    400: {
-        error: {
-            message: string;
-            type: 'api_validation_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    401: {
-        error: {
-            message: string;
-            type: 'api_authentication_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    403: {
-        error: {
-            message: string;
-            type: 'api_authorization_error';
-            internal_code?: string;
-            details?: {
-                [key: string]: unknown;
-            };
-        };
-    };
-    /**
-     * Default Response
-     */
-    404: {
-        error: {
-            message: string;
-            type: 'api_not_found_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    409: {
-        error: {
-            message: string;
-            type: 'api_conflict_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    500: {
-        error: {
-            message: string;
-            type: 'api_internal_server_error';
-            internal_code?: string;
-        };
-    };
-};
-
-export type DecideDesktopDeviceSignInError = DecideDesktopDeviceSignInErrors[keyof DecideDesktopDeviceSignInErrors];
-
-export type DecideDesktopDeviceSignInResponses = {
-    /**
-     * Default Response
-     */
-    200: {
-        status: 'approved' | 'denied';
-    };
-};
-
-export type DecideDesktopDeviceSignInResponse = DecideDesktopDeviceSignInResponses[keyof DecideDesktopDeviceSignInResponses];
 
 export type DeleteDesktopTunnelData = {
     body?: never;
@@ -152159,6 +151719,9 @@ export type GetSiteNotificationResponses = {
         createdAt: string;
         isActive: boolean;
         dismissible: boolean;
+        tone: 'info' | 'warning' | 'critical';
+        linkText: string | null;
+        linkUrl: string | null;
     } | null;
 };
 
@@ -152170,6 +151733,9 @@ export type CreateSiteNotificationData = {
         expiresAt?: string;
         isActive?: boolean;
         dismissible?: boolean;
+        tone?: 'info' | 'warning' | 'critical';
+        linkText?: string | null;
+        linkUrl?: string | null;
     };
     path?: never;
     query?: never;
@@ -152255,6 +151821,9 @@ export type CreateSiteNotificationResponses = {
         createdAt: string;
         isActive: boolean;
         dismissible: boolean;
+        tone: 'info' | 'warning' | 'critical';
+        linkText: string | null;
+        linkUrl: string | null;
     };
 };
 
@@ -152346,6 +151915,9 @@ export type GetSiteNotificationSettingsResponses = {
         createdAt: string;
         isActive: boolean;
         dismissible: boolean;
+        tone: 'info' | 'warning' | 'critical';
+        linkText: string | null;
+        linkUrl: string | null;
     } | null;
 };
 
@@ -152445,6 +152017,9 @@ export type UpdateSiteNotificationData = {
         expiresAt?: string | null;
         isActive?: boolean;
         dismissible?: boolean;
+        tone?: 'info' | 'warning' | 'critical';
+        linkText?: string | null;
+        linkUrl?: string | null;
     };
     path: {
         id: string;
@@ -152532,6 +152107,9 @@ export type UpdateSiteNotificationResponses = {
         createdAt: string;
         isActive: boolean;
         dismissible: boolean;
+        tone: 'info' | 'warning' | 'critical';
+        linkText: string | null;
+        linkUrl: string | null;
     };
 };
 

@@ -11,6 +11,7 @@ const sizeClass = {
   sm: "max-w-sm",
   md: "max-w-md",
   lg: "max-w-2xl",
+  xl: "max-w-4xl",
 } as const;
 
 type DialogProps = {
@@ -24,8 +25,14 @@ type DialogProps = {
   children?: React.ReactNode;
   /** Actions, right-aligned: kit `Button`s, the primary one last. */
   footer?: React.ReactNode;
-  /** sm 384px, md 448px (default), lg 672px wide. */
+  /** sm 384px, md 448px (default), lg 672px, xl 896px wide. */
   size?: keyof typeof sizeClass;
+  /**
+   * Holds the dialog at its full height (85% of the window) whatever the
+   * body holds, so a dialog whose steps change its content (a wizard, a list
+   * that filters) doesn't jump. The body fills the space and scrolls.
+   */
+  fixedHeight?: boolean;
   /**
    * Wraps the body and footer in a form, so Enter in a field submits it. Give
    * the primary button `type="submit"` and the others `type="button"`.
@@ -52,6 +59,7 @@ function Dialog({
   children,
   footer,
   size = "md",
+  fixedHeight = false,
   onSubmit,
   hideClose = false,
 }: DialogProps) {
@@ -108,6 +116,7 @@ function Dialog({
           className={cn(
             "fixed top-[50%] left-[50%] z-50 flex max-h-[85dvh] w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] flex-col overflow-hidden rounded-lg border bg-background shadow-lg duration-200 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95",
             sizeClass[size],
+            fixedHeight && "h-[85dvh]",
           )}
         >
           <div
@@ -178,6 +187,16 @@ type ConfirmDialogProps = {
   pendingLabel?: string;
   /** destructive (default) for removals; primary for irreversible but harmless steps. */
   variant?: "destructive" | "primary";
+  /**
+   * Keeps the confirm button off while something it depends on loads (the
+   * list of what a removal breaks).
+   */
+  confirmDisabled?: boolean;
+  /**
+   * Arms the confirm button only after this long open, counting down on the
+   * button ("Delete (3)"), for removals that break other things.
+   */
+  confirmDelayMs?: number;
 };
 
 /**
@@ -195,7 +214,11 @@ function ConfirmDialog({
   confirmLabel = "Delete",
   pendingLabel = "Deleting…",
   variant = "destructive",
+  confirmDisabled = false,
+  confirmDelayMs = 0,
 }: ConfirmDialogProps) {
+  const { armed, secondsLeft } = useCountdown(open, confirmDelayMs);
+  const arming = !armed;
   return (
     <Dialog
       open={open}
@@ -212,21 +235,57 @@ function ConfirmDialog({
           <Button
             type="button"
             variant={variant}
-            disabled={isPending}
+            disabled={isPending || confirmDisabled || arming}
             onClick={(event) => {
               // `isPending` arrives a render after the click that started the
               // request, and the second click of a double click lands in that
               // gap. The browser counts the clicks, so refuse the second.
               if (event.detail > 1 || !open || isPending) return;
+              if (confirmDisabled || arming) return;
               onConfirm();
             }}
           >
-            {isPending ? pendingLabel : confirmLabel}
+            {isPending
+              ? pendingLabel
+              : arming
+                ? `${confirmLabel} (${secondsLeft})`
+                : confirmLabel}
           </Button>
         </>
       }
     />
   );
+}
+
+/**
+ * Counts `delayMs` down from when `open` turns on. `armed` stays false from
+ * the first render until the time is up, so the button is never live for a
+ * frame before the count starts.
+ */
+function useCountdown(open: boolean, delayMs: number) {
+  const seconds = Math.ceil(delayMs / 1000);
+  const [left, setLeft] = React.useState(seconds);
+  const [armed, setArmed] = React.useState(delayMs <= 0);
+  React.useEffect(() => {
+    if (delayMs <= 0) {
+      setArmed(true);
+      return;
+    }
+    setArmed(false);
+    setLeft(Math.ceil(delayMs / 1000));
+    if (!open) return;
+    const endsAt = Date.now() + delayMs;
+    const timer = window.setInterval(() => {
+      const next = Math.max(0, Math.ceil((endsAt - Date.now()) / 1000));
+      setLeft(next);
+      if (next === 0) {
+        setArmed(true);
+        window.clearInterval(timer);
+      }
+    }, 250);
+    return () => window.clearInterval(timer);
+  }, [open, delayMs]);
+  return { armed, secondsLeft: left };
 }
 
 export { ConfirmDialog, Dialog, type ConfirmDialogProps, type DialogProps };

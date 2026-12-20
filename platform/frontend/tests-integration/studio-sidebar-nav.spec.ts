@@ -42,6 +42,7 @@ const STUDIO_NAV = [
   "Knowledge Bases",
   "Usage",
   "Logs",
+  "Nocturne",
   "Settings",
 ];
 

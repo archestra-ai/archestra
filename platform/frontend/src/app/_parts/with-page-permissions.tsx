@@ -19,13 +19,14 @@ import {
 import { useFeature } from "@/lib/config/config.query";
 import { useTeamLimitAccess } from "@/lib/limits-access";
 import { usePathname } from "@/lib/navigation";
+import { sidebarPathname } from "@/lib/next-pages";
 import { useServerRulesAccess } from "@/lib/openappa-github-sync.query";
 import { POLICY_WORKSPACE_PATH } from "@/lib/openappa-policy-views";
 
 export const WithPagePermissions: React.FC<React.PropsWithChildren> = ({
   children,
 }) => {
-  const pathname = usePathname();
+  const pathname = guardedPathname(usePathname());
   const limitsAccess = useTeamLimitAccess();
 
   // Get required permissions for current page
@@ -109,6 +110,16 @@ export const WithPagePermissions: React.FC<React.PropsWithChildren> = ({
 
   return <>{children}</>;
 };
+
+/**
+ * The path whose permissions guard the page. A redesigned settings page
+ * under `/next/settings` is guarded as its old page, so the same readers
+ * reach it, and readers without the Settings area are sent away the same.
+ */
+function guardedPathname(pathname: string) {
+  const old = sidebarPathname(pathname);
+  return isSettingsAreaPath(old) ? old : pathname;
+}
 
 /** New chat and a conversation; not the other pages under /chat. */
 function isOptimisticChatPath(pathname: string) {

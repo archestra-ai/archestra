@@ -24,10 +24,11 @@ Two release tracks: **RCs** publish from `main` (`1.5.0-rc.N`), **stable** relea
    python3 .github/scripts/stable-line.py plan --rc-tag platform-v1.5.0-rc.N
    python3 .github/scripts/stable-line.py cut  --rc-tag platform-v1.5.0-rc.N
    ```
-4. Approve the two PRs `cut` opens: `release/1.5` configuration and `main`'s `1.6.0-rc.1`. They merge on their own.
-5. Get the finished upgrade guide (`docs/pages/admin/upgrade-v1-4-to-v1-5.md`, no `draft: true`) onto `release/1.5`.
-6. Run `python3 .github/scripts/stable-line.py handoff --line 1.5` until it passes.
-7. When you are ready to announce, merge the `1.5.0` release PR and get the second approval.
+4. Add the three workload federation policies `cut` prints (an organization owner or App manager, in each App's settings → Credentials → Workload federation). `release/1.5`'s release runs cannot sign in without them.
+5. Approve the two PRs `cut` opens: `release/1.5` configuration and `main`'s `1.6.0-rc.1`. They merge on their own.
+6. Get the finished upgrade guide (`docs/pages/admin/upgrade-v1-4-to-v1-5.md`, no `draft: true`) onto `release/1.5`.
+7. Run `python3 .github/scripts/stable-line.py handoff --line 1.5` until it passes.
+8. When you are ready to announce, merge the `1.5.0` release PR and get the second approval.
 8. Approve the follow-up PRs that Release Finalize and Move Release Line open.
 
 ---
@@ -134,6 +135,7 @@ A complete cutover: once `X.Y.0` publishes, it is the only supported stable line
    - Creating the branch starts a **Release Please** run on it that fails its release policy check, because the branch still has main's RC configuration. That is expected and changes nothing.
    - Opens a PR to `release/1.5` (branch `automation/stable-cut-1.5`) with the **Stable cut** settings below and a new `platform/release-line.json` recording the cut. The file is under `platform/`, so Release Please opens the `1.5.0` release PR once it merges.
    - Opens a PR to `main` (branch `automation/release-as-1.6.0-rc.1`) with the **Next RC** `release-as`, a copy of each `release/1.4` Dependabot entry for `release/1.5`, and `release/1.5` added to `.github/backport-targets.json` after `release/1.4`, so `backport release/1.5` works as soon as it merges. Release Please renames main's open release PR to `1.6.0-rc.1`. **Do not merge main's release PR until this PR merges**: as another `1.5.0-rc` it would ship main commits that `release/1.5` lacks.
+   - Prints the workload federation policies `release/1.5` needs. The release workflows mint their GitHub App tokens without a stored key: each App (archestra-platform-releaser for Release Please and Release Finalize, archestra-automation-bot for Docs Refresh) trusts one workflow file on one branch, and policies have no API. **Before approving the PRs below**, an organization owner or App manager adds each printed policy in the App's settings (Credentials → Workload federation → New policy: repository `archestra`, the workflow file, branch `release/1.5`, the printed events). Without them every Release Please run on `release/1.5` fails at its token step with `401`. An App holds at most 10 policies, which fits main plus three lines during a cutover.
    - Both PRs are set to auto-merge. They change release configuration, so they need a Core reviewer's approval (ruleset "CI and release paths need a second approval").
    - Rerunning `cut` resumes: it keeps what exists and stops on anything it did not make. If it reports that a ruleset did not restore, dispatch the infra **Terraform apply** workflow for `github/org` before anything else.
 6. [ ] Until `1.5.0` publishes, automatic backports still target only `release/1.4`. Recreate every still-required `release/1.4` fix that merged after the cut as a `cherry-pick -x` PR to `release/1.5` from `backport/release-1.5/pr-<main PR>`, so `handoff` recognizes it.
@@ -148,7 +150,7 @@ A complete cutover: once `X.Y.0` publishes, it is the only supported stable line
    ```
    - No `release/1.4` Release Please run is active, and no `1.4.Z` draft release awaits publication.
    - Every PR merged into `release/1.4` after the cut is on `release/1.5`: its source commit is in `release/1.5`'s history, or a `backport/release-1.5/pr-<N>` PR merged. Other PRs (hand-made backports, and Dependabot PRs merged before `release/1.5`'s own entries landed) are listed for you to check by hand; `handoff` does not block on them.
-   - Optional lock: move `"1.4"` from `mergeQueue` to `readOnly` in archestra-ai/infra, label that PR `terraform-allow-destroy` (it destroys the line's queue ruleset), merge, wait for the apply, and rerun `handoff`; it then closes `release/1.4`'s open PRs with an end-of-life comment. Left open, the line keeps its merge queue and open PRs.
+   - Optional lock: move `"1.4"` from `mergeQueue` to `readOnly` in archestra-ai/infra, label that PR `terraform-allow-destroy` (it destroys the line's queue ruleset), merge, wait for the apply, and rerun `handoff`; it then closes `release/1.4`'s open PRs with an end-of-life comment and prints `release/1.4`'s workload federation policies: delete them in each App's settings. Left open, the line keeps its merge queue and open PRs.
 10. [ ] When the operator says to publish, merge the `1.5.0` release PR through the queue, get the publisher approval, and complete **Verify Stable Publication**.
 
 **After publication (automatic; approve the PRs)**

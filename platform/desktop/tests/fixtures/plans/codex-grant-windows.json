@@ -52,8 +52,24 @@
       ]
     },
     {
-      "id": "codex.mcp.own-sign-in",
+      "id": "codex.mcp.own-sign-in.file",
       "part": "tools",
+      "type": "command",
+      "argv": [
+        "codex",
+        "-c",
+        "mcp_oauth_credentials_store=file",
+        "mcp",
+        "logout",
+        "prod_gateway"
+      ],
+      "onFailure": {
+        "warn": "Codex could not clear its own sign-in to \"prod_gateway\". If Codex asks you to sign in, run codex -c mcp_oauth_credentials_store=file mcp logout prod_gateway."
+      },
+      "undo": {}
+    },
+    {
+      "id": "codex.mcp.own-sign-in",
       "type": "command",
       "argv": [
         "codex",
@@ -62,7 +78,7 @@
         "prod_gateway"
       ],
       "onFailure": {
-        "warn": "Codex could not clear its own sign-in to \"prod_gateway\". If Codex asks you to sign in, run codex mcp logout prod_gateway."
+        "warn": "Codex had no sign-in of its own to \"prod_gateway\" in the keyring, or could not clear it. If Codex asks you to sign in, run codex mcp logout prod_gateway."
       },
       "undo": {}
     },

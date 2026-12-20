@@ -40,6 +40,7 @@ import { useConnectedDevices } from "@/lib/connected-device.query";
 import { useGuardrailsDeployment } from "@/lib/guardrails-deployment.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { useLlmProxy } from "@/lib/llm-proxy.query";
+import { LocalModeProvider } from "@/lib/local-mode.context";
 import { useInternalMcpCatalog } from "@/lib/mcp/internal-mcp-catalog.query";
 import { useRouter, useSearchParams } from "@/lib/navigation";
 import { useOrganization } from "@/lib/organization.query";
@@ -190,7 +191,10 @@ function mockApp(params: { manifest: ConnectManifest | null }) {
 
 /** What the reader connected. */
 /** The reader's devices: the computers the app is signed in on. */
-function mockDevices(names: string[]) {
+function mockDevices(
+  names: string[],
+  options?: { online?: boolean; offline?: string[] },
+) {
   vi.mocked(useConnectedDevices).mockReturnValue({
     data: names.map((name) => ({
       id: name,
@@ -198,7 +202,7 @@ function mockDevices(names: string[]) {
       platform: "macos",
       signedInAt: "2026-01-01T00:00:00.000Z",
       lastActiveAt: "2026-01-02T00:00:00.000Z",
-      online: true,
+      online: options?.online ?? !options?.offline?.includes(name),
       agents: [{ clientId: "claude-code", name: "Claude Code" }],
       programVersion: "0.4.0",
       programUpdate: null,
@@ -423,6 +427,184 @@ describe("ConnectPage (no connect request)", () => {
     expect(cells[0]).toHaveTextContent("Claude Code");
     // What is the agent's own: a part of its setup still needs a step.
     expect(cells[1]).toHaveTextContent("Needs a step");
+  });
+
+  it("an agent whose computers are all offline has the dot of an offline device", () => {
+    mockApp({ manifest: appManifest() });
+    mockDevices(["work-laptop"], { online: false });
+    mockConnected({
+      appSignedIn: true,
+      clients: [
+        {
+          clientId: "claude-code",
+          name: "Claude Code",
+          lastConnectedAt: "2026-01-02T00:00:00.000Z",
+          deviceNames: ["work-laptop"],
+          lastSeenAt: null,
+        },
+        // Signed in to the gateway by hand: on no computer of the app.
+        {
+          clientId: "codex",
+          name: "Codex",
+          lastConnectedAt: "2026-01-01T00:00:00.000Z",
+          deviceNames: [],
+          lastSeenAt: null,
+        },
+      ],
+    });
+    const page = openConnectPage();
+
+    const dot = (label: string) =>
+      within(screen.getByRole("region", { name: /Your local agents/ }))
+        .getByText(label)
+        .closest("tr")
+        ?.querySelector("[data-state]")
+        ?.getAttribute("data-state");
+    expect(dot("Claude Code")).toBe("offline");
+    expect(dot("Codex CLI")).toBe("online");
+
+    // Back online: the agent is too.
+    page.unmount();
+    mockDevices(["work-laptop"], { online: true });
+    openConnectPage();
+    expect(dot("Claude Code")).toBe("online");
+  });
+
+  it("an agent on several computers is online while one of them is", () => {
+    mockApp({ manifest: appManifest() });
+    mockConnected({
+      appSignedIn: true,
+      clients: [
+        {
+          clientId: "claude-code",
+          name: "Claude Code",
+          lastConnectedAt: "2026-01-02T00:00:00.000Z",
+          deviceNames: ["work-laptop", "home-desktop"],
+          lastSeenAt: null,
+        },
+      ],
+    });
+    const dot = () =>
+      within(screen.getByRole("region", { name: "Your local agents" }))
+        .getByText("Claude Code")
+        .closest("tr")
+        ?.querySelector("[data-state]")
+        ?.getAttribute("data-state");
+
+    mockDevices(["work-laptop", "home-desktop"], { offline: ["home-desktop"] });
+    const page = openConnectPage();
+    expect(dot()).toBe("online");
+
+    page.unmount();
+    mockDevices(["work-laptop", "home-desktop"], { online: false });
+    openConnectPage();
+    expect(dot()).toBe("offline");
+  });
+
+  it("Codex's gateway sign-in follows the computer where the app connected ChatGPT", () => {
+    mockApp({ manifest: appManifest() });
+    vi.mocked(useConnectedDevices).mockReturnValue({
+      data: [
+        {
+          id: "work-laptop",
+          name: "work-laptop",
+          platform: "macos",
+          signedInAt: "2026-01-01T00:00:00.000Z",
+          lastActiveAt: "2026-01-02T00:00:00.000Z",
+          online: false,
+          agents: [{ clientId: "chatgpt", name: "ChatGPT" }],
+          programVersion: "0.4.0",
+          programUpdate: null,
+          programAutoUpdate: true,
+          servers: [],
+        },
+      ],
+      isLoadingError: false,
+    } as unknown as ReturnType<typeof useConnectedDevices>);
+    mockConnected({
+      appSignedIn: true,
+      clients: [
+        {
+          clientId: "codex",
+          name: "Codex",
+          lastConnectedAt: "2026-01-02T00:00:00.000Z",
+          deviceNames: [],
+          lastSeenAt: null,
+        },
+      ],
+    });
+    openConnectPage();
+
+    expect(
+      within(screen.getByRole("region", { name: /Your local agents/ }))
+        .getByText("Codex CLI")
+        .closest("tr")
+        ?.querySelector("[data-state]")
+        ?.getAttribute("data-state"),
+    ).toBe("offline");
+  });
+
+  it("an agent shows no dot while the devices are not known", () => {
+    mockApp({ manifest: appManifest() });
+    vi.mocked(useConnectedDevices).mockReturnValue({
+      data: undefined,
+      isLoadingError: true,
+    } as unknown as ReturnType<typeof useConnectedDevices>);
+    mockConnected({
+      appSignedIn: true,
+      clients: [
+        {
+          clientId: "claude-code",
+          name: "Claude Code",
+          lastConnectedAt: "2026-01-02T00:00:00.000Z",
+          deviceNames: ["work-laptop"],
+          lastSeenAt: null,
+        },
+      ],
+    });
+    openConnectPage();
+
+    expect(
+      within(screen.getByRole("region", { name: /Your local agents/ }))
+        .getByText("Claude Code")
+        .closest("tr")
+        ?.querySelector("[data-state]")
+        ?.getAttribute("data-state"),
+    ).toBe("unknown");
+    expect(
+      within(screen.getByRole("region", { name: /Your local agents/ }))
+        .getByText("Claude Code")
+        .closest("tr")
+        ?.querySelector("[data-state]"),
+    ).toHaveClass("invisible");
+  });
+
+  it("the local app does not read the organization's computers for the dots", () => {
+    vi.mocked(useConnectedDevices).mockReturnValue({
+      data: undefined,
+    } as unknown as ReturnType<typeof useConnectedDevices>);
+    mockConnected({
+      appSignedIn: true,
+      clients: [
+        {
+          clientId: "claude-code",
+          name: "Claude Code",
+          lastConnectedAt: "2026-01-02T00:00:00.000Z",
+          deviceNames: ["work-laptop"],
+          lastSeenAt: null,
+        },
+      ],
+    });
+    render(
+      <LocalModeProvider>
+        <ConnectionPage />
+      </LocalModeProvider>,
+    );
+
+    expect(
+      screen.getByRole("region", { name: /Your local agents/ }),
+    ).toHaveTextContent("Claude Code");
+    expect(useConnectedDevices).toHaveBeenCalledWith({ enabled: false });
   });
 
   it("ends the devices with a row for a new device: its button connects this computer, then the app as a download or with the CLI", async () => {
@@ -660,7 +842,6 @@ describe("ConnectPage (the app's sign-in request)", () => {
           gateway: null,
           plugins: null,
           deviceName: "work-laptop",
-          userCode: "WXYZ-2345",
           expiresAt: "2099-01-01T00:00:00Z",
           kind: "batch",
           signIn: true,
@@ -684,6 +865,25 @@ describe("ConnectPage (the app's sign-in request)", () => {
     );
   });
 
+  it("shows the approval before the reader's agents have loaded", async () => {
+    // What the reader connected is slow to come; the approval needs none of it.
+    vi.mocked(useConnectedClients).mockReturnValue({
+      data: undefined,
+      isPending: true,
+    } as unknown as ReturnType<typeof useConnectedClients>);
+    render(<ConnectionPage />);
+
+    expect(screen.queryByRole("status", { name: "Loading" })).toBeNull();
+    const approval = await screen.findByRole("region", {
+      name: "Approve the sign-in",
+    });
+    expect(
+      await within(approval).findByRole("button", {
+        name: "Connect this computer",
+      }),
+    ).toBeEnabled();
+  });
+
   it("asks to approve the sign-in in the main card, with no setup options, then shows the agents", async () => {
     const { rerender } = render(<ConnectionPage />);
 
@@ -700,16 +900,15 @@ describe("ConnectPage (the app's sign-in request)", () => {
     const approval = screen.getByRole("region", {
       name: "Approve the sign-in",
     });
-    expect(await within(approval).findByText("WXYZ-2345")).toBeVisible();
-    expect(within(approval).getByText("work-laptop")).toBeVisible();
+    expect(await within(approval).findByText("work-laptop")).toBeVisible();
     expect(
       screen.queryByRole("link", { name: "Get the Archestra app" }),
     ).not.toBeInTheDocument();
     // Nothing is chosen per agent here.
     expect(screen.queryByText(/Setup options/)).not.toBeInTheDocument();
-    expect(screen.getAllByRole("checkbox")).toHaveLength(1);
+    // Nothing is compared with the computer either.
+    expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
 
-    await userEvent.click(within(approval).getByRole("checkbox"));
     await userEvent.click(
       within(approval).getByRole("button", { name: "Connect this computer" }),
     );
@@ -760,7 +959,7 @@ describe("ConnectPage (the app's sign-in request)", () => {
       const approval = await screen.findByRole("region", {
         name: "Approve the sign-in",
       });
-      await user.click(within(approval).getByRole("checkbox"));
+      await within(approval).findByText("work-laptop");
       await user.click(
         within(approval).getByRole("button", { name: "Connect this computer" }),
       );
@@ -809,6 +1008,79 @@ describe("ConnectPage (the app's sign-in request)", () => {
     expect(
       screen.queryByRole("link", { name: "Get the Archestra app" }),
     ).not.toBeInTheDocument();
+  });
+});
+
+describe("ConnectPage (back from the app after a sign-in)", () => {
+  beforeEach(() => {
+    sessionStorage.clear();
+    mockOrganization({});
+    mockApp({ manifest: appManifest() });
+    mockConnected({ appSignedIn: false, clients: [] });
+  });
+
+  function landOn(result: string) {
+    vi.mocked(useSearchParams).mockReturnValue(
+      new URLSearchParams(`signIn=${result}`) as ReturnType<
+        typeof useSearchParams
+      >,
+    );
+    render(<ConnectionPage />);
+  }
+
+  it("says the computer this tab approved is connected, and its address loses the result", () => {
+    sessionStorage.setItem(
+      "connect:approved-computer",
+      JSON.stringify({ name: "work-laptop", platform: "macos" }),
+    );
+
+    landOn("approved");
+
+    expect(
+      screen.getByRole("heading", {
+        name: "work-laptop is connected to Example Platform",
+      }),
+    ).toBeVisible();
+    expect(routerReplace).toHaveBeenCalledWith("/connection");
+    expect(sessionStorage.getItem("connect:approved-computer")).toBeNull();
+  });
+
+  it("closes the notice", async () => {
+    landOn("approved");
+
+    await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+
+    expect(
+      screen.queryByRole("heading", { name: /is connected to/ }),
+    ).toBeNull();
+  });
+
+  it("names no computer when this tab approved none", () => {
+    landOn("approved");
+
+    expect(
+      screen.getByRole("heading", {
+        name: "Your computer is connected to Example Platform",
+      }),
+    ).toBeVisible();
+  });
+
+  it("says the sign-in was denied", () => {
+    landOn("denied");
+
+    expect(
+      screen.getByRole("heading", { name: "Sign-in denied" }),
+    ).toBeVisible();
+    expectNoSignedInState();
+  });
+
+  it("ignores a result it does not know", () => {
+    landOn("anything");
+
+    expect(
+      screen.queryByRole("heading", { name: /is connected to/ }),
+    ).toBeNull();
+    expect(routerReplace).not.toHaveBeenCalled();
   });
 });
 

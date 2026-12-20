@@ -2,8 +2,16 @@ import type { Permissions } from "@archestra/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { SETTINGS_TAB_HREFS } from "@/app/_parts/settings-navigation";
 import { authClient } from "@/lib/clients/auth/auth-client";
-import { resolveSettingsSection, useSettingsTabs } from "./settings-tabs";
+import { APPEARANCE_PAGES } from "./appearance/_parts/appearance-pages";
+import {
+  activeSettingsRowHref,
+  resolveSettingsSection,
+  SETTINGS_SIDEBAR_GROUPS,
+  useSettingsSidebarGroups,
+  useSettingsTabs,
+} from "./settings-tabs";
 
 vi.mock("@/lib/clients/auth/auth-client");
 
@@ -93,7 +101,7 @@ describe("useSettingsTabs", () => {
 
     await waitFor(() => {
       const labels = getTabLabels(result.current);
-      expect(labels).toContain("Service Accounts");
+      expect(labels).toContain("Service accounts");
       expect(labels).toContain("Agents");
       expect(labels).toContain("LLM");
       expect(labels).toContain("Users");
@@ -118,7 +126,7 @@ describe("useSettingsTabs", () => {
       for (const label of [
         "Agents",
         "LLM",
-        "Messaging Channels",
+        "Messaging channels",
         "Appearance",
         "Auth",
       ]) {
@@ -138,7 +146,7 @@ describe("useSettingsTabs", () => {
 
     await waitFor(() => {
       const labels = getTabLabels(result.current);
-      expect(labels).toContain("Service Accounts");
+      expect(labels).toContain("Service accounts");
     });
   });
 
@@ -162,7 +170,7 @@ describe("useSettingsTabs", () => {
     });
 
     await waitFor(() => {
-      expect(getTabLabels(result.current)).toContain("Service Accounts");
+      expect(getTabLabels(result.current)).toContain("Service accounts");
     });
   });
 
@@ -182,7 +190,7 @@ describe("useSettingsTabs", () => {
     });
 
     await waitFor(() => {
-      expect(getTabLabels(result.current)).not.toContain("Service Accounts");
+      expect(getTabLabels(result.current)).not.toContain("Service accounts");
     });
   });
 
@@ -278,7 +286,7 @@ describe("useSettingsTabs", () => {
 
     await waitFor(() => {
       const labels = getTabLabels(result.current);
-      expect(labels).toContain("Identity Providers");
+      expect(labels).toContain("Identity providers");
     });
   });
 
@@ -291,7 +299,7 @@ describe("useSettingsTabs", () => {
 
     await waitFor(() => {
       const labels = getTabLabels(result.current);
-      expect(labels).not.toContain("Identity Providers");
+      expect(labels).not.toContain("Identity providers");
     });
   });
 
@@ -357,12 +365,12 @@ describe("useSettingsTabs", () => {
       expect(labels).toEqual([
         "Appearance",
         "Auth",
-        "Service Accounts",
+        "Service accounts",
         "Agents",
-        "Messaging Channels",
+        "Messaging channels",
         "LLM",
         "MCP",
-        "Connect Page",
+        "Connect page",
         "Apps",
         "Skills",
         "Knowledge",
@@ -371,8 +379,8 @@ describe("useSettingsTabs", () => {
         "Teams",
         "Roles",
         "Credentials",
-        "Blob Providers",
-        "Identity Providers",
+        "Blob providers",
+        "Identity providers",
         "Secrets",
       ]);
     });
@@ -405,5 +413,65 @@ describe("resolveSettingsSection", () => {
 
   it("returns nothing for a path outside the section list", () => {
     expect(resolveSettingsSection("/account", tabs)).toBe("");
+  });
+});
+
+describe("the sidebar's settings groups", () => {
+  const rows = SETTINGS_SIDEBAR_GROUPS.flatMap((group) => group.rows);
+
+  it("list every settings page, so none is lost with the inner nav", () => {
+    const gated = new Set(rows.map((row) => row.tab));
+    for (const href of SETTINGS_TAB_HREFS) expect(gated).toContain(href);
+    const hrefs = rows.map((row) => row.href);
+    for (const page of APPEARANCE_PAGES) {
+      expect(hrefs).toContain(`/settings/appearance/${page.id}`);
+    }
+    // One row per page.
+    expect(new Set(hrefs).size).toBe(hrefs.length);
+  });
+
+  it("group them under Organization, Chat and apps, and Platform, in sentence case", () => {
+    expect(SETTINGS_SIDEBAR_GROUPS.map((group) => group.label)).toEqual([
+      "Organization",
+      "Chat and apps",
+      "Platform",
+    ]);
+    for (const row of rows) {
+      expect(row.label.slice(1)).toBe(
+        row.label.slice(1).replace(/ [A-Z][a-z]/g, (m) => m.toLowerCase()),
+      );
+    }
+  });
+
+  it("show only the rows the reader may open", async () => {
+    mockPermissions = { member: ["read"], team: ["read"] };
+
+    const { result } = renderHook(() => useSettingsSidebarGroups(), {
+      wrapper: createWrapper(),
+    });
+
+    await waitFor(() => {
+      expect(
+        result.current.map((group) => [
+          group.label,
+          group.rows.map((row) => row.label),
+        ]),
+      ).toEqual([["Organization", ["Users", "Teams"]]]);
+    });
+  });
+
+  it("light the row of the open page, its record pages included", () => {
+    expect(activeSettingsRowHref("/settings/appearance", rows)).toBe(
+      "/settings/appearance/branding",
+    );
+    expect(activeSettingsRowHref("/settings/appearance/other", rows)).toBe(
+      "/settings/appearance/other",
+    );
+    expect(activeSettingsRowHref("/settings/roles/abc", rows)).toBe(
+      "/settings/roles",
+    );
+    expect(
+      activeSettingsRowHref("/settings/messaging-channels/slack", rows),
+    ).toBe("/settings/messaging-channels");
   });
 });

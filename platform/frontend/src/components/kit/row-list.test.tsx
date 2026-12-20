@@ -86,3 +86,46 @@ describe("RowList controls on a new row", () => {
     expect(screen.getByTestId("row-Ann")).not.toHaveAttribute("data-revealed");
   });
 });
+
+describe("RowList drag and drop parts", () => {
+  it("puts a handle before the row and rings a drop target", () => {
+    render(
+      <RowList highlighted>
+        <RowListItem
+          title="gpt-5"
+          handle={<button type="button" aria-label="Move gpt-5" />}
+        />
+      </RowList>,
+    );
+    expect(
+      screen.getByRole("button", { name: "Move gpt-5" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("gpt-5").closest("[data-slot=row-list]"),
+    ).toHaveAttribute("data-highlighted");
+  });
+
+  it("makes a row with href one link to its page, keeping its controls apart", async () => {
+    const onClick = vi.fn();
+    render(
+      <RowList>
+        <RowListItem
+          href="/settings/auth"
+          title="Auth"
+          description="Sessions and tokens"
+          trailing={
+            <button type="button" onClick={onClick}>
+              Copy
+            </button>
+          }
+        />
+      </RowList>,
+    );
+    expect(screen.getByRole("link", { name: "Auth" })).toHaveAttribute(
+      "href",
+      "/settings/auth",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Copy" }));
+    expect(onClick).toHaveBeenCalled();
+  });
+});

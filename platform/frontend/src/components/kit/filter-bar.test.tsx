@@ -77,4 +77,24 @@ describe("FilterBar", () => {
     rerender(<Harness ownerVisible />);
     expect(screen.getByRole("menuitem", { name: /Owner/ })).toBeTruthy();
   });
+
+  it("leads with the Filter button when the list has no search", () => {
+    render(
+      <FilterBar
+        categories={[
+          {
+            id: "status",
+            label: "Status",
+            summary: "All statuses",
+            active: false,
+            onClear: () => {},
+            panel: null,
+          },
+        ]}
+      />,
+    );
+    expect(screen.queryByRole("searchbox")).toBeNull();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.getByRole("button", { name: "Filter" })).toBeTruthy();
+  });
 });

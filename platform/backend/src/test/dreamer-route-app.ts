@@ -26,7 +26,6 @@ import { dreamerCore } from "@/services/dreamer-pipeline/core";
 import type { User } from "@/types";
 import { type DreamerCitation } from "@/types/dreamer";
 import { authenticatedRouteApp, USER_HEADER } from "./authenticated-route-app";
-import { overrideConfig } from "./config";
 import { publishOver } from "./dreamer-evidence";
 import { dreamerProposalBody } from "./dreamer-proposal-body";
 import { beforeEach } from "./fixtures";
@@ -160,8 +159,6 @@ function dreamerRecord(overrides: DreamerRecordOverrides) {
  * Call at describe level; the fields are (re)populated before each test.
  */
 export function useDreamerTestApp(): DreamerTestApp {
-  overrideConfig({ dreamer: { enabled: true } });
-
   // populated by the beforeEach below, before any test body runs
   const state = {} as Pick<
     DreamerTestApp,

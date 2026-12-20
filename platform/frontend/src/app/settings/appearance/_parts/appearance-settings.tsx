@@ -168,6 +168,9 @@ function AppearanceForm({
       dirtyFields.notificationContent ||
       dirtyFields.notificationExpiresAt ||
       dirtyFields.notificationDismissible ||
+      dirtyFields.notificationTone ||
+      dirtyFields.notificationLinkText ||
+      dirtyFields.notificationLinkUrl ||
       dirtyFields.notificationDeleted
     );
     setSaving(true);
@@ -200,6 +203,8 @@ function AppearanceForm({
                   expiresAt:
                     current.notificationExpiresAt?.toISOString() ?? null,
                   dismissible: current.notificationDismissible,
+                  tone: current.notificationTone,
+                  ...notificationLink(current),
                   isActive: true,
                 },
               })
@@ -207,6 +212,8 @@ function AppearanceForm({
                 content,
                 expiresAt: current.notificationExpiresAt?.toISOString(),
                 dismissible: current.notificationDismissible,
+                tone: current.notificationTone,
+                ...notificationLink(current),
               });
           if (!result) return;
           savedNotification = result;
@@ -255,4 +262,13 @@ function AppearanceForm({
       />
     </SettingsSectionStack>
   );
+}
+
+/** The link only when both its text and its address are set. */
+function notificationLink(draft: AppearanceDraft) {
+  const text = draft.notificationLinkText.trim();
+  const url = draft.notificationLinkUrl.trim();
+  return text && url
+    ? { linkText: text, linkUrl: url }
+    : { linkText: null, linkUrl: null };
 }

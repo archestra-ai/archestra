@@ -7,8 +7,8 @@ Run this on the Windows machine that hosts M-Files Server (or Server Tools),
 as a user who is an M-Files system administrator. The script:
 
   1. downloads the pre-built archestra-m-files-vaf-add-on.mfappx from the
-     URL the platform resolved (-PackageUrl, normally the newest add-on
-     release; or a local file via -PackagePath); with -BuildFromSource, with
+     URL the platform resolved (-PackageUrl, the package compiled into the
+     platform image; or a local file via -PackagePath); with -BuildFromSource, with
      no package source given, or when the download is unavailable, it
      instead fetches the add-on source and compiles the package against the
      M-Files assemblies installed on this machine;

@@ -367,7 +367,7 @@ pub fn read(sources: &Sources<'_>) -> State {
                 signs: sources.signs,
                 host_run: None,
                 shared_cancel: false,
-                approval_code: None,
+                approval_waiting: false,
                 host_failure: None,
                 faded: false,
                 local: local_app(),
@@ -417,10 +417,10 @@ pub fn read(sources: &Sources<'_>) -> State {
         signs: sources.signs,
         host_run: runs.host(),
         shared_cancel: false,
-        approval_code: runs
+        approval_waiting: runs
             .statuses()
             .running(NO_APP)
-            .and_then(|tracked| tracked.status().waiting_code()),
+            .is_some_and(|tracked| tracked.status().waiting_page().is_some()),
         host_failure: runs.host_failure(),
         faded: super::pulse::faded_now(),
         local: local_app(),
@@ -477,11 +477,11 @@ fn account(home: &Path, base_url: Option<&str>, check: Option<&Check>, runs: &Ru
     };
     // "Log in" in work: what it waits for, and its way out.
     if runs.logging_in() {
-        let code = runs
+        let waiting = runs
             .statuses()
             .running(NO_APP)
-            .and_then(|tracked| tracked.status().waiting_code());
-        return Account::LoggingIn { code };
+            .is_some_and(|tracked| tracked.status().waiting_page().is_some());
+        return Account::LoggingIn { waiting };
     }
     match crate::grant::signed_in(home, &crate::connect::remote::origin_of(base_url)) {
         Some(signed_in) => Account::SignedIn(signed_in.account.email),
@@ -673,7 +673,7 @@ fn blank(product: String, reach: Reach, contexts: Vec<ContextLine>) -> State {
         signs: false,
         host_run: None,
         shared_cancel: false,
-        approval_code: None,
+        approval_waiting: false,
         host_failure: None,
         faded: false,
         local: LocalApp::None,
@@ -833,7 +833,7 @@ fn run_steps(home: &Path, runs: &Runs, app: &str) -> Vec<Step> {
 }
 
 /// The approval in the browser of a run of no single app, once: under the
-/// first client the menu lists, with the code to compare.
+/// first client the menu lists.
 fn with_shared_approval(mut apps: Vec<AppLine>, runs: &Runs) -> Vec<AppLine> {
     let Some(tracked) = runs.statuses().running(NO_APP) else {
         return apps;

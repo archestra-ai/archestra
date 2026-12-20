@@ -658,8 +658,11 @@ const layerTable = [
       "src/openappa/coverage.ts",
       "src/openappa/declarations.ts",
       "src/openappa/draft-helper-sources.ts",
+      "src/openappa/drive-catalog.ts",
       "src/openappa/failure.ts",
       "src/openappa/github-context-noop.ts",
+      "src/openappa/google-workspace-directory.ts",
+      "src/openappa/google-workspace.ts",
       "src/openappa/helper-bridge.ts",
       "src/openappa/helper-slots.ts",
       "src/openappa/host-tool-rules.ts",
@@ -701,8 +704,10 @@ const layerTable = [
     name: "services-support",
     files: [
       // The CLI grant and the connection setups it builds, which the client
-      // connection service and the refresh shield use.
+      // connection service and the refresh shield use, and the agents' own
+      // gateway sign-ins that end with it.
       "src/services/archestra-cli-grant.ts",
+      "src/services/agent-own-sign-ins.ts",
       "src/services/connection-base-urls.ts",
       "src/services/connection-setup-access.ts",
       "src/services/connection-setup-create.ts",
@@ -764,6 +769,7 @@ const layerTable = [
       "src/services/chat-agent-visibility.ts",
       "src/services/chat-model-pools.ts",
       "src/services/claude-code-tool-token-count.ts",
+      "src/services/cli-setup-code.ts",
       "src/services/client-connection-previous.ts",
       "src/services/client-connection-run.ts",
       "src/services/client-connection.ts",
@@ -808,6 +814,7 @@ const layerTable = [
       "src/services/limit.ts",
       "src/services/llm-throughput.ts",
       "src/services/llm-usage-rollup.ts",
+      "src/services/loopback-sign-in.ts",
       "src/services/mcp-catalog-secrets.ts",
       "src/services/mcp-deployment-statuses.ts",
       "src/services/mcp-gateway-task-reaper.ts",

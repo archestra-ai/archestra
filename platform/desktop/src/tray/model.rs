@@ -58,9 +58,9 @@ pub struct State {
     /// A run of all clients waits before it works on any client (the
     /// approval in the browser), and a Cancel of it stops it with no harm.
     pub shared_cancel: bool,
-    /// The code to compare with the browser, while the run of all clients,
-    /// a connect of a host or a sign-in waits for the approval there.
-    pub approval_code: Option<String>,
+    /// The run of all clients, a connect of a host or a sign-in waits for
+    /// the approval in the browser: a line opens its page again.
+    pub approval_waiting: bool,
     /// The host whose last connect failed: its address, and why
     /// ([`super::actions::Runs::host_failure`]).
     pub host_failure: Option<(String, String)>,
@@ -151,11 +151,11 @@ pub enum Account {
     SignedOut,
     /// A connect that gets the credential is in work. It waits for the
     /// approval in the browser until the deployment drops the request,
-    /// which takes minutes: the line of the host shows the code, opens the
-    /// approval page again, and cancels the run.
+    /// which takes minutes: the line of the host opens the approval page
+    /// again, and cancels the run.
     LoggingIn {
-        /// The code to compare with the browser, once the run has it.
-        code: Option<String>,
+        /// The run said its approval page: the line can open it again.
+        waiting: bool,
     },
     /// The email of the person the credential is for.
     SignedIn(String),
@@ -275,8 +275,8 @@ pub struct Step {
     pub state: String,
     /// The state as a picture.
     pub sign: Sign,
-    /// Under the step: the code to compare with the browser, what to do,
-    /// or why it failed.
+    /// Under the step: the address to open in the browser, what to do, or
+    /// why it failed.
     pub note: Option<String>,
     /// The part of the setup the step is (`tools`, `proxy`, …). `None`: the
     /// sign-in, the approval or an app.
@@ -1121,27 +1121,22 @@ fn host_entry(context: &ContextLine, state: &State) -> Entry {
     let (sign, words) = host_state(context, state);
     // A connect of the host that Cancel stops: the line says so, and
     // behind it Cancel ends the run. While the run waits for the approval
-    // in the browser, the code opens the approval page again.
+    // in the browser, a line opens the approval page again.
     if let Some(cancel) = host_cancel(context, state) {
-        // The code to compare with the browser, while a connect waits for
-        // the approval there.
         let connecting = host_run(context, state) == Some(HostRun::Connecting)
             || matches!(state.account, Account::LoggingIn { .. });
-        let code = match &state.account {
-            Account::LoggingIn { code: Some(code) } => Some(code),
-            _ => state.approval_code.as_ref(),
-        };
-        let mut entries: Vec<Entry> = code
-            .filter(|_| connecting)
-            .into_iter()
-            .map(|code| Entry::Item {
+        let waiting =
+            matches!(state.account, Account::LoggingIn { waiting: true }) || state.approval_waiting;
+        let mut entries: Vec<Entry> = (connecting && waiting)
+            .then(|| Entry::Item {
                 label: APPROVE_CONNECTION.to_owned(),
-                subtitle: Some(format!("{code} is your device code")),
+                subtitle: None,
                 action: Some(Action::OpenApprovalPage),
                 mark: Mark::None,
                 icon: None,
                 help: None,
             })
+            .into_iter()
             .collect();
         entries.push(item("Cancel".to_owned(), cancel, Mark::None));
         return Entry::Submenu {
@@ -1201,7 +1196,7 @@ fn host_entry(context: &ContextLine, state: &State) -> Entry {
 }
 
 /// The line that opens the approval page of a connect that waits for it
-/// again, with the code to compare under it.
+/// again.
 const APPROVE_CONNECTION: &str = "Approve connection in the browser";
 
 /// The state of a host whose last connect failed.
@@ -2151,7 +2146,7 @@ mod tests {
             host_run: None,
             signs: false,
             shared_cancel: false,
-            approval_code: None,
+            approval_waiting: false,
             host_failure: None,
             faded: false,
             local: LocalApp::None,
@@ -2599,7 +2594,7 @@ mod tests {
                 "a credential",
                 Account::SignedIn("ada@example.com".to_owned()),
             ),
-            ("a connect in work", Account::LoggingIn { code: None }),
+            ("a connect in work", Account::LoggingIn { waiting: false }),
         ] {
             let lines = drawn(&menu(&with(account.clone())));
             let top = lines.iter().position(|line| line == "---").unwrap();
@@ -2656,28 +2651,25 @@ mod tests {
         assert_eq!(help.as_deref(), Some("Connected as ada@example.com"));
 
         // The connect that gets the credential: the line of its host says
-        // "Connecting", and behind it the code opens the approval page
+        // "Connecting", and behind it a line opens the approval page
         // again, and Cancel ends the run.
-        let connecting = |code: Option<&str>, signs: bool| State {
-            account: Account::LoggingIn {
-                code: code.map(str::to_owned),
-            },
+        let connecting = |waiting: bool, signs: bool| State {
+            account: Account::LoggingIn { waiting },
             host_run: Some(("https://acme.example.com".to_owned(), HostRun::Connecting)),
             busy: true,
             signs,
             ..state()
         };
-        let lines = drawn(&menu(&connecting(Some("ABCD-1234"), false)));
+        let lines = drawn(&menu(&connecting(true, false)));
         assert_eq!(
-            lines[..4],
+            lines[..3],
             [
                 "acme.example.com · Connecting >",
                 "    Approve connection in the browser -> OpenApprovalPage",
-                "      ABCD-1234 is your device code",
                 "    Cancel -> Cancel { app: \"\" }",
             ]
         );
-        let lines = drawn(&menu(&connecting(None, true)));
+        let lines = drawn(&menu(&connecting(false, true)));
         assert_eq!(
             lines[..2],
             [
@@ -2694,18 +2686,17 @@ mod tests {
             account: Account::SignedIn("ada@example.com".to_owned()),
             host_run: Some(("https://acme.example.com".to_owned(), HostRun::Connecting)),
             shared_cancel: true,
-            approval_code: Some("WXYZ-9876".to_owned()),
+            approval_waiting: true,
             busy: true,
             switching: true,
             ..state()
         };
         let lines = drawn(&menu(&switching));
         assert_eq!(
-            lines[..4],
+            lines[..3],
             [
                 "acme.example.com · Connecting >",
                 "    Approve connection in the browser -> OpenApprovalPage",
-                "      WXYZ-9876 is your device code",
                 "    Cancel -> Cancel { app: \"\" }",
             ]
         );
@@ -4168,7 +4159,7 @@ mod tests {
                 },
                 AppLine {
                     run: vec![Step {
-                        note: Some("Check that the page shows the code ABCD-1234.".to_owned()),
+                        note: Some("Open https://acme.example.com/a in the browser.".to_owned()),
                         ..Step::of("Approval in the browser", "Waiting for you", Sign::Working)
                     }],
                     ..app("codex", "Codex", AppStatus::Connecting)

@@ -6,19 +6,25 @@ import Image from "@/components/image";
 import config from "@/lib/config/config";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { useOrgTheme } from "@/lib/use-org-theme";
+import { cn } from "@/lib/utils/tailwind";
 
 // white-label-ok: default brand mark, shown only when no white-label logo is configured
 const APP_DISPLAY_NAME = "Archestra.AI";
 const DEFAULT_APP_WORDMARK = "/logo.svg";
 
-export function AppLogo() {
+export function AppLogo({
+  compact = false,
+}: {
+  /** The sidebar's size: a 16px wordmark, so it sits on the type scale. */
+  compact?: boolean;
+} = {}) {
   const appName = useAppName();
   const { logo, logoDark, isLoadingAppearance } = useOrgTheme() ?? {};
   const { resolvedTheme } = useTheme();
   const effectiveLogo = resolvedTheme === "dark" && logoDark ? logoDark : logo;
 
   if (isLoadingAppearance) {
-    return <div className="h-[47px]" aria-hidden="true" />;
+    return <div className={compact ? "h-9" : "h-[47px]"} aria-hidden="true" />;
   }
 
   if (effectiveLogo) {
@@ -40,7 +46,7 @@ export function AppLogo() {
         {/* SPDX-SnippetCopyrightText: 2026 Archestra Inc. */}
         {/* SPDX-License-Identifier: LicenseRef-Archestra-Enterprise */}
         {!config.enterpriseFeatures.fullWhiteLabeling && (
-          <p className="text-[10px] text-muted-foreground">
+          <p className="text-xs text-muted-foreground">
             Powered by {APP_DISPLAY_NAME}
           </p>
         )}
@@ -49,14 +55,18 @@ export function AppLogo() {
     );
   }
 
-  return <DefaultAppLogo />;
+  return <DefaultAppLogo compact={compact} />;
 }
 
 /**
  * The product's own wordmark, with no white-label logo: also the local app's,
  * which has no organization to ask for one.
  */
-export function DefaultAppLogo() {
+export function DefaultAppLogo({
+  compact = false,
+}: {
+  compact?: boolean;
+} = {}) {
   return (
     <div className="flex flex-col items-center gap-1">
       {/* The wordmark is drawn in near-black, so invert it for dark mode. */}
@@ -65,9 +75,11 @@ export function DefaultAppLogo() {
         alt={APP_DISPLAY_NAME}
         width={138}
         height={24}
-        className="h-6 w-auto shrink-0 dark:invert"
+        className={cn("w-auto shrink-0 dark:invert", compact ? "h-4" : "h-6")}
       />
-      <p className="text-[10px] text-muted-foreground">Secure AI Platform</p>
+      <p className="text-xs leading-4 text-muted-foreground">
+        Secure AI Platform
+      </p>
     </div>
   );
 }

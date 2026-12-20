@@ -7,6 +7,7 @@
 @import "streamdown/styles.css";
 @import "./themes.css";
 @import "./fonts.css";
+@import "../components/kit/palette.css";
 
 /* Tell Tailwind v4 JIT to scan streamdown's minified JS for dynamic class names
    (e.g. the caret pseudo-element utility, animation classes). Without this,

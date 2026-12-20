@@ -605,10 +605,12 @@ export function AppSidebar() {
 
   return (
     <Sidebar collapsible="icon">
-      <SidebarHeader className="pt-4 group-data-[collapsible=icon]:pt-2 group-data-[collapsible=icon]:flex group-data-[collapsible=icon]:items-center group-data-[collapsible=icon]:gap-1">
-        <div className="group-data-[collapsible=icon]:hidden">
+      <SidebarHeader className="pt-3 group-data-[collapsible=icon]:pt-2 group-data-[collapsible=icon]:flex group-data-[collapsible=icon]:items-center group-data-[collapsible=icon]:gap-1">
+        {/* 12px above the wordmark and 12px down to the switch below it
+            (4px here plus the header's 8px gap). */}
+        <div className="pb-1 group-data-[collapsible=icon]:hidden">
           <SidebarPrefetchLink href="/chat" className="block min-w-0">
-            <AppLogo />
+            <AppLogo compact />
           </SidebarPrefetchLink>
         </div>
         <SidebarPrefetchLink

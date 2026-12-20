@@ -173,7 +173,7 @@ describe("access filter parameters", () => {
 describe("access box", () => {
   it("names the default selection by its options", () => {
     renderFilter({ noun: "knowledge bases" });
-    expect(accessTrigger()).toHaveTextContent("Mine · Shared with me");
+    expect(accessTrigger()).toHaveTextContent("Mine, Shared with me");
   });
 
   it("turns Shared with me off as both the shared and organization relations", async () => {
@@ -229,7 +229,7 @@ describe("access box", () => {
   it("shows a bookmarked admin selection as the default where admin access is not offered", async () => {
     setQuery(`${ADMIN_ACCESS}&sharedWith=org&owner=user-alex`);
     renderFilter({ offerAdminAccess: false });
-    expect(accessTrigger()).toHaveTextContent("Mine · Shared with me");
+    expect(accessTrigger()).toHaveTextContent("Mine, Shared with me");
     expect(
       screen.queryByRole("button", { name: "Filter by shared with" }),
     ).not.toBeInTheDocument();

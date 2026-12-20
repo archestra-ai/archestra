@@ -621,6 +621,7 @@ jobs:
             printf '```\n'
           } > "${RUNNER_TEMP}/notes.md"
 
+          # supply-chain-policy: allow-publish desktop and CLI release, approved through the archestra-cli-release environment (Release Gate)
           # Draft first: assets can only be attached before publishing on a
           # repository with immutable releases. --latest=false keeps
           # releases/latest pointing at the platform.

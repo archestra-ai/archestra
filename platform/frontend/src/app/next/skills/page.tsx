@@ -1377,7 +1377,7 @@ function SkillRow({
           </Button>
         </Tooltip>
       </Td>
-      <Td className="pr-4">
+      <Td actions className="pr-4">
         <div className={cn("flex justify-end gap-1", TABLE_ROW_ACTION_CLASS)}>
           {deletedView && standalone ? (
             <DeletedRowActions

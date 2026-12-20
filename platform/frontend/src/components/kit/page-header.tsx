@@ -1,7 +1,8 @@
 "use client";
 
 import { ChevronLeft } from "lucide-react";
-import type { ReactNode, Ref } from "react";
+import { type ReactNode, type Ref, useEffect, useRef } from "react";
+import { PageTabs, type PageTabsProps } from "@/components/kit/tabs";
 import Link from "@/components/link";
 import { cn } from "@/lib/utils/tailwind";
 
@@ -18,36 +19,60 @@ export const PAGE_COLUMN_CLASS = cn(PAGE_COLUMN_X_CLASS, "py-12");
  * The top row of a page, across the whole width beside the sidebar, 16px in
  * from each edge: on a top-level page its title, on a page below another a
  * back link to that page; the page's actions on the right. No breadcrumb.
+ * Esc follows the back link, unless the key belongs to something else: a
+ * field being typed in, or an open dialog, menu or picker.
  */
 export function PageBar({
   title,
   back,
+  tabs,
   actions,
 }: {
   /** A top-level page's title. */
   title?: string;
   /** The page above, named on the back link. */
   back?: { label: string; href: string };
+  /** The page's other pages, as buttons after the title (`PageTabs`). */
+  tabs?: PageTabsProps;
   actions?: ReactNode;
 }) {
+  const backLink = useRef<HTMLAnchorElement>(null);
+  const hasBack = !!back;
+  useEffect(() => {
+    if (!hasBack) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey)
+        return;
+      if (ownsEscape(event.target)) return;
+      // A click, not a push: the unsaved-changes guard sees it like any
+      // other way off the page.
+      backLink.current?.click();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [hasBack]);
   return (
     <header className="shrink-0 bg-background">
       <div className="flex h-14 items-center gap-4 px-4">
-        <div className="min-w-0 flex-1">
+        <div className="flex min-w-0 flex-1 items-center gap-4">
           {title && (
-            <h1 className="truncate text-2xl leading-8 font-medium text-strong">
+            <h1 className="shrink-0 truncate text-2xl leading-8 font-medium text-strong">
               {title}
             </h1>
           )}
           {back && (
             <Link
+              ref={backLink}
               href={back.href}
-              className="inline-flex h-8 max-w-full items-center gap-1 rounded-full bg-muted pr-3 pl-2 text-sm font-medium text-foreground transition-colors hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
+              aria-keyshortcuts="Escape"
+              className="inline-flex h-8 max-w-full min-w-0 shrink items-center gap-1 rounded-full bg-muted pr-3 pl-2 text-sm font-medium text-foreground transition-colors hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
             >
               <ChevronLeft aria-hidden className="size-4 shrink-0" />
               <span className="truncate">{back.label}</span>
             </Link>
           )}
+          {tabs && tabs.items.length > 1 && <PageTabs {...tabs} />}
         </div>
         {actions && (
           <div className="flex shrink-0 items-center gap-2">{actions}</div>
@@ -55,6 +80,30 @@ export function PageBar({
       </div>
     </header>
   );
+}
+
+/**
+ * Whether Esc already means something where it was pressed: leaving a field
+ * being typed in, or closing an open dialog, menu or picker.
+ */
+function ownsEscape(target: EventTarget | null): boolean {
+  if (
+    document.querySelector(
+      "[role=dialog],[role=alertdialog],[role=menu],[role=listbox],[data-radix-popper-content-wrapper]",
+    )
+  ) {
+    return true;
+  }
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
+  if (
+    target instanceof HTMLTextAreaElement ||
+    target instanceof HTMLSelectElement
+  )
+    return true;
+  if (target instanceof HTMLInputElement)
+    return !["checkbox", "radio", "button", "submit"].includes(target.type);
+  return !!target.closest("[cmdk-root]");
 }
 
 /**

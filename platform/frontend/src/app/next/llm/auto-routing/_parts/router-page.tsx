@@ -40,7 +40,6 @@ import {
 import { RecordStepper } from "@/components/kit/record-stepper";
 import { SaveBar } from "@/components/kit/save-bar";
 import { SectionStack } from "@/components/kit/section";
-import { TabPanel, Tabs } from "@/components/kit/tabs";
 import { Tooltip } from "@/components/kit/tooltip";
 import { UnsavedPageGuard } from "@/components/kit/unsaved-page-guard";
 import Link from "@/components/link";
@@ -114,6 +113,13 @@ export function RouterPage({
   // Rename moves focus to the name once the menu has closed.
   const renameRequested = useRef(false);
   const neighbours = useRouterNeighbours(router?.id);
+  // Past sessions get a page of their own once the router reads them, or
+  // while the organization's job runs, so any router can stop it.
+  const { data: backfill } = useAutoRoutingBackfill();
+  const showPastSessions =
+    !!router &&
+    (router.readsPastSessions || backfill?.backfill?.status === "running");
+  const [tab, setTab] = useState<Tab>("overview");
 
   // ===== The draft =====
   const saved = useMemo(
@@ -293,6 +299,19 @@ export function RouterPage({
     <>
       <PageBar
         back={{ label: "Auto Routing", href: LIST_HREF }}
+        tabs={
+          showPastSessions
+            ? {
+                "aria-label": "Auto router",
+                value: tab,
+                onValueChange: (value) => setTab(value as Tab),
+                items: [
+                  { value: "overview", label: "Overview" },
+                  { value: "past-sessions", label: "Past sessions" },
+                ],
+              }
+            : undefined
+        }
         actions={
           router && (
             <>
@@ -401,6 +420,8 @@ export function RouterPage({
         {router ? (
           <SavedRouterBody
             router={router}
+            tab={showPastSessions ? tab : "overview"}
+            showPastSessions={showPastSessions}
             canUpdate={canUpdate}
             sections={sections}
             onChooseModels={chooseModels}
@@ -449,7 +470,7 @@ export function RouterPage({
 
 // ===== Internal =====
 
-type Tab = "router" | "past-sessions";
+type Tab = "overview" | "past-sessions";
 
 /**
  * A saved router's body: where it stands, its sections, and the past
@@ -458,20 +479,20 @@ type Tab = "router" | "past-sessions";
  */
 function SavedRouterBody({
   router,
+  tab,
+  showPastSessions,
   canUpdate,
   sections,
   onChooseModels,
 }: {
   router: AutoRouter;
+  tab: Tab;
+  showPastSessions: boolean;
   canUpdate: boolean;
   sections: (pastSessionsUnused: boolean) => ReactNode;
   onChooseModels: () => void;
 }) {
-  const { data: backfill } = useAutoRoutingBackfill();
-  const jobRunning = backfill?.backfill?.status === "running";
-  const showPastSessions = router.readsPastSessions || jobRunning;
   const pastSessionsUnused = !showPastSessions && router.learnFromPastSessions;
-  const [tab, setTab] = useState<Tab>("router");
   // Owned here, so the dialog outlives the notice action that opened it.
   const [scoring, setScoring] = useState(false);
   const routerTab = (
@@ -488,29 +509,17 @@ function SavedRouterBody({
   );
   return (
     <>
-      {showPastSessions ? (
-        <Tabs
-          className="pt-8"
-          aria-label="Auto router"
-          value={tab}
-          onValueChange={(value) => setTab(value as Tab)}
-          items={[
-            { value: "router", label: "Router" },
-            { value: "past-sessions", label: "Past sessions" },
-          ]}
-        >
-          <TabPanel value="router">{routerTab}</TabPanel>
-          <TabPanel value="past-sessions">
-            <PastSessionsSection
-              routingEnabled={router.enabled}
-              canUpdate={canUpdate}
-              onScore={() => setScoring(true)}
-            />
-          </TabPanel>
-        </Tabs>
-      ) : (
-        <div className="pt-12">{routerTab}</div>
-      )}
+      <div className="pt-12">
+        {tab === "past-sessions" ? (
+          <PastSessionsSection
+            routingEnabled={router.enabled}
+            canUpdate={canUpdate}
+            onScore={() => setScoring(true)}
+          />
+        ) : (
+          routerTab
+        )}
+      </div>
       <ScorePastSessionsDialog
         open={scoring}
         onOpenChange={setScoring}

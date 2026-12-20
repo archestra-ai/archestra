@@ -1,12 +1,11 @@
 "use client";
 
-import * as TabsPrimitive from "@radix-ui/react-tabs";
-import type * as React from "react";
+import * as React from "react";
 
 import Link from "@/components/link";
 import { cn } from "@/lib/utils/tailwind";
 
-/** One tab: its label, and a grey count for a tab that lists things. */
+/** One page of a record or list: its label, and a grey count for a list. */
 type TabItem = {
   value: string;
   label: string;
@@ -15,92 +14,72 @@ type TabItem = {
   href?: string;
 };
 
-/**
- * Tabs for different kinds of content on one record (Overview, Runs, Usage),
- * never for splitting settings: settings stay on the main page. Two to four
- * tabs, none on a New page.
- *
- * A row of 14px medium labels, 24px apart, on a hairline; the current one is
- * underlined 2px in the strong text colour. With `href`s the tabs are links
- * (`aria-current="page"`) and the page renders the current panel itself;
- * without, they are a Radix tab list and the children are `TabPanel`s.
- */
-function Tabs({
-  items,
-  value,
-  onValueChange,
-  "aria-label": ariaLabel,
-  className,
-  children,
-}: {
+/** What `PageBar` takes to show a page's tabs. */
+type PageTabsProps = {
   items: TabItem[];
   value: string;
   onValueChange?: (value: string) => void;
   "aria-label": string;
-  className?: string;
-  /** `TabPanel`s, for tabs without `href`. */
-  children?: React.ReactNode;
-}) {
-  const linked = items.some((item) => item.href);
-  if (linked) {
-    return (
-      <div className={className}>
-        <nav aria-label={ariaLabel} className={LIST_CLASS}>
-          {items.map((item) => {
-            const current = item.value === value;
-            return (
-              <Link
-                key={item.value}
-                href={item.href ?? "#"}
-                aria-current={current ? "page" : undefined}
-                data-state={current ? "active" : "inactive"}
-                aria-label={tabName(item)}
-                className={TAB_CLASS}
-                onClick={() => onValueChange?.(item.value)}
-              >
-                <TabLabel item={item} />
-              </Link>
-            );
-          })}
-        </nav>
-        {children}
-      </div>
+};
+
+/**
+ * The pages of one record or list (Overview, Runs, Usage; Overview, Models)
+ * as plain words on the left of the page bar, after the title or back
+ * link. The first is always "Overview", the page you return to. Different
+ * kinds of content only, never a split of settings: settings stay on
+ * Overview. Two to four, none on a New page. The page renders the current
+ * one's content itself.
+ *
+ * With `href`s they are links (`aria-current="page"`); without, buttons
+ * (`aria-pressed`) that call `onValueChange`.
+ */
+function PageTabs({
+  items,
+  value,
+  onValueChange,
+  "aria-label": ariaLabel,
+}: PageTabsProps) {
+  if (process.env.NODE_ENV !== "production" && items[0]?.label !== "Overview") {
+    console.warn(
+      `[kit] PageTabs: the first tab must be "Overview", got "${items[0]?.label}".`,
     );
   }
   return (
-    <TabsPrimitive.Root
-      value={value}
-      onValueChange={onValueChange}
-      className={className}
+    <nav
+      aria-label={ariaLabel}
+      className="flex max-w-full min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none]"
     >
-      <TabsPrimitive.List aria-label={ariaLabel} className={LIST_CLASS}>
-        {items.map((item) => (
-          <TabsPrimitive.Trigger
+      {items.map((item) => {
+        const current = item.value === value;
+        const content = <TabLabel item={item} />;
+        return item.href ? (
+          <Link
             key={item.value}
-            value={item.value}
+            href={item.href}
+            aria-current={current ? "page" : undefined}
+            data-state={current ? "active" : "inactive"}
             aria-label={tabName(item)}
             className={TAB_CLASS}
+            onClick={() => onValueChange?.(item.value)}
           >
-            <TabLabel item={item} />
-          </TabsPrimitive.Trigger>
-        ))}
-      </TabsPrimitive.List>
-      {children}
-    </TabsPrimitive.Root>
-  );
-}
-
-/** The content of one tab, for `Tabs` without links. */
-function TabPanel({
-  className,
-  ...props
-}: React.ComponentProps<typeof TabsPrimitive.Content>) {
-  return (
-    <TabsPrimitive.Content
-      data-slot="tab-panel"
-      className={cn("pt-8 outline-none", className)}
-      {...props}
-    />
+            {content}
+          </Link>
+        ) : (
+          // oxlint-disable-next-line archestra/no-raw-button -- a tab, not a Button: its look is the tab row's
+          <button
+            key={item.value}
+            type="button"
+            aria-pressed={current}
+            data-state={current ? "active" : "inactive"}
+            aria-label={tabName(item)}
+            className={TAB_CLASS}
+            onClick={() => onValueChange?.(item.value)}
+          >
+            {content}
+          </button>
+        );
+      })}
+    </nav>
   );
 }
 
@@ -122,10 +101,12 @@ function TabLabel({ item }: { item: TabItem }) {
   );
 }
 
-const LIST_CLASS =
-  "flex min-w-0 items-center gap-6 overflow-x-auto border-b [scrollbar-width:none]";
+// No border, no track: plain words, the current page on a grey fill. Nothing
+// here looks like the bordered buttons beside it.
+const TAB_CLASS = cn(
+  "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-sm font-medium whitespace-nowrap text-muted-foreground transition-colors outline-none",
+  "hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50",
+  "data-[state=active]:bg-muted data-[state=active]:text-strong",
+);
 
-const TAB_CLASS =
-  "-mb-px inline-flex h-10 shrink-0 items-center gap-2 border-b-2 border-transparent text-sm font-medium whitespace-nowrap text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 data-[state=active]:border-strong data-[state=active]:text-strong";
-
-export { TabPanel, Tabs, type TabItem };
+export { PageTabs, type PageTabsProps, type TabItem };

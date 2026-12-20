@@ -61,15 +61,15 @@ export function PinnedAgentTiles({
   });
   if (isLoading && tiles.length === 0) {
     return (
-      <TileGrid title="Pinned">
-        <Skeleton className="h-[136px] rounded-lg" />
-        <Skeleton className="h-[136px] rounded-lg" />
+      <TileGrid aria-label="Pinned">
+        <Skeleton className="h-[90px] rounded-lg" />
+        <Skeleton className="h-[90px] rounded-lg" />
       </TileGrid>
     );
   }
   if (tiles.length === 0) return null;
   return (
-    <TileGrid title="Pinned">
+    <TileGrid aria-label="Pinned">
       {tiles.map((agent) => {
         const because = automatic.get(agent.id);
         const chat = agentAction(
@@ -87,10 +87,6 @@ export function PinnedAgentTiles({
             icon={<AgentIcon icon={agent.icon} size={16} />}
             title={agent.name}
             href={agentHref(agent.id)}
-            description={`Last used ${formatRelativeTimeFromNow(
-              agent.lastUsedAt ?? null,
-              { neverLabel: "never", strict: true },
-            )}`}
             chips={
               (because?.length || runtime) && (
                 <>
@@ -101,10 +97,17 @@ export function PinnedAgentTiles({
                 </>
               )
             }
-            action={
-              <div className="flex flex-wrap items-center gap-2">
+            hover={
+              <>
+                <span className="min-w-0 truncate text-xs text-muted-foreground">
+                  {agent.lastUsedAt
+                    ? formatRelativeTimeFromNow(agent.lastUsedAt, {
+                        strict: true,
+                      })
+                    : "Never used"}
+                </span>
                 {chat.visible && chat.href && (
-                  <Button asChild>
+                  <Button asChild size="sm">
                     <Link href={chat.href}>
                       {chat.startsRun ? <TerminalSquare /> : <MessageSquare />}
                       <span>{chat.label}</span>
@@ -116,6 +119,7 @@ export function PinnedAgentTiles({
                     <Button
                       type="button"
                       variant="ghost"
+                      size="sm"
                       icon
                       aria-label={`Unpin ${agent.name}`}
                       onClick={() => handlers.onTogglePin(agent)}
@@ -124,7 +128,7 @@ export function PinnedAgentTiles({
                     </Button>
                   </Tooltip>
                 )}
-              </div>
+              </>
             }
             menu={
               <AgentMenu

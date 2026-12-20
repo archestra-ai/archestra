@@ -260,7 +260,7 @@ export function AgentTableRow({
           </span>
         </Td>
       )}
-      <Td className="pr-4">
+      <Td actions className="pr-4">
         <div className="flex justify-end">
           {deleted ? (
             <DeletedRowActions
@@ -606,7 +606,7 @@ export function ExternalTableRow({
       </Td>
       <Td className={COLUMN.provider} />
       {showEnvironment && <Td className={COLUMN.environment} />}
-      <Td className="pr-4">
+      <Td actions className="pr-4">
         <div className="flex justify-end">
           <span className={TABLE_ROW_ACTION_CLASS}>
             <Menu>

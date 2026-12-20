@@ -670,9 +670,6 @@ function McpGateways() {
               className="flex flex-col gap-3"
               data-testid={E2eTestId.AgentsTable}
             >
-              <h2 className="text-base font-medium text-strong">
-                {isDeletedView ? "Deleted gateways" : "All gateways"}
-              </h2>
               {!showTable ? (
                 <TableCard>
                   <TableEmpty
@@ -1066,7 +1063,7 @@ function GatewayTableRow({
           {formatRelativeTimeFromNow(row.lastUsedAt ?? null)}
         </span>
       </Td>
-      <Td>
+      <Td actions>
         <div
           className={cn(
             "flex justify-end",
@@ -1088,7 +1085,7 @@ function GatewayTableRow({
 const COLUMN = {
   tools: "hidden @lg:table-cell",
   subagents: "hidden @2xl:table-cell",
-  lastUsed: "hidden @[46rem]:table-cell",
+  lastUsed: "hidden @[47.25rem]:table-cell",
 };
 
 const SORT_COLUMNS: readonly SortColumn[] = [

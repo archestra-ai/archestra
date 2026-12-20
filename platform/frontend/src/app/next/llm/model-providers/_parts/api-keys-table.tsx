@@ -34,7 +34,7 @@ import { GatedButton } from "./gated-button";
 const COLUMN = {
   provider: "hidden @lg:table-cell",
   status: "hidden @2xl:table-cell",
-  storage: "hidden @[46rem]:table-cell",
+  storage: "hidden @[47.75rem]:table-cell",
 };
 
 /** What the table needs to know about each row, worked out by the page. */
@@ -215,7 +215,7 @@ function KeyRow({
           )}
         </span>
       </Td>
-      <Td className="pr-4">
+      <Td actions className="pr-4">
         <div className="flex justify-end">
           <div className={cn("flex", TABLE_ROW_ACTION_CLASS)}>
             {row.editHref && !row.editReason ? (

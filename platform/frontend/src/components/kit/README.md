@@ -19,7 +19,8 @@ Colours come from `palette.css` (active under `html.kit-palette`).
 | `Section`, `SectionStack` | `section.tsx` | A named part of a record's page; closed lists show their add row, closed facts a `FactCard` |
 | `SaveBar` | `save-bar.tsx` | Sticky bar for unsaved changes, or Cancel and Create on a New page; Enter saves |
 | `UnsavedPageGuard` | `unsaved-page-guard.tsx` | "Leave without saving?" on in-app navigation |
-| `Tabs`, `TabPanel` | `tabs.tsx` | A record's tabs for different kinds of content (Overview, Runs 12); links with `href` |
+| `SetupSteps` | `setup-steps.tsx` | "Complete setup": the golden path's open steps, first one primary; replaces the empty state |
+| `PageTabs` | `tabs.tsx` | A page's tabs and sub-pages as plain words on the left, the current one on a grey fill, of `PageBar` (`tabs` prop); first is always Overview; links with `href` |
 | `TitleInput` `prefix`, `mono` | `page-header.tsx` | Fixed text before an editable name ("auto:") |
 
 ## Content
@@ -42,6 +43,7 @@ Colours come from `palette.css` (active under `html.kit-palette`).
 | `ShareBar` | `share-bar.tsx` | Stacked share bars per row with a legend (tier split), no chart library |
 | `IconStack` | `icon-stack.tsx` | Overlapping logos with names on hover, "+3" for the rest |
 | `Avatar` | `avatar.tsx` | A person's or owner's picture, with a fallback |
+| `Truncate` | `truncate.tsx` | One line cut off with "…"; when cut, hover shows the whole text |
 | `Kbd` | `kbd.tsx` | A key in a shortcut hint |
 | `CodeBlock`, `CopyButton` | `copy-button.tsx` | Code to copy (masked secrets, pending, Retry); the one copy icon button |
 | `Steps`, `Step`, `Stepper` | `steps.tsx` | Numbered steps down the page; where a multi-step dialog is |
@@ -86,3 +88,25 @@ Shared list helpers for `/next` lists: `components/list-filters/`
 (`useLabelsFilterCategory`, `useSubjectFilterCategory`,
 `useStatusFilterCategory`) and `lib/hooks/use-list-order.ts`
 (`useRememberListOrder`, `useListNeighbours` for `RecordStepper`).
+
+## Still drawn with the old UI
+
+`/next` pages are kit, but these shared components inside them still render
+`components/ui`. They stay for now so nothing is rewritten at once. The goal
+is kit all the way down: give each a kit version (or a `variant="kit"`) and
+cross it off here. Most used first.
+
+- Labels editor (`agent-labels`, `label-tags`): agents, gateways, keys
+- Icon picker (`agent-icon-picker`): agents, gateways, skills, plugins
+- Create API key dialog and form (`create-llm-provider-api-key-dialog`,
+  `llm-provider-api-key-form`): model providers, model pools, auto routing
+- Owner picker (`remote-user-select`), provider-key filter
+  (`provider-key-filter-select`), permanent delete (`permanent-delete`)
+- Agent form (`agent-form`): MCP gateway settings, agent "More settings"
+- Edit model dialog (`app/llm/models/_parts/edit-model-dialog`), subscription
+  reconnect notice: Models Catalog
+- Git setup (`git/git-*-step`, `git-source-edit-dialog`,
+  `repository-read-notice`): skills, plugins
+- Agent dialogs: clone, version history, import, Slack bot edit
+- Schedules (`scheduled-tasks/agent-schedules-section`)
+- Connect steps and guide (`llm-connect-steps`, `virtual-key-connection-guide`)

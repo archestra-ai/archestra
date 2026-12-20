@@ -63,7 +63,7 @@ const NEW_HREF = "/next/llm/auto-routing/new";
  * table never scrolls sideways and Name keeps at least ~200px.
  */
 const COLUMN = {
-  budget: "hidden @lg:table-cell",
+  budget: "hidden @[34rem]:table-cell",
 };
 
 /** /next: the organization's auto routers, each a model name of its own. */
@@ -389,7 +389,7 @@ function RouterRow({
       <Td>
         <Chip {...STATUS_CHIP[status]}>{status}</Chip>
       </Td>
-      <Td className="px-2">
+      <Td actions className="px-2">
         <div className={cn("flex justify-end", TABLE_ROW_ACTION_CLASS)}>
           <Menu>
             <MenuTrigger asChild>

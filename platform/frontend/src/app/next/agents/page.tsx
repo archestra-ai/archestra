@@ -756,11 +756,6 @@ export default function NextAgentsPage() {
                 aria-label={isDeletedView ? "Deleted agents" : "All agents"}
                 className="flex flex-col gap-3"
               >
-                {hasPins && (
-                  <h2 className="text-base font-medium text-strong">
-                    All agents
-                  </h2>
-                )}
                 <TableCard>
                   <Table>
                     <TableHeader>
@@ -793,24 +788,24 @@ export default function NextAgentsPage() {
                         </span>
                       </Th>
                       <Th
-                        className={cn("w-[96px]", COLUMN.tools)}
+                        className={cn("w-[72px]", COLUMN.tools)}
                         sort={sort("toolsCount")}
                       >
                         Tools
                       </Th>
                       <Th
-                        className={cn("w-[120px]", COLUMN.subagents)}
+                        className={cn("w-[104px]", COLUMN.subagents)}
                         sort={sort("subagentsCount")}
                       >
                         Subagents
                       </Th>
                       <Th
-                        className={cn("w-[152px]", COLUMN.lastUsed)}
+                        className={cn("w-[120px]", COLUMN.lastUsed)}
                         sort={sort("lastUsedAt")}
                       >
                         Last used
                       </Th>
-                      <Th className={cn("w-[88px]", COLUMN.provider)}>
+                      <Th className={cn("w-[80px]", COLUMN.provider)}>
                         Provider
                       </Th>
                       {showEnvironment && (

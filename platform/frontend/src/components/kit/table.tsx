@@ -1,10 +1,11 @@
 "use client";
 
 import { ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react";
-import type * as React from "react";
+import * as React from "react";
 
 import { Button } from "@/components/kit/button";
 import { Checkbox } from "@/components/kit/checkbox";
+import { NoTooltips } from "@/components/kit/tooltip";
 import { cn } from "@/lib/utils/tailwind";
 
 /**
@@ -22,15 +23,44 @@ import { cn } from "@/lib/utils/tailwind";
  * Rows are 52px, the header 40px on a muted tint. Row actions that wait for
  * hover take `TABLE_ROW_ACTION_CLASS`.
  */
+/**
+ * The table's card. The first column (the name) must stay at least 240px
+ * wide at every card width: give the other columns fixed widths that leave
+ * it that much, and drop columns with container queries before it gets
+ * narrower. In development a narrower name column logs a warning.
+ */
 function TableCard({ className, ...props }: React.ComponentProps<"div">) {
+  const ref = React.useRef<HTMLDivElement>(null);
+  React.useEffect(() => {
+    if (!import.meta.env.DEV) return;
+    const card = ref.current;
+    if (!card || typeof ResizeObserver === "undefined") return;
+    const check = () => {
+      const first = card.querySelector("thead th");
+      if (!first) return;
+      const width = first.getBoundingClientRect().width;
+      if (width > 0 && width < NAME_MIN_WIDTH) {
+        console.warn(
+          `[kit] Table name column is ${Math.round(width)}px; it needs ${NAME_MIN_WIDTH}px. Narrow the other columns or drop one earlier.`,
+          card,
+        );
+      }
+    };
+    const observer = new ResizeObserver(check);
+    observer.observe(card);
+    return () => observer.disconnect();
+  }, []);
   return (
     <div
+      ref={ref}
       data-slot="table-card"
       className={cn("@container rounded-lg border bg-card", className)}
       {...props}
     />
   );
 }
+
+const NAME_MIN_WIDTH = 240;
 
 function Table({ className, ...props }: React.ComponentProps<"table">) {
   return (
@@ -109,7 +139,8 @@ function Th({
           variant="ghost"
           size="sm"
           className={cn(
-            "-mx-2 gap-1 px-2 font-medium text-inherit",
+            // The header is 14px like a plain one; a small button would be 12px.
+            "-mx-2 gap-1 px-2 text-sm font-medium text-inherit",
             align === "end" && "flex-row-reverse",
           )}
           onClick={() => sort.onSort(direction === "asc" ? "desc" : "asc")}
@@ -154,11 +185,22 @@ function Tr({
   );
 }
 
+/**
+ * A cell. `actions` marks the row's actions cell: no tooltips there, so
+ * moving across rows never pops one up. Icon buttons in it still need an
+ * `aria-label`, and a reason a button is disabled goes in the ⋯ menu or the
+ * row, not in a tooltip.
+ */
 function Td({
   className,
   align = "start",
+  actions = false,
+  children,
   ...props
-}: Omit<React.ComponentProps<"td">, "align"> & { align?: "start" | "end" }) {
+}: Omit<React.ComponentProps<"td">, "align"> & {
+  align?: "start" | "end";
+  actions?: boolean;
+}) {
   return (
     <td
       data-slot="table-cell"
@@ -168,7 +210,9 @@ function Td({
         className,
       )}
       {...props}
-    />
+    >
+      {actions ? <NoTooltips>{children}</NoTooltips> : children}
+    </td>
   );
 }
 

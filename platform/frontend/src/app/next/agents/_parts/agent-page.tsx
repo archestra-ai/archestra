@@ -1,52 +1,35 @@
 "use client";
 
-import {
-  BUILT_IN_AGENT_DEFAULT_SYSTEM_PROMPTS,
-  BUILT_IN_AGENT_IDS,
-  MAX_SUGGESTED_PROMPT_TEXT_LENGTH,
-  MAX_SUGGESTED_PROMPT_TITLE_LENGTH,
-  MAX_SUGGESTED_PROMPTS,
-} from "@archestra/shared";
+import { BUILT_IN_AGENT_IDS } from "@archestra/shared";
 import {
   Clock,
   Copy,
   Download,
-  ExternalLink,
   History,
   MessageSquare,
   MoreHorizontal,
   Pencil,
   Share2,
   Trash2,
-  X,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { toast } from "sonner";
+import { useEffect, useRef, useState } from "react";
+import { AgentForm } from "@/components/agent-form";
 import { AgentIcon } from "@/components/agent-icon";
-import { AgentIconPicker } from "@/components/agent-icon-picker";
-import {
-  ProfileLabels,
-  type ProfileLabelsRef,
-} from "@/components/agent-labels";
 import {
   agentAction,
   getAgentActionModel,
 } from "@/components/agent-pages/agent-actions-model";
 import { AgentChannelToolsNotice } from "@/components/agent-pages/agent-channel-tools-notice";
 import { AgentConnectContent } from "@/components/agent-pages/agent-connect-content";
-import { agentEditHref } from "@/components/agent-pages/agent-page-config";
 import { AgentRuns } from "@/components/agent-pages/agent-runs";
 import { useAgentAccess } from "@/components/agent-pages/use-agent-access";
 import { AgentRuntimeAccountRow } from "@/components/agent-runtime-account-row";
 import { AgentRuntimeCredentialsDeepLink } from "@/components/agent-runtime-credentials-dialog";
 import { AgentSavedSetupBanner } from "@/components/agent-saved-setup-banner";
-import type { InitialPermissionGrant } from "@/components/initial-resource-permissions";
 import { Button } from "@/components/kit/button";
 import { Card } from "@/components/kit/card";
 import { Chip } from "@/components/kit/chip";
-import { ChoiceCards } from "@/components/kit/choice-card";
 import { Dialog } from "@/components/kit/dialog";
-import { Field, Input, Textarea } from "@/components/kit/field";
 import {
   Menu,
   MenuContent,
@@ -59,20 +42,16 @@ import {
   PAGE_COLUMN_CLASS,
   PageBar,
   PageTitle,
-  TitleInput,
 } from "@/components/kit/page-header";
 import { RecordStepper } from "@/components/kit/record-stepper";
-import { RowList, RowListAdd } from "@/components/kit/row-list";
 import { SaveBar } from "@/components/kit/save-bar";
 import { Section, SectionStack } from "@/components/kit/section";
-import { Tabs } from "@/components/kit/tabs";
 import { Tooltip } from "@/components/kit/tooltip";
 import { UnsavedPageGuard } from "@/components/kit/unsaved-page-guard";
 import Link from "@/components/link";
 import { ResourceAccessSection } from "@/components/resource-access-section";
 import { AgentSchedulesSection } from "@/components/scheduled-tasks/agent-schedules-section";
 import { useAgentRuns } from "@/lib/agent-runtime.query";
-import { useCreateProfile, useUpdateProfile } from "@/lib/agent.query";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useFeature } from "@/lib/config/config.query";
 import { useAgentRunBlock } from "@/lib/hooks/use-agent-run-block";
@@ -81,29 +60,11 @@ import { formatRelativeTimeFromNow } from "@/lib/utils/date-time";
 import { cn } from "@/lib/utils/tailwind";
 import { useAgentActionDialogs } from "./agent-action-dialogs";
 import { agentActionReasons } from "./agent-action-reasons";
-import {
-  type Agent,
-  type AgentRuntime,
-  changedSections,
-  createBody,
-  type Draft,
-  type DraftSeed,
-  draftProblem,
-  rebaseDraft,
-  type SuggestedPrompt,
-  savedDraft,
-  updateBody,
-} from "./agent-draft";
-import {
-  AGENTS_HREF,
-  agentHref,
-  legacySectionTarget,
-  NEW_AGENT_HREF,
-} from "./agent-links";
-import { CapabilitiesSections } from "./capabilities-section";
+import { AGENTS_HREF, agentHref, legacySectionTarget } from "./agent-links";
+import type { Agent } from "./agent-types";
+import { FormStateBridge, type FormState } from "./form-state-bridge";
 import { GiveItWorkSection } from "./give-it-work";
 import { useAgentNeighbours } from "./list-order";
-import { ModelSection } from "./model-section";
 import { runtimeLabel } from "./runtime-label";
 
 /** Built-in agents whose access can be set, as on the old editor. */
@@ -112,195 +73,164 @@ const BUILT_INS_WITH_ACCESS = new Set<string>([
   BUILT_IN_AGENT_IDS.OPENAPPA_CONFIG,
 ]);
 
-type CreateMode = {
-  seed: DraftSeed;
-  runtime: AgentRuntime | null;
-  /** What the agent was started from, for the title's chip. */
-  sourceLabel: string;
-  /** Back to the source chooser. */
-  backHref: string;
-};
+/** How long a form save may take to start before it counts as refused. */
+const FORM_SAVE_START_MS = 1500;
 
 /**
- * One agent's page, to view, edit and create it. What it is told, which
- * model it answers with, its prompts, labels and who can use it are a draft
- * saved together with the bar; what it can reach (tools, subagents,
- * knowledge) saves as it is picked, as in chat. On a New page (`create`),
- * every field starts at its default and the bar creates it.
+ * One agent's page. The header, the tabs, where people use it, schedules and
+ * who can use it are drawn with the kit. Its settings (name, instructions,
+ * model, tools, triggers and channels, runtime, advanced: every page of
+ * the old editor) are the shared agent form, the
+ * same one the old pages use, until they are redesigned. One bar saves the
+ * form and the access list together.
  */
 export function AgentPage({
   agent,
   isGone = false,
   onDeleted,
-  create,
 }: {
-  agent: Agent | null;
+  agent: Agent;
   /** The agent was deleted elsewhere; this is the last copy held. */
   isGone?: boolean;
   /** After Delete succeeds; the page leaves for the list. */
   onDeleted?: () => void;
-  create?: CreateMode;
 }) {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const isNew = !agent;
   const access = useAgentAccess(agent, "agent");
   const { data: canCreate } = useHasPermissions({ agent: ["create"] });
   const { data: canRead } = useHasPermissions({ agent: ["read"] });
   const runtimeEnabled = useFeature("agentRuntime") === true;
-  const isBuiltIn = !!agent?.builtIn;
-  const runtime = agent ? (agent.runtime ?? null) : (create?.runtime ?? null);
+  const isBuiltIn = !!agent.builtIn;
+  const runtime = agent.runtime ?? null;
   const hasAgentRuntime = runtimeEnabled && runtime != null;
-  const canEdit = isNew ? !!canCreate : access.canEdit && !isGone;
-
-  // ===== Draft =====
-  const saved = useMemo(
-    () =>
-      agent ? savedDraft({ agent }) : savedDraft({ seed: create?.seed ?? {} }),
-    [agent, create?.seed],
-  );
-  const [draft, setDraft] = useState<Draft>(saved);
-  const previousSaved = useRef(saved);
-  useEffect(() => {
-    if (previousSaved.current === saved) return;
-    const previous = previousSaved.current;
-    previousSaved.current = saved;
-    setDraft((current) =>
-      rebaseDraft({ previous, next: saved, draft: current }),
-    );
-  }, [saved]);
-  const set = <K extends keyof Draft>(key: K, value: Draft[K]) =>
-    setDraft((current) => ({ ...current, [key]: value }));
-  const [grants, setGrants] = useState<InitialPermissionGrant[]>([]);
-  const [permissionsDirty, setPermissionsDirty] = useState(false);
-  const permissionsSave = useRef<(() => Promise<void>) | null>(null);
-  const labelsRef = useRef<ProfileLabelsRef>(null);
-  // Remounts the editors that hold their own state after a save or discard.
-  const [revision, setRevision] = useState(0);
-  const [tried, setTried] = useState(false);
-  const changes = isNew
-    ? []
-    : changedSections({ saved, draft, permissionsDirty });
-  const problem = draftProblem(draft, isBuiltIn);
+  const canEdit = access.canEdit && !isGone;
   const showPermissions =
     !isBuiltIn ||
-    BUILT_INS_WITH_ACCESS.has(agent?.builtInAgentConfig?.name ?? "");
+    BUILT_INS_WITH_ACCESS.has(agent.builtInAgentConfig?.name ?? "");
 
-  const discard = () => {
-    setDraft(saved);
-    setPermissionsDirty(false);
-    setTried(false);
-    setRevision((value) => value + 1);
+  // ===== The form and the access list report up =====
+  const [revision, setRevision] = useState(0);
+  const [formState, setFormState] = useState<FormState | null>(null);
+  const [permissionsDirty, setPermissionsDirty] = useState(false);
+  const permissionsSave = useRef<(() => Promise<void>) | null>(null);
+  const pendingFormSave = useRef<{
+    resolve: (ok: boolean) => void;
+    started: boolean;
+  } | null>(null);
+  const handleFormState = (state: FormState) => {
+    setFormState(state);
+    const pending = pendingFormSave.current;
+    if (!pending) return;
+    if (state.isSaving) pending.started = true;
+    // The save ended without `onSaved`: the server refused it, and the form
+    // says why next to the field.
+    else if (pending.started) {
+      window.setTimeout(() => {
+        if (pendingFormSave.current !== pending) return;
+        pendingFormSave.current = null;
+        pending.resolve(false);
+      }, 100);
+    }
   };
+  const submitForm = () =>
+    new Promise<boolean>((resolve) => {
+      const form = formState
+        ? (document.getElementById(formState.formId) as HTMLFormElement | null)
+        : null;
+      if (!form) {
+        resolve(false);
+        return;
+      }
+      const pending = { resolve, started: false };
+      pendingFormSave.current = pending;
+      form.requestSubmit();
+      // A form that did not start saving refused its own fields.
+      window.setTimeout(() => {
+        if (pendingFormSave.current !== pending || pending.started) return;
+        pendingFormSave.current = null;
+        resolve(false);
+      }, FORM_SAVE_START_MS);
+    });
 
-  const updateProfile = useUpdateProfile();
-  const createProfile = useCreateProfile();
+  // ===== Save =====
   const [saving, setSaving] = useState(false);
+  const [tried, setTried] = useState(false);
+  const changes = [
+    ...(formState?.isDirty ? ["Settings"] : []),
+    ...(permissionsDirty ? ["Who can use it"] : []),
+  ];
+  const problem =
+    formState?.isDirty && !formState.canSubmit && !formState.isSaving
+      ? "Fix the settings marked below."
+      : null;
   const save = async () => {
-    if (!agent || isGone) return;
     setTried(true);
-    if (problem) return;
+    if (problem || saving || isGone) return;
     setSaving(true);
     try {
-      const labels = labelsRef.current?.saveUnsavedLabel() ?? draft.labels;
-      const fieldsChanged = changes.some((name) => name !== "Who can use it");
-      if (fieldsChanged) {
-        const result = await updateProfile.mutateAsync({
-          id: agent.id,
-          data: updateBody({ agent, saved, draft, labels }),
-        });
-        if (!result) return;
+      if (formState?.isDirty) {
+        const ok = await submitForm();
+        if (!ok) return;
       }
       if (permissionsDirty) await permissionsSave.current?.();
       setTried(false);
-      toast.success("Agent saved");
+    } catch {
+      // The request's own toast says what failed; the edits stay.
     } finally {
       setSaving(false);
     }
   };
-
-  // ===== Create =====
-  const { data: canChat, isPending: chatPermissionPending } = useHasPermissions(
-    { chat: ["read", "create"] },
-  );
-  const { isPending: readPermissionPending } = useHasPermissions({
-    agent: ["read"],
-  });
-  const [created, setCreated] = useState<{
-    id: string;
-    name: string;
-    hasRuntime: boolean;
-  } | null>(null);
-  const createdUnreadable =
-    !!created && !readPermissionPending && canRead === false;
-  useEffect(() => {
-    if (!created || readPermissionPending || !canRead || chatPermissionPending)
-      return;
-    // A runtime agent usually needs a sign-in or a credential before its
-    // first run, so it opens on its own page, where that setup is listed.
-    router.push(
-      canChat && !created.hasRuntime
-        ? `/chat?agentId=${encodeURIComponent(created.id)}`
-        : agentHref(created.id),
-    );
-  }, [
-    created,
-    readPermissionPending,
-    canRead,
-    canChat,
-    chatPermissionPending,
-    router,
-  ]);
-  const createAgent = async () => {
-    setTried(true);
-    if (problem) return;
-    const labels = labelsRef.current?.saveUnsavedLabel() ?? draft.labels;
-    const result = await createProfile.mutateAsync(
-      createBody({ draft, labels, runtime, grants }),
-    );
-    if (!result) return;
-    setCreated({
-      id: result.id,
-      name: result.name,
-      hasRuntime: result.runtime != null,
-    });
+  const discard = () => {
+    setRevision((value) => value + 1);
+    setPermissionsDirty(false);
+    setTried(false);
   };
 
+  // The form focuses its name field when it mounts, which would open this
+  // page scrolled down to Settings. Start at the top instead.
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && active.id === "agentName") {
+        active.blur();
+        // The app shell scrolls an inner container, not the window.
+        let scroller = active.parentElement;
+        while (scroller && scroller.scrollHeight <= scroller.clientHeight) {
+          scroller = scroller.parentElement;
+        }
+        scroller?.scrollTo({ top: 0 });
+        window.scrollTo({ top: 0 });
+      }
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
+
   // ===== Actions =====
-  const actionModel = agent
-    ? getAgentActionModel({
-        kind: "agent",
-        agent,
-        agentRuntimeEnabled: runtimeEnabled,
-      })
-    : null;
-  const chatAction = actionModel ? agentAction(actionModel, "chat") : null;
-  const connectAction = actionModel
-    ? agentAction(actionModel, "connect")
-    : null;
-  const runBlock = useAgentRunBlock(
-    agent?.id ?? "",
-    !!agent && chatAction?.startsRun === true,
-  );
-  const reasons = agent
-    ? agentActionReasons({
-        builtIn: isBuiltIn,
-        agentType: agent.agentType,
-        scope: agent.scope,
-        lockedReason: access.lockedReason,
-        canUpdate: access.canUpdate,
-        canDelete: access.canDelete,
-        canRead: !!canRead,
-        canCreate: !!canCreate,
-      })
-    : null;
+  const actionModel = getAgentActionModel({
+    kind: "agent",
+    agent,
+    agentRuntimeEnabled: runtimeEnabled,
+  });
+  const chatAction = agentAction(actionModel, "chat");
+  const connectAction = agentAction(actionModel, "connect");
+  const runBlock = useAgentRunBlock(agent.id, chatAction.startsRun === true);
+  const reasons = agentActionReasons({
+    builtIn: isBuiltIn,
+    agentType: agent.agentType,
+    scope: agent.scope,
+    lockedReason: access.lockedReason,
+    canUpdate: access.canUpdate,
+    canDelete: access.canDelete,
+    canRead: !!canRead,
+    canCreate: !!canCreate,
+  });
   const actions = useAgentActionDialogs({ onDeleted });
-  const nameInput = useRef<HTMLInputElement>(null);
   const renameRequested = useRef(false);
-  const neighbours = useAgentNeighbours(agent?.id);
+  const neighbours = useAgentNeighbours(agent.id);
 
   // ===== Tabs and old links =====
-  const runsQuery = useAgentRuns(agent?.id ?? "", !!agent && hasAgentRuntime);
+  const runsQuery = useAgentRuns(agent.id, hasAgentRuntime);
   const rawTab = searchParams.get("tab");
   const legacy = legacySectionTarget(searchParams.get("section"));
   const wantsRuns = rawTab === "runs" || legacy?.tab === "runs";
@@ -311,213 +241,166 @@ export function AgentPage({
       (runsQuery.isPending && wantsRuns));
   const tab = wantsRuns && hasRuns ? "runs" : "overview";
   const [a2aOpen, setA2aOpen] = useState(false);
-  const showA2a = !!connectAction?.visible;
+  const showA2a = connectAction.visible;
   // `?section=` links from the old page: Runs is a tab, Connect opens the
   // A2A details, and the settings all sit on Overview.
   useEffect(() => {
-    if (!agent || !legacy) return;
+    if (!legacy) return;
     if (legacy.openA2a) setA2aOpen(showA2a);
     if (legacy.tab === "runs" && runsQuery.isPending) return;
     router.replace(
       agentHref(agent.id, { tab: hasRuns ? legacy.tab : undefined }),
     );
-  }, [agent, legacy, showA2a, hasRuns, runsQuery.isPending, router]);
-
-  // ===== Created =====
-  if (created) {
-    return (
-      <>
-        <PageBar back={{ label: "Agents", href: AGENTS_HREF }} />
-        <div className={cn(PAGE_COLUMN_CLASS, "pt-8")}>
-          <Notice
-            tone={createdUnreadable ? "success" : "info"}
-            title="Agent created"
-          >
-            {createdUnreadable
-              ? `"${created.name}" was created. You do not have permission to view it.`
-              : `Opening "${created.name}"…`}
-          </Notice>
-        </div>
-      </>
-    );
-  }
+  }, [agent.id, legacy, showA2a, hasRuns, runsQuery.isPending, router]);
 
   const refusal =
-    agent && !isNew && !access.isPending && !access.canEdit
-      ? (access.lockedReason ?? reasons?.refusal)
+    !access.isPending && !access.canEdit
+      ? (access.lockedReason ?? reasons.refusal)
       : null;
-  const defaultPrompt = agent?.builtInAgentConfig
-    ? BUILT_IN_AGENT_DEFAULT_SYSTEM_PROMPTS[agent.builtInAgentConfig.name]
-    : undefined;
   const runtimeName = runtime ? runtimeLabel(runtime) : null;
 
   return (
     <>
       <PageBar
-        back={
-          isNew
+        tabs={
+          hasRuns
             ? {
-                label: "Choose an agent",
-                href: create?.backHref ?? NEW_AGENT_HREF,
+                "aria-label": "Agent",
+                value: tab,
+                items: [
+                  {
+                    value: "overview",
+                    label: "Overview",
+                    href: agentHref(agent.id),
+                  },
+                  {
+                    value: "runs",
+                    label: "Runs",
+                    href: agentHref(agent.id, { tab: "runs" }),
+                  },
+                ],
               }
-            : { label: "Agents", href: AGENTS_HREF }
+            : undefined
         }
+        back={{ label: "Agents", href: AGENTS_HREF }}
         actions={
-          agent && (
-            <>
-              {neighbours && <RecordStepper {...neighbours} />}
-              {chatAction?.visible &&
-                chatAction.href &&
-                !isGone &&
-                (runBlock ? (
-                  <Tooltip content={runBlock}>
-                    <Button type="button" aria-disabled>
-                      <MessageSquare />
-                      <span className="max-sm:sr-only">{chatAction.label}</span>
-                    </Button>
-                  </Tooltip>
-                ) : (
-                  <Button asChild>
-                    <Link href={chatAction.href}>
-                      <MessageSquare />
-                      <span className="max-sm:sr-only">{chatAction.label}</span>
-                    </Link>
+          <>
+            {neighbours && <RecordStepper {...neighbours} />}
+            {chatAction.visible &&
+              chatAction.href &&
+              !isGone &&
+              (runBlock ? (
+                <Tooltip content={runBlock}>
+                  <Button type="button" aria-disabled>
+                    <MessageSquare />
+                    <span className="max-sm:sr-only">{chatAction.label}</span>
                   </Button>
-                ))}
-              <Menu>
-                <MenuTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    icon
-                    type="button"
-                    aria-label="More actions"
-                  >
-                    <MoreHorizontal />
-                  </Button>
-                </MenuTrigger>
-                <MenuContent
-                  align="end"
-                  className="w-64"
-                  onCloseAutoFocus={(event) => {
-                    if (!renameRequested.current) return;
-                    renameRequested.current = false;
-                    event.preventDefault();
-                    nameInput.current?.focus();
-                    nameInput.current?.select();
-                  }}
+                </Tooltip>
+              ) : (
+                <Button asChild>
+                  <Link href={chatAction.href}>
+                    <MessageSquare />
+                    <span className="max-sm:sr-only">{chatAction.label}</span>
+                  </Link>
+                </Button>
+              ))}
+            <Menu>
+              <MenuTrigger asChild>
+                <Button
+                  variant="ghost"
+                  icon
+                  type="button"
+                  aria-label="More actions"
                 >
-                  {!isBuiltIn && canEdit && (
-                    <MenuItem
-                      icon={<Pencil />}
-                      onSelect={() => {
-                        renameRequested.current = true;
-                      }}
-                    >
-                      Rename
-                    </MenuItem>
-                  )}
-                  {showA2a && (
-                    <MenuItem
-                      icon={<Share2 />}
-                      onSelect={() => setA2aOpen(true)}
-                    >
-                      Connect over A2A
-                    </MenuItem>
-                  )}
+                  <MoreHorizontal />
+                </Button>
+              </MenuTrigger>
+              <MenuContent
+                align="end"
+                className="w-64"
+                onCloseAutoFocus={(event) => {
+                  if (!renameRequested.current) return;
+                  renameRequested.current = false;
+                  event.preventDefault();
+                  // The name is edited in the settings form.
+                  const input = document.getElementById(
+                    "agentName",
+                  ) as HTMLInputElement | null;
+                  input?.scrollIntoView({ block: "center" });
+                  input?.focus();
+                  input?.select();
+                }}
+              >
+                {!isBuiltIn && canEdit && tab === "overview" && (
                   <MenuItem
-                    icon={<Copy />}
-                    reason={reasons?.clone}
-                    onSelect={() => actions.requestClone(agent)}
+                    icon={<Pencil />}
+                    onSelect={() => {
+                      renameRequested.current = true;
+                    }}
                   >
-                    Clone
+                    Rename
                   </MenuItem>
-                  <MenuItem
-                    icon={<Download />}
-                    reason={reasons?.export}
-                    onSelect={() => actions.exportAgent(agent)}
-                  >
-                    Export
+                )}
+                {showA2a && (
+                  <MenuItem icon={<Share2 />} onSelect={() => setA2aOpen(true)}>
+                    Connect over A2A
                   </MenuItem>
-                  <MenuItem
-                    icon={<History />}
-                    reason={reasons?.history}
-                    onSelect={() =>
-                      actions.requestHistory(agent.id, access.canModify)
-                    }
-                  >
-                    Version history
-                  </MenuItem>
-                  <MenuItem icon={<ExternalLink />} asChild>
-                    <Link href={agentEditHref(agent.id)}>
-                      Open the full editor
-                    </Link>
-                  </MenuItem>
-                  <MenuSeparator />
-                  <MenuItem
-                    destructive
-                    icon={<Trash2 />}
-                    reason={isGone ? "Already deleted" : reasons?.delete}
-                    onSelect={() => actions.requestDelete(agent)}
-                  >
-                    Delete
-                  </MenuItem>
-                </MenuContent>
-              </Menu>
-            </>
-          )
+                )}
+                <MenuItem
+                  icon={<Copy />}
+                  reason={reasons.clone}
+                  onSelect={() => actions.requestClone(agent)}
+                >
+                  Clone
+                </MenuItem>
+                <MenuItem
+                  icon={<Download />}
+                  reason={reasons.export}
+                  onSelect={() => actions.exportAgent(agent)}
+                >
+                  Export
+                </MenuItem>
+                <MenuItem
+                  icon={<History />}
+                  reason={reasons.history}
+                  onSelect={() =>
+                    actions.requestHistory(agent.id, access.canModify)
+                  }
+                >
+                  Version history
+                </MenuItem>
+                <MenuSeparator />
+                <MenuItem
+                  destructive
+                  icon={<Trash2 />}
+                  reason={isGone ? "Already deleted" : reasons.delete}
+                  onSelect={() => actions.requestDelete(agent)}
+                >
+                  Delete
+                </MenuItem>
+              </MenuContent>
+            </Menu>
+          </>
         }
       />
-      <div className={cn(PAGE_COLUMN_CLASS, "pt-8")}>
-        <UnsavedPageGuard
-          changes={
-            isNew ? (hasUnsavedNew(draft, saved) ? ["Agent"] : []) : changes
-          }
-          onSave={() => void (isNew ? createAgent() : save())}
-        />
+      <div className={cn(PAGE_COLUMN_CLASS, "pt-8 pb-16")}>
+        <UnsavedPageGuard changes={changes} onSave={() => void save()} />
         <PageTitle
-          icon={
-            isBuiltIn ? <AgentIcon icon={agent?.icon} size={24} /> : undefined
-          }
+          icon={<AgentIcon icon={agent.icon} size={24} />}
           title={
-            isBuiltIn ? (
-              <span className="text-2xl font-medium text-strong">
-                {agent?.name}
-              </span>
-            ) : (
-              // The icon is chosen here, beside the name: the title's icon
-              // tile is decoration and hidden from assistive tech.
-              <div className="flex min-w-0 items-center gap-4">
-                <AgentIconPicker
-                  value={draft.icon}
-                  onChange={(icon) => set("icon", icon)}
-                  disabled={!canEdit}
-                  className="size-12 shrink-0"
-                />
-                <div className="min-w-0 flex-1">
-                  <TitleInput
-                    ref={nameInput}
-                    value={draft.name}
-                    onChange={(name) => set("name", name)}
-                    placeholder="Name"
-                    invalid={tried && !!problem}
-                  />
-                </div>
-              </div>
-            )
+            <h1 className="truncate text-2xl leading-8 font-medium text-strong">
+              {agent.name}
+            </h1>
           }
-          error={tried ? problem : null}
           chips={
             <>
               {isBuiltIn && <Chip>Built-in</Chip>}
-              {isNew && create && <Chip>{create.sourceLabel}</Chip>}
-              {!isNew && runtimeName && <Chip>{runtimeName}</Chip>}
-              {agent && (
-                <Chip icon={<Clock aria-hidden />}>
-                  {agent.lastUsedAt
-                    ? `Used ${formatRelativeTimeFromNow(agent.lastUsedAt)}`
-                    : "Never used"}
-                </Chip>
-              )}
+              {runtimeName && <Chip>{runtimeName}</Chip>}
+              <Chip icon={<Clock aria-hidden />}>
+                {agent.lastUsedAt
+                  ? `Used ${formatRelativeTimeFromNow(agent.lastUsedAt)}`
+                  : "Never used"}
+              </Chip>
             </>
           }
         />
@@ -534,51 +417,31 @@ export function AgentPage({
               {`You can view this agent's configuration but not change it. ${refusal.replace(/\.?$/, ".")}`}
             </Notice>
           )}
-          {agent && hasAgentRuntime && !isGone && (
+          {hasAgentRuntime && !isGone && (
             <AgentSavedSetupBanner
               agentId={agent.id}
               canEditAgent={access.canUpdate}
             />
           )}
-          {agent && !isBuiltIn && !isGone && !agent.accessAllTools && (
+          {!isBuiltIn && !isGone && !agent.accessAllTools && (
             <AgentChannelToolsNotice agentId={agent.id} canAssign={canEdit} />
           )}
         </div>
 
-        {agent && hasRuns && (
-          <Tabs
-            className="pt-8"
-            aria-label="Agent"
-            value={tab}
-            items={[
-              {
-                value: "overview",
-                label: "Overview",
-                href: agentHref(agent.id),
-              },
-              {
-                value: "runs",
-                label: "Runs",
-                href: agentHref(agent.id, { tab: "runs" }),
-              },
-            ]}
-          />
-        )}
-
-        {agent && tab === "runs" ? (
+        {tab === "runs" ? (
           <div className="pt-8">
             <AgentRuns agentId={agent.id} />
           </div>
         ) : (
           <div className="pt-12">
             <SectionStack>
-              {agent && !isBuiltIn && !isGone && (
+              {!isBuiltIn && !isGone && (
                 <GiveItWorkSection
                   agentId={agent.id}
                   hasRuntime={hasAgentRuntime}
                   runtimeAvailable={runtimeEnabled && canEdit}
                   chat={
-                    chatAction?.visible && chatAction.href
+                    chatAction.visible && chatAction.href
                       ? { href: chatAction.href, label: chatAction.label }
                       : null
                   }
@@ -598,89 +461,7 @@ export function AgentPage({
                 />
               )}
 
-              {!isBuiltIn && (
-                <Section title="Description">
-                  <Card>
-                    <Textarea
-                      aria-label="Description"
-                      value={draft.description}
-                      onChange={(event) =>
-                        set("description", event.target.value)
-                      }
-                      placeholder="What it does, for the people choosing an agent"
-                      rows={2}
-                      disabled={!canEdit}
-                    />
-                  </Card>
-                </Section>
-              )}
-
-              <Section
-                title="Instructions"
-                aside={
-                  defaultPrompt !== undefined &&
-                  canEdit &&
-                  draft.systemPrompt.trim() !== defaultPrompt.trim() && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => set("systemPrompt", defaultPrompt)}
-                    >
-                      Reset to default
-                    </Button>
-                  )
-                }
-              >
-                <Card>
-                  <Textarea
-                    aria-label="Instructions"
-                    value={draft.systemPrompt}
-                    onChange={(event) =>
-                      set("systemPrompt", event.target.value)
-                    }
-                    placeholder="How it should work, what to watch for, what to avoid"
-                    rows={8}
-                    disabled={!canEdit}
-                    className="font-mono text-sm"
-                  />
-                </Card>
-              </Section>
-
-              {runtime ? (
-                agent ? null : (
-                  <Section title="Model">
-                    <Card className="text-sm text-muted-foreground">
-                      Its runtime account and model are set on its page once it
-                      exists.
-                    </Card>
-                  </Section>
-                )
-              ) : (
-                <ModelSection
-                  value={draft.model}
-                  onChange={(model) => set("model", model)}
-                  disabled={!canEdit}
-                  isBuiltIn={isBuiltIn}
-                />
-              )}
-
-              {agent && !isGone ? (
-                <CapabilitiesSections
-                  agent={agent}
-                  canEdit={canEdit}
-                  openToolsOnMount={searchParams.get("openTools") === "true"}
-                />
-              ) : (
-                isNew && (
-                  <NewAgentAccess
-                    draft={draft}
-                    onChange={(key, value) => set(key, value)}
-                  />
-                )
-              )}
-
-              {agent && !isBuiltIn && !isGone && (
+              {!isBuiltIn && !isGone && (
                 <AgentSchedulesSection
                   runBlock={runBlock}
                   agentId={agent.id}
@@ -688,82 +469,61 @@ export function AgentPage({
                 />
               )}
 
-              {!isBuiltIn && (
-                <SuggestedPromptsSection
-                  prompts={draft.suggestedPrompts}
-                  onChange={(prompts) => set("suggestedPrompts", prompts)}
-                  disabled={!canEdit}
+              {showPermissions && !isGone && (
+                <ResourceAccessSection
+                  key={`access-${revision}`}
+                  resource="agent"
+                  id={agent.id}
+                  labels={agent.labels}
+                  registerSave={(registered) => {
+                    permissionsSave.current = registered;
+                  }}
+                  onDirtyChange={setPermissionsDirty}
+                  variant="kit"
                 />
               )}
 
-              {!isBuiltIn && (
-                <Section title="Labels">
-                  <Card>
-                    <ProfileLabels
-                      key={`labels-${revision}`}
-                      ref={labelsRef}
-                      showLabel={false}
-                      showDescription={false}
-                      labels={draft.labels}
-                      onLabelsChange={(labels) => set("labels", labels)}
-                    />
-                  </Card>
-                </Section>
-              )}
-
-              {showPermissions &&
-                (agent ? (
-                  !isGone && (
-                    <ResourceAccessSection
-                      key={`access-${revision}`}
-                      resource="agent"
-                      id={agent.id}
-                      labels={agent.labels}
-                      registerSave={(registered) => {
-                        permissionsSave.current = registered;
-                      }}
-                      onDirtyChange={setPermissionsDirty}
-                      variant="kit"
-                    />
-                  )
-                ) : (
-                  <ResourceAccessSection
-                    resource="agent"
-                    grants={grants}
-                    onGrantsChange={setGrants}
-                    variant="kit"
+              <Section title="Settings">
+                <Card>
+                  <AgentForm
+                    // A fresh mount per agent, and again after Discard.
+                    key={`${agent.id}:${revision}`}
+                    agent={agent}
+                    agentType="agent"
+                    defaultIconType="agent"
+                    readOnly={!canEdit}
+                    openToolsCombobox={
+                      searchParams.get("openTools") === "true" &&
+                      !agent.accessAllTools
+                    }
+                    onSaved={() => {
+                      const pending = pendingFormSave.current;
+                      pendingFormSave.current = null;
+                      pending?.resolve(true);
+                    }}
+                    footer={(state) => (
+                      <FormStateBridge
+                        state={state}
+                        onChange={handleFormState}
+                      />
+                    )}
                   />
-                ))}
-
-              {agent && !isBuiltIn && canEdit && (
-                <MoreSettingsSection agentId={agent.id} />
-              )}
+                </Card>
+              </Section>
             </SectionStack>
           </div>
         )}
 
-        {isNew ? (
-          <SaveBar
-            create={{
-              label: canChat && !runtime ? "Create and chat" : "Create agent",
-              cancelHref: AGENTS_HREF,
-            }}
-            problem={tried ? problem : null}
-            saving={createProfile.isPending}
-            onSave={() => void createAgent()}
-          />
-        ) : (
-          <SaveBar
-            changes={isGone ? [] : changes}
-            problem={tried ? problem : null}
-            saving={saving}
-            onDiscard={discard}
-            onSave={() => void save()}
-          />
-        )}
+        <SaveBar
+          changes={isGone ? [] : changes}
+          problem={tried ? problem : null}
+          saving={saving}
+          onDiscard={discard}
+          onSave={() => void save()}
+        />
       </div>
 
-      {agent && hasAgentRuntime && !isGone && (
+      {hasAgentRuntime && !isGone && (
         <AgentRuntimeCredentialsDeepLink
           key={agent.id}
           agentId={agent.id}
@@ -771,7 +531,7 @@ export function AgentPage({
           canEditAgent={access.canUpdate}
         />
       )}
-      {agent && showA2a && (
+      {showA2a && (
         <Dialog
           open={a2aOpen}
           onOpenChange={setA2aOpen}
@@ -784,200 +544,5 @@ export function AgentPage({
       )}
       {actions.dialogs}
     </>
-  );
-}
-
-/** A New page counts as unsaved once anything differs from its defaults. */
-function hasUnsavedNew(draft: Draft, saved: Draft): boolean {
-  return changedSections({ saved, draft, permissionsDirty: false }).length > 0;
-}
-
-/**
- * All or Manual for a new agent's tools and subagents. Picking them waits
- * for the agent to exist: Manual starts empty and is filled on its page.
- */
-function NewAgentAccess({
-  draft,
-  onChange,
-}: {
-  draft: Draft;
-  onChange: (
-    key: "accessAllTools" | "accessAllSubagents",
-    value: boolean,
-  ) => void;
-}) {
-  return (
-    <>
-      <Section title="Tools">
-        <AccessChoice
-          label="Tool access"
-          all={draft.accessAllTools}
-          onChange={(all) => onChange("accessAllTools", all)}
-          allText="Every tool you can reach. It looks one up when it needs it."
-          manualText="Only the tools you add on its page after it is created."
-        />
-      </Section>
-      <Section title="Subagents">
-        <AccessChoice
-          label="Subagent access"
-          all={draft.accessAllSubagents}
-          onChange={(all) => onChange("accessAllSubagents", all)}
-          allText="Every agent you can reach. It hands work to the right one."
-          manualText="Only the agents you add on its page after it is created."
-        />
-      </Section>
-    </>
-  );
-}
-
-function AccessChoice({
-  label,
-  all,
-  onChange,
-  allText,
-  manualText,
-}: {
-  label: string;
-  all: boolean;
-  onChange: (all: boolean) => void;
-  allText: string;
-  manualText: string;
-}) {
-  return (
-    <ChoiceCards
-      aria-label={label}
-      value={all ? "all" : "manual"}
-      onValueChange={(value) => onChange(value === "all")}
-      options={[
-        { value: "all", title: "All", description: allText },
-        { value: "manual", title: "Manual", description: manualText },
-      ]}
-    />
-  );
-}
-
-/** Up to ten prompts chat offers when someone starts with this agent. */
-function SuggestedPromptsSection({
-  prompts,
-  onChange,
-  disabled,
-}: {
-  prompts: SuggestedPrompt[];
-  onChange: (prompts: SuggestedPrompt[]) => void;
-  disabled: boolean;
-}) {
-  // Prompts have no ids of their own: each row gets one here, kept in step
-  // as rows are added and removed, so typing in a row keeps its focus.
-  const ids = useRef<string[]>([]);
-  while (ids.current.length < prompts.length)
-    ids.current.push(crypto.randomUUID());
-  ids.current.length = prompts.length;
-  const remove = (index: number) => {
-    ids.current.splice(index, 1);
-    onChange(prompts.filter((_, at) => at !== index));
-  };
-  const edit = (index: number, next: Partial<SuggestedPrompt>) =>
-    onChange(
-      prompts.map((prompt, at) =>
-        at === index ? { ...prompt, ...next } : prompt,
-      ),
-    );
-  return (
-    <Section title="Suggested prompts">
-      <RowList
-        empty="None. Chat opens with an empty box."
-        add={
-          !disabled &&
-          prompts.length < MAX_SUGGESTED_PROMPTS && (
-            <RowListAdd
-              onClick={() =>
-                onChange([...prompts, { summaryTitle: "", prompt: "" }])
-              }
-            >
-              Add prompt
-            </RowListAdd>
-          )
-        }
-      >
-        {prompts.map((prompt, index) => (
-          <li
-            key={ids.current[index]}
-            className="flex items-start gap-3 border-b p-4 last:border-b-0"
-          >
-            <div className="grid min-w-0 flex-1 gap-3">
-              <Field label="Title">
-                <Input
-                  value={prompt.summaryTitle}
-                  maxLength={MAX_SUGGESTED_PROMPT_TITLE_LENGTH}
-                  onChange={(event) =>
-                    edit(index, { summaryTitle: event.target.value })
-                  }
-                  placeholder="Summarize my week"
-                  disabled={disabled}
-                />
-              </Field>
-              <Field label="Prompt" optional>
-                <Textarea
-                  value={prompt.prompt}
-                  maxLength={MAX_SUGGESTED_PROMPT_TEXT_LENGTH}
-                  onChange={(event) =>
-                    edit(index, { prompt: event.target.value })
-                  }
-                  placeholder="The title is sent when this is empty"
-                  rows={2}
-                  disabled={disabled}
-                />
-              </Field>
-            </div>
-            {!disabled && (
-              <Button
-                type="button"
-                variant="ghost"
-                icon
-                size="sm"
-                aria-label={`Remove ${prompt.summaryTitle || "prompt"}`}
-                onClick={() => remove(index)}
-              >
-                <X />
-              </Button>
-            )}
-          </li>
-        ))}
-      </RowList>
-    </Section>
-  );
-}
-
-/** The settings this page does not edit yet, on the full editor. */
-function MoreSettingsSection({ agentId }: { agentId: string }) {
-  const links = [
-    {
-      label: "Runtime, environment and identity",
-      href: agentEditHref(agentId),
-    },
-    {
-      label: "Skills and tool exclusions",
-      href: agentEditHref(agentId, "tools"),
-    },
-    { label: "Chat app channels", href: agentEditHref(agentId, "messaging") },
-    {
-      label: "Hooks and advanced settings",
-      href: agentEditHref(agentId, "advanced"),
-    },
-  ];
-  return (
-    <Section title="More settings">
-      <Card className="flex flex-col gap-2 text-sm">
-        {links.map((link) => (
-          <Link
-            key={link.href}
-            href={link.href}
-            className="w-fit text-link underline-offset-4 hover:underline"
-          >
-            {link.label}
-          </Link>
-        ))}
-      </Card>
-    </Section>
   );
 }

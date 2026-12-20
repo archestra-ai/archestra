@@ -84,7 +84,7 @@ export function GatewayTiles({
 
   if (loading || pinsLoading) {
     return (
-      <TileGrid title="Pinned" aria-busy>
+      <TileGrid aria-label="Pinned" aria-busy>
         <Skeleton className="h-36 rounded-lg" />
         <Skeleton className="h-36 rounded-lg" />
       </TileGrid>
@@ -93,7 +93,7 @@ export function GatewayTiles({
   if (tiles.length === 0) return null;
 
   return (
-    <TileGrid title="Pinned">
+    <TileGrid aria-label="Pinned">
       {tiles.map(({ id, reasons, unpinnable, gateway }) => {
         const connect = agentAction(
           getAgentActionModel({ kind: "mcp_gateway", agent: gateway }),

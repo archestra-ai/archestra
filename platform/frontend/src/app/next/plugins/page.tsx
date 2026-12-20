@@ -119,7 +119,7 @@ import {
 const COLUMN = {
   client: "hidden @lg:table-cell",
   source: "hidden @2xl:table-cell",
-  updated: "hidden @[46rem]:table-cell",
+  updated: "hidden @[47.75rem]:table-cell",
   platforms: "hidden @4xl:table-cell",
 };
 
@@ -662,13 +662,13 @@ export default function NextPluginsPage() {
                         />
                       </div>
                     </Th>
-                    <Th className={cn("w-[160px]", COLUMN.client)}>Client</Th>
+                    <Th className={cn("w-[128px]", COLUMN.client)}>Client</Th>
                     <Th className={cn("w-[112px]", COLUMN.platforms)}>
                       Platforms
                     </Th>
-                    <Th className={cn("w-[208px]", COLUMN.source)}>Source</Th>
-                    <Th className={cn("w-[128px]", COLUMN.updated)}>Updated</Th>
-                    <Th className="w-[112px] pr-4">
+                    <Th className={cn("w-[176px]", COLUMN.source)}>Source</Th>
+                    <Th className={cn("w-[112px]", COLUMN.updated)}>Updated</Th>
+                    <Th className="w-[104px] pr-4">
                       <span className="sr-only">Actions</span>
                     </Th>
                   </TableHeader>
@@ -1017,7 +1017,7 @@ function PluginRow({
       >
         {formatRelativeTimeFromNow(plugin.updatedAt, { strict: true })}
       </Td>
-      <Td className="pr-4">
+      <Td actions className="pr-4">
         <div
           className={cn(
             "relative z-10 flex items-center justify-end gap-1",

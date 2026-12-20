@@ -13,9 +13,9 @@ import { PAGE_COLUMN_CLASS, PageBar } from "@/components/kit/page-header";
 import { useProfile } from "@/lib/agent.query";
 import { useParams, useRouter } from "@/lib/navigation";
 import { cn } from "@/lib/utils/tailwind";
-import type { Agent } from "../_parts/agent-draft";
 import { AGENTS_HREF } from "../_parts/agent-links";
 import { AgentPage } from "../_parts/agent-page";
+import type { Agent } from "../_parts/agent-types";
 
 /** /next: one agent, to read, edit and watch its runs. */
 export default function NextAgentDetailPage() {

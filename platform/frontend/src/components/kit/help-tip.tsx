@@ -31,12 +31,7 @@ function HelpTip({
   React.useEffect(listenForTab, []);
   return (
     <TooltipPrimitive.Provider delayDuration={0}>
-      <TooltipPrimitive.Root
-        open={open}
-        onOpenChange={(next) => {
-          if (!next) setOpen(false);
-        }}
-      >
+      <TooltipPrimitive.Root open={open} onOpenChange={setOpen}>
         <TooltipPrimitive.Trigger asChild>
           <PlainButton
             aria-label={`About ${topic}`}
@@ -45,15 +40,17 @@ function HelpTip({
               "inline-flex size-4 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50",
               className,
             )}
-            onPointerEnter={(event) => {
-              if (event.pointerType === "mouse") setOpen(true);
+            // Focus moved by a script doesn't open it; Tab does.
+            onFocus={(event) => {
+              if (!reachedByTab()) event.preventDefault();
             }}
-            onPointerLeave={() => setOpen(false)}
-            onFocus={() => {
-              if (reachedByTab()) setOpen(true);
+            // Radix closes a tooltip when its trigger is pressed. A click
+            // here means "show me", so it opens (and stays open) instead.
+            onPointerDown={(event) => event.preventDefault()}
+            onClick={(event) => {
+              event.preventDefault();
+              setOpen(true);
             }}
-            onBlur={() => setOpen(false)}
-            onClick={() => setOpen((value) => !value)}
           >
             <CircleHelp aria-hidden className="size-3.5" />
           </PlainButton>

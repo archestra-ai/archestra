@@ -9,10 +9,7 @@ import {
 import { KeyRound, Plus, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { CopilotOrganizationConnectDialog } from "@/app/llm/model-providers/_parts/copilot-organization-connect-dialog";
-import {
-  MODEL_PROVIDERS_TITLE,
-  useModelProvidersTabs,
-} from "@/app/llm/model-providers/_parts/model-providers-tabs";
+import { MODEL_PROVIDERS_TITLE } from "@/app/llm/model-providers/_parts/model-providers-tabs";
 import { SubscriptionConnectDialog } from "@/app/llm/model-providers/_parts/subscription-connect-dialog";
 import {
   buildSubscriptionOffers,
@@ -37,7 +34,6 @@ import { SelectionAction, SelectionBar } from "@/components/kit/selection-bar";
 import { Skeleton } from "@/components/kit/skeleton";
 import { TableCard, TableEmpty } from "@/components/kit/table";
 import { Tooltip } from "@/components/kit/tooltip";
-import Link from "@/components/link";
 import { useLabelsFilterCategory } from "@/components/list-filters/labels-filter";
 import { useSubjectFilterCategory } from "@/components/list-filters/subject-filter";
 import type {
@@ -85,6 +81,7 @@ import {
   removeBlockedReason,
 } from "./_parts/key-rules";
 import { keyHref, useRememberKeyOrder } from "./_parts/list-order";
+import { useModelProviderPageTabs } from "./_parts/provider-tabs";
 import { RemoveKeyDialog } from "./_parts/remove-key-dialog";
 import { SubscriptionsSection } from "./_parts/subscriptions-section";
 
@@ -106,7 +103,7 @@ type CopilotTarget = {
 export default function NextModelProvidersPage() {
   const router = useRouter();
   const docsUrl = getFrontendDocsUrl("llm-proxy/providers");
-  const tabs = useModelProvidersTabs();
+  const pageTabs = useModelProviderPageTabs("overview");
   const {
     searchParams,
     pageIndex,
@@ -600,13 +597,9 @@ export default function NextModelProvidersPage() {
     <div className="flex min-h-0 flex-1 flex-col">
       <PageBar
         title={MODEL_PROVIDERS_TITLE}
+        tabs={pageTabs}
         actions={
           <>
-            {tabs.length > 1 && (
-              <Button variant="ghost" asChild>
-                <Link href="/llm/models">Models</Link>
-              </Button>
-            )}
             {addKeyButton(true)}
             <ResourceListActions resource="llmProviderApiKey" />
           </>

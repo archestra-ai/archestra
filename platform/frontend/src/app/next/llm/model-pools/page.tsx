@@ -79,7 +79,7 @@ const DOCS_URL = getFrontendDocsUrl(DocsPage.PlatformLlmProxyModelPools);
  */
 const COLUMN = {
   members: "hidden @2xl:table-cell",
-  status: "hidden @md:table-cell",
+  status: "hidden @[33rem]:table-cell",
 };
 
 const STATUS_LABELS: Record<PoolStatusFilter | "all", string> = {
@@ -610,7 +610,7 @@ function PoolRow({
       <Td className={COLUMN.status}>
         <PoolHealthChip pool={pool} />
       </Td>
-      <Td className="pr-4">
+      <Td actions className="pr-4">
         {canEdit && (
           <div
             className={cn(

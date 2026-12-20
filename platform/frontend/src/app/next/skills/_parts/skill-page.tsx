@@ -73,7 +73,6 @@ import {
 import { RecordStepper } from "@/components/kit/record-stepper";
 import { SaveBar } from "@/components/kit/save-bar";
 import { Section, SectionStack } from "@/components/kit/section";
-import { Tabs } from "@/components/kit/tabs";
 import { Tooltip } from "@/components/kit/tooltip";
 import { UnsavedPageGuard } from "@/components/kit/unsaved-page-guard";
 import Link from "@/components/link";
@@ -379,6 +378,26 @@ export function SkillPage({
         back={
           firstSkill ? undefined : { label: "Skills", href: SKILLS_LIST_HREF }
         }
+        tabs={
+          skill
+            ? {
+                "aria-label": "Skill",
+                value: section,
+                items: [
+                  {
+                    value: "settings",
+                    label: "Overview",
+                    href: skillPageHref(skill.id),
+                  },
+                  {
+                    value: "usage",
+                    label: "Usage",
+                    href: skillPageHref(skill.id, "usage"),
+                  },
+                ],
+              }
+            : undefined
+        }
         actions={
           skill ? (
             <>
@@ -500,26 +519,6 @@ export function SkillPage({
                 )
               }
             />
-
-            {skill && (
-              <Tabs
-                aria-label="Skill"
-                className="pt-8"
-                value={section}
-                items={[
-                  {
-                    value: "settings",
-                    label: "Settings",
-                    href: skillPageHref(skill.id),
-                  },
-                  {
-                    value: "usage",
-                    label: "Usage",
-                    href: skillPageHref(skill.id, "usage"),
-                  },
-                ]}
-              />
-            )}
 
             {skill && section === "usage" ? (
               <div className="pt-8">

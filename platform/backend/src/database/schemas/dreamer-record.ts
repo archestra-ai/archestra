@@ -10,6 +10,7 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
+import type { DreamerTriage } from "@archestra/shared/dreamer";
 import type {
   DreamerEntryIdFloor,
   DreamerPromptHash,
@@ -62,6 +63,8 @@ const dreamerRecordsTable = pgTable(
       .array()
       .$type<DreamerPromptHash[]>()
       .notNull(),
+    /** The pre-Miner triage of the piece; null when none ran. */
+    triage: jsonb("triage").$type<DreamerTriage>(),
     createdAt: timestamp("created_at", { mode: "date" }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { mode: "date" })
       .notNull()

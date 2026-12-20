@@ -911,3 +911,57 @@ export type DreamerJson<T> = T extends Date
     : T extends object
       ? { [K in keyof T]: DreamerJson<T[K]> }
       : T;
+
+/** Which System-1 decision service answered: Typesafe's Jev, OpenRouter's decisions, or OpenAI. */
+export const DreamerDecisionProviderSchema = z.enum([
+  "jev",
+  "openrouter",
+  "openai",
+]);
+export type DreamerDecisionProvider = z.infer<
+  typeof DreamerDecisionProviderSchema
+>;
+
+/** What one decision call cost: tokens, time and money (null when the provider reports none and no fallback price is known). */
+export const DreamerDecisionCostSchema = z.object({
+  latencyMs: z.number().int().nonnegative(),
+  inputTokens: z.number().int().nonnegative().nullable(),
+  outputTokens: z.number().int().nonnegative().nullable(),
+  costUsd: z.number().nonnegative().nullable(),
+});
+export type DreamerDecisionCost = z.infer<typeof DreamerDecisionCostSchema>;
+
+/**
+ * Pre-Miner triage of one piece: what was asked, of which model, and the
+ * outcome. Kept on the piece's record for debugging; a piece skipped for
+ * privacy keeps no record, so none of this.
+ */
+export const DreamerTriageSchema = z.object({
+  provider: DreamerDecisionProviderSchema,
+  model: z.string(),
+  specVersion: z.string(),
+  renderVersion: z.string(),
+  /** The low-signal threshold in force: both probabilities below it skip mining. */
+  skipThreshold: z.number().min(0).max(1),
+  /** The rendered piece's hash: the same text, spec and model are never asked twice. */
+  contentHash: z.string(),
+  outcome: z.discriminatedUnion("kind", [
+    /** Both probabilities below the threshold: an empty record, still in the corpus. */
+    z.object({ kind: z.literal("low_signal") }),
+    /** Mined as before triage. */
+    z.object({ kind: z.literal("mine") }),
+    /** Longer than triage reads: mined, privacy left to the Miner. */
+    z.object({ kind: z.literal("oversized") }),
+    /** The call failed or answered malformed probabilities: mined. */
+    z.object({ kind: z.literal("unanswered"), reason: z.string() }),
+  ]),
+  probabilities: z
+    .object({
+      friction: z.number().min(0).max(1),
+      chore: z.number().min(0).max(1),
+      sensitive: z.number().min(0).max(1),
+    })
+    .nullable(),
+  cost: DreamerDecisionCostSchema.nullable(),
+});
+export type DreamerTriage = z.infer<typeof DreamerTriageSchema>;

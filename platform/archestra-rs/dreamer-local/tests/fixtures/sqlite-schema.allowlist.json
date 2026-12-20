@@ -31,5 +31,10 @@
   "dreamer_settings.github_app_config_id": "pull requests and private repositories through GitHub; the local app reads checkouts and applies personal changes only",
   "dreamer_settings.repo_allowlist": "repositories read through GitHub; the local app reads the listed checkouts",
   "dreamer_settings.miner_batch": "OpenRouter Batch API mining; a local run mines with plain calls",
-  "dreamer_tombstones.organization_id": "one person, no organization"
+  "dreamer_tombstones.organization_id": "one person, no organization",
+  "dreamer_settings.decision_llm_api_key_id": "The local app takes its decision provider and key from flags, not a stored key.",
+  "dreamer_settings.decision_model_id": "The local app takes its decision model from a flag.",
+  "dreamer_settings.instructions": "The local app takes steering instructions from flags; an organization's are never copied to a device.",
+  "dreamer_user_settings": "Per-person steering is cloud-only; the local app takes it from a flag.",
+  "dreamer_records.triage": "Until the local app records its own triage."
 }

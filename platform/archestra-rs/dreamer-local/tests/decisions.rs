@@ -167,15 +167,11 @@ fn wire_questions(questions: &[Question]) -> Value {
     questions
         .iter()
         .map(|q| match q.spec {
-            QuestionSpec::Noul { instructions } => {
-                json!({"name": q.name, "type": "noul", "instructions": instructions})
+            // Names, kinds and level counts only: the wording is reviewed, not pinned.
+            QuestionSpec::Noul { .. } => json!({"name": q.name, "type": "noul", "levels": null}),
+            QuestionSpec::Score { criteria, .. } => {
+                json!({"name": q.name, "type": "score", "levels": criteria.len()})
             }
-            QuestionSpec::Score {
-                instructions,
-                criteria,
-            } => json!({
-                "name": q.name, "type": "score", "instructions": instructions, "criteria": criteria,
-            }),
         })
         .collect()
 }

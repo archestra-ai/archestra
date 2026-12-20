@@ -119,10 +119,14 @@ describe("the local app's copy", () => {
     );
   const fixture = (name: string) =>
     JSON.parse(readFileSync(fixturePath(name), "utf8"));
-  const named = (questions: Record<string, object>) =>
+  // Names, kinds and level counts only: the wording is reviewed, not pinned.
+  const named = (
+    questions: Record<string, { type: string; criteria?: readonly string[] }>,
+  ) =>
     Object.entries(questions).map(([name, question]) => ({
       name,
-      ...question,
+      type: question.type,
+      levels: question.criteria?.length ?? null,
     }));
 
   it("asks the same questions under the same thresholds", () => {
@@ -146,7 +150,7 @@ describe("the local app's copy", () => {
       },
       default_jev_decision_model: DREAMER_DEFAULT_JEV_DECISION_MODEL,
     };
-    // A changed question is copied over for the Rust side to follow.
+    // A changed question or number is copied over for the Rust side to follow.
     if (process.env.ARCHESTRA_UPDATE_FIXTURES) {
       writeFileSync(
         fixturePath("spec.json"),

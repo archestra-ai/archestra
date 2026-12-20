@@ -591950,6 +591950,22 @@
                     },
                     "dismissible": {
                       "type": "boolean"
+                    },
+                    "tone": {
+                      "type": "string",
+                      "enum": [
+                        "info",
+                        "warning",
+                        "critical"
+                      ]
+                    },
+                    "linkText": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "linkUrl": {
+                      "nullable": true,
+                      "type": "string"
                     }
                   },
                   "required": [
@@ -591958,7 +591974,10 @@
                     "expiresAt",
                     "createdAt",
                     "isActive",
-                    "dismissible"
+                    "dismissible",
+                    "tone",
+                    "linkText",
+                    "linkUrl"
                   ],
                   "additionalProperties": false
                 }
@@ -592231,6 +592250,25 @@
                   },
                   "dismissible": {
                     "type": "boolean"
+                  },
+                  "tone": {
+                    "type": "string",
+                    "enum": [
+                      "info",
+                      "warning",
+                      "critical"
+                    ]
+                  },
+                  "linkText": {
+                    "nullable": true,
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80
+                  },
+                  "linkUrl": {
+                    "nullable": true,
+                    "type": "string",
+                    "format": "uri"
                   }
                 },
                 "required": [
@@ -592266,6 +592304,22 @@
                     },
                     "dismissible": {
                       "type": "boolean"
+                    },
+                    "tone": {
+                      "type": "string",
+                      "enum": [
+                        "info",
+                        "warning",
+                        "critical"
+                      ]
+                    },
+                    "linkText": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "linkUrl": {
+                      "nullable": true,
+                      "type": "string"
                     }
                   },
                   "required": [
@@ -592274,7 +592328,10 @@
                     "expiresAt",
                     "createdAt",
                     "isActive",
-                    "dismissible"
+                    "dismissible",
+                    "tone",
+                    "linkText",
+                    "linkUrl"
                   ],
                   "additionalProperties": false
                 }
@@ -592556,6 +592613,22 @@
                     },
                     "dismissible": {
                       "type": "boolean"
+                    },
+                    "tone": {
+                      "type": "string",
+                      "enum": [
+                        "info",
+                        "warning",
+                        "critical"
+                      ]
+                    },
+                    "linkText": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "linkUrl": {
+                      "nullable": true,
+                      "type": "string"
                     }
                   },
                   "required": [
@@ -592564,7 +592637,10 @@
                     "expiresAt",
                     "createdAt",
                     "isActive",
-                    "dismissible"
+                    "dismissible",
+                    "tone",
+                    "linkText",
+                    "linkUrl"
                   ],
                   "additionalProperties": false
                 }
@@ -592841,6 +592917,25 @@
                   },
                   "dismissible": {
                     "type": "boolean"
+                  },
+                  "tone": {
+                    "type": "string",
+                    "enum": [
+                      "info",
+                      "warning",
+                      "critical"
+                    ]
+                  },
+                  "linkText": {
+                    "nullable": true,
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80
+                  },
+                  "linkUrl": {
+                    "nullable": true,
+                    "type": "string",
+                    "format": "uri"
                   }
                 }
               }
@@ -592883,6 +592978,22 @@
                     },
                     "dismissible": {
                       "type": "boolean"
+                    },
+                    "tone": {
+                      "type": "string",
+                      "enum": [
+                        "info",
+                        "warning",
+                        "critical"
+                      ]
+                    },
+                    "linkText": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "linkUrl": {
+                      "nullable": true,
+                      "type": "string"
                     }
                   },
                   "required": [
@@ -592891,7 +593002,10 @@
                     "expiresAt",
                     "createdAt",
                     "isActive",
-                    "dismissible"
+                    "dismissible",
+                    "tone",
+                    "linkText",
+                    "linkUrl"
                   ],
                   "additionalProperties": false
                 }

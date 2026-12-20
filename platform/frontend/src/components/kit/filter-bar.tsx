@@ -251,13 +251,17 @@ export function summarizeSelection(labels: string[]) {
 
 type FilterOption = { value: string; label: string };
 
-/** A filter that takes one value: rows with a check; picking one closes the menu. */
+/**
+ * A filter that takes one value: rows with a check; picking one closes the
+ * menu. An option's `description` is a grey second line ("Under 75% used"),
+ * its `hint` grey text on the right, such as how many rows match.
+ */
 export function FilterSingleChoice({
   options,
   value,
   onChange,
 }: {
-  options: FilterOption[];
+  options: (FilterOption & { description?: string; hint?: string })[];
   value: string;
   onChange: (value: string) => void;
 }) {
@@ -268,6 +272,8 @@ export function FilterSingleChoice({
         <OptionRow
           key={option.value}
           label={option.label}
+          description={option.description}
+          hint={option.hint}
           role="menuitemradio"
           selected={option.value === value}
           indicator="check"

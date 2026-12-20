@@ -5,6 +5,7 @@ import { type ReactNode, type Ref, useEffect, useRef } from "react";
 import { Button } from "@/components/kit/button";
 import { PageTabs, type PageTabsProps } from "@/components/kit/tabs";
 import Link from "@/components/link";
+import { SiteAnnouncementSlot } from "@/components/site-announcement-slot";
 import { usePathname } from "@/lib/navigation";
 import { nextPages, OLD_PAGE_PARAM } from "@/lib/next-pages";
 import { cn } from "@/lib/utils/tailwind";
@@ -60,6 +61,9 @@ export function PageBar({
   }, [hasBack]);
   return (
     <header className="shrink-0 bg-background">
+      {/* The site announcement, on the bar's 16px edges: 24px above it,
+          16px to the title (4px here plus the row's 12px above the title). */}
+      <SiteAnnouncementSlot className="px-4 pt-6 pb-1" />
       <div className="flex h-14 items-center gap-4 px-4">
         <div className="flex min-w-0 flex-1 items-center gap-4">
           {title && (

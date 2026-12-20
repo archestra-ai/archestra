@@ -7005,6 +7005,48 @@ mod tests {
         assert_eq!(test.runs.host_failure(), None);
     }
 
+    /// A connect of no single app on the connected host, whose clients are
+    /// connected: their lines stay on, and the line of the host has the
+    /// Cancel of the run.
+    #[test]
+    fn a_connect_of_all_on_the_connected_host_keeps_its_cancel() {
+        let home = home();
+        let test = Test::new(home.path());
+        write_receipt(home.path(), "codex", "https://acme.example.com", "setup");
+        let codex = FindsOnly("codex", PathBuf::from("/usr/bin/codex"));
+        let _all = test
+            .runs
+            .begin(Job::Connect(None), Cancel::asking())
+            .expect("free");
+        let state = super::super::snapshot::read(&super::super::snapshot::Sources {
+            env: &test.env,
+            runner: &codex,
+            bridge: &StoppedBridge,
+            runs: &test.runs,
+            check: None,
+            asked: &[],
+            signs: true,
+        });
+        let codex = state
+            .apps
+            .iter()
+            .find(|app| app.id == "codex")
+            .expect("codex");
+        assert_eq!(codex.status, AppStatus::Connected);
+        assert!(state.shared_cancel);
+        fn cancels(entries: &[model::Entry]) -> bool {
+            entries.iter().any(|entry| match entry {
+                model::Entry::Item {
+                    action: Some(Action::Cancel { .. }),
+                    ..
+                } => true,
+                model::Entry::Submenu { entries, .. } => cancels(entries),
+                _ => false,
+            })
+        }
+        assert!(cancels(&model::menu(&state)));
+    }
+
     /// A connect of a client that is connected already (it connects again)
     /// keeps its line on: the line is a switch, and the client is connected
     /// all along.

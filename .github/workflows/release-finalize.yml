@@ -49,7 +49,7 @@ jobs:
       id-token: write # The shared workflow mints the release App and publisher tokens through workload federation.
     uses: archestra-ai/.github/.github/workflows/release-finalize.yml@e4b8b7cb0f96d4bc4b66bf76f0ce2d770402ce9b # v2.0.0
     with:
-      # archestra-releaser trusts this file on main and each release/X.Y; the
+      # archestra-platform-releaser trusts this file on main and each release/X.Y; the
       # environment keeps every other branch out.
       client-id: ${{ vars.ARCHESTRA_PLATFORM_RELEASER_GITHUB_APP_CLIENT_ID }}
       environment: releaser

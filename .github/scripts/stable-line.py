@@ -514,8 +514,8 @@ def check_upgrade_guide(gh, plan):
 # → Workload federation) once the branch exists, and deletes them when the
 # line is retired.
 FEDERATED_WORKFLOWS = (
-    ("archestra-releaser", "release-please", ("push", "workflow_dispatch")),
-    ("archestra-releaser", "release-finalize", ("workflow_dispatch",)),
+    ("archestra-platform-releaser", "release-please", ("push", "workflow_dispatch")),
+    ("archestra-platform-releaser", "release-finalize", ("workflow_dispatch",)),
     ("archestra-automation-bot", "docs-refresh", ("workflow_dispatch",)),
 )
 

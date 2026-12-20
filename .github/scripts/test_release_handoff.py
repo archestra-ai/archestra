@@ -399,7 +399,7 @@ class PushIndexTests(unittest.TestCase):
                 return RegistryResponse(b'{"token": "bearer"}')
             return RegistryResponse(b"", {"Docker-Content-Digest": stored})
         result = HANDOFF.push_index(selection, "platform", "ghcr.io/archestra-ai/ci/platform", "1.5.0-rc.40",
-                                    "github-token", "archestra-releaser[bot]", opener=opener)
+                                    "github-token", "archestra-platform-releaser[bot]", opener=opener)
         return result, requests
 
     def test_pushes_the_index_the_queue_signed(self):

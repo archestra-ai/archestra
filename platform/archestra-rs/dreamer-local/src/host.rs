@@ -116,6 +116,7 @@ impl ScopeHost {
             ipc::TargetRef::PersonalSkill { name } => TargetRef::PersonalSkill { owner, name },
             ipc::TargetRef::PersonalRule => TargetRef::PersonalRule { owner },
             ipc::TargetRef::RepoHandoff => TargetRef::RepoHandoff { repo: repo()? },
+            ipc::TargetRef::PersonalHandoff => TargetRef::PersonalHandoff { owner },
         })
     }
 
@@ -190,7 +191,7 @@ impl ScopeHost {
         }
         let citations = piece_keys(&args.citations);
         let resolved = match &target {
-            TargetRef::RepoHandoff { .. } => {
+            TargetRef::RepoHandoff { .. } | TargetRef::PersonalHandoff { .. } => {
                 sink::resolve_scope(&target, &citations, &self.ctx, self.floor)
                     .map(|r| Receipt::Scope(Box::new(r)))
             }

@@ -339,6 +339,9 @@ pub enum TargetRef {
     PersonalRule,
     /// A handoff for the repository's team: no file.
     RepoHandoff,
+    /// A handoff for one person alone: no file. The host fills in the owner like a personal
+    /// target's.
+    PersonalHandoff,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

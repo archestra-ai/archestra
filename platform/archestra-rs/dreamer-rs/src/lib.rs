@@ -368,7 +368,7 @@ pub fn sink_resolve(input_json: String) -> napi::Result<String> {
         let input: SinkResolveRequest = parse(&input_json, "sink resolve input")?;
         let floor = TeamFloor::hosted(input.team_people);
         let outcome = match &input.target {
-            TargetRef::RepoHandoff { .. } => {
+            TargetRef::RepoHandoff { .. } | TargetRef::PersonalHandoff { .. } => {
                 match dreamer_core::sink::resolve_scope(
                     &input.target,
                     &input.citations,

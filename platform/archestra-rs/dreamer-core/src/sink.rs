@@ -254,10 +254,14 @@ pub enum TargetRef {
     PersonalRule {
         owner: OwnerId,
     },
-    /// A handoff for the repository's team: no file. A handoff is always bound to the scope's
-    /// repository; one for a person alone is no longer made.
+    /// A handoff for the repository's team: no file.
     RepoHandoff {
         repo: CanonicalRepo,
+    },
+    /// A handoff for one person alone, for their human eyes only: friction in their own tools or
+    /// environment (a broken CLI, local credentials, their IDE or VM) that only they can fix.
+    PersonalHandoff {
+        owner: OwnerId,
     },
 }
 
@@ -898,6 +902,10 @@ pub enum Rejected {
         "a handoff for a coding agent rests on at least one fact of the repository checkout, not only on session evidence"
     )]
     NoRepoGrounding,
+    #[error(
+        "a coding agent works in a repository: a person's own handoff is for that person, owner human"
+    )]
+    CodingAgentNeedsRepo,
     #[error("grounding {index} is session evidence: only a handoff rests on that")]
     EvidenceGroundingNotAllowed { index: usize },
     #[error(
@@ -1028,7 +1036,9 @@ fn resolve_for(
                 (None, None) => return Err(Abstain::SkillNotFound { path: name.clone() }),
             }
         }
-        TargetRef::RepoHandoff { .. } => return Err(Abstain::ScopeTarget),
+        TargetRef::RepoHandoff { .. } | TargetRef::PersonalHandoff { .. } => {
+            return Err(Abstain::ScopeTarget);
+        }
     };
     let base = frozen_base(&place, ctx)?;
     let admits = |kind| place.role.admits(kind);
@@ -4827,6 +4837,70 @@ mod tests {
             ..draft(ChangeKind::Setup, repo_file(".gitignore"), append("x\n"))
         };
         assert!(route(&setup, &mut SinkLedger::default(), &ctx).is_ok());
+    }
+
+    #[test]
+    fn a_personal_handoff_is_its_owners_alone_and_for_a_person() {
+        let mut ctx = handoff_ctx();
+        let mut elsewhere = piece("alice", "2026-12-13", "git@github.com:acme/other.git");
+        elsewhere.evidence = "PRs wait two days for a review by the release owner".into();
+        ctx.citations.insert(key("a3"), elsewhere);
+        if let Some(pieces) = ctx.insights.get_mut(&InsightId("i-1".into())) {
+            pieces.insert(key("a3"));
+        }
+        let mine = TargetRef::PersonalHandoff {
+            owner: owner("alice"),
+        };
+        let alone = |recipient, cited: &[&str]| ProposalDraft {
+            citations: keys(cited),
+            ..handoff(mine.clone(), recipient, slow_review())
+        };
+        let routed = route_handoff(&alone(HandoffOwner::Human, &["a1", "a2"]), &ctx).unwrap();
+        assert_eq!(
+            routed.destination,
+            Destination::PersonalScope {
+                owner: owner("alice")
+            }
+        );
+        assert_eq!(routed.audience, Audience::Personal);
+        // A coding agent needs a repository, and a person's handoff rests on their sessions only.
+        assert_eq!(
+            route_handoff(&alone(HandoffOwner::CodingAgent, &["a1", "a2"]), &ctx),
+            Err(Rejected::CodingAgentNeedsRepo)
+        );
+        assert_eq!(
+            route_handoff(&alone(HandoffOwner::Human, &["a1", "b1"]), &ctx),
+            Err(Rejected::Abstained {
+                abstain: Abstain::ForeignEvidence
+            })
+        );
+        // The issue is the person's: citing a session of another repository changes nothing, and
+        // the team's handoff of the same problem is another issue.
+        let recited =
+            route_handoff(&alone(HandoffOwner::Human, &["a1", "a2", "a3"]), &ctx).unwrap();
+        assert_eq!(recited.intent_key, routed.intent_key);
+        let teams =
+            route_handoff(&handoff(team(), HandoffOwner::Human, slow_review()), &ctx).unwrap();
+        assert_ne!(teams.intent_key, routed.intent_key);
+        // Its dismissal holds by that issue, however it is cited, and not for the team's.
+        ctx.dismissals = vec![DismissedIntent {
+            canonical_repo: None,
+            kind: ChangeKind::Handoff,
+            destination: Some(Destination::PersonalScope {
+                owner: owner("alice"),
+            }),
+            pieces: keyset(&["a1", "a2"]),
+            prompts: None,
+            handoff: Some(DismissedHandoff {
+                issue_key: Some(routed.intent_key.clone()),
+                fingerprint: None,
+            }),
+        }];
+        assert_eq!(
+            route_handoff(&alone(HandoffOwner::Human, &["a1", "a2", "a3"]), &ctx),
+            Err(Rejected::HandoffDismissed)
+        );
+        assert!(route_handoff(&handoff(team(), HandoffOwner::Human, slow_review()), &ctx).is_ok());
     }
 
     #[test]

@@ -30,7 +30,7 @@ Colours come from `palette.css` (active under `html.kit-palette`).
 | `Card` | `card.tsx` | The white block everything sits in |
 | `FactCard`, `EditCard` | `card.tsx` | Facts with a hover Edit; the editor it opens, with Cancel |
 | `RowList`, `RowListItem`, `RowListAdd` | `row-list.tsx` | A list in a card: rows, controls that wait for hover, "+ Add" at the foot; `handle` + `ROW_HANDLE_CLASS` and `highlighted` for drag and drop |
-| `RowCard`, `CardRow` | `row-card.tsx` | Rows that are a name over a value (base URL, key) |
+| `RowCard`, `CardRow` | `row-card.tsx` | Rows that are a name over a value (base URL, key, password); `wrap` for chips or a sentence |
 | `Disclosure` | `disclosure.tsx` | A row that opens help under it ("How to connect") |
 | `DisclosureCard` | `disclosure.tsx` | A card whose header folds it to one line with a `summary`; `highlighted` as a drop target |
 | `Chip`, `CHIP_TRIGGER_CLASS` | `chip.tsx` | A fact in a few words; a picker trigger that reads as one; `success`, `warning`, `info` statuses with `dot` (or `dot="hollow"` for off) |
@@ -44,6 +44,7 @@ Colours come from `palette.css` (active under `html.kit-palette`).
 | `IconStack` | `icon-stack.tsx` | Overlapping logos with names on hover, "+3" for the rest |
 | `Avatar` | `avatar.tsx` | A person's or owner's picture, with a fallback |
 | `Truncate` | `truncate.tsx` | One line cut off with "…"; when cut, hover shows the whole text |
+| `NavProvider`, `NavList`, `NavLabel`, `NavRow` | `nav.tsx` | The app sidebar's lists: 32px rows 4px apart, grey fill on the current one, 12px muted group labels (16px above, 4px below), "Beta" as muted text; icon-only with tooltips when collapsed |
 | `Kbd` | `kbd.tsx` | A key in a shortcut hint |
 | `CodeBlock`, `CopyButton` | `copy-button.tsx` | Code to copy (masked secrets, pending, Retry); the one copy icon button |
 | `Steps`, `Step`, `Stepper` | `steps.tsx` | Numbered steps down the page; where a multi-step dialog is |
@@ -111,3 +112,8 @@ cross it off here. Most used first.
 - Agent dialogs: clone, version history, import, Slack bot edit
 - Schedules (`scheduled-tasks/agent-schedules-section`)
 - Connect steps and guide (`llm-connect-steps`, `virtual-key-connection-guide`)
+- Personal Settings: token dialog (`teams/token-manager-dialog`), two-factor
+  enrollment steps (`two-factor/two-factor-enrollment`), read-only permission
+  list (`roles/permission-list.ee`), expiry picker
+  (`expiration-date-time-field`), credential dialogs
+  (`runtime-credential-definition-dialog`, `runtime-credential-connection-dialog`)

@@ -28,7 +28,7 @@ export function ShortcutHint({
   return (
     <kbd
       className={cn(
-        "ml-auto shrink-0 font-sans text-[11px] tracking-wide text-muted-foreground group-data-[collapsible=icon]:hidden",
+        "ml-auto shrink-0 font-sans text-xs tracking-wide text-muted-foreground group-data-[collapsible=icon]:hidden",
         className,
       )}
     >

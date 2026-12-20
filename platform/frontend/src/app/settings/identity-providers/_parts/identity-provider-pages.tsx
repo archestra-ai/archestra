@@ -2,7 +2,6 @@
 
 import { Fingerprint, Workflow } from "lucide-react";
 import Link from "@/components/link";
-import { SectionSubnavLink } from "@/components/section-nav";
 import { usePathname } from "@/lib/navigation";
 import { cn } from "@/lib/utils/tailwind";
 
@@ -22,24 +21,6 @@ const IDENTITY_PROVIDER_PAGES = [
     Icon: Workflow,
   },
 ] as const;
-
-/** The pages listed under Identity Providers in the settings sidebar. */
-export function IdentityProviderPagesSubnav() {
-  const pathname = usePathname();
-  return (
-    <div className="flex flex-col gap-0.5 pb-1">
-      {IDENTITY_PROVIDER_PAGES.map(({ href, label, Icon }) => (
-        <SectionSubnavLink
-          key={href}
-          href={href}
-          active={pathname === href}
-          icon={<Icon className="size-4" />}
-          label={label}
-        />
-      ))}
-    </div>
-  );
-}
 
 /**
  * The same pages as a row, for widths where the settings sidebar is a

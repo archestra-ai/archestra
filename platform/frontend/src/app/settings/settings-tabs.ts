@@ -12,11 +12,13 @@ import {
   KeyRound,
   Library,
   Lock,
+  MessageCircle,
   MessageSquare,
   MessagesSquare,
   Palette,
   Plug,
   ShieldUser,
+  Type,
   UserCog,
   Users,
   UsersRound,
@@ -25,6 +27,140 @@ import { OpenAppaIcon } from "@/components/openappa-icon";
 import { usePermissionMap } from "@/lib/auth/auth.query";
 import { useFeature } from "@/lib/config/config.query";
 import { useSecretsType } from "@/lib/secrets.query";
+
+type SettingsIcon = typeof Palette;
+
+/** A row of the sidebar's Settings list. */
+export interface SettingsSidebarRow {
+  label: string;
+  href: string;
+  Icon: SettingsIcon;
+  /**
+   * The settings tab whose permission gates the row. Branding, Appearance and
+   * Chat are three pages of one tab (`/settings/appearance`).
+   */
+  tab: string;
+  /** Pages shown indented under the row while one of them is open. */
+  subPages?: "agents" | "identity-providers" | "messaging-channels";
+}
+
+export interface SettingsSidebarGroup {
+  label: string;
+  rows: SettingsSidebarRow[];
+}
+
+/**
+ * Every settings page, grouped as the sidebar lists them. Each tab of
+ * `useSettingsTabs` has at least one row here (`settings-tabs.test.tsx`
+ * checks), so moving the list into the sidebar loses no page.
+ */
+export const SETTINGS_SIDEBAR_GROUPS: SettingsSidebarGroup[] = [
+  {
+    label: "Organization",
+    rows: [
+      {
+        label: "Branding",
+        href: "/settings/appearance/branding",
+        Icon: Type,
+        tab: "/settings/appearance",
+      },
+      {
+        label: "Appearance",
+        href: "/settings/appearance/other",
+        Icon: Palette,
+        tab: "/settings/appearance",
+      },
+      row("Auth", "/settings/auth", Lock),
+      row("Service accounts", "/settings/service-accounts", Bot),
+      row("OAuth clients", "/settings/oauth-clients", ShieldUser),
+      row("Users", "/settings/users", Users),
+      row("Teams", "/settings/teams", UsersRound),
+      row("Roles", "/settings/roles", UserCog),
+      {
+        ...row(
+          "Identity providers",
+          "/settings/identity-providers",
+          Fingerprint,
+        ),
+        subPages: "identity-providers",
+      },
+    ],
+  },
+  {
+    label: "Chat and apps",
+    rows: [
+      {
+        label: "Chat",
+        href: "/settings/appearance/chat",
+        Icon: MessageCircle,
+        tab: "/settings/appearance",
+      },
+      row("Connect page", "/settings/connection", Cable),
+      row("Apps", "/settings/apps", AppWindow),
+      {
+        ...row(
+          "Messaging channels",
+          "/settings/messaging-channels",
+          MessagesSquare,
+        ),
+        subPages: "messaging-channels",
+      },
+    ],
+  },
+  {
+    label: "Platform",
+    rows: [
+      {
+        ...row("Agents", "/settings/agents", MessageSquare),
+        subPages: "agents",
+      },
+      row("Guardrails", "/settings/guardrails", OpenAppaIcon),
+      row("LLM", "/settings/llm", Brain),
+      row("MCP", "/settings/mcp", Plug),
+      row("Skills", "/settings/skills", BookOpen),
+      row("Knowledge", "/settings/knowledge", Library),
+      row("Files", "/settings/files", FolderOpen),
+      row("Credentials", "/settings/credentials", KeyRound),
+      row("Secrets", "/settings/secrets", KeyRound),
+      row("Environments", "/settings/environments", Boxes),
+      row("Blob providers", "/settings/blob-providers", HardDrive),
+    ],
+  },
+];
+
+/**
+ * The sidebar's Settings groups, with the rows the reader may open: the same
+ * gates as `useSettingsTabs` (permissions, Guardrails on, Secrets on Vault).
+ * Empty groups are left out.
+ */
+export function useSettingsSidebarGroups({
+  enabled = true,
+}: {
+  enabled?: boolean;
+} = {}): SettingsSidebarGroup[] {
+  const tabs = useSettingsTabs({ enabled });
+  const permitted = new Set(tabs.map((tab) => tab.href));
+  return SETTINGS_SIDEBAR_GROUPS.map((group) => ({
+    ...group,
+    rows: group.rows.filter((r) => permitted.has(r.tab)),
+  })).filter((group) => group.rows.length > 0);
+}
+
+/**
+ * The sidebar row a settings path selects: the longest matching href, so a
+ * record page (`/settings/roles/<id>`) keeps its list lit. The appearance
+ * landing page opens Branding.
+ */
+export function activeSettingsRowHref(
+  pathname: string,
+  rows: { href: string }[],
+): string {
+  const path =
+    pathname === "/settings/appearance"
+      ? "/settings/appearance/branding"
+      : pathname;
+  return resolveSettingsSection(path, rows);
+}
 
 /** `enabled: false` skips the secrets-type lookup until the tabs are shown. */
 export function useSettingsTabs({
@@ -45,7 +181,7 @@ export function useSettingsTabs({
     ...(permissionMap?.["/settings/service-accounts"]
       ? [
           {
-            label: "Service Accounts",
+            label: "Service accounts",
             href: "/settings/service-accounts",
             Icon: Bot,
           },
@@ -54,7 +190,7 @@ export function useSettingsTabs({
     ...(permissionMap?.["/settings/oauth-clients"]
       ? [
           {
-            label: "OAuth Clients",
+            label: "OAuth clients",
             href: "/settings/oauth-clients",
             Icon: ShieldUser,
           },
@@ -75,7 +211,7 @@ export function useSettingsTabs({
     ...(permissionMap?.["/settings/messaging-channels"]
       ? [
           {
-            label: "Messaging Channels",
+            label: "Messaging channels",
             href: "/settings/messaging-channels",
             Icon: MessagesSquare,
           },
@@ -88,7 +224,7 @@ export function useSettingsTabs({
       ? [{ label: "MCP", href: "/settings/mcp", Icon: Plug }]
       : []),
     ...(permissionMap?.["/settings/connection"]
-      ? [{ label: "Connect Page", href: "/settings/connection", Icon: Cable }]
+      ? [{ label: "Connect page", href: "/settings/connection", Icon: Cable }]
       : []),
     ...(permissionMap?.["/settings/apps"]
       ? [{ label: "Apps", href: "/settings/apps", Icon: AppWindow }]
@@ -126,7 +262,7 @@ export function useSettingsTabs({
     ...(permissionMap?.["/settings/blob-providers"]
       ? [
           {
-            label: "Blob Providers",
+            label: "Blob providers",
             href: "/settings/blob-providers",
             Icon: HardDrive,
           },
@@ -138,7 +274,7 @@ export function useSettingsTabs({
     ...(permissionMap?.["/settings/identity-providers"]
       ? [
           {
-            label: "Identity Providers",
+            label: "Identity providers",
             href: "/settings/identity-providers",
             Icon: Fingerprint,
           },
@@ -165,4 +301,8 @@ export function resolveSettingsSection(
       .find(({ href }) => pathname === href || pathname.startsWith(`${href}/`))
       ?.href ?? ""
   );
+}
+
+function row(label: string, href: string, Icon: SettingsIcon) {
+  return { label, href, Icon, tab: href };
 }

@@ -805,7 +805,7 @@ describe("ConversationSearchPalette", () => {
       search("service accounts");
 
       expect(screen.getByText("Settings")).toBeInTheDocument();
-      fireEvent.click(screen.getByText("Service Accounts"));
+      fireEvent.click(screen.getByText("Service accounts"));
       expect(mockRouterPush).toHaveBeenCalledWith("/settings/service-accounts");
     });
 
@@ -954,7 +954,7 @@ describe("ConversationSearchPalette", () => {
     fireEvent.change(screen.getByTestId("command-input"), {
       target: { value: "auto routing" },
     });
-    fireEvent.click(screen.getByText("Auto Routing"));
+    fireEvent.click(screen.getByText("Auto routing"));
     expect(mockRouterPush).toHaveBeenCalledWith("/llm/auto-routing");
   });
 
@@ -1013,7 +1013,7 @@ describe("ConversationSearchPalette", () => {
     fireEvent.change(screen.getByTestId("command-input"), {
       target: { value: "models" },
     });
-    fireEvent.click(screen.getByText("Model Providers"));
+    fireEvent.click(screen.getByText("Model providers"));
     expect(mockRouterPush).toHaveBeenCalledWith("/llm/models");
   });
 

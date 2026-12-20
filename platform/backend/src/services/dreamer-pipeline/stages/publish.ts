@@ -1,5 +1,6 @@
 import type * as Wire from "@archestra/dreamer-rs/wire";
 import type {
+  DreamerDecisionScore,
   DreamerProposalBody,
   DreamerSkipReason,
 } from "@archestra/shared/dreamer";
@@ -91,55 +92,49 @@ function curatorDecisions(state: CuratorStage): DreamerRunDecision[] {
   const decisions: DreamerRunDecision[] = [];
   const proposed = new Set<string>();
 
-  for (const scope of progress.scopes) {
-    for (const receipt of scope.receipts) {
-      if (receipt.tool !== "submit_proposal" || !receipt.routed) continue;
-      const routed = receipt.routed;
-      // The sink accepted only insights of the scope, each with its own cited pieces.
-      const insights = routed.insight_ids.filter((id) =>
-        insightEntries.has(id),
-      );
-      const cited = new Set(routed.citations.map((c) => c.piece_key));
-      const candidates = insights.flatMap((id) => insightEntries.get(id) ?? []);
-      const citedEntries = [...new Set(candidates)].flatMap((id) => {
-        const entry = byId.get(id);
-        return entry && state.refs[id] && cited.has(pieceOf(entry))
-          ? [entry]
+  for (const routed of routedProposals(state)) {
+    // The sink accepted only insights of the scope, each with its own cited pieces.
+    const insights = routed.insight_ids.filter((id) => insightEntries.has(id));
+    const cited = new Set(routed.citations.map((c) => c.piece_key));
+    const candidates = insights.flatMap((id) => insightEntries.get(id) ?? []);
+    const citedEntries = [...new Set(candidates)].flatMap((id) => {
+      const entry = byId.get(id);
+      return entry && state.refs[id] && cited.has(pieceOf(entry))
+        ? [entry]
+        : [];
+    });
+    const promptsOf = promptsByPiece(citedEntries);
+    for (const id of insights) proposed.add(id);
+    decisions.push({
+      kind: "change",
+      changeKind: routed.change,
+      scope: routed.audience,
+      repo: routed.canonical_repo,
+      target: targetOf(routed.destination),
+      body: bodyOf(routed, state.scores?.[routed.fingerprint]),
+      sessionsN: routed.support.supporting,
+      sessionsM: routed.support.eligible,
+      fingerprint: routed.fingerprint,
+      intentKey: routed.intent_key,
+      citations: routed.citations.flatMap((c) => {
+        // The sink keys pieces as the host gave them.
+        const piece = c.piece_key as DreamerPieceId;
+        const record = recordOf.get(piece);
+        return record
+          ? [
+              {
+                pieceKey: record.pieceKey,
+                userId: c.owner,
+                canonicalRepo: c.canonical_repo,
+                day: c.day,
+                intentPrompts: promptsOf.get(piece) ?? null,
+                recordId: record.recordId,
+              },
+            ]
           : [];
-      });
-      const promptsOf = promptsByPiece(citedEntries);
-      for (const id of insights) proposed.add(id);
-      decisions.push({
-        kind: "change",
-        changeKind: routed.change,
-        scope: routed.audience,
-        repo: routed.canonical_repo,
-        target: targetOf(routed.destination),
-        body: bodyOf(routed),
-        sessionsN: routed.support.supporting,
-        sessionsM: routed.support.eligible,
-        fingerprint: routed.fingerprint,
-        intentKey: routed.intent_key,
-        citations: routed.citations.flatMap((c) => {
-          // The sink keys pieces as the host gave them.
-          const piece = c.piece_key as DreamerPieceId;
-          const record = recordOf.get(piece);
-          return record
-            ? [
-                {
-                  pieceKey: record.pieceKey,
-                  userId: c.owner,
-                  canonicalRepo: c.canonical_repo,
-                  day: c.day,
-                  intentPrompts: promptsOf.get(piece) ?? null,
-                  recordId: record.recordId,
-                },
-              ]
-            : [];
-        }),
-        insightIds: insights,
-      });
-    }
+      }),
+      insightIds: insights,
+    });
   }
 
   // Every insight a scope curated without an accepted proposal says why.
@@ -192,7 +187,21 @@ function whyNoChange(
   }
 }
 
-function bodyOf(routed: Wire.Routed): DreamerProposalBody {
+/** The proposals the Curator's scopes routed, each published as one change. */
+export function routedProposals(state: CuratorStage): Wire.Routed[] {
+  return (state.curator?.scopes ?? []).flatMap((scope) =>
+    scope.receipts.flatMap((receipt) =>
+      receipt.tool === "submit_proposal" && receipt.routed
+        ? [receipt.routed]
+        : [],
+    ),
+  );
+}
+
+function bodyOf(
+  routed: Wire.Routed,
+  score: DreamerDecisionScore | undefined,
+): DreamerProposalBody {
   return {
     rationale: routed.rationale,
     to: {
@@ -216,6 +225,7 @@ function bodyOf(routed: Wire.Routed): DreamerProposalBody {
       routed.change === "new_skill"
         ? { name: routed.skill, references: routed.references }
         : null,
+    ...(score ? { decision_score: score } : {}),
   };
 }
 
@@ -238,7 +248,7 @@ function pathOf(destination: Wire.Destination): string | null {
 }
 
 /** What a proposal names as its target: its file, or a handoff's repo or `personal`. */
-function targetOf(destination: Wire.Destination): string {
+export function targetOf(destination: Wire.Destination): string {
   switch (destination.kind) {
     case "repo":
     case "personal":

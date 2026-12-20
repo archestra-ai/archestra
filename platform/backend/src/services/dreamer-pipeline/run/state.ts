@@ -1,4 +1,5 @@
 import type * as Wire from "@archestra/dreamer-rs/wire";
+import type { DreamerDecisionScore } from "@archestra/shared/dreamer";
 import { z } from "zod";
 import type { DreamerEvidenceVersion } from "@/models/dreamer-evidence";
 import type { DreamerPromptHash } from "@/types/dreamer";
@@ -103,6 +104,11 @@ const CuratorStageSchema = JobBaseSchema.extend({
   insights: z.array(z.custom<RunInsight>()),
   /** The Curator's progress, from its first checkpoint on. */
   curator: z.custom<CuratorProgress>().optional(),
+  /**
+   * Review scores of the routed proposals, by fingerprint, as they are
+   * answered: a resumed run asks only for the rest. Numbers only, no text.
+   */
+  scores: z.record(z.string(), z.custom<DreamerDecisionScore>()).optional(),
 });
 
 const DoneStateSchema = z.object({

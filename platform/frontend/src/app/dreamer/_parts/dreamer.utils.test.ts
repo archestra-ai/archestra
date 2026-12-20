@@ -1,4 +1,5 @@
 import type {
+  DreamerDecisionScore,
   DreamerProposalBody,
   DreamerProposalFit,
 } from "@archestra/shared/dreamer";
@@ -165,23 +166,76 @@ describe("proposalStatusLabel", () => {
 
 describe("listProposals", () => {
   const bad = { label: "bad" } as DreamerProposal["label"];
-  const proposals = (
-    [
-      ["dismissed", "rule", bad],
-      ["heavy", "setup", null],
-      ["mid", "rule", null],
-      ["light", "handoff", null],
-    ] as const
-  ).map(([id, changeKind, label]) => ({ id, changeKind, label, apply: null }));
-  const listed = (kind?: DreamerProposal["changeKind"]) =>
-    listProposals(proposals, kind).map((item) => item.id);
+  const listed = (
+    items: Array<{
+      id: string;
+      changeKind?: DreamerProposal["changeKind"];
+      label?: DreamerProposal["label"];
+      weight: number;
+      reviewScore?: number;
+      supportPieces?: number;
+    }>,
+    kind?: DreamerProposal["changeKind"],
+  ) =>
+    listProposals(
+      items.map((item) => ({
+        id: item.id,
+        changeKind: item.changeKind ?? "rule",
+        label: item.label ?? null,
+        apply: null,
+        supportPieces: item.supportPieces ?? 1,
+        body: body({
+          weight: item.weight,
+          ...(item.reviewScore === undefined
+            ? {}
+            : { decision_score: score(item.reviewScore) }),
+        }),
+      })),
+      kind,
+    ).map((item) => item.id);
 
-  it("puts the decided ones last, and keeps the server's order otherwise", () => {
-    expect(listed()).toEqual(["heavy", "mid", "light", "dismissed"]);
+  it("puts the decided ones last, each part heaviest first", () => {
+    expect(
+      listed([
+        { id: "dismissed", label: bad, weight: 9 },
+        { id: "light", weight: 0.2 },
+        { id: "heavy", changeKind: "setup", weight: 3 },
+        { id: "mid", weight: 1 },
+      ]),
+    ).toEqual(["heavy", "mid", "light", "dismissed"]);
   });
 
   it("keeps only the proposals of the kind picked", () => {
-    expect(listed("rule")).toEqual(["mid", "dismissed"]);
+    expect(
+      listed(
+        [
+          { id: "dismissed", label: bad, weight: 9 },
+          { id: "heavy", changeKind: "setup", weight: 3 },
+          { id: "mid", weight: 1 },
+        ],
+        "rule",
+      ),
+    ).toEqual(["mid", "dismissed"]);
+  });
+
+  it("ranks by the review score when there is one, a score of 0 included", () => {
+    expect(
+      listed([
+        { id: "scored-zero", weight: 5, reviewScore: 0 },
+        { id: "unscored", weight: 0.5 },
+        { id: "scored-high", weight: 0.1, reviewScore: 2 },
+      ]),
+    ).toEqual(REVIEW_ORDER_EXPECTED);
+  });
+
+  it("breaks ties by support, then by id", () => {
+    expect(
+      listed([
+        { id: "b", weight: 1 },
+        { id: "a", weight: 1 },
+        { id: "c", weight: 1, supportPieces: 3 },
+      ]),
+    ).toEqual(["c", "a", "b"]);
   });
 });
 
@@ -417,6 +471,27 @@ function handoffProposal(): DreamerProposal {
       }),
     }),
     target: "github.com/archestra-ai/archestra",
+  };
+}
+
+/** The backend's review-list test pins the same order for the same proposals. */
+const REVIEW_ORDER_EXPECTED = ["scored-high", "unscored", "scored-zero"];
+
+function score(reviewScore: number): DreamerDecisionScore {
+  return {
+    provider: "jev",
+    model: "jev-1.16.0",
+    spec_version: "dreamer-score/1",
+    review_score: reviewScore,
+    actionable_quality: 0.5,
+    distribution: [0, 0.25, 0.5, 0.25, 0],
+    flags: {
+      generic_platitude: 0,
+      umbrella_or_bundled: 0,
+      short_lived_or_trivial: 0,
+      rewrites_unrelated_user_text: 0,
+    },
+    cost: { latencyMs: 10, inputTokens: 100, outputTokens: 0, costUsd: null },
   };
 }
 

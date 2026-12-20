@@ -21,6 +21,7 @@ import {
   type DreamerTrajectorySummary,
   type PutDreamerDeviceApplyBody,
 } from "@archestra/shared/dreamer";
+import { dreamerReviewOrder } from "@archestra/shared/dreamer-decisions";
 import config from "@/config";
 import { GitHostError } from "@/git-hosts/git-host-client";
 import logger from "@/logging";
@@ -950,18 +951,12 @@ async function presentProposals(
 }
 
 /**
- * The order proposals are listed and stepped through: the heaviest first,
- * then the one more pieces support, then by id so the order is the same on
- * every read. Sorted only once presented: the helpers before pair rows with
- * what they decided by index.
+ * The order proposals are listed and stepped through (`dreamerReviewOrder`,
+ * which the frontend sorts by too). Sorted only once presented: the helpers
+ * before pair rows with what they decided by index.
  */
 function inReviewOrder(proposals: DreamerProposal[]): DreamerProposal[] {
-  return proposals.toSorted(
-    (a, b) =>
-      b.body.weight - a.body.weight ||
-      b.supportPieces - a.supportPieces ||
-      (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
-  );
+  return proposals.toSorted(dreamerReviewOrder);
 }
 
 /** The caller's personal proposal the `archestra` program applies, when `id` is one. */

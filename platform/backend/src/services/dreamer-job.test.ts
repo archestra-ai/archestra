@@ -7,8 +7,8 @@ import { gzipSync } from "node:zlib";
 import { EMBEDDING_BATCH_SIZE } from "@archestra/shared";
 import { DreamerProposalBodySchema } from "@archestra/shared/dreamer";
 import { and, eq, sql } from "drizzle-orm";
-import { HttpResponse, http } from "msw";
-import { vi } from "vitest";
+import { HttpResponse, http, passthrough } from "msw";
+import { onTestFinished, vi } from "vitest";
 import config from "@/config";
 import db, { schema } from "@/database";
 import {
@@ -35,6 +35,10 @@ import { TaskInterruptedByShutdownError } from "@/task-queue/task-interrupted-er
 import { afterAll, test as base, beforeAll, describe, expect } from "@/test";
 import { publishOver } from "@/test/dreamer-evidence";
 import { dreamerProposalBody } from "@/test/dreamer-proposal-body";
+import {
+  type FakeDecisionReply,
+  startFakeDecisionServer,
+} from "@/test/fake-decision-server";
 import { useMswServer } from "@/test/msw";
 import type { DreamerPromptHash } from "@/types/dreamer";
 import { dreamerService, enqueueDreamerRun } from "./dreamer";
@@ -552,7 +556,7 @@ type Fixtures = {
   makeLlmProviderApiKey: (
     organizationId: string,
     secretId: string | null,
-    overrides: { provider: "openai" | "openrouter"; baseUrl: string },
+    overrides: { provider: "openai" | "openrouter" | "jev"; baseUrl: string },
   ) => Promise<{ id: string }>;
 };
 
@@ -4519,3 +4523,166 @@ describe("the Curator stage, resumed", () => {
     expect(await db.select().from(schema.dreamerProposalsTable)).toEqual([]);
   });
 });
+
+describe("the review scores", () => {
+  test("each routed proposal is scored before it is published, by the organization's decision model", async ({
+    world,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    await threeSessions(world);
+    const decisions = await serveDecisions(
+      world,
+      { makeSecret, makeLlmProviderApiKey },
+      "answer",
+    );
+    serveModel(minedAgain);
+
+    const id = await world.run();
+
+    expect(await runRow(id)).toMatchObject({ status: "done" });
+    const [proposal] = await db.select().from(schema.dreamerProposalsTable);
+    const { weight, decision_score: score } = DreamerProposalBodySchema.parse(
+      proposal.body,
+    );
+    // Expected level 3 of 4, and its worst flag 0.2.
+    expect(score).toMatchObject({
+      provider: "jev",
+      model: "jev-1.16.0",
+      actionable_quality: 0.75,
+      distribution: [0, 0, 0.25, 0.5, 0.25],
+      flags: {
+        generic_platitude: 0.2,
+        umbrella_or_bundled: 0.1,
+        short_lived_or_trivial: 0,
+        rewrites_unrelated_user_text: 0.05,
+      },
+      cost: { inputTokens: 100, outputTokens: 0 },
+    });
+    expect(score?.review_score).toBeCloseTo(weight * 0.75 * 0.8, 10);
+    const scored = decisions.requests.filter(({ body }) =>
+      questionsOf(body).includes("actionable_quality"),
+    );
+    expect(scored).toHaveLength(1);
+    // The decision calls are counted apart from the stages' calls.
+    const [run] = await db
+      .select({ stageTokens: schema.dreamerRunsTable.stageTokens })
+      .from(schema.dreamerRunsTable)
+      .where(eq(schema.dreamerRunsTable.id, id));
+    expect(run.stageTokens?.decision?.input).toBe(
+      100 * decisions.requests.length,
+    );
+  });
+
+  test("a proposal whose score call fails is published unscored", async ({
+    world,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    await threeSessions(world);
+    await serveDecisions(
+      world,
+      { makeSecret, makeLlmProviderApiKey },
+      "fail_scores",
+    );
+    serveModel(minedAgain);
+
+    const id = await world.run();
+
+    expect(await runRow(id)).toMatchObject({ status: "done" });
+    const proposals = await db.select().from(schema.dreamerProposalsTable);
+    expect(proposals).toHaveLength(1);
+    expect(
+      DreamerProposalBodySchema.parse(proposals[0].body).decision_score,
+    ).toBeUndefined();
+  });
+});
+
+/**
+ * The Miner's record of each triaged piece, and the Grouper's grouping of
+ * them: a piece mined again gives its problem the next id.
+ */
+function minedAgain(_prompt: string, model: string): string | undefined {
+  if (model === MINER_MODEL) return MINED;
+  if (model === GROUPER_MODEL) return GROUPED.replaceAll(":p0", ":p1");
+  return undefined;
+}
+
+/** The question names a decision request asked. */
+function questionsOf(body: unknown): string[] {
+  return Object.keys(
+    (body as { questions: Record<string, unknown> }).questions,
+  );
+}
+
+/**
+ * The organization's decision key on a fake Jev endpoint: a triage mines
+ * every piece, and a proposal scores level 3 of 4 with a worst flag of 0.2,
+ * unless `fail_scores`, when scoring answers an error.
+ */
+async function serveDecisions(
+  world: World,
+  fixtures: Pick<Fixtures, "makeSecret" | "makeLlmProviderApiKey">,
+  mode: "answer" | "fail_scores",
+) {
+  const decisions = await startFakeDecisionServer(({ body }) => {
+    const names = questionsOf(body);
+    if (!names.includes("actionable_quality")) {
+      return decisionReply({
+        friction: { type: "noul", noul: 0.9 },
+        chore: { type: "noul", noul: 0.1 },
+        sensitive: { type: "noul", noul: 0.01 },
+      });
+    }
+    if (mode === "fail_scores") {
+      return { kind: "json", status: 500, body: { error: "down" } };
+    }
+    return decisionReply({
+      actionable_quality: {
+        type: "score",
+        score: 3,
+        probabilities: { "0": 0, "1": 0, "2": 0.25, "3": 0.5, "4": 0.25 },
+      },
+      generic_platitude: { type: "noul", noul: 0.2 },
+      umbrella_or_bundled: { type: "noul", noul: 0.1 },
+      short_lived_or_trivial: { type: "noul", noul: 0 },
+      rewrites_unrelated_user_text: { type: "noul", noul: 0.05 },
+    });
+  });
+  onTestFinished(decisions.close);
+  // The fake is a real server: let MSW pass its requests through.
+  server.use(
+    http.all(
+      ({ request }) => request.url.startsWith(decisions.origin),
+      () => passthrough(),
+    ),
+  );
+  // Each test its own secret: the decision breaker keys on it.
+  const secret = await fixtures.makeSecret({
+    secret: { apiKey: `jev-${crypto.randomUUID()}` },
+  });
+  const key = await fixtures.makeLlmProviderApiKey(
+    world.organization.id,
+    secret.id,
+    { provider: "jev", baseUrl: `${decisions.origin}/v1/systemone` },
+  );
+  await DreamerSettingsModel.putAdminSettings({
+    organizationId: world.organization.id,
+    instructions: null,
+    decisionLlmApiKeyId: key.id,
+    decisionModelId: null,
+  });
+  return decisions;
+}
+
+function decisionReply(answers: Record<string, unknown>): FakeDecisionReply {
+  return {
+    kind: "json",
+    status: 200,
+    body: {
+      model: "jev-1.16.0",
+      answers,
+      usage: { input_tokens: 100, output_tokens: 0, cost: 0.000004 },
+    },
+  };
+}

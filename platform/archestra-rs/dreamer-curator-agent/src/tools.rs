@@ -1073,48 +1073,69 @@ struct FinishTool {
     result: Arc<Mutex<Option<CuratorOutput>>>,
 }
 
+/// Why a finish list cannot stand; the model gets it back as the tool's error and fixes the list.
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+enum FinishRefusal {
+    #[error("unknown insight id {:?}", .0.0)]
+    Unknown(InsightId),
+    #[error("insight {:?} has an accepted proposal; do not list it", .0.0)]
+    Covered(InsightId),
+    #[error("insight id {:?} is listed twice", .0.0)]
+    Twice(InsightId),
+    /// In id order, so a model that lost track after a compaction gets a stable list to finish.
+    #[error(
+        "these insights have no accepted proposal and are not listed in skipped: {}",
+        ids(.0)
+    )]
+    Missing(Vec<InsightId>),
+}
+
+fn ids(ids: &[InsightId]) -> String {
+    ids.iter()
+        .map(|id| id.0.as_str())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 impl FinishTool {
     /// Every insight ends with exactly one outcome: an accepted proposal, or one skip entry. The
     /// last turn has no turn left to fix the list in, so it is taken as it can stand: entries that
     /// cannot are dropped, and the host records an insight left without an outcome with no category.
-    fn settle(&self, output: CuratorOutput) -> eyre::Result<CuratorOutput> {
+    fn settle(&self, output: CuratorOutput) -> Result<CuratorOutput, FinishRefusal> {
         let last_turn = self.link.agent_turns() >= self.max_turns;
         let covered = lock(&self.covered);
         let mut seen = BTreeSet::new();
         let mut kept = Vec::with_capacity(output.skipped.len());
         for skipped in output.skipped {
             let id = &skipped.insight_id;
-            let problem = if !self.known_insights.contains(id) {
-                format!("unknown insight id {:?}", id.0)
-            } else if covered.contains(id) {
-                format!(
-                    "insight {:?} has an accepted proposal; do not list it",
-                    id.0
-                )
-            } else if seen.contains(id) {
-                format!("insight id {:?} is listed twice", id.0)
-            } else {
-                seen.insert(id.clone());
-                kept.push(skipped);
-                continue;
+            let refusal = match (
+                self.known_insights.contains(id),
+                covered.contains(id),
+                seen.contains(id),
+            ) {
+                (false, _, _) => FinishRefusal::Unknown(id.clone()),
+                (true, true, _) => FinishRefusal::Covered(id.clone()),
+                (true, false, true) => FinishRefusal::Twice(id.clone()),
+                (true, false, false) => {
+                    seen.insert(id.clone());
+                    kept.push(skipped);
+                    continue;
+                }
             };
             if !last_turn {
-                eyre::bail!(problem);
+                return Err(refusal);
             }
         }
-        let missing: Vec<&str> = self
+        let missing: Vec<InsightId> = self
             .known_insights
             .iter()
             .filter(|id| !covered.contains(*id) && !seen.contains(*id))
-            .map(|id| id.0.as_str())
+            .cloned()
             .collect();
-        if !missing.is_empty() && !last_turn {
-            eyre::bail!(
-                "these insights have no accepted proposal and are not listed in skipped: {}",
-                missing.join(", ")
-            );
+        match (missing.is_empty(), last_turn) {
+            (false, false) => Err(FinishRefusal::Missing(missing)),
+            (true, _) | (false, true) => Ok(CuratorOutput { skipped: kept }),
         }
-        Ok(CuratorOutput { skipped: kept })
     }
 }
 
@@ -1155,7 +1176,8 @@ impl Tool for FinishTool {
     }
 
     fn call(&self, args: Value, _work_dir: PathBuf) -> ToolFuture {
-        let parsed = parse_args::<CuratorOutput>(args).and_then(|output| self.settle(output));
+        let parsed = parse_args::<CuratorOutput>(args)
+            .and_then(|output| self.settle(output).map_err(eyre::Report::new));
         let result = Arc::clone(&self.result);
         Box::pin(async move {
             let output = parsed?;
@@ -1168,7 +1190,7 @@ impl Tool for FinishTool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ipc::BearerToken;
+    use crate::ipc::{BearerToken, Skipped};
 
     fn git(root: &Path, args: &[&str]) {
         let status = std::process::Command::new("git")
@@ -1438,6 +1460,87 @@ mod tests {
             |pattern: &'static str| call(&tools, &checkout, "grep", json!({"pattern": pattern}));
         assert!(!grep("needle").await.unwrap().contains("huge.txt"));
         assert!(grep("hello").await.unwrap().contains("README.md:1:hello"));
+    }
+
+    fn insight(id: &str) -> InsightId {
+        InsightId(id.into())
+    }
+
+    /// A finish tool for `known` insights, `covered` of them with an accepted proposal, on the
+    /// last turn or not. Settling reads only the turn count, never the socket.
+    fn finish(known: &[&str], covered: &[&str], last_turn: bool) -> FinishTool {
+        FinishTool {
+            link: Arc::new(HostLink::new(
+                PathBuf::from("/nonexistent/relay.sock"),
+                BearerToken::new("t".into()),
+            )),
+            max_turns: if last_turn { 0 } else { 10 },
+            known_insights: known.iter().map(|id| insight(id)).collect(),
+            covered: Arc::new(Mutex::new(covered.iter().map(|id| insight(id)).collect())),
+            result: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    fn skip(id: &str) -> Skipped {
+        Skipped {
+            insight_id: insight(id),
+            category: SkipReason::NotActionable,
+            detail: "no grounded action".into(),
+        }
+    }
+
+    fn output(ids: &[&str]) -> CuratorOutput {
+        CuratorOutput {
+            skipped: ids.iter().map(|id| skip(id)).collect(),
+        }
+    }
+
+    #[test]
+    fn a_finish_after_a_compaction_lost_track_gets_the_missing_ids_in_order() {
+        // Accepted before the history was summarized: I-7 and I-2. The model lists only I-4.
+        let tool = finish(
+            &["I-9", "I-2", "I-4", "I-10", "I-7"],
+            &["I-7", "I-2"],
+            false,
+        );
+        assert_eq!(
+            tool.settle(output(&["I-4"])),
+            Err(FinishRefusal::Missing(vec![
+                insight("I-10"),
+                insight("I-9")
+            ]))
+        );
+        assert_eq!(
+            tool.settle(output(&["I-10", "I-4", "I-9"])),
+            Ok(output(&["I-10", "I-4", "I-9"]))
+        );
+    }
+
+    #[test]
+    fn a_finish_list_names_each_open_insight_once() {
+        let tool = finish(&["I-1", "I-2"], &["I-2"], false);
+        assert_eq!(
+            tool.settle(output(&["I-1", "I-1"])),
+            Err(FinishRefusal::Twice(insight("I-1")))
+        );
+        assert_eq!(
+            tool.settle(output(&["I-1", "I-3"])),
+            Err(FinishRefusal::Unknown(insight("I-3")))
+        );
+        assert_eq!(
+            tool.settle(output(&["I-2", "I-1"])),
+            Err(FinishRefusal::Covered(insight("I-2")))
+        );
+    }
+
+    #[test]
+    fn the_last_turns_finish_keeps_what_can_stand() {
+        let tool = finish(&["I-1", "I-2", "I-3"], &["I-2"], true);
+        // Unknown, covered and repeated entries drop out; I-3, left out, stays without one.
+        assert_eq!(
+            tool.settle(output(&["I-9", "I-1", "I-2", "I-1"])),
+            Ok(output(&["I-1"]))
+        );
     }
 
     #[test]

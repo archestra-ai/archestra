@@ -21,7 +21,7 @@ describe("CleanDataSection", () => {
         <CleanDataSection />
       </QueryClientProvider>,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Clean data" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
   });
 
   it("deletes only once the phrase is typed, and keeps the records", async () => {

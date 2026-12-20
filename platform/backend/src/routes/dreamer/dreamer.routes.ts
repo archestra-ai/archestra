@@ -502,7 +502,7 @@ const dreamerRoutes: FastifyPluginAsyncZod = async (fastify) => {
         operationId: RouteId.PutDreamerLabel,
         hide: true,
         description:
-          "Mark an insight or proposal Good or Bad for everyone; Bad needs feedback. The last label set stands.",
+          "Mark an insight or proposal Good or Bad for everyone; feedback is optional. The last label set stands.",
         tags: ["Dreamer"],
         body: PutDreamerLabelBodySchema,
         response: constructResponseSchema(DreamerLabelWithTargetSchema),

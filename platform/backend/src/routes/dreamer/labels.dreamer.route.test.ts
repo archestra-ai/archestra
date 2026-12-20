@@ -27,7 +27,7 @@ describe("PUT and DELETE /api/dreamer/labels", () => {
     });
   }
 
-  test("Bad without feedback is refused", async () => {
+  test("Bad is saved without feedback", async () => {
     const insightId = await seedInsight();
 
     for (const feedback of [undefined, "", "   "]) {
@@ -37,7 +37,8 @@ describe("PUT and DELETE /api/dreamer/labels", () => {
         label: "bad",
         feedback,
       });
-      expect(response.statusCode, response.body).toBe(400);
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.json()).toMatchObject({ label: "bad", feedback: "" });
     }
   });
 

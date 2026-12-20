@@ -164,27 +164,24 @@ describe("proposalStatusLabel", () => {
 });
 
 describe("listProposals", () => {
+  const bad = { label: "bad" } as DreamerProposal["label"];
   const proposals = (
     [
-      ["light", 0.1, "rule"],
-      ["heavy-a", 0.9, "setup"],
-      ["mid", 0.5, "rule"],
-      ["heavy-b", 0.9, "handoff"],
+      ["dismissed", "rule", bad],
+      ["heavy", "setup", null],
+      ["mid", "rule", null],
+      ["light", "handoff", null],
     ] as const
-  ).map(([id, weight, changeKind]) => ({
-    id,
-    changeKind,
-    body: body({ weight }),
-  }));
+  ).map(([id, changeKind, label]) => ({ id, changeKind, label, apply: null }));
   const listed = (kind?: DreamerProposal["changeKind"]) =>
     listProposals(proposals, kind).map((item) => item.id);
 
-  it("keeps the server's order", () => {
-    expect(listed()).toEqual(["light", "heavy-a", "mid", "heavy-b"]);
+  it("puts the decided ones last, and keeps the server's order otherwise", () => {
+    expect(listed()).toEqual(["heavy", "mid", "light", "dismissed"]);
   });
 
   it("keeps only the proposals of the kind picked", () => {
-    expect(listed("rule")).toEqual(["light", "mid"]);
+    expect(listed("rule")).toEqual(["mid", "dismissed"]);
   });
 });
 

@@ -664,8 +664,8 @@ class DreamerService {
   }
 
   /**
-   * Set an item's label for everyone. Bad needs feedback: what is wrong with
-   * the item. The caller must be able to see the item.
+   * Set an item's label for everyone, with feedback when there is any. The
+   * caller must be able to see the item.
    */
   async setLabel(params: {
     caller: DreamerViewer;
@@ -674,9 +674,6 @@ class DreamerService {
     label: DreamerLabelValue;
     feedback: string;
   }) {
-    if (params.label === "bad" && params.feedback.trim() === "") {
-      throw new ApiError(400, "Say what is wrong with it to mark it Bad");
-    }
     await this.requireLabelTarget(params);
     const label = await DreamerLabelModel.upsert({
       organizationId: params.caller.organizationId,

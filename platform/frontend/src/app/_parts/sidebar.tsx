@@ -21,8 +21,6 @@ import {
 import React from "react";
 import { ChatSidebarSection } from "@/app/_parts/chat-sidebar-section";
 import { ConnectNavIcon } from "@/app/_parts/connect-nav-icon";
-import { getCostControlsNavigationUrl } from "@/app/_parts/costs-navigation";
-import { getModelProvidersNavigationUrl } from "@/app/_parts/model-providers-navigation";
 import { ShortcutHint } from "@/app/_parts/shortcut-hint";
 import {
   areaForPath,
@@ -38,7 +36,7 @@ import {
   isInsideLlmProxy,
   isNavItemPermitted,
   type NavGroup,
-  type NavItem,
+  withLandingUrl,
 } from "@/app/_parts/studio-nav";
 import { AppLogo } from "@/components/app-logo";
 import {
@@ -159,8 +157,12 @@ export function AppSidebar() {
 
   const showStudio = studioGroups.length > 0;
   const showSettings = permissionMap?.["/settings"] === true;
+  // Like Settings: inside Studio its area row leads to the Overview; from
+  // elsewhere it reopens the last Studio page.
   const studioHref =
-    memory?.lastPage("studio") ?? studioGroups[0]?.items[0]?.url ?? "/agents";
+    area === "studio"
+      ? STUDIO_OVERVIEW_HREF
+      : (memory?.lastPage("studio") ?? STUDIO_OVERVIEW_HREF);
   // Settings opens on its Overview until a settings page has been visited.
   // Settings has no Overview row: inside Settings its area row leads to the
   // Overview; from elsewhere it reopens the last settings page.
@@ -331,6 +333,7 @@ export function AppSidebar() {
 
 /** The Settings Overview, as `sidebarPathname` gives it for /next/settings. */
 const SETTINGS_OVERVIEW_HREF = "/settings";
+const STUDIO_OVERVIEW_HREF = "/studio";
 
 const CONNECT_HREF = "/connection";
 
@@ -370,6 +373,7 @@ function SidebarAreaRows({
 }) {
   const onEmptyChat = isEmptyNewChat(pathname);
   const onSettingsOverview = pathname === SETTINGS_OVERVIEW_HREF;
+  const onStudioOverview = pathname === STUDIO_OVERVIEW_HREF;
   const onConnect = pathname.startsWith(CONNECT_HREF);
   const onKeyDown = (event: React.KeyboardEvent<HTMLUListElement>) => {
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
@@ -410,9 +414,10 @@ function SidebarAreaRows({
           label="Studio"
           href={studioHref}
           data-area-row
-          variant="area"
+          // On the Studio Overview the row is the page too, like Settings.
+          variant={onStudioOverview ? "page" : "area"}
           active={area === "studio"}
-          current="true"
+          current={onStudioOverview ? "page" : "true"}
           // On a phone the sheet stays open so the studio list shows.
           keepOpen
           adornment={
@@ -740,30 +745,6 @@ function useAreaScroll(area: SidebarArea, memory: SidebarAreaMemory | null) {
 }
 
 const NO_OVERFLOW = { above: false, below: false };
-
-/**
- * Rows whose first page depends on what the reader may open: they go
- * straight to it rather than through a landing page that forwards.
- */
-function withLandingUrl(
-  item: NavItem,
-  permissionMap: Record<string, boolean>,
-): NavItem {
-  if (item.url === "/openappa" && !permissionMap["/openappa"]) {
-    // Without the Overview, the item opens what the reader has: Yells, or the
-    // Policy page for their MCP servers' rules.
-    return { ...item, url: "/openappa/policy" };
-  }
-  if (item.url === "/llm/model-providers") {
-    return { ...item, url: getModelProvidersNavigationUrl(permissionMap) };
-  }
-  // Cost management is one row over two pages: a reader who may read exports
-  // but not limits would otherwise land on a page they cannot see.
-  if (item.url === "/llm/limits") {
-    return { ...item, url: getCostControlsNavigationUrl(permissionMap) };
-  }
-  return item;
-}
 
 function openConversationSearch() {
   window.dispatchEvent(new CustomEvent("open-conversation-search"));

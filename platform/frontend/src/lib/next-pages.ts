@@ -96,7 +96,11 @@ const MOVED: Array<[string, string]> = [
  * `/settings/service-accounts/new` would open an account called "new"):
  * there is no old page to offer.
  */
-const NO_OLD_PAGE = ["/next/settings", "/next/settings/service-accounts/new"];
+const NO_OLD_PAGE = [
+  "/next/settings",
+  "/next/studio",
+  "/next/settings/service-accounts/new",
+];
 
 const OLD_PAGES_STORAGE_KEY = "archestra-old-pages";
 

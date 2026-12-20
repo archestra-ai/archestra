@@ -32,16 +32,18 @@ describe("score", () => {
     );
     const kept = keptScore(0.4);
     const state = curatorStage([routed("fp-kept"), routed("fp-new")], {
-      "fp-kept": kept,
+      [keyOf("fp-kept")]: kept,
     });
     const run = await runOf(organizationId);
 
     await score({ run: run.context, state, signal: NEVER });
 
     expect(decisions.requests).toHaveLength(1);
-    expect(state.scores?.["fp-kept"]).toEqual(kept);
+    expect(state.scores?.[keyOf("fp-kept")]).toEqual(kept);
     // Weight 2, expected level 3 of 4, worst flag 0.2.
-    expect(state.scores?.["fp-new"]?.review_score).toBeCloseTo(2 * 0.75 * 0.8);
+    expect(state.scores?.[keyOf("fp-new")]?.review_score).toBeCloseTo(
+      2 * 0.75 * 0.8,
+    );
     expect(run.saved.at(-1)?.scores).toEqual(state.scores);
   });
 
@@ -61,7 +63,7 @@ describe("score", () => {
 
     await score({ run: run.context, state, signal: NEVER });
 
-    expect(state.scores?.fp?.review_score).toBe(0);
+    expect(state.scores?.[keyOf("fp")]?.review_score).toBe(0);
   });
 
   test("a failed call leaves its proposal unscored and the others scored", async ({
@@ -86,7 +88,7 @@ describe("score", () => {
 
     await score({ run: run.context, state, signal: NEVER });
 
-    expect(Object.keys(state.scores ?? {})).toEqual(["fp-ok"]);
+    expect(Object.keys(state.scores ?? {})).toEqual([keyOf("fp-ok")]);
   });
 
   test("with no decision key, asks nothing and keeps no scores", async ({
@@ -106,6 +108,12 @@ describe("score", () => {
 // === helpers ===
 
 const NEVER = new AbortController().signal;
+const SCOPE = "repo:github.com/acme/app";
+
+/** The key a score of the proposal submitted by call `callId` is kept under. */
+function keyOf(callId: string): string {
+  return `${SCOPE}:${callId}`;
+}
 
 /** A routed rule of weight 2 for `AGENTS.md` (or `path`), resting on insight `i1`. */
 function routed(fingerprint: string, path = "AGENTS.md"): Wire.Routed {
@@ -142,10 +150,12 @@ function curatorStage(
   scores?: Record<string, DreamerDecisionScore>,
 ): CuratorStage {
   const scope = {
+    key: SCOPE,
     receipts: proposals.map((proposal, turn) => ({
       tool: "submit_proposal" as const,
       turn,
-      callId: `call-${turn}`,
+      // The call's id is the fingerprint here, to name a score by it.
+      callId: proposal.fingerprint,
       result: { status: "accepted" as const, proposal_ref: `ref-${turn}` },
       routed: proposal,
       ledger: null,

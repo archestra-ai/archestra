@@ -8,11 +8,13 @@ import { DREAMER_DEFAULT_JEV_DECISION_MODEL } from "@archestra/shared/dreamer-de
 import { askDecisionQuestions, type DecisionAnswers } from "@/decisions/ask";
 import type { DecisionQuestions, DecisionState } from "@/decisions/questions";
 import type { DecisionCallResult } from "@/decisions/transport";
+import logger from "@/logging";
 import { LlmProviderApiKeyModel, ModelModel } from "@/models";
 import DreamerRunModel from "@/models/dreamer-run";
 import DreamerSettingsModel from "@/models/dreamer-settings";
 import type { DreamerRunLease } from "@/models/dreamer-write";
 import { getSecretValueForLlmProviderApiKey } from "@/secrets-manager";
+import { errorName } from "./dreamer-run-support";
 
 /**
  * Dreamer's System-1 decision model for an organization: the shared key and
@@ -41,7 +43,16 @@ export async function dreamerDecisions(
   const provider = key.provider;
   const model = await modelOf(provider, settings.decisionModelId);
   if (model === null) return DISABLED;
-  const apiKey = await getSecretValueForLlmProviderApiKey(key.secretId);
+  const apiKey = await getSecretValueForLlmProviderApiKey(key.secretId).catch(
+    (error: unknown) => {
+      // Decisions are optional: an unreadable secret runs Dreamer without them.
+      logger.warn(
+        { organizationId, errorName: errorName(error) },
+        "Dreamer: the decision key's secret could not be read",
+      );
+      return undefined;
+    },
+  );
   // A subscription's marker is a refresh token, never a bearer to send.
   if (typeof apiKey !== "string" || !apiKey || isSubscriptionCredential(apiKey))
     return DISABLED;

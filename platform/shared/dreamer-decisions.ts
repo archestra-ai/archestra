@@ -22,6 +22,11 @@ export const DREAMER_TRIAGE_MAX_CHARS = 60_000;
 /** At or above this probability of sensitive content, the piece is skipped as private. */
 export const DREAMER_TRIAGE_PRIVACY_THRESHOLD = 0.5;
 
+/** The low-signal cut for Jev's models. */
+export const DREAMER_TRIAGE_SKIP_THRESHOLD_JEV = 0.25;
+/** The low-signal cut for OpenAI-wire models (OpenAI, OpenRouter). */
+export const DREAMER_TRIAGE_SKIP_THRESHOLD_OPENAI = 0.15;
+
 /**
  * Both friction and chore probabilities below this skip the Miner. Low on
  * purpose: a skipped piece loses its lessons for good, a mined one only costs
@@ -34,10 +39,10 @@ export function dreamerTriageSkipThreshold(
 ): number {
   switch (provider) {
     case "jev":
-      return 0.25;
+      return DREAMER_TRIAGE_SKIP_THRESHOLD_JEV;
     case "openrouter":
     case "openai":
-      return 0.15;
+      return DREAMER_TRIAGE_SKIP_THRESHOLD_OPENAI;
   }
 }
 
@@ -221,9 +226,14 @@ export type DreamerReviewOrdered = {
   body: { weight: number; decision_score?: { review_score: number } };
 };
 
-/** The review score when one was given (0 included), else the Curator's weight. */
+/**
+ * The review score when one was given (0 included), else the Curator's
+ * weight; a proposal with neither (a malformed stored body) ranks last.
+ */
 export function dreamerEffectiveScore(proposal: DreamerReviewOrdered): number {
-  return proposal.body.decision_score?.review_score ?? proposal.body.weight;
+  const score =
+    proposal.body.decision_score?.review_score ?? proposal.body.weight;
+  return Number.isFinite(score) ? score : Number.NEGATIVE_INFINITY;
 }
 
 /**
@@ -235,8 +245,11 @@ export function dreamerReviewOrder(
   a: DreamerReviewOrdered,
   b: DreamerReviewOrdered,
 ): number {
+  // Compared, not subtracted: two proposals with no score are a tie, not NaN.
+  const scoreA = dreamerEffectiveScore(a);
+  const scoreB = dreamerEffectiveScore(b);
   return (
-    dreamerEffectiveScore(b) - dreamerEffectiveScore(a) ||
+    (scoreA === scoreB ? 0 : scoreB > scoreA ? 1 : -1) ||
     b.supportPieces - a.supportPieces ||
     (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
   );

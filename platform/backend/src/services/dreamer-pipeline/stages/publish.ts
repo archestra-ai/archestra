@@ -92,7 +92,7 @@ function curatorDecisions(state: CuratorStage): DreamerRunDecision[] {
   const decisions: DreamerRunDecision[] = [];
   const proposed = new Set<string>();
 
-  for (const routed of routedProposals(state)) {
+  for (const { key, routed } of routedProposals(state)) {
     // The sink accepted only insights of the scope, each with its own cited pieces.
     const insights = routed.insight_ids.filter((id) => insightEntries.has(id));
     const cited = new Set(routed.citations.map((c) => c.piece_key));
@@ -111,7 +111,7 @@ function curatorDecisions(state: CuratorStage): DreamerRunDecision[] {
       scope: routed.audience,
       repo: routed.canonical_repo,
       target: targetOf(routed.destination),
-      body: bodyOf(routed, state.scores?.[routed.fingerprint]),
+      body: bodyOf(routed, state.scores?.[key]),
       sessionsN: routed.support.supporting,
       sessionsM: routed.support.eligible,
       fingerprint: routed.fingerprint,
@@ -187,12 +187,18 @@ function whyNoChange(
   }
 }
 
-/** The proposals the Curator's scopes routed, each published as one change. */
-export function routedProposals(state: CuratorStage): Wire.Routed[] {
+/**
+ * The proposals the Curator's scopes routed, each published as one change,
+ * keyed by its scope and the call that submitted it: the key its review
+ * score is kept under.
+ */
+export function routedProposals(
+  state: CuratorStage,
+): Array<{ key: string; routed: Wire.Routed }> {
   return (state.curator?.scopes ?? []).flatMap((scope) =>
     scope.receipts.flatMap((receipt) =>
       receipt.tool === "submit_proposal" && receipt.routed
-        ? [receipt.routed]
+        ? [{ key: `${scope.key}:${receipt.callId}`, routed: receipt.routed }]
         : [],
     ),
   );

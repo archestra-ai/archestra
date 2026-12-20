@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   DREAMER_TRIAGE_MAX_CHARS,
   dreamerActionableQuality,
+  dreamerReviewOrder,
   dreamerReviewScore,
   dreamerTriageVerdict,
   exceedsChars,
@@ -65,5 +66,33 @@ describe("dreamerReviewScore", () => {
         flags: { ...flags, rewrites_unrelated_user_text: 1 },
       }),
     ).toBe(0);
+  });
+});
+
+describe("dreamerReviewOrder", () => {
+  const item = (id: string, weight: number, reviewScore?: number) => ({
+    id,
+    supportPieces: 1,
+    body: {
+      weight,
+      ...(reviewScore === undefined
+        ? {}
+        : { decision_score: { review_score: reviewScore } }),
+    },
+  });
+
+  it("puts a proposal with no usable score last, and keeps the rest in order", () => {
+    const sorted = [
+      item("broken", Number.NaN),
+      item("zero", 9, 0),
+      item("weighed", 0.5),
+      item("also-broken", Number.NaN),
+    ].sort(dreamerReviewOrder);
+    expect(sorted.map(({ id }) => id)).toEqual([
+      "weighed",
+      "zero",
+      "also-broken",
+      "broken",
+    ]);
   });
 });

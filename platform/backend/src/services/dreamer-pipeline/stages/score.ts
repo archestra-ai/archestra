@@ -25,8 +25,8 @@ import { routedProposals, targetOf } from "./publish";
  * Score each proposal the Curator routed, before it is published, with the
  * organization's decision model; none without one. A proposal whose call
  * fails stays unscored and is listed by its weight: no proposal is dropped.
- * Each score is checkpointed as it comes, so a resumed run asks only for the
- * rest.
+ * Each score is checkpointed as it comes, by the proposal's scope and call,
+ * so a resumed run asks only for the rest.
  */
 export async function score(params: {
   run: RunContext;
@@ -34,15 +34,13 @@ export async function score(params: {
   signal: AbortSignal;
 }): Promise<void> {
   const { run, state, signal } = params;
-  const routed = unique(routedProposals(state));
+  const routed = routedProposals(state);
   if (routed.length === 0) return;
   const decisions = await dreamerDecisions(run.organizationId);
   if (decisions.kind === "disabled") return;
   const { client } = decisions;
   const scores = state.scores ?? {};
-  const pending = routed.filter(
-    (proposal) => !isCurrent(scores[proposal.fingerprint], client),
-  );
+  const pending = routed.filter(({ key }) => !isCurrent(scores[key], client));
   if (pending.length === 0) return;
   const insights = new Map(state.insights.map((i) => [i.id, i]));
   // One save at a time, each of every score so far.
@@ -51,7 +49,7 @@ export async function score(params: {
     items: pending,
     limit: DREAMER_SCORE_CONCURRENCY,
     signal,
-    fn: async (routed, itemSignal) => {
+    fn: async ({ key, routed }, itemSignal) => {
       const answer = await scoreOne({
         client,
         routed,
@@ -60,7 +58,7 @@ export async function score(params: {
         signal: itemSignal,
       });
       if (!answer) return;
-      scores[routed.fingerprint] = answer;
+      scores[key] = answer;
       state.scores = scores;
       saved = saved.then(() => run.checkpoint(state));
       await saved;
@@ -142,15 +140,6 @@ function isCurrent(
     score?.spec_version === DREAMER_SCORE_SPEC_VERSION &&
     score.provider === client.provider &&
     score.model === client.model
-  );
-}
-
-/** One call per fingerprint: proposals that share it share their score. */
-function unique(routed: Wire.Routed[]): Wire.Routed[] {
-  const seen = new Set<string>();
-  return routed.filter(
-    ({ fingerprint }) =>
-      !seen.has(fingerprint) && (seen.add(fingerprint), true),
   );
 }
 

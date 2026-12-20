@@ -105,7 +105,7 @@ const CuratorStageSchema = JobBaseSchema.extend({
   /** The Curator's progress, from its first checkpoint on. */
   curator: z.custom<CuratorProgress>().optional(),
   /**
-   * Review scores of the routed proposals, by fingerprint, as they are
+   * Review scores of the routed proposals, by scope key and call id, as they are
    * answered: a resumed run asks only for the rest. Numbers only, no text.
    */
   scores: z.record(z.string(), z.custom<DreamerDecisionScore>()).optional(),

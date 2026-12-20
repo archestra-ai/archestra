@@ -19,6 +19,7 @@ use super::types::{
     Trajectory, TrajectorySummary, TrajectoryTurn,
 };
 use super::{Store, StoreError, new_id, now_iso};
+use crate::dreamer_decisions::Triage;
 use crate::local::OWNER;
 
 /// Each migration once, in order; the database's `user_version` is how many ran.
@@ -181,11 +182,14 @@ struct RecordRow {
     summary: RecordSummary,
     tasks: Vec<StoredTask>,
     problems: Vec<StoredProblem>,
+    triage: Option<Triage>,
 }
 
-const RECORD_COLUMNS: &str = "id, session_id, repo, project, day, title, prompts_reviewed, miner_version, user_id, created_at, updated_at, tasks, problems";
+const RECORD_COLUMNS: &str = "id, session_id, repo, project, day, title, prompts_reviewed, miner_version, user_id, created_at, updated_at, tasks, problems, triage";
 
-fn record_of(r: &Row<'_>) -> rusqlite::Result<(RecordSummary, String, String)> {
+type RecordColumns = (RecordSummary, String, String, Option<Triage>);
+
+fn record_of(r: &Row<'_>) -> rusqlite::Result<RecordColumns> {
     Ok((
         RecordSummary {
             id: r.get(0)?,
@@ -205,11 +209,12 @@ fn record_of(r: &Row<'_>) -> rusqlite::Result<(RecordSummary, String, String)> {
         },
         r.get(11)?,
         r.get(12)?,
+        json_col(r, 13)?,
     ))
 }
 
 fn record_row(
-    (mut summary, tasks, problems): (RecordSummary, String, String),
+    (mut summary, tasks, problems, triage): RecordColumns,
 ) -> Result<RecordRow, StoreError> {
     let tasks: Vec<StoredTask> = from_json(&tasks)?;
     let problems: Vec<StoredProblem> = from_json(&problems)?;
@@ -219,6 +224,7 @@ fn record_row(
         summary,
         tasks,
         problems,
+        triage,
     })
 }
 
@@ -951,6 +957,7 @@ impl Store for SqliteStore {
                 })
                 .collect(),
             summary: row.summary,
+            triage: row.triage,
         }))
     }
 

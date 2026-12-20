@@ -192,6 +192,8 @@ pub struct Record {
     pub summary: RecordSummary,
     pub tasks: Vec<RecordTask>,
     pub problems: Vec<RecordProblem>,
+    /// The pre-Miner triage of the piece; none when none ran.
+    pub triage: Option<crate::dreamer_decisions::Triage>,
 }
 
 /// One page of a list, as `createPaginatedResponseSchema` has it.

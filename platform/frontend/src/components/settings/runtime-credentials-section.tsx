@@ -526,7 +526,7 @@ function DeleteCredentialDialog({
   );
 }
 
-const CREDENTIAL_KIND_LABELS: Record<
+export const CREDENTIAL_KIND_LABELS: Record<
   RuntimeCredentialDefinition["kind"],
   string
 > = {
@@ -537,8 +537,9 @@ const CREDENTIAL_KIND_LABELS: Record<
 };
 
 /** The types that take a personal value: GitHub Apps and GitLab tokens are the organization's. */
-const PERSONAL_CREDENTIAL_KIND_LABELS: Partial<typeof CREDENTIAL_KIND_LABELS> =
-  {
-    secret: CREDENTIAL_KIND_LABELS.secret,
-    github_app_user: CREDENTIAL_KIND_LABELS.github_app_user,
-  };
+export const PERSONAL_CREDENTIAL_KIND_LABELS: Partial<
+  typeof CREDENTIAL_KIND_LABELS
+> = {
+  secret: CREDENTIAL_KIND_LABELS.secret,
+  github_app_user: CREDENTIAL_KIND_LABELS.github_app_user,
+};

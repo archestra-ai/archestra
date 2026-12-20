@@ -19,6 +19,7 @@ import {
   OrganizationModel,
   UserModel,
 } from "@/models";
+import { endAgentOwnSignIns } from "@/services/agent-own-sign-ins";
 import {
   findAccessibleGateway,
   findAccessibleLlmProxy,
@@ -501,6 +502,8 @@ export async function revokeArchestraCliGrant(
     // source token gone.
     await OAuthRefreshTokenModel.lockGrant({ grantId, tx });
     const setups = await ConnectionSetupModel.findByGrantId(grantId, tx);
+    // Before the setups are revoked: they say which agents leave.
+    await endAgentOwnSignIns({ grantId, setups, tx });
     const revokedLinks: string[] = [];
     for (const setup of setups) {
       const { shareLinkId } = await revokeConnectionSetupById({

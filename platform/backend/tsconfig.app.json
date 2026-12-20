@@ -191,6 +191,7 @@
     "src/services/agent-connection-setup/steps/script-frame.ts",
     "src/services/agent-connection-setup/steps/startup-guard.ts",
     "src/services/agent-connection-setup/types.ts",
+    "src/services/agent-own-sign-ins.ts",
     "src/services/archestra-cli-grant.ts",
     "src/services/archestra-mark.ts",
     "src/services/connection-instructions-token.ts",

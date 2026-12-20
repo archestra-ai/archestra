@@ -129,6 +129,70 @@ describe("GET /api/connected-clients", () => {
     expect(response.json()).toEqual({ appSignedIn: true, clients: [] });
   });
 
+  // The devices table lists a computer only while the app's sign-in on it is
+  // live, so its agents are connected only then, on the computers listed.
+  test("an agent the app connected counts only on computers whose sign-in is live", async ({
+    makeOAuthClient,
+  }) => {
+    await makeOAuthClient({
+      clientId: ARCHESTRA_CLI_OAUTH_CLIENT_ID,
+      name: "Archestra CLI",
+    });
+    await signInTestApp({
+      organizationId,
+      userId: user.id,
+      deviceName: "laptop",
+      agents: ["claude-code"],
+    });
+    const expired = await signInTestApp({
+      organizationId,
+      userId: user.id,
+      deviceName: "desktop-pc",
+      platform: "windows",
+      agents: ["claude-code", "codex"],
+    });
+    const signedOut = await signInTestApp({
+      organizationId,
+      userId: user.id,
+      deviceName: "old-mac",
+      agents: ["codex"],
+    });
+    const read = async () =>
+      (
+        (
+          await app.inject({ method: "GET", url: "/api/connected-clients" })
+        ).json().clients as { clientId: string; deviceNames: string[] }[]
+      ).map(({ clientId, deviceNames }) => ({
+        clientId,
+        deviceNames: [...deviceNames].sort(),
+      }));
+    expect(await read()).toEqual(
+      expect.arrayContaining([
+        { clientId: "claude-code", deviceNames: ["desktop-pc", "laptop"] },
+        { clientId: "codex", deviceNames: ["desktop-pc", "old-mac"] },
+      ]),
+    );
+
+    await db
+      .update(schema.oauthRefreshTokensTable)
+      .set({ expiresAt: new Date(Date.now() - 60_000) })
+      .where(
+        eq(schema.oauthRefreshTokensTable.authorizationCodeId, expired.grantId),
+      );
+    await db
+      .update(schema.oauthRefreshTokensTable)
+      .set({ revoked: new Date() })
+      .where(
+        eq(
+          schema.oauthRefreshTokensTable.authorizationCodeId,
+          signedOut.grantId,
+        ),
+      );
+    expect(await read()).toEqual([
+      { clientId: "claude-code", deviceNames: ["laptop"] },
+    ]);
+  });
+
   test("merges a client's setup and its gateway sign-in into one entry", async ({
     makeOAuthClient,
   }) => {

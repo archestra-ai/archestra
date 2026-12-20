@@ -38,6 +38,7 @@ export function LocalConnectPage() {
           <AgentsTable
             overview={{ agents, guardrails: null }}
             lastActive={false}
+            online={false}
           />
         )}
       </div>

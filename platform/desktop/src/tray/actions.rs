@@ -1534,13 +1534,13 @@ fn is_connected(home: &Path, name: &str) -> bool {
 }
 
 /// A connect of `context` connects its host: the host is not the connected
-/// one, or this computer has no credential for it and the last check did
-/// not find that it gives none (it was revoked), so the run signs in again.
-/// Before the first check the icon says "Connecting" anyway.
+/// one, or it gives this computer a credential, as the last check found,
+/// and this computer has none (it was revoked), so the run signs in again.
+/// Before the first check the icon and the host say "Connecting" anyway.
 fn connects_host(context: &Context, seams: &Seams<'_>) -> bool {
     let home = seams.env.home();
     !is_connected(home, &context.name)
-        || (seams.runs.credential_offered(&context.base_url) != Some(false)
+        || (seams.runs.credential_offered(&context.base_url) == Some(true)
             && crate::grant::signed_in(home, &crate::connect::remote::origin_of(&context.base_url))
                 .is_none())
 }
@@ -1643,14 +1643,16 @@ fn connect_run(
     } else {
         End::not_connected(&labels, again, failure(&tracked))
     };
-    // A connect of the host that failed: its line says why, as after a
-    // connect of the host from the menu.
+    // A connect of the host that failed, and left it not connected: its
+    // line says why, as after a connect of the host from the menu. A host
+    // that connected while a client of the run failed did not fail.
     let failed = !ran.succeeded() || failure(&tracked).is_some();
     if joining.is_some()
         && failed
         && !ran.cancelled
         && connected.is_empty()
         && sign_in_needed.is_empty()
+        && connects_host(context, seams)
     {
         let why = failure(&tracked).unwrap_or_else(|| outcome.text.clone());
         seams
@@ -6875,9 +6877,15 @@ mod tests {
         );
         assert_eq!(test.runs.host(), None);
 
+        // The connected host, before any check: the connect works on its
+        // clients only (the icon says "Connecting" until the first check
+        // anyway).
+        set_disconnected(false);
+        let (host, _) = during_the_run();
+        assert_eq!(host, None);
+
         // The connected host gives no credential, as the last check found:
         // the connect works on its clients only.
-        set_disconnected(false);
         test.runs.note_check(Some(&check_with_update("aa")));
         let (host, _) = during_the_run();
         assert_eq!(host, None);
@@ -6917,6 +6925,25 @@ mod tests {
         let (base_url, why) = test.runs.host_failure().expect("a failure");
         assert_eq!(base_url, "https://acme.example.com");
         assert!(why.contains("did not answer"), "{why}");
+
+        // A connect of one client that connected the host, while the client
+        // failed: the host did not fail.
+        let program = Scripted::new(home.path()).then(|home, _| {
+            let mut contexts = contexts::load(home).ready().expect("contexts");
+            contexts.disconnected = false;
+            contexts::save(home, &contexts).expect("contexts");
+            said(
+                0,
+                &[r#"{"event":"line","level":"warn","text":"Codex could not be connected to `acme`."}"#],
+            )
+        });
+        follow_link(
+            "archestra://connect?url=https%3A%2F%2Facme.example.com&app=codex",
+            &test.seams(&program, &person),
+        );
+        assert_eq!(program.runs().len(), 1, "{:?}", program.runs());
+        assert!(is_connected(home.path(), "acme"));
+        assert_eq!(test.runs.host_failure(), None);
     }
 
     /// A connect of a client that is connected already (it connects again)

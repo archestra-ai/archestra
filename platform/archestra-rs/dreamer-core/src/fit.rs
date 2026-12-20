@@ -103,7 +103,7 @@ pub enum FitRejection {
     #[error("{changed} changed tokens, the cap is {cap}")]
     ChangedOverCap { changed: u32, cap: u32 },
     #[error(
-        "the file grows by {net} tokens, {allowed} allowed: trim stale or redundant text in the same edit"
+        "the file grows by {net} tokens, {allowed} allowed: tighten the lines this change is about, never unrelated guidance, or propose less"
     )]
     GrowthOverCap { net: u32, allowed: u32 },
     #[error("the batch changes {changed} tokens of this file, the cap is {cap}")]

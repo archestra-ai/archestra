@@ -936,7 +936,7 @@ impl Tool for SubmitProposalTool {
     fn definition(&self) -> ToolDefinition {
         definition(
             "submit_proposal",
-            "Submit one proposal for a resolved target: once per file target, its other files in additional_files, and a handoff once per distinct problem and owner. The host validates it and answers accepted or rejected with a reason. A handoff has no edits and a handoff brief; a repository setup may change several files at once with additional_files, all within one remaining_budget_tokens.",
+            "Submit one proposal for a resolved target: one coherent topic per call, its other files in additional_files, and a handoff once per distinct problem and owner. The host validates it and answers accepted or rejected with a reason. A handoff has no edits and a handoff brief; a repository setup may change several files at once with additional_files, all within one remaining_budget_tokens.",
             json!({
                 "type": "object",
                 "properties": {
@@ -972,7 +972,7 @@ impl Tool for SubmitProposalTool {
                     },
                     "handoff": {
                         "type": ["object", "null"],
-                        "description": "Required for change handoff, absent otherwise. One owner, one problem, one done_condition; hand off unrelated failures separately. owner coding_agent: a product or multi-module bug that needs code and tests. owner human: a process, review, permission, ownership or external infrastructure decision.",
+                        "description": "Required for change handoff, absent otherwise. One owner, one problem, one done_condition; hand off unrelated failures separately. owner coding_agent: a product or multi-module bug that needs code and tests. owner human: a process, review, permission, ownership or external infrastructure decision. personal_handoff takes owner human only, for the person's own broken tool or environment.",
                         "properties": {
                             "title": {"type": "string"},
                             "owner": {"type": "string", "enum": ["coding_agent", "human"]},
@@ -997,7 +997,7 @@ impl Tool for SubmitProposalTool {
                             "additionalProperties": false
                         }
                     },
-                    "rationale": {"type": "string"}
+                    "rationale": {"type": "string", "description": "In plain words: what broke, in which situation, and what this change does about it."}
                 },
                 "required": ["insight_ids", "change", "target", "edits", "citations", "grounding", "rationale"],
                 "additionalProperties": false

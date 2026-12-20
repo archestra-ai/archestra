@@ -1,11 +1,9 @@
 import type * as Wire from "@archestra/dreamer-rs/wire";
-import type {
-  DreamerCuratorHostResult,
-  DreamerCuratorScopeOutcome,
-} from "@archestra/shared/dreamer";
+import type { DreamerCuratorHostResult } from "@archestra/shared/dreamer";
 import logger from "@/logging";
 import { dreamerFeedback } from "@/models/dreamer-feedback";
 import DreamerTrajectoryModel from "@/models/dreamer-trajectory";
+import type { DreamerCuratorKeptOutcome } from "@/types/dreamer";
 import { replyOf } from "../../../dreamer-curator-agent";
 import type {
   AskedTurn,
@@ -134,7 +132,7 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
   }
 
   /** Record how the scope's agent ended; failing, stop logging. */
-  async logOutcome(outcome: DreamerCuratorScopeOutcome): Promise<void> {
+  async logOutcome(outcome: DreamerCuratorKeptOutcome): Promise<void> {
     await this.logging((trajectoryId) =>
       DreamerTrajectoryModel.setOutcome({ trajectoryId, outcome }),
     );

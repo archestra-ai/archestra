@@ -6,7 +6,7 @@ import { basename, dirname, join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { EMBEDDING_BATCH_SIZE } from "@archestra/shared";
 import { DreamerProposalBodySchema } from "@archestra/shared/dreamer";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { HttpResponse, http } from "msw";
 import { vi } from "vitest";
 import config from "@/config";
@@ -871,6 +871,25 @@ function settle(): Promise<void> {
 }
 
 const BOBS_PROBLEM = "The deploy login expired in the release";
+
+/** The run's failed curator scopes, as their trajectories keep them. */
+async function scopeFailures(world: World, runId: string) {
+  const trajectories = await db
+    .select({ outcome: schema.dreamerCuratorTrajectoriesTable.outcome })
+    .from(schema.dreamerCuratorTrajectoriesTable)
+    .where(
+      and(
+        eq(
+          schema.dreamerCuratorTrajectoriesTable.organizationId,
+          world.organization.id,
+        ),
+        eq(schema.dreamerCuratorTrajectoriesTable.runId, runId),
+      ),
+    );
+  return trajectories.flatMap(({ outcome }) =>
+    outcome?.kind === "failed" && outcome.failure ? [outcome.failure] : [],
+  );
+}
 
 async function threeSessions(world: World) {
   await world.record({
@@ -3604,8 +3623,56 @@ describe("the Curator stage, failing", () => {
 
     const row = await runRow(id);
     expect(row).toMatchObject({ status: "failed" });
-    expect(row.error).toBe("The curator could not finish: a model call failed");
+    // A repository scope is named: everyone may read which one failed.
+    expect(row.error).toContain(`repo:${CANONICAL}`);
+    expect(await scopeFailures(world, id)).toEqual([
+      {
+        scope: { kind: "repo", scopeKey: `repo:${CANONICAL}` },
+        turn: 0,
+        purpose: "agent",
+        beforeAnsweredTurn: true,
+        reason: "model_failed",
+        detail: expect.any(String),
+      },
+    ]);
     expect(await db.select().from(schema.dreamerProposalsTable)).toEqual([]);
+  });
+
+  test("a person's own scope that fails is counted in the run's error, never named; its failure says whose it is", async ({
+    world,
+  }) => {
+    await ownDeploySkill(world, "# Deploy\n\nRun deploy.sh.\n");
+    for (const [sessionId, days] of [
+      ["aaaa1111-0001", 16],
+      ["bbbb2222-0002", 15],
+    ] as const) {
+      await world.record({
+        user: world.alice,
+        sessionId,
+        day: daysAgo(days),
+        what: "The deploy login expired",
+        repo: "",
+      });
+    }
+    serveModel((_, model) => {
+      if (model === MODEL) throw new Error("the provider is down");
+      return undefined;
+    });
+
+    const id = await world.run();
+
+    const row = await runRow(id);
+    expect(row).toMatchObject({ status: "failed" });
+    expect(row.error).not.toContain(world.alice.id);
+    expect(await scopeFailures(world, id)).toEqual([
+      expect.objectContaining({
+        scope: { kind: "personal", userId: world.alice.id },
+        turn: 0,
+        purpose: "agent",
+        beforeAnsweredTurn: true,
+        reason: "model_failed",
+      }),
+    ]);
   });
 
   test("a model answer cut at its output limit runs none of its calls", async ({
@@ -3630,9 +3697,17 @@ describe("the Curator stage, failing", () => {
 
     const row = await runRow(id);
     expect(row).toMatchObject({ status: "failed" });
-    expect(row.error).toBe(
-      "The curator could not finish: a model answer was cut short",
-    );
+    expect(row.error).toContain(`repo:${CANONICAL}`);
+    expect(await scopeFailures(world, id)).toEqual([
+      {
+        scope: { kind: "repo", scopeKey: `repo:${CANONICAL}` },
+        turn: 0,
+        purpose: "agent",
+        beforeAnsweredTurn: true,
+        reason: "truncated",
+        detail: null,
+      },
+    ]);
     expect(model.turns).toHaveLength(1);
     // The cut answer was paid for, and the scope's trajectory says so.
     expect(row.stageTokens?.curator).toEqual({ input: 10, output: 5 });

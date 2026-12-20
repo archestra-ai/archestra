@@ -1,17 +1,25 @@
 import { rm } from "node:fs/promises";
 import { curatorAgentSystemPrompt } from "@archestra/dreamer-rs";
-import type { DreamerCuratorScopeOutcome } from "@archestra/shared/dreamer";
 import config from "@/config";
 import logger from "@/logging";
 import type { CanonicalRepo } from "@/models/dreamer-canonical-repo";
 import DreamerTrajectoryModel from "@/models/dreamer-trajectory";
 import ModelModel from "@/models/model";
+import type {
+  DreamerCuratorFailureReason,
+  DreamerCuratorKeptOutcome,
+  DreamerCuratorScopeFailure,
+  DreamerCuratorScopeRef,
+} from "@/types/dreamer";
 import {
   type CuratorChatParams,
+  type CuratorFailedAt,
+  type CuratorRunFailure,
   type CuratorRunResult,
   resolveCuratorAgentBinary,
   runCuratorAgent,
 } from "../../../dreamer-curator-agent";
+import { DreamerModelFailed } from "../../../dreamer-llm";
 import { materializeRepoCheckout } from "../../../dreamer-repo-checkout";
 import {
   DreamerRunError,
@@ -76,18 +84,136 @@ const SCOPE_CONCURRENCY = 2;
 
 /**
  * What the run says of scopes the curator could not finish, or null. When
- * no scope finished and one failed, the run fails instead.
+ * no scope finished and one failed, the run fails instead. Everyone in the
+ * organization reads it: a repository scope is named with where and why it
+ * failed, a person's own scope only counted.
  */
 function failureNotice(scopes: ScopeProgress[]): string | null {
   const failed = scopes.flatMap((scope) =>
-    scope.outcome?.kind === "failed" ? [scope.outcome.reason] : [],
+    scope.outcome?.kind === "failed" ? [{ scope, outcome: scope.outcome }] : [],
   );
   if (failed.length === 0) return null;
-  const why = unique(failed.map(failureWords)).join("; ");
+  const repo = failed.flatMap(({ scope, outcome }) =>
+    scope.repo !== null ? [repoFailureWords(scope.key, outcome)] : [],
+  );
+  const personal = failed.flatMap(({ scope, outcome }) =>
+    scope.repo === null ? [failureWords(outcome.reason)] : [],
+  );
+  const why = [
+    ...repo,
+    ...(personal.length > 0
+      ? [
+          `${personal.length} personal ${personal.length === 1 ? "part" : "parts"}: ${unique(personal).join(", ")}`,
+        ]
+      : []),
+  ].join("; ");
   if (!scopes.some((scope) => scope.outcome?.kind === "done")) {
     throw new DreamerRunError(`The curator could not finish: ${why}`);
   }
   return `The curator could not finish ${failed.length} of ${scopes.length} parts: ${why}`;
+}
+
+function repoFailureWords(
+  scopeKey: string,
+  outcome: Extract<DreamerCuratorKeptOutcome, { kind: "failed" }>,
+): string {
+  const words = failureWords(outcome.reason);
+  // An outcome kept before failures were attributed says only why.
+  if (!outcome.failure) return `${scopeKey}: ${words}`;
+  const { turn, purpose, detail } = outcome.failure;
+  const at = `turn ${turn}${purpose === null ? "" : ` (${purpose})`}`;
+  return `${scopeKey} at ${at}: ${words}${detail === null ? "" : ` (${detail})`}`;
+}
+
+/** A failure of the scope that ends it, as the run keeps it. */
+function scopeFailure(
+  scope: ScopeProgress,
+  failure: ScopeFailure,
+  at: CuratorFailedAt,
+): DreamerCuratorScopeFailure {
+  return {
+    scope: scopeRef(scope),
+    turn: at.ordinal,
+    purpose: at.purpose,
+    beforeAnsweredTurn: at.beforeAnsweredTurn,
+    ...reasonOf(failure),
+  };
+}
+
+/** The failures that end a scope; the others end the run or start the scope over. */
+type ScopeFailure = Exclude<
+  CuratorRunFailure,
+  { kind: "store_failed" | "spawn_failed" | "brief_withdrawn" }
+>;
+
+function scopeRef(scope: ScopeProgress): DreamerCuratorScopeRef {
+  if (scope.repo !== null) return { kind: "repo", scopeKey: scope.key };
+  if (scope.owner === null) {
+    throw new DreamerRunError(
+      "A curator scope has neither a repository nor a person",
+    );
+  }
+  return { kind: "personal", userId: scope.owner };
+}
+
+/** Why, in the host's own words: never a provider's or the model's message. */
+function reasonOf(failure: ScopeFailure): {
+  reason: DreamerCuratorFailureReason;
+  detail: string | null;
+} {
+  switch (failure.kind) {
+    case "model_failed":
+      return {
+        reason: failure.kind,
+        // Its message is built from status codes and error names alone.
+        detail: bounded(
+          failure.cause instanceof DreamerModelFailed
+            ? failure.cause.message
+            : errorTokens(failure.cause),
+        ),
+      };
+    case "host_tool_failed":
+      return {
+        reason: failure.kind,
+        detail: bounded(
+          `${failure.tool}: ${errorTokens(failure.cause) ?? "failed"}`,
+        ),
+      };
+    case "protocol":
+      return { reason: failure.kind, detail: bounded(failure.detail) };
+    case "exited":
+      return {
+        reason: failure.kind,
+        detail: bounded(
+          failure.signal !== null
+            ? `signal ${failure.signal}`
+            : `exit code ${failure.code}`,
+        ),
+      };
+    case "truncated":
+    case "timed_out":
+    case "aborted":
+    case "invalid_output":
+    case "foreign_frame":
+      return { reason: failure.kind, detail: null };
+  }
+}
+
+function errorTokens(error: unknown): string | null {
+  const said = [errorName(error), errorCode(error)].filter(
+    (part) => part !== undefined,
+  );
+  return said.length > 0 ? said.join(", ") : null;
+}
+
+/** A detail's longest length: a protocol detail may name a tool the model made up. */
+const DETAIL_MAX_CHARS = 200;
+
+function bounded(detail: string | null): string | null {
+  if (detail === null) return null;
+  return detail.length > DETAIL_MAX_CHARS
+    ? `${detail.slice(0, DETAIL_MAX_CHARS - 1)}…`
+    : detail;
 }
 
 function failureWords(kind: string): string {
@@ -294,9 +420,9 @@ async function endScopeAgent(
     // A turn the run could not account for is the run's failure, not the scope's.
     if (result.failure.kind === "store_failed") throw result.failure.cause;
   }
-  const outcome: DreamerCuratorScopeOutcome = result.ok
+  const outcome: DreamerCuratorKeptOutcome = result.ok
     ? { kind: "done", skipped: result.output.skipped }
-    : { kind: "failed", reason: result.failure.kind };
+    : scopeFailed(scope, result.failure, result.at);
   scope.outcome = outcome;
   await host.logOutcome(outcome);
   logger.info(
@@ -304,6 +430,7 @@ async function endScopeAgent(
       runId: run.runId,
       scope: scope.key,
       outcome: scope.outcome.kind,
+      ...(outcome.kind === "failed" ? { failure: outcome.failure } : {}),
       routed: scope.receipts.filter(
         (r) => r.tool === "submit_proposal" && r.routed,
       ).length,
@@ -311,4 +438,26 @@ async function endScopeAgent(
     "[dreamer] The curator finished a scope",
   );
   await save();
+}
+
+function scopeFailed(
+  scope: ScopeProgress,
+  failure: CuratorRunFailure,
+  at: CuratorFailedAt,
+): DreamerCuratorKeptOutcome {
+  switch (failure.kind) {
+    // Handled before an outcome is kept: they never end a scope.
+    case "store_failed":
+    case "spawn_failed":
+    case "brief_withdrawn":
+      throw new DreamerRunError(
+        `The curator scope ended unexpectedly (${failure.kind})`,
+      );
+    default:
+      return {
+        kind: "failed",
+        reason: failure.kind,
+        failure: scopeFailure(scope, failure, at),
+      };
+  }
 }

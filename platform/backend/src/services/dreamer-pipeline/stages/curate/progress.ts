@@ -1,10 +1,8 @@
 import type * as Wire from "@archestra/dreamer-rs/wire";
-import type {
-  DreamerChangeKind,
-  DreamerCuratorScopeOutcome,
-} from "@archestra/shared/dreamer";
+import type { DreamerChangeKind } from "@archestra/shared/dreamer";
 import { type DreamerPieceId, dreamerPieceId } from "@/models/dreamer-evidence";
 import type { DreamerDismissedIntent } from "@/models/dreamer-feedback";
+import type { DreamerCuratorKeptOutcome } from "@/types/dreamer";
 import type {
   CompactionFailure,
   CuratorTurnRecord,
@@ -57,7 +55,7 @@ export type ScopeProgress = {
 };
 
 type ScopeOutcome =
-  | DreamerCuratorScopeOutcome
+  | DreamerCuratorKeptOutcome
   | { kind: "abstained"; reason: string };
 
 export type Receipt =

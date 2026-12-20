@@ -772,12 +772,16 @@ fn apps(listed: &[Listed], check: Option<&Check>, sources: &Sources<'_>) -> Vec<
             let status = match sources.runs.app(app.id).or(in_operation) {
                 // A connect of no single app says "Connecting" of every
                 // client until its own status names the ones it works on.
-                // A client that the menu does not list (not on this
-                // computer, not offered) stays off it: the run does not set
-                // it up.
+                // Meanwhile a client that the menu does not list (not on
+                // this computer, not offered) stays off it, and a connected
+                // one stays connected: the run has not touched them.
                 Some(busy) if !operating && sources.runs.connects_all() => {
                     let resting = resting();
-                    if unlisted(&resting) { resting } else { busy }
+                    if unlisted(&resting) || resting == AppStatus::Connected {
+                        resting
+                    } else {
+                        busy
+                    }
                 }
                 Some(busy) => busy,
                 None => resting(),

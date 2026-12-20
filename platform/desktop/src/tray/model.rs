@@ -1537,6 +1537,13 @@ fn app_line(app: &AppLine, signs: bool) -> Option<Entry> {
         return None;
     }
     let (sign, words) = app_face(app)?;
+    // The line is a switch: a connected client is on, also while a step of
+    // its setup needs the person. Its help says what.
+    let sign = if app.status == AppStatus::Connected {
+        Sign::On
+    } else {
+        sign
+    };
     let label = if signs {
         app.label.to_owned()
     } else {
@@ -2155,8 +2162,8 @@ mod tests {
 
     /// While a run connects the host, its line says so with the sign of
     /// work, and pulses. Every other line is a switch, on or off: a client
-    /// in the run, one that waits for its sign-in, a starting or failed MCP
-    /// server.
+    /// in the run is off, a connected one that waits for its sign-in is on,
+    /// a starting or failed MCP server is off.
     #[test]
     fn only_the_host_shows_a_connection_in_work() {
         let mut waits = app("codex", "Codex", AppStatus::Connected);
@@ -2212,7 +2219,7 @@ mod tests {
             [
                 ("acme.example.com".to_owned(), Sign::Working, true),
                 ("Claude Code".to_owned(), Sign::Off, false),
-                ("Codex".to_owned(), Sign::Off, false),
+                ("Codex".to_owned(), Sign::On, false),
                 ("OpenCode".to_owned(), Sign::On, false),
                 ("files".to_owned(), Sign::On, false),
                 ("git".to_owned(), Sign::Off, false),
@@ -4114,23 +4121,20 @@ mod tests {
             let line = clients(&state)[0].clone();
             line.split(" -> ").next().unwrap_or_default().to_owned()
         };
+        // A connected client is on, also while its sign-in or a step of its
+        // setup needs the person, or a step failed: its help says what.
         assert_eq!(line(AppStatus::Connected, None), "[codex On] Codex");
         assert_eq!(
             line(AppStatus::Connected, Some(setup("Needed", false))),
-            "[codex Needs] Codex"
+            "[codex On] Codex"
         );
-        // A step that needs the person, with the sign-in done: the client
-        // is no greener than its steps. A step that failed is red.
         assert_eq!(
             line(AppStatus::Connected, Some(setup("Signed in", true))),
-            "[codex Needs] Codex"
+            "[codex On] Codex"
         );
         let mut failed = setup("Signed in", true);
         failed.steps[0] = Step::of("Tools", "Failed", Sign::Failed);
-        assert_eq!(
-            line(AppStatus::Connected, Some(failed)),
-            "[codex Failed] Codex"
-        );
+        assert_eq!(line(AppStatus::Connected, Some(failed)), "[codex On] Codex");
         for status in [
             AppStatus::NotConnected,
             AppStatus::Remembered,
@@ -4172,7 +4176,7 @@ mod tests {
             clients(&steps),
             [
                 // Each client is one line: its sign says its state.
-                "[claude-code Needs] Claude Code -> Open { app: \"claude-code\" }",
+                "[claude-code On] Claude Code -> Open { app: \"claude-code\" }",
                 "[codex Working] Codex",
                 "[cursor Off] Cursor",
             ]

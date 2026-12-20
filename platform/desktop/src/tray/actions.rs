@@ -1129,11 +1129,6 @@ fn choose_part(part: crate::connect::plan::Part, on: bool, seams: &Seams<'_>) {
     if let Some(context) = &context {
         arguments.extend(["--context", &context.name]);
     }
-    // A part turned on connects it on every client.
-    let _joining = context
-        .as_ref()
-        .filter(|_| on)
-        .map(|context| seams.runs.join(&context.base_url));
     // Never an approval in the browser from a switch.
     arguments.push("--grant-only");
     let ran = run(seams, &arguments, &cancel);
@@ -1235,7 +1230,6 @@ pub fn auto_connect(check: &Check, memory: &AutoConnect, seams: &Seams<'_>) -> b
     let Some(_running) = seams.runs.begin(Job::Clients, cancel.clone()) else {
         return false;
     };
-    let _joining = seams.runs.join(&context.base_url);
     tracing::info!(apps = ?waiting, "the tray icon connects the apps that wait, with the sign-in");
     // Each app that waits by its name: `--all` would also bring back an app
     // that the person disconnected.
@@ -1368,9 +1362,6 @@ pub fn auto_link_bridge(
     let Some(_running) = seams.runs.begin(Job::Bridge, Cancel::default()) else {
         return false;
     };
-    // The link connects this computer to the host: the icon and the line
-    // of the host say so, as for a start from the menu.
-    let _joining = seams.runs.join(&base_url);
     let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -1538,8 +1529,10 @@ fn connect_run(
     else {
         return busy(seams);
     };
-    // The icon and the line of the host say the connect until it ends.
-    let _joining = seams.runs.join(&context.base_url);
+    // A connect of a host that is not connected yet: the icon and the line
+    // of the host say so until it ends. A connect on the connected host
+    // works on its clients only, whose lines are on or off.
+    let _joining = (!is_connected(home, &context.name)).then(|| seams.runs.join(&context.base_url));
     // A client that the deployment keeps the setup of connects with no
     // approval: its status shows none.
     let start = match app {
@@ -1616,7 +1609,6 @@ fn sign_in(app: &'static App, seams: &Seams<'_>) {
     let Some(_running) = seams.runs.begin(Job::SignIn(app.id), cancel.clone()) else {
         return busy(seams);
     };
-    let _joining = current(home).map(|context| seams.runs.join(&context.base_url));
     let product = product_of_app(home, app);
     let recorded = receipt::load(home, app.id)
         .ok()
@@ -1803,7 +1795,6 @@ fn toggle_part(app: &'static App, part: crate::connect::plan::Part, on: bool, se
     let Some(_running) = seams.runs.begin(job, cancel.clone()) else {
         return busy(seams);
     };
-    let _joining = on.then(|| seams.runs.join(&context.base_url));
     let start = if on {
         RunStatus::connect_again((app.id, app.label), &product)
     } else {
@@ -1965,8 +1956,11 @@ fn operate(operation: &Operation<'_>, said: Option<Said>, seams: &Seams<'_>) -> 
     // The line of the host says what the run does to it meanwhile.
     let _host = match operation {
         Operation::Disconnect(_) => Some(seams.runs.leave(&context.base_url)),
-        Operation::Connect(_) | Operation::SignIn(_) | Operation::ConnectAll(_) => {
-            Some(seams.runs.join(&context.base_url))
+        Operation::Connect(_) | Operation::SignIn(_) => Some(seams.runs.join(&context.base_url)),
+        // "Connect all" connects a host that is disconnected, with its
+        // clients; on the connected host it works on the clients only.
+        Operation::ConnectAll(_) => {
+            (!is_connected(home, &context.name)).then(|| seams.runs.join(&context.base_url))
         }
     };
     let tracked = seams.runs.statuses().put(
@@ -2104,12 +2098,6 @@ fn bridge(job: Job, fallback: &str, cancel: Cancel, seams: &Seams<'_>) {
     let Some(_running) = seams.runs.begin(job, cancel.clone()) else {
         return busy(seams);
     };
-    // A start links this computer to the host, with an approval in the
-    // browser the first time: the icon and the line of the host say so.
-    let _joining = (job == Job::BridgeStart)
-        .then(|| current(seams.env.home()))
-        .flatten()
-        .map(|context| seams.runs.join(&context.base_url));
     let ran = run(seams, &["bridge", command], &cancel);
     if !ran.succeeded() && !cancel.asked() {
         seams.desktop.notify(Notice::failed(&ran, fallback));
@@ -6728,13 +6716,20 @@ mod tests {
                 .status
                 .clone()
         };
+        // Codex is connected to the current host: the run has not touched
+        // it yet, so it stays connected.
+        write_receipt(home.path(), "codex", "https://acme.example.com", "setup");
         let _all = test
             .runs
             .begin(Job::Connect(None), Cancel::asking())
             .expect("free");
         let state = read();
         assert_eq!(status(&state, "claude-code"), AppStatus::Connecting);
-        for app in apps::APPS.iter().filter(|app| app.id != "claude-code") {
+        assert_eq!(status(&state, "codex"), AppStatus::Connected);
+        for app in apps::APPS
+            .iter()
+            .filter(|app| !["claude-code", "codex"].contains(&app.id))
+        {
             assert_eq!(
                 status(&state, app.id),
                 AppStatus::NotInstalled,
@@ -6756,57 +6751,71 @@ mod tests {
             })
             .filter(|label| apps::APPS.iter().any(|app| label.starts_with(app.label)))
             .collect();
-        assert_eq!(listed, ["Claude Code · Connecting"]);
+        assert_eq!(listed, ["Claude Code · Connecting", "Codex · Connected"]);
     }
 
-    /// The connect of a link (the Connect button of the deployment's page,
-    /// the first thing on a new computer) shows on the icon and on the line
-    /// of its host from the start to the end of the run, as a connect from
-    /// the menu does.
+    /// The connect of a link to a host that is not connected (the Connect
+    /// button of the deployment's page, the first thing on a new computer)
+    /// shows on the icon and on the line of its host from the start to the
+    /// end of the run. On the connected host, a connect works on the clients
+    /// only: the icon and the host keep their state.
     #[test]
-    fn the_connect_of_a_link_shows_on_the_icon_and_the_host() {
+    fn the_connect_of_a_link_shows_on_the_icon_and_the_host_it_connects() {
         let home = home();
         let test = Test::new(home.path());
-        let (started, wait) = std::sync::mpsc::channel();
-        let (go, gone) = std::sync::mpsc::channel::<()>();
-        let program = Scripted::new(home.path()).then(move |_, _| {
-            started.send(()).expect("started");
-            gone.recv().expect("the test goes on");
-            said(0, &[])
-        });
-        let person = Person::default();
         let base_url = "https://acme.example.com";
-        let face = || {
-            super::super::snapshot::face(
-                home.path(),
-                None,
-                test.runs
-                    .host()
-                    .as_ref()
-                    .map(|(base_url, run)| (base_url.as_str(), *run)),
-            )
+        let set_disconnected = |disconnected: bool| {
+            let mut contexts = contexts::load(home.path()).ready().expect("contexts");
+            contexts.disconnected = disconnected;
+            contexts::save(home.path(), &contexts).expect("contexts");
         };
-        std::thread::scope(|scope| {
-            // Here, so that a failed check drops it and the run ends: the
-            // test fails and does not wait for ever.
-            let go = go;
-            let worker = scope.spawn(|| {
-                follow_link(
-                    "archestra://connect?url=https%3A%2F%2Facme.example.com",
-                    &test.seams(&program, &person),
-                );
+        // What the icon and the host say while the connect of the link runs.
+        let during_the_run = || {
+            let (started, wait) = std::sync::mpsc::channel();
+            let (go, gone) = std::sync::mpsc::channel::<()>();
+            let program = Scripted::new(home.path()).then(move |_, _| {
+                started.send(()).expect("started");
+                gone.recv().expect("the test goes on");
+                said(0, &[])
             });
-            wait.recv().expect("the run started");
-            assert_eq!(
-                test.runs.host(),
-                Some((base_url.to_owned(), HostRun::Connecting))
-            );
-            assert_eq!(face().health, model::Health::Connecting);
-            go.send(()).expect("the run ends");
-            worker.join().expect("the run");
-        });
+            let person = Person::default();
+            std::thread::scope(|scope| {
+                // Here, so that a failed check drops it and the run ends:
+                // the test fails and does not wait for ever.
+                let go = go;
+                let worker = scope.spawn(|| {
+                    follow_link(
+                        "archestra://connect?url=https%3A%2F%2Facme.example.com",
+                        &test.seams(&program, &person),
+                    );
+                });
+                wait.recv().expect("the run started");
+                let host = test.runs.host();
+                let face = super::super::snapshot::face(
+                    home.path(),
+                    None,
+                    host.as_ref()
+                        .map(|(base_url, run)| (base_url.as_str(), *run)),
+                );
+                go.send(()).expect("the run ends");
+                worker.join().expect("the run");
+                (host, face.health)
+            })
+        };
+
+        set_disconnected(true);
+        assert_eq!(
+            during_the_run(),
+            (
+                Some((base_url.to_owned(), HostRun::Connecting)),
+                model::Health::Connecting
+            )
+        );
         assert_eq!(test.runs.host(), None);
-        assert_eq!(program.runs().len(), 1, "{:?}", program.runs());
+
+        set_disconnected(false);
+        let (host, _) = during_the_run();
+        assert_eq!(host, None);
     }
 
     /// An update of the tray icon that did not install is tried again in

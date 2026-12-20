@@ -228,7 +228,7 @@ const dreamerRoutes: FastifyPluginAsyncZod = async (fastify) => {
         operationId: RouteId.PutDreamerUserSettings,
         hide: true,
         description:
-          "Replace the caller's own steering for the Curator of their personal changes; the next run reads it.",
+          "Replace the caller's own steering for the Curator of their personal changes; the next run reads it. Dreamer admins can read it in that run's curator trajectory.",
         tags: ["Dreamer"],
         body: PutDreamerUserSettingsBodySchema,
         response: constructResponseSchema(DreamerUserSettingsSchema),

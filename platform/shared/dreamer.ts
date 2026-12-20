@@ -387,7 +387,11 @@ export const DreamerSettingsSchema = DreamerSettingsFieldsSchema.extend(
 });
 export type DreamerSettings = z.infer<typeof DreamerSettingsSchema>;
 
-/** A person's own steering for the Curator of their personal scope. */
+/**
+ * A person's own steering for the Curator of their personal scope. A run
+ * keeps the copy it started with, in its brief, which Dreamer admins can
+ * read in the curator trajectory.
+ */
 export const DreamerUserSettingsSchema = z.object({
   instructions: z.string().nullable(),
   updatedAt: z.date().nullable(),

@@ -103,6 +103,15 @@
   --color-terminal-emphasis: var(--terminal-emphasis);
   --color-terminal-success: var(--terminal-success);
   --color-terminal-destructive: var(--terminal-destructive);
+  --color-banner-info-bg: var(--banner-info-bg);
+  --color-banner-info-border: var(--banner-info-border);
+  --color-banner-info-text: var(--banner-info-text);
+  --color-banner-warning-bg: var(--banner-warning-bg);
+  --color-banner-warning-border: var(--banner-warning-border);
+  --color-banner-warning-text: var(--banner-warning-text);
+  --color-banner-critical-bg: var(--banner-critical-bg);
+  --color-banner-critical-border: var(--banner-critical-border);
+  --color-banner-critical-text: var(--banner-critical-text);
 }
 
 /* Base styles and defaults - theme classes override --radius */
@@ -194,6 +203,19 @@
      fill in every theme; terminal-surface.test.ts checks it. */
   --sidebar-attention-foreground: color-mix(in oklab, var(--destructive) 55%, black);
   --sidebar-attention: color-mix(in oklab, var(--destructive) 12%, var(--sidebar));
+
+  /* The site announcement's tones (components/site-announcement.tsx). Fixed
+     values, not the theme's: an announcement never takes the brand colours,
+     and every text/background pair here passes 4.5:1. */
+  --banner-info-bg: #f2fbff;
+  --banner-info-border: #c8eaff;
+  --banner-info-text: #004f8c;
+  --banner-warning-bg: #fff8ee;
+  --banner-warning-border: #ffdeb6;
+  --banner-warning-text: #7b3900;
+  --banner-critical-bg: #fff5f2;
+  --banner-critical-border: #ffd0c7;
+  --banner-critical-text: #94000c;
 }
 
 html.dark {
@@ -205,6 +227,15 @@ html.dark {
   --sidebar-raised: var(--sidebar);
   --sidebar-raised-edge: color-mix(in oklab, var(--sidebar-foreground) 26%, var(--sidebar));
   --sidebar-attention-foreground: color-mix(in oklab, var(--destructive) 55%, white);
+  --banner-info-bg: #011f3b;
+  --banner-info-border: #003665;
+  --banner-info-text: #a8d9ff;
+  --banner-warning-bg: #331500;
+  --banner-warning-border: #582600;
+  --banner-warning-text: #ffd297;
+  --banner-critical-bg: #3f0204;
+  --banner-critical-border: #6b0005;
+  --banner-critical-text: #ffb4a8;
 }
 
 @layer base {

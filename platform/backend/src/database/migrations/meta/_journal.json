@@ -4978,6 +4978,13 @@
       "when": 1797718789266,
       "tag": "0710_public_kang",
       "breakpoints": true
+    },
+    {
+      "idx": 711,
+      "version": "7",
+      "when": 1797781330119,
+      "tag": "0711_lean_freak",
+      "breakpoints": true
     }
   ]
 }

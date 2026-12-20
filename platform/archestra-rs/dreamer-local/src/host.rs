@@ -12,8 +12,9 @@ use dreamer_core::eligibility::TeamFloor;
 use dreamer_core::fit::{Edit, LineRange};
 use dreamer_core::later_edit::{self, BlameCheck, RangeBlame};
 use dreamer_core::sink::{
-    self, BatchContext, ChangeKind, ContentHash, Destination, FrozenTarget, GroundingKind, OwnerId,
-    PersonalPath, PieceKey, ProposalDraft, RepoPath, Resolved, Routed, SinkLedger, TargetRef,
+    self, BatchContext, ChangeKind, ContentHash, Destination, FrozenTarget, GroundingKind,
+    IntentKey, OwnerId, PersonalPath, PieceKey, ProposalDraft, RepoPath, Resolved, Routed,
+    SinkLedger, TargetRef,
 };
 use dreamer_curator_agent::ipc::{
     self, BearerToken, ChatTurnReply, ChatTurnRequest, HostToolName, HostToolRequest,
@@ -90,6 +91,9 @@ pub struct ScopeHost {
     blamed: BTreeMap<(RepoPath, LineRange), Option<String>>,
     /// When each of the person's own files last changed, read with its pinned text.
     modified: BTreeMap<PersonalPath, String>,
+    /// The issues earlier scopes of the run handed off: a person's handoff has one issue key
+    /// whichever repository scope routes it.
+    handed_off: BTreeSet<IntentKey>,
     pub log: ScopeLog,
 }
 
@@ -100,6 +104,7 @@ impl ScopeHost {
         owner: OwnerId,
         snapshot: Option<Arc<Snapshot>>,
         modified: BTreeMap<PersonalPath, String>,
+        handed_off: BTreeSet<IntentKey>,
     ) -> Self {
         Self {
             repo: ctx.checkout.as_ref().map(|c| c.repo.clone()),
@@ -112,6 +117,7 @@ impl ScopeHost {
             looked_up: BTreeSet::new(),
             blamed: BTreeMap::new(),
             modified,
+            handed_off,
             log: ScopeLog::default(),
         }
     }
@@ -323,12 +329,15 @@ impl ScopeHost {
             }
         };
         // A handoff takes no ledger room, so only its issue keeps a run from handing the same
-        // problem to the same owner twice; as the hosted Curator does.
+        // problem to the same owner twice, in this scope or an earlier one; as the hosted
+        // Curator does.
         let repeated = |r: &sink::Routed| {
             r.change == ChangeKind::Handoff
-                && self.log.routed.iter().any(|p| {
-                    p.routed.change == ChangeKind::Handoff && p.routed.intent_key == r.intent_key
-                })
+                && (self.handed_off.contains(&r.intent_key)
+                    || self.log.routed.iter().any(|p| {
+                        p.routed.change == ChangeKind::Handoff
+                            && p.routed.intent_key == r.intent_key
+                    }))
         };
         match routed {
             Ok(routed) if repeated(&routed) => reject(
@@ -778,5 +787,91 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(other.cache_breakpoints, CacheBreakpoints::None);
+    }
+
+    /// Two pieces of the person's, behind one insight: what a personal handoff rests on.
+    fn personal_ctx() -> BatchContext {
+        let piece = |day: &str| {
+            json!({
+                "owner": crate::local::OWNER,
+                "day": day,
+                "repo": "",
+                "friction": {"tool_errors": 2, "user_interruptions": 1},
+                "evidence": "reran the suite by hand with DEMO_STRICT_MODE set",
+            })
+        };
+        serde_json::from_value(json!({
+            "org": "local",
+            "run_day": "2026-12-03",
+            "citations": {"sess-a": piece("2026-12-01"), "sess-b": piece("2026-12-02")},
+            "insights": {"I001": ["sess-a", "sess-b"]},
+            "insight_problems": {"I001": ["sess-a", "sess-b"]},
+            "corpus": {"eligible_pieces": 2, "uploaders": 1},
+            "weight": dreamer_core::weight::WeightConfig::default(),
+            "batch_budget_tokens": 4000,
+            "checkout": null,
+        }))
+        .unwrap()
+    }
+
+    /// A scope's host that hands the person the same issue off.
+    fn hand_off(handed_off: BTreeSet<IntentKey>) -> (SubmitProposalResult, ScopeHost) {
+        let mut host = ScopeHost::new(
+            personal_ctx(),
+            TeamFloor::local(std::num::NonZeroU32::MIN),
+            OwnerId(crate::local::OWNER.to_owned()),
+            None,
+            BTreeMap::new(),
+            handed_off,
+        );
+        let resolved = host.resolve_target(
+            serde_json::from_value(json!({
+                "target": {"kind": "personal_handoff"},
+                "citations": ["sess-a", "sess-b"],
+            }))
+            .unwrap(),
+        );
+        assert!(
+            matches!(resolved, ResolveTargetResult::ResolvedScope { .. }),
+            "{resolved:?}"
+        );
+        let submitted = host.submit_proposal(
+            serde_json::from_value(json!({
+                "insight_ids": ["I001"],
+                "change": "handoff",
+                "target": {"kind": "personal_handoff"},
+                "edits": [],
+                "handoff": {
+                    "title": "Make strict mode the default",
+                    "owner": "human",
+                    "problem": "The suite passes without strict mode and is rerun by hand.",
+                    "recommended_action": "Set DEMO_STRICT_MODE in the shell profile.",
+                    "done_condition": "A plain test run fails on flaky mocks.",
+                },
+                "citations": ["sess-a", "sess-b"],
+                "grounding": [{"kind": "env", "value": "DEMO_STRICT_MODE"}],
+                "rationale": "The person set the flag by hand on every rerun.",
+            }))
+            .unwrap(),
+        );
+        (submitted, host)
+    }
+
+    #[test]
+    fn a_handoff_an_earlier_scope_of_the_run_accepted_is_a_duplicate() {
+        let (first, host) = hand_off(BTreeSet::new());
+        assert!(
+            matches!(first, SubmitProposalResult::Accepted { .. }),
+            "{first:?}"
+        );
+        let accepted = BTreeSet::from([host.log.routed[0].routed.intent_key.clone()]);
+        let (again, host) = hand_off(accepted);
+        assert!(
+            matches!(&again, SubmitProposalResult::Rejected { .. }),
+            "{again:?}"
+        );
+        assert!(host.log.routed.is_empty());
+        let codes: Vec<&str> = host.log.rejected.iter().map(|t| t.code.as_str()).collect();
+        assert_eq!(codes, ["duplicate_handoff"]);
     }
 }

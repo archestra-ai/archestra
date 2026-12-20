@@ -17,7 +17,9 @@ use dreamer_core::lanes::{
     Embeddings, ItemVector, LaneConfig, LanePlan, LanesInput, LanesOutcome, plan_lanes,
 };
 use dreamer_core::partition::InsightId;
-use dreamer_core::sink::{BatchContext, CorpusStats, LivePiece, OrgId, OwnerId, PersonalPath};
+use dreamer_core::sink::{
+    BatchContext, ChangeKind, CorpusStats, IntentKey, LivePiece, OrgId, OwnerId, PersonalPath,
+};
 use dreamer_core::weight::{PieceFriction, TokenBudget, WeightConfig, WeightInputs, weight};
 use dreamer_core::{
     AgentScope, CanonicalRepo, Entry, EntryKind, EntryOrigin, GrouperLaneInput, GrouperState,
@@ -644,10 +646,19 @@ async fn run_stages<L: Llm>(
     );
     let mut outcomes = Vec::new();
     if !leftovers_go_personal && !personal.is_empty() {
-        outcomes.push(curation.scope(None, &personal, Vec::new()).await?);
+        outcomes.push(
+            curation
+                .scope(None, &personal, Vec::new(), BTreeSet::new())
+                .await?,
+        );
     }
     for (repo, members) in &by_repo {
-        outcomes.push(curation.scope(repo.as_ref(), members, Vec::new()).await?);
+        let handed_off = handed_off(&outcomes);
+        outcomes.push(
+            curation
+                .scope(repo.as_ref(), members, Vec::new(), handed_off)
+                .await?,
+        );
     }
     if leftovers_go_personal {
         let carried: BTreeSet<String> = outcomes.iter().flat_map(leftovers).collect();
@@ -665,7 +676,8 @@ async fn run_stages<L: Llm>(
             }
             false => {
                 let carried = carried.into_iter().collect();
-                outcomes.push(curation.scope(None, &members, carried).await?);
+                let handed_off = handed_off(&outcomes);
+                outcomes.push(curation.scope(None, &members, carried, handed_off).await?);
             }
         }
     }
@@ -716,6 +728,16 @@ async fn run_stages<L: Llm>(
         insights,
         scopes: outcomes,
     })
+}
+
+/// The issues the scopes so far handed off.
+fn handed_off(outcomes: &[ScopeOutcome]) -> BTreeSet<IntentKey> {
+    outcomes
+        .iter()
+        .flat_map(|o| &o.log.routed)
+        .filter(|p| p.routed.change == ChangeKind::Handoff)
+        .map(|p| p.routed.intent_key.clone())
+        .collect()
 }
 
 fn kind_name(kind: InsightKind) -> &'static str {
@@ -882,12 +904,14 @@ struct Curation<'a, L> {
 
 impl<L: Llm> Curation<'_, L> {
     /// Curates `members` in a repository's scope, or the person's own (`None`). `carried` names
-    /// the members a repository scope left over.
+    /// the members a repository scope left over; `handed_off`, the issues earlier scopes handed
+    /// off.
     async fn scope(
         &self,
         repo: Option<&CanonicalRepo>,
         members: &[&Prepared],
         carried: Vec<String>,
+        handed_off: BTreeSet<IntentKey>,
     ) -> Result<ScopeOutcome, StoreError> {
         let scope = repo
             .cloned()
@@ -997,6 +1021,7 @@ impl<L: Llm> Curation<'_, L> {
                 carried,
                 floor: self.floor,
                 modified: self.personal.modified.clone(),
+                handed_off,
             },
             trajectory.as_ref(),
         )
@@ -1440,6 +1465,7 @@ struct ScopeWork {
     floor: TeamFloor,
     /// When each of the person's own files last changed.
     modified: BTreeMap<PersonalPath, String>,
+    handed_off: BTreeSet<IntentKey>,
 }
 
 async fn curate<L: Llm>(
@@ -1457,6 +1483,7 @@ async fn curate<L: Llm>(
         carried,
         floor,
         modified,
+        handed_off,
     } = work;
     let ids: Vec<String> = insights.iter().map(|b| b.insight_id.0.clone()).collect();
     let corpus_stats = json!({
@@ -1474,6 +1501,7 @@ async fn curate<L: Llm>(
         OwnerId(OWNER.to_owned()),
         snapshot.clone(),
         modified,
+        handed_off,
     )));
     let dir = format!("curator/{}", slug(&scope_name(repo)));
     config.artifacts.write(

@@ -508,9 +508,35 @@ def check_upgrade_guide(gh, plan):
         plan.notes.append(f"finish {guide} on {plan.branch} and remove draft: true before merging the {plan.version} PR")
 
 
+# Release-line workflows that mint a GitHub App token through workload
+# federation. A policy trusts one workflow file on one branch, and there is no
+# API for policies: a person adds them to the App in its settings (Credentials
+# → Workload federation) once the branch exists, and deletes them when the
+# line is retired.
+FEDERATED_WORKFLOWS = (
+    ("archestra-releaser", "release-please", ("push", "workflow_dispatch")),
+    ("archestra-releaser", "release-finalize", ("workflow_dispatch",)),
+    ("archestra-automation-bot", "docs-refresh", ("workflow_dispatch",)),
+)
+
+
+def federation_policies(branch):
+    return [
+        f"{app}: archestra-{workflow}-{branch.replace('/', '-')} trusts .github/workflows/{workflow}.yml "
+        f"on {branch} ({', '.join(events)})"
+        for app, workflow, events in FEDERATED_WORKFLOWS
+    ]
+
+
 def cut(gh, plan):
     if not plan.branch_sha:
         create_branch(gh, plan)
+    print(
+        f"Before approving the pull requests below, add these workload federation policies; without them "
+        f"{plan.branch}'s release runs cannot sign in:"
+    )
+    for policy in federation_policies(plan.branch):
+        print(f"  {policy}")
     if not plan.label_done:
         previous = gh.get(f"labels/{quote(f'backport release/{line_name(plan.previous)}', safe='')}")
         gh.api("labels", {
@@ -659,7 +685,9 @@ def handoff(gh, line):
         )
         gh.api(f"pulls/{pull['number']}", {"state": "closed"}, method="PATCH")
         print(f"Closed #{pull['number']} {pull['title']}")
-    print(f"{previous} is read-only and has no open pull requests")
+    print(f"{previous} is read-only and has no open pull requests. Delete its workload federation policies:")
+    for policy in federation_policies(previous):
+        print(f"  {policy}")
 
 
 def unported_backports(gh, previous, branch, cut_from):

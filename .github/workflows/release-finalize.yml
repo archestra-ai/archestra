@@ -50,7 +50,7 @@ jobs:
     uses: archestra-ai/.github/.github/workflows/release-finalize.yml@e4b8b7cb0f96d4bc4b66bf76f0ce2d770402ce9b # v2.0.0
     with:
       client-id: ${{ vars.ARCHESTRA_PLATFORM_RELEASER_GITHUB_APP_CLIENT_ID }}
-      # main and release/* only: archestra-releaser's federation policies trust no other branch.
+      # main and release/* only: archestra-platform-releaser's federation policies trust no other branch.
       environment: releaser
       project: archestra
       release-workflow: .github/workflows/release-please.yml

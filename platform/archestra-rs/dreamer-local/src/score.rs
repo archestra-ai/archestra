@@ -6,7 +6,9 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use dreamer_core::evidence::InsightEvidence;
 use dreamer_core::fit::Edit;
+use dreamer_core::partition::InsightId;
 use dreamer_core::sink::{HandoffOwner, Routed};
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
@@ -17,22 +19,19 @@ use crate::dreamer_decisions::{
     ScoreFlags, ScoreState, actionable_quality, head_chars, review_score,
 };
 use crate::host::Proposal;
+use crate::pipeline::kind_name;
 use crate::triage::cost_of;
 use crate::writer::{change_name, target_of};
 
-/// What a score reads of an insight a proposal cites.
-pub struct CitedInsight {
-    pub kind: &'static str,
-    pub what: String,
-    pub description: String,
-}
+/// The scope's insights a proposal may cite, by id.
+pub type ScopeInsights<'a> = BTreeMap<&'a InsightId, &'a InsightEvidence>;
 
 /// Scores each of `proposals` in place, `SCORE_CONCURRENCY` at a time; one whose call fails
 /// keeps no score.
 pub async fn score_proposals(
     client: &Arc<DecisionClient>,
     proposals: &mut [Proposal],
-    insights: &BTreeMap<String, CitedInsight>,
+    insights: &ScopeInsights<'_>,
 ) {
     let gate = Arc::new(Semaphore::new(SCORE_CONCURRENCY));
     let mut tasks = JoinSet::new();
@@ -81,7 +80,7 @@ async fn score_one(
 }
 
 /// The state a proposal is scored on, each long field cut to its head.
-fn score_state(routed: &Routed, insights: &BTreeMap<String, CitedInsight>) -> ScoreState {
+fn score_state(routed: &Routed, insights: &ScopeInsights<'_>) -> ScoreState {
     let cut = |text: String| head_chars(&text, SCORE_MAX_FIELD_CHARS).to_owned();
     ScoreState {
         change_kind: change_name(routed.change).to_owned(),
@@ -129,14 +128,19 @@ fn change_text(routed: &Routed) -> String {
 }
 
 /// The insights the proposal rests on, and how many pieces support it.
-fn evidence_text(routed: &Routed, insights: &BTreeMap<String, CitedInsight>) -> String {
+fn evidence_text(routed: &Routed, insights: &ScopeInsights<'_>) -> String {
     let seen = format!(
         "Seen in {} of {} sessions.",
         routed.support.supporting, routed.support.eligible
     );
     let cited = routed.insight_ids.iter().filter_map(|id| {
-        let i = insights.get(&id.0)?;
-        Some(format!("{}: {}\n{}", i.kind, i.what, i.description))
+        let i = insights.get(id)?;
+        Some(format!(
+            "{}: {}\n{}",
+            kind_name(i.kind),
+            i.what,
+            i.description
+        ))
     });
     std::iter::once(seen)
         .chain(cited)

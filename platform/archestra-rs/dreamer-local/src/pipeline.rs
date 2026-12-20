@@ -42,7 +42,7 @@ use crate::local::{
     InputError, OWNER, PersonalSetup, Pin, RepoMap, RepoRef, SessionQuery, Snapshot,
     personal_setup, read_sessions_where, today,
 };
-use crate::score::{CitedInsight, score_proposals};
+use crate::score::score_proposals;
 use crate::store::StoreError;
 use crate::store::types::NoChange;
 use crate::triage::{PieceTriage, triage_piece};
@@ -740,7 +740,7 @@ fn handed_off(outcomes: &[ScopeOutcome]) -> BTreeSet<IntentKey> {
         .collect()
 }
 
-fn kind_name(kind: InsightKind) -> &'static str {
+pub(crate) fn kind_name(kind: InsightKind) -> &'static str {
     match kind {
         InsightKind::Problem => "problem",
         InsightKind::Chore => "chore",
@@ -1030,14 +1030,7 @@ impl<L: Llm> Curation<'_, L> {
         if let Some(client) = &self.config.decisions {
             let cited = members
                 .iter()
-                .map(|p| {
-                    let cited = CitedInsight {
-                        kind: kind_name(p.evidence.kind),
-                        what: p.evidence.what.clone(),
-                        description: p.evidence.description.clone(),
-                    };
-                    (p.evidence.id.0.clone(), cited)
-                })
+                .map(|p| (&p.evidence.id, &p.evidence))
                 .collect();
             score_proposals(client, &mut outcome.log.routed, &cited).await;
         }

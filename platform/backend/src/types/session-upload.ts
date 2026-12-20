@@ -105,6 +105,8 @@ export const AgentSetupItemInputSchema = z.object({
   sha256: Sha256Schema,
   /** Left out when the deployment has the file at this hash already. */
   text: z.string().max(SETUP_TEXT_MAX).optional(),
+  /** When the file last changed on the computer, read with its text. */
+  mtime: z.coerce.date().optional(),
 });
 export type AgentSetupItemInput = z.infer<typeof AgentSetupItemInputSchema>;
 

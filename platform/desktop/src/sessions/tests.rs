@@ -410,6 +410,12 @@ async fn every_new_session_goes_and_a_second_upload_sends_nothing() {
     let home = Home::new(&url, Some("tok"));
     home.session("s1", "Fix the build");
     assert_eq!(home.store().entry("s1"), None);
+    fs::File::options()
+        .write(true)
+        .open(home.path().join(".claude/CLAUDE.md"))
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_767_427_200))
+        .unwrap();
 
     let count = pending(home.path())
         .unwrap()
@@ -442,6 +448,8 @@ async fn every_new_session_goes_and_a_second_upload_sends_nothing() {
         assert_eq!(item["kind"], "rule");
         assert_eq!(item["text"], "Be brief.\n");
         assert_eq!(item["scope"], "personal");
+        // With when it changed, read with its text.
+        assert_eq!(item["mtime"], "2026-01-03T08:00:00Z");
     }
 
     // A second run sends nothing again, and nothing is new.

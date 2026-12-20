@@ -188,6 +188,7 @@ async function attempt(params: {
       organizationId: run.organizationId,
       sessions: codingSessionIds,
       lease,
+      signal,
     });
     if (batch) {
       await DreamerRunModel.startMining({

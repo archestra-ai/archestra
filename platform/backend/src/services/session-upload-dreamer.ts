@@ -86,8 +86,6 @@ export type MinerSessionOutcome = "succeeded" | "skipped";
 const ATTEMPTS = 2;
 /** The characters of the first prompt that name a session with no title. */
 const TITLE_CHARS = 120;
-/** A signal that never aborts, for planning outside the Miner's own calls. */
-const NEVER = new AbortController().signal;
 
 const gunzipAsync = promisify(gunzip);
 
@@ -102,6 +100,8 @@ const gunzipAsync = promisify(gunzip);
 export async function minerRequests(
   codingSessionId: string,
   lease: DreamerRunLease,
+  /** The worker shuts down: no further triage call is made or applied. */
+  signal: AbortSignal,
 ): Promise<{
   requests: MinerRequest[];
   /** Set when no request is needed: the session's review is over. */
@@ -111,7 +111,7 @@ export async function minerRequests(
   if (!session) return { requests: [], finished: "skipped" };
   const requests: MinerRequest[] = [];
   for (const piece of session.pieces) {
-    const pending = await planPiece(session, piece);
+    const pending = await planPiece(session, piece, signal);
     if (pending) requests.push(requestOf(pending));
   }
   return {
@@ -148,13 +148,16 @@ export async function applyMinerAnswers(params: {
     text: string;
   }>;
   lease: DreamerRunLease;
+  signal: AbortSignal;
 }): Promise<Map<string, "applied" | "dropped" | "no_json">> {
   const outcomes = new Map<string, "applied" | "dropped" | "no_json">();
   const session = await loadSession(params.codingSessionId, params.lease);
   for (const given of params.answers) {
     const piece = session?.pieces.find(({ id }) => id === given.pieceKey);
     const pending =
-      session && piece ? await planPiece(session, piece) : undefined;
+      session && piece
+        ? await planPiece(session, piece, params.signal)
+        : undefined;
     if (!session || !pending) {
       outcomes.set(given.pieceKey, "dropped");
       continue;
@@ -255,8 +258,7 @@ type PendingReview = {
 async function planPiece(
   session: LoadedSession,
   piece: Wire.Session,
-  // A batch plans with no signal: its triage call is bounded by its own timeout.
-  signal: AbortSignal = NEVER,
+  signal: AbortSignal,
 ): Promise<PendingReview | null> {
   const { row, state } = session;
   const before = state.pieces[piece.id];
@@ -346,6 +348,8 @@ async function triaged(
     lease: session.lease,
     signal,
   });
+  // A stopping worker applies no verdict.
+  signal.throwIfAborted();
   switch (result.verdict) {
     case "private":
       await applyOutcome(session, pending, { skip: "private" });

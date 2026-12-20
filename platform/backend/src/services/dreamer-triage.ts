@@ -70,6 +70,8 @@ export async function triagePiece(params: {
     );
   }
   const state: DreamerTriageState = { transcript: params.rendered };
+  // A stopping worker starts no paid call.
+  params.signal.throwIfAborted();
   const result = await client.ask({
     questions: DREAMER_TRIAGE_QUESTIONS,
     state,

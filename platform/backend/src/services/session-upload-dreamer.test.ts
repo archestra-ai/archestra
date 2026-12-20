@@ -699,8 +699,8 @@ describe("mineSession with a decision model", () => {
     const id = await upload({ ...owner, prompts: 3 });
     const lease = await runLease(owner.organizationId);
 
-    const planned = await minerRequests(id, lease);
-    const replanned = await minerRequests(id, lease);
+    const planned = await minerRequests(id, lease, NEVER);
+    const replanned = await minerRequests(id, lease, NEVER);
     const [request] = replanned.requests;
     const applied = await applyMinerAnswers({
       codingSessionId: id,
@@ -713,6 +713,7 @@ describe("mineSession with a decision model", () => {
         },
       ],
       lease,
+      signal: NEVER,
     });
 
     expect(planned.requests).toEqual(replanned.requests);
@@ -914,6 +915,27 @@ describe("mineSession with a decision model", () => {
     expect(model.prompts).toHaveLength(1);
   });
 
+  test("a stopped worker's batch planning makes no triage call", async ({
+    owner,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const decisions = await serveDecisions(
+      owner,
+      { makeSecret, makeLlmProviderApiKey },
+      () => ANSWERS.lowSignal,
+    );
+    const id = await upload({ ...owner, prompts: 3 });
+    const lease = await runLease(owner.organizationId);
+
+    await expect(
+      minerRequests(id, lease, AbortSignal.abort()),
+    ).rejects.toThrow();
+
+    expect(decisions.requests).toEqual([]);
+    expect(await db.select().from(schema.dreamerRecordsTable)).toEqual([]);
+  });
+
   test("a malformed answer mines the piece", async ({
     owner,
     makeSecret,
@@ -942,6 +964,8 @@ describe("mineSession with a decision model", () => {
 });
 
 // === helpers ===
+
+const NEVER = new AbortController().signal;
 
 type TriageAnswers = { friction: number; chore: number; sensitive: number };
 

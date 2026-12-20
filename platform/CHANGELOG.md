@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.4.52](https://github.com/archestra-ai/archestra/compare/platform-v1.4.51...platform-v1.4.52) (2026-12-20)
+
+
+### Bug Fixes
+
+* **agent-runtime:** pick up a rotated GitHub user token in running runs (backport release/1.4) ([#12630](https://github.com/archestra-ai/archestra/issues/12630)) ([e2d9e29](https://github.com/archestra-ai/archestra/commit/e2d9e29f8fc701f0250be8e5084e77e949b856a7))
+* **agents:** allow saving a copied agent without re-picking its model (backport release/1.4) ([#12692](https://github.com/archestra-ai/archestra/issues/12692)) ([37a3063](https://github.com/archestra-ai/archestra/commit/37a3063dfebb46d2c1c23895021d81e81f12423f))
+* **chat:** give the run terminal the whole page and drop its headings (backport release/1.4) ([#12655](https://github.com/archestra-ai/archestra/issues/12655)) ([e47658b](https://github.com/archestra-ai/archestra/commit/e47658b7510fbc2a63c1af05a9fa3419b0937356))
+* **chat:** give the run title its own line and tidy the run header (backport release/1.4) ([#12662](https://github.com/archestra-ai/archestra/issues/12662)) ([91b4031](https://github.com/archestra-ai/archestra/commit/91b4031f2d75356c7390533447ff55a27f6817d9))
+* **chat:** scroll the run terminal with a finger drag on phones (backport release/1.4) ([#12668](https://github.com/archestra-ai/archestra/issues/12668)) ([5074ee8](https://github.com/archestra-ai/archestra/commit/5074ee84017e3c602f2e62f09c5b3a7eac5197c5))
+
+
+### Miscellaneous Chores
+
+* update client versions (release/1.4) ([#12518](https://github.com/archestra-ai/archestra/issues/12518)) ([69d47fe](https://github.com/archestra-ai/archestra/commit/69d47fe0a6019a41273d589af02c3f381b04423b))
+* update client versions (release/1.4) ([#12581](https://github.com/archestra-ai/archestra/issues/12581)) ([ffc42ba](https://github.com/archestra-ai/archestra/commit/ffc42ba4b256812d722084b181a27f1d5a026c64))
+
 ## [1.4.51](https://github.com/archestra-ai/archestra/compare/platform-v1.4.50...platform-v1.4.51) (2026-12-17)
 
 

@@ -84,6 +84,37 @@ describe("Table", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("selects all from a sortable heading without sorting it", async () => {
+    const user = userEvent.setup();
+    const onSort = vi.fn();
+    const onAll = vi.fn();
+    render(
+      <TableCard>
+        <Table>
+          <TableHeader>
+            <Th
+              sort={{ direction: null, onSort }}
+              leading={
+                <TableSelectAll
+                  checked={false}
+                  anySelected={false}
+                  onCheckedChange={onAll}
+                />
+              }
+            >
+              Name
+            </Th>
+          </TableHeader>
+        </Table>
+      </TableCard>,
+    );
+    await user.click(screen.getByRole("checkbox", { name: "Select all" }));
+    expect(onAll).toHaveBeenCalledWith(true);
+    expect(onSort).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: /Name/ }));
+    expect(onSort).toHaveBeenCalledWith("asc");
+  });
+
   it("offers the way back when a filter matches nothing", () => {
     render(
       <TableEmpty

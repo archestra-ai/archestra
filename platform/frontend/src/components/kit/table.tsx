@@ -100,16 +100,20 @@ type SortDirection = "asc" | "desc";
 /**
  * A column heading. `sort` makes it a button that sorts by the column:
  * `direction` is the column's current sort, or null when the list is sorted
- * by another column. `align="end"` for numbers.
+ * by another column. `align="end"` for numbers. `leading` (the select-all
+ * checkbox) sits before the heading, outside the sort button: anything
+ * clickable inside it would sort the column instead.
  */
 function Th({
   className,
   children,
   align = "start",
   sort,
+  leading,
   ...props
 }: Omit<React.ComponentProps<"th">, "align"> & {
   align?: "start" | "end";
+  leading?: React.ReactNode;
   sort?: {
     direction: SortDirection | null;
     onSort: (direction: SortDirection) => void;
@@ -133,31 +137,56 @@ function Th({
       )}
       {...props}
     >
-      {sort ? (
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className={cn(
-            // The header is 14px like a plain one; a small button would be 12px.
-            "-mx-2 gap-1 px-2 text-sm font-medium text-inherit",
-            align === "end" && "flex-row-reverse",
-          )}
-          onClick={() => sort.onSort(direction === "asc" ? "desc" : "asc")}
-        >
-          <span className="truncate">{children}</span>
-          {direction === "asc" ? (
-            <ArrowUp aria-hidden className="size-3.5" />
-          ) : direction === "desc" ? (
-            <ArrowDown aria-hidden className="size-3.5" />
-          ) : (
-            <ArrowUpDown aria-hidden className="size-3.5 opacity-50" />
-          )}
-        </Button>
+      {leading ? (
+        <span className="flex items-center gap-2">
+          {leading}
+          <ThLabel sort={sort} direction={direction} align={align}>
+            {children}
+          </ThLabel>
+        </span>
       ) : (
-        children
+        <ThLabel sort={sort} direction={direction} align={align}>
+          {children}
+        </ThLabel>
       )}
     </th>
+  );
+}
+
+function ThLabel({
+  sort,
+  direction,
+  align,
+  children,
+}: {
+  sort?: { onSort: (direction: SortDirection) => void };
+  direction: SortDirection | null;
+  align: "start" | "end";
+  children: React.ReactNode;
+}) {
+  return sort ? (
+    <Button
+      type="button"
+      variant="ghost"
+      size="sm"
+      className={cn(
+        // The header is 14px like a plain one; a small button would be 12px.
+        "-mx-2 gap-1 px-2 text-sm font-medium text-inherit",
+        align === "end" && "flex-row-reverse",
+      )}
+      onClick={() => sort.onSort(direction === "asc" ? "desc" : "asc")}
+    >
+      <span className="truncate">{children}</span>
+      {direction === "asc" ? (
+        <ArrowUp aria-hidden className="size-3.5" />
+      ) : direction === "desc" ? (
+        <ArrowDown aria-hidden className="size-3.5" />
+      ) : (
+        <ArrowUpDown aria-hidden className="size-3.5 opacity-50" />
+      )}
+    </Button>
+  ) : (
+    children
   );
 }
 
@@ -315,7 +344,9 @@ function TableRowSelect({
 
 /**
  * The card's body when a search or filter matches nothing: a title, one
- * line, and the way back (usually "Clear filters").
+ * line, and the way back (usually "Clear filters"). Only for that: when the
+ * rest of a list is empty because every item already shows above it (pinned
+ * tiles), leave the table out; never "No other … yet".
  */
 function TableEmpty({
   title,

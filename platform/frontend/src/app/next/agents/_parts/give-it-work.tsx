@@ -95,7 +95,7 @@ export function GiveItWorkSection({
               ? "Chat with it and watch the live terminal while it works."
               : "Answers in seconds. Tool calls, approvals and files show in the conversation."
           }
-          action={
+          actions={
             chat &&
             (runBlock ? (
               <Tooltip content={runBlock}>
@@ -118,7 +118,7 @@ export function GiveItWorkSection({
             icon={<Share2 />}
             title="From other agents"
             description="Subagents and outside apps send it tasks over A2A."
-            action={
+            actions={
               <Button type="button" onClick={onShowA2a}>
                 Show A2A details
               </Button>
@@ -327,7 +327,7 @@ function ChannelsTile({
             </>
           )
         }
-        action={
+        actions={
           loading ? null : (
             <div className="flex flex-col gap-2">
               {slackWithoutBot && (

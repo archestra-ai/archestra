@@ -12,10 +12,12 @@ import { GatedButton } from "./gated-button";
 import type { ConnectionStatus } from "./key-rules";
 
 /**
- * One subscription or plan in its section's list: its mark and name, a grey
- * line when something needs saying, its status in words, and what can be
- * done. Connect and Reconnect, the one thing to do, always show; Manage and
- * Disconnect wait for the pointer, like every row control.
+ * One subscription or plan in its section's list: its mark and name with its
+ * status beside it, a grey line when something needs saying, and on the
+ * right only what can be done. Connect, Reconnect and Retry, the one thing
+ * to do, always show; Manage and Disconnect wait for the pointer, like every
+ * row control. The status never sits among the buttons: a chip in a column
+ * of buttons differs in size and look from them.
  */
 export function ConnectionRow({
   testId,
@@ -53,7 +55,16 @@ export function ConnectionRow({
     <RowListItem
       data-testid={testId}
       icon={icon}
-      title={<span title={name}>{name}</span>}
+      title={
+        <span className="flex min-w-0 items-center gap-2">
+          <span title={name} className="truncate">
+            {name}
+          </span>
+          {!loading && (
+            <ConnectionStatusChip status={status} canConnect={!!onConnect} />
+          )}
+        </span>
+      }
       description={note}
       trailing={
         loading ? (
@@ -80,7 +91,7 @@ export function ConnectionRow({
                 )}
               </div>
             )}
-            <StatusAction
+            <NextStep
               status={status}
               onConnect={onConnect}
               connectReason={connectReason}
@@ -122,8 +133,43 @@ function ManageButton({
   );
 }
 
-/** The status in words, or the action that is the next step. */
-function StatusAction({
+/**
+ * The status in words, beside the name. Not connected says nothing where
+ * Connect already says it.
+ */
+function ConnectionStatusChip({
+  status,
+  canConnect,
+}: {
+  status: ConnectionStatus;
+  canConnect: boolean;
+}) {
+  if (status === "connected") {
+    return (
+      <Chip tone="success" dot>
+        Connected
+      </Chip>
+    );
+  }
+  if (status === "reconnect") {
+    return (
+      <Chip tone="warning" dot>
+        Reconnect required
+      </Chip>
+    );
+  }
+  if (status === "error") {
+    return (
+      <Chip tone="warning" dot>
+        Could not check
+      </Chip>
+    );
+  }
+  return canConnect ? null : <Chip dot="hollow">Not connected</Chip>;
+}
+
+/** The one thing to do next, if there is one: always a button. */
+function NextStep({
   status,
   onConnect,
   connectReason,
@@ -134,43 +180,18 @@ function StatusAction({
   connectReason?: string | null;
   onRetry?: () => void;
 }) {
-  // The row's grey line already says what went wrong, so the next step
-  // stands alone; the words show only when there is no step to take.
   if (status === "error") {
     return onRetry ? (
       <Button type="button" onClick={onRetry}>
         <RefreshCw aria-hidden />
         Retry
       </Button>
-    ) : (
-      <Chip tone="warning" dot>
-        Could not check
-      </Chip>
-    );
+    ) : null;
   }
-  if (status === "connected") {
-    return (
-      <Chip tone="success" dot>
-        Connected
-      </Chip>
-    );
-  }
-  if (status === "reconnect") {
-    return onConnect ? (
-      <GatedButton reason={connectReason} onClick={onConnect}>
-        Reconnect
-      </GatedButton>
-    ) : (
-      <Chip tone="warning" dot>
-        Reconnect required
-      </Chip>
-    );
-  }
+  if (status === "connected") return null;
   return onConnect ? (
     <GatedButton reason={connectReason} onClick={onConnect}>
-      Connect
+      {status === "reconnect" ? "Reconnect" : "Connect"}
     </GatedButton>
-  ) : (
-    <Chip dot="hollow">Not connected</Chip>
-  );
+  ) : null;
 }

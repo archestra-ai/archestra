@@ -36,14 +36,11 @@ function TileGrid({
 }
 
 /**
- * One card in a `TileGrid`: an icon, a title (a link with `href`), a line
- * or two about it, optional chips, and at its foot one action. `menu` (a
- * kit `Menu` trigger) sits top right and waits for hover, like a row's
- * controls; touch screens always show it.
- *
- * With `hover`, the tile is compact: the title, an optional grey line, and
- * one bottom row that shows `chips`, swapped on hover or focus for `hover`
- * (when it was last used, its buttons) at the bottom right.
+ * One card in a `TileGrid`, always compact: an icon, a title (a link with
+ * `href`), an optional grey line, and one bottom row. At rest the row shows
+ * `chips`; on hover or focus it shows `actions` (when it was last used, its
+ * buttons) at the bottom right instead. `menu` (a kit `Menu` trigger) waits
+ * for hover in the top right corner. Touch screens always show the actions.
  */
 function Tile({
   icon,
@@ -51,98 +48,66 @@ function Tile({
   href,
   description,
   chips,
-  action,
-  hover,
+  actions,
   menu,
   className,
 }: {
   icon?: React.ReactNode;
   title: React.ReactNode;
   href?: string;
+  /** One line, cut off with its full text on hover. */
   description?: React.ReactNode;
   chips?: React.ReactNode;
-  action?: React.ReactNode;
-  /** Compact tile: shown bottom right on hover, in place of the chips. */
-  hover?: React.ReactNode;
+  /** Shown bottom right on hover, in place of the chips. */
+  actions?: React.ReactNode;
   menu?: React.ReactNode;
   className?: string;
 }) {
-  if (hover) {
-    return (
-      <div
-        data-slot="tile"
-        className={cn(
-          "group/tile relative flex min-w-0 flex-col gap-1 rounded-lg border bg-card p-3 text-sm",
-          className,
-        )}
-      >
-        <div className="flex min-w-0 items-start gap-3">
-          {icon && <TileIcon>{icon}</TileIcon>}
-          <div className="flex min-w-0 flex-1 flex-col">
-            <TileTitle title={title} href={href} />
-            {description && (
-              <Truncate className="text-muted-foreground">
-                {description}
-              </Truncate>
-            )}
-          </div>
-          {menu && (
-            // Floats in the corner, so the hidden menu keeps no room
-            // from the name and line.
-            <div
-              className={cn(
-                "absolute top-2 right-2 rounded-md bg-card",
-                HOVER_CLASS,
-              )}
-            >
-              {menu}
-            </div>
-          )}
-        </div>
-        {/* Chips and the hover row share one line: hovering swaps them. The
-            chips take no clicks, so they never cover the buttons. */}
-        <div className="mt-auto grid min-w-0 [&>*]:col-start-1 [&>*]:row-start-1">
-          <div className="pointer-events-none flex h-7 min-w-0 items-center gap-2 overflow-hidden transition-opacity group-focus-within/tile:opacity-0 group-hover/tile:opacity-0 has-[[data-state=open]]:opacity-0 motion-reduce:transition-none [@media(hover:none)]:hidden">
-            {chips}
-          </div>
-          <div
-            className={cn(
-              "flex h-7 min-w-0 items-center justify-end gap-2",
-              HOVER_CLASS,
-            )}
-          >
-            {hover}
-          </div>
-        </div>
-      </div>
-    );
-  }
   return (
     <div
       data-slot="tile"
       className={cn(
-        "group/tile flex min-w-0 flex-col gap-3 rounded-lg border bg-card p-4 text-sm",
+        "group/tile relative flex min-w-0 flex-col gap-1 rounded-lg border bg-card p-3 text-sm",
         className,
       )}
     >
       <div className="flex min-w-0 items-start gap-3">
         {icon && <TileIcon>{icon}</TileIcon>}
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <div className="flex min-w-0 flex-1 flex-col">
           <TileTitle title={title} href={href} />
           {description && (
-            <div className="line-clamp-2 text-muted-foreground">
-              {description}
-            </div>
+            <Truncate className="text-muted-foreground">{description}</Truncate>
           )}
         </div>
         {menu && (
-          <div className={cn("-mt-1 -mr-2 shrink-0", HOVER_CLASS)}>{menu}</div>
+          // Floats in the corner, so the hidden menu keeps no room from the
+          // name and line.
+          <div
+            className={cn(
+              "absolute top-2 right-2 rounded-md bg-card",
+              HOVER_CLASS,
+            )}
+          >
+            {menu}
+          </div>
         )}
       </div>
-      {chips && <div className="flex min-w-0 flex-wrap gap-2">{chips}</div>}
-      {action && (
-        <div className="mt-auto flex items-center gap-2">{action}</div>
-      )}
+      {/* Chips and the actions share one place: hovering swaps them. Chips
+          wrap rather than cut off; the actions sit on the last line. The
+          chips take no clicks, so they never cover the buttons. */}
+      <div className="mt-auto grid min-w-0 [&>*]:col-start-1 [&>*]:row-start-1">
+        <div className="pointer-events-none flex min-h-7 min-w-0 flex-wrap items-center gap-2 transition-opacity group-focus-within/tile:opacity-0 group-hover/tile:opacity-0 has-[[data-state=open]]:opacity-0 motion-reduce:transition-none [@media(hover:none)]:hidden">
+          {chips}
+        </div>
+        <div
+          className={cn(
+            "flex h-7 min-w-0 items-center justify-end gap-2 self-end",
+            HOVER_CLASS,
+          )}
+        >
+          {actions}
+        </div>
+      </div>
     </div>
   );
 }

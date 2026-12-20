@@ -85,8 +85,8 @@ export function GatewayTiles({
   if (loading || pinsLoading) {
     return (
       <TileGrid aria-label="Pinned" aria-busy>
-        <Skeleton className="h-36 rounded-lg" />
-        <Skeleton className="h-36 rounded-lg" />
+        <Skeleton className="h-[90px] rounded-lg" />
+        <Skeleton className="h-[90px] rounded-lg" />
       </TileGrid>
     );
   }
@@ -113,14 +113,6 @@ export function GatewayTiles({
             }
             title={gateway.name}
             href={gatewayHref(id)}
-            description={
-              "lastUsedAt" in gateway && gateway.lastUsedAt !== undefined
-                ? `Last used ${formatRelativeTimeFromNow(
-                    gateway.lastUsedAt ?? null,
-                    { neverLabel: "never", strict: true },
-                  )}`
-                : (gateway.description ?? undefined)
-            }
             chips={
               <>
                 {reasons?.map((reason) => (
@@ -131,8 +123,18 @@ export function GatewayTiles({
                 <ToolsChip gateway={gateway} />
               </>
             }
-            action={
+            actions={
               <>
+                {"lastUsedAt" in gateway &&
+                  gateway.lastUsedAt !== undefined && (
+                    <span className="min-w-0 truncate text-xs text-muted-foreground">
+                      {gateway.lastUsedAt
+                        ? formatRelativeTimeFromNow(gateway.lastUsedAt, {
+                            strict: true,
+                          })
+                        : "Never used"}
+                    </span>
+                  )}
                 {connect.visible && (
                   <Button size="sm" asChild>
                     <Link href={gatewayHref(id, "connect")}>
@@ -141,15 +143,18 @@ export function GatewayTiles({
                   </Button>
                 )}
                 {unpinnable && row && (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    type="button"
-                    onClick={() => onUnpin(row)}
-                  >
-                    <PinOff />
-                    <span>Unpin</span>
-                  </Button>
+                  <Tooltip content="Unpin">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      icon
+                      type="button"
+                      aria-label={`Unpin ${gateway.name}`}
+                      onClick={() => onUnpin(row)}
+                    >
+                      <PinOff />
+                    </Button>
+                  </Tooltip>
                 )}
               </>
             }

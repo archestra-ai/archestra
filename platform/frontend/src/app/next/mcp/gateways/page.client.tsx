@@ -665,29 +665,13 @@ function McpGateways() {
               />
             )}
 
-            <section
-              aria-label={isDeletedView ? "Deleted gateways" : "All gateways"}
-              className="flex flex-col gap-3"
-              data-testid={E2eTestId.AgentsTable}
-            >
-              {!showTable ? (
-                <TableCard>
-                  <TableEmpty
-                    title={
-                      filtered
-                        ? "No other gateways match your filters"
-                        : "No other gateways yet"
-                    }
-                    action={
-                      filtered ? (
-                        <Button type="button" onClick={clearFilters}>
-                          Clear filters
-                        </Button>
-                      ) : undefined
-                    }
-                  />
-                </TableCard>
-              ) : (
+            {/* Every gateway is a tile above: no table, not an empty one. */}
+            {showTable && (
+              <section
+                aria-label={isDeletedView ? "Deleted gateways" : "All gateways"}
+                className="flex flex-col gap-3"
+                data-testid={E2eTestId.AgentsTable}
+              >
                 <TableCard aria-busy={loading || undefined}>
                   {loading ? (
                     <div className="flex flex-col gap-4 p-4">
@@ -807,8 +791,8 @@ function McpGateways() {
                     noun="gateways"
                   />
                 </TableCard>
-              )}
-            </section>
+              </section>
+            )}
           </>
         )}
       </div>

@@ -6,6 +6,7 @@ import logger from "@/logging";
 import { isolatedGitEnv } from "../../../dreamer-repo-checkout";
 import { errorCode } from "../../../dreamer-run-support";
 import { dreamerCore } from "../../core";
+import { pool } from "../../run/pool";
 import { destinationName } from "./progress";
 
 /** A repository scope's checkout at its pinned commit, as the core indexed it. */
@@ -169,14 +170,21 @@ export class CheckoutBlame {
     const shallow = await (this.shallow ??= shallowCommits(this.repo.root));
     // Without the boundary, a boundary commit's date would pass as known.
     if (shallow === null) return null;
-    const blames = await Promise.all(
-      plan.files.flatMap((file) =>
-        file.ranges.map(async (range) => ({
-          path: file.path,
-          porcelain: await this.range(file.path, range),
-        })),
-      ),
+    const ranges = plan.files.flatMap((file) =>
+      file.ranges.map((range) => ({ path: file.path, range })),
     );
+    const blames: Wire.RangeBlame[] = [];
+    await pool({
+      items: ranges.map((item, index) => ({ ...item, index })),
+      limit: BLAME_CONCURRENCY,
+      signal: NEVER,
+      fn: async ({ path: file, range, index }) => {
+        blames[index] = {
+          path: file,
+          porcelain: await this.range(file, range),
+        };
+      },
+    });
     return dreamerCore.laterEditCheck({
       evidence_day: plan.evidence_day,
       shallow,
@@ -262,6 +270,13 @@ const MAX_BASE_BYTES = 256 * 1024;
 const GIT_LIMITS: GitLimits = { timeoutMs: 60_000, maxBuffer: 64 << 20 };
 /** A blamed range of a base no larger than a base may be prints far less. */
 const BLAME_LIMITS: GitLimits = { timeoutMs: 20_000, maxBuffer: 8 << 20 };
+/**
+ * Git processes one draft's blame runs at once: a model-written replacement
+ * may split into many disjoint ranges, and the limits above are per process.
+ */
+const BLAME_CONCURRENCY = 4;
+/** Blame has nothing to cancel: each process ends by its own timeout. */
+const NEVER = new AbortController().signal;
 
 type GitLimits = { timeoutMs: number; maxBuffer: number };
 /** Pathspecs per `git grep`, so a long doc list stays within argv. */

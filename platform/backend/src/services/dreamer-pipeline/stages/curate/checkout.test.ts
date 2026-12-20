@@ -127,6 +127,27 @@ describe("CheckoutBlame", () => {
     });
     // Lines blame cannot read are unknown.
     expect(await full.check(plan("2026-01-01", 40))).toBeNull();
+    // More ranges than blame runs at once: the edited one is still found.
+    expect(
+      await full.check({
+        evidence_day: "2026-03-01",
+        files: [
+          {
+            path: "AGENTS.md",
+            ranges: [
+              ...Array.from({ length: 12 }, (_, i) => ({
+                start: 50 + i,
+                end: 50 + i,
+              })),
+              { start: 3, end: 3 },
+            ],
+          },
+        ],
+      }),
+    ).toMatchObject({
+      code: "touched_lines_edited_after_evidence",
+      commit: edited,
+    });
 
     const shallow = join(root, "shallow");
     git(root, "clone", "--quiet", "--depth", "1", `file://${source}`, shallow);

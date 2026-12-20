@@ -1,26 +1,31 @@
 #!/usr/bin/env python3
-"""Find the pending platform release candidate PR on main, and start the
-Release Fixer agent on staging to merge it.
+"""Find the pending platform release PRs, and start the Release Fixer agent
+on staging to merge each.
 
-nightly-rc-release.yml runs this every night. `find` picks the open
-release-please PR for the platform package on main and writes its number,
-head commit and version to GITHUB_OUTPUT, or nothing when there is no PR to
-take. The PR is skipped while the release freeze is on, while it is a draft,
-while it is already in the merge queue or set to auto-merge, and while a fix
-from an earlier night waits on its fix branch.
+nightly-releases.yml runs this every night. `find` checks `main` (release
+candidates, X.Y.0-rc.N) and each maintained stable line in
+.github/backport-targets.json (patches, X.Y.Z on release/X.Y). For each it
+picks the open release-please PR for the platform package and writes them to
+GITHUB_OUTPUT as a JSON list `targets` of {branch, pull_request, head_sha,
+version}. A branch is skipped while the release freeze is on, while its PR is a
+draft, already in the merge queue or set to auto-merge, or while a fix from an
+earlier night waits on its fix branch. A PR on a release-please branch that is
+not the releaser's is refused: it is reported and the other branches go on.
 
 `start` (the default) starts the agent (archestra-ai/infra, archestra/agents.tf,
-Release Fixer) and comments on the release PR with the run's link. The agent
-puts the release PR in the merge queue, and when the full release suite
-evicts it, fixes the cause on automation/release-fixer/<version>, merges that
-fix through the merge queue, and queues the release PR again, until it merges
-or a blocker needs a person. The agent reports on the release PR.
+Release Fixer) for one target and comments on its release PR with the run's
+link. The agent puts the release PR in the merge queue, and when the full
+release suite evicts it, fixes the cause on automation/release-fixer/<version>,
+merges that fix through the merge queue, and queues the release PR again,
+until it merges or a blocker needs a person. The agent reports on the release
+PR. Merging a release PR publishes nothing by itself: release-publisher waits
+for a second Engineering member's approval.
 
 The job holds no Archestra API key (archestra_agent_run.py). It does not wait.
 
 Environment: GH_TOKEN, RUN_URL (this workflow run), RELEASE_FREEZE; for
-`find` GITHUB_OUTPUT; for `start` PULL_REQUEST, HEAD_SHA, VERSION, BASE_URL,
-PUBLIC_URL, SERVICE_ACCOUNT_ID, AGENT_ID, and the runner's
+`find` GITHUB_OUTPUT; for `start` BRANCH, PULL_REQUEST, HEAD_SHA, VERSION,
+BASE_URL, PUBLIC_URL, SERVICE_ACCOUNT_ID, AGENT_ID, and the runner's
 ACTIONS_ID_TOKEN_REQUEST_URL and ACTIONS_ID_TOKEN_REQUEST_TOKEN
 (`id-token: write`).
 """
@@ -30,16 +35,17 @@ import os
 import re
 import subprocess
 import sys
+from pathlib import Path
 
 from archestra_agent_run import UUID, Failure, start_run
 
 REPOSITORY = "archestra-ai/archestra"
-OWNER = REPOSITORY.split("/")[0]
-HEAD_BRANCH = "release-please--branches--main--components--platform"
-RELEASER = "archestra-releaser[bot]"
+OWNER, NAME = REPOSITORY.split("/")
+TARGETS_FILE = Path(__file__).resolve().parent.parent / "backport-targets.json"
+RELEASER = "archestra-platform-releaser[bot]"
 PENDING_LABEL = "autorelease: pending"
-TITLE = re.compile(r"chore\(main\): release platform (?P<version>[0-9]+\.[0-9]+\.0-rc\.[1-9][0-9]*)")
-VERSION = re.compile(r"[0-9]+\.[0-9]+\.0-rc\.[1-9][0-9]*")
+STABLE_BRANCH = re.compile(r"release/(?P<line>[0-9]+\.[0-9]+)")
+CANDIDATE = r"[0-9]+\.[0-9]+\.0-rc\.[1-9][0-9]*"
 NUMBER = re.compile(r"[1-9][0-9]{0,8}")
 SHA = re.compile(r"[0-9a-f]{40}")
 FIX_BRANCH = "automation/release-fixer/{version}"
@@ -57,77 +63,118 @@ query($owner: String!, $name: String!, $number: Int!) {
 """
 
 
-def find(env, api, graphql):
-    """The release PR to take, as {pull_request, head_sha, version}, or None with the reason printed."""
-    if env.get("RELEASE_FREEZE", "") == "true":
-        print("The release freeze is on: no release candidate tonight.")
-        return None
-    pulls = api(f"repos/{REPOSITORY}/pulls?state=open&base=main&head={OWNER}:{HEAD_BRANCH}&per_page=10")
+def version_pattern(branch):
+    """The release PR title's version for `branch`: a candidate on main, a patch of the line on release/X.Y."""
+    if branch == "main":
+        return CANDIDATE
+    match = STABLE_BRANCH.fullmatch(branch)
+    if not match:
+        raise Failure(f"{branch!r} is neither main nor a release/X.Y line.")
+    return re.escape(match["line"]) + r"\.(?:0|[1-9][0-9]*)"
+
+
+def title_pattern(branch):
+    return re.compile(rf"chore\({re.escape(branch)}\): release platform (?P<version>{version_pattern(branch)})")
+
+
+def release_branches(path=TARGETS_FILE):
+    lines = json.loads(path.read_text())["branches"]
+    if not all(isinstance(line, str) and STABLE_BRANCH.fullmatch(line) for line in lines):
+        raise Failure(f"{path.name} lists a branch that is not release/X.Y.")
+    return ["main", *lines]
+
+
+def find_one(branch, api, graphql):
+    """The release PR of `branch` to take, as {branch, pull_request, head_sha, version}, or None with the reason printed."""
+    head = f"release-please--branches--{branch}--components--platform"
+    pulls = api(f"repos/{REPOSITORY}/pulls?state=open&base={branch}&head={OWNER}:{head}&per_page=10")
     if not pulls:
-        print("No pending platform release PR on main: nothing to release.")
+        print(f"{branch}: no pending platform release PR.")
         return None
     if len(pulls) > 1:
-        raise Failure(f"{len(pulls)} open platform release PRs on main; expected one.")
+        raise Failure(f"{branch}: {len(pulls)} open platform release PRs; expected one.")
     pull = pulls[0]
     number, head_sha = str(pull.get("number", "")), pull.get("head", {}).get("sha", "")
-    match = TITLE.fullmatch(pull.get("title") or "")
+    match = title_pattern(branch).fullmatch(pull.get("title") or "")
     # Only the releaser's own PR, from this repository: anything else on that
     # branch name is not a release.
     if (pull.get("user", {}).get("login") != RELEASER
             or pull.get("head", {}).get("repo", {}).get("full_name") != REPOSITORY
             or not match or not NUMBER.fullmatch(number) or not SHA.fullmatch(head_sha)):
-        raise Failure(f"#{number} on {HEAD_BRANCH} is not a platform release candidate PR of {RELEASER}.")
+        raise Failure(f"{branch}: #{number} on {head} is not a platform release PR of {RELEASER}.")
     version = match["version"]
     if PENDING_LABEL not in {label.get("name") for label in pull.get("labels", [])}:
-        print(f"#{number} lacks the `{PENDING_LABEL}` label: release-please has not finished it.")
+        print(f"{branch}: #{number} lacks the `{PENDING_LABEL}` label: release-please has not finished it.")
         return None
     if pull.get("draft"):
-        print(f"#{number} is a draft.")
+        print(f"{branch}: #{number} is a draft.")
         return None
-    state = graphql(QUEUE_STATE, owner=OWNER, name=REPOSITORY.split("/")[1], number=int(number))
+    state = graphql(QUEUE_STATE, owner=OWNER, name=NAME, number=int(number))
     pr = state["data"]["repository"]["pullRequest"]
     if pr.get("mergeQueueEntry") or pr.get("autoMergeRequest"):
-        print(f"#{number} ({version}) is already queued or set to auto-merge.")
+        print(f"{branch}: #{number} ({version}) is already queued or set to auto-merge.")
         return None
-    fixes = api(f"repos/{REPOSITORY}/pulls?state=open&base=main&head={OWNER}:{FIX_BRANCH.format(version=version)}")
-    if fixes:
-        print(f"A fix for {version} waits for review: #{fixes[0].get('number')}. The next night takes the release.")
-        return None
-    return {"pull_request": number, "head_sha": head_sha, "version": version}
+    # A stable line's fix can wait on main first, on <fix branch>-main.
+    for fix_branch in (FIX_BRANCH.format(version=version), FIX_BRANCH.format(version=version) + "-main"):
+        fixes = api(f"repos/{REPOSITORY}/pulls?state=open&head={OWNER}:{fix_branch}")
+        if fixes:
+            print(f"{branch}: a fix for {version} waits for review: #{fixes[0].get('number')}. The next night takes the release.")
+            return None
+    return {"branch": branch, "pull_request": number, "head_sha": head_sha, "version": version}
+
+
+def find(env, api, graphql, branches):
+    """Every release PR to take, and the refusals. A refused branch does not stop the others."""
+    if env.get("RELEASE_FREEZE", "") == "true":
+        print("The release freeze is on: no releases tonight.")
+        return [], []
+    targets, refusals = [], []
+    for branch in branches:
+        try:
+            target = find_one(branch, api, graphql)
+        except Failure as failure:
+            refusals.append(str(failure))
+            continue
+        if target:
+            targets.append(target)
+    return targets, refusals
 
 
 def start(env, api):
-    number, head_sha, version = (env.get(key, "") for key in ("PULL_REQUEST", "HEAD_SHA", "VERSION"))
+    branch, number, head_sha, version = (env.get(key, "") for key in ("BRANCH", "PULL_REQUEST", "HEAD_SHA", "VERSION"))
     if not NUMBER.fullmatch(number):
         raise Failure(f"{number!r} is not a pull request number.")
     if not SHA.fullmatch(head_sha):
         raise Failure(f"{head_sha!r} is not a commit SHA.")
-    if not VERSION.fullmatch(version):
-        raise Failure(f"{version!r} is not a platform release candidate version.")
+    if not re.fullmatch(version_pattern(branch), version):
+        raise Failure(f"{version!r} is not a platform release version of {branch}.")
     for key, variable in [("SERVICE_ACCOUNT_ID", "RELEASE_FIXER_SERVICE_ACCOUNT_ID"), ("AGENT_ID", "RELEASE_FIXER_AGENT_ID")]:
         if not UUID.fullmatch(env.get(key, "")):
             raise Failure(f"Set the {variable} repository variable (an output of archestra/ in archestra-ai/infra).")
 
-    run_url = start_run(env, message=message(number, head_sha, version, env.get("RUN_URL", "")))
+    run_url = start_run(env, message=message(branch, number, head_sha, version, env.get("RUN_URL", "")))
     api(f"repos/{REPOSITORY}/issues/{number}/comments", {"body": "\n".join([
         MARKER.format(version=version),
-        f":robot: Nightly release candidate: the Release Fixer agent is merging `{version}` "
+        f":robot: Nightly release: the Release Fixer agent is merging `{version}` "
         f"([agent run]({run_url})). It queues this PR, fixes what the release suite finds on "
-        f"`{FIX_BRANCH.format(version=version)}`, and comments here when it merges or needs a person.",
+        f"`{FIX_BRANCH.format(version=version)}`, and comments here when it merges or needs a person. "
+        "Publishing still waits for a release-publisher approval.",
     ])}, method="POST")
-    print(f"Started the Release Fixer agent for #{number} ({version}): {run_url}")
+    print(f"Started the Release Fixer agent for #{number} ({version} on {branch}): {run_url}")
     if env.get("GITHUB_STEP_SUMMARY"):
         with open(env["GITHUB_STEP_SUMMARY"], "a") as summary:
-            summary.write(f"Started the Release Fixer agent for #{number} (`{version}`): [agent run]({run_url}).\n")
+            summary.write(f"Started the Release Fixer agent for #{number} (`{version}` on `{branch}`): [agent run]({run_url}).\n")
 
 
-def message(number, head_sha, version, run_url):
+def message(branch, number, head_sha, version, run_url):
     # The agent runs the Lobster image, whose bootstrap reads a first line of
     # `Repository: <repo>` as a request for a managed checkout. The agent
     # clones the public repository itself, so the first line must not be that.
+    kind = "release candidate" if branch == "main" else "stable patch"
     return "\n".join([
-        f"Nightly release candidate: platform `{version}`",
+        f"Nightly {kind}: platform `{version}` on `{branch}`",
         f"Repository: {REPOSITORY}",
+        f"Release branch: `{branch}`",
         f"Release pull request: https://github.com/{REPOSITORY}/pull/{number}",
         f"Release pull request head: `{head_sha}`",
         f"Fix branch: `{FIX_BRANCH.format(version=version)}`",
@@ -159,12 +206,15 @@ def gh_graphql(query, **variables):
 if __name__ == "__main__":
     try:
         if sys.argv[1:] == ["find"]:
-            found = find(os.environ, gh_api, gh_graphql)
+            targets, refusals = find(os.environ, gh_api, gh_graphql, release_branches())
+            # Written before the refusals fail the step, so the other branches
+            # still start.
             with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-                for key, value in (found or {}).items():
-                    output.write(f"{key}={value}\n")
-        else:
-            start(os.environ, gh_api)
+                output.write(f"targets={json.dumps(targets, separators=(',', ':'))}\n")
+            for refusal in refusals:
+                print(f"::error::{refusal}")
+            sys.exit(1 if refusals else 0)
+        start(os.environ, gh_api)
     except Failure as failure:
         print(f"::error::{failure}")
         sys.exit(1)

@@ -1,0 +1,109 @@
+name: Nightly Releases
+run-name: Nightly releases
+
+# Every night, hands each pending platform release PR to the Release Fixer
+# agent, so nobody has to merge releases by hand: the release candidate on
+# main (chore(main): release platform X.Y.0-rc.N) and the stable patch of each
+# maintained line in .github/backport-targets.json (chore(release/X.Y):
+# release platform X.Y.Z). The agent (archestra-ai/infra, archestra/agents.tf,
+# Release Fixer) puts the PR in the merge queue, where a version change runs the
+# full release suite (queue-job-inputs.py). When that suite evicts it and the
+# flaky-test and lost-runner retries do not bring it back, the agent fixes the
+# cause on automation/release-fixer/<version>, merges the fix through the
+# merge queue, and queues the release PR again. It never bypasses a ruleset: a
+# fix that needs a reviewer waits for one, and the agent says so on the
+# release PR. Merging a release PR publishes nothing by itself:
+# release-publisher still waits for a second Engineering member's approval.
+#
+# .github/scripts/release-fixer.py picks the PRs and skips them during a
+# release freeze, while a PR is a draft, queued or set to auto-merge, or while
+# an earlier night's fix waits for review.
+#
+# The start jobs hold no Archestra API key and no GitHub credential beyond
+# reading pull requests and commenting on the release PR. Each trades its
+# GitHub OIDC token for a one-hour token of an Archestra service account that
+# can only run that agent (workload identity federation). The agent's own
+# GitHub App token never leaves Archestra. Until
+# RELEASE_FIXER_GCP_SERVICE_ACCOUNT is set, the workflow finds the PRs and
+# starts nothing.
+
+on:
+  schedule:
+    # 05:00 UTC: after nightly E2E (03:00) and the release image scan (04:41),
+    # before the working day in Europe and America.
+    - cron: "0 5 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: nightly-releases
+  cancel-in-progress: false
+
+jobs:
+  find:
+    name: Find the pending releases
+    if: github.repository == 'archestra-ai/archestra' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read # Check out the script and the maintained release lines.
+      pull-requests: read # Read the release PRs and their queue state.
+    outputs:
+      targets: ${{ steps.find.outputs.targets }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      # Fails when a release-please branch holds a PR that is not the
+      # releaser's, after writing the other branches' targets.
+      - name: Find the release PRs
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_FREEZE: ${{ vars.RELEASE_FREEZE }}
+        run: python3 .github/scripts/release-fixer.py find
+
+  start:
+    name: Start the Release Fixer agent for ${{ matrix.target.branch }}
+    needs: find
+    # The Archestra service account and the Google account trust this file on
+    # main only. Until the agent's repository variable is set, this skips.
+    if: ${{ !cancelled() && needs.find.outputs.targets != '' && needs.find.outputs.targets != '[]' && vars.RELEASE_FIXER_GCP_SERVICE_ACCOUNT != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.find.outputs.targets) }}
+    permissions:
+      contents: read # Check out the scripts.
+      pull-requests: write # Comment on the release PR with the agent run's link.
+      id-token: write # Sign in to Google Cloud (staging tunnel) and to Archestra.
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      # The staging API is private: the action opens an IAP tunnel to it and
+      # starts the run, signing in to both with this job's OIDC token.
+      - name: Start the agent run
+        uses: archestra-ai/.github/actions/start-staging-agent-run@v1.50.0
+        with:
+          gcp-service-account: ${{ vars.RELEASE_FIXER_GCP_SERVICE_ACCOUNT }}
+          workload-identity-provider: ${{ vars.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER }}
+          service-account-id: ${{ vars.RELEASE_FIXER_SERVICE_ACCOUNT_ID }}
+          agent-id: ${{ vars.RELEASE_FIXER_AGENT_ID }}
+          script: .github/scripts/release-fixer.py
+        env:
+          BRANCH: ${{ matrix.target.branch }}
+          PULL_REQUEST: ${{ matrix.target.pull_request }}
+          HEAD_SHA: ${{ matrix.target.head_sha }}
+          VERSION: ${{ matrix.target.version }}
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

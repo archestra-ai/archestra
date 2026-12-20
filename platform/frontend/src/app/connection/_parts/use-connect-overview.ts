@@ -75,7 +75,7 @@ export interface ConnectOverview {
   plugins: number | null;
   /** The app holds a sign-in of the reader's, on some computer. */
   appSignedIn: boolean;
-  /** The reader's connected agents, newest connect first. */
+  /** The reader's connected agents, in the order of the app's menu. */
   agents: ConnectedAgent[];
   /**
    * Asks again, for a while, whether the app signed in. `soon`: the person
@@ -180,14 +180,22 @@ export function useConnectOverview(): ConnectOverview {
     ).filter((client) => offered?.has(client.id) ?? false);
   }, [manifest, org?.connectionShownClientIds, org?.connectionClientOrder]);
 
-  const agents = useMemo(
-    () =>
+  const agents = useMemo(() => {
+    // The order of the app's own menu, which lists them as the manifest
+    // does; one it does not list comes last, newest connect first.
+    const order = (manifest?.apps ?? []).map((app) => app.id as string);
+    const place = (id: string) => {
+      const at = order.indexOf(id);
+      return at === -1 ? order.length : at;
+    };
+    return (
       (connected.data?.clients ?? [])
         // One the app took off its computer is not connected.
         .filter((record) => !record.disconnectedAt)
-        .map((record) => ({ ...record, client: clientOf(record) })),
-    [connected.data?.clients],
-  );
+        .map((record) => ({ ...record, client: clientOf(record) }))
+        .sort((a, b) => place(a.clientId) - place(b.clientId))
+    );
+  }, [connected.data?.clients, manifest]);
 
   return {
     loading:

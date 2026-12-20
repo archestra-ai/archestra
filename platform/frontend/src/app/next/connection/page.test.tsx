@@ -528,6 +528,35 @@ describe("Connect under /next (no sign-in request)", () => {
     ).toHaveTextContent("Needs a step");
   });
 
+  it("lists the agents in the order of the app's menu, not by when each connected", () => {
+    mockApp({ manifest: appManifest() });
+    mockDevices(["work-laptop"]);
+    mockConnected({
+      appSignedIn: true,
+      // Newest connect first, as the server answers.
+      clients: [
+        {
+          ...CLAUDE_CODE,
+          clientId: "codex",
+          name: "Codex",
+          lastConnectedAt: "2026-01-02T00:00:01.000Z",
+        },
+        CLAUDE_CODE,
+      ],
+    });
+    vi.mocked(useSearchParams).mockReturnValue(
+      new URLSearchParams() as ReturnType<typeof useSearchParams>,
+    );
+    render(<ConnectionPage />);
+
+    const agents = screen.getByRole("region", {
+      name: "Agents on work-laptop",
+    });
+    const text = agents.textContent ?? "";
+    expect(text.indexOf("Claude Code")).toBeGreaterThan(-1);
+    expect(text.indexOf("Claude Code")).toBeLessThan(text.indexOf("Codex"));
+  });
+
   it("keeps reading the agents after the app sends the browser back, as they arrive one by one", async () => {
     mockApp({ manifest: appManifest() });
     mockDevices(["work-laptop"]);

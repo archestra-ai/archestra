@@ -544,6 +544,15 @@ impl Runs {
         })
     }
 
+    /// A connect of no single app is in work: [`Runs::app`] says
+    /// "Connecting" of every client, also of one that the run does not set
+    /// up.
+    pub fn connects_all(&self) -> bool {
+        self.lock()
+            .iter()
+            .any(|(job, _)| matches!(job, Job::Connect(None)))
+    }
+
     /// The part of the app `id` that a run turns on or off. The line of the
     /// app stays as it is, with its parts: only that part is in work.
     pub fn part(&self, id: &str) -> Option<PartRun> {
@@ -6675,6 +6684,66 @@ mod tests {
         assert!(runs.can_cancel("codex"));
         assert!(!runs.can_cancel("cursor"));
         drop(sign_in);
+    }
+
+    /// A connect of no single app (the Connect button of the deployment's
+    /// page, the first thing on a new computer) shows "Connecting" on the
+    /// clients that the menu lists. A client that is not on this computer
+    /// stays off the menu: the run does not set it up.
+    #[test]
+    fn a_connect_of_no_app_lists_only_the_clients_on_this_computer() {
+        let home = home();
+        let test = Test::new(home.path());
+        let claude = FindsOnly("claude", PathBuf::from("/usr/bin/claude"));
+        let read = || {
+            super::super::snapshot::read(&super::super::snapshot::Sources {
+                env: &test.env,
+                runner: &claude,
+                bridge: &StoppedBridge,
+                runs: &test.runs,
+                check: None,
+                asked: &[],
+                signs: false,
+            })
+        };
+        let status = |state: &model::State, id: &str| {
+            state
+                .apps
+                .iter()
+                .find(|app| app.id == id)
+                .expect("app")
+                .status
+                .clone()
+        };
+        let _all = test
+            .runs
+            .begin(Job::Connect(None), Cancel::asking())
+            .expect("free");
+        let state = read();
+        assert_eq!(status(&state, "claude-code"), AppStatus::Connecting);
+        for app in apps::APPS.iter().filter(|app| app.id != "claude-code") {
+            assert_eq!(
+                status(&state, app.id),
+                AppStatus::NotInstalled,
+                "{}",
+                app.id
+            );
+        }
+        let listed: Vec<String> = model::menu(&state)
+            .into_iter()
+            .flat_map(|entry| match entry {
+                model::Entry::Submenu { entries, .. } => entries,
+                entry => vec![entry],
+            })
+            .filter_map(|entry| match entry {
+                model::Entry::Item { label, .. } | model::Entry::Stated { label, .. } => {
+                    Some(label)
+                }
+                _ => None,
+            })
+            .filter(|label| apps::APPS.iter().any(|app| label.starts_with(app.label)))
+            .collect();
+        assert_eq!(listed, ["Claude Code · Connecting"]);
     }
 
     /// An update of the tray icon that did not install is tried again in

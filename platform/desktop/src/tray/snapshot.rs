@@ -728,47 +728,59 @@ fn apps(listed: &[Listed], check: Option<&Check>, sources: &Sources<'_>) -> Vec<
                     AppStatus::Connecting
                 })
             });
+            // What the line says while no run works on the app.
+            let resting = || match &loaded {
+                Ok(Some(receipt)) => {
+                    let of = listed
+                        .iter()
+                        .find(|context| context.apps.iter().any(|of| of.id == app.id));
+                    match of {
+                        Some(context) if context.current => AppStatus::Connected,
+                        Some(context) => AppStatus::ConnectedElsewhere(
+                            crate::contexts::names::shown(&context.name, &context.base_url),
+                        ),
+                        None => AppStatus::ConnectedElsewhere(host_of(&receipt.base_url)),
+                    }
+                }
+                // A receipt that cannot be read is a setup: the commands
+                // say what is wrong with it.
+                Err(_) => AppStatus::Connected,
+                Ok(None) if crate::connect::legacy::find(app.id, sources.env).is_some() => {
+                    AppStatus::EarlierVersion
+                }
+                Ok(None) => {
+                    let names = |ids: &[String]| ids.iter().any(|id| id == app.id);
+                    let offered = check.and_then(|check| check.offered.as_deref());
+                    let page_only = check.is_some_and(|check| names(&check.page_only));
+                    // What the deployment does not let the program
+                    // connect comes first: the menu has no line for
+                    // it, on this computer or not.
+                    if page_only {
+                        AppStatus::PageOnly
+                    } else if offered.is_some_and(|offered| !names(offered)) {
+                        AppStatus::Disabled
+                    } else if !app.is_found(sources.env, sources.runner) {
+                        AppStatus::NotInstalled
+                    } else if remembered.iter().any(|kept| kept.id == app.id) {
+                        AppStatus::Remembered
+                    } else {
+                        AppStatus::NotConnected
+                    }
+                }
+            };
+            let operating = in_operation.is_some();
             let status = match sources.runs.app(app.id).or(in_operation) {
+                // A connect of no single app says "Connecting" of every
+                // client until its own status names the ones it works on.
+                // A client that the menu does not list (not on this
+                // computer, not offered) stays off it: the run does not set
+                // it up.
+                Some(busy) if !operating && sources.runs.connects_all() => {
+                    let resting = resting();
+                    if unlisted(&resting) { resting } else { busy }
+                }
                 Some(busy) => busy,
-                None => match loaded {
-                    Ok(Some(receipt)) => {
-                        let of = listed
-                            .iter()
-                            .find(|context| context.apps.iter().any(|of| of.id == app.id));
-                        match of {
-                            Some(context) if context.current => AppStatus::Connected,
-                            Some(context) => AppStatus::ConnectedElsewhere(
-                                crate::contexts::names::shown(&context.name, &context.base_url),
-                            ),
-                            None => AppStatus::ConnectedElsewhere(host_of(&receipt.base_url)),
-                        }
-                    }
-                    // A receipt that cannot be read is a setup: the commands
-                    // say what is wrong with it.
-                    Err(_) => AppStatus::Connected,
-                    Ok(None) if crate::connect::legacy::find(app.id, sources.env).is_some() => {
-                        AppStatus::EarlierVersion
-                    }
-                    Ok(None) => {
-                        let names = |ids: &[String]| ids.iter().any(|id| id == app.id);
-                        let offered = check.and_then(|check| check.offered.as_deref());
-                        let page_only = check.is_some_and(|check| names(&check.page_only));
-                        // What the deployment does not let the program
-                        // connect comes first: the menu has no line for
-                        // it, on this computer or not.
-                        if page_only {
-                            AppStatus::PageOnly
-                        } else if offered.is_some_and(|offered| !names(offered)) {
-                            AppStatus::Disabled
-                        } else if !app.is_found(sources.env, sources.runner) {
-                            AppStatus::NotInstalled
-                        } else if remembered.iter().any(|kept| kept.id == app.id) {
-                            AppStatus::Remembered
-                        } else {
-                            AppStatus::NotConnected
-                        }
-                    }
-                },
+                None => resting(),
             };
             AppLine {
                 id: app.id,
@@ -781,6 +793,15 @@ fn apps(listed: &[Listed], check: Option<&Check>, sources: &Sources<'_>) -> Vec<
             }
         })
         .collect()
+}
+
+/// The menu has no line for a client of this status: it is not on this
+/// computer, or the deployment does not let the program connect it.
+fn unlisted(status: &AppStatus) -> bool {
+    matches!(
+        status,
+        AppStatus::Disabled | AppStatus::PageOnly | AppStatus::NotInstalled
+    )
 }
 
 /// The steps of the run of the app that is in work: its own, or those of
@@ -817,12 +838,7 @@ fn with_shared_approval(mut apps: Vec<AppLine>, runs: &Runs) -> Vec<AppLine> {
     let Some(tracked) = runs.statuses().running(NO_APP) else {
         return apps;
     };
-    let listed = apps.iter().position(|app| {
-        !matches!(
-            app.status,
-            AppStatus::Disabled | AppStatus::PageOnly | AppStatus::NotInstalled
-        )
-    });
+    let listed = apps.iter().position(|app| !unlisted(&app.status));
     let carrier = listed.or(if apps.is_empty() { None } else { Some(0) });
     let Some(carrier) = carrier else {
         return apps;
@@ -862,12 +878,7 @@ fn with_failed_run_of_all(home: &Path, mut apps: Vec<AppLine>, runs: &Runs) -> V
     // The first client the menu lists that has no end of its own, else any
     // client with none: the menu shows the steps of a client it does not
     // list on their own.
-    let listed = |app: &AppLine| {
-        !matches!(
-            app.status,
-            AppStatus::Disabled | AppStatus::PageOnly | AppStatus::NotInstalled
-        )
-    };
+    let listed = |app: &AppLine| !unlisted(&app.status);
     let carrier = apps
         .iter()
         .position(|app| listed(app) && app.run.is_empty())

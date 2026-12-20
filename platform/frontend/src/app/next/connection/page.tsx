@@ -1,7 +1,7 @@
 "use client";
 
 import { requiredPagePermissionsMap } from "@archestra/shared/access-control";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/kit/button";
 import { PAGE_COLUMN_CLASS, PageBar } from "@/components/kit/page-header";
 import { SectionStack } from "@/components/kit/section";
@@ -17,6 +17,12 @@ import {
   CONNECTION_REQUEST_EXPIRED,
   useSignInRequestProblem,
 } from "../../connection/_parts/sign-in-approval";
+import {
+  approvedComputer,
+  forgetApprovedComputer,
+  rememberApprovedComputer,
+  signInLandingOf,
+} from "../../connection/_parts/signed-in-landing";
 import { useConnectOverview } from "../../connection/_parts/use-connect-overview";
 import { CONNECTING_FOR_MS } from "../../connection/connect-page";
 import { AgentsSection, LocalAgentsSection } from "./_parts/agents-section";
@@ -47,7 +53,12 @@ const USAGE_HREF =
 
 function ConnectPage() {
   const overview = useConnectOverview();
-  const signInRequest = useSearchParams().get("connectRequest");
+  const searchParams = useSearchParams();
+  const signInRequest = searchParams.get("connectRequest");
+  // After the approval the browser goes to the app on the computer, which
+  // sends it straight back with how it ended (`?signIn=approved`): a new
+  // load of the page, read once, as the address loses it right away.
+  const [landing] = useState(() => signInLandingOf(searchParams.get("signIn")));
   // Same access as the Usage page it links to.
   const { data: canSeeUsage } = useHasPermissions(
     requiredPagePermissionsMap["/usage"] ?? {},
@@ -55,9 +66,15 @@ function ConnectPage() {
   const router = useRouter();
   // The person approved it here: the app on that computer signs in a moment
   // later.
-  const [approved, setApproved] = useState<ApprovedComputer | null>(null);
+  const [approved, setApproved] = useState<ApprovedComputer | null>(() =>
+    landing === "approved"
+      ? (approvedComputer() ?? { name: null, platform: null })
+      : null,
+  );
   const onApproved = (computer: ApprovedComputer) => {
     setApproved(computer);
+    // For the page the app sends this tab back to.
+    rememberApprovedComputer(computer);
     router.replace(PAGE_PATH);
   };
   useEffect(() => {
@@ -65,6 +82,17 @@ function ConnectPage() {
     const timer = setTimeout(() => setApproved(null), CONNECTING_FOR_MS);
     return () => clearTimeout(timer);
   }, [approved]);
+  // Back from the app: its agents arrive one by one within seconds, so the
+  // page asks for them often for a while, else it lists only those that
+  // arrived before it loaded. Once per load.
+  const watchForApp = useRef(overview.watchForApp);
+  watchForApp.current = overview.watchForApp;
+  useEffect(() => {
+    if (!landing) return;
+    forgetApprovedComputer();
+    if (landing === "approved") watchForApp.current({ soon: true });
+    router.replace(PAGE_PATH);
+  }, [landing, router]);
   const onConnected = useCallback(() => {
     if (overview.appSignedIn) setApproved(null);
   }, [overview.appSignedIn]);

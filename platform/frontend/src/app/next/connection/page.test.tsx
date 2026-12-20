@@ -528,6 +528,27 @@ describe("Connect under /next (no sign-in request)", () => {
     ).toHaveTextContent("Needs a step");
   });
 
+  it("keeps reading the agents after the app sends the browser back, as they arrive one by one", async () => {
+    mockApp({ manifest: appManifest() });
+    mockDevices(["work-laptop"]);
+    // The page loaded between the first agent and the next.
+    const signedIn = { appSignedIn: true, clients: [CLAUDE_CODE] };
+    mockConnected(signedIn);
+    vi.mocked(useSearchParams).mockReturnValue(
+      new URLSearchParams("signIn=approved") as ReturnType<
+        typeof useSearchParams
+      >,
+    );
+    render(<ConnectionPage />);
+
+    const polling = () =>
+      vi
+        .mocked(useConnectedClients)
+        .mock.lastCall?.[0]?.refetchInterval?.(signedIn as never);
+    await vi.waitFor(() => expect(polling()).toBe(1000));
+    expect(routerReplace).toHaveBeenCalledWith("/next/connection");
+  });
+
   it("connects a new device: this computer by its link, another with the app or the CLI", async () => {
     mockApp({ manifest: appManifest() });
     mockConnected({ appSignedIn: true, clients: [] });

@@ -65,12 +65,6 @@ export const STUDIO_OVERVIEW_GROUPS: Array<{
         summary: "One endpoint that gives agents their tools",
       },
       {
-        label: "MCP Registry",
-        href: "/mcp/registry",
-        Icon: Route,
-        summary: "MCP servers Archestra runs, hosts and governs",
-      },
-      {
         label: "Connect",
         href: "/connection",
         Icon: ConnectNavIcon,
@@ -86,6 +80,12 @@ export const STUDIO_OVERVIEW_GROUPS: Array<{
         href: "/agents",
         Icon: Bot,
         summary: "Agents with their own prompt, tools and model",
+      },
+      {
+        label: "MCP Registry",
+        href: "/mcp/registry",
+        Icon: Route,
+        summary: "MCP servers Archestra runs, hosts and governs",
       },
       {
         label: "Skills",

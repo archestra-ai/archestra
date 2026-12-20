@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::repo::CanonicalRepo;
 use crate::sink::{
-    Checkout, Grounding, Package, RepoPath, TargetRef, doc_line, follow_links, grounding_key,
+    Checkout, Grounding, Package, RepoPath, TargetRef, doc_lines, follow_links, grounding_key,
     meaningful_fact, physical,
 };
 
@@ -175,7 +175,7 @@ pub fn index(repo: CanonicalRepo, tracked: &[TrackedFile]) -> CheckoutIndex {
     let doc_lines = texts
         .iter()
         .filter(|(p, _)| rule_files.contains(**p) || skills.contains(**p))
-        .map(|(p, text)| ((*p).clone(), text.lines().filter_map(doc_line).collect()))
+        .map(|(p, text)| ((*p).clone(), doc_lines(text).map(|(n, _)| n).collect()))
         .collect();
     CheckoutIndex {
         checkout: Checkout {

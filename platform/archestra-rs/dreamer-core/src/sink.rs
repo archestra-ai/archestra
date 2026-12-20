@@ -2148,8 +2148,8 @@ fn check_added_text(
         return Ok(());
     }
     let lines = |text: &str| -> Vec<(String, String)> {
-        text.lines()
-            .filter_map(|l| doc_line(l).map(|n| (n, l.trim().to_owned())))
+        doc_lines(text)
+            .map(|(n, l)| (n, l.trim().to_owned()))
             .collect()
     };
     let base: BTreeSet<String> = lines(fresh.base.text())
@@ -2213,8 +2213,24 @@ pub(crate) fn doc_line(raw: &str) -> Option<String> {
         .collect();
     let normal = stripped.split_whitespace().collect::<Vec<_>>().join(" ");
     let normal = normal.trim_end_matches('.').trim_end();
-    let structure = normal.chars().all(|c| matches!(c, '-' | '|' | ':' | ' '));
+    let structure = !normal.chars().any(char::is_alphanumeric);
     (!structure).then(|| normal.to_owned())
+}
+
+/// The prose lines of a doc as `doc_line` reads them, each with its raw line. Code inside a
+/// fence is skipped: the same `}` or `pnpm install` in two examples is no repeated advice.
+pub(crate) fn doc_lines(text: &str) -> impl Iterator<Item = (String, &str)> {
+    let mut in_fence = false;
+    text.lines().filter_map(move |raw| {
+        if fence(commands::strip_list_marker(raw.trim())) {
+            in_fence = !in_fence;
+            return None;
+        }
+        if in_fence {
+            return None;
+        }
+        doc_line(raw).map(|n| (n, raw))
+    })
 }
 
 /// A list or quote marker with nothing after it, which `strip_list_marker` keeps: it strips a
@@ -4323,7 +4339,7 @@ mod tests {
 
     #[test]
     fn an_added_line_must_not_repeat_a_skill_or_rule_file() {
-        let sibling = "- Always run `pnpm install` from a clean checkout of the PR head.\n- Keep it short.\n```bash\n";
+        let sibling = "- Always run `pnpm install` from a clean checkout of the PR head.\n- Keep it short.\n}\n```bash\npnpm lint\n";
         let ctx = indexed(ctx(), &[(SKILL, sibling)]);
         let at = |edits: Vec<Edit>, ctx: &BatchContext| {
             let d = ProposalDraft {
@@ -4350,6 +4366,9 @@ mod tests {
         );
         assert!(at(with_fact("Always run `pnpm install` there."), &ctx).is_ok());
         assert!(at(with_fact("```bash\npnpm lint\n```"), &ctx).is_ok());
+        // Code in a fence and a line of punctuation are no advice, whatever they repeat.
+        assert!(at(with_fact("```text\nKeep it short.\n```"), &ctx).is_ok());
+        assert!(at(with_fact("}"), &ctx).is_ok());
         assert!(
             at(
                 with_fact("## Always run pnpm install from a clean checkout of the PR head"),
